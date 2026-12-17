@@ -122,6 +122,7 @@ export class ObservationsCommit {
       },
       watch: (runId) => this.watches.get(runId),
       agentNote: (connectionId, agentId) => this.agentNotes.get(`${connectionId}:${agentId}`),
+      forgetAgentNote: (connectionId, agentId) => this.forgetAgentNote(connectionId, agentId),
     };
   }
 
@@ -430,6 +431,17 @@ export class ObservationsCommit {
       this.terminal.clearUnreachable(run, agent.status === "closed" ? "原代理进程已回收，持久会话仍可继续。"
         : agent.pendingPermissions.length > 0 ? "原代理正在等待权限。"
         : agent.status === "idle" ? "原代理已停止，等待交付。" : agent.status === "error" ? "原代理报告执行报错。" : "继续跟踪原代理。");
+      const currentTask = store.tasks.getTask(run.task_id);
+      const keepOutage = Boolean(run.outage_delivery_blocked_at)
+        && run.external_session !== 1
+        && run.auto_reject_parked !== 1
+        && host.runOnCurrentEndpoint(run)
+        && agent.pendingPermissions.length === 0
+        && agent.status !== "error"
+        && !agent.archivedAt
+        && !(agent.status === "closed" && agent.resumable === false)
+        && Boolean(currentTask && !host.humanBlockHeld(currentTask));
+      if (run.outage_delivery_blocked_at && !keepOutage) this.terminal.clearOutageDeliveryBlock(run);
       observations.accept(ticket, agent);
       if (run.connection_id) this.noteAgent(run.connection_id, agent, run.candidate_index);
       const pending = agent.pendingPermissions[0];
@@ -437,18 +449,21 @@ export class ObservationsCommit {
         && (finish.turnId === turnId || (!baseline && finish.turnId == null)) && (finish.status !== "error" || finish.error === agent.lastError)
         ? finish.lastMessage : null;
       if (pending) {
+        this.terminal.clearOutageDeliveryBlock(run);
         this.terminal.resumeRun(run, false);
         this.terminal.parkPermission(run, pending.title ?? "需要人在 Paseo 里处理权限。");
         this.follow(run.id);
       } else if (agent.status === "closed") {
-        this.terminal.parkIdle(run, true);
+        if (!(await this.terminal.wakeBlockedOutageDelivery(run, true))) this.terminal.parkIdle(run, true);
       } else if (agent.status === "idle") {
         if (lastMessage) store.runs.updateStageRun(run.id, { last_message: redactSensitiveText(lastMessage, bridge.knownSecrets()), updated_at: host.stamp() });
-        if (run.status !== "awaiting_delivery" || run.paseo_unreachable_at) this.terminal.parkIdle(run);
+        if (!(await this.terminal.wakeBlockedOutageDelivery(run, false))
+          && (run.status !== "awaiting_delivery" || run.paseo_unreachable_at)) this.terminal.parkIdle(run);
       } else if (agent.status === "error") {
+        this.terminal.clearOutageDeliveryBlock(run);
         receipt = { status: "error", error: agent.lastError, lastMessage, turnId };
       } else {
-        if (run.paseo_unreachable_at || run.status !== "running" || store.tasks.getTask(run.task_id)?.workflow_state === "blocked") {
+        if (run.paseo_unreachable_at || run.status !== "running" || currentTask?.workflow_state === "blocked") {
           this.terminal.resumeRun(run, false);
         }
         this.follow(run.id);

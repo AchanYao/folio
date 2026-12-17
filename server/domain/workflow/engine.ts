@@ -30,8 +30,11 @@ import {
   assertExpectedRun,
   assertSetupProposalSettled,
   assertStageRunAligned,
+  humanBlockHeld,
   markWaiting,
   OPEN_RUN_STATUS,
+  observedPermissions,
+  recordActivity,
   requireTask,
   RETARGETED_RUN,
   runOnCurrentEndpoint,
@@ -372,6 +375,33 @@ export class WorkflowEngine {
     const advance = stage.kind === "delay" ? Boolean(next) : stage.auto_advance === 1 || passesHumanGate;
     const follow = this.flows.delivery.commit(task, run, stage, next ?? null, advance, actor, input.summary.trim());
     await this.flows.delivery.settle(follow, true, input.responseFinished);
+  }
+
+  noteOutageDeliveryBlocked(runId: string): void {
+    const run = this.store.runs.getStageRun(runId);
+    if (!run?.paseo_unreachable_at) return;
+    const task = this.store.tasks.getTask(run.task_id);
+    if (!task || task.current_run_id !== run.id || OPEN_RUN_STATUS[run.status] !== true) return;
+    if (run.kind !== "agent" || run.external_session === 1 || run.auto_reject_parked === 1) return;
+    if (!run.connection_id) return;
+    const connection = this.store.connections.getConnection(run.connection_id);
+    if (!connection || connection.inject_folio_mcp !== 0) return;
+    if (!runOnCurrentEndpoint(this.store, run)) return;
+    if (!run.paseo_agent_id && !run.spawn_nonce) return;
+    if (humanBlockHeld(this.store, task) || observedPermissions(this.store, run).length > 0) return;
+    const blockedOutageAt = run.paseo_unreachable_at;
+    const now = this.stamp();
+    this.store.transaction(() => {
+      const fresh = this.store.runs.getStageRun(run.id);
+      if (!fresh || fresh.paseo_unreachable_at !== blockedOutageAt || fresh.outage_delivery_blocked_at === blockedOutageAt) return;
+      this.store.runs.updateStageRun(run.id, { outage_delivery_blocked_at: blockedOutageAt, updated_at: now });
+      recordActivity(this.store, task.id, { kind: "system", name: "Folio" }, "outage_delivery_blocked",
+        "通信中断期间收到阶段交付请求，已记录，将在恢复查证后自动唤醒重交。", now);
+    });
+    if (this.observations.ready(run.connection_id) && !this.observations.verifying(run.id)) {
+      this.observations.clearRetry(run.id);
+      void this.reconcileRun(run.id).catch((error: unknown) => this.reportReconcile(error));
+    }
   }
 
   closePreview(task: TaskRow, runs?: StageRunRow[]): Pick<CloseTaskResult, "remoteNotice" | "blockedDependents"> {

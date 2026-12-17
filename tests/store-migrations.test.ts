@@ -63,8 +63,9 @@ describe("store migrations", () => {
 
       expect(tableNames(store.db)).toEqual(tableNames(fresh.db));
       // Rebuild copies STAGE_COLUMNS after ensureColumn has added
-      // paseo_unreachable_*. Those columns are not in STAGE_COLUMNS, so the
-      // first upgrade drops them. The next open adds them back and then stops.
+      // paseo_unreachable_* and outage_delivery_blocked_at. Those columns are
+      // not in STAGE_COLUMNS, so the first upgrade drops them. The next open
+      // adds them back and then stops.
       expect(columnCatalog(store.db)).toEqual(withoutRebuildDroppedColumns(columnCatalog(fresh.db)));
       expect(indexNames(store.db)).toEqual(indexNames(fresh.db));
       store.close();
@@ -285,7 +286,8 @@ function columnCatalog(db: Database.Database): string[] {
 function withoutRebuildDroppedColumns(catalog: string[]): string[] {
   return catalog.map((line) => line
     .replace("paseo_unreachable_at:TEXT:0::0,", "")
-    .replace("paseo_unreachable_reason:TEXT:0::0,", ""));
+    .replace("paseo_unreachable_reason:TEXT:0::0,", "")
+    .replace("outage_delivery_blocked_at:TEXT:0::0,", ""));
 }
 
 function indexNames(db: Database.Database): string[] {

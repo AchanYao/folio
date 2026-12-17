@@ -10,7 +10,7 @@ import { buildChecklist, evidenceSummary, insertEvidence, listEvidence } from ".
 import { setupProposalSummary } from "../../domain/setup-proposal.js";
 import { pageAscending, previewText, PROMPT_HISTORY_LIMIT } from "../../domain/task-history.js";
 import type { WorkflowEngine } from "../../domain/workflow/engine.js";
-import { httpError } from "../../errors.js";
+import { HttpError, httpError } from "../../errors.js";
 import { optionalRequiredText, text } from "../../http/validate.js";
 import { assertTaskNotClosed } from "../../domain/task-closure.js";
 import { summarizeTaskCost } from "../../domain/task-cost.js";
@@ -502,13 +502,20 @@ export async function deliverForActor(
   }
   const run = requested ? store.runs.getStageRun(requested) : activeRun(store, task.id);
   if (!run || run.task_id !== task.id) throw httpError(404, "not_found", "stage_run.not_found");
-  await engine.deliverStage(task.id, run.id, {
-    kind: "agent",
-    name: actor.name,
-    stageRunId: run.id,
-    allowWorkflowAdmin: true,
-    allowHumanStage: actor.canApproveHumanStages,
-  }, { summary, responseFinished });
+  try {
+    await engine.deliverStage(task.id, run.id, {
+      kind: "agent",
+      name: actor.name,
+      stageRunId: run.id,
+      allowWorkflowAdmin: true,
+      allowHumanStage: actor.canApproveHumanStages,
+    }, { summary, responseFinished });
+  } catch (error) {
+    if (requested && task.current_run_id === run.id && error instanceof HttpError && error.code === "paseo_unreachable") {
+      engine.noteOutageDeliveryBlocked(run.id);
+    }
+    throw error;
+  }
   return store.tasks.getTask(task.id) ?? task;
 }
 

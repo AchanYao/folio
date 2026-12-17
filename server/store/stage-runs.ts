@@ -43,6 +43,7 @@ export type StageRunRow = {
   paseo_runtime_collected?: number;
   paseo_unreachable_at?: string | null;
   paseo_unreachable_reason?: string | null;
+  outage_delivery_blocked_at?: string | null;
   started_at: string;
   finished_at: string | null;
   updated_at: string;
@@ -299,6 +300,7 @@ export class StageRunsStore {
         | "paseo_runtime_collected"
         | "paseo_unreachable_at"
         | "paseo_unreachable_reason"
+        | "outage_delivery_blocked_at"
         | "started_at"
         | "finished_at"
         | "auto_reject_parked"
@@ -325,12 +327,15 @@ export class StageRunsStore {
       next.paseo_unreachable_at = null;
       next.paseo_unreachable_reason = null;
     }
+    if (next.status === "delivered" || next.status === "rejected" || next.status === "error" || next.status === "canceled") {
+      next.outage_delivery_blocked_at = null;
+    }
     this.db
       .prepare(
         `UPDATE stage_runs SET status = ?, paseo_agent_id = ?, paseo_agent_title = ?, provider = ?, candidate_index = ?,
          fallback_history_json = ?, spawn_nonce = ?, unreconciled_nonce = ?, create_retry_count = ?, pending_switch_json = ?, handoff_json = ?, reuse_dispatch_json = ?, reuse_baseline_json = ?, agent_token_id = ?, connection_id = ?, cwd = ?,
          paseo_workspace_id = ?, paseo_endpoint_generation = ?, delivery_summary = ?, delivered_by = ?, last_message = ?, error = ?, started_at = ?, finished_at = ?, updated_at = ?,
-         auto_reject_parked = ?, paseo_unreachable_at = ?, paseo_unreachable_reason = ?, workspace_created_by_folio = ?, workspace_creation_nonce = ?, workspace_creation_cwd = ?, workspace_restore_suggested = ?, paseo_session_failure = ?, paseo_runtime_collected = ?,
+         auto_reject_parked = ?, paseo_unreachable_at = ?, paseo_unreachable_reason = ?, outage_delivery_blocked_at = ?, workspace_created_by_folio = ?, workspace_creation_nonce = ?, workspace_creation_cwd = ?, workspace_restore_suggested = ?, paseo_session_failure = ?, paseo_runtime_collected = ?,
          usage_json = ?, timeout_escalated_at = ?, timeout_snoozed_until = ?, timeout_escalation_count = ? WHERE id = ?`,
       )
       .run(
@@ -362,6 +367,7 @@ export class StageRunsStore {
         next.auto_reject_parked,
         next.paseo_unreachable_at ?? null,
         next.paseo_unreachable_reason ?? null,
+        next.outage_delivery_blocked_at ?? null,
         next.workspace_created_by_folio,
         next.workspace_creation_nonce,
         next.workspace_creation_cwd,
