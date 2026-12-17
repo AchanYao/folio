@@ -4,6 +4,7 @@ import type { AcceptanceChecklistItemDto, ArtifactDto, AttachmentDto, EvidenceCr
 import type { StageRunDto, TaskStageDto } from "@shared/dto/workflow";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { formatWhen } from "@/lib/format";
+import { Disclosure } from "@/components/ui/disclosure";
 
 const kindLabel = { diff: "evidenceDiff", check: "evidenceCheck", review: "evidenceReview", note: "evidenceNote" } as const;
 const statusLabel = { pass: "evidencePass", fail: "evidenceFail", warn: "evidenceWarn", skipped: "evidenceSkipped", info: "evidenceInfo" } as const;
@@ -104,9 +105,9 @@ export function EvidencePack({ pack, taskId, items, runs, stages, artifacts, att
           {entry.summary && <p className="evidence-text">{entry.summary}</p>}
           {entry.command && <code className="evidence-text">{entry.command}</code>}
           {entry.commitSha && <code>{entry.commitSha}</code>}
-          {entry.filesChanged.length > 0 && <details><summary>{t("evidenceFilesChanged", entry.filesChanged.length)}</summary>
+          {entry.filesChanged.length > 0 && <Disclosure summary={t("evidenceFilesChanged", entry.filesChanged.length)}>
             <ul>{entry.filesChanged.map((file, index) => <li key={index}><code>{file}</code></li>)}</ul>
-          </details>}
+          </Disclosure>}
           {entry.criteriaRefs.length > 0 && <ul className="evidence-refs">
             {entry.criteriaRefs.map((ref, index) => {
               const item = ref.currentItemKey === null ? undefined : checksByKey.get(ref.currentItemKey);
@@ -150,9 +151,8 @@ export function EvidencePack({ pack, taskId, items, runs, stages, artifacts, att
     {(standaloneArtifacts.length > 0 || standaloneAttachments.length > 0) && <div className="evidence-group"><h4>{t("evidenceSupportingFiles")}</h4>
       <ul>{standaloneArtifacts.map(artifact)}{standaloneAttachments.map(attachment)}</ul>
     </div>}
-    {historical.length > 0 && <details className="evidence-history">
-      <summary>{t("evidenceHistory", historical.length)}</summary>
+    {historical.length > 0 && <Disclosure className="evidence-history" summary={t("evidenceHistory", historical.length)}>
       {rows(historical)}
-    </details>}
+    </Disclosure>}
   </section>;
 }

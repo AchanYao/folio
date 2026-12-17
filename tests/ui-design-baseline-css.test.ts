@@ -119,3 +119,15 @@ it("does not hard-code hex, rgb, or rgba colors outside tokens.css", () => {
   }
   expect(rule(".content")?.style.getPropertyValue("background")).toBe("hsl(var(--muted))");
 });
+
+it("keeps the detail timeline free of nested scrollbars and dashed disclosure frames", () => {
+  const detail = readStyle("detail.css");
+  const activity = rule(".activity");
+  expect(activity?.style.getPropertyValue("max-height")).toBe("");
+  expect(activity?.style.getPropertyValue("overflow-y")).toBe("");
+  expect(detail).not.toContain(".activity-bubble");
+  expect(detail).not.toContain('data-align="right"');
+  expect(readStyle("responsive.css")).not.toMatch(/\.activity\s*\{[^}]*max-height/);
+  expect(readStyle("forms.css")).not.toMatch(/(^|\n)\.stage-advanced\s*\{/);
+  expect(readStyle("forms.css")).not.toContain("border: 1px dashed");
+});

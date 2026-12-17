@@ -1,5 +1,6 @@
 import { useTranslator } from "@/lib/language";
 import type { TaskCostSummaryDto } from "@shared/dto/task";
+import { Disclosure } from "@/components/ui/disclosure";
 import { formatDuration, formatPercent, formatTokenCount, formatUsd } from "@/lib/format";
 
 /**
@@ -26,12 +27,25 @@ export function CostCard({ summary, currentRunId }: { summary: TaskCostSummaryDt
   const fallback = Boolean(context && currentRunId !== context.runId);
   const rejects = summary.rejects;
   const showCurrentRejects = rejects.currentAutoRejectCount > 0 || rejects.currentAutoRejectCount !== rejects.totalRejects;
+  const costText = summary.totalCostUsd === null ? t("usageCostUnavailable") : formatUsd(summary.totalCostUsd);
+  const contextSummary = context
+    ? `${formatTokenCount(context.usedTokens)} / ${context.maxTokens === null ? "—" : formatTokenCount(context.maxTokens)}${ratio !== null && Number.isFinite(ratio) ? ` (${formatPercent(ratio)})` : ""}`
+    : t("notReported");
   return (
-    <section className="cost-card" aria-label={t("costAndContext")}>
-      <header className="cost-head">
+    <Disclosure
+      className="cost-card"
+      aria-label={t("costAndContext")}
+      summary={<span className="cost-summary">
         <strong>{t("costAndContext")}</strong>
-        <span className="tiny">{tokenCoverage}</span>
-      </header>
+        <span className="cost-metrics">
+          <span>{t("usageCost")} <span className="mono">{costText}</span></span>
+          <span>{t("usageContextWindow")} <span className="mono">{contextSummary}</span></span>
+          <span>{t("usageActiveRun")} <span className="mono">{formatDuration(summary.duration.activeRunMs)}</span></span>
+          <span>{t("usageRejectsTotal", rejects.totalRejects)}</span>
+        </span>
+      </span>}
+    >
+      <p className="tiny cost-coverage">{tokenCoverage}</p>
       <dl className="cost-grid">
         <div className="cost-item">
           <dt>{t("usageTokenTitle")}</dt>
@@ -46,7 +60,7 @@ export function CostCard({ summary, currentRunId }: { summary: TaskCostSummaryDt
         <div className="cost-item">
           <dt>{t("usageCost")}</dt>
           <dd>
-            <span className="mono">{summary.totalCostUsd === null ? t("usageCostUnavailable") : formatUsd(summary.totalCostUsd)}</span>
+            <span className="mono">{costText}</span>
             {coverage.totalAgentRuns > 0 && coverage.reportedCostRuns < coverage.totalAgentRuns
               ? <span className="tiny block">{t("usageCostCoverage", coverage.reportedCostRuns, coverage.totalAgentRuns)}</span>
               : null}
@@ -80,6 +94,6 @@ export function CostCard({ summary, currentRunId }: { summary: TaskCostSummaryDt
           </dd>
         </div>
       </dl>
-    </section>
+    </Disclosure>
   );
 }

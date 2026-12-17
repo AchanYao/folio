@@ -5,6 +5,7 @@ import type { TaskStageDto, WorkflowTemplateDto } from "@shared/dto/workflow";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
+import { Select } from "@/components/ui/select";
 import { ApiError, api } from "@/lib/api";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { display, message, type DisplayText } from "@/lib/messages";
@@ -77,9 +78,9 @@ export function AttachSessionDialog({
         <Field label={t("attachPickStage")}><p>{stageName}</p></Field>
         <Field label={t("attachPickSession")}>
           {sessions.length === 0 ? <p className="tiny">{t("attachNoEligibleSession")}</p> : (
-            <select aria-label={t("attachPickSession")} value={agentKey || (sessions[0] ? `${sessions[0].connection.id}\0${sessions[0].agent.id}` : "")} onChange={(event) => setAgentKey(event.target.value)}>
+            <Select aria-label={t("attachPickSession")} value={agentKey || (sessions[0] ? `${sessions[0].connection.id}\0${sessions[0].agent.id}` : "")} onChange={(event) => setAgentKey(event.target.value)}>
               {sessions.map(({ connection, agent }) => <option key={`${connection.id}:${agent.id}`} value={`${connection.id}\0${agent.id}`}>{connection.name} · {agent.title || agent.id} · {sessionState(agent, t)} · {agent.cwd}</option>)}
-            </select>
+            </Select>
           )}
         </Field>
         {error ? <p className="note bad" role="alert">{display(error, language)}</p> : null}

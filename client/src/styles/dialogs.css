@@ -43,7 +43,6 @@
 .migration-stage-pair { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: baseline; gap: 8px; }
 .migration-stage-pair small { display: block; color: hsl(var(--muted-foreground)); }
 .migration-prompt { min-width: 0; }
-.migration-prompt summary { width: fit-content; max-width: 100%; padding: 4px 0; cursor: pointer; font-size: 13px; font-weight: 600; }
 .migration-prompt-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 4px 0 0; }
 .migration-prompt-values dd { margin: 4px 0 0; }
 .migration-prompt-values pre {

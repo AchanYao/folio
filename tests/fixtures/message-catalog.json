@@ -523,6 +523,18 @@
     "评论操作",
     "Comment actions"
   ],
+  "commentActorAgent": [
+    "代理",
+    "Agent"
+  ],
+  "commentActorHuman": [
+    "人工",
+    "Human"
+  ],
+  "commentActorSystem": [
+    "系统",
+    "System"
+  ],
   "commentDeleted": [
     "评论已删除",
     "Comment deleted"

@@ -36,7 +36,6 @@
   .template-editor .candidate-ops { gap: 8px; }
   /* WebKit can ignore min-height alone for native selects. Keep the native picker. */
   .template-editor select { height: 44px; }
-  .template-editor .stage-advanced summary { padding-block: 12px; }
   .template-editor .template-archive-option { padding-block: 6px; }
 }
 @media (max-width: 420px) {

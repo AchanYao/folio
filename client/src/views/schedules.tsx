@@ -1,6 +1,7 @@
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { ProjectDto } from "@shared/dto/task";
 import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/select";
 import { errorText } from "@/lib/labels";
 import { formatWhen } from "@/lib/format";
 import { display } from "@/lib/messages";
@@ -30,10 +31,10 @@ export function Schedules({ connections, projects = [], onOpenTask }: { connecti
       <div className="toolbar">
         <label className="field">
           <span className="field-label">{t("setupProposalHost")}</span>
-          <select aria-label={t("scheduleFilterHosts")} value={filter} onChange={(event) => setFilter(event.target.value)}>
+          <Select aria-label={t("scheduleFilterHosts")} value={filter} onChange={(event) => setFilter(event.target.value)}>
             <option value="">{t("scheduleAllHosts")}</option>
             {connections.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select>
+          </Select>
         </label>
       </div>
       {problems.length > 0 ? (

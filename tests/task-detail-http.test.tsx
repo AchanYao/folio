@@ -606,7 +606,7 @@ it("shows the newly posted comment when sending from the workflow-only filter", 
     method: "POST", pathname: `/api/tasks/${id}/comments`, status: 201,
     body: { body: text, submissionId: expect.any(String) },
   }));
-  await until(() => expect(document.querySelector(".activity > .activity-group:last-child > .activity-bubble:last-child")?.textContent ?? "").toContain(text));
+  await until(() => expect(document.querySelector(".activity > .activity-group:last-child > .activity-entry:last-child")?.textContent ?? "").toContain(text));
   expect(button("全部")?.getAttribute("aria-pressed")).toBe("true");
   expect(field.value).toBe("");
   expect(store.collaboration.listComments(id).filter((comment) => comment.body === text)).toHaveLength(1);

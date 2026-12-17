@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { rejectHardLimit } from "@shared/reject-policy";
 import type { TaskTemplateMigrationPreview } from "@shared/dto/workflow";
 import { Dialog } from "@/components/ui/dialog";
+import { Disclosure } from "@/components/ui/disclosure";
 import { Button } from "@/components/ui/button";
 import { notify, usePending } from "@/components/ui/feedback";
 import { api } from "@/lib/api";
@@ -210,8 +211,7 @@ function StagePromptDiff({ before, after }: { before: string; after: string }) {
   const t = useTranslator();
   const prompts = [["migrationPreviousStagePrompt", before], ["migrationUpdatedStagePrompt", after]] as const;
   return (
-    <details className="migration-prompt">
-      <summary>{t("migrationStagePromptChanged")}</summary>
+    <Disclosure className="migration-prompt" summary={t("migrationStagePromptChanged")}>
       <dl className="migration-prompt-values">
         {prompts.map(([key, value]) => {
           const label = t(key);
@@ -222,6 +222,6 @@ function StagePromptDiff({ before, after }: { before: string; after: string }) {
           </div>;
         })}
       </dl>
-    </details>
+    </Disclosure>
   );
 }

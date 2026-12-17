@@ -1,6 +1,7 @@
 import { notify } from "@/components/ui/feedback";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
+import { Select } from "@/components/ui/select";
 import { api } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
 import { errorText } from "@/lib/labels";
@@ -174,17 +175,17 @@ export function ModelSwitch({ connections }: { connections: ConnectionDto[] }) {
             <div className="form-grid">
               <label className="choice"><input type="checkbox" checked={config.enabled} onChange={(event) => update({ enabled: event.target.checked })} />{t("modelSwitchEnabled")}</label>
               <Field label={t("modelSwitchOrder")}>
-                <select aria-label={t("modelSwitchOrder")} value={config.targetResolutionOrder} onChange={(event) => update({ targetResolutionOrder: event.target.value as TargetResolutionOrder })}>
+                <Select aria-label={t("modelSwitchOrder")} value={config.targetResolutionOrder} onChange={(event) => update({ targetResolutionOrder: event.target.value as TargetResolutionOrder })}>
                   <option value="mapping_first">{t("modelSwitchOrderMapping")}</option>
                   <option value="stage_first">{t("modelSwitchOrderStage")}</option>
-                </select>
+                </Select>
               </Field>
               <Field label={t("modelSwitchSameProvider")}>
-                <select aria-label={t("modelSwitchSameProvider")} value={config.sameProviderMode} onChange={(event) => update({ sameProviderMode: event.target.value as SameProviderMode })}>
+                <Select aria-label={t("modelSwitchSameProvider")} value={config.sameProviderMode} onChange={(event) => update({ sameProviderMode: event.target.value as SameProviderMode })}>
                   <option value="in_place_then_respawn">{t("modelSwitchInPlaceThenRespawn")}</option>
                   <option value="in_place_only">{t("modelSwitchInPlaceOnly")}</option>
                   <option value="respawn_only">{t("modelSwitchRespawnOnly")}</option>
-                </select>
+                </Select>
               </Field>
               <Field label={t("modelSwitchMax")}>
                 <input aria-label={t("modelSwitchMax")} type="number" min={1} max={20} value={config.maxSwitchesPerRun} onChange={(event) => {
@@ -227,15 +228,15 @@ export function ModelSwitch({ connections }: { connections: ConnectionDto[] }) {
                     <div className="form-grid">
                       <Field label={t("modelSwitchRuleName")}><input aria-label={t("modelSwitchRuleName")} value={rule.name} onChange={(event) => update({ rules: replace(config.rules, index, { ...rule, name: event.target.value }) })} /></Field>
                       <Field label={t("modelSwitchCategory")}>
-                        <select aria-label={t("modelSwitchCategory")} value={rule.category} onChange={(event) => update({ rules: replace(config.rules, index, { ...rule, category: event.target.value as FaultCategory }) })}>
+                        <Select aria-label={t("modelSwitchCategory")} value={rule.category} onChange={(event) => update({ rules: replace(config.rules, index, { ...rule, category: event.target.value as FaultCategory }) })}>
                           {(Object.keys(CATEGORY_KEY) as FaultCategory[]).map((category) => <option key={category} value={category}>{t(CATEGORY_KEY[category])}</option>)}
-                        </select>
+                        </Select>
                       </Field>
                       <Field label={t("modelSwitchMatchType")}>
-                        <select aria-label={t("modelSwitchMatchType")} value={rule.matchType} onChange={(event) => update({ rules: replace(config.rules, index, { ...rule, matchType: event.target.value as MatchType }) })}>
+                        <Select aria-label={t("modelSwitchMatchType")} value={rule.matchType} onChange={(event) => update({ rules: replace(config.rules, index, { ...rule, matchType: event.target.value as MatchType }) })}>
                           <option value="keyword">{t("modelSwitchKeyword")}</option>
                           <option value="regex">{t("modelSwitchRegex")}</option>
-                        </select>
+                        </Select>
                       </Field>
                       <Field label={t("modelSwitchPattern")}><textarea aria-label={t("modelSwitchPattern")} value={rule.pattern} onChange={(event) => update({ rules: replace(config.rules, index, { ...rule, pattern: event.target.value }) })} /></Field>
                       <Field label={t("modelSwitchScope")} hint={t("modelSwitchScopeHint")}><input aria-label={t("modelSwitchScope")} value={rule.providerScope ?? ""} onChange={(event) => update({ rules: replace(config.rules, index, { ...rule, providerScope: event.target.value.trim() ? event.target.value : null }) })} /></Field>
@@ -255,7 +256,7 @@ export function ModelSwitch({ connections }: { connections: ConnectionDto[] }) {
           <section className="panel">
             <div className="pool-head"><h3>{t("modelSwitchMappings")}</h3><Button type="button" variant="outline" onClick={() => update({ mappings: [...config.mappings, blankMapping()] })}>{t("modelSwitchAddMapping")}</Button></div>
             <Field label={t("modelSwitchCatalogHost")}>
-              <select aria-label={t("modelSwitchCatalogHost")} defaultValue="" onChange={(event) => {
+              <Select aria-label={t("modelSwitchCatalogHost")} defaultValue="" onChange={(event) => {
                 const connectionId = event.target.value;
                 if (!connectionId) return;
                 void run(async () => {
@@ -265,7 +266,7 @@ export function ModelSwitch({ connections }: { connections: ConnectionDto[] }) {
               }}>
                 <option value="">{t("modelSwitchCatalogHost")}</option>
                 {connections.map((connection) => <option key={connection.id} value={connection.id}>{connection.name}</option>)}
-              </select>
+              </Select>
             </Field>
             <datalist id={listId}>{choices.map((choice) => <option key={choice} value={choice} />)}</datalist>
             {config.mappings.map((mapping, index) => (
@@ -322,16 +323,16 @@ export function ModelSwitch({ connections }: { connections: ConnectionDto[] }) {
               <Field label={t("modelSwitchCandidateIndex")}><input aria-label={t("modelSwitchCandidateIndex")} type="number" min={0} value={candidateIndex} onChange={(event) => setCandidateIndex(Number(event.target.value) || 0)} /></Field>
               <Field label={t("modelSwitchSwitchesUsed")}><input aria-label={t("modelSwitchSwitchesUsed")} type="number" min={0} value={switchesUsed} onChange={(event) => setSwitchesUsed(Number(event.target.value) || 0)} /></Field>
               <Field label={t("modelSwitchTemplate")}>
-                <select aria-label={t("modelSwitchTemplate")} value={templateId} onChange={(event) => { setTemplateId(event.target.value); setStageId(""); }}>
+                <Select aria-label={t("modelSwitchTemplate")} value={templateId} onChange={(event) => { setTemplateId(event.target.value); setStageId(""); }}>
                   <option value="">{t("modelSwitchTemplate")}</option>
                   {templates.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-                </select>
+                </Select>
               </Field>
               <Field label={t("modelSwitchStage")}>
-                <select aria-label={t("modelSwitchStage")} value={stageId} onChange={(event) => setStageId(event.target.value)}>
+                <Select aria-label={t("modelSwitchStage")} value={stageId} onChange={(event) => setStageId(event.target.value)}>
                   <option value="">{t("modelSwitchStage")}</option>
                   {(template?.stages ?? []).map((stage) => <option key={stage.id} value={stage.id}>{stage.name}</option>)}
-                </select>
+                </Select>
               </Field>
               <Button type="button" variant="outline" onClick={() => {
                 const stage = template?.stages.find((item) => item.id === stageId);
@@ -362,12 +363,12 @@ export function ModelSwitch({ connections }: { connections: ConnectionDto[] }) {
           <section className="panel">
             <h3>{t("modelSwitchEvents")}</h3>
             <Field label={t("modelSwitchOutcome")}>
-              <select aria-label={t("modelSwitchOutcome")} value={outcome} onChange={(event) => setOutcome(event.target.value)}>
+              <Select aria-label={t("modelSwitchOutcome")} value={outcome} onChange={(event) => setOutcome(event.target.value)}>
                 <option value="">{t("modelSwitchAllOutcomes")}</option>
                 <option value="switched">{t("modelSwitchSwitched")}</option>
                 <option value="skipped">{t("modelSwitchSkipped")}</option>
                 <option value="failed">{t("modelSwitchFailed")}</option>
-              </select>
+              </Select>
             </Field>
             {events.length === 0 ? <p className="empty">{t("modelSwitchNoEvents")}</p> : (
               <ul>

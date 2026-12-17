@@ -2,9 +2,9 @@
   background: hsl(var(--background));
   border: 1px solid hsl(var(--border));
   border-radius: var(--radius);
-  padding: 12px;
+  padding: 10px;
   display: grid;
-  gap: 12px;
+  gap: 10px;
   position: sticky;
   top: 0;
   max-height: calc(100dvh - 96px);
@@ -29,31 +29,33 @@
 .activity {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  min-height: 160px;
-  max-height: clamp(220px, 52dvh, 620px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-  padding: 2px;
+  gap: 8px;
+  min-width: 0;
 }
-.activity:focus-visible { outline: 2px solid hsl(var(--primary)); outline-offset: -2px; }
-.activity-group { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: 100%; }
-.activity-group[data-align="right"] { align-items: flex-end; }
-.activity-group[data-align="left"] { align-items: flex-start; }
-.activity-bubble {
-  width: fit-content;
-  max-width: min(78ch, 88%);
+.activity-group { display: flex; flex-direction: column; gap: 4px; width: 100%; min-width: 0; }
+.activity-entry {
+  width: 100%;
   min-width: 0;
   border: 1px solid hsl(var(--border));
-  border-radius: 10px;
-  background: hsl(var(--muted) / .55);
-  padding: 6px 10px;
+  border-radius: var(--radius);
+  background: hsl(var(--background));
+  padding: 8px 10px;
   overflow-wrap: anywhere;
 }
-.activity-bubble[data-align="right"] { background: hsl(var(--accent)); }
-.activity-flow { align-self: center; max-width: 100%; padding: 2px 8px; text-align: center; overflow-wrap: anywhere; }
-.activity-flow .comment-meta { text-align: center; }
+.activity-entry[data-actor-kind="human"] { background: hsl(var(--accent) / .45); }
+.activity-entry[data-first-in-group="false"] { border-top-left-radius: calc(var(--radius) - 2px); border-top-right-radius: calc(var(--radius) - 2px); }
+.activity-role { vertical-align: baseline; }
+.activity-flow {
+  width: 100%;
+  min-width: 0;
+  padding: 4px 8px;
+  border-inline-start: 2px solid hsl(var(--border));
+  border-radius: 0 var(--radius) var(--radius) 0;
+  background: hsl(var(--muted) / .35);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.activity-flow .comment-meta { text-align: left; }
 .comment-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
 .comment-head:not(:has(.comment-meta)) { justify-content: flex-end; }
 .comment-meta { min-width: 0; overflow-wrap: anywhere; }
@@ -226,30 +228,30 @@
 .detail.detail-page { position: static; top: auto; max-height: none; overflow: visible; border: 0; padding: 0; background: transparent; }
 .detail { container: task-detail / inline-size; }
 .task-detail-heading { display: grid; gap: 6px; min-width: 0; }
-.detail .task-detail-heading h2 { font-size: clamp(20px, 2.4vw, 26px); font-weight: 680; line-height: 1.25; }
+.detail .task-detail-heading h2 { font-size: clamp(20px, 2.2vw, 24px); font-weight: 680; line-height: 1.25; }
 .task-detail-meta { overflow-wrap: anywhere; }
 .task-detail-overview {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: start;
-  gap: 16px;
+  gap: 12px;
 }
 .task-detail-actions { display: grid; gap: 8px; max-width: 44rem; min-width: 0; }
 .task-detail-body {
   display: grid;
-  gap: 16px;
+  gap: 12px;
   min-width: 0;
-  padding-bottom: 8px;
+  padding-bottom: 4px;
 }
 .task-detail-body > div { min-width: 0; max-width: 44rem; }
-.task-detail-body > div + div { border-top: 1px solid hsl(var(--border)); padding-top: 12px; }
+.task-detail-body > div + div { border-top: 1px solid hsl(var(--border)); padding-top: 10px; }
 .task-detail-body h3 { margin: 0 0 4px; font-size: 13px; font-weight: 650; }
-.task-detail-body p { font-size: 14px; line-height: 1.65; }
+.task-detail-body p { font-size: 13px; line-height: 1.6; }
 @container task-detail (min-width: 900px) {
   .task-detail-overview:has(.task-detail-body) {
     grid-template-columns: minmax(0, 1fr) clamp(340px, 34%, 400px);
     grid-template-areas: "body actions";
-    gap: 24px;
+    gap: 20px;
   }
   .task-detail-overview:has(.task-detail-body) > .task-detail-actions { grid-area: actions; }
   .task-detail-body { grid-area: body; }

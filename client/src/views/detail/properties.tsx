@@ -9,6 +9,7 @@ import type { ProjectDto, TaskDto } from "@shared/dto/task";
 import type { TaskStageDto, WorkflowTemplateDto } from "@shared/dto/workflow";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
+import { Select } from "@/components/ui/select";
 import { api } from "@/lib/api";
 import { dispatchLabel, errorText, taskPriorityLabel, taskStatusLabel } from "@/lib/labels";
 import { projectOptionText } from "@/lib/project-label";
@@ -110,38 +111,38 @@ export function PropertiesPanel({
         <Field label={t("title")}><input name="title" defaultValue={task.title} /></Field>
         <div className="split">
           <Field label={t("project")}>
-            <select name="projectId" value={projectEdit} onChange={(event) => setProjectEdit(event.target.value)}>
+            <Select name="projectId" value={projectEdit} onChange={(event) => setProjectEdit(event.target.value)}>
               {projects.map((project) => <option key={project.id} value={project.id}>{projectOptionText(project.name, project.isDefault, t("defaultProjectMark"))}</option>)}
-            </select>
+            </Select>
           </Field>
           {locked ? <p className="tiny">{t("completedWorkflowTasksCannotChange")}</p> : (
             <Field label={t("status")}>
-              <select name="status" value={statusEdit ?? task.status} onChange={(event) => setStatusEdit(event.target.value === task.status ? null : event.target.value)}>
+              <Select name="status" value={statusEdit ?? task.status} onChange={(event) => setStatusEdit(event.target.value === task.status ? null : event.target.value)}>
                 {task.status === "done" ? <option value="done" disabled>{t("currentValue", taskStatusLabel("done", language))}</option> : null}
                 {TASK_STATUSES.filter((status) => status !== "done" && status !== "closed").map((status) => (
                   <option key={status} value={status} disabled={stages.length > 0 && status === "awaiting_review"}>
                     {taskStatusLabel(status, language)}{stages.length > 0 && status === "awaiting_review" ? t("managedByWorkflow") : ""}
                   </option>
                 ))}
-              </select>
+              </Select>
             </Field>
           )}
         </div>
         {unboundEditable ? <Field label={t("workflowTemplate")}>
-          <select name="templateId" aria-label={t("workflowTemplate")} value={knownTemplate} disabled={!templatesReady} onChange={(event) => setTemplateEdit(event.target.value)}>
+          <Select name="templateId" aria-label={t("workflowTemplate")} value={knownTemplate} disabled={!templatesReady} onChange={(event) => setTemplateEdit(event.target.value)}>
             <option value="">{projectDefaultTemplateId
               ? defaultTemplate ? t("followProjectDefaultNow", defaultTemplate.name) : t("followProjectDefault")
               : t("noTemplatePreference")}</option>
             {task.templateId && !templates.some((item) => item.id === task.templateId)
               ? <option value={task.templateId} disabled>{preferenceLabel}</option> : null}
             {templates.map((item) => <option key={item.id} value={item.id}>{item.name}{item.id === projectDefaultTemplateId ? t("projectDefault") : ""}</option>)}
-          </select>
+          </Select>
         </Field> : null}
         <Field label={t("nextStep")}><input name="nextAction" defaultValue={task.nextAction} /></Field>
         <Field label={t("taskPriority")}>
-          <select name="priority" aria-label={t("taskPriority")} defaultValue={task.priority ?? "none"}>
+          <Select name="priority" aria-label={t("taskPriority")} defaultValue={task.priority ?? "none"}>
             {TASK_PRIORITIES.map((item) => <option key={item} value={item}>{taskPriorityLabel(item, language)}</option>)}
-          </select>
+          </Select>
         </Field>
         <Field label={t("description")}><textarea name="description" defaultValue={task.description} /></Field>
         <Field label={t("acceptanceCriteria")}><textarea name="acceptanceCriteria" defaultValue={task.acceptanceCriteria} /></Field>
@@ -232,14 +233,14 @@ function LegacyDispatch({
         if (connectionId && agentId) void onAct(`/api/tasks/${taskId}/associations`, { connectionId, agentId });
       }}>
         <Field label={t("linkFromLiveDirectory")}>
-          <select value={value} onChange={(event) => setValue(event.target.value)}>
+          <Select value={value} onChange={(event) => setValue(event.target.value)}>
             <option value="">{options.length ? t("chooseSession") : t("noLiveSessions")}</option>
             {options.map((option) => (
               <option key={`${option.connection.id}:${option.agent.id}`} value={`${option.connection.id}|${option.agent.id}`}>
                 {option.connection.name} · {option.agent.title || option.agent.id}
               </option>
             ))}
-          </select>
+          </Select>
         </Field>
         <Button type="submit" variant="outline" size="sm" disabled={!value}>{t("linkWithoutSending")}</Button>
       </form>
@@ -250,10 +251,10 @@ function LegacyDispatch({
         void onAct(`/api/tasks/${taskId}/dispatch`, { connectionId, agentId, idempotencyKey, allowInterrupt });
       }}>
         <Field label={t("dispatchToALinkedSession")}>
-          <select value={target} onChange={(event) => setTarget(event.target.value)}>
+          <Select value={target} onChange={(event) => setTarget(event.target.value)}>
             {associations.length === 0 ? <option value="">{t("linkASessionFirst")}</option> : null}
             {associations.map((link) => <option key={link.id} value={`${link.connectionId}|${link.agentId}`}>{link.agentTitle}</option>)}
-          </select>
+          </Select>
         </Field>
         <label className="tiny"><input type="checkbox" checked={allowInterrupt} onChange={(event) => setAllowInterrupt(event.target.checked)} />{t("explicitlyInterrupt")}</label>
         <Button type="submit" disabled={!target}>{t("dispatchTask")}</Button>

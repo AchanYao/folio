@@ -1,7 +1,9 @@
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { StageKind } from "@shared/vocab";
 import { Button } from "@/components/ui/button";
+import { Disclosure } from "@/components/ui/disclosure";
 import { Field } from "@/components/ui/field";
+import { Select } from "@/components/ui/select";
 import { catalogProjects } from "@/lib/catalog-projects";
 import { formatWhen } from "@/lib/format";
 import { useLanguage, useTranslator } from "@/lib/language";
@@ -61,10 +63,10 @@ export function StageEditor({
   const projects = catalog?.source === "live" ? catalogProjects(catalog) : [];
   const choices = modelChoices(catalog);
   const rejectTarget = <Field label={t("templateDefaultReject")}>
-    <select aria-label={t("templateDefaultReject")} value={earlier.some((item) => item.key === stage.defaultRejectKey) ? stage.defaultRejectKey ?? "" : ""} onChange={(event) => onChange({ defaultRejectKey: event.target.value || null })}>
+    <Select aria-label={t("templateDefaultReject")} value={earlier.some((item) => item.key === stage.defaultRejectKey) ? stage.defaultRejectKey ?? "" : ""} onChange={(event) => onChange({ defaultRejectKey: event.target.value || null })}>
       <option value="">{t("templateRejectUnspecified")}</option>
       {earlier.map((item, itemIndex) => <option key={item.key} value={item.key}>{itemIndex + 1}. {item.name || t("templateUnnamed")}</option>)}
-    </select>
+    </Select>
   </Field>;
   const draggedCandidate = candidateReorder.sourceId == null ? -1 : stage.candidates.findIndex((item) => item.key === candidateReorder.sourceId);
   return (
@@ -80,9 +82,9 @@ export function StageEditor({
       <div className="split stage-pair">
         <Field label={t("templateStageName")} required><input required value={stage.name} onChange={(event) => onChange({ name: event.target.value })} /></Field>
         <Field label={t("templateStageKind")} required>
-          <select value={stage.kind} onChange={(event) => onChange({ kind: event.target.value as StageKind })}>
+          <Select value={stage.kind} onChange={(event) => onChange({ kind: event.target.value as StageKind })}>
             {(["agent", "human_only", "delay"] as const).map((kind) => <option key={kind} value={kind}>{stageKindLabel(kind, language)}</option>)}
-          </select>
+          </Select>
         </Field>
       </div>
       {stage.kind === "human_only" ? (
@@ -145,18 +147,17 @@ export function StageEditor({
           <Field label={t("templateRolePrompt")}>
             <textarea className="prompt-compact" rows={3} value={stage.promptTemplate} onChange={(event) => onChange({ promptTemplate: event.target.value })} />
           </Field>
-          <details className="stage-advanced">
-            <summary>{advancedSummary(stage, followerName, connections, projects, earlier, language)}</summary>
+          <Disclosure className="stage-advanced" summary={advancedSummary(stage, followerName, connections, projects, earlier, language)}>
             <div className="stack">
               <Field label={t("templateOverrideConnection")}>
-                <select value={stage.connectionId} onChange={(event) => onChange({ connectionId: event.target.value })}>
+                <Select value={stage.connectionId} onChange={(event) => onChange({ connectionId: event.target.value })}>
                   <option value="">{t("templateUseProjectConnection")}</option>
                   {connections.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-                </select>
+                </Select>
               </Field>
               {catalog && catalog.source !== "live" ? <p className="tiny">{t("templateProjectsNotInSnapshot")}</p> : null}
               <Field label={t("templateChooseProject")}>
-                <select aria-label={t("templateChooseProject")} value={projects.find((item) => item.rootPath === stage.cwd)?.id ?? ""} onChange={(event) => {
+                <Select aria-label={t("templateChooseProject")} value={projects.find((item) => item.rootPath === stage.cwd)?.id ?? ""} onChange={(event) => {
                   const id = event.target.value;
                   if (!id) {
                     if (projects.some((item) => item.rootPath === stage.cwd)) onChange({ cwd: "" });
@@ -167,7 +168,7 @@ export function StageEditor({
                 }}>
                   <option value="">{t("templateProjectUnbound")}</option>
                   {projects.map((item) => <option key={item.id} value={item.id}>{item.name} — {item.rootPath}</option>)}
-                </select>
+                </Select>
               </Field>
               <Field label={t("templateCustomDirectory")}>
                 <input value={stage.cwd} placeholder={t("templateProjectDefaultDirectory")} onChange={(event) => onChange({ cwd: event.target.value })} />
@@ -187,22 +188,22 @@ export function StageEditor({
                     onChange={(event) => onChange({ timeoutAmount: event.target.value })} />
                 </Field>
                 <Field label={t("templateTimeoutUnit")}>
-                  <select aria-label={t("templateTimeoutUnit")} disabled={stage.timeoutAmount.trim() === ""} value={stage.timeoutUnit}
+                  <Select aria-label={t("templateTimeoutUnit")} disabled={stage.timeoutAmount.trim() === ""} value={stage.timeoutUnit}
                     onChange={(event) => onChange({ timeoutUnit: event.target.value as StageDraft["timeoutUnit"] })}>
                     <option value="seconds">{t("templateTimeoutSeconds")}</option>
                     <option value="minutes">{t("templateTimeoutMinutes")}</option>
                     <option value="hours">{t("templateTimeoutHours")}</option>
                     <option value="days">{t("templateTimeoutDays")}</option>
-                  </select>
+                  </Select>
                 </Field>
               </div>
               {stage.timeoutAmount.trim() !== "" ? (
                 <Field label={t("templateTimeoutEscalation")}>
-                  <select aria-label={t("templateTimeoutEscalation")} value={stage.timeoutEscalation}
+                  <Select aria-label={t("templateTimeoutEscalation")} value={stage.timeoutEscalation}
                     onChange={(event) => onChange({ timeoutEscalation: event.target.value as StageDraft["timeoutEscalation"] })}>
                     <option value="inbox">{t("templateTimeoutInbox")}</option>
                     <option value="inbox_and_notify">{t("templateTimeoutInboxNotify")}</option>
-                  </select>
+                  </Select>
                 </Field>
               ) : null}
               <div className="split">
@@ -218,7 +219,7 @@ export function StageEditor({
                 </Field>
               </div>
             </div>
-          </details>
+          </Disclosure>
         </>
       ) : null}
       {stage.kind === "delay" ? (

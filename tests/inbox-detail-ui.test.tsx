@@ -263,19 +263,14 @@ it("keeps list and detail scroll when the inbox polls", async () => {
   await clickRow("a");
   const list = document.querySelector<HTMLElement>(".inbox-master");
   const detail = document.querySelector<HTMLElement>("[data-inbox-panel]");
-  const feed = document.querySelector<HTMLElement>(".activity");
-  expect(list && detail && feed).toBeTruthy();
+  expect(list && detail).toBeTruthy();
   Object.defineProperty(list!, "scrollHeight", { configurable: true, value: 800 });
   Object.defineProperty(detail!, "scrollHeight", { configurable: true, value: 900 });
-  Object.defineProperty(feed!, "scrollHeight", { configurable: true, value: 700 });
-  Object.defineProperty(feed!, "clientHeight", { configurable: true, value: 100 });
   list!.scrollTop = 40;
   detail!.scrollTop = 55;
-  feed!.scrollTop = 12;
   await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
   expect(list!.scrollTop).toBe(40);
   expect(detail!.scrollTop).toBe(55);
-  expect(feed!.scrollTop).toBe(12);
 });
 
 it("closes the current inbox task and then opens the next one", async () => {
@@ -461,22 +456,26 @@ it("loads earlier activity in batches and defers offscreen attachment bytes", as
     body: `记录 ${index}`, mentions: [], notifications: [], createdAt: new Date(Date.parse(createdAt) + index * 1000).toISOString(),
   }));
   const host = document.createElement("div");
+  host.className = "content";
   document.body.append(host);
   root = createRoot(host);
   await act(async () => root?.render(
     <ActivityPanel taskId="tsk_1" comments={comments} activity={[]} onChanged={() => {}} />,
   ));
-  expect(document.querySelectorAll(".activity-bubble")).toHaveLength(20);
+  expect(document.querySelectorAll(".activity-entry")).toHaveLength(20);
   expect(document.querySelector(".inbox-earlier")?.textContent).toContain("还有 4 条");
   const feed = document.querySelector<HTMLElement>(".activity");
-  Object.defineProperty(feed!, "scrollHeight", { configurable: true, value: 900 });
-  Object.defineProperty(feed!, "clientHeight", { configurable: true, value: 120 });
-  feed!.scrollTop = 30;
+  expect(feed!.getAttribute("tabindex")).toBeNull();
+  let heightReads = 0;
+  Object.defineProperty(host, "scrollHeight", { configurable: true, get: () => (heightReads++ === 0 ? 900 : 1200) });
+  host.scrollTop = 30;
   const extra = [...comments, { ...comments[0]!, id: "cmt_extra", body: "后来的记录", createdAt: "2026-12-14T01:00:00.000Z" }];
   await act(async () => root?.render(<ActivityPanel taskId="tsk_1" comments={extra} activity={[]} onChanged={() => {}} />));
-  expect(feed!.scrollTop).toBe(30);
+  expect(host.scrollTop).toBe(30);
+  heightReads = 0;
   await act(async () => document.querySelector<HTMLButtonElement>(".inbox-earlier")?.click());
-  expect(document.querySelectorAll(".activity-bubble")).toHaveLength(25);
+  expect(document.querySelectorAll(".activity-entry")).toHaveLength(25);
+  expect(host.scrollTop).toBe(330);
 
   let observed = false;
   class FakeObserver {

@@ -4,7 +4,9 @@ import type { ConnectionDto } from "@shared/dto/connection";
 import type { ScheduleSummaryDto } from "@shared/dto/schedules";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { Disclosure } from "@/components/ui/disclosure";
 import { Field } from "@/components/ui/field";
+import { Select } from "@/components/ui/select";
 import { api } from "@/lib/api";
 import { catalogProjects } from "@/lib/catalog-projects";
 import { errorText } from "@/lib/labels";
@@ -147,18 +149,18 @@ export function ScheduleForm({
         : t("scheduleNewAgentDescription")}>
       <form className="form-grid" onSubmit={(event) => void save(event)}>
         <Field label={t("setupProposalHost")} required>
-          <select aria-label={t("scheduleTargetHost")} value={draft.connectionId} disabled={mode === "edit"} onChange={(event) => changeConnection(event.target.value)}>
+          <Select aria-label={t("scheduleTargetHost")} value={draft.connectionId} disabled={mode === "edit"} onChange={(event) => changeConnection(event.target.value)}>
             <option value="">{t("scheduleChooseOnlineHost")}</option>
             {choices.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select>
+          </Select>
         </Field>
         {catalogError ? <p className="note bad">{display(catalogError, language)}</p> : null}
         {mode === "create" ? (
           <Field label={t("scheduleTarget")} required>
-            <select aria-label={t("scheduleTargetKind")} value={draft.targetKind} onChange={(event) => setDraft({ ...draft, targetKind: event.target.value === "agent" ? "agent" : "new-agent" })}>
+            <Select aria-label={t("scheduleTargetKind")} value={draft.targetKind} onChange={(event) => setDraft({ ...draft, targetKind: event.target.value === "agent" ? "agent" : "new-agent" })}>
               <option value="new-agent">{t("scheduleNewAgent")}</option>
               <option value="agent">{t("scheduleExistingAgent")}</option>
-            </select>
+            </Select>
           </Field>
         ) : null}
         {agentLocked && target ? (
@@ -234,50 +236,49 @@ export function ScheduleForm({
           <>
             <Field label={t("modelSwitchModel")} required hint={draft.provider.startsWith("omp/") || draft.provider === "omp" ? t("scheduleOmpModeHint") : undefined}>
               {modelOptions.length > 0 ? (
-                <select aria-label={t("modelSwitchModel")} value={draft.provider} onChange={(event) => setProvider(event.target.value)}>
+                <Select aria-label={t("modelSwitchModel")} value={draft.provider} onChange={(event) => setProvider(event.target.value)}>
                   <option value="">{t("scheduleChooseModel")}</option>
                   {modelOptions.map((item) => <option key={item} value={item}>{item}</option>)}
-                </select>
+                </Select>
               ) : (
                 <input aria-label={t("modelSwitchModel")} value={draft.provider} placeholder="omp/viate/grok-4.7" onChange={(event) => setProvider(event.target.value)} />
               )}
             </Field>
             <Field label={t("scheduleMode")}>
               {located.provider ? (
-                <select aria-label={t("scheduleMode")} value={draft.modeId} onChange={(event) => setDraft({ ...draft, modeId: event.target.value })}>
+                <Select aria-label={t("scheduleMode")} value={draft.modeId} onChange={(event) => setDraft({ ...draft, modeId: event.target.value })}>
                   <option value="">{t("defaultProjectBadge")}</option>
                   {located.provider.modes.map((item) => <option key={item.id} value={item.id}>{item.label || item.id}</option>)}
-                </select>
+                </Select>
               ) : <input aria-label={t("scheduleMode")} value={draft.modeId} onChange={(event) => setDraft({ ...draft, modeId: event.target.value })} />}
             </Field>
             <Field label={t("scheduleThinking")}>
               {located.model ? (
-                <select aria-label={t("scheduleThinking")} value={draft.thinkingOptionId} onChange={(event) => setDraft({ ...draft, thinkingOptionId: event.target.value })}>
+                <Select aria-label={t("scheduleThinking")} value={draft.thinkingOptionId} onChange={(event) => setDraft({ ...draft, thinkingOptionId: event.target.value })}>
                   <option value="">{t("defaultProjectBadge")}</option>
                   {(located.model.thinkingOptions ?? []).map((item) => <option key={item.id} value={item.id}>{item.label || item.id}</option>)}
-                </select>
+                </Select>
               ) : <input aria-label={t("scheduleThinking")} value={draft.thinkingOptionId} onChange={(event) => setDraft({ ...draft, thinkingOptionId: event.target.value })} />}
             </Field>
             <Field label={t("scheduleWorkingDirectory")} required>
-              <select aria-label={t("scheduleRegisteredProjects")} value={projects.some((item) => item.rootPath === draft.cwd) ? draft.cwd : ""} onChange={(event) => setDraft({ ...draft, cwd: event.target.value })}>
+              <Select aria-label={t("scheduleRegisteredProjects")} value={projects.some((item) => item.rootPath === draft.cwd) ? draft.cwd : ""} onChange={(event) => setDraft({ ...draft, cwd: event.target.value })}>
                 <option value="">{t("schedulePickProjectPath")}</option>
                 {projects.map((item) => <option key={item.id} value={item.rootPath}>{item.name}</option>)}
-              </select>
+              </Select>
               <input aria-label={t("scheduleWorkingDirectory")} value={draft.cwd} onChange={(event) => setDraft({ ...draft, cwd: event.target.value })} />
             </Field>
           </>
         )}
-        <details>
-          <summary>{t("scheduleAdvanced")}</summary>
+        <Disclosure summary={t("scheduleAdvanced")}>
           <div className="form-grid">
             {hideNewAgentFields ? null : (
               <>
                 <Field label={t("scheduleIsolation")}>
-                  <select value={draft.isolation} onChange={(event) => setDraft({ ...draft, isolation: event.target.value as Draft["isolation"] })}>
+                  <Select value={draft.isolation} onChange={(event) => setDraft({ ...draft, isolation: event.target.value as Draft["isolation"] })}>
                     <option value="">{t("defaultProjectBadge")}</option>
                     <option value="local">local</option>
                     <option value="worktree">worktree</option>
-                  </select>
+                  </Select>
                 </Field>
                 <label className="tiny"><input type="checkbox" checked={draft.archiveOnFinish} onChange={(event) => setDraft({ ...draft, archiveOnFinish: event.target.checked })} /> {t("scheduleArchiveOnFinish")}</label>
               </>
@@ -286,7 +287,7 @@ export function ScheduleForm({
             <Field label={t("scheduleExpires")} hint={t("scheduleExpiresHint")}><input value={draft.expiresAt} onChange={(event) => setDraft({ ...draft, expiresAt: event.target.value })} /></Field>
             {mode === "create" ? <label className="tiny"><input type="checkbox" checked={draft.runOnCreate} onChange={(event) => setDraft({ ...draft, runOnCreate: event.target.checked })} /> {t("scheduleRunOnCreate")}</label> : null}
           </div>
-        </details>
+        </Disclosure>
         {error ? <p className="note bad">{display(error, language)}</p> : null}
         <div className="detail-actions">
           <Button type="button" variant="outline" onClick={onClose}>{t("cancel")}</Button>

@@ -64,7 +64,7 @@ it("renders two tables in a stored comment without changing its original or meta
   expect(comment.querySelector("ul ul li")?.textContent).toBe("重启");
   expect(comment.querySelector("pre > code")?.textContent).toBe("keep original\n");
   expect(comment.querySelector(".activity-markdown > p:last-child")?.textContent).toBe("预览进程已停。");
-  const meta = `审阅者 · 评论 · ${formatWhen(commentAt)}`;
+  const meta = `审阅者 · 人工 · ${formatWhen(commentAt)}`;
   expect(comment.querySelector(".comment-meta")?.textContent).toBe(meta);
 
   await act(async () => comment.querySelector<HTMLButtonElement>('[aria-label="编辑评论"]')!.click());
@@ -145,7 +145,7 @@ it("renders the same Markdown structure in comments and flow records without cha
   ].join("\n");
   const rows = await render(markdown, `实现已交付。\n\n${markdown}`);
   expect(rows.map((row) => row.querySelector(".tiny")?.textContent)).toEqual([
-    `审阅者 · 评论 · ${formatWhen(commentAt)}`,
+    `审阅者 · 人工 · ${formatWhen(commentAt)}`,
     `实现代理 · 流程 · ${formatWhen(flowAt)}`,
   ]);
   for (const row of rows) {

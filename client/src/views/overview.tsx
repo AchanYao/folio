@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { OnboardingBanner } from "@/components/onboarding-banner";
 import { Dialog } from "@/components/ui/dialog";
 import { ConstraintField, Field } from "@/components/ui/field";
+import { Select } from "@/components/ui/select";
 import { WorktreeBaseField } from "@/components/worktree-base-field";
 import { ApiError, api } from "@/lib/api";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
@@ -520,22 +521,22 @@ function ProjectEditor({
           <ConstraintField label={t("name")}><input name="name" required defaultValue={project.name} /></ConstraintField>
           <Field label={t("summary")}><input name="summary" defaultValue={project.summary} /></Field>
           <Field label={t("defaultTemplate")}>
-            <select name="defaultTemplateId" value={templateId} onChange={(event) => setTemplateId(event.target.value)}>
+            <Select name="defaultTemplateId" value={templateId} onChange={(event) => setTemplateId(event.target.value)}>
               <option value="">{t("noDefaultTemplate")}</option>
               {templateId && !templates.some((item) => item.id === templateId) ? (
                 <option value={templateId}>{templatesLoaded ? t("currentTemplateIsUnavailable") : t("currentTemplateIsNotLoaded")}</option>
               ) : null}
               {templates.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select>
+            </Select>
           </Field>
           <Field label={t("defaultPaseoConnection")}>
-            <select name="defaultConnectionId" value={connectionId} onChange={(event) => setConnectionId(event.target.value)}>
+            <Select name="defaultConnectionId" value={connectionId} onChange={(event) => setConnectionId(event.target.value)}>
               <option value="">{t("noDefaultConnection")}</option>
               {connections.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select>
+            </Select>
           </Field>
           <Field label={t("linkAPaseoProject")} hint={t("optional")}>
-            <select aria-label={t("linkAPaseoProject")} value={cwdProjects.find((item) => item.rootPath === defaultCwd)?.id ?? ""} onChange={(event) => {
+            <Select aria-label={t("linkAPaseoProject")} value={cwdProjects.find((item) => item.rootPath === defaultCwd)?.id ?? ""} onChange={(event) => {
               const id = event.target.value;
               if (!id) {
                 if (cwdProjects.some((item) => item.rootPath === defaultCwd)) setDefaultCwd("");
@@ -546,7 +547,7 @@ function ProjectEditor({
             }}>
               <option value="">{t("doNotLink")}</option>
               {cwdProjects.map((item) => <option key={item.id} value={item.id}>{item.name} — {item.rootPath}</option>)}
-            </select>
+            </Select>
           </Field>
           <Field label={t("defaultWorkingDirectory")} hint={t("canBeEditedManually")}>
             <input name="defaultCwd" value={defaultCwd} placeholder={t("optionalEachStageCanOverride")} onChange={(event) => setDefaultCwd(event.target.value)} />

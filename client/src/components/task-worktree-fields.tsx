@@ -2,6 +2,7 @@ import type { ProjectDto } from "@shared/dto/task";
 import type { TaskStageDto, WorkflowTemplateDto } from "@shared/dto/workflow";
 import { WorktreeBaseField } from "@/components/worktree-base-field";
 import { Field } from "@/components/ui/field";
+import { Select } from "@/components/ui/select";
 import { useTranslator } from "@/lib/language";
 
 export type WorktreeMode = "follow" | "on" | "off";
@@ -56,11 +57,11 @@ export function TaskWorktreeFields({
   return (
     <>
       <Field label={t("worktreeMode")}>
-        <select aria-label={t("worktreeMode")} value={mode} onChange={(event) => onMode(event.target.value as WorktreeMode)}>
+        <Select aria-label={t("worktreeMode")} value={mode} onChange={(event) => onMode(event.target.value as WorktreeMode)}>
           <option value="follow">{t("followProjectWorktree", current)}</option>
           <option value="on">{t("worktreeOn")}</option>
           <option value="off">{t("worktreeOff")}</option>
-        </select>
+        </Select>
       </Field>
       {enabled ? (
         <WorktreeBaseField
@@ -72,9 +73,9 @@ export function TaskWorktreeFields({
         />
       ) : (
         <Field label={t("worktreeBaseBranch")} hint={t("worktreeBaseUnused")}>
-          <select aria-label={t("worktreeBaseBranch")} value="" disabled>
+          <Select aria-label={t("worktreeBaseBranch")} value="" disabled>
             <option value="">{emptyLabel}</option>
-          </select>
+          </Select>
         </Field>
       )}
       {enabled && missingDir ? <p className="note">{t("worktreeBaseNeedsProjectDir")}</p> : null}

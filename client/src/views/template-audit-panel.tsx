@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Disclosure } from "@/components/ui/disclosure";
 import { api } from "@/lib/api";
 import { errorText } from "@/lib/labels";
 import { display, translate, type DisplayText, type Language } from "@/lib/messages";
@@ -39,10 +40,9 @@ export function TemplateAuditPanel({ templateId, language }: { templateId: strin
       {error ? <p className="note bad" role="alert">{display(error, language)}</p> : null}
       {rows == null && !error ? <p className="tiny">{translate(language, "templateAuditLoading")}</p> : null}
       {rows?.length === 0 ? <p className="tiny">{translate(language, "templateAuditEmpty")}</p> : null}
-      {rows?.map((row) => <details key={row.id}>
-        <summary>{row.createdAt} · {row.actorName} · {row.origin} · {row.action}</summary>
+      {rows?.map((row) => <Disclosure key={row.id} summary={<>{row.createdAt} · {row.actorName} · {row.origin} · {row.action}</>}>
         <pre className="break tiny">{JSON.stringify(row.diff, null, 2)}</pre>
-      </details>)}
+      </Disclosure>)}
     </div> : null}
   </section>;
 }

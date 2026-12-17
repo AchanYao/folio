@@ -5,6 +5,7 @@ import { useState, type ReactNode } from "react";
 import { rejectHardLimit } from "@shared/reject-policy";
 import type { StageRunDto, TaskStageDto } from "@shared/dto/workflow";
 import { Button } from "@/components/ui/button";
+import { Disclosure } from "@/components/ui/disclosure";
 import { ApiError } from "@/lib/api";
 import { elapsedMs, formatDuration, formatPercent, formatTokenCount, formatUsd, formatWhen } from "@/lib/format";
 import { errorText, runStatusLabel, stageKindLabel, stageStatusLabel } from "@/lib/labels";
@@ -91,12 +92,12 @@ export function Pipeline({
             <div className="chips"><strong>{featured ? `${current ? t("currentAttempt") : t("latestRun")} · ${runStatusLabel(featured.status, language)}` : t("notRunYet")}</strong>{featured && <span className="tiny">{t("attemptAndTime", featured.attempt, formatWhen(featured.finishedAt ?? featured.startedAt, language))}</span>}</div>
             {featured && <>
               {featuredText && <p className="break">{featuredText}</p>}
-              <details><summary>{t("runInformation")}</summary><RunInfo run={featured} omit={featuredText} errorShownAbove={featured.id === featuredErrorRunId} /></details>
+              <Disclosure summary={t("runInformation")}><RunInfo run={featured} omit={featuredText} errorShownAbove={featured.id === featuredErrorRunId} /></Disclosure>
             </>}
           </div>}
           <div className="console-block"><header><h4>{t("runHistory")}</h4><small>{t("attemptCount", history.length)}</small></header>
             {history.length === 0 && <p className="tiny">{t("noPreviousAttemptsYet")}</p>}
-            {history.map((run) => <details className="history-run" key={run.id}><summary><span className="mono">#{number(run.attempt)}</span>&#x3000;{runStatusLabel(run.status, language)}&#x3000;<span className="tiny">{run.provider}</span></summary><RunInfo run={run} errorShownAbove={run.id === featuredErrorRunId} /></details>)}
+            {history.map((run) => <Disclosure className="history-run" key={run.id} summary={<><span className="mono">#{number(run.attempt)}</span>&#x3000;{runStatusLabel(run.status, language)}&#x3000;<span className="tiny">{run.provider}</span></>}><RunInfo run={run} errorShownAbove={run.id === featuredErrorRunId} /></Disclosure>)}
           </div>
           {open.kind === "agent" && <PolicySection stage={open} target={target?.name} onSave={onSavePolicy} readOnly={readOnly} />}
           {open.kind === "agent" && <ConfiguredModels stage={open} />}
@@ -112,20 +113,20 @@ export function Pipeline({
           {archivedStages.map((stage) => {
             const attempts = runs.filter((run) => run.taskStageId === stage.id).sort((a, b) => b.attempt - a.attempt);
             return (
-              <details className="history-run" key={stage.id}>
-                <summary>
+              <Disclosure className="history-run" key={stage.id} summary={
+                <>
                   <strong className="break">{t("previousWorkflowStage", stage.name)}</strong>&#x3000;
                   <span className="tiny">{t("archivedStageState", attempts.length, stageStatusLabel(stage.status, language))}</span>
-                </summary>
+                </>
+              }>
                 {attempts.length === 0
                   ? <p className="tiny">{t("archivedStageNoRuns")}</p>
                   : attempts.map((run) => (
-                    <details className="history-run" key={run.id}>
-                      <summary><span className="mono">#{number(run.attempt)}</span>&#x3000;{runStatusLabel(run.status, language)}&#x3000;<span className="tiny">{formatWhen(run.finishedAt ?? run.startedAt, language)}</span></summary>
+                    <Disclosure className="history-run" key={run.id} summary={<><span className="mono">#{number(run.attempt)}</span>&#x3000;{runStatusLabel(run.status, language)}&#x3000;<span className="tiny">{formatWhen(run.finishedAt ?? run.startedAt, language)}</span></>}>
                       <RunInfo run={run} />
-                    </details>
+                    </Disclosure>
                   ))}
-              </details>
+              </Disclosure>
             );
           })}
         </section>

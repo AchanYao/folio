@@ -2,6 +2,7 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 import { GripVertical } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
+import { Select } from "@/components/ui/select";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { locateModel } from "@/lib/model-catalog";
 import { catalogMismatches } from "./draft";
@@ -48,35 +49,35 @@ export function CandidateRow({
     <div className={`candidate-row${drop ? ` is-drop-${drop}` : ""}${dragging ? " is-reorder-source" : ""}`} data-reorder-id={candidate.key} data-reorder-index={index} data-drop={drop ?? undefined}>
       <Field label={t("templateModelN", index + 1)} required>
         {choices.length > 0 ? (
-          <select aria-label={t("templateModelN", index + 1)} value={candidate.provider} onChange={(event) => onProvider(event.target.value)}>
+          <Select aria-label={t("templateModelN", index + 1)} value={candidate.provider} onChange={(event) => onProvider(event.target.value)}>
             <option value="">{t("templateChooseModel")}</option>
             {candidate.provider && !choices.includes(candidate.provider) ? <option value={candidate.provider}>{candidate.provider}</option> : null}
             {choices.map((item) => <option key={item} value={item}>{item}</option>)}
-          </select>
+          </Select>
         ) : (
           <input aria-label={t("templateModelN", index + 1)} value={candidate.provider} placeholder="omp/viate/grok-4.7" onChange={(event) => onProvider(event.target.value)} />
         )}
       </Field>
       <Field label={t("templateModeColumn")}>
         {located.provider ? (
-          <select aria-label={t("templateModeN", index + 1)} value={candidate.modeId} onChange={(event) => onMode(event.target.value)}>
+          <Select aria-label={t("templateModeN", index + 1)} value={candidate.modeId} onChange={(event) => onMode(event.target.value)}>
             <option value="">{t("templateDefaultOption")}</option>
             {candidate.modeId && !modeKnown ? <option value={candidate.modeId}>{candidate.modeId}</option> : null}
             {located.provider.modes.map((mode) => <option key={mode.id} value={mode.id}>{mode.label || mode.id}</option>)}
-          </select>
+          </Select>
         ) : (
           <input aria-label={t("templateModeN", index + 1)} value={candidate.modeId} onChange={(event) => onMode(event.target.value)} />
         )}
       </Field>
       <Field label={t("templateThinkingColumn")}>
         {located.model && thinkingOptions.length === 0 && !(importing && candidate.thinkingOptionId) ? (
-          <select aria-label={t("templateThinkingN", index + 1)} disabled value=""><option value="">{t("templateNoThinking")}</option></select>
+          <Select aria-label={t("templateThinkingN", index + 1)} disabled value=""><option value="">{t("templateNoThinking")}</option></Select>
         ) : located.model ? (
-          <select aria-label={t("templateThinkingN", index + 1)} value={candidate.thinkingOptionId} onChange={(event) => onThinking(event.target.value)}>
+          <Select aria-label={t("templateThinkingN", index + 1)} value={candidate.thinkingOptionId} onChange={(event) => onThinking(event.target.value)}>
             <option value="">{t("templateDefaultOption")}</option>
             {candidate.thinkingOptionId && !thinkingKnown ? <option value={candidate.thinkingOptionId}>{candidate.thinkingOptionId}</option> : null}
             {thinkingOptions.map((option) => <option key={option.id} value={option.id}>{option.label || option.id}</option>)}
-          </select>
+          </Select>
         ) : (
           <input aria-label={t("templateThinkingN", index + 1)} value={candidate.thinkingOptionId} onChange={(event) => onThinking(event.target.value)} />
         )}

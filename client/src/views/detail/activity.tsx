@@ -7,6 +7,7 @@ import { createPortal } from "react-dom";
 import { Pencil, Trash2 } from "lucide-react";
 import type { ActivityDto, CommentDto, CommentMention, CommentNotification } from "@shared/dto/collaboration";
 import type { TaskStageDto } from "@shared/dto/workflow";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
@@ -67,8 +68,7 @@ export function ActivityPanel({
   const cancelDelete = useRef<HTMLButtonElement>(null);
   const filters = useRef<HTMLDivElement>(null);
   const feed = useRef<HTMLDivElement>(null);
-  const revealCommentId = useRef<string | undefined>(undefined);
-  const scrollReason = useRef<"mount" | "filter" | "post" | null>("mount");
+  const revealTarget = useRef<{ id: string | null; block: "nearest" | "center" } | null>(null);
   const earlierAnchor = useRef<{ height: number; top: number } | null>(null);
   const [hoveredAction, setHoveredAction] = useState<HTMLButtonElement | null>(null);
   const [focusedAction, setFocusedAction] = useState<HTMLButtonElement | null>(null);
@@ -90,39 +90,24 @@ export function ActivityPanel({
     onBlur() { setFocusedAction(null); },
   };
 
-  function scrollToLatest() {
-    const box = feed.current;
-    if (box) box.scrollTop = box.scrollHeight;
-  }
-
   useLayoutEffect(() => {
     const box = feed.current;
     if (!box) return;
     const anchor = earlierAnchor.current;
     if (anchor) {
       earlierAnchor.current = null;
-      box.scrollTop = anchor.top + (box.scrollHeight - anchor.height);
-      return;
+      const port = box.closest<HTMLElement>(".inbox-detail, .content");
+      if (port) port.scrollTop = anchor.top + (port.scrollHeight - anchor.height);
     }
-    const reason = scrollReason.current;
-    scrollReason.current = null;
-    if (reason) {
-      box.scrollTop = box.scrollHeight;
-      return;
-    }
-    const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
-    if (nearBottom) box.scrollTop = box.scrollHeight;
-  }, [taskId, filter, rows, windowSize]);
-
-  useLayoutEffect(() => {
-    const id = revealCommentId.current;
-    if (!id) return;
-    const bubble = feed.current?.querySelector(`[data-comment-id="${CSS.escape(id)}"]`);
-    if (!bubble) return;
-    revealCommentId.current = undefined;
-    // Switching filters can make the feed taller, moving the saved bubble below the outer viewport.
-    bubble.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
-  }, [rows]);
+    const reveal = revealTarget.current;
+    if (!reveal) return;
+    const target = reveal.id
+      ? box.querySelector<HTMLElement>(`[data-comment-id="${CSS.escape(reveal.id)}"]`)
+      : [...box.querySelectorAll<HTMLElement>("[data-comment-id]")].at(-1);
+    if (!target) return;
+    revealTarget.current = null;
+    target.scrollIntoView({ block: reveal.block, inline: "nearest" });
+  }, [rows, windowSize]);
 
   function clearActionHint() {
     setHoveredAction(null);
@@ -131,14 +116,14 @@ export function ActivityPanel({
 
   function changeFilter(next: Filter) {
     clearActionHint();
-    revealCommentId.current = undefined;
-    scrollReason.current = "filter";
+    revealTarget.current = null;
     setFilter(next);
   }
 
   function loadEarlier() {
     const box = feed.current;
-    if (box) earlierAnchor.current = { height: box.scrollHeight, top: box.scrollTop };
+    const port = box?.closest<HTMLElement>(".inbox-detail, .content");
+    if (port) earlierAnchor.current = { height: port.scrollHeight, top: port.scrollTop };
     setWindowSize((size) => size + 20);
   }
 
@@ -167,12 +152,12 @@ export function ActivityPanel({
       setBody("");
       setMentions([]);
       submission.current = null;
-      if (filter === "flow") {
-        revealCommentId.current = result.comment?.id;
-        setFilter("all");
-      }
-      scrollReason.current = "post";
-      scrollToLatest();
+      const switchingFilter = filter === "flow";
+      revealTarget.current = {
+        id: result.comment?.id ?? null,
+        block: switchingFilter ? "center" : "nearest",
+      };
+      if (switchingFilter) setFilter("all");
       const receipts = result.comment?.notifications ?? [];
       notify(receipts.length ? wrapMessage("commentPostedWithNotification", notificationSummary(receipts)) : message("commentPosted"));
       onChanged();
@@ -216,21 +201,22 @@ export function ActivityPanel({
         <button type="button" aria-pressed={filter === "flow"} onClick={() => changeFilter("flow")}>{t("workflowActivity")}</button>
       </div>
       {error ? <p className="note bad">{display(error, language)}</p> : null}
-      <div ref={feed} className="activity" role="log" aria-live="polite" aria-relevant="additions" tabIndex={0}>
+      <div ref={feed} className="activity" role="log" aria-live="polite" aria-relevant="additions">
         {hiddenCount > 0 ? <button type="button" className="linkish inbox-earlier" onClick={loadEarlier}>{t("inboxLoadEarlier", hiddenCount)}</button> : null}
         {groups.length === 0 ? <p className="tiny">{t("noEntriesHereYet")}</p> : groups.map((group) => (
           group.kind === "flow" ? (
-            <article key={group.key} className="activity-flow" data-align="center">
+            <article key={group.key} className="activity-flow" data-actor-kind={group.row.actorType}>
               <div className="tiny comment-meta">{group.row.actorName} · {t("workflow")} · {formatWhen(group.row.at, language)}</div>
               <ActivityMarkdown body={group.row.body} mentions={group.row.mentions} />
             </article>
-          ) : <section key={group.key} className="activity-group" data-actor-kind={group.actorType}
-            data-align={group.actorType === "human" ? "right" : "left"}>
+          ) : <section key={group.key} className="activity-group" data-actor-kind={group.actorType}>
             {group.rows.map((row, index) => (
-              <article key={row.rowKey} className="activity-bubble" data-comment-id={row.commentId}
-                data-first-in-group={index === 0 ? "true" : "false"} data-align={group.actorType === "human" ? "right" : "left"}>
+              <article key={row.rowKey} className="activity-entry" data-comment-id={row.commentId}
+                data-actor-kind={group.actorType} data-first-in-group={index === 0 ? "true" : "false"}>
                 <header className="comment-head">
-                  {index === 0 ? <div className="tiny comment-meta">{row.actorName} · {t("comment")} · {formatWhen(row.at, language)}</div> : null}
+                  {index === 0 ? <div className="tiny comment-meta">
+                    {row.actorName} · <Badge tone="neutral" className="activity-role">{t(group.actorType === "human" ? "commentActorHuman" : group.actorType === "agent" ? "commentActorAgent" : "commentActorSystem")}</Badge> · {formatWhen(row.at, language)}
+                  </div> : null}
                   {!readOnly && editing !== row.commentId ? (
                     <div className="comment-actions" role="group" aria-label={t("commentActions")}>
                       <Button {...hintEvents} type="button" size="sm" variant="outline" className="comment-action" aria-label={t("editComment")}

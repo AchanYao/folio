@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { notify, usePending } from "@/components/ui/feedback";
+import { Select } from "@/components/ui/select";
 import { api } from "@/lib/api";
 import { errorText } from "@/lib/labels";
 import { display, message, type DisplayText } from "@/lib/messages";
@@ -108,7 +109,7 @@ export function ImportTemplateDialog({ onClose, onCloseAutoFocus, onPreview, onI
         }} />
       </Field>
       <Field label={t("templateImportAsUpdate")}>
-        <select value={targetId} disabled={preview.pending} onChange={(event) => {
+        <Select value={targetId} disabled={preview.pending} onChange={(event) => {
           const next = event.target.value;
           setTargetId(next);
           setReview(null);
@@ -119,7 +120,7 @@ export function ImportTemplateDialog({ onClose, onCloseAutoFocus, onPreview, onI
           <option value="">{t("templateImportAsNew")}</option>
           {templates.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           {targetId && !templates.some((item) => item.id === targetId) ? <option value={targetId}>{targetId}</option> : null}
-        </select>
+        </Select>
       </Field>
       {review?.diff ? <TemplateImportDiff language={language} diff={review.diff} impacts={review.impacts ?? null} localOverridePositions={review.localOverridePositions ?? []} /> : null}
       {review ? <div className="detail-actions">

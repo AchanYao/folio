@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { Disclosure } from "@/components/ui/disclosure";
 import { api } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
 import { taskStatusLabel } from "@/lib/labels";
@@ -74,8 +75,8 @@ export function ScheduleDetail({
                       <span className="muted">{formatWhen(run.startedAt, language)} → {run.endedAt ? formatWhen(run.endedAt, language) : t("scheduleNotEnded")}</span>
                     </span>
                     <p className="muted">{t("scheduleTriggered", formatWhen(run.scheduledFor, language), run.agentId || t("scheduleNone"))}</p>
-                    {run.output ? <details><summary>{t("usageOutput")}</summary><pre className="break">{run.output}</pre></details> : null}
-                    {run.error ? <details><summary>{t("scheduleRunError")}</summary><pre className="break">{run.error}</pre></details> : null}
+                    {run.output ? <Disclosure summary={t("usageOutput")}><pre className="break">{run.output}</pre></Disclosure> : null}
+                    {run.error ? <Disclosure summary={t("scheduleRunError")}><pre className="break">{run.error}</pre></Disclosure> : null}
                     {run.importedTask ? (
                       <div className="detail-actions">
                         <span className="muted">{t("scheduleImportedTask", taskStatusLabel(run.importedTask.status, language), run.importedTask.projectName)}</span>

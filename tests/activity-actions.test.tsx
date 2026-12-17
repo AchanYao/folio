@@ -44,13 +44,16 @@ async function setup(language: "en" | "zh-CN" = "en", options: {
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response("{}"));
   vi.stubGlobal("fetch", fetch);
   const onChanged = vi.fn();
-  root = createRoot(document.body.appendChild(document.createElement("div")));
+  const host = document.createElement("div");
+  host.className = "content";
+  document.body.append(host);
+  root = createRoot(host);
   await act(async () => root?.render(<LanguageProvider><ActivityPanel
     taskId={taskId} comments={options.comments ?? comments} stages={options.stages ?? stages}
     commentStageIds={options.commentStageIds} readOnly={options.readOnly} onChanged={onChanged}
     activity={options.activity === false ? [] : [{ id: "act_1", taskId, kind: "delivered", actorType: "agent", actorName: "flow actor", body: "A flow record", createdAt }]}
   /></LanguageProvider>));
-  const [human, agent, system] = [...document.querySelectorAll<HTMLElement>("article.activity-bubble")];
+  const [human, agent, system] = [...document.querySelectorAll<HTMLElement>("article.activity-entry")];
   return { human: human!, agent: agent!, system: system!, fetch, onChanged };
 }
 
@@ -305,8 +308,8 @@ it.each([
   ["zh-CN", { status: "failed", reason: "rejected" }, "宿主机拒绝"],
 ] as const)("renders the stored delivery outcome in the timeline (%s, %j)", async (language, result, text) => {
   await setup(language, { comments: [{ ...comments[0]!, notifications: [{ stageId: "earlier", stageName: "Review", stagePosition: 0, ...result }] }] });
-  expect(document.querySelector("article.activity-bubble")?.textContent).toContain(text);
-  expect(document.querySelector("article.activity-bubble")?.textContent).toContain("Review");
+  expect(document.querySelector("article.activity-entry")?.textContent).toContain(text);
+  expect(document.querySelector("article.activity-entry")?.textContent).toContain("Review");
 });
 
 it("renders one receipt row per notified stage", async () => {
@@ -327,7 +330,7 @@ it("renders one receipt row per notified stage", async () => {
   ]);
 });
 
-it("groups consecutive comments by the same author inside a short window and aligns by actor", async () => {
+it("groups consecutive comments by the same author inside a short window in one left-aligned timeline", async () => {
   const at = (minutes: number) => new Date(Date.UTC(2026, 5, 1, 10, minutes)).toISOString();
   const grouped: CommentDto[] = [
     { ...comments[0]!, id: "c1", body: "first", createdAt: at(0) },
@@ -340,13 +343,13 @@ it("groups consecutive comments by the same author inside a short window and ali
   const groups = [...document.querySelectorAll<HTMLElement>(".activity-group")];
   expect(groups).toHaveLength(4);
   expect(groups.map((group) => group.dataset.actorKind)).toEqual(["human", "human", "agent", "system"]);
-  expect(groups.map((group) => group.dataset.align)).toEqual(["right", "right", "left", "left"]);
-  expect(groups.map((group) => group.querySelectorAll("article.activity-bubble").length)).toEqual([2, 1, 1, 1]);
+  expect(groups.every((group) => group.dataset.align === undefined)).toBe(true);
+  expect(groups.map((group) => group.querySelectorAll("article.activity-entry").length)).toEqual([2, 1, 1, 1]);
   expect(document.querySelectorAll(".comment-meta")).toHaveLength(4);
-  expect(document.querySelectorAll('article.activity-bubble[data-first-in-group="true"]')).toHaveLength(4);
-  expect(document.querySelectorAll('article.activity-bubble[data-first-in-group="false"]')).toHaveLength(1);
-  const bubbles = [...document.querySelectorAll<HTMLElement>("article.activity-bubble")].map((bubble) => bubble.dataset.commentId);
-  expect(bubbles).toEqual(["c1", "c2", "c3", "c4", "c5"]);
+  expect(document.querySelectorAll('article.activity-entry[data-first-in-group="true"]')).toHaveLength(4);
+  expect(document.querySelectorAll('article.activity-entry[data-first-in-group="false"]')).toHaveLength(1);
+  const entries = [...document.querySelectorAll<HTMLElement>("article.activity-entry")].map((entry) => entry.dataset.commentId);
+  expect(entries).toEqual(["c1", "c2", "c3", "c4", "c5"]);
   const text = feed().textContent ?? "";
   expect(text.match(/human author/g)).toHaveLength(2);
   expect(text.match(/agent author/g)).toHaveLength(1);
@@ -355,12 +358,13 @@ it("groups consecutive comments by the same author inside a short window and ali
   expect(text).toContain("second");
 });
 
-it("keeps workflow rows centered and outside comment groups", async () => {
+it("keeps workflow rows as lightweight left-aligned entries outside comment groups", async () => {
   await setup("en", { comments: [comments[0]!] });
   const flow = document.querySelector<HTMLElement>(".activity-flow")!;
-  expect(flow.dataset.align).toBe("center");
+  expect(flow.dataset.align).toBeUndefined();
+  expect(flow.dataset.actorKind).toBe("agent");
   expect(flow.textContent).toContain("flow actor · Workflow");
-  expect(flow.querySelector("article, .activity-bubble")).toBeNull();
+  expect(flow.querySelector("article, .activity-entry")).toBeNull();
   expect(flow.closest(".activity-group")).toBeNull();
 });
 
@@ -420,19 +424,48 @@ it("keeps the workflow-only filter and draft when posting fails", async () => {
   expect(onChanged).not.toHaveBeenCalled();
 });
 
-it("scrolls the bounded feed to the latest comment on open and after sending", async () => {
-  const height = vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(1200);
-  await setup("en", { comments: Array.from({ length: 60 }, (_, index) => ({ ...comments[0]!, id: `bulk_${index}`, createdAt: new Date(Date.UTC(2026, 5, 1, 10, 0, index)).toISOString() })) });
-  expect(feed().scrollTop).toBe(1200);
+it("keeps the timeline in the outer scroll flow and reveals sent comments", async () => {
+  const height = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(1200);
+  const bulk = Array.from({ length: 60 }, (_, index) => ({ ...comments[0]!, id: `bulk_${index}`, createdAt: new Date(Date.UTC(2026, 5, 1, 10, 0, index)).toISOString() }));
+  const { fetch } = await setup("en", { comments: bulk });
+  height.mockRestore();
+  const outer = document.querySelector<HTMLElement>(".content")!;
+  expect(outer.scrollTop).toBe(0);
+  expect(feed().scrollTop).toBe(0);
+  outer.scrollTop = 40;
+  expect(feed().getAttribute("tabindex")).toBeNull();
   expect(composer().closest(".activity")).toBeNull();
-  feed().scrollTop = 0;
 
+  const revealed: HTMLElement[] = [];
+  const scroll = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) { revealed[0] = this as HTMLElement; });
+  fetch.mockResolvedValueOnce(Response.json({ comment: { id: "cmt_new" } }));
   const textarea = composer();
   await act(async () => textarea.focus());
   await changeDraft(textarea, "Newest");
   await click(button(document, "Post comment"));
-  await vi.waitFor(() => expect(feed().scrollTop).toBe(1200));
-  height.mockRestore();
+  const posted = { ...bulk[0]!, id: "cmt_new", body: "Newest", createdAt: new Date(Date.UTC(2026, 5, 1, 11)).toISOString() };
+  await act(async () => root?.render(<LanguageProvider><ActivityPanel
+    taskId={taskId} comments={[...bulk, posted]} activity={[]} onChanged={() => undefined}
+  /></LanguageProvider>));
+  await vi.waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" }));
+  expect(revealed[0]?.dataset.commentId).toBe("cmt_new");
+  expect(feed().scrollTop).toBe(0);
+  scroll.mockRestore();
+});
+
+it("centers the revealed comment when posting from the workflow-only filter", async () => {
+  await setup("en");
+  await click(button(document, "Workflow activity"));
+  const revealed: HTMLElement[] = [];
+  const scroll = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) { revealed[0] = this as HTMLElement; });
+  const fetch = globalThis.fetch as ReturnType<typeof vi.fn>;
+  fetch.mockResolvedValueOnce(Response.json({ comment: { id: "cmt_human" } }));
+  await changeDraft(composer(), "From flow");
+  await click(button(document, "Post comment"));
+  await vi.waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: "center", inline: "nearest" }));
+  expect(button(document, "All").getAttribute("aria-pressed")).toBe("true");
+  expect(revealed[0]?.dataset.commentId).toBe("cmt_human");
+  scroll.mockRestore();
 });
 
 it.each([

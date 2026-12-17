@@ -122,7 +122,6 @@
 .setup-proposal-item { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: start; padding: 8px 0; border-top: 1px solid hsl(var(--border)); }
 .setup-proposal-item > div, .setup-proposal details, .setup-proposal article { min-width: 0; }
 .setup-proposal details { margin-top: 4px; }
-.setup-proposal summary { cursor: pointer; }
 .setup-proposal .detail-actions { flex-wrap: wrap; }
 .setup-proposal button { max-width: 100%; height: auto; min-height: 32px; white-space: normal; }
 @media (max-width: 720px) {

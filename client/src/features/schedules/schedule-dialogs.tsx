@@ -1,6 +1,7 @@
 import type { ProjectDto } from "@shared/dto/task";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { Select } from "@/components/ui/select";
 import { projectOptionText } from "@/lib/project-label";
 import { api } from "@/lib/api";
 import { useTranslator } from "@/lib/language";
@@ -109,10 +110,10 @@ function ImportPreview({
         <>
           <label className="field">
             <span className="field-label">{t("project")}</span>
-            <select aria-label={t("scheduleSelectProject")} value={importing.projectId} onChange={(event) => onProject(event.target.value)}>
+            <Select aria-label={t("scheduleSelectProject")} value={importing.projectId} onChange={(event) => onProject(event.target.value)}>
               <option value="">{t("scheduleChooseProject")}</option>
               {projects.map((project) => <option key={project.id} value={project.id}>{projectOptionText(project.name, project.isDefault, t("defaultProjectMark"))}</option>)}
-            </select>
+            </Select>
           </label>
           {projects.length === 0 ? <p className="note">{t("scheduleNoProjects")}</p> : null}
           <label className="field">

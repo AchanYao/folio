@@ -5,6 +5,7 @@ import type { ConnectionDto } from "@shared/dto/connection";
 import { MAX_REJECT_LIMIT_PROMPT, rejectHardLimit } from "@shared/reject-policy";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
+import { Select } from "@/components/ui/select";
 import { api } from "@/lib/api";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { errorText, stageKindLabel } from "@/lib/labels";
@@ -219,10 +220,10 @@ export function TemplateForm({
       {showCatalogControl ? (
         <label className="tiny pool-host template-catalog">
           <span>{t("templateCatalogHost")}</span>
-          <select aria-label={t("templateCatalogHost")} value={catalogSelectedId} onChange={(event) => chooseCatalog(event.target.value)}>
+          <Select aria-label={t("templateCatalogHost")} value={catalogSelectedId} onChange={(event) => chooseCatalog(event.target.value)}>
             {catalogSelectedId === "" ? <option value="">{t("templateCatalogPlaceholder")}</option> : null}
             {connections.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select>
+          </Select>
         </label>
       ) : null}
       {validationError ? <p className="note bad" role="alert">{typeof validationError === "object" && "key" in validationError ? t(validationError.key, MAX_REJECT_LIMIT_PROMPT) : display(validationError, language)}</p> : null}

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { SetupProposalDto, SetupProposalItemResult, SetupProposalStageView } from "@shared/dto/setup";
 import { Button } from "@/components/ui/button";
+import { Disclosure } from "@/components/ui/disclosure";
 import { ApiError, api } from "@/lib/api";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { display, type DisplayText } from "@/lib/messages";
@@ -100,10 +101,9 @@ export function SetupProposalPanel({
                   <p className="tiny">{t("setupProposalHost")}{t("setupProposalColon")}{item.connectionName ?? t("notSpecified")}</p>
                   {item.description ? <p className="break">{item.description}</p> : null}
                   {item.rationale ? <p className="tiny break">{item.rationale}</p> : null}
-                  <details>
-                    <summary>{t("setupProposalStages")}</summary>
+                  <Disclosure summary={t("setupProposalStages")}>
                     {item.stages.map((stage) => <StageBlock key={`${item.key}-${stage.position}`} stage={stage} />)}
-                  </details>
+                  </Disclosure>
                 </div>
               </li>
             );

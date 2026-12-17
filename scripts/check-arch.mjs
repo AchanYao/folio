@@ -3,7 +3,7 @@
 // cycles and cross-layer edges are hard zero, and the three remaining oversized
 // files are capped exceptions that may only shrink.
 
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -27,6 +27,22 @@ const MAX_OVER800_EXCEPTIONS = 3;
 const CROSS_KEYS = ["domainToPaseo", "domainToApiPresent", "serviceToRouteModule", "paseoToDomain"];
 const ALLOWED_HELPER_FILE = "server/http/validate.ts";
 const ALLOWED_ENV_FILES = new Set(["server/config.ts", "server/windows-native.ts"]);
+const CLIENT_CODE_EXT = /\.(?:ts|tsx|js|jsx)$/;
+const UI_RULES = [
+  {
+    name: "ui:select",
+    pattern: /<select(?=[\s/>])/g,
+    allowedFile: "client/src/components/ui/select.tsx",
+    message: "使用了原生 <select>，请改用 Select 组件",
+  },
+  {
+    name: "ui:disclosure",
+    pattern: /<details(?=[\s/>])/g,
+    allowedFile: "client/src/components/ui/disclosure.tsx",
+    message: "使用了原生 <details>，请改用 Disclosure 组件",
+  },
+];
+const TOKENS_FILE = "client/src/styles/tokens.css";
 
 export function checkArchitecture(root, baselinePath) {
   const violations = [];
@@ -42,6 +58,8 @@ export function checkArchitecture(root, baselinePath) {
   checkLengths(texts, sourceFiles, baseline.over800, violations, notes);
   checkHelpers(texts, sourceFiles, violations);
   checkProcessEnv(texts, sourceFiles, violations);
+  checkUiPrimitives(texts, violations);
+  checkCssColors(root, violations);
   checkAgentsIndex(root, violations);
   return { ok: violations.length === 0, violations, notes };
 }
@@ -214,6 +232,114 @@ function checkProcessEnv(texts, sourceFiles, violations) {
       violations.push(
         `env: ${file}:${line} 直接读取 process.env，只允许在 server/config.ts 或 server/windows-native.ts 中读取`,
       );
+    }
+  }
+}
+
+function checkUiPrimitives(texts, violations) {
+  for (const file of [...texts.keys()].sort()) {
+    if (!file.startsWith("client/src/") || !CLIENT_CODE_EXT.test(file)) continue;
+    const stripped = stripForIdentifiers(texts.get(file));
+    for (const rule of UI_RULES) {
+      if (file === rule.allowedFile) continue;
+      const lines = new Set();
+      for (const match of stripped.matchAll(rule.pattern)) {
+        lines.add(lineNumber(stripped, match.index));
+      }
+      for (const line of [...lines].sort((a, b) => a - b)) {
+        violations.push(`${rule.name}: ${file}:${line} ${rule.message}`);
+      }
+    }
+  }
+}
+
+function cssFiles(root) {
+  const files = [];
+  const walkCss = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walkCss(full);
+      else if (entry.isFile() && entry.name.endsWith(".css")) files.push(full);
+    }
+  };
+  const stylesDir = path.join(root, "client", "src", "styles");
+  if (statSync(stylesDir, { throwIfNoEntry: false })?.isDirectory()) walkCss(stylesDir);
+  const stylesFile = path.join(root, "client", "src", "styles.css");
+  if (statSync(stylesFile, { throwIfNoEntry: false })?.isFile()) files.push(stylesFile);
+  return files
+    .map((full) => path.relative(root, full).split(path.sep).join("/"))
+    .filter((file) => file !== TOKENS_FILE)
+    .sort();
+}
+
+function blankCss(text) {
+  return text.replace(/[^\n]/g, " ");
+}
+
+function stripCssForColors(text) {
+  const withoutComments = text.replace(/\/\*[\s\S]*?\*\//g, (block) => blankCss(block));
+  return withoutComments.replace(
+    /url\(\s*(?:"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|[^)]*)\)/gi,
+    (match) => (/data:image\/svg\+xml/i.test(match) ? blankCss(match) : match),
+  );
+}
+
+function cssDeclarationValues(css) {
+  const values = [];
+  let segmentStart = 0;
+  let i = 0;
+  while (i < css.length) {
+    const char = css[i];
+    if (char === '"' || char === "'") {
+      i += 1;
+      while (i < css.length) {
+        if (css[i] === "\\") i += 2;
+        else if (css[i] === char) {
+          i += 1;
+          break;
+        } else i += 1;
+      }
+      continue;
+    }
+    if (char === "{" || char === "}" || char === ";") {
+      if (char === ";" || char === "}") {
+        const segment = css.slice(segmentStart, i);
+        const colon = segment.indexOf(":");
+        if (colon !== -1) {
+          const property = segment.slice(0, colon).trim();
+          if (/^(?:--[A-Za-z0-9_-]+|[A-Za-z-]+)$/.test(property)) {
+            values.push({ value: segment.slice(colon + 1), offset: segmentStart + colon + 1 });
+          }
+        }
+      }
+      segmentStart = i + 1;
+    }
+    i += 1;
+  }
+  return values;
+}
+
+function checkCssColors(root, violations) {
+  for (const file of cssFiles(root)) {
+    const raw = readFileSync(path.join(root, file), "utf8");
+    const css = stripCssForColors(raw);
+    for (const { value, offset } of cssDeclarationValues(css)) {
+      const report = (match, token) => {
+        violations.push(
+          `ui:color: ${file}:${lineNumber(css, offset + match.index)} 使用了硬编码颜色 ${token}，请改用设计令牌（var(--...)）`,
+        );
+      };
+      for (const match of value.matchAll(/#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})\b/g)) {
+        report(match, match[0]);
+      }
+      for (const match of value.matchAll(/\brgba?\(/gi)) {
+        report(match, match[0]);
+      }
+      for (const match of value.matchAll(/\bhsla?\(/gi)) {
+        const after = value.slice(match.index + match[0].length);
+        if (/^\s*var\(--/.test(after)) continue;
+        report(match, match[0]);
+      }
     }
   }
 }

@@ -104,3 +104,21 @@ it("renders the same honest numbers in English", async () => {
   expect(host.textContent).toContain("Active run time");
   expect(host.textContent).toContain("Total elapsed");
 });
+
+it("collapses detailed metrics into a compact single-row summary by default", async () => {
+  const host = await render(cost());
+  const card = host.querySelector<HTMLDetailsElement>("details.cost-card")!;
+  expect(card).not.toBeNull();
+  expect(card.open).toBe(false);
+  const summary = card.querySelector<HTMLElement>(".ui-disclosure-summary")!;
+  expect(summary.textContent).toContain("成本与上下文");
+  expect(summary.textContent).toContain("$0.00");
+  expect(summary.textContent).toContain("134k / 1.05M");
+  expect(summary.textContent).toContain("(13%)");
+  expect(summary.textContent).toContain("1h 2m");
+  expect(summary.textContent).toContain("历史打回 2 次");
+  expect(card.querySelector(".cost-coverage")?.textContent).toContain("基于 1/1 次代理运行");
+  expect(card.querySelectorAll(".cost-grid .cost-item")).toHaveLength(5);
+  await act(async () => summary.click());
+  expect(card.open).toBe(true);
+});

@@ -2,6 +2,7 @@ import { display, type DisplayText } from "@/lib/messages";
 import { useLanguage, useTranslator, type Translator } from "@/lib/language";
 import { useEffect, useRef, useState } from "react";
 import { Field } from "@/components/ui/field";
+import { Select } from "@/components/ui/select";
 import { api } from "@/lib/api";
 import { errorText } from "@/lib/labels";
 
@@ -57,11 +58,11 @@ export function WorktreeBaseField({
   const missing = listed && absent;
   return (
     <Field label={t("worktreeBaseBranch")} hint={missing ? t("branchNotFoundInThe") : undefined}>
-      <select aria-label={t("worktreeBaseBranch")} value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)}>
+      <Select aria-label={t("worktreeBaseBranch")} value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)}>
         <option value="">{emptyLabel ?? t("notSpecifiedUsePaseoDefault")}</option>
         {absent ? <option value={value}>{missing ? t("missingBranchOption", branchLabel(value, t)) : branchLabel(value, t)}</option> : null}
         {branches.map((branch, index) => <option key={`${branch}:${index}`} value={branch}>{branchLabel(branch, t)}</option>)}
-      </select>
+      </Select>
       {error ? <p className="note bad">{display(error, language)}</p> : null}
     </Field>
   );

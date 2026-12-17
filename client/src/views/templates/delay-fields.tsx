@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
+import { Select } from "@/components/ui/select";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { localDateTimeToIso } from "./local-time";
 import { TemplateDocsLink } from "./shared";
@@ -22,12 +23,12 @@ export function DelayFields({ stage, onChange }: { stage: StageDraft; onChange: 
         <div className="split">
           <Field label={t("templateDelayAmount")} required><input type="number" min={1} value={stage.delayAmount} onChange={(event) => onChange({ delayAmount: event.target.value })} /></Field>
           <Field label={t("templateTimeoutUnit")} required>
-            <select value={stage.delayUnit} onChange={(event) => onChange({ delayUnit: event.target.value as StageDraft["delayUnit"] })}>
+            <Select value={stage.delayUnit} onChange={(event) => onChange({ delayUnit: event.target.value as StageDraft["delayUnit"] })}>
               <option value="seconds">{t("templateTimeoutSeconds")}</option>
               <option value="minutes">{t("templateTimeoutMinutes")}</option>
               <option value="hours">{t("templateTimeoutHours")}</option>
               <option value="days">{t("templateTimeoutDays")}</option>
-            </select>
+            </Select>
           </Field>
         </div>
       ) : null}

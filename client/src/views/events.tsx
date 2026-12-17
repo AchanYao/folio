@@ -7,6 +7,7 @@ import type { WorkflowTemplateDto } from "@shared/dto/workflow";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
+import { Select } from "@/components/ui/select";
 import { api } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
 import { errorText } from "@/lib/labels";
@@ -175,26 +176,26 @@ export function Events({ projects, onOpenTask }: { projects: ProjectDto[]; onOpe
           {editing ? <fieldset disabled={op.pending}><form className="form-grid" onSubmit={save}>
             <Field label={t("name")}><input required value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></Field>
             <Field label={t("eventKind")}>
-              <select value={PRESETS.includes(draft.sourceType) ? draft.sourceType : "custom"} onChange={(event) => setDraft({ ...draft, sourceType: event.target.value, customType: event.target.value === "custom" ? draft.customType : "" })}>
+              <Select value={PRESETS.includes(draft.sourceType) ? draft.sourceType : "custom"} onChange={(event) => setDraft({ ...draft, sourceType: event.target.value, customType: event.target.value === "custom" ? draft.customType : "" })}>
                 {PRESETS.map((item) => <option key={item} value={item}>{item}</option>)}
                 <option value="custom">{t("eventCustom")}</option>
-              </select>
+              </Select>
             </Field>
             {!PRESETS.includes(draft.sourceType) || draft.sourceType === "custom" ? (
               <Field label={t("eventCustomType")}><input value={draft.customType} onChange={(event) => setDraft({ ...draft, customType: event.target.value, sourceType: "custom" })} /></Field>
             ) : null}
             <label className="tiny"><input type="checkbox" checked={draft.enabled} onChange={(event) => setDraft({ ...draft, enabled: event.target.checked })} /> {t("eventEnabled")}</label>
             <Field label={t("eventDefaultProject")}>
-              <select value={draft.defaultProjectId} onChange={(event) => setDraft({ ...draft, defaultProjectId: event.target.value })}>
+              <Select value={draft.defaultProjectId} onChange={(event) => setDraft({ ...draft, defaultProjectId: event.target.value })}>
                 <option value="">{t("none")}</option>
                 {projects.map((item) => <option key={item.id} value={item.id}>{projectOptionText(item.name, item.isDefault, t("defaultProjectMark"))}</option>)}
-              </select>
+              </Select>
             </Field>
             <Field label={t("defaultTemplate")}>
-              <select value={draft.defaultTemplateId} onChange={(event) => setDraft({ ...draft, defaultTemplateId: event.target.value })}>
+              <Select value={draft.defaultTemplateId} onChange={(event) => setDraft({ ...draft, defaultTemplateId: event.target.value })}>
                 <option value="">{t("none")}</option>
                 {templates.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-              </select>
+              </Select>
             </Field>
             <label className="tiny"><input type="checkbox" checked={draft.autoStart} onChange={(event) => setDraft({ ...draft, autoStart: event.target.checked })} /> {t("eventAutoStartOnMatch")}</label>
             <h3>{t("eventRoutingRules")}</h3>
@@ -212,30 +213,30 @@ export function Events({ projects, onOpenTask }: { projects: ProjectDto[]; onOpe
                 <TokenList label={t("eventPriorities")} values={rule.priorities} onChange={(priorities) => updateRule(setDraft, rule.key, { priorities })} />
                 <PayloadEditor rows={rule.payloadRows} onChange={(payloadRows) => updateRule(setDraft, rule.key, { payloadRows })} />
                 <Field label={t("eventAction")}>
-                  <select value={rule.action} onChange={(event) => updateRule(setDraft, rule.key, { action: event.target.value as RuleDraft["action"] })}>
+                  <Select value={rule.action} onChange={(event) => updateRule(setDraft, rule.key, { action: event.target.value as RuleDraft["action"] })}>
                     <option value="create_or_update">{t("eventActionUpsert")}</option>
                     <option value="comment_only">{t("eventActionComment")}</option>
                     <option value="ignore">{t("eventActionIgnore")}</option>
-                  </select>
+                  </Select>
                 </Field>
                 <Field label={t("eventTargetProject")}>
-                  <select value={rule.projectId} onChange={(event) => updateRule(setDraft, rule.key, { projectId: event.target.value })}>
+                  <Select value={rule.projectId} onChange={(event) => updateRule(setDraft, rule.key, { projectId: event.target.value })}>
                     <option value="">{t("eventUseSourceDefault")}</option>
                     {projects.map((item) => <option key={item.id} value={item.id}>{projectOptionText(item.name, item.isDefault, t("defaultProjectMark"))}</option>)}
-                  </select>
+                  </Select>
                 </Field>
                 <Field label={t("eventTargetTemplate")}>
-                  <select value={rule.templateId} onChange={(event) => updateRule(setDraft, rule.key, { templateId: event.target.value })}>
+                  <Select value={rule.templateId} onChange={(event) => updateRule(setDraft, rule.key, { templateId: event.target.value })}>
                     <option value="">{t("eventUseSourceDefault")}</option>
                     {templates.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-                  </select>
+                  </Select>
                 </Field>
                 <Field label={t("eventRuleAutoStart")}>
-                  <select value={rule.autoStart} onChange={(event) => updateRule(setDraft, rule.key, { autoStart: event.target.value as RuleDraft["autoStart"] })}>
+                  <Select value={rule.autoStart} onChange={(event) => updateRule(setDraft, rule.key, { autoStart: event.target.value as RuleDraft["autoStart"] })}>
                     <option value="">{t("eventInheritSource")}</option>
                     <option value="true">{t("eventAutoStartOn")}</option>
                     <option value="false">{t("eventAutoStartOff")}</option>
-                  </select>
+                  </Select>
                 </Field>
                 <Button type="button" size="sm" variant="ghost" onClick={() => setDraft((current) => ({ ...current, rules: current.rules.filter((item) => item.key !== rule.key) }))}>{t("eventDeleteRule")}</Button>
               </fieldset>
@@ -430,17 +431,17 @@ function IngestForm({
       {open ? (
         <form className="form-grid form-narrow" onSubmit={submit}>
           <Field label={t("eventSourceLabel")}>
-            <select name="sourceId" defaultValue="">
+            <Select name="sourceId" defaultValue="">
               <option value="">{t("eventNoSourceBinding")}</option>
               {sources.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select>
+            </Select>
           </Field>
           <Field label={t("eventSourceType")}>
-            <select name="sourceTypeMode" defaultValue="inherit">
+            <Select name="sourceTypeMode" defaultValue="inherit">
               <option value="inherit">{t("eventInheritType")}</option>
               {PRESETS.map((item) => <option key={item} value={item}>{item}</option>)}
               <option value="custom">{t("eventCustom")}</option>
-            </select>
+            </Select>
           </Field>
           <Field label={t("eventCustomTypeHint")}><input name="customType" /></Field>
           <Field label={t("eventExternalKey")}><input name="externalKey" required placeholder="jira:PROJ-1" /></Field>
@@ -453,23 +454,23 @@ function IngestForm({
           <Field label={t("eventPriorityOptional")}><input name="priority" /></Field>
           <Field label={t("eventExtraPayload")}><textarea name="payload" placeholder='{"department":"Alpha"}' /></Field>
           <Field label={t("project")}>
-            <select name="projectId" defaultValue="">
+            <Select name="projectId" defaultValue="">
               <option value="">{t("eventFromRuleOrSource")}</option>
               {projects.map((item) => <option key={item.id} value={item.id}>{projectOptionText(item.name, item.isDefault, t("defaultProjectMark"))}</option>)}
-            </select>
+            </Select>
           </Field>
           <Field label={t("eventTemplate")}>
-            <select name="templateId" defaultValue="">
+            <Select name="templateId" defaultValue="">
               <option value="">{t("eventFromRuleOrSource")}</option>
               {templates.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select>
+            </Select>
           </Field>
           <Field label={t("eventAutoStart")}>
-            <select name="autoStartMode" defaultValue="">
+            <Select name="autoStartMode" defaultValue="">
               <option value="">{t("eventInheritShort")}</option>
               <option value="true">{t("eventOn")}</option>
               <option value="false">{t("eventOff")}</option>
-            </select>
+            </Select>
           </Field>
           {error ? <p className="note bad">{display(error, language)}</p> : null}
           {dryResult ? <p className="note" role="status">{dryResult} {t("eventDryRunClean")}</p> : null}
@@ -653,7 +654,7 @@ function PayloadEditor({ rows, onChange }: { rows: PayloadRow[]; onChange: (next
         {rows.map((row, index) => (
           <div key={index} className="payload-row">
             <input aria-label={t("eventPayloadKey", index + 1)} value={row.key} onChange={(event) => patch(index, { key: event.target.value })} />
-            <select aria-label={t("eventPayloadType", index + 1)} value={row.valueType} onChange={(event) => {
+            <Select aria-label={t("eventPayloadType", index + 1)} value={row.valueType} onChange={(event) => {
               const valueType = event.target.value as PayloadRow["valueType"];
               const value = valueType === "boolean" && row.value !== "true" && row.value !== "false" ? "true" : row.value;
               patch(index, { valueType, value });
@@ -661,12 +662,12 @@ function PayloadEditor({ rows, onChange }: { rows: PayloadRow[]; onChange: (next
               <option value="string">{t("eventText")}</option>
               <option value="number">{t("eventNumber")}</option>
               <option value="boolean">{t("eventBoolean")}</option>
-            </select>
+            </Select>
             {row.valueType === "boolean" ? (
-              <select aria-label={t("eventPayloadValue", index + 1)} value={row.value === "false" ? "false" : "true"} onChange={(event) => patch(index, { value: event.target.value })}>
+              <Select aria-label={t("eventPayloadValue", index + 1)} value={row.value === "false" ? "false" : "true"} onChange={(event) => patch(index, { value: event.target.value })}>
                 <option value="true">true</option>
                 <option value="false">false</option>
-              </select>
+              </Select>
             ) : (
               <input aria-label={t("eventPayloadValue", index + 1)} value={row.value} onChange={(event) => patch(index, { value: event.target.value })} />
             )}

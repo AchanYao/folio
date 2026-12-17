@@ -348,6 +348,96 @@ describe("architecture final-state gate", () => {
     expect(allowedRun.stderr).toBe("");
   });
 
+  it("blocks native select/details and hard-coded CSS colors with file:line", () => {
+    const bad = fixture(
+      {
+        "client/src/components/form.tsx": [
+          "export function Form() {",
+          '  return (<select name="choice" />);',
+          "}",
+        ].join("\n") + "\n",
+        "client/src/components/panel.tsx": [
+          "export function Panel() {",
+          "  return (<details open><summary>hi</summary></details>);",
+          "}",
+        ].join("\n") + "\n",
+        "client/src/styles/app.css": [
+          ".card {",
+          "  color: #123;",
+          "  background: rgb(1, 2, 3);",
+          "  border-color: rgba(1, 2, 3, .5);",
+          "  outline-color: hsl(210 40% 98%);",
+          "  fill: hsla(0, 100%, 50%, .5);",
+          "  stroke: #ffff;",
+          "  box-shadow: 0 0 0 #123456;",
+          "  accent-color: #12345678;",
+          "}",
+        ].join("\n") + "\n",
+        "client/src/styles.css": ".root {\n  color: #abc;\n}\n",
+        "client/src/styles/tokens.css": ":root {\n  --primary: #ff0000;\n}\n",
+      },
+      baseline(),
+    );
+    const badRun = run(bad.root, bad.baselinePath);
+    expect(badRun.status).toBe(1);
+    expect(badRun.stderr).toContain("ui:select: client/src/components/form.tsx:2");
+    expect(badRun.stderr).toContain("ui:disclosure: client/src/components/panel.tsx:2");
+    expect(badRun.stderr).toContain("ui:color: client/src/styles/app.css:2 使用了硬编码颜色 #123");
+    expect(badRun.stderr).toContain("ui:color: client/src/styles/app.css:3 使用了硬编码颜色 rgb(");
+    expect(badRun.stderr).toContain("ui:color: client/src/styles/app.css:4 使用了硬编码颜色 rgba(");
+    expect(badRun.stderr).toContain("ui:color: client/src/styles/app.css:5 使用了硬编码颜色 hsl(");
+    expect(badRun.stderr).toContain("ui:color: client/src/styles/app.css:6 使用了硬编码颜色 hsla(");
+    expect(badRun.stderr).toContain("ui:color: client/src/styles/app.css:7 使用了硬编码颜色 #ffff");
+    expect(badRun.stderr).toContain("ui:color: client/src/styles/app.css:8 使用了硬编码颜色 #123456");
+    expect(badRun.stderr).toContain("ui:color: client/src/styles/app.css:9 使用了硬编码颜色 #12345678");
+    expect(badRun.stderr).toContain("ui:color: client/src/styles.css:2 使用了硬编码颜色 #abc");
+    expect(badRun.stderr).not.toContain("client/src/styles/tokens.css");
+  });
+
+  it("allows ui primitives, tokens, comments, strings, svg data urls, selectors, and hsl(var(...))", () => {
+    const allowed = fixture(
+      {
+        "client/src/components/ui/select.tsx":
+          "export function Select() {\n  return <select><option>a</option></select>;\n}\n",
+        "client/src/components/ui/disclosure.tsx":
+          "export function Disclosure() {\n  return <details><summary>a</summary></details>;\n}\n",
+        "client/src/styles/tokens.css": [
+          ":root {",
+          "  --primary: #123456;",
+          "  --ring: rgb(1, 2, 3);",
+          "  --muted: hsl(210 40% 98%);",
+          "}",
+        ].join("\n") + "\n",
+        "client/src/styles/app.css": [
+          "/* color: #fff; background: rgb(1, 2, 3); border: hsl(0 0% 0%); */",
+          '/* background-image: url("data:image/svg+xml,%3Csvg%3E%3C/svg%3E"); */',
+          ".icon {",
+          `  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Cpath fill='#ff0000'/%3E%3C/svg%3E");`,
+          "  border-color: hsl(var(--border));",
+          "  background: hsl(var(--primary) / .16);",
+          "}",
+          "#feed {",
+          "  color: var(--foreground);",
+          "}",
+        ].join("\n") + "\n",
+        "client/src/styles/base/theme.css": ".x {\n  color: hsl(var(--border));\n}\n",
+        "client/src/styles.css":
+          ".y {\n  background-image: url('data:image/svg+xml;utf8,<svg fill=\"#fff\"></svg>');\n}\n",
+        "client/src/components/view.tsx": [
+          "// <select><details>",
+          "/* <select /> <details /> */",
+          'export const raw = "<select><details>";',
+          "export const tpl = `<select><details>`;",
+          "export const okay = '<selected>';",
+        ].join("\n") + "\n",
+      },
+      baseline(),
+    );
+    const allowedRun = run(allowed.root, allowed.baselinePath);
+    expect(allowedRun.status).toBe(0);
+    expect(allowedRun.stderr).toBe("");
+  });
+
   it("rejects missing or invalid AGENTS.md index paths", () => {
     const missing = fixture({ "shared/types.ts": "export {}\n" }, baseline());
     rmSync(path.join(missing.root, "AGENTS.md"));

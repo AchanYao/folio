@@ -9,7 +9,9 @@ import type { ProjectDto, TaskDto } from "@shared/dto/task";
 import type { WorkflowTemplateDto } from "@shared/dto/workflow";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { Disclosure } from "@/components/ui/disclosure";
 import { ConstraintField, Field } from "@/components/ui/field";
+import { Select } from "@/components/ui/select";
 import { WorktreeBaseField } from "@/components/worktree-base-field";
 import { api } from "@/lib/api";
 import { projectOptionText } from "@/lib/project-label";
@@ -268,16 +270,16 @@ export function CreateDialog({
             <ConstraintField label={t("name")}><input name="name" required /></ConstraintField>
             <Field label={t("summary")}><input name="summary" /></Field>
             <Field label={t("defaultTemplate")}>
-              <select name="defaultTemplateId" defaultValue="">
+              <Select name="defaultTemplateId" defaultValue="">
                 <option value="">{t("none")}</option>
                 {templateList.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-              </select>
+              </Select>
             </Field>
             <Field label={t("defaultPaseoConnection")}>
-              <select name="defaultConnectionId" value={projectConnection} onChange={(event) => setProjectConnection(event.target.value)}>
+              <Select name="defaultConnectionId" value={projectConnection} onChange={(event) => setProjectConnection(event.target.value)}>
                 <option value="">{t("none")}</option>
                 {connections.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-              </select>
+              </Select>
             </Field>
             <fieldset className="catalog-projects">
               <legend>{t("linkAPaseoProject")}</legend>
@@ -321,34 +323,34 @@ export function CreateDialog({
         ) : (
           <>
             <Field label={t("project")}>
-              <select aria-label={t("project")} value={projectChoice} disabled={submitting || Boolean(createdTask)} onChange={(event) => {
+              <Select aria-label={t("project")} value={projectChoice} disabled={submitting || Boolean(createdTask)} onChange={(event) => {
                 if (creating.current || createdTask) return;
                 const next = event.target.value;
                 setProjectChoice(next);
                 setTemplateId("");
               }}>
                 {projects.map((project) => <option key={project.id} value={project.id}>{projectOptionText(project.name, project.isDefault, t("defaultProjectMark"))}</option>)}
-              </select>
+              </Select>
             </Field>
             <Field label={t("workflowTemplate")}>
-              <select aria-label={t("workflowTemplate")} value={templateId} onChange={(event) => setTemplateId(event.target.value)}>
+              <Select aria-label={t("workflowTemplate")} value={templateId} onChange={(event) => setTemplateId(event.target.value)}>
                 <option value="">{chosen?.defaultTemplateId
                   ? defaultTemplate ? t("followProjectDefaultNow", defaultTemplate.name) : t("followProjectDefault")
                   : t("noTemplatePreference")}</option>
                 {templateList.map((item) => <option key={item.id} value={item.id}>{item.name}{chosen?.defaultTemplateId === item.id ? t("projectDefault") : ""}</option>)}
-              </select>
+              </Select>
             </Field>
             <label className="tiny"><input type="checkbox" checked={willStartNow} disabled={!canStartNow} aria-describedby={templateId ? startHintId : undefined} onChange={(event) => setStartNow(event.target.checked)} />{t("startAfterCreating")}</label>
             {templateId ? <p className="tiny" id={startHintId}>{t("createTaskHelp")}</p> : null}
             {!willStartNow ? <p className="tiny">{t("createTaskDeferredHelp")}</p> : null}
             <ConstraintField label={t("title")}><input name="title" required /></ConstraintField>
             <Field label={t("taskPriority")}>
-              <select aria-label={t("taskPriority")} value={priorityChoice} onChange={(event) => {
+              <Select aria-label={t("taskPriority")} value={priorityChoice} onChange={(event) => {
                 const next = event.target.value;
                 if (TASK_PRIORITIES.some((item) => item === next)) setPriorityChoice(next as TaskPriority);
               }}>
                 {TASK_PRIORITIES.map((item) => <option key={item} value={item}>{taskPriorityLabel(item, language)}</option>)}
-              </select>
+              </Select>
             </Field>
             <Field label={t("description")}><textarea name="description" /></Field>
             {projectWorktree ? (
@@ -364,11 +366,10 @@ export function CreateDialog({
                 {noStartStage ? <p className="tiny" role="status">{t("worktreeNoStartStage")}</p> : null}
               </>
             ) : null}
-            <details className="stage-advanced">
-              <summary>{t("advancedSettings")}</summary>
+            <Disclosure className="stage-advanced" summary={t("advancedSettings")}>
               <Field label={t("nextStep")}><input name="nextAction" /></Field>
               <Field label={t("acceptanceCriteria")}><textarea name="acceptanceCriteria" /></Field>
-            </details>
+            </Disclosure>
           </>
         )}
         {error ? <p className="note bad">{display(error, language)}</p> : null}

@@ -32,7 +32,7 @@ it.each(["zh-CN", "en"] as const)("shows the human signature User unchanged in %
       />
     </LanguageProvider>,
   ));
-  const comment = language === "zh-CN" ? "评论" : "Comment";
+  const comment = language === "zh-CN" ? "人工" : "Human";
   const flow = language === "zh-CN" ? "流程" : "Workflow";
   expect([...document.querySelectorAll(".comment-meta")].map((node) => node.textContent)).toEqual([
     `User · ${comment} · ${formatWhen(at, language)}`,

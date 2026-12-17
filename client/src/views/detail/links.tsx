@@ -7,6 +7,7 @@ import type { LinkRelation } from "@shared/vocab";
 import type { LinkStageDto, TaskDto, TaskLinkDto } from "@shared/dto/task";
 import { Button } from "@/components/ui/button";
 import { ConstraintField, Field } from "@/components/ui/field";
+import { Select } from "@/components/ui/select";
 import { api } from "@/lib/api";
 import { quoteTitle } from "@/lib/format";
 import { errorText, linkLabel, taskStatusLabel, workflowLabel } from "@/lib/labels";
@@ -149,19 +150,19 @@ export function LinksPanel({
             {!outgoing && link.relation === "blocks" && closedUpstreamIds.includes(link.peer.id)
               && <p className="note">{t("upstreamClosedHelp", quoteTitle(link.peer.title, language))}</p>}
             <div className="detail-actions">
-              <label className="tiny">{t("relationship")}<select aria-label={t("changeRelationship", link.peer.title)} value={link.relation} onChange={(event) => void update(link, { relation: event.target.value as LinkRelation })}>
+              <label className="tiny">{t("relationship")}<Select aria-label={t("changeRelationship", link.peer.title)} value={link.relation} onChange={(event) => void update(link, { relation: event.target.value as LinkRelation })}>
                   <option value="relates_to">{t("related")}</option>
                   <option value="blocks">{linkLabel("blocks", outgoing, language)}</option>
                   <option value="parent_of">{t("parentChild")}</option>
-                </select>
+                </Select>
               </label>
               {link.relation === "blocks" && (sourceStages.length > 0 || archivedStageId) ? (
                 <label className="tiny">{t("unlockCondition")}
-                  <select name="unlockStageId" aria-label={t("changeUnlockStage", link.peer.title)} value={link.unlockStageId ?? ""} onChange={(event) => void update(link, { unlockStageId: event.target.value || null })}>
+                  <Select name="unlockStageId" aria-label={t("changeUnlockStage", link.peer.title)} value={link.unlockStageId ?? ""} onChange={(event) => void update(link, { unlockStageId: event.target.value || null })}>
                     <option value="">{t("unlockedWhenTheTaskCompletes")}</option>
                     {archivedStageId ? <option value={archivedStageId} disabled>{link.unlockStageName ? t("archivedUnlockStage", link.unlockStageName) : t("unavailableUnlockStage")}</option> : null}
                     {sourceStages.map((stage) => <option value={stage.id} key={stage.id}>{stage.name}</option>)}
-                  </select>
+                  </Select>
                 </label>
               ) : null}
               <Button type="button" size="sm" variant="ghost" onClick={() => void remove(link.id)}>{t("delete")}</Button>
@@ -172,25 +173,25 @@ export function LinksPanel({
       <form className="form-grid" onSubmit={add}>
         <ConstraintField label={t("targetTask")} prefix={
           <div className="split">
-            <select aria-label={t("filterByProject")} value={projectFilter} onChange={(event) => { setProjectFilter(event.target.value); chooseTarget(""); }}>
+            <Select aria-label={t("filterByProject")} value={projectFilter} onChange={(event) => { setProjectFilter(event.target.value); chooseTarget(""); }}>
               <option value="">{t("allProjects")}</option>
               {projectOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-            </select>
+            </Select>
             <input aria-label={t("searchForTargetTask")} value={query} onChange={(event) => { setQuery(event.target.value); chooseTarget(""); }} placeholder={t("titleOrProject")} />
           </div>
         }>
-          <select value={target} onChange={(event) => chooseTarget(event.target.value)} required>
+          <Select value={target} onChange={(event) => chooseTarget(event.target.value)} required>
             <option value="">{t("chooseATask")}</option>
             {tasks.filter((item) => (!projectFilter || item.projectId === projectFilter) && (!query.trim() || `${item.title} ${item.projectName}`.toLowerCase().includes(query.trim().toLowerCase()))).map((item) => <option key={item.id} value={item.id}>[{item.projectName}] {item.title}</option>)}
-          </select>
+          </Select>
         </ConstraintField>
         <Field label={t("relationship")}>
-          <select name="relation" value={relation} onChange={(event) => { setRelation(event.target.value as NewLinkRelation); setLookup(null); setUnlock(""); }}>
+          <Select name="relation" value={relation} onChange={(event) => { setRelation(event.target.value as NewLinkRelation); setLookup(null); setUnlock(""); }}>
             <option value="relates_to">{t("related")}</option>
             <option value="blocks">{t("blocksThisTaskIsUpstream")}</option>
             <option value="blocks_incoming">{t("blockedByThisTaskWaits")}</option>
             <option value="parent_of">{t("parentChild")}</option>
-          </select>
+          </Select>
         </Field>
         {loadingStages ? <p className="tiny" role="status">{t("loadingUpstreamStages")}</p> : null}
         {stageError ? <div className="note bad">
@@ -199,10 +200,10 @@ export function LinksPanel({
         </div> : null}
         {blocking && stageOptions.length > 0 ? (
           <Field label={t("upstreamStageWhoseDeliveryUnlocks")} hint={stageOptions.find((stage) => stage.id === unlock)?.name}>
-            <select name="unlockStageId" value={unlock} onChange={(event) => setUnlock(event.target.value)}>
+            <Select name="unlockStageId" value={unlock} onChange={(event) => setUnlock(event.target.value)}>
               <option value="">{t("unlockedWhenTheTaskCompletes")}</option>
               {stageOptions.map((stage) => <option key={stage.id} value={stage.id}>{stage.name}</option>)}
-            </select>
+            </Select>
           </Field>
         ) : blocking && canAdd ? <p className="tiny">{t("unlockedWhenTheTaskCompletes")}</p> : null}
         <Button type="submit" disabled={!canAdd}>{t("addLink")}</Button>

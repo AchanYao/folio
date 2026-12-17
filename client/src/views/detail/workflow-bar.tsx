@@ -4,6 +4,7 @@ import type { TaskStageDto, WorkflowTemplateDto } from "@shared/dto/workflow";
 import { TaskWorktreeFields, taskWorktreeMode, taskWorktreePayload } from "@/components/task-worktree-fields";
 import { Button } from "@/components/ui/button";
 import { ConstraintField, Field } from "@/components/ui/field";
+import { Select } from "@/components/ui/select";
 import { useTranslator } from "@/lib/language";
 import type { MessageKey } from "@/lib/messages";
 import type { RejectDraft } from "./types";
@@ -148,11 +149,11 @@ export function WorkflowBar({
         <div className="form-grid start-workflow">
           {deletedPreference && !templateIds.has(selectedTemplateId) ? <p className="note bad" role="status">{t("templatePreferenceDeleted")}</p> : null}
           <Field label={t("workflowTemplate")}>
-            <select name="templateId" aria-label={t("workflowTemplate")} value={selectedTemplateId} onChange={(event) => setTemplateChoice(event.target.value)}>
+            <Select name="templateId" aria-label={t("workflowTemplate")} value={selectedTemplateId} onChange={(event) => setTemplateChoice(event.target.value)}>
               <option value="">{t("selectWorkflowTemplate")}</option>
               {deletedPreference && task.templateId ? <option value={task.templateId} disabled>{t("deletedTemplateOption")}</option> : null}
               {templates.map((item) => <option key={item.id} value={item.id}>{item.name}{item.id === projectDefaultTemplateId ? t("projectDefault") : ""}</option>)}
-            </select>
+            </Select>
           </Field>
           <div className="detail-actions">
             <Button type="button" disabled={!templatesReady || !templateIds.has(selectedTemplateId)}
@@ -322,22 +323,22 @@ export function WorkflowBar({
           });
         }}>
           <Field label={t("sendBackTo")}>
-            <select value={prior.some((stage) => stage.id === targetStageId) ? targetStageId : ""} onChange={(event) => {
+            <Select value={prior.some((stage) => stage.id === targetStageId) ? targetStageId : ""} onChange={(event) => {
               onTarget(event.target.value);
               setCandidateIndex(null);
             }}>
               {prior.map((stage) => <option key={stage.id} value={stage.id}>{stage.position + 1}. {stage.name}</option>)}
-            </select>
+            </Select>
           </Field>
           {candidateChoices.length > 1 ? (
             <Field label={t("stageTimeoutCandidate")}>
-              <select value={chosenCandidate ?? ""} onChange={(event) => setCandidateIndex(event.target.value === "" ? null : Number(event.target.value))}>
+              <Select value={chosenCandidate ?? ""} onChange={(event) => setCandidateIndex(event.target.value === "" ? null : Number(event.target.value))}>
                 {candidateChoices.map((candidate, index) => (
                   <option key={`${candidate.provider}-${index}`} value={index === 0 ? "" : index}>
                     {index === 0 ? t("stageTimeoutCandidateDefault", candidate.provider) : t("stageTimeoutCandidateOption", index + 1, candidate.provider)}
                   </option>
                 ))}
-              </select>
+              </Select>
             </Field>
           ) : null}
           <ConstraintField label={t("sendBackReason")}><textarea required value={rejectDraft.reason} onChange={(event) => onReason(event.target.value)} /></ConstraintField>
