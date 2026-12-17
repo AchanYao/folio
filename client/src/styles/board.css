@@ -1,9 +1,10 @@
 .board {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: minmax(200px, 1fr);
+  grid-auto-columns: minmax(240px, 1fr);
   gap: 8px;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   padding-bottom: 4px;
   min-width: 0;
 }
@@ -42,15 +43,6 @@
 .task-row-title { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .task-row-title .row-title { min-width: 0; overflow-wrap: anywhere; }
 .toolbar .task-sort { max-width: 100%; }
-.task-next {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.4;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
 .task-card {
   display: block;
   width: 100%;
@@ -111,10 +103,24 @@ a.task-agent-link:hover { color: hsl(var(--foreground)); }
 .drop-hint { margin: 0 0 6px; color: hsl(var(--primary)); font-size: 12px; }
 .board-start-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .board-start-note p { margin: 0; }
-.task-card h3 { margin: 2px 0; font-size: 13px; line-height: 1.35; font-weight: 600; }
-.task-card h3, .task-next { text-wrap: pretty; }
-.task-card :is(h3, .task-next, .chip) { overflow-wrap: anywhere; }
+.task-card h3 {
+  margin: 2px 0;
+  font-size: 13px;
+  line-height: 1.35;
+  font-weight: 600;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.task-card :is(h3, .chip) { overflow-wrap: anywhere; }
 .task-card .chip { max-width: 100%; }
+.task-card .chips { flex-wrap: nowrap; min-width: 0; overflow: hidden; }
+.task-card .chips .chip { flex: none; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-card .chips > .tiny:not(.waiting-summary) { flex: none; white-space: nowrap; }
+.task-card .waiting-summary { flex: 1 1 0%; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .waiting-summary { margin: 2px 0 0; overflow-wrap: anywhere; }
 .list { width: 100%; border-collapse: collapse; background: hsl(var(--background)); border: 1px solid hsl(var(--border)); border-radius: var(--radius); overflow: hidden; }
 .list th, .list td { text-align: left; padding: 7px 10px; border-bottom: 1px solid hsl(var(--border)); vertical-align: top; }

@@ -203,6 +203,7 @@ it("opens the inbox detail beside the list and keeps one panel while switching",
   expect(document.querySelector("#overview-inbox [data-task-id='a']")?.getAttribute("data-active")).toBe("true");
   expect(document.querySelector(".inbox-context")?.textContent).toContain("等你验收");
   expect(document.querySelector(".inbox-context")?.textContent).toContain("为什么在等你");
+  expect(document.querySelector(".inbox-context .inbox-next")?.textContent).toContain("下一步");
   expect(document.querySelector(".inbox-embed")?.textContent).toContain("甲的说明");
   expect(history.length).toBe(before + 1);
   expect(window.location.search).toBe("?inbox=a");

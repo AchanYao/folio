@@ -1,8 +1,8 @@
 import { display, message, type DisplayText } from "@/lib/messages";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { notify, usePending } from "@/components/ui/feedback";
-import { useEffect, useRef, useState } from "react";
-import type { FormEvent } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
+import type { FormEvent, ReactNode } from "react";
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { InboxItemDto } from "@shared/dto/inbox";
 import type { ProjectDto } from "@shared/dto/task";
@@ -20,7 +20,6 @@ import { formatWaitDuration, formatWhen } from "@/lib/format";
 import { errorText, inboxBadge } from "@/lib/labels";
 import { enableNotifications, notificationPermission, notificationsEnabled, type NotificationPermissionState } from "@/lib/notifications";
 import { worktreeBasePatch } from "@/lib/worktree-base-patch";
-import { inboxNext } from "@/lib/inbox-copy";
 import { sortInbox, type InboxSort } from "@/lib/inbox-session";
 
 const inboxSorts = { priority: "inboxPriority", waiting: "inboxLongestWait", impact: "inboxMostBlocked" } as const;
@@ -357,26 +356,38 @@ function InboxRow({ item, now, onOpenTask, handled = false, departed = false, se
     : risk?.level === "soft_limit" ? t("inboxSendBackRisk", risk.count, risk.hardLimit) : null;
   const previews = item.blockedDependents?.map(({ title }) => title) ?? [];
   const hidden = item.blockedDependentsCount - previews.length;
+  const metaItems: { key: string; content: ReactNode }[] = [];
+  if (item.projectName) metaItems.push({ key: "project", content: <span className="inbox-meta-item">{item.projectName}</span> });
+  if (stageActor) metaItems.push({ key: "stage", content: <span className="inbox-meta-item">{stageActor}</span> });
+  if (detail) metaItems.push({ key: "reason", content: <span className="inbox-reason" title={detail}>{detail}</span> });
+  if (risk && riskLabel) metaItems.push({ key: "risk", content: <span className="chip" data-kind={risk.level}>{riskLabel}</span> });
   return (
     <button type="button" className="row-link" data-task-id={item.taskId} data-active={selected ? "true" : undefined} data-handled={handled ? "true" : undefined} onClick={() => onOpenTask(item.taskId)}>
-      <span className="row-title">{item.title}</span>
-      <span className="chips">
-        <span className="chip" data-kind={item.reason}>{inboxBadge(item, language)}</span>
-        {handled ? <span className="chip" data-kind="handled">{t("inboxHandled")}</span> : null}
-        {!handled && departed ? <span className="chip">{t("inboxNoLongerPending")}</span> : null}
-        {wait ? <time className="tiny inbox-wait" dateTime={since} title={formatWhen(since, language, "absolute")}>{wait}</time> : null}
-        {item.projectName ? <span className="tiny">{item.projectName}</span> : null}
-        {stageActor ? <span className="tiny">{stageActor}</span> : null}
-        {risk && riskLabel ? <span className="chip" data-kind={risk.level}>{riskLabel}</span> : null}
+      <span className="inbox-row-head">
+        <span className="row-title" title={item.title}>{item.title}</span>
+        <span className="inbox-row-status">
+          <span className="chip" data-kind={item.reason}>{inboxBadge(item, language)}</span>
+          {handled ? <span className="chip" data-kind="handled">{t("inboxHandled")}</span> : null}
+          {!handled && departed ? <span className="chip" data-kind="handled">{t("inboxNoLongerPending")}</span> : null}
+          {wait ? <time className="tiny inbox-wait" dateTime={since} title={formatWhen(since, language, "absolute")}>{wait}</time> : null}
+        </span>
       </span>
-      <span className="inbox-reason">{detail}</span>
+      {metaItems.length ? (
+        <span className="inbox-meta">
+          {metaItems.map((entry, index) => (
+            <Fragment key={entry.key}>
+              {index > 0 ? <span className="inbox-meta-sep" aria-hidden="true">·</span> : null}
+              {entry.content}
+            </Fragment>
+          ))}
+        </span>
+      ) : null}
       {item.blockedDependentsCount > 0 ? (
         <span className="inbox-impact">
           {previews.length ? t("inboxBlockPreview", t("inboxBlocks", item.blockedDependentsCount), previews.join(t("inboxBlockSeparator"))) : t("inboxBlocks", item.blockedDependentsCount)}
           {hidden > 0 ? <> <span className="tiny">{t("inboxBlockMore", hidden)}</span></> : null}
         </span>
       ) : null}
-      <span className="inbox-next">{t("inboxNextStep", t(inboxNext[item.reason]))}</span>
     </button>
   );
 }

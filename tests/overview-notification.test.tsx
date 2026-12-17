@@ -98,7 +98,8 @@ it("surfaces a stage_timeout inbox item and offers an explicit notification opt-
   const host = await renderOverview([timeoutItem()]);
   expect(host.textContent).toContain("运行超时");
   expect(host.textContent).toContain("阶段运行已超过设定阈值");
-  expect(host.textContent).toContain("去 Paseo 检查进展，或继续等待/打回重派");
+  expect(host.querySelector("#overview-inbox .inbox-next")).toBeNull();
+  expect(host.textContent).not.toContain("去 Paseo 检查进展，或继续等待/打回重派");
   const enable = [...host.querySelectorAll("button")].find((item) => item.textContent?.trim() === "开启浏览器通知");
   expect(enable).toBeDefined();
   await act(async () => enable?.click());

@@ -6,6 +6,7 @@ import { TASK_PRIORITIES, TASK_STATUSES, isTaskStatus } from "@shared/vocab";
 import type { ConnectionDto } from "@shared/dto/connection";
 import { compareTaskPriority, type ProjectDto, type TaskCurrentAgentDto, type TaskCurrentAgentState, type TaskDto } from "@shared/dto/task";
 import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/select";
 import { PriorityMark, PrioritySlot } from "@/components/priority-mark";
 import { formatWhen } from "@/lib/format";
 import { compareFinishedDesc, FINISHED_BOARD_PREVIEW_LIMIT } from "@/lib/finished-lane";
@@ -291,19 +292,19 @@ export function Board({
       <div className="toolbar">
         <Button type="button" className="waiting-filter" variant={onlyWaiting ? "default" : "outline"}
           aria-pressed={onlyWaiting} onClick={() => onOnlyWaiting(!onlyWaiting)}>{t("onlyWaitingDependencies")}</Button>
-        {inboxCount > 0 ? <Button type="button" className="quiet-action" variant="outline" onClick={onOpenInbox}>{t("openAttentionInbox", inboxCount)}</Button> : null}
-        <select aria-label={t("project")} value={projectId} onChange={(event) => onProject(event.target.value)}>
+        {inboxCount > 0 ? <Button type="button" variant="outline" onClick={onOpenInbox}>{t("openAttentionInbox", inboxCount)}</Button> : null}
+        <Select aria-label={t("project")} value={projectId} onChange={(event) => onProject(event.target.value)}>
           <option value="">{t("allProjects")}</option>
           {projects.map((project) => <option key={project.id} value={project.id}>{projectOptionText(project.name, project.isDefault, t("defaultProjectMark"))}</option>)}
-        </select>
-        <select aria-label={t("status")} value={status} onChange={(event) => onStatus(event.target.value)}>
+        </Select>
+        <Select aria-label={t("status")} value={status} onChange={(event) => onStatus(event.target.value)}>
           <option value="">{t("allStatuses")}</option>
           {TASK_STATUSES.map((item) => <option key={item} value={item}>{taskStatusLabel(item, language)}</option>)}
-        </select>
-        <select aria-label={t("taskPriority")} value={priority} onChange={(event) => onPriority(event.target.value)}>
+        </Select>
+        <Select aria-label={t("taskPriority")} value={priority} onChange={(event) => onPriority(event.target.value)}>
           <option value="">{t("allPriorities")}</option>
           {TASK_PRIORITIES.map((item) => <option key={item} value={item}>{taskPriorityLabel(item, language)}</option>)}
-        </select>
+        </Select>
         <div className="seg task-sort" role="group" aria-label={t("taskSort")}>
           <button type="button" aria-pressed={sort === "updated"} onClick={() => setSort("updated")}>{t("sortByUpdated")}</button>
           <button type="button" aria-pressed={sort === "priority"} onClick={() => setSort("priority")}>{t("sortByPriority")}</button>
@@ -487,10 +488,9 @@ export function Board({
                   </span>
                   {outcome ? <span className="chip task-outcome" data-kind={task.status}>{taskStatusLabel(task.status, language)}</span> : null}
                 </div>
-                <h3>{task.title}</h3>
+                <h3 title={task.title}>{task.title}</h3>
                 {pendingIds.has(task.id) ? <p className="tiny">{t("boardStartStarting")}</p> : null}
-                {task.status !== "closed" && task.nextAction ? <p className="task-next">{task.nextAction}</p> : null}
-                <TaskMarks task={task} listStale={listStale} />
+                <TaskMarks task={task} listStale={listStale} board finished={outcome} />
               </button>
               {task.currentAgent ? <TaskAgentRow agent={task.currentAgent} listStale={listStale} /> : null}
             </div>
@@ -573,13 +573,13 @@ function TaskAgentRow({ agent, listStale }: { agent: TaskCurrentAgentDto; listSt
   );
 }
 
-function TaskMarks({ task, project = false, listStale = false }: { task: TaskDto; project?: boolean; listStale?: boolean }) {
+function TaskMarks({ task, project = false, listStale = false, board = false, finished = false }: { task: TaskDto; project?: boolean; listStale?: boolean; board?: boolean; finished?: boolean }) {
   const language = useLanguage();
   const t = useTranslator();
   const waiting = task.workflowState === "waiting_dependencies";
   const unreconciled = task.currentRunUnreconciled === true;
   const shown = task.currentAgent ? displayedAgentState(task.currentAgent, listStale) : null;
-  const flow = unreconciled
+  const flow = finished ? null : unreconciled
     ? unreconciledChip(task, language)
     : shown && shown !== "running" && task.workflowState === "running"
       ? agentStateChip(task, shown, language)
@@ -588,19 +588,24 @@ function TaskMarks({ task, project = false, listStale = false }: { task: TaskDto
   const dependencies = waiting ? task.waitingOn : undefined;
   const first = dependencies?.[0];
   const count = dependencies?.length ?? 0;
-  if (!project && !flow && !external && !task.linkCount) return null;
+  const waitingSummary = first ? (
+    <>
+      {first.unlockStageName ? t("waitingOnStage", first.title, first.unlockStageName) : t("waitingOnTask", first.title)}
+      {count > 1 ? ` · ${t("waitingOnTotal", count)}` : null}
+    </>
+  ) : null;
+  const showExternal = !board && Boolean(external);
+  if (!project && !flow && !showExternal && !task.linkCount && !waitingSummary) return null;
   return (
     <>
       <div className="chips">
         {project ? <span className="tiny">{task.projectName}</span> : null}
         {flow ? <span className="chip" data-kind={unreconciled ? "needs_check" : shown && shown !== "running" && task.workflowState === "running" ? shown : task.workflowState}>{flow}</span> : null}
-        {external ? <span className="chip">{external}</span> : null}
+        {showExternal ? <span className="chip">{external}</span> : null}
         {task.linkCount ? <span className="tiny">{t("linkCount", task.linkCount)}</span> : null}
+        {waitingSummary && board ? <span className="tiny waiting-summary">{waitingSummary}</span> : null}
       </div>
-      {first && <p className="tiny waiting-summary">
-        {first.unlockStageName ? t("waitingOnStage", first.title, first.unlockStageName) : t("waitingOnTask", first.title)}
-        {count > 1 ? ` · ${t("waitingOnTotal", count)}` : null}
-      </p>}
+      {waitingSummary && !board ? <p className="tiny waiting-summary">{waitingSummary}</p> : null}
     </>
   );
 }

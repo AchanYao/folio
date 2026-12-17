@@ -40,7 +40,14 @@ for (const engine of ["chromium", "webkit"]) {
           try {
             page.setDefaultTimeout(5000);
             await page.goto(new URL("/tasks", base).href);
-            await page.getByLabel("界面语言").selectOption(lang);
+            if (width <= 960) {
+              await page.locator(".manage-toggle").click();
+              const dialog = page.getByRole("dialog");
+              await dialog.getByLabel(/^(界面语言|Language)$/).selectOption(lang);
+              await dialog.getByRole("button", { name: /^(取消|Cancel)$/ }).click();
+            } else {
+              await page.locator(".rail-footer .language-select").selectOption(lang);
+            }
             const board = page.locator(".board");
             const done = board.locator('.column[data-status="finished"]');
             const entry = done.getByRole("button", { name: history, exact: true });
@@ -81,7 +88,7 @@ for (const engine of ["chromium", "webkit"]) {
                   horizontalEscapes.push(card.dataset.taskId ?? "Done history button");
                   continue;
                 }
-                for (const text of card === entry ? [entry] : card.querySelectorAll("h3, .task-next, .chip")) {
+                for (const text of card === entry ? [entry] : card.querySelectorAll("h3, .chip")) {
                   const range = doc.createRange();
                   range.selectNodeContents(text);
                   const textStyle = style(text);
@@ -94,9 +101,6 @@ for (const engine of ["chromium", "webkit"]) {
                 }
               }
 
-              const next = element.querySelector('[data-task-id="tsk_board_middle"] .task-next');
-              const nextStyle = style(next);
-              const previewSha = element.querySelector('[data-task-id="tsk_board_next"] .task-next');
               return {
                 labels: columns.map((col) => col.getAttribute("aria-label")),
                 counts: columns.map((col) => col.querySelectorAll(".task-card").length),
@@ -110,10 +114,9 @@ for (const engine of ["chromium", "webkit"]) {
                 contentOverflow, bottom, pageHeight: content.scrollHeight,
                 entryHeight: box(entry).height,
                 entryClipped: entry.scrollHeight > entry.clientHeight,
-                previewShaClipped: previewSha.scrollHeight > previewSha.clientHeight,
                 horizontalEscapes,
-                nextHeight: box(next).height, nextLineHeight: parseFloat(nextStyle.lineHeight),
-                nextClippedVertically: next.scrollHeight > next.clientHeight,
+                titleClamped: [...element.querySelectorAll(".task-card h3")].every((node) =>
+                  box(node).height <= parseFloat(style(node).lineHeight) * 2 + tolerance),
                 metaSingleLine: [...element.querySelectorAll(".task-card-top .tiny")].every((span) =>
                   Math.abs(box(span).height - parseFloat(style(span).lineHeight)) <= tolerance),
               };
@@ -124,14 +127,14 @@ for (const engine of ["chromium", "webkit"]) {
             assert.deepEqual(g.labels, columns);
             assert.deepEqual(g.counts, [1, 1, 0, 0, 5]);
             const gaps = (columns.length - 1) * 8;
-            const gridMin = columns.length * 200 + gaps;
+            const gridMin = columns.length * 240 + gaps;
             assert.equal(g.extent, stacked ? g.client : Math.max(gridMin, g.client), "board width must come from lanes, not card text");
             assert.ok(g.columnOverflow.every((value) => value <= 0), "no lane scrolls horizontally");
             assert.ok(g.contentOverflow <= 0, "main content does not scroll horizontally");
             assert.deepEqual(g.horizontalEscapes, [], "cards and text stay inside their horizontal padding");
             assert.ok(Math.abs(g.tailGap) <= tolerance, "no extra space past the last lane");
             assert.equal(g.scrollLeft, stacked ? 0 : g.extent - g.client);
-            assert.ok(!g.entryClipped && !g.previewShaClipped, "history label and preview SHA fit without clipping");
+            assert.ok(!g.entryClipped, "history label fits without clipping");
             if (width === 1920) assert.equal(g.bottom, 0, "the wide desktop board fits on one screen");
             if (width === 1280) assert.ok(g.bottom <= height / 5, "long-text previews do not turn the desktop board into a long page");
             if (stacked) {
@@ -139,15 +142,14 @@ for (const engine of ["chromium", "webkit"]) {
               assert.ok(g.columnWidths.every((value) => Math.abs(value - g.client) <= tolerance));
               assert.ok(g.columnTops.every((top, index, tops) => index === 0 || top > tops[index - 1]));
             } else {
-              assert.ok(g.columnWidths.every((value) => Math.abs(value - Math.max(200, (g.client - gaps) / columns.length)) <= tolerance));
+              assert.ok(g.columnWidths.every((value) => Math.abs(value - Math.max(240, (g.client - gaps) / columns.length)) <= tolerance));
               assert.ok(g.columnTops.every((top) => top === g.columnTops[0]));
               if (width >= 1920) {
                 assert.equal(g.wrapWidth, 1600);
                 assert.ok(Math.abs(g.marginDelta) <= tolerance, "wide page margins stay centered");
               }
             }
-            assert.ok(Math.abs(g.nextHeight - g.nextLineHeight * 2) <= tolerance && g.nextClippedVertically,
-              "long next step is still clamped to two lines");
+            assert.ok(g.titleClamped, "long card titles are clamped to two lines");
             assert.ok(g.metaSingleLine, "project and owner metadata stay on one line");
 
             if (width <= 960) await entry.scrollIntoViewIfNeeded();

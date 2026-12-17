@@ -64,11 +64,18 @@
 .stop-reason .raw-diagnostic pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:9em; }
 .inbox-head { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px 12px; margin-bottom:8px; }
 .inbox-head h2 { margin:0; }
-#overview-inbox .row-link { grid-template-columns:minmax(0, 1fr); overflow-wrap:anywhere; gap:4px; }
-.inbox-reason, .inbox-next { font-size:13px; color:hsl(var(--muted-foreground)); }
-.inbox-impact { font-size:13px; }
-.inbox-wait { font-variant-numeric:tabular-nums; }
-.inbox-next { margin-top:4px; }
+#overview-inbox .row-link { grid-template-columns:minmax(0, 1fr); gap:3px; min-width:0; }
+.inbox-row-head { display:flex; align-items:baseline; gap:8px; min-width:0; }
+.inbox-row-head .row-title { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.inbox-row-status { display:inline-flex; flex:none; align-items:baseline; gap:6px; white-space:nowrap; }
+.inbox-meta { display:flex; align-items:center; gap:6px; min-width:0; overflow:hidden; white-space:nowrap; font-size:12px; color:hsl(var(--muted-foreground)); }
+.inbox-meta-item { flex:0 1 auto; min-width:2.5em; max-width:40%; overflow:hidden; text-overflow:ellipsis; }
+.inbox-meta-sep { flex:none; color:hsl(var(--muted-foreground)); }
+.inbox-meta .chip { flex:none; white-space:nowrap; }
+.inbox-reason { flex:1 1 4em; min-width:4em; overflow:hidden; text-overflow:ellipsis; font-size:12px; color:hsl(var(--muted-foreground)); }
+.inbox-impact { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; color:hsl(var(--muted-foreground)); }
+.inbox-wait { flex:none; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.inbox-next { margin-top:4px; font-size:13px; color:hsl(var(--muted-foreground)); }
 /* Keep native details expansion out of fieldset grid row sizing in WebKit. */
 .console-grid > .stage-box { display:flex; flex-direction:column; padding:clamp(12px, 2.5vw, 24px); border:0; border-radius:0; }
 .console-block { margin-top:22px; }

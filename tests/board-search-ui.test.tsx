@@ -678,7 +678,8 @@ describe("board search and filters", () => {
     const done = column.querySelector('[data-task-id="done-old-edited"]')!;
     expect(done.querySelector(".task-outcome")?.textContent).toBe("已完成");
     expect(done.querySelector(".task-outcome")?.getAttribute("data-kind")).toBe("done");
-    expect(done.textContent).toContain("仍显示");
+    expect(done.textContent).not.toContain("仍显示");
+    expect(done.querySelector(".task-next")).toBeNull();
     expect(column.querySelector("button.done-history")?.textContent).toBe("查看全部（还有 2 条）");
     expect(document.querySelectorAll(".column")).toHaveLength(5);
   });
@@ -787,7 +788,8 @@ describe("board search and filters", () => {
     const card = document.querySelector(".task-card");
     expect(card?.textContent?.match(/北窗/g)).toEqual(["北窗"]);
     expect(card?.textContent).toContain("修栏杆");
-    expect(card?.textContent).toContain("先量尺寸");
+    expect(card?.textContent).not.toContain("先量尺寸");
+    expect(card?.querySelector(".task-next")).toBeNull();
   });
 
   it("reopens done and closed history together, then leaves that filter from the status menu or clear", async () => {
@@ -913,6 +915,7 @@ describe("board search and filters", () => {
     mount(board({ mode: "list" }));
     const row = document.querySelector("tbody tr");
     expect(row?.textContent?.match(/北窗/g)).toEqual(["北窗"]);
+    expect(row?.textContent).toContain("先量尺寸");
   });
 
   it("offers a way back when filters match nothing", () => {

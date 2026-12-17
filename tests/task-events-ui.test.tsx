@@ -163,7 +163,8 @@ describe("task event wait interface", () => {
     }));
     const inboxText = document.body.textContent ?? "";
     expect(inboxText).toContain("会被删除");
-    expect(inboxText).toContain("取消等待并继续当前阶段");
+    expect(document.querySelector("#overview-inbox .inbox-next")).toBeNull();
+    expect(inboxText).not.toContain("取消等待并继续当前阶段");
     expect(inboxText).not.toContain("修改依赖或关闭本任务");
     await render(createElement(Pipeline, {
       stages: [stageFixture(true), { ...stageFixture(false), id: "stg_human", kind: "human_only", name: "验收", position: 1 }],

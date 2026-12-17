@@ -583,10 +583,16 @@ describe("paseo recovery ui", () => {
         onChanged: () => undefined,
       }));
     });
-    expect(document.body.textContent).toContain("通信中断");
-    expect(document.body.textContent).toContain("待人工处理");
-    expect(document.body.textContent).toContain("下一步 · 等待自动查证，恢复后再操作");
-    expect(document.body.textContent).toContain("下一步 · 在 Paseo 继续，或在任务中通过或打回");
+    const rows = [...document.querySelectorAll<HTMLButtonElement>("#overview-inbox .row-link")];
+    expect(rows).toHaveLength(2);
+    expect(rows.some((row) => row.querySelector(".inbox-next"))).toBe(false);
+    const disconnected = rows.find((item) => item.querySelector(".row-title")?.textContent === "通信中断")!;
+    expect(disconnected.querySelector(".inbox-row-head")?.textContent).toContain("通信中断");
+    expect(disconnected.querySelector(".inbox-meta")?.textContent).toContain("与 Paseo 通信中断，运行保持，恢复后自动查证。");
+    const failed = rows.find((item) => item.querySelector(".row-title")?.textContent === "执行报错")!;
+    expect(failed.querySelector(".inbox-row-head")?.textContent).toContain("待人工处理");
+    expect(failed.querySelector(".inbox-meta")?.textContent).toContain("执行报错：disk full。");
+    expect(document.querySelector("#overview-inbox")?.textContent).not.toContain("下一步 ·");
   });
 });
 

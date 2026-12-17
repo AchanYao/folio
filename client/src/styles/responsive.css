@@ -93,7 +93,7 @@
   .toolbar select { flex: 1 1 100%; width: 100%; }
   .toolbar .task-sort { display: flex; width: 100%; }
   .toolbar .task-sort button { flex: 1 1 0; }
-  .waiting-filter, .links-panel :is(select, .row-title, button), .waiting-dependencies button { min-height: 44px; }
+  .waiting-filter, .toolbar button, .links-panel :is(select, .row-title, button), .waiting-dependencies button { min-height: 44px; }
   .task-detail-tabs { flex-wrap: wrap; }
   .detail-page .tabs button { min-height: 44px; }
   .hosts-page :is(.page-head, button, summary, .choice), .hosts-dialog .choice { min-height: 44px; }
