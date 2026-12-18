@@ -47,6 +47,7 @@ exports[`mcp tool contract > snapshots tool names for each real actor and condit
     "start_workflow",
     "submit_setup_proposal",
     "test_model_switch",
+    "update_comment_status",
     "update_dispatch_config",
     "update_model_switch_config",
     "update_project",
@@ -73,6 +74,7 @@ exports[`mcp tool contract > snapshots tool names for each real actor and condit
     "reject_stage",
     "spawn_child_tasks",
     "submit_setup_proposal",
+    "update_comment_status",
     "update_task",
     "wait_for_task_events",
   ],
@@ -85,6 +87,7 @@ exports[`mcp tool contract > snapshots tool names for each real actor and condit
     "get_stage_runs",
     "get_task_comments",
     "get_task_context",
+    "update_comment_status",
     "wait_for_task_events",
   ],
   "run_with_dispatch": [
@@ -98,6 +101,7 @@ exports[`mcp tool contract > snapshots tool names for each real actor and condit
     "get_stage_runs",
     "get_task_comments",
     "get_task_context",
+    "update_comment_status",
     "wait_for_task_events",
   ],
   "run_with_edit_future_stages": [
@@ -110,6 +114,7 @@ exports[`mcp tool contract > snapshots tool names for each real actor and condit
     "get_task_comments",
     "get_task_context",
     "patch_task_workflow",
+    "update_comment_status",
     "wait_for_task_events",
   ],
   "run_with_edit_task": [
@@ -121,6 +126,7 @@ exports[`mcp tool contract > snapshots tool names for each real actor and condit
     "get_stage_runs",
     "get_task_comments",
     "get_task_context",
+    "update_comment_status",
     "update_task",
     "wait_for_task_events",
   ],
@@ -134,6 +140,7 @@ exports[`mcp tool contract > snapshots tool names for each real actor and condit
     "get_task_comments",
     "get_task_context",
     "reject_stage",
+    "update_comment_status",
     "wait_for_task_events",
   ],
   "run_with_setup_proposal": [
@@ -149,6 +156,7 @@ exports[`mcp tool contract > snapshots tool names for each real actor and condit
     "list_setup_history",
     "read_setup_history_session",
     "submit_setup_proposal",
+    "update_comment_status",
     "wait_for_task_events",
   ],
   "run_with_spawn_tasks": [
@@ -161,6 +169,7 @@ exports[`mcp tool contract > snapshots tool names for each real actor and condit
     "get_task_comments",
     "get_task_context",
     "spawn_child_tasks",
+    "update_comment_status",
     "wait_for_task_events",
   ],
 }

@@ -98,6 +98,7 @@ describe("workflow engine", () => {
       "get_stage_runs",
       "get_linked_task",
       "add_comment",
+      "update_comment_status",
       "add_artifact",
       "add_evidence",
       "deliver_stage",

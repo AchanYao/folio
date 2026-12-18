@@ -1,7 +1,6 @@
 import type { Hono } from "hono";
 import type { CommentMention } from "@shared/dto/collaboration.js";
 import { commentMentionLabel } from "@shared/comment-mentions.js";
-import { newId } from "../../crypto.js";
 import { notifyCommentStages, pendingCommentReceipt } from "../../domain/comment-notification.js";
 import { assertTaskNotClosed } from "../../domain/task-closure.js";
 import type { WorkflowEngine } from "../../domain/workflow/engine.js";
@@ -10,9 +9,9 @@ import { publishComment } from "../../events/bus.js";
 import { text } from "../../http/validate.js";
 import type { PaseoBridge } from "../../paseo/bridge.js";
 import { presentComment } from "../present.js";
-import type { CommentRow } from "../../store/collaboration.js";
 import type { FolioStore } from "../../store/index.js";
 import { readStrictBody, requireHuman, requireTask, type AppEnv } from "./context.js";
+import { createTaskComment as createCommentService, updateTaskComment as updateCommentService } from "../../domain/comments.js";
 
 function readCommentMentions(value: unknown, body: string, labels: Map<string, string>): CommentMention[] | undefined {
   if (value === undefined) return undefined; // Legacy clients submit stage IDs without rendering metadata.
@@ -62,15 +61,17 @@ export function mountHumanCommentsApi(app: Hono<AppEnv>, opts: { store: FolioSto
         return stage;
       });
       const mentions = readCommentMentions(body.mentions, commentBody, new Map(stages.map((stage) => [stage.id, commentMentionLabel(stage)])));
-      const row: CommentRow = {
-        id: newId("cmt"), task_id: task.id, stage_run_id: null, actor_type: "human", actor_name: actor.name,
-        body: commentBody, created_at: new Date().toISOString(),
-        // Reserve the submission before any network call. An interrupted process must not retry it.
-        notification_json: stages.length ? JSON.stringify(stages.map(pendingCommentReceipt)) : null,
-        mentions_json: mentions?.length ? JSON.stringify(mentions) : null,
-      };
-      opts.store.collaboration.insertComment(row, submissionId);
-      return { task, row, stages, replay: false };
+      const created = createCommentService(opts.store, task.id, { kind: "human", name: actor.name }, {
+        ...body, body: commentBody, ...(mentions === undefined ? {} : { mentions }),
+      }, { notifySubmissionId: submissionId });
+      const row = created.row;
+      if (stages.length || mentions?.length) {
+        opts.store.collaboration.updateCommentSemantics(task.id, row.id, {
+          notification_json: stages.length ? JSON.stringify(stages.map(pendingCommentReceipt)) : null,
+          mentions_json: mentions?.length ? JSON.stringify(mentions) : null,
+        });
+      }
+      return { task, row: opts.store.collaboration.getComment(row.id) ?? row, stages, replay: created.replay };
     });
     if (replay) return c.json({ comment: presentComment(row) }, 200);
     publishComment(row);
@@ -91,19 +92,12 @@ export function mountHumanCommentsApi(app: Hono<AppEnv>, opts: { store: FolioSto
   app.patch("/api/tasks/:id/comments/:commentId", async (c) => {
     const actor = requireHuman(c, opts.store);
     const body = await readStrictBody(c);
-    const next = text(body.body, "评论", 1, 20000);
     const task = requireTask(opts.store, c.req.param("id"));
     assertTaskNotClosed(task);
-    const updated = opts.store.collaboration.updateTaskComment(task.id, c.req.param("commentId"), next, {
-      id: newId("act"),
-      task_id: task.id,
-      actor_type: "human",
-      actor_name: actor.name,
-      kind: "comment_updated",
-      body: "更新了评论。",
-      created_at: new Date().toISOString(),
+    const updated = updateCommentService(opts.store, task.id, c.req.param("commentId"), { kind: "human", name: actor.name }, body, {
+      allowBody: true,
+      strictFields: false,
     });
-    if (!updated) throw httpError(404, "not_found", "comment.not_found");
     return c.json({ comment: presentComment(updated) });
   });
 }

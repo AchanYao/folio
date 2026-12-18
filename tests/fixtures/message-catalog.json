@@ -535,9 +535,69 @@
     "系统",
     "System"
   ],
+  "commentCancelFollow": [
+    "取消跟进",
+    "Cancel follow-up"
+  ],
+  "commentCollapse": [
+    "收起全文",
+    "Show less"
+  ],
   "commentDeleted": [
     "评论已删除",
     "Comment deleted"
+  ],
+  "commentExpand": [
+    "展开全文",
+    "Show full text"
+  ],
+  "commentFollowChangeRequest": [
+    "要求修改",
+    "Request change"
+  ],
+  "commentFollowDeleted": [
+    "跟进的原评论已删除",
+    "The followed comment was deleted."
+  ],
+  "commentFollowQuestion": [
+    "提问",
+    "Ask"
+  ],
+  "commentFollowTarget": [
+    "跟进 {0}",
+    "Follow-up {0}"
+  ],
+  "commentFollowing": [
+    "正在跟进 {0}",
+    "Following {0}"
+  ],
+  "commentIntent": [
+    "评论类型",
+    "Comment type"
+  ],
+  "commentKindChangeRequest": [
+    "要求修改",
+    "Change request"
+  ],
+  "commentKindDecision": [
+    "决定",
+    "Decision"
+  ],
+  "commentKindHandoff": [
+    "交接",
+    "Handoff"
+  ],
+  "commentKindNote": [
+    "说明",
+    "Note"
+  ],
+  "commentKindQuestion": [
+    "提问",
+    "Question"
+  ],
+  "commentKindReview": [
+    "审查",
+    "Review"
   ],
   "commentNotifyArchived": [
     "「{0}」· 未发送：Agent 已归档。",
@@ -611,6 +671,10 @@
     "「{0}」· 未发送：Agent 状态未知。",
     "{0} · Not sent: the Agent’s status is unknown."
   ],
+  "commentOpenQueue": [
+    "未闭环",
+    "Open items"
+  ],
   "commentPosted": [
     "评论已发送",
     "Comment posted"
@@ -619,9 +683,29 @@
     "评论已保存。{0}",
     "Comment saved. {0}"
   ],
+  "commentReopen": [
+    "重开",
+    "Reopen"
+  ],
+  "commentResolve": [
+    "核销",
+    "Resolve"
+  ],
+  "commentResolvedBy": [
+    "由 {0} 核销",
+    "Resolved by {0}"
+  ],
   "commentSaved": [
     "评论已保存",
     "Comment saved"
+  ],
+  "commentScopeStage": [
+    "阶段作用域",
+    "Stage scope"
+  ],
+  "commentScopeStageNamed": [
+    "阶段：{0}",
+    "Stage: {0}"
   ],
   "commentStageAllNamed": [
     "@所有 Agent 阶段",
@@ -634,6 +718,22 @@
   "commentStageList": [
     "可通知的 Agent 阶段",
     "Agent stages to notify"
+  ],
+  "commentStatusAddressed": [
+    "已解决",
+    "Resolved"
+  ],
+  "commentStatusOpen": [
+    "待处理",
+    "Open"
+  ],
+  "commentStatusSuperseded": [
+    "已替代",
+    "Superseded"
+  ],
+  "commentSupersede": [
+    "标为已替代",
+    "Mark superseded"
   ],
   "completed": [
     "已完成",

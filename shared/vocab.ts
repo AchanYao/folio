@@ -106,6 +106,21 @@ export const SETUP_PROPOSAL_STATUSES = [
 ] as const;
 export type SetupProposalStatus = (typeof SETUP_PROPOSAL_STATUSES)[number];
 
+export const COMMENT_KINDS = ["note", "decision", "review", "handoff", "question", "change_request"] as const;
+export type CommentKind = (typeof COMMENT_KINDS)[number];
+
+export const COMMENT_STATUSES = ["open", "addressed", "superseded"] as const;
+export type CommentStatus = (typeof COMMENT_STATUSES)[number];
+
+export const COMMENT_SCOPES = ["task", "stage"] as const;
+export type CommentScope = (typeof COMMENT_SCOPES)[number];
+
+export const COMMENT_ITEM_KINDS = ["question", "change_request", "note"] as const;
+export type CommentItemKind = (typeof COMMENT_ITEM_KINDS)[number];
+
+export const COMMENT_ITEM_STATUSES = ["open", "addressed"] as const;
+export type CommentItemStatus = (typeof COMMENT_ITEM_STATUSES)[number];
+
 function isListed<T extends string>(values: readonly T[], value: string): value is T {
   return (values as readonly string[]).includes(value);
 }
@@ -148,4 +163,24 @@ export function isExternalEventStatus(value: string): value is ExternalEventStat
 
 export function isModelSwitchOutcome(value: string): value is ModelSwitchOutcome {
   return isListed(MODEL_SWITCH_OUTCOMES, value);
+}
+
+export function isCommentKind(value: string): value is CommentKind {
+  return isListed(COMMENT_KINDS, value);
+}
+
+export function isCommentStatus(value: string): value is CommentStatus {
+  return isListed(COMMENT_STATUSES, value);
+}
+
+export function isCommentScope(value: string): value is CommentScope {
+  return isListed(COMMENT_SCOPES, value);
+}
+
+export function isCommentItemKind(value: string): value is CommentItemKind {
+  return isListed(COMMENT_ITEM_KINDS, value);
+}
+
+export function isCommentItemStatus(value: string): value is CommentItemStatus {
+  return isListed(COMMENT_ITEM_STATUSES, value);
 }

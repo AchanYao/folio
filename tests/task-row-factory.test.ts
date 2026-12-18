@@ -52,6 +52,7 @@ const TASK_COLUMNS = [
   "external_namespace",
   "auto_reject_count",
   "auto_reject_source_stage_id",
+  "next_comment_seq",
 ] as const;
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
@@ -429,6 +430,7 @@ describe("task row persistence", () => {
     }));
     expect(flow).toEqual(demoTask(folio.id, {
       id: flow.id,
+      next_comment_seq: 2,
       title: "把标准研发流程挂到任务详情上",
       description: "示例流程停在最后的人工验收，前面几次运行只为看进度条和模型切换记录。",
       status: "awaiting_review",
@@ -603,6 +605,7 @@ function fresh(overrides: Record<string, unknown>): Record<string, unknown> {
     current_run_id: null,
     auto_reject_count: 0,
     auto_reject_source_stage_id: null,
+    next_comment_seq: 1,
     ...overrides,
   };
 }

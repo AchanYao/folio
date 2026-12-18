@@ -1,21 +1,25 @@
-import { display, message, wrapMessage, type DisplayText, type Language, type MessageKey } from "@/lib/messages";
+import { display, message, wrapMessage, type DisplayText, type Language } from "@/lib/messages";
+import { formatWhen } from "@/lib/format";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { notify, usePending } from "@/components/ui/feedback";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComponentProps, FormEvent } from "react";
 import { createPortal } from "react-dom";
-import { Pencil, Trash2 } from "lucide-react";
 import type { ActivityDto, CommentDto, CommentMention, CommentNotification } from "@shared/dto/collaboration";
 import type { TaskStageDto } from "@shared/dto/workflow";
+import type { CommentKind } from "@shared/vocab";
+import { COMMENT_KINDS } from "@shared/vocab";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { Field } from "@/components/ui/field";
+import { Disclosure } from "@/components/ui/disclosure";
+import { Select } from "@/components/ui/select";
 import { api } from "@/lib/api";
-import { formatWhen } from "@/lib/format";
 import { errorText } from "@/lib/labels";
 import { ActivityMarkdown } from "./activity-markdown";
+import { CommentCard, kindLabel } from "./comment-card";
 import { CommentStageField } from "./comment-stage-field";
+import { notificationSummary } from "./comment-notifications";
 
 type Filter = "all" | "comments" | "flow";
 type CommentStage = Pick<TaskStageDto, "id" | "kind" | "name" | "position">;
@@ -30,9 +34,19 @@ type Row = {
   mentions: CommentMention[];
   notifications: CommentNotification[];
   kind: "comment" | "flow";
+  comment?: CommentDto;
 };
 type Group = { key: string; kind: "comment"; actorType: Row["actorType"]; actorName: string; rows: Row[] }
   | { key: string; kind: "flow"; row: Row };
+type RevealTarget = { id: string | null; itemId: string | null; block: "nearest" | "center"; highlight: boolean };
+type OpenEntry = {
+  key: string;
+  commentId: string;
+  itemId: string | null;
+  ref: string;
+  kind: CommentKind;
+  summary: string;
+};
 
 export function ActivityPanel({
   taskId,
@@ -56,6 +70,13 @@ export function ActivityPanel({
   const [filter, setFilter] = useState<Filter>("all");
   const [body, setBody] = useState("");
   const [mentions, setMentions] = useState<CommentMention[]>([]);
+  const [intent, setIntent] = useState<CommentKind>("note");
+  const [followTarget, setFollowTarget] = useState<{ commentId: string; itemId: string | null } | null>(null);
+  const [queueOpen, setQueueOpen] = useState(false);
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [highlight, setHighlight] = useState<{ commentId: string; itemId: string | null } | null>(null);
+  const highlightTimer = useRef<number | null>(null);
+  const [revealTick, setRevealTick] = useState(0);
   const submission = useRef<{ payload: string; id: string } | null>(null);
   const eligible = readOnly ? [] : stages.filter((stage) => stage.kind === "agent" && commentStageIds?.includes(stage.id));
   const op = usePending();
@@ -68,12 +89,14 @@ export function ActivityPanel({
   const cancelDelete = useRef<HTMLButtonElement>(null);
   const filters = useRef<HTMLDivElement>(null);
   const feed = useRef<HTMLDivElement>(null);
-  const revealTarget = useRef<{ id: string | null; block: "nearest" | "center" } | null>(null);
+  const revealTarget = useRef<RevealTarget | null>(null);
   const earlierAnchor = useRef<{ height: number; top: number } | null>(null);
   const [hoveredAction, setHoveredAction] = useState<HTMLButtonElement | null>(null);
   const [focusedAction, setFocusedAction] = useState<HTMLButtonElement | null>(null);
-  const rows = useMemo(() => timeline(comments, activity)
-    .filter((row) => filter === "all" || (filter === "comments" ? row.kind === "comment" : row.kind === "flow")), [comments, activity, filter]);
+  const commentById = useMemo(() => new Map(comments.map((comment) => [comment.id, comment])), [comments]);
+  const allRows = useMemo(() => timeline(comments, activity), [comments, activity]);
+  const rows = useMemo(() => allRows
+    .filter((row) => filter === "all" || (filter === "comments" ? row.kind === "comment" : row.kind === "flow")), [allRows, filter]);
   const [windowSize, setWindowSize] = useState(20);
   const hiddenCount = Math.max(0, rows.length - windowSize);
   const visibleRows = useMemo(
@@ -81,6 +104,32 @@ export function ActivityPanel({
     [rows, hiddenCount, windowSize],
   );
   const groups = useMemo(() => groupTimeline(visibleRows), [visibleRows]);
+  const openEntries = useMemo<OpenEntry[]>(() => {
+    const entries: OpenEntry[] = [];
+    for (const comment of comments) {
+      const commentReference = comment.ref || `#C${comment.seq}`;
+      if (comment.status === "open") {
+        entries.push({
+          key: `${comment.id}:comment`, commentId: comment.id, itemId: null, ref: commentReference,
+          kind: comment.kind, summary: comment.summary || comment.body.slice(0, 200),
+        });
+      }
+      for (const item of comment.items ?? []) {
+        if (item.status !== "open") continue;
+        entries.push({
+          key: `${comment.id}:${item.id}`, commentId: comment.id, itemId: item.id,
+          ref: `${commentReference}.${item.id}`, kind: item.kind, summary: item.text,
+        });
+      }
+    }
+    return entries;
+  }, [comments]);
+  const followRefLabel = followTarget
+    ? (() => {
+        const target = commentById.get(followTarget.commentId);
+        return target ? `${target.ref || `#C${target.seq}`}${followTarget.itemId ? `.${followTarget.itemId}` : ""}` : null;
+      })()
+    : null;
   const hintEvents: Pick<ComponentProps<"button">, "onPointerEnter" | "onPointerLeave" | "onFocus" | "onBlur"> = {
     onPointerEnter(event) {
       if (event.pointerType !== "touch" && window.matchMedia("(hover: hover)").matches) setHoveredAction(event.currentTarget);
@@ -89,6 +138,10 @@ export function ActivityPanel({
     onFocus(event) { if (event.currentTarget.matches(":focus-visible")) setFocusedAction(event.currentTarget); },
     onBlur() { setFocusedAction(null); },
   };
+
+  useEffect(() => () => {
+    if (highlightTimer.current !== null) window.clearTimeout(highlightTimer.current);
+  }, []);
 
   useLayoutEffect(() => {
     const box = feed.current;
@@ -102,12 +155,19 @@ export function ActivityPanel({
     const reveal = revealTarget.current;
     if (!reveal) return;
     const target = reveal.id
-      ? box.querySelector<HTMLElement>(`[data-comment-id="${CSS.escape(reveal.id)}"]`)
+      ? reveal.itemId
+        ? box.querySelector<HTMLElement>(`[data-comment-item="${CSS.escape(`${reveal.id}:${reveal.itemId}`)}"]`)
+        : box.querySelector<HTMLElement>(`[data-comment-id="${CSS.escape(reveal.id)}"]`)
       : [...box.querySelectorAll<HTMLElement>("[data-comment-id]")].at(-1);
     if (!target) return;
     revealTarget.current = null;
     target.scrollIntoView({ block: reveal.block, inline: "nearest" });
-  }, [rows, windowSize]);
+    if (reveal.highlight && reveal.id) {
+      setHighlight({ commentId: reveal.id, itemId: reveal.itemId });
+      if (highlightTimer.current !== null) window.clearTimeout(highlightTimer.current);
+      highlightTimer.current = window.setTimeout(() => setHighlight(null), 2400);
+    }
+  }, [rows, windowSize, filter, expanded, revealTick]);
 
   function clearActionHint() {
     setHoveredAction(null);
@@ -127,17 +187,56 @@ export function ActivityPanel({
     setWindowSize((size) => size + 20);
   }
 
+  function locateTarget(commentId: string, itemId: string | null = null) {
+    clearActionHint();
+    setFilter("all");
+    const index = allRows.findIndex((row) => row.commentId === commentId);
+    if (index >= 0) {
+      const needed = allRows.length - index;
+      setWindowSize((size) => Math.max(size, needed));
+    }
+    setExpanded((current) => {
+      if (current.has(commentId)) return current;
+      const next = new Set(current);
+      next.add(commentId);
+      return next;
+    });
+    revealTarget.current = { id: commentId, itemId, block: "center", highlight: true };
+    setRevealTick((value) => value + 1);
+  }
+
+  function startFollow(commentId: string, itemId: string | null, kind: "question" | "change_request") {
+    setError(null);
+    setFollowTarget({ commentId, itemId });
+    setIntent(kind);
+  }
+
+  async function patchComment(commentId: string, payload: Record<string, unknown>) {
+    if (readOnly || !op.begin()) return;
+    setError(null);
+    try {
+      await api.request(`/api/tasks/${taskId}/comments/${commentId}`, { method: "PATCH", body: JSON.stringify(payload) });
+      notify(message("commentSaved"));
+      onChanged();
+    } catch (err) {
+      setError(errorText(err));
+    } finally { op.end(); }
+  }
+
   async function send(event: FormEvent) {
     event.preventDefault();
-    const draft = trimmedDraft(body, mentions);
-    if (readOnly || !draft.body) return;
+    const draftBody = trimmedDraft(body, mentions);
+    if (readOnly || !draftBody.body) return;
     if (!op.begin()) return;
     setError(null);
     try {
-      const notifyStageIds = [...new Set(draft.mentions.map((mention) => mention.stageId))];
-      const payload: { body: string; notifyStageIds?: string[]; mentions?: CommentMention[] } = {
-        body: draft.body,
-        ...(draft.mentions.length ? { notifyStageIds, mentions: draft.mentions } : {}),
+      const notifyStageIds = [...new Set(draftBody.mentions.map((mention) => mention.stageId))];
+      const payload: { body: string; notifyStageIds?: string[]; mentions?: CommentMention[]; kind?: CommentKind; parentCommentId?: string; targetItemId?: string } = {
+        body: draftBody.body,
+        ...(draftBody.mentions.length ? { notifyStageIds, mentions: draftBody.mentions } : {}),
+        ...(intent !== "note" || followTarget ? { kind: intent } : {}),
+        ...(followTarget ? { parentCommentId: followTarget.commentId } : {}),
+        ...(followTarget?.itemId ? { targetItemId: followTarget.itemId } : {}),
       };
       const signature = JSON.stringify(payload);
       let record = submission.current;
@@ -151,11 +250,15 @@ export function ActivityPanel({
       });
       setBody("");
       setMentions([]);
+      setIntent("note");
+      setFollowTarget(null);
       submission.current = null;
       const switchingFilter = filter === "flow";
       revealTarget.current = {
         id: result.comment?.id ?? null,
+        itemId: null,
         block: switchingFilter ? "center" : "nearest",
+        highlight: false,
       };
       if (switchingFilter) setFilter("all");
       const receipts = result.comment?.notifications ?? [];
@@ -200,6 +303,23 @@ export function ActivityPanel({
         <button type="button" aria-pressed={filter === "comments"} onClick={() => changeFilter("comments")}>{t("comment")}</button>
         <button type="button" aria-pressed={filter === "flow"} onClick={() => changeFilter("flow")}>{t("workflowActivity")}</button>
       </div>
+      {openEntries.length > 0 ? (
+        <Disclosure className="activity-open-queue" open={queueOpen} onOpenChange={setQueueOpen}
+          summary={<span className="comment-open-title">{t("commentOpenQueue")}</span>}
+          meta={<Badge tone="warning" className="comment-open-count">{openEntries.length}</Badge>}>
+          <ul className="open-queue-list">
+            {openEntries.map((entry) => (
+              <li key={entry.key}>
+                <button type="button" className="open-queue-item" onClick={() => locateTarget(entry.commentId, entry.itemId)}>
+                  <span className="comment-ref">{entry.ref}</span>
+                  <Badge tone="neutral">{kindLabel(t, entry.kind)}</Badge>
+                  <span className="open-queue-summary">{entry.summary}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Disclosure>
+      ) : null}
       {error ? <p className="note bad">{display(error, language)}</p> : null}
       <div ref={feed} className="activity" role="log" aria-live="polite" aria-relevant="additions">
         {hiddenCount > 0 ? <button type="button" className="linkish inbox-earlier" onClick={loadEarlier}>{t("inboxLoadEarlier", hiddenCount)}</button> : null}
@@ -210,50 +330,58 @@ export function ActivityPanel({
               <ActivityMarkdown body={group.row.body} mentions={group.row.mentions} />
             </article>
           ) : <section key={group.key} className="activity-group" data-actor-kind={group.actorType}>
-            {group.rows.map((row, index) => (
-              <article key={row.rowKey} className="activity-entry" data-comment-id={row.commentId}
-                data-actor-kind={group.actorType} data-first-in-group={index === 0 ? "true" : "false"}>
-                <header className="comment-head">
-                  {index === 0 ? <div className="tiny comment-meta">
-                    {row.actorName} · <Badge tone="neutral" className="activity-role">{t(group.actorType === "human" ? "commentActorHuman" : group.actorType === "agent" ? "commentActorAgent" : "commentActorSystem")}</Badge> · {formatWhen(row.at, language)}
-                  </div> : null}
-                  {!readOnly && editing !== row.commentId ? (
-                    <div className="comment-actions" role="group" aria-label={t("commentActions")}>
-                      <Button {...hintEvents} type="button" size="sm" variant="outline" className="comment-action" aria-label={t("editComment")}
-                        onClick={() => { clearActionHint(); setEditing(row.commentId!); setDraft(row.body); }}>
-                        <Pencil size={14} aria-hidden="true" />
-                      </Button>
-                      <Button {...hintEvents} type="button" size="sm" variant="outline" className="comment-action comment-action-delete" aria-label={t("deleteComment")}
-                        onClick={(event) => {
-                          clearActionHint();
-                          deleteTrigger.current = event.currentTarget;
-                          setDeleteError(null);
-                          setDeleteTarget({ commentId: row.commentId!, actor: row.actorName, body: row.body });
-                        }}>
-                        <Trash2 size={14} aria-hidden="true" />
-                      </Button>
-                    </div>
-                  ) : null}
-                </header>
-                {!readOnly && editing === row.commentId ? (
-                  <form className="form-grid" onSubmit={(event) => { event.preventDefault(); void save(row.commentId!); }}>
-                    <Field label={t("editComment")}><textarea value={draft} onChange={(event) => setDraft(event.target.value)} /></Field>
-                    <div className="detail-actions">
-                      <Button type="submit" size="sm">{t("save")}</Button>
-                      <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(null)}>{t("cancel")}</Button>
-                    </div>
-                  </form>
-                ) : <ActivityMarkdown body={row.body} mentions={row.mentions} />}
-                {row.notifications.length ? <ul className="comment-notifications">
-                  {row.notifications.map((receipt, receiptIndex) => <li key={`${receipt.stageId}:${receiptIndex}`} className="comment-notification tiny"
-                    data-stage-id={receipt.stageId} data-status={receipt.status}>{display(notificationText(receipt), language)}</li>)}
-                </ul> : null}
-              </article>
-            ))}
+            {group.rows.map((row, index) => {
+              const comment = row.comment;
+              if (!comment) return null;
+              const parent = comment.parentCommentId ? commentById.get(comment.parentCommentId) ?? null : null;
+              const stage = comment.scope === "stage" && comment.scopeStageId
+                ? stages.find((item) => item.id === comment.scopeStageId) ?? null : null;
+              return (
+                <CommentCard key={row.rowKey} comment={comment} row={{ commentId: row.commentId!, at: row.at, actorType: row.actorType, actorName: row.actorName, body: row.body, mentions: row.mentions, notifications: row.notifications }} firstInGroup={index === 0} readOnly={readOnly}
+                  editing={editing === row.commentId} draft={draft}
+                  expanded={expanded.has(comment.id)}
+                  highlight={highlight?.commentId === comment.id}
+                  highlightedItemId={highlight?.commentId === comment.id ? highlight.itemId : null}
+                  parentComment={parent} stageName={stage?.name ?? null} hintEvents={hintEvents}
+                  onEditStart={() => { clearActionHint(); setEditing(row.commentId!); setDraft(row.body); }}
+                  onDraftChange={setDraft}
+                  onSaveEdit={() => { void save(row.commentId!); }}
+                  onCancelEdit={() => setEditing(null)}
+                  onDelete={(trigger) => {
+                    clearActionHint();
+                    deleteTrigger.current = trigger;
+                    setDeleteError(null);
+                    setDeleteTarget({ commentId: row.commentId!, actor: row.actorName, body: row.body });
+                  }}
+                  onToggleExpand={(open) => setExpanded((current) => {
+                    const next = new Set(current);
+                    if (open) next.add(comment.id); else next.delete(comment.id);
+                    return next;
+                  })}
+                  onFollow={startFollow}
+                  onPatch={(commentId, payload) => { void patchComment(commentId, payload); }}
+                  onJump={(parentId, itemId) => locateTarget(parentId, itemId)}
+                />
+              );
+            })}
           </section>
         ))}
       </div>
       {!readOnly ? <form className="form-grid comment-composer" onSubmit={send}>
+        {followTarget ? (
+          <div className="comment-follow-banner" data-follow-ref={followRefLabel ?? undefined}>
+            <span>{followRefLabel ? t("commentFollowing", followRefLabel) : t("commentFollowDeleted")}</span>
+            <Button type="button" size="sm" variant="outline" onClick={() => { setFollowTarget(null); setIntent("note"); }}>
+              {t("commentCancelFollow")}
+            </Button>
+          </div>
+        ) : null}
+        <label className="comment-intent-field">
+          <span className="tiny">{t("commentIntent")}</span>
+          <Select aria-label={t("commentIntent")} value={intent} onChange={(event) => setIntent(event.target.value as CommentKind)}>
+            {COMMENT_KINDS.map((kind) => <option key={kind} value={kind}>{kindLabel(t, kind)}</option>)}
+          </Select>
+        </label>
         <CommentStageField body={body} mentions={mentions} options={eligible}
           onChange={(nextBody, nextMentions) => { setBody(nextBody); setMentions(nextMentions); }} />
         <Button type="submit">{t("postComment")}</Button>
@@ -349,7 +477,7 @@ function timeline(comments: CommentDto[], activity: ActivityDto[]): Row[] {
   const rows: Row[] = [
     ...comments.map((item) => ({
       rowKey: `c:${item.id}`, commentId: item.id, at: item.createdAt, actorType: item.actorType, actorName: item.actorName,
-      body: item.body, mentions: item.mentions ?? [], notifications: item.notifications ?? [], kind: "comment" as const,
+      body: item.body, mentions: item.mentions ?? [], notifications: item.notifications ?? [], kind: "comment" as const, comment: item,
     })),
     ...activity.map((item) => ({
       rowKey: `a:${item.id}`, at: item.createdAt, actorType: item.actorType, actorName: item.actorName,
@@ -391,31 +519,5 @@ function trimmedDraft(body: string, mentions: CommentMention[]) {
       const end = Math.min(text.length, mention.end - lead);
       return end > start ? [{ ...mention, start, end }] : [];
     }),
-  };
-}
-
-const skipMessages = {
-  no_agent: "commentNotifyNoAgent", endpoint_changed: "commentNotifyEndpoint", archiving: "commentNotifyArchiving",
-  offline: "commentNotifyOffline", inspection_failed: "commentNotifyInspection", agent_missing: "commentNotifyMissing",
-  archived: "commentNotifyArchived", permissions: "commentNotifyPermissions", agent_closed: "commentNotifyClosedAgent",
-  agent_unknown: "commentNotifyUnknownAgent", agent_mismatch: "commentNotifyMismatch", task_closed: "commentNotifyClosedTask",
-  target_changed: "commentNotifyTargetChanged",
-} satisfies Record<Extract<CommentNotification, { status: "skipped" }>["reason"], MessageKey>;
-
-function notificationText(receipt: CommentNotification) {
-  const stage = `#${receipt.stagePosition + 1} ${receipt.stageName}`;
-  switch (receipt.status) {
-    case "pending": return message(receipt.phase === "checking" ? "commentNotifyChecking" : "commentNotifySending", stage);
-    case "sent": return message("commentNotifySent", stage);
-    case "unknown": return message("commentNotifyUnconfirmed", stage);
-    case "failed": return message("commentNotifyRejected", stage);
-    case "skipped": return message(skipMessages[receipt.reason], stage);
-  }
-}
-
-function notificationSummary(receipts: CommentNotification[]): DisplayText {
-  return {
-    "zh-CN": receipts.map((receipt) => display(notificationText(receipt), "zh-CN")).join("；"),
-    en: receipts.map((receipt) => display(notificationText(receipt), "en")).join("; "),
   };
 }

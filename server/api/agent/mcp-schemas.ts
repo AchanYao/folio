@@ -1,4 +1,4 @@
-import { COVERAGE_STATUSES, EVIDENCE_KINDS, EVIDENCE_STATUSES } from "@shared/vocab.js";
+import { COMMENT_ITEM_KINDS, COMMENT_KINDS, COMMENT_SCOPES, COMMENT_STATUSES, COMMENT_ITEM_STATUSES, COVERAGE_STATUSES, EVIDENCE_KINDS, EVIDENCE_STATUSES } from "@shared/vocab.js";
 import { httpError } from "../../errors.js";
 
 type ToolSchema = {
@@ -79,12 +79,16 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     templates: field("array", "建议新建的流程，0 到 30 项。与 projects 合计至少 1 项", { items: field("object", "流程项") }),
     projects: field("array", "建议导入的项目，0 到 50 项。与 templates 合计至少 1 项", { items: field("object", "项目项") }),
   }),
-  get_task_comments: schema("按 id 读取评论原文，或分页读取更早的评论。阶段令牌可以省略 taskId。", {
+  get_task_comments: schema("按 id 读取评论原文，或分页读取更早的评论；可按语义类型、状态、作用域与未闭环筛选。阶段令牌可以省略 taskId。", {
     taskId: field("string", "任务 id"),
     commentId: field("string", "评论 id。传入时返回该条完整原文"),
     limit: field("number", "列表条数，1 到 100，默认 20"),
     beforeId: field("string", "只返回这条评论之前的更早评论"),
     full: field("boolean", "列表是否返回完整原文，默认 false"),
+    kind: { type: "string", enum: [...COMMENT_KINDS], description: "评论语义类型筛选" },
+    status: { type: "string", enum: [...COMMENT_STATUSES], description: "评论生命周期状态筛选" },
+    scope: { type: "string", enum: [...COMMENT_SCOPES], description: "评论作用域筛选：task 或 stage" },
+    onlyOpen: field("boolean", "只返回未闭环评论或仍含未闭环条目的评论"),
   }),
   get_stage_runs: schema("按 id 读取阶段运行原文，或分页读取更早的运行。阶段令牌可以省略 taskId。", {
     taskId: field("string", "任务 id"),
@@ -97,7 +101,39 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     taskId: field("string", "当前任务 id"), linkedTaskId: field("string", "关联任务 id"),
     mode: { type: "string", enum: ["full"], description: "full 未收缩的一跳视图" },
   }, ["linkedTaskId"]),
-  add_comment: schema(`给任务追加评论。${COMMENT_DETAIL}`, { taskId: field("string", "任务 id"), body: field("string", `评论正文。${COMMENT_DETAIL}`) }, ["body"]),
+  add_comment: schema(`给任务追加评论。${COMMENT_DETAIL}`, {
+    taskId: field("string", "任务 id"),
+    body: field("string", `评论正文。${COMMENT_DETAIL}`),
+    summary: field("string", "一句话结论摘要，最多 200 字；省略时由正文首段推导"),
+    kind: { type: "string", enum: [...COMMENT_KINDS], description: "语义类型，默认 note" },
+    status: { type: "string", enum: [...COMMENT_STATUSES], description: "生命周期状态；question/change_request 默认 open" },
+    scope: { type: "string", enum: [...COMMENT_SCOPES], description: "作用域，默认 task；阶段运行写 stage 时默认绑定当前阶段" },
+    scopeStageId: field("string", "作用域阶段 id，必须属于本任务"),
+    parentCommentId: field("string", "被跟进的父评论 id"),
+    targetItemId: field("string", "被跟进的父评论条目 id，需同时传 parentCommentId"),
+    items: field("array", "评论内结构化条目，最多 30 条", { items: { type: "object", description: "评论条目", properties: {
+      text: field("string", "条目文本"),
+      kind: { type: "string", enum: [...COMMENT_ITEM_KINDS], description: "条目类型，默认 note" },
+      status: { type: "string", enum: [...COMMENT_ITEM_STATUSES], description: "条目状态，默认 open" },
+    }, required: ["text"] } }),
+    resolves: field("array", "同事务核销目标评论或条目，最多 50 项", { items: { type: "object", description: "核销目标", properties: {
+      commentId: field("string", "目标评论 id"),
+      itemId: field("string", "可选目标条目 id"),
+    }, required: ["commentId"] } }),
+    supersedesCommentId: field("string", "同事务将目标旧决定评论标为已替代"),
+    idempotencyKey: field("string", "同任务幂等键，1 到 120 字；重放返回已保存评论"),
+  }, ["body"]),
+  update_comment_status: schema("核销、重开或标记评论与条目状态。阶段令牌只能改状态，不能修改评论正文或删除评论。", {
+    taskId: field("string", "任务 id，阶段令牌可省略"),
+    commentId: field("string", "评论 id"),
+    status: { type: "string", enum: [...COMMENT_STATUSES], description: "评论状态：open、addressed 或 superseded" },
+    itemUpdates: field("array", "评论内条目状态更新，最多 30 条", { items: { type: "object", description: "条目更新", properties: {
+      itemId: field("string", "条目 id"),
+      status: { type: "string", enum: [...COMMENT_ITEM_STATUSES], description: "open 或 addressed" },
+    }, required: ["itemId", "status"] } }),
+    resolvedByCommentId: field("string", "作为核销来源的同任务评论 id"),
+    supersededByCommentId: field("string", "替代本评论的同任务新评论 id"),
+  }, ["commentId"]),
   add_artifact: schema("给任务加一条外链产物。", { taskId: field("string", "任务 id"), label: field("string", "名称"), href: field("string", "http(s) 链接或本机路径") }, ["label", "href"]),
   add_evidence: schema("追加结构化验收证据。阶段令牌自动绑定自己的运行；此工具不会勾选验收项。", {
     taskId: field("string", "任务 id，阶段令牌可省略"),

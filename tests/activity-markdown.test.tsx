@@ -127,10 +127,16 @@ async function render(comment: string, flow = "打回到验收：请补证据") 
   view = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () => view?.render(<ActivityPanel
     taskId="tsk_1"
-    comments={[{ id: "cmt_1", taskId: "tsk_1", stageRunId: null, actorType: "human", actorName: "审阅者", body: comment, createdAt: commentAt }]}
+    comments={[{
+      id: "cmt_1", taskId: "tsk_1", seq: 1, ref: "#C1", stageRunId: null, actorType: "human", actorName: "审阅者", body: comment, createdAt: commentAt,
+      kind: "note", status: null, scope: "task", scopeStageId: null, summary: comment.slice(0, 200), items: [], parentCommentId: null, targetItemId: null,
+      resolvedBy: null, resolvedAt: null, resolvedByCommentId: null, supersededByCommentId: null,
+    }]}
     activity={[{ id: "act_1", taskId: "tsk_1", kind: "delivered", actorType: "agent", actorName: "实现代理", body: flow, createdAt: flowAt }]}
     onChanged={() => undefined}
   />));
+  const toggle = document.querySelector<HTMLElement>("article.activity-entry .comment-collapse summary");
+  if (toggle) await act(async () => toggle.click());
   return [...document.querySelectorAll("article")];
 }
 

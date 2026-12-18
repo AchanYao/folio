@@ -10,8 +10,10 @@ import { ActivityPanel } from "../client/src/views/detail/activity.js";
 const taskId = "tsk_1";
 const original = "**Original Markdown**";
 const createdAt = "2026-06-01T10:00:00.000Z";
-const comments: CommentDto[] = (["human", "agent", "system"] as const).map((actorType) => ({
-  id: `cmt_${actorType}`, taskId, stageRunId: null, actorType, actorName: `${actorType} author`, body: original, createdAt,
+const comments: CommentDto[] = (["human", "agent", "system"] as const).map((actorType, index) => ({
+  id: `cmt_${actorType}`, taskId, seq: index + 1, ref: `#C${index + 1}`, stageRunId: null, actorType, actorName: `${actorType} author`, body: original, createdAt,
+  kind: "note", status: null, scope: "task", scopeStageId: null, summary: original, items: [], parentCommentId: null, targetItemId: null,
+  resolvedBy: null, resolvedAt: null, resolvedByCommentId: null, supersededByCommentId: null,
 }));
 let root: Root | undefined;
 

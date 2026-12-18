@@ -34,6 +34,7 @@ import { agentTemplateAudit, auditOriginOf } from "../../template-change.js";
 import {
   addEvidenceForActor,
   addTaskComment,
+  updateCommentStatusForActor,
   deliverForActor,
   linkedTaskContext,
   listVisibleTasks,
@@ -201,6 +202,10 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
       limit: c.req.query("limit"),
       beforeId: c.req.query("beforeId"),
       full: c.req.query("full"),
+      kind: c.req.query("kind"),
+      status: c.req.query("status"),
+      scope: c.req.query("scope"),
+      onlyOpen: c.req.query("onlyOpen"),
     }));
   });
 
@@ -245,7 +250,23 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const actor = actorOf(c);
     const body = await readJson(c);
     recheckRun(opts.store, actor);
-    return c.json({ comment: presentComment(addTaskComment(opts.store, actor, c.req.param("id"), body.body, [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()])) }, 201);
+    const result = addTaskComment(opts.store, actor, c.req.param("id"), body, [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()]);
+    return c.json({ comment: presentComment(result.comment) }, result.replay ? 200 : 201);
+  });
+
+  app.patch("/api/agent/v1/tasks/:id/comments/:commentId", async (c) => {
+    const actor = actorOf(c);
+    const body = await readJson(c);
+    recheckRun(opts.store, actor);
+    const row = updateCommentStatusForActor(opts.store, actor, c.req.param("id"), c.req.param("commentId"), body);
+    return c.json({ comment: presentComment(row) });
+  });
+
+  app.delete("/api/agent/v1/tasks/:id/comments/:commentId", (c) => {
+    const actor = actorOf(c);
+    recheckRun(opts.store, actor);
+    requireTaskAccess(opts.store, c.req.param("id"), actor);
+    throw httpError(403, "forbidden", "comment.field_forbidden");
   });
 
   app.post("/api/agent/v1/tasks/:id/attachments", async (c) => {

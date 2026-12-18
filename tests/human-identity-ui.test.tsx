@@ -23,7 +23,11 @@ it.each(["zh-CN", "en"] as const)("shows the human signature User unchanged in %
     <LanguageProvider>
       <ActivityPanel
         taskId="tsk_1"
-        comments={[{ id: "cmt_1", taskId: "tsk_1", stageRunId: null, actorType: "human", actorName: "User", body: "请看", createdAt: at }]}
+        comments={[{
+          id: "cmt_1", taskId: "tsk_1", seq: 1, ref: "#C1", stageRunId: null, actorType: "human", actorName: "User", body: "请看", createdAt: at,
+          kind: "note", status: null, scope: "task", scopeStageId: null, summary: "请看", items: [], parentCommentId: null, targetItemId: null,
+          resolvedBy: null, resolvedAt: null, resolvedByCommentId: null, supersededByCommentId: null,
+        }]}
         activity={[
           { id: "act_agent", taskId: "tsk_1", kind: "delivered", actorType: "agent", actorName: "记录员", body: "已交付", createdAt: at },
           { id: "act_system", taskId: "tsk_1", kind: "delivered", actorType: "system", actorName: "Folio", body: "系统记录", createdAt: at },

@@ -92,6 +92,10 @@ export class Rejections {
       actor_name: actor.name,
       body: reason,
       created_at: now,
+      kind: "review" as const,
+      status: null,
+      scope: "stage" as const,
+      scope_stage_id: current.id,
     };
     const prepared = store.transaction(() => {
       const freshTask = store.tasks.getTask(taskId);
@@ -219,6 +223,10 @@ export class Rejections {
           actor_name: "Folio",
           body: `${limitMessage}。本次未打回。原因：${reason}`,
           created_at: now,
+          kind: "review" as const,
+          status: null,
+          scope: "stage" as const,
+          scope_stage_id: freshStage.id,
         };
         store.auth.revokeRunTokens(freshRun.id, now);
         store.runs.updateStageRun(freshRun.id, { status: "waiting_human", auto_reject_parked: 1, updated_at: now });
@@ -245,6 +253,10 @@ export class Rejections {
         actor_name: actor.name,
         body: reason,
         created_at: now,
+        kind: "review" as const,
+        status: null,
+        scope: "stage" as const,
+        scope_stage_id: freshStage.id,
       };
       store.auth.revokeRunTokens(freshRun.id, now);
       store.runs.updateStageRun(freshRun.id, {

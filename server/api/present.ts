@@ -18,6 +18,8 @@ import type { ActivityRow, ArtifactRow, AttachmentRow, CommentRow } from "../sto
 import type { TokenRow } from "../store/auth.js";
 
 import { stageRunUsage } from "../domain/task-cost.js";
+import { commentItems } from "../domain/comments.js";
+import { commentRef, effectiveCommentSummary } from "@shared/comment-semantics.js";
 
 export function presentTask(row: TaskRow): TaskDto {
   return {
@@ -259,14 +261,29 @@ export function presentStageRun(row: StageRunRow): Omit<StageRunDto, "paseoWorks
 }
 
 export function presentComment(row: CommentRow): CommentDto {
+  const seq = row.seq ?? 0;
   return {
     id: row.id,
     taskId: row.task_id,
+    seq,
+    ref: commentRef(seq),
     stageRunId: row.stage_run_id,
     actorType: row.actor_type,
     actorName: row.actor_name,
     body: row.body,
     createdAt: row.created_at,
+    kind: row.kind ?? "note",
+    status: row.status ?? null,
+    scope: row.scope ?? "task",
+    scopeStageId: row.scope_stage_id ?? null,
+    summary: effectiveCommentSummary(row.summary, row.body),
+    items: commentItems(row),
+    parentCommentId: row.parent_comment_id ?? null,
+    targetItemId: row.target_item_id ?? null,
+    resolvedBy: row.resolved_by ?? null,
+    resolvedAt: row.resolved_at ?? null,
+    resolvedByCommentId: row.resolved_by_comment_id ?? null,
+    supersededByCommentId: row.superseded_by_comment_id ?? null,
     ...(row.notification_json ? { notifications: JSON.parse(row.notification_json) } : {}),
     ...(row.mentions_json ? { mentions: JSON.parse(row.mentions_json) } : {}),
   };

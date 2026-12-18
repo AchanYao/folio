@@ -1,4 +1,7 @@
-import type { ActorType, AttachmentStorageBackend, CoverageStatus, EvidenceKind, EvidenceStatus, HumanAgentActorType } from "../vocab.js";
+import type {
+  ActorType, AttachmentStorageBackend, CommentItemKind, CommentItemStatus, CommentKind, CommentScope, CommentStatus,
+  CoverageStatus, EvidenceKind, EvidenceStatus, HumanAgentActorType,
+} from "../vocab.js";
 
 export type EvidenceCriteriaRefDto = {
   /** Key and index at submission time, preserved even when the criteria change. */
@@ -84,14 +87,38 @@ export type CommentNotification = CommentNotificationTarget & (CommentNotificati
 /** Half-open UTF-16 range in the stored Markdown, not in the rendered text. */
 export type CommentMention = { stageId: string; label: string; start: number; end: number };
 
+export type CommentItemDto = {
+  id: string;
+  text: string;
+  kind: CommentItemKind;
+  status: CommentItemStatus;
+  resolvedBy: string | null;
+  resolvedAt: string | null;
+  resolvedByCommentId: string | null;
+};
+
 export type CommentDto = {
   id: string;
   taskId: string;
+  seq: number;
+  ref: string;
   stageRunId: string | null;
   actorType: ActorType;
   actorName: string;
   body: string;
   createdAt: string;
+  kind: CommentKind;
+  status: CommentStatus | null;
+  scope: CommentScope;
+  scopeStageId: string | null;
+  summary: string;
+  items: CommentItemDto[];
+  parentCommentId: string | null;
+  targetItemId: string | null;
+  resolvedBy: string | null;
+  resolvedAt: string | null;
+  resolvedByCommentId: string | null;
+  supersededByCommentId: string | null;
   notifications?: CommentNotification[];
   mentions?: CommentMention[];
 };

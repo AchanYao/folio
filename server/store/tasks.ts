@@ -50,6 +50,7 @@ export type TaskRow = {
   external_url: string;
   external_source_id: string | null;
   external_namespace: string | null;
+  next_comment_seq?: number;
   created_at: string;
   updated_at: string;
   current_run_id: string | null;

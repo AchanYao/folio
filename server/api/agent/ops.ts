@@ -1,6 +1,5 @@
 import { rejectHardLimit } from "@shared/reject-policy.js";
 import type { FolioActor } from "../../actors.js";
-import { newId } from "../../crypto.js";
 import type { FolioStore } from "../../store/index.js";
 import type { ModelRespawnHandoff, StageRejection, StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
@@ -27,6 +26,12 @@ import {
 } from "../present.js";
 import { assertStageRunCurrent } from "../../domain/stage-run-guard.js";
 import { OPEN_RUN, workflowAvailableActions } from "./available-actions.js";
+import { createTaskComment, updateTaskComment, commentHasOpenItems } from "../../domain/comments.js";
+import { buildStageCommentContext, lowestPriorityCommentIndex, selectContextComments } from "../../domain/comment-context.js";
+import {
+  isCommentKind, isCommentScope, isCommentStatus,
+  type CommentKind, type CommentScope, type CommentStatus,
+} from "@shared/vocab.js";
 
 const DEFAULT_CONTEXT_BYTES = 48 * 1024;
 const DEFAULT_CONTEXT_ATTACHMENTS = 50;
@@ -173,6 +178,7 @@ function buildStageContext(store: FolioStore, task: TaskRow, run: StageRunRow | 
     setupProposal: setupProposalSummary(store.setupProposals.latestSetupProposal(task.id)),
     rejection: run?.rejection_json ? JSON.parse(run.rejection_json) as StageRejection : null,
     handoff,
+    commentContext: buildStageCommentContext(store, task.id, stageId),
     historySummary: store.runs.taskHistoryCounts(task.id),
     evidenceSummary: evidenceSummary(store, task.id),
     readMore: {
@@ -204,7 +210,7 @@ function buildTaskContext(store: FolioStore, task: TaskRow, full: boolean, actor
   const commentRows = store.collaboration.listComments(taskId);
   const runRows = store.runs.listStageRuns(taskId);
   const stages = store.workflow.listTaskStages(taskId);
-  const comments = commentRows.slice(-PROMPT_HISTORY_LIMIT).map((row) => commentView(store, row, false));
+  const comments = selectContextComments(commentRows, PROMPT_HISTORY_LIMIT).map((row) => commentView(store, row, false));
   const runs = runRows.slice(-PROMPT_HISTORY_LIMIT).map((row) => namedRun(store, row, false));
   const context = {
     task: presentTask(task),
@@ -323,7 +329,9 @@ function buildTaskContext(store: FolioStore, task: TaskRow, full: boolean, actor
       do {
         // Remove oldest entries from the longer suffix; the other list can still provide a cursor.
         if (context.comments.length >= context.runs.length) {
-          excess -= jsonBytes(context.comments.shift()!);
+          const removeAt = lowestPriorityCommentIndex(context.comments);
+          const [removed] = context.comments.splice(removeAt, 1);
+          excess -= jsonBytes(removed!);
         } else {
           const removed = context.runs.shift()!;
           excess -= jsonBytes(removed);
@@ -381,7 +389,10 @@ export function readTaskComments(
   store: FolioStore,
   actor: FolioActor,
   taskId: string,
-  query: { commentId?: unknown; limit?: unknown; beforeId?: unknown; full?: unknown },
+  query: {
+    commentId?: unknown; limit?: unknown; beforeId?: unknown; full?: unknown;
+    kind?: unknown; status?: unknown; scope?: unknown; onlyOpen?: unknown;
+  },
 ) {
   const task = requireTaskAccess(store, taskId, actor);
   if (actor.kind === "run") assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
@@ -391,7 +402,17 @@ export function readTaskComments(
     if (!row || row.task_id !== task.id) throw httpError(404, "not_found", "comment.not_found");
     return { comment: commentView(store, row, true) };
   }
-  const rows = store.collaboration.listComments(task.id);
+  const kind = parseCommentKindFilter(query.kind);
+  const status = parseCommentStatusFilter(query.status);
+  const scope = parseCommentScopeFilter(query.scope);
+  const onlyOpen = parseOnlyOpenFilter(query.onlyOpen);
+  const rows = store.collaboration.listComments(task.id).filter((row) => {
+    if (kind !== undefined && (row.kind ?? "note") !== kind) return false;
+    if (status !== undefined && (row.status ?? null) !== status) return false;
+    if (scope !== undefined && (row.scope ?? "task") !== scope) return false;
+    if (onlyOpen === true && (row.status ?? null) !== "open" && !commentHasOpenItems(row)) return false;
+    return true;
+  });
   const page = pageAscending(rows, optionalRequiredText(query.beforeId, "id "), historyLimit(query.limit));
   if (page.missingCursor) throw httpError(404, "not_found", "comment.not_found");
   const full = historyFull(query.full);
@@ -401,6 +422,31 @@ export function readTaskComments(
     hasMore: page.hasMore,
     nextBeforeId: page.nextBeforeId,
   };
+}
+
+function parseCommentKindFilter(value: unknown): CommentKind | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || !isCommentKind(value)) throw httpError(400, "bad_field", "comment.kind_invalid");
+  return value;
+}
+
+function parseCommentStatusFilter(value: unknown): CommentStatus | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || !isCommentStatus(value)) throw httpError(400, "bad_field", "comment.status_invalid");
+  return value;
+}
+
+function parseCommentScopeFilter(value: unknown): CommentScope | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || !isCommentScope(value)) throw httpError(400, "bad_field", "comment.scope_invalid");
+  return value;
+}
+
+function parseOnlyOpenFilter(value: unknown): boolean | undefined {
+  if (value === undefined) return undefined;
+  if (value === true || value === "true" || value === "1") return true;
+  if (value === false || value === "false" || value === "0") return false;
+  throw httpError(400, "bad_field", "comment.only_open_boolean");
 }
 
 export function readStageRuns(
@@ -439,30 +485,66 @@ export function linkedTaskContext(store: FolioStore, actor: FolioActor, taskId: 
   return buildTaskContext(store, task, mode === "full", actor, { taskId, allowEvidence: actor.kind !== "run" });
 }
 
-export function addTaskComment(store: FolioStore, actor: FolioActor, taskId: string, body: unknown, knownSecrets: readonly string[] = []) {
+export function addTaskComment(
+  store: FolioStore,
+  actor: FolioActor,
+  taskId: string,
+  input: unknown,
+  knownSecrets: readonly string[] = [],
+): { comment: CommentRow; replay: boolean } {
   const task = requireTaskAccess(store, taskId, actor);
-  let commentBody = text(body, "评论", 1, 20000);
-  const row = store.transaction(() => {
+  const record: Record<string, unknown> = typeof input === "string" ? { body: input } : input && typeof input === "object" && !Array.isArray(input)
+    ? { ...(input as Record<string, unknown>) } : (() => { throw httpError(400, "bad_field", "body.not_object"); })();
+  const result = store.transaction(() => {
     if (actor.kind === "run") assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
+    let defaultStageId: string | null = null;
     if (actor.kind === "run") {
       const run = store.runs.getStageRun(actor.stageRunId);
       const stage = run ? store.workflow.getTaskStage(run.task_stage_id) : null;
-      if (stage?.allow_agent_submit_setup_proposal === 1 || stage?.allow_agent_dispatch === 1) commentBody = redactSensitiveText(commentBody, knownSecrets);
+      defaultStageId = run?.task_stage_id ?? null;
+      if (stage?.allow_agent_submit_setup_proposal === 1 || stage?.allow_agent_dispatch === 1) {
+        if (typeof record.body === "string") record.body = redactSensitiveText(record.body, knownSecrets);
+        if (typeof record.summary === "string") record.summary = redactSensitiveText(record.summary, knownSecrets);
+        if (Array.isArray(record.items)) {
+          record.items = record.items.map((item) => (
+            item && typeof item === "object" && !Array.isArray(item) && typeof (item as Record<string, unknown>).text === "string"
+              ? { ...(item as Record<string, unknown>), text: redactSensitiveText((item as Record<string, unknown>).text as string, knownSecrets) }
+              : item
+          ));
+        }
+      }
     }
-    const saved = {
-      id: newId("cmt"),
-      task_id: task.id,
-      stage_run_id: actor.kind === "run" ? actor.stageRunId : null,
-      actor_type: "agent" as const,
-      actor_name: actor.name,
-      body: commentBody,
-      created_at: new Date().toISOString(),
-    };
-    store.collaboration.insertComment(saved);
-    return saved;
+    return createTaskComment(store, task.id, {
+      kind: "agent",
+      name: actor.name,
+      stageRunId: actor.kind === "run" ? actor.stageRunId : null,
+      defaultStageId,
+    }, record, { idempotencyKey: record.idempotencyKey });
   });
-  publishComment(row);
-  return row;
+  if (!result.replay) publishComment(result.row);
+  return { comment: result.row, replay: result.replay };
+}
+
+export function updateCommentStatusForActor(
+  store: FolioStore,
+  actor: FolioActor,
+  taskId: string,
+  commentId: string,
+  input: unknown,
+): CommentRow {
+  const task = requireTaskAccess(store, taskId, actor);
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw httpError(400, "bad_field", "body.not_object");
+  const record = input as Record<string, unknown>;
+  return store.transaction(() => {
+    if (actor.kind === "run") assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
+    const run = actor.kind === "run" ? store.runs.getStageRun(actor.stageRunId) : null;
+    return updateTaskComment(store, task.id, commentId, {
+      kind: "agent",
+      name: actor.name,
+      stageRunId: actor.kind === "run" ? actor.stageRunId : null,
+      defaultStageId: run?.task_stage_id ?? null,
+    }, record, { allowBody: false, strictFields: true });
+  });
 }
 
 export function addEvidenceForActor(store: FolioStore, actor: FolioActor, taskId: string, body: Record<string, unknown>, knownSecrets: string[]) {

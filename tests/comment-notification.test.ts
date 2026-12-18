@@ -142,13 +142,17 @@ it("notifies only the newest bound Agent at a past stage, preserves workflow and
   expect(latest.paseo_agent_id).not.toBe(first.paseo_agent_id);
   await f.engine.deliverStage(f.id, latest.id, owner, { summary: "Done" });
   expect(f.run().task_stage_id).toBe(f.stages[1]!.id);
-  const before = [f.store.tasks.getTask(f.id), f.store.workflow.listTaskStages(f.id), f.store.runs.listStageRuns(f.id), f.session.creates.length];
+  const beforeTask = f.store.tasks.getTask(f.id)!;
+  const before = [f.store.workflow.listTaskStages(f.id), f.store.runs.listStageRuns(f.id), f.session.creates.length];
   const comment = await saved(await f.post(first.task_stage_id));
   expect(f.session.sends).toEqual([{ id: latest.paseo_agent_id, messageId: `comment:${comment.id}:${first.task_stage_id}`, behavior: "steer", text: expect.any(String) }]);
   for (const text of [f.id, "Changes", "Review", comment.actorName, comment.id, body]) expect(f.session.sends[0]!.text).toContain(text);
   expect(comment.notifications).toEqual([{ stageId: first.task_stage_id, stageName: "Review", stagePosition: 0, status: "sent" }]);
   expect(await f.comments()).toContainEqual(comment);
-  expect([f.store.tasks.getTask(f.id), f.store.workflow.listTaskStages(f.id), f.store.runs.listStageRuns(f.id), f.session.creates.length]).toEqual(before);
+  const afterTask = f.store.tasks.getTask(f.id)!;
+  expect({ ...afterTask, next_comment_seq: 0 }).toEqual({ ...beforeTask, next_comment_seq: 0 });
+  expect(afterTask.next_comment_seq).toBe((beforeTask.next_comment_seq ?? 0) + 1);
+  expect([f.store.workflow.listTaskStages(f.id), f.store.runs.listStageRuns(f.id), f.session.creates.length]).toEqual(before);
 });
 
 it.each([false, true])("delivers to the latest selected bindings, coalescing shared sessions (shared: %s)", async (shared) => {
@@ -160,7 +164,8 @@ it.each([false, true])("delivers to the latest selected bindings, coalescing sha
   const current = f.run();
   if (shared) f.store.runs.updateStageRun(current.id, { paseo_agent_id: latest.paseo_agent_id, updated_at: current.updated_at });
   const stages = [latest.task_stage_id, current.task_stage_id];
-  const before = [f.store.tasks.getTask(f.id), f.store.workflow.listTaskStages(f.id), f.store.runs.listStageRuns(f.id)];
+  const beforeTask = f.store.tasks.getTask(f.id)!;
+  const before = [f.store.workflow.listTaskStages(f.id), f.store.runs.listStageRuns(f.id)];
   expect((await (await f.request("GET", f.detail)).json()).commentStageIds).toEqual(stages);
   const firstLabel = "@#1 Review";
   const secondLabel = "@#2 Verify";
@@ -179,7 +184,10 @@ it.each([false, true])("delivers to the latest selected bindings, coalescing sha
     { id: latest.paseo_agent_id, behavior: "steer", messageId: `comment:${comment.id}:${stages[0]}` },
     ...(shared ? [] : [{ id: current.paseo_agent_id, behavior: "steer", messageId: `comment:${comment.id}:${stages[1]}` }]),
   ]);
-  expect([f.store.tasks.getTask(f.id), f.store.workflow.listTaskStages(f.id), f.store.runs.listStageRuns(f.id)]).toEqual(before);
+  const afterTask = f.store.tasks.getTask(f.id)!;
+  expect({ ...afterTask, next_comment_seq: 0 }).toEqual({ ...beforeTask, next_comment_seq: 0 });
+  expect(afterTask.next_comment_seq).toBe((beforeTask.next_comment_seq ?? 0) + 1);
+  expect([f.store.workflow.listTaskStages(f.id), f.store.runs.listStageRuns(f.id)]).toEqual(before);
 });
 
 it("keeps independent receipts when another selected stage has pending permissions; rejects an invalid whole submission", async () => {
@@ -311,7 +319,9 @@ it("keeps a comment-started turn parked, and resumes the same run for a later di
   try {
     await Promise.race([accepted.promise, posting.then(() => { throw new Error("Comment returned before sending"); })]);
     expect(f.run().status).toBe("awaiting_delivery");
-    expect(f.store.tasks.getTask(f.id)).toEqual(before);
+    const current = f.store.tasks.getTask(f.id)!;
+    expect({ ...current, next_comment_seq: 0 }).toEqual({ ...before!, next_comment_seq: 0 });
+    expect(current.next_comment_seq).toBe((before!.next_comment_seq ?? 0) + 1);
   } finally { release.resolve(); }
   const comment = await saved(await posting);
   expect(comment.notifications[0].status).toBe("sent");

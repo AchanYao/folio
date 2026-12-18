@@ -452,8 +452,10 @@ it("asks before leaving a send-back draft and uses a full-screen detail below 11
 
 it("loads earlier activity in batches and defers offscreen attachment bytes", async () => {
   const comments: CommentDto[] = Array.from({ length: 24 }, (_, index) => ({
-    id: `cmt_${index}`, taskId: "tsk_1", stageRunId: null, actorType: "human", actorName: "Owner",
+    id: `cmt_${index}`, taskId: "tsk_1", seq: index + 1, ref: `#C${index + 1}`, stageRunId: null, actorType: "human", actorName: "Owner",
     body: `记录 ${index}`, mentions: [], notifications: [], createdAt: new Date(Date.parse(createdAt) + index * 1000).toISOString(),
+    kind: "note", status: null, scope: "task", scopeStageId: null, summary: `记录 ${index}`, items: [], parentCommentId: null, targetItemId: null,
+    resolvedBy: null, resolvedAt: null, resolvedByCommentId: null, supersededByCommentId: null,
   }));
   const host = document.createElement("div");
   host.className = "content";

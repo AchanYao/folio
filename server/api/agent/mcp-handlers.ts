@@ -19,6 +19,7 @@ import { startTask, updateTask } from "../../domain/tasks/service.js";
 import {
   addEvidenceForActor,
   addTaskComment,
+  updateCommentStatusForActor,
   deliverForActor,
   linkedTaskContext,
   readStageRuns,
@@ -88,6 +89,10 @@ export async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets
       limit: args.limit,
       beforeId: args.beforeId,
       full: args.full,
+      kind: args.kind,
+      status: args.status,
+      scope: args.scope,
+      onlyOpen: args.onlyOpen,
     });
   }
   if (name === "get_stage_runs") {
@@ -102,7 +107,19 @@ export async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets
     const linkedTaskId = requiredText(args.linkedTaskId, "关联任务");
     return linkedTaskContext(opts.store, actor, taskIdOf(actor, args), linkedTaskId, args.mode);
   }
-  if (name === "add_comment") return { comment: presentComment(addTaskComment(opts.store, actor, taskIdOf(actor, args), args.body, [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()])) };
+  if (name === "add_comment") {
+    const result = addTaskComment(opts.store, actor, taskIdOf(actor, args), args, [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()]);
+    return { comment: presentComment(result.comment) };
+  }
+  if (name === "update_comment_status") {
+    const { taskId: _taskId, commentId, ...patch } = args;
+    void _taskId;
+    return {
+      comment: presentComment(updateCommentStatusForActor(
+        opts.store, actor, taskIdOf(actor, args), requiredText(commentId, "评论"), patch,
+      )),
+    };
+  }
   if (name === "add_artifact") return addArtifact(opts.store, actor, taskIdOf(actor, args), args);
   if (name === "add_evidence") return addEvidenceForActor(opts.store, actor, taskIdOf(actor, args), args, opts.bridge.knownSecrets());
   if (name === "deliver_stage") return { task: presentTask(await deliverForActor(opts.store, opts.engine, actor, taskIdOf(actor, args), args, deliveryResponse)) };

@@ -32,6 +32,20 @@ export type CommentRow = {
   created_at: string;
   notification_json?: string | null;
   mentions_json?: string | null;
+  seq?: number | null;
+  kind?: vocab.CommentKind;
+  status?: vocab.CommentStatus | null;
+  scope?: vocab.CommentScope;
+  scope_stage_id?: string | null;
+  summary?: string | null;
+  parent_comment_id?: string | null;
+  target_item_id?: string | null;
+  items_json?: string | null;
+  resolved_by?: string | null;
+  resolved_at?: string | null;
+  resolved_by_comment_id?: string | null;
+  superseded_by_comment_id?: string | null;
+  idempotency_key?: string | null;
 };
 
 export type AttachmentRow = {
@@ -157,6 +171,11 @@ export class CollaborationStore {
       .get(taskId, submissionId) as CommentRow | undefined) ?? null;
   }
 
+  getCommentByIdempotency(taskId: string, idempotencyKey: string): CommentRow | null {
+    return (this.db.prepare("SELECT * FROM comments WHERE task_id = ? AND idempotency_key = ?")
+      .get(taskId, idempotencyKey) as CommentRow | undefined) ?? null;
+  }
+
   setCommentNotifications(id: string, notifications: CommentNotification[]): void {
     this.db.prepare("UPDATE comments SET notification_json = ? WHERE id = ?").run(JSON.stringify(notifications), id);
   }
@@ -194,12 +213,30 @@ export class CollaborationStore {
   }
 
   insertComment(row: CommentRow, notifySubmissionId?: string): void {
+    let seq = row.seq ?? null;
+    if (seq === null) {
+      const allocated = this.db.prepare("UPDATE tasks SET next_comment_seq = next_comment_seq + 1 WHERE id = ? RETURNING next_comment_seq")
+        .get(row.task_id) as { next_comment_seq: number } | undefined;
+      seq = allocated ? allocated.next_comment_seq - 1 : null;
+    } else {
+      this.db.prepare("UPDATE tasks SET next_comment_seq = MAX(next_comment_seq, ?) WHERE id = ?").run(seq + 1, row.task_id);
+    }
     this.db
       .prepare(
-        `INSERT INTO comments(id, task_id, stage_run_id, actor_type, actor_name, body, created_at, notification_json, notify_submission_id, mentions_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO comments(
+           id, task_id, stage_run_id, actor_type, actor_name, body, created_at, notification_json, notify_submission_id,
+           mentions_json, seq, kind, status, scope, scope_stage_id, summary, parent_comment_id, target_item_id, items_json,
+           resolved_by, resolved_at, resolved_by_comment_id, superseded_by_comment_id, idempotency_key
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(row.id, row.task_id, row.stage_run_id, row.actor_type, row.actor_name, row.body, row.created_at, row.notification_json ?? null, notifySubmissionId ?? null, row.mentions_json ?? null);
+      .run(
+        row.id, row.task_id, row.stage_run_id, row.actor_type, row.actor_name, row.body, row.created_at,
+        row.notification_json ?? null, notifySubmissionId ?? null, row.mentions_json ?? null, seq,
+        row.kind ?? "note", row.status ?? null, row.scope ?? "task", row.scope_stage_id ?? null,
+        row.summary ?? null, row.parent_comment_id ?? null, row.target_item_id ?? null, row.items_json ?? null,
+        row.resolved_by ?? null, row.resolved_at ?? null, row.resolved_by_comment_id ?? null,
+        row.superseded_by_comment_id ?? null, row.idempotency_key ?? null,
+      );
   }
 
   deleteComment(id: string): void {
@@ -218,6 +255,21 @@ export class CollaborationStore {
     });
     tx();
     return saved;
+  }
+
+  updateCommentSemantics(taskId: string, commentId: string, patch: Partial<CommentRow>): CommentRow | null {
+    const columns = [
+      "body", "mentions_json", "summary", "kind", "status", "scope", "scope_stage_id", "parent_comment_id",
+      "target_item_id", "items_json", "resolved_by", "resolved_at", "resolved_by_comment_id",
+      "superseded_by_comment_id", "notification_json",
+    ] as const;
+    const keys = columns.filter((key) => patch[key] !== undefined);
+    if (keys.length === 0) return this.getComment(commentId);
+    const assignments = keys.map((key) => `${key} = ?`).join(", ");
+    const values = keys.map((key) => patch[key] ?? null);
+    const info = this.db.prepare(`UPDATE comments SET ${assignments} WHERE id = ? AND task_id = ?`)
+      .run(...values, commentId, taskId);
+    return info.changes === 1 ? this.getComment(commentId) : null;
   }
 
   listAttachments(taskId: string, limit = -1): AttachmentRow[] {

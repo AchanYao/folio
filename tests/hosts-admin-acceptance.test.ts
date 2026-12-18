@@ -97,7 +97,7 @@ describe("hosts account acceptance", () => {
     const listed = await rpc(desk, secret, ++id, "tools/list", {});
     expect(listed.status).toBe(200);
     expect(listed.body.result?.tools?.map((tool) => tool.name).sort()).toEqual([
-      "get_task_context", "get_task_comments", "get_stage_runs", "get_linked_task", "add_comment", "add_artifact", "add_evidence", "deliver_stage", "wait_for_task_events", "spawn_child_tasks",
+      "get_task_context", "get_task_comments", "get_stage_runs", "get_linked_task", "add_comment", "update_comment_status", "add_artifact", "add_evidence", "deliver_stage", "wait_for_task_events", "spawn_child_tasks",
       "get_setup_context", "list_setup_history", "read_setup_history_session", "submit_setup_proposal",
       "get_dispatch_context", "dispatch_task",
       "get_inbox", "list_projects", "create_project", "update_project", "list_templates", "create_template", "update_template",

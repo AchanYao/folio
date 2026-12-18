@@ -55,7 +55,15 @@ it("moves legacy Ready tasks to Backlog without changing workflow, history, or t
         `);
       }
       const [tasks, ...related] = snapshot(legacy);
-      expected = [(tasks as Array<{ status: string }>).map((row) => row.status === "ready" ? { ...row, status: "backlog" } : row), ...related];
+      expected = [
+        (tasks as Array<{ id: string; status: string; next_comment_seq: number }>).map((row) => {
+          const next = row.id === "plain" ? { ...row, status: row.status === "ready" ? "backlog" : row.status, next_comment_seq: 2 } : row;
+          return next.status === "ready" ? { ...next, status: "backlog" } : next;
+        }),
+        ...related.map((rows, index) => index === 3
+          ? (rows as Array<{ id: string; seq: number | null }>).map((row) => row.id === "comment" ? { ...row, seq: 1 } : row)
+          : rows),
+      ];
       // Observe actual updates, including no-op rewrites on subsequent opens.
       legacy.exec(`
         CREATE TABLE migration_probe (task_id TEXT);
@@ -68,7 +76,7 @@ it("moves legacy Ready tasks to Backlog without changing workflow, history, or t
       try {
         expect(store.tasks.listTasks({ status: "backlog", q: "Migration needle" }).map(({ id }) => id).sort()).toEqual([...states].sort());
         expect(snapshot(store.db)).toEqual(expected);
-        expect(store.db.prepare("SELECT task_id FROM migration_probe ORDER BY task_id").pluck().all()).toEqual([...states].sort());
+        expect(store.db.prepare("SELECT task_id FROM migration_probe ORDER BY task_id").pluck().all()).toEqual(["plain", ...states].sort());
         expect(store.db.pragma("foreign_key_check")).toEqual([]);
       } finally { store.close(); }
     }
