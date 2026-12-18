@@ -1,4 +1,5 @@
 import { selectPendingStage } from "@shared/pending-stage.js";
+import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import { renderErrorHint } from "@shared/errors.js";
 import type { CloseTaskResult } from "@shared/dto/task.js";
 import { newId } from "../../crypto.js";
@@ -11,6 +12,8 @@ import { stageEnvMissingFields, stageEnvMissingText } from "../../stage-env.js";
 import { performAttachExternalSession, type AttachContext, type AttachSessionInput, type AttachSessionResult } from "../attach-session.js";
 import type { WorkflowPaseoPort } from "../ports/paseo.js";
 import { ensureSetupTaskEnvironment } from "../setup-task.js";
+import { readDispatchConfig } from "../../dispatch-settings.js";
+import { dispatchPromptOf, resolveDispatchEnv, type ResolvedDispatch } from "../dispatch-env.js";
 import { assertTaskNotClosed, isTaskClosed } from "../task-closure.js";
 import { customStartActivity, remapTemplatePatchOps, type StartCustomization } from "../task-workflow.js";
 import { WorkflowArchive } from "../workflow-archive.js";
@@ -47,6 +50,7 @@ import {
 import { Scheduling } from "./scheduling.js";
 import { StageControls } from "./stage-controls.js";
 import { TaskContent } from "./task-content.js";
+import { TaskDispatchFlow } from "./task-dispatch.js";
 import { Timers } from "./timers.js";
 
 const TIMER: WorkflowActor = { kind: "system", name: "定时器" };
@@ -150,6 +154,7 @@ export class WorkflowEngine {
     this.flows.stageControls = new StageControls({ store, host: this.hosts.stageControls });
     this.flows.content = new TaskContent({ store, host: this.hosts.content });
     this.flows.closure = new Closure({ store, host: this.hosts.closure });
+    this.flows.taskDispatch = new TaskDispatchFlow({ store, host: this.hosts.taskDispatch });
 
     this.store.setKnownSecrets(() => this.bridge.knownSecrets());
     this.store.onCommit((batch) => {
@@ -250,7 +255,23 @@ export class WorkflowEngine {
         ? (project?.worktree_enabled ?? 1)
         : worktree.enabled;
     const base = worktree !== undefined && Object.hasOwn(worktree, "base") ? worktree.base ?? null : task.worktree_base;
-    this.store.tasks.updateTask(task.id, { worktree_enabled: enabled, worktree_base: base, updated_at: this.stamp() });
+    this.store.tasks.updateTask(task.id, { worktree_enabled: enabled, worktree_base: base, worktree_frozen: 1, updated_at: this.stamp() });
+  }
+
+  private preserveWorktreePreference(task: TaskRow, worktree: StartWorktree | undefined): void {
+    if (!worktree) return;
+    const patch: { worktree_enabled?: number | null; worktree_base?: string | null; updated_at: string } = { updated_at: this.stamp() };
+    if (Object.hasOwn(worktree, "enabled")) patch.worktree_enabled = worktree.enabled ?? null;
+    if (Object.hasOwn(worktree, "base")) patch.worktree_base = worktree.base ?? null;
+    if (Object.keys(patch).length > 1) this.store.tasks.updateTask(task.id, patch);
+  }
+
+  private dispatchSelected(task: TaskRow | null, hasSnapshot: boolean, override: string | null | undefined, custom: StartCustomization | null): boolean {
+    if (!task || hasSnapshot || custom || override || task.template_id) return false;
+    if (task.project_id !== DEFAULT_PROJECT_ID) return false;
+    const project = this.store.tasks.getProject(task.project_id);
+    if (project?.default_template_id) return false;
+    return readDispatchConfig(this.store).enabled;
   }
 
   async startWorkflow(taskId: string, actor: WorkflowActor, options?: { templateId?: string | null; deferRemote?: boolean; worktree?: StartWorktree; custom?: StartCustomization | null }): Promise<void> {
@@ -258,6 +279,12 @@ export class WorkflowEngine {
       throw httpError(403, "forbidden", "workflow.start_token_forbidden");
     }
     await ensureSetupTaskEnvironment(this.store, this.bridge, taskId);
+    const preTask = this.store.tasks.getTask(taskId);
+    const preCustom = options?.custom ?? null;
+    const needsDispatchEnv = !this.store.workflow.taskHasStages(taskId)
+      && this.dispatchSelected(preTask, false, options?.templateId, preCustom)
+      && preTask?.workflow_state === "idle";
+    const resolvedDispatch = needsDispatchEnv ? await resolveDispatchEnv(this.store, this.bridge) : null;
     const prepared = this.store.transaction(() => {
       const task = requireTask(this.store, taskId);
       assertTaskNotClosed(task);
@@ -279,9 +306,28 @@ export class WorkflowEngine {
       if (task.workflow_state !== "idle") {
         throw httpError(409, "workflow_busy", "workflow.start_already_started");
       }
-      this.freezeWorktree(task, options?.worktree);
-      if (!hasSnapshot) {
-        this.bindStartingWorkflow(task, actor, override, custom);
+      const dispatch = this.dispatchSelected(task, hasSnapshot, override, custom);
+      if (dispatch) {
+        if (!resolvedDispatch || readDispatchConfig(this.store).version !== resolvedDispatch.config.version) {
+          throw httpError(409, "conflict", "service.dispatch_conflict");
+        }
+        const connectionMissing = Boolean(resolvedDispatch.env.connectionId && !this.store.connections.getConnection(resolvedDispatch.env.connectionId));
+        const gaps = connectionMissing ? [...new Set([...resolvedDispatch.gaps, "connection" as const])] : resolvedDispatch.gaps;
+        if (gaps.length > 0) {
+          const copy = stageEnvMissingText(gaps);
+          const params = { fields: stageEnvMissingFields(gaps) };
+          const error = new HttpError(400, "stage_env_missing", copy.zh, renderErrorHint("workflow.stage_env_missing", "zh", params), copy.en);
+          error.errorKey = "workflow.stage_env_missing";
+          error.errorParams = params;
+          throw error;
+        }
+        this.preserveWorktreePreference(task, options?.worktree);
+        if (!hasSnapshot) this.insertDispatchStage(task, resolvedDispatch, this.stamp());
+      } else {
+        if (task.worktree_frozen === 0) this.freezeWorktree(task, options?.worktree);
+        if (!hasSnapshot) {
+          this.bindStartingWorkflow(task, actor, override, custom);
+        }
       }
       const unmet = unmetBlocks(this.store, taskId);
       if (unmet.length > 0) {
@@ -307,6 +353,34 @@ export class WorkflowEngine {
     });
     await this.flows.scheduling.settleStageEntry(taskId, prepared, options?.deferRemote);
     await this.flushReadyWaits();
+  }
+
+  private insertDispatchStage(task: TaskRow, resolved: ResolvedDispatch, timestamp: string): void {
+    const first = resolved.env.candidates[0]!;
+    this.store.workflow.insertCustomTaskStages(task.id, [{
+      position: 0,
+      name: "任务分发",
+      kind: "agent",
+      prompt_template: dispatchPromptOf(resolved.config),
+      connection_id: resolved.env.connectionId,
+      cwd: resolved.env.cwd,
+      provider: first.provider,
+      mode_id: first.modeId ?? null,
+      thinking_option_id: first.thinkingOptionId ?? null,
+      model_candidates_json: JSON.stringify(resolved.env.candidates),
+      isolate_workspace: 0,
+      delay_seconds: null,
+      wait_until: null,
+      wait_until_time: null,
+      wait_timezone: null,
+      auto_advance: 1,
+      default_reject_position: null,
+      allow_agent_edit_task: 0,
+      allow_agent_spawn_tasks: 0,
+      allow_agent_edit_future_stages: 0,
+      allow_agent_submit_setup_proposal: 0,
+      allow_agent_dispatch: 1,
+    }], timestamp);
   }
 
   private bindStartingWorkflow(task: TaskRow, actor: WorkflowActor, override: string | null | undefined, custom: StartCustomization | null): void {
@@ -375,6 +449,9 @@ export class WorkflowEngine {
     if (!stage) throw httpError(404, "not_found", "stage.not_found");
     const stages = this.store.workflow.listTaskStages(taskId);
     const next = stages.find((item) => item.position > stage.position);
+    if (actor.kind === "agent" && stage.allow_agent_dispatch === 1 && !next) {
+      throw httpError(409, "dispatch_required", "workflow.dispatch_required");
+    }
     const passesHumanGate = actor.kind === "human" || (actor.allowHumanStage === true && stage.kind === "human_only");
     const canAutoComplete = !next && (passesHumanGate || stage.kind === "delay" || stage.auto_advance === 1);
     if (canAutoComplete) {
@@ -498,6 +575,10 @@ export class WorkflowEngine {
 
   async spawnChildTasks(taskId: string, actor: WorkflowActor, body: Record<string, unknown>): Promise<{ taskIds: string[] }> {
     return this.flows.stageControls.spawnChildTasks(taskId, actor, body);
+  }
+
+  async dispatchTask(taskId: string, actor: WorkflowActor, body: Record<string, unknown>) {
+    return this.flows.taskDispatch.run(taskId, actor, body);
   }
 
   async snoozeTimeout(taskId: string, stageId: string, actor: WorkflowActor, input: { expectedRunId: string; extendSeconds?: number }): Promise<void> {

@@ -35,9 +35,9 @@ export function workflowAvailableActions(store: FolioStore, actor: FolioActor, t
   const inject = actor.kind === "agent"
     ? true
     : Boolean(run && run.external_session !== 1 && (!run.connection_id || store.connections.getConnection(run.connection_id)?.inject_folio_mcp !== 0));
-  const canReject = Boolean(stage && stages.some(({ position }) => position < stage.position));
+  const canReject = Boolean(stage && stages.some(({ position, allow_agent_dispatch }) => position < stage.position && allow_agent_dispatch !== 1));
   const defaultReject = stage?.default_reject_position != null
-    ? stages.find(({ position }) => position === stage.default_reject_position && position < stage.position)
+    ? stages.find(({ position, allow_agent_dispatch }) => position === stage.default_reject_position && position < stage.position && allow_agent_dispatch !== 1)
     : undefined;
   const targetStageId = defaultReject?.id ?? null;
   const currentRunId = task.current_run_id;
@@ -118,6 +118,21 @@ export function workflowAvailableActions(store: FolioStore, actor: FolioActor, t
     const open = OPEN_RUN[run.status] === true;
     if (!open) return [];
     if (state === "waiting_timer") return [];
+    if (stage?.allow_agent_dispatch === 1) {
+      return [
+        {
+          tool: "get_dispatch_context",
+          when: "Read sanitized projects, hosts, and templates before routing.",
+          note: "Read-only; no secrets are returned.",
+        },
+        {
+          tool: "dispatch_task",
+          when: "Route this task in place and deliver the dispatch stage.",
+          required: { action: null, reason: null },
+          note: "Choose route_project_template, run_direct, complete, or split. Do not call deliver_stage; if core information is missing, ask with add_comment and stop.",
+        },
+      ];
+    }
     const actions: AvailableAction[] = [];
     if (!finalDeliveryBlocked) {
       actions.push({
@@ -166,6 +181,23 @@ export function workflowAvailableActions(store: FolioStore, actor: FolioActor, t
 
   const actions: AvailableAction[] = [];
   const waitingForStage = state === "waiting_dependencies" || state === "waiting_slot" || state === "blocked";
+  const dispatchOpen = Boolean(stage && stage.allow_agent_dispatch === 1 && !hasNextStage && run && OPEN_RUN[run.status] === true && !run.paseo_unreachable_at && !finalDeliveryBlocked);
+  if (dispatchOpen && run) {
+    return [
+      {
+        tool: "get_dispatch_context",
+        when: "Read sanitized projects, hosts, and templates before routing.",
+        required: { taskId: task.id },
+        note: "Read-only; no secrets are returned.",
+      },
+      {
+        tool: "dispatch_task",
+        when: "Route this task in place and deliver the dispatch stage for the agent.",
+        required: { taskId: task.id, expectedRunId: run.id, action: null, reason: null },
+        note: "Choose route_project_template, run_direct, complete, or split. Do not call deliver_stage; if core information is missing, ask the agent to comment and stop.",
+      },
+    ];
+  }
   if (waitingForStage && store.workflow.activeStageWait(task.id)) {
     actions.push({
       tool: "cancel_stage_wait",

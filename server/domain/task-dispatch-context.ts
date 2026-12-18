@@ -1,0 +1,53 @@
+import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
+import type { FolioStore } from "../store/index.js";
+
+export type DispatchConnectionStatus = "online" | "offline" | "unknown";
+
+export function mapConnectionPhase(phase: string | null | undefined): DispatchConnectionStatus {
+  if (phase === "connected") return "online";
+  if (phase === "idle" || phase === "unknown" || phase == null || phase === "") return "unknown";
+  return "offline";
+}
+
+/** Sanitized read-only snapshot for the dispatch stage: no URLs, passwords, relay keys, or tokens. */
+export function dispatchContext(store: FolioStore, connectionStatus: (connectionId: string) => DispatchConnectionStatus) {
+  const templates = store.templates.listWorkflowTemplates();
+  const templateNames = new Map(templates.map((template) => [template.id, template.name]));
+  return {
+    projects: store.tasks.listProjects().map((project) => ({
+      id: project.id,
+      name: project.name,
+      summary: project.summary,
+      isDefault: project.id === DEFAULT_PROJECT_ID,
+      defaultConnectionId: project.default_connection_id,
+      defaultConnectionStatus: project.default_connection_id ? connectionStatus(project.default_connection_id) : "unknown" as const,
+      defaultCwd: project.default_cwd,
+      defaultTemplateId: project.default_template_id,
+      defaultTemplateName: project.default_template_id ? templateNames.get(project.default_template_id) ?? null : null,
+      maxConcurrency: project.max_concurrency,
+      worktreeEnabled: project.worktree_enabled === 1,
+      worktreeBase: project.worktree_base,
+    })),
+    connections: store.connections.listConnections().map((connection) => {
+      const catalog = store.connections.getModelCatalog(connection.id);
+      return {
+        id: connection.id,
+        label: connection.name,
+        status: connectionStatus(connection.id),
+        availableProviders: catalog
+          ? catalog.providers.filter((provider) => provider.enabled).map((provider) => ({
+              id: provider.id,
+              label: provider.label,
+              models: provider.models.map((model) => ({ id: `${provider.id}/${model.id}`, label: model.label })),
+            }))
+          : [],
+      };
+    }),
+    templates: templates.map((template) => ({
+      id: template.id,
+      name: template.name,
+      description: template.description,
+      stages: store.templates.listWorkflowStages(template.id).map((stage) => ({ name: stage.name, kind: stage.kind })),
+    })),
+  };
+}

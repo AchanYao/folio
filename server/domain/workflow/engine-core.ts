@@ -10,6 +10,7 @@ import type { Rejections } from "./rejections.js";
 import type { Scheduling } from "./scheduling.js";
 import type { StageControls } from "./stage-controls.js";
 import type { TaskContent } from "./task-content.js";
+import type { TaskDispatchFlow } from "./task-dispatch.js";
 import type { Timers } from "./timers.js";
 
 // The engine's own primitives, as the collaborators see them. Everything here is
@@ -57,5 +58,6 @@ export type WorkflowFlows = {
   stageControls: StageControls;
   content: TaskContent;
   closure: Closure;
+  taskDispatch: TaskDispatchFlow;
   timers: Timers;
 };

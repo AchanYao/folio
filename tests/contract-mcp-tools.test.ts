@@ -18,6 +18,7 @@ type StageFlags = {
   allowAgentSpawnTasks?: boolean;
   allowAgentEditFutureStages?: boolean;
   allowAgentSubmitSetupProposal?: boolean;
+  allowAgentDispatch?: boolean;
 };
 
 type ListedTool = {
@@ -40,6 +41,8 @@ const CONDITIONAL = [
   "patch_task_workflow",
   "get_setup_context",
   "submit_setup_proposal",
+  "get_dispatch_context",
+  "dispatch_task",
 ] as const;
 
 describe("mcp tool contract", () => {
@@ -66,6 +69,7 @@ describe("mcp tool contract", () => {
       { name: "run_with_spawn_tasks", later: false, flags: { allowAgentSpawnTasks: true } },
       { name: "run_with_edit_future_stages", later: false, flags: { allowAgentEditFutureStages: true } },
       { name: "run_with_setup_proposal", later: false, flags: { allowAgentSubmitSetupProposal: true } },
+      { name: "run_with_dispatch", later: false, flags: { allowAgentDispatch: true } },
       {
         name: "run_all_enabled",
         later: true,
@@ -74,6 +78,7 @@ describe("mcp tool contract", () => {
           allowAgentSpawnTasks: true,
           allowAgentEditFutureStages: true,
           allowAgentSubmitSetupProposal: true,
+          allowAgentDispatch: true,
         },
       },
     ];
@@ -96,6 +101,7 @@ describe("mcp tool contract", () => {
     expect(conditionalOf(names.run_with_spawn_tasks ?? [])).toEqual(["spawn_child_tasks"]);
     expect(conditionalOf(names.run_with_edit_future_stages ?? [])).toEqual(["patch_task_workflow"]);
     expect(conditionalOf(names.run_with_setup_proposal ?? [])).toEqual(["get_setup_context", "submit_setup_proposal"]);
+    expect(conditionalOf(names.run_with_dispatch ?? [])).toEqual(["get_dispatch_context", "dispatch_task"]);
     expect(conditionalOf(names.run_all_enabled ?? [])).toEqual([...CONDITIONAL]);
 
     for (const catalog of Object.values(listed)) {
@@ -177,6 +183,7 @@ async function stageToken(
   expect(stage.allow_agent_spawn_tasks).toBe(flags.allowAgentSpawnTasks ? 1 : 0);
   expect(stage.allow_agent_edit_future_stages).toBe(flags.allowAgentEditFutureStages ? 1 : 0);
   expect(stage.allow_agent_submit_setup_proposal).toBe(flags.allowAgentSubmitSetupProposal ? 1 : 0);
+  expect(stage.allow_agent_dispatch).toBe(flags.allowAgentDispatch ? 1 : 0);
   const run = desk.store.runs.getStageRun(currentTask.current_run_id!);
   expect(run?.status).toBe("starting");
   return bindRunToken(desk.store, currentTask.current_run_id!);

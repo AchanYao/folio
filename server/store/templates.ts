@@ -53,6 +53,7 @@ export type WorkflowStageRow = {
   allow_agent_spawn_tasks: number;
   allow_agent_edit_future_stages: number;
   allow_agent_submit_setup_proposal: number;
+  allow_agent_dispatch: number;
   max_concurrency: number | null;
   concurrency_key: string | null;
   created_at: string;
@@ -84,6 +85,7 @@ export type WorkflowStageInput = {
   allow_agent_spawn_tasks?: number;
   allow_agent_edit_future_stages: number;
   allow_agent_submit_setup_proposal?: number;
+  allow_agent_dispatch?: number;
   max_concurrency?: number | null;
   concurrency_key?: string | null;
 };
@@ -94,6 +96,7 @@ export const STAGE_CONFIG_COLUMNS = [
   "timeout_seconds", "timeout_escalation",
   "auto_advance", "default_reject_position", "allow_agent_edit_task", "allow_agent_spawn_tasks",
   "allow_agent_edit_future_stages", "allow_agent_submit_setup_proposal", "max_concurrency", "concurrency_key",
+  "allow_agent_dispatch",
 ] as const satisfies readonly (keyof WorkflowStageInput & keyof WorkflowStageRow)[];
 
 type WorkflowPolicyInput = Partial<Pick<WorkflowTemplateRow, "archive_agent_on_stage_deliver" | "archive_workspace_on_workflow_complete" | "reuse_stage_agent">>;
@@ -311,6 +314,7 @@ export class TemplatesStore {
       insert.run({ ...stage, allow_agent_spawn_tasks: stage.allow_agent_spawn_tasks ?? 0, timeout_seconds: stage.timeout_seconds ?? null, timeout_escalation: stage.timeout_escalation ?? null,
         max_concurrency: stage.max_concurrency ?? null, concurrency_key: stage.concurrency_key ?? null,
         allow_agent_submit_setup_proposal: stage.allow_agent_submit_setup_proposal ?? 0,
+        allow_agent_dispatch: stage.allow_agent_dispatch ?? 0,
         id: (preserveIds ? stage.id : undefined) ?? newId("stg"), templateId, timestamp });
     }
   }

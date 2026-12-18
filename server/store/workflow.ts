@@ -72,6 +72,7 @@ export type TaskStageRow = {
   allow_agent_spawn_tasks: number;
   allow_agent_edit_future_stages: number;
   allow_agent_submit_setup_proposal: number;
+  allow_agent_dispatch: number;
   max_concurrency: number | null;
   concurrency_key: string | null;
   status: TaskStageStatus;
@@ -132,7 +133,7 @@ export class WorkflowStore {
   }
 
   // The caller owns an IMMEDIATE transaction and has checked for an existing snapshot.
-  bindTaskTemplate(taskId: string, templateId: string, timestamp: string): void {
+  bindTaskTemplate(taskId: string, templateId: string, timestamp: string, options?: { noDispatch?: boolean }): void {
     const { template, stages } = this.requireTaskTemplate(templateId);
     this.tasks.updateTask(taskId, {
       template_id: template.id,
@@ -143,7 +144,7 @@ export class WorkflowStore {
       reuse_stage_agent: template.reuse_stage_agent,
       updated_at: timestamp,
     });
-    this.insertTaskStageSnapshot(taskId, stages, timestamp, timestamp);
+    this.insertTaskStageSnapshot(taskId, options?.noDispatch ? stages.map((stage) => ({ ...stage, allow_agent_dispatch: 0 })) : stages, timestamp, timestamp);
   }
 
   // Caller holds the IMMEDIATE transaction. Custom stages stay detached from any template.
@@ -162,11 +163,50 @@ export class WorkflowStore {
         max_concurrency: stage.max_concurrency ?? null,
         concurrency_key: stage.concurrency_key ?? null,
         allow_agent_submit_setup_proposal: stage.allow_agent_submit_setup_proposal ?? 0,
+        allow_agent_dispatch: stage.allow_agent_dispatch ?? 0,
         id: newId("tstg"),
         taskId,
         timestamp,
       });
     }
+  }
+
+  /** Appends stages after the current last position inside the caller's transaction. */
+  appendTaskStages(
+    taskId: string,
+    offset: number,
+    inputs: Array<{
+      source_stage_id: string | null;
+      stage: WorkflowStageInput | WorkflowStageRow;
+    }>,
+    timestamp: string,
+  ): void {
+    if (!this.db.inTransaction) throw new Error("appendTaskStages requires an open transaction");
+    const columns = ["position", ...STAGE_CONFIG_COLUMNS];
+    const insert = this.db.prepare(
+      `INSERT INTO task_stages(id, task_id, source_stage_id, ${columns.join(", ")}, status, carried_workspace_run_id, previous_agent_stage_id, created_at, updated_at)
+       VALUES (@id, @taskId, @sourceId, ${columns.map((column) => `@${column}`).join(", ")}, 'pending', NULL, NULL, @timestamp, @timestamp)`,
+    );
+    inputs.forEach((input, index) => {
+      const stage = input.stage as WorkflowStageInput;
+      const shifted = stage.default_reject_position == null ? null : stage.default_reject_position + offset;
+      insert.run({
+        ...stage,
+        position: offset + index,
+        default_reject_position: shifted,
+        timeout_seconds: stage.timeout_seconds ?? null,
+        timeout_escalation: stage.timeout_escalation ?? null,
+        allow_agent_spawn_tasks: stage.allow_agent_spawn_tasks ?? 0,
+        allow_agent_submit_setup_proposal: stage.allow_agent_submit_setup_proposal ?? 0,
+        allow_agent_dispatch: 0,
+        max_concurrency: stage.max_concurrency ?? null,
+        concurrency_key: stage.concurrency_key ?? null,
+        id: newId("tstg"),
+        taskId,
+        sourceId: input.source_stage_id,
+        timestamp,
+      });
+    });
   }
 
   requireTaskTemplate(id: string): { template: WorkflowTemplateRow; stages: WorkflowStageRow[] } {

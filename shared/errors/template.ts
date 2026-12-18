@@ -66,6 +66,7 @@ export const templateErrors = {
   "stage_config.allow_spawn_tasks_agent_only": { zh: "只有代理阶段可以创建子任务。", en: "Only an agent stage can create child tasks." },
   "stage_config.allow_edit_future_boolean": { zh: "允许阶段 Agent 调整后续未开始阶段需要是布尔值。", en: "Allowing the stage agent to change later unstarted stages must be true or false." },
   "stage_config.allow_setup_proposal_boolean": { zh: "允许阶段 Agent 提交初始化方案需要是布尔值。", en: "Allowing the stage agent to submit a setup proposal must be true or false." },
+  "stage_config.allow_dispatch_boolean": { zh: "允许阶段 Agent 任务分发需要是布尔值。", en: "Allowing the stage agent to dispatch tasks must be true or false." },
   "stage_config.max_rejects": { zh: "打回提示阈值必须是 1 到 20 的整数。", en: "The send-back guidance threshold must be an integer from 1 to 20." },
   "stage_config.task_policy_template_only": { zh: "打回提示阈值、默认打回目标和超限引导提示词请在流程模板配置，不支持在任务内修改。", en: "Configure the send-back guidance threshold, default send-back target, and guidance in the workflow template; they cannot be changed per task." },
   "stage_config.task_policy_required": { zh: "请指定要修改的阶段策略。", en: "Name the stage policy to change." },

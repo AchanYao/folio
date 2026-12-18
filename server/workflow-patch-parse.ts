@@ -11,6 +11,7 @@ const POLICY_KEYS = ["maxRejects", "rejectLimitPrompt", "archiveAgentOnStageDeli
 const FIELD_KEYS = [
   "name", "promptTemplate", "autoAdvance", "defaultRejectPosition", "provider", "modeId", "thinkingOptionId", "modelCandidates",
   "timeoutSeconds", "timeoutEscalation", "allowAgentEditTask", "allowAgentEditFutureStages", "allowAgentSubmitSetupProposal", "connectionId", "cwd", "isolateWorkspace",
+  "allowAgentDispatch",
   "delaySeconds", "waitUntil", "waitUntilTime", "waitTimezone", "maxConcurrency", "concurrencyKey",
 ] as const;
 
@@ -99,6 +100,9 @@ function parseOp(value: unknown): WorkflowPatchOp {
     if (stage.kind !== "agent" && stage.allow_agent_submit_setup_proposal === 1) {
       throw httpError(400, "bad_field", "patch.agent_only_setup");
     }
+    if (stage.kind !== "agent" && stage.allow_agent_dispatch === 1) {
+      throw httpError(400, "bad_field", "patch.agent_only_dispatch");
+    }
     return {
       op: "insert_stage",
       at: indexOf(record.at),
@@ -155,6 +159,7 @@ function fieldsOf(value: unknown, skipIdentity = false): StageFieldPatch {
   if (Object.hasOwn(record, "allowAgentEditTask")) fields.allow_agent_edit_task = flag(record.allowAgentEditTask, "允许编辑任务正文");
   if (Object.hasOwn(record, "allowAgentEditFutureStages")) fields.allow_agent_edit_future_stages = flag(record.allowAgentEditFutureStages, "允许调整后续阶段");
   if (Object.hasOwn(record, "allowAgentSubmitSetupProposal")) fields.allow_agent_submit_setup_proposal = flag(record.allowAgentSubmitSetupProposal, "允许提交初始化方案");
+  if (Object.hasOwn(record, "allowAgentDispatch")) fields.allow_agent_dispatch = flag(record.allowAgentDispatch, "允许任务分发");
   if (Object.hasOwn(record, "isolateWorkspace")) fields.isolate_workspace = flag(record.isolateWorkspace, "并行隔离");
   if (Object.hasOwn(record, "connectionId")) fields.connection_id = blank(record.connectionId, 80);
   if (Object.hasOwn(record, "cwd")) fields.cwd = blank(record.cwd, 2000);

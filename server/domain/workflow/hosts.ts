@@ -24,6 +24,7 @@ import {
 import type { SchedulingHost } from "./scheduling.js";
 import type { StageControlsHost } from "./stage-controls.js";
 import type { TaskContentHost } from "./task-content.js";
+import type { TaskDispatchHost } from "./task-dispatch.js";
 import type { TimersHost } from "./timers.js";
 
 const SYSTEM: WorkflowActor = { kind: "system", name: "Folio" };
@@ -45,6 +46,7 @@ export type Hosts = {
   stageControls: StageControlsHost;
   content: TaskContentHost;
   closure: ClosureHost;
+  taskDispatch: TaskDispatchHost;
   timers: TimersHost;
 };
 
@@ -277,6 +279,26 @@ export function buildHosts(deps: HostDeps): Hosts {
     },
 
     content: { stamp: () => core.stamp() },
+
+    taskDispatch: {
+      stamp: () => core.stamp(),
+      knownSecrets: () => knownSecrets(),
+      captureCachedUsage: (run) => flows().observationsCommit.captureCachedUsage(run),
+      advanceTurnGeneration: (runId) => core.advanceTurnGeneration(runId),
+      forgetRun: (runId) => core.forgetRun(runId),
+      adoptCachedSpawn: (runId) => flows().creation.adoptCachedSpawn(runId),
+      materializeStage: (task, stage, project, actor, now, queueWithoutRun) =>
+        flows().scheduling.materializeStage(task, stage, project, actor, now, queueWithoutRun),
+      deliverDueDelay: (taskId, runId) => core.deliverDueDelay(taskId, runId),
+      spawnAgent: (run, token) => flows().creation.spawnAgent(run, token),
+      startWorkflow: (taskId, actor) => core.startWorkflow(taskId, actor),
+      evaluateBlockedDependents: (taskId) => flows().scheduling.evaluateBlockedDependents(taskId),
+      flushReadyWaits: () => core.flushReadyWaits(),
+      drainWaitingSlots: (projectId) => flows().scheduling.drainWaitingSlots(projectId),
+      enqueueArchive: (taskId, deliveredRunId, completionId) => archive.enqueue(taskId, deliveredRunId, completionId),
+      enqueueClose: (taskId) => archive.enqueueClose(taskId),
+      activity: (taskId, actor, kind, body, at) => activity(taskId, actor, kind, body, at),
+    },
 
     closure: {
       stamp: () => core.stamp(),

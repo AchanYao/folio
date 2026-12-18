@@ -184,10 +184,10 @@ function freezeBoundExecutionEnv(store: FolioStore, task: TaskRow, nextProjectId
     throw httpError(409, "workflow_project_env_unpreservable", "workflow.project_env_unpreservable", { fields: [...missing].join(", ") });
   }
   for (const { id, patch } of stagePatches) store.workflow.patchTaskStageEnv(id, patch);
-  const taskPatch: { worktree_enabled?: number; worktree_base?: string; updated_at: string } = { updated_at: at };
+  const taskPatch: { worktree_enabled?: number; worktree_base?: string; worktree_frozen: number; updated_at: string } = { worktree_frozen: 1, updated_at: at };
   if (task.worktree_enabled === null) taskPatch.worktree_enabled = project?.worktree_enabled ?? 1;
   if (task.worktree_base == null && project?.worktree_base) taskPatch.worktree_base = project.worktree_base;
-  if (taskPatch.worktree_enabled !== undefined || taskPatch.worktree_base !== undefined) {
+  if (task.worktree_frozen === 0 || taskPatch.worktree_enabled !== undefined || taskPatch.worktree_base !== undefined) {
     store.tasks.updateTask(task.id, taskPatch);
   }
 }

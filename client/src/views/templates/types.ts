@@ -29,6 +29,7 @@ export type StageDraft = {
   allowAgentSpawnTasks: boolean;
   allowAgentEditFutureStages: boolean;
   allowAgentSubmitSetupProposal: boolean;
+  allowAgentDispatch: boolean;
   defaultRejectKey: string | null;
   candidates: CandidateDraft[];
   delayMode: DelayMode;

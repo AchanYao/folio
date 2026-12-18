@@ -9,6 +9,7 @@ import type { WorkflowStageInput } from "../../store/templates.js";
 import { httpError } from "../../errors.js";
 import { text } from "../../http/validate.js";
 import type { ShareParseDeps } from "../../template-share-parse.js";
+import type { ErrorKey } from "@shared/errors.js";
 
 const MAX_MODEL_CANDIDATES = 16;
 
@@ -23,7 +24,7 @@ export function shareParseDeps(): ShareParseDeps {
   };
 }
 
-export function parseStages(value: unknown, opts: { preserveIds?: boolean } = {}): WorkflowStageInput[] {
+export function parseStages(value: unknown, opts: { preserveIds?: boolean; forbidSetupSubmitKey?: ErrorKey } = {}): WorkflowStageInput[] {
   if (!Array.isArray(value) || value.length === 0) throw httpError(400, "bad_stages", "stage_config.stages_required");
   if (value.length > 30) throw httpError(400, "bad_stages", "stage_config.stages_too_many");
   const stages = value.map((item, index) => {
@@ -73,6 +74,7 @@ export function parseStages(value: unknown, opts: { preserveIds?: boolean } = {}
       allow_agent_spawn_tasks: allowAgentSpawnTasksOf(kind, record.allowAgentSpawnTasks),
       allow_agent_edit_future_stages: allowAgentEditFutureStagesOf(kind, record.allowAgentEditFutureStages),
       allow_agent_submit_setup_proposal: allowAgentSubmitSetupProposalOf(kind, record.allowAgentSubmitSetupProposal),
+      allow_agent_dispatch: allowAgentDispatchOf(kind, record.allowAgentDispatch),
       ...stageConcurrencyOf(kind, record),
       timeout_seconds: timeout.timeout_seconds,
       timeout_escalation: timeout.timeout_escalation,
@@ -90,6 +92,10 @@ export function parseStages(value: unknown, opts: { preserveIds?: boolean } = {}
     }
   }
   assertWorkspaceIsolation(stages);
+  if (opts.forbidSetupSubmitKey) {
+    if (stages.some((stage) => stage.allow_agent_submit_setup_proposal === 1)) throw httpError(400, "bad_field", opts.forbidSetupSubmitKey);
+    if (stages.some((stage) => stage.allow_agent_dispatch === 1)) throw httpError(400, "bad_field", "setup.workflow_dispatch_forbidden");
+  }
   return stages.sort((left, right) => left.position - right.position);
 }
 
@@ -375,6 +381,13 @@ function allowAgentSubmitSetupProposalOf(kind: StageKind, value: unknown): numbe
   if (value === undefined) return 0;
   if (typeof value !== "boolean") throw httpError(400, "bad_field", "stage_config.allow_setup_proposal_boolean");
   if (value && kind !== "agent") throw httpError(400, "bad_field", "patch.agent_only_setup");
+  return value ? 1 : 0;
+}
+
+function allowAgentDispatchOf(kind: StageKind, value: unknown): number {
+  if (value === undefined) return 0;
+  if (typeof value !== "boolean") throw httpError(400, "bad_field", "stage_config.allow_dispatch_boolean");
+  if (value && kind !== "agent") throw httpError(400, "bad_field", "patch.agent_only_dispatch");
   return value ? 1 : 0;
 }
 

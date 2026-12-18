@@ -137,6 +137,7 @@ function assertRunMayPatchFuture(store: FolioStore, task: TaskRow, stageRunId: s
       const stage = future(byId.get(op.stageId));
       if (op.fields.allow_agent_edit_future_stages === 1) throw futureSpread();
       if (op.fields.allow_agent_submit_setup_proposal === 1) throw setupSpread();
+      if (op.fields.allow_agent_dispatch === 1) throw dispatchSpread();
       if (stage.auto_advance === 0 && op.fields.auto_advance === 1) {
         throw httpError(403, "future_human_gate", "stage.future_auto_advance");
       }
@@ -154,6 +155,7 @@ function assertRunMayPatchFuture(store: FolioStore, task: TaskRow, stageRunId: s
       }
       if (op.stage.allow_agent_edit_future_stages === 1) throw futureSpread();
       if (op.stage.allow_agent_submit_setup_proposal === 1) throw setupSpread();
+      if (op.stage.allow_agent_dispatch === 1) throw dispatchSpread();
     } else if (op.op === "reorder_stages") {
       for (const id of op.stageIds) future(byId.get(id));
     }
@@ -166,6 +168,10 @@ function futureSpread(): HttpError {
 
 function setupSpread(): HttpError {
   return httpError(403, "future_permission_spread", "stage.future_spread_setup");
+}
+
+function dispatchSpread(): HttpError {
+  return httpError(403, "future_permission_spread", "stage.future_spread_dispatch");
 }
 
 function protectedStage(runs: StageRunRow[], stageId: string): boolean {

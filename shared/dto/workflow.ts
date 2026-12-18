@@ -31,6 +31,8 @@ export type WorkflowStageDto = {
   allowAgentEditFutureStages: boolean;
   /** Absent on older payloads. True only when this agent stage may submit a setup proposal. */
   allowAgentSubmitSetupProposal?: boolean;
+  /** Absent on older payloads. True only when this agent stage dispatches tasks in place. */
+  allowAgentDispatch?: boolean;
   /** Null means this stage does not add its own cap. */
   maxConcurrency: number | null;
   /** Null means the stage does not share a project concurrency lane. */
@@ -82,6 +84,8 @@ export type TaskStageDto = {
   allowAgentEditFutureStages: boolean;
   /** Absent on older payloads. True only when this agent stage may submit a setup proposal. */
   allowAgentSubmitSetupProposal?: boolean;
+  /** Absent on older payloads. True only when this agent stage dispatches tasks in place. */
+  allowAgentDispatch?: boolean;
   maxConcurrency: number | null;
   concurrencyKey: string | null;
   status: TaskStageStatus;

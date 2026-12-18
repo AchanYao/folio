@@ -23,6 +23,7 @@ import {
 } from "./admin.js";
 import { deleteTask, startTask, updateTask } from "../../domain/tasks/service.js";
 import { mountAgentMcp } from "./mcp.js";
+import { mountAgentDispatchRoutes } from "./dispatch-routes.js";
 import { mountModelSwitchRoutes } from "../shared/model-switch.js";
 import { readSchedulingSettings, saveSchedulingSettings } from "../../scheduling-settings.js";
 import { declareFromAgent, eventStreamResponse, listEvents, readEventFilter, workflowActorFromAgent } from "../../task-event-http.js";
@@ -651,6 +652,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const actor = requireAdmin(c);
     return { actorType: "agent", actorName: actor.name, actorTokenId: actor.tokenId, entry: "admin_rest" };
   });
+  mountAgentDispatchRoutes(app, opts);
   mountAgentMcp(app, opts);
 }
 

@@ -29,7 +29,8 @@ type TaskRowDefaultKey =
   | "auto_reject_count"
   | "auto_reject_source_stage_id"
   | "worktree_enabled"
-  | "worktree_base";
+  | "worktree_base"
+  | "worktree_frozen";
 
 export type TaskRowInput = Pick<TaskRow, "id" | "project_id" | "title" | "owner_name" | "reviewer_name" | "created_at" | "updated_at">
   & Partial<Pick<TaskRow, TaskRowDefaultKey>>;
@@ -73,5 +74,6 @@ export function buildTaskRow(input: TaskRowInput): TaskRow {
     auto_reject_source_stage_id: input.auto_reject_source_stage_id ?? null,
     worktree_enabled: input.worktree_enabled ?? null,
     worktree_base: input.worktree_base ?? null,
+    worktree_frozen: input.worktree_frozen ?? 0,
   };
 }

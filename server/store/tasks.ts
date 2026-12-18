@@ -59,6 +59,7 @@ export type TaskRow = {
   auto_reject_source_stage_id: string | null;
   worktree_enabled: number | null;
   worktree_base: string | null;
+  worktree_frozen: number;
   pending_stage_rejection_json?: string | null;
   project_name?: string;
 };
@@ -143,6 +144,7 @@ export type TaskInsert = {
   external_namespace?: string | null;
   worktree_enabled?: number | null;
   worktree_base?: string | null;
+  worktree_frozen?: number;
   priority?: TaskPriority;
 };
 
@@ -359,9 +361,21 @@ export class TasksStore {
         .prepare(
           `SELECT t.*, p.name AS project_name FROM tasks t JOIN projects p ON p.id = t.project_id
            WHERE t.project_id = ? AND t.external_namespace = ? AND t.external_ref = ?
-           ORDER BY t.updated_at DESC LIMIT 1`,
+           ORDER BY t.updated_at DESC, t.id DESC LIMIT 1`,
         )
         .get(projectId, namespace, externalRef) as TaskRow | undefined) ?? null
+    );
+  }
+
+  findTaskByExternalIdentityAnyProject(namespace: string, externalRef: string): TaskRow | null {
+    return (
+      (this.db
+        .prepare(
+          `SELECT t.*, p.name AS project_name FROM tasks t JOIN projects p ON p.id = t.project_id
+           WHERE t.external_namespace = ? AND t.external_ref = ?
+           ORDER BY t.updated_at DESC LIMIT 1`,
+        )
+        .get(namespace, externalRef) as TaskRow | undefined) ?? null
     );
   }
 
@@ -373,8 +387,8 @@ export class TasksStore {
           reviewer_name, next_action, acceptance_criteria, template_id, current_stage_id, workflow_state,
           external_ref, external_url, external_source_id, external_namespace, max_rejects, reject_limit_prompt, created_at, updated_at,
           archive_agent_on_stage_deliver, archive_workspace_on_workflow_complete, reuse_stage_agent, completed_at,
-          worktree_enabled, worktree_base
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          worktree_enabled, worktree_base, worktree_frozen
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id,
@@ -406,6 +420,7 @@ export class TasksStore {
         row.status === "done" ? row.completed_at ?? null : null,
         row.worktree_enabled ?? null,
         row.worktree_base ?? null,
+        row.worktree_frozen ?? 0,
       );
   }
 
@@ -430,7 +445,7 @@ export class TasksStore {
          workflow_state = ?, current_run_id = ?, auto_reject_count = ?, auto_reject_source_stage_id = ?, max_rejects = ?, reject_limit_prompt = ?,
          archive_agent_on_stage_deliver = ?, archive_workspace_on_workflow_complete = ?, reuse_stage_agent = ?,
          completed_at = ?, closed_at = ?, closed_by = ?, close_reason = ?, pending_stage_rejection_json = ?,
-         worktree_enabled = ?, worktree_base = ?, updated_at = ? WHERE id = ?`,
+         worktree_enabled = ?, worktree_base = ?, worktree_frozen = ?, updated_at = ? WHERE id = ?`,
       )
       .run(
         next.project_id,
@@ -462,6 +477,7 @@ export class TasksStore {
         waitingToEnter ? pendingRejection ?? null : null,
         next.worktree_enabled ?? null,
         next.worktree_base ?? null,
+        next.worktree_frozen ?? 0,
         next.updated_at,
         id,
       );

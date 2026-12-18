@@ -1,5 +1,5 @@
 import { getUnattendedModeId } from "@getpaseo/protocol/provider-manifest";
-import { SETUP_TOOLS, STAGE_TOOLS } from "@shared/agent-tools.js";
+import { DISPATCH_TOOLS, SETUP_TOOLS, STAGE_TOOLS } from "@shared/agent-tools.js";
 import { truncateUtf16 } from "@shared/text.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import type { ModelCandidate } from "@shared/dto/connection.js";
@@ -399,11 +399,12 @@ export class CreationWorkspace {
     const { store } = this.deps;
     const tools: string[] = [...STAGE_TOOLS];
     if (stage.allow_agent_spawn_tasks === 1) tools.push("spawn_child_tasks");
-    const earlier = store.workflow.listTaskStages(task.id).some((item) => item.position < stage.position);
+    const earlier = store.workflow.listTaskStages(task.id).some((item) => item.position < stage.position && item.allow_agent_dispatch !== 1);
     if (earlier) tools.push("reject_stage");
     if (stage.allow_agent_edit_task === 1) tools.push("update_task");
     if (stage.allow_agent_edit_future_stages === 1) tools.push("patch_task_workflow");
     if (stage.allow_agent_submit_setup_proposal === 1) tools.push(...SETUP_TOOLS);
+    if (stage.allow_agent_dispatch === 1) tools.push(...DISPATCH_TOOLS);
     return tools;
   }
 }

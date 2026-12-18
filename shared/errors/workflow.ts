@@ -108,4 +108,18 @@ export const workflowErrors = {
   "workflow.snooze_human_only": { zh: "只有人可以延后超时提醒。", en: "Only a human can postpone a timeout reminder." },
   "workflow.timeout_not_active": { zh: "当前运行没有可延后的超时提醒。", en: "This run has no timeout reminder to postpone." },
   "workflow.extend_seconds_invalid": { zh: "extendSeconds 必须是 60 到 2592000 之间的整数。", en: "extendSeconds must be a whole number from 60 to 2592000." },
+  "workflow.dispatch_required": {
+    zh: "当前是任务分发阶段，不能直接交付结单。",
+    en: "This stage is a task dispatch stage and cannot be delivered directly.",
+    hint: {
+      zh: "请先调用 get_dispatch_context 查看项目、宿主机与模板，再调用 dispatch_task 选择 route_project_template、run_direct、complete 或 split 完成分发。核心信息缺失时用 add_comment 提问并结束本轮，不要调用 deliver_stage。",
+      en: "Call get_dispatch_context to inspect projects, hosts, and templates, then call dispatch_task with route_project_template, run_direct, complete, or split. If core information is missing, ask with add_comment and stop; do not call deliver_stage.",
+    },
+  },
+  "workflow.dispatch_not_last": { zh: "分发阶段之后已经有后续阶段，不能再执行分发。", en: "The dispatch stage already has later stages, so it cannot dispatch again." },
+  "workflow.dispatch_disabled": { zh: "当前阶段不能执行任务分发。", en: "This stage cannot run task dispatch." },
+  "workflow.dispatch_recursive": { zh: "子任务不能再次进入默认项目的自动分发，请指定项目模板或 stages。", en: "A child task cannot enter automatic dispatch again; provide a template or stages for the target project." },
+  "workflow.dispatch_route_default": { zh: "route_project_template 只能归入非默认项目。", en: "route_project_template must target a non-default project." },
+  "workflow.external_identity_conflict": { zh: "目标项目已存在相同外部键的任务，未迁移。", en: "The target project already has a task with the same external identity; nothing was moved." },
+  "workflow.reject_dispatch_stage": { zh: "不能打回到已交付的任务分发阶段。", en: "A later stage cannot send work back to the delivered dispatch stage." },
 } as const satisfies ErrorCatalog;

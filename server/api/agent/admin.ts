@@ -334,9 +334,11 @@ function concurrencyOf(value: unknown): number {
 }
 
 function startFailureText(opts: AdminOptions, error: unknown): string {
-  const raw = error instanceof HttpError
-    ? errorBody(error, AGENT_LANGUAGE, error instanceof ExternalHttpError).message
-    : error instanceof Error ? error.message : renderError("workflow.start_failed", "en");
+  let raw = error instanceof Error ? error.message : renderError("workflow.start_failed", "en");
+  if (error instanceof HttpError) {
+    const body = errorBody(error, AGENT_LANGUAGE, error instanceof ExternalHttpError);
+    raw = body.hint ? `${body.message} ${body.hint}` : body.message;
+  }
   return redactSensitiveText(raw, opts.bridge.knownSecrets());
 }
 

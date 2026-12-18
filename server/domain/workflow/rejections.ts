@@ -75,6 +75,9 @@ export class Rejections {
     if (!current) throw httpError(409, "no_stage", "workflow.reject_no_current_stage");
     assertStageRunAligned(store, task, current.id);
     if (target.position > current.position) throw httpError(400, "bad_stage", "workflow.reject_target_current_or_earlier");
+    if (current.position > target.position && target.allow_agent_dispatch === 1) {
+      throw httpError(400, "bad_stage", "workflow.reject_dispatch_stage");
+    }
     const reason = input.reason.trim();
     if (!reason) throw httpError(400, "bad_field", "workflow.reject_reason_required");
     const pointed = task.current_run_id ? store.runs.getStageRun(task.current_run_id) : null;
@@ -94,6 +97,10 @@ export class Rejections {
       const freshTask = store.tasks.getTask(taskId);
       const freshTarget = store.workflow.getActiveTaskStage(target.id);
       if (!freshTask || !freshTarget || freshTarget.task_id !== taskId) return null;
+      const freshCurrent = freshTask.current_stage_id ? store.workflow.getTaskStage(freshTask.current_stage_id) : null;
+      if (freshCurrent && freshCurrent.position > freshTarget.position && freshTarget.allow_agent_dispatch === 1) {
+        throw httpError(400, "bad_stage", "workflow.reject_dispatch_stage");
+      }
       assertTaskNotClosed(freshTask);
       assertExpectedRun(freshTask, input.expectedRunId);
       const freshRun = freshTask.current_run_id ? store.runs.getStageRun(freshTask.current_run_id) : null;
@@ -198,6 +205,9 @@ export class Rejections {
       }
       if (OPEN_RUN_STATUS[freshRun.status] !== true) throw httpError(409, "not_active", "workflow.run_ended");
       const target = resolveAgentRejectTarget(freshStage, store.workflow.listTaskStages(task.id), input.targetStageId);
+      if (freshStage.position > target.position && target.allow_agent_dispatch === 1) {
+        throw httpError(400, "bad_stage", "workflow.reject_dispatch_stage");
+      }
       const hardLimit = rejectHardLimit(freshTask.max_rejects);
       if (freshTask.auto_reject_count >= hardLimit) {
         const limitMessage = `自动打回已达硬上限（${freshTask.auto_reject_count}/${hardLimit}）`;

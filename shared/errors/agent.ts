@@ -32,6 +32,7 @@ export const agentErrors = {
   "agent.config_version_invalid": { zh: "配置版本必须是非负整数。", en: "Configuration version must be a non-negative integer." },
   "agent.setup_token_forbidden": { zh: "当前令牌不能提交初始化方案。", en: "This token cannot submit a setup proposal." },
   "agent.setup_stage_disabled": { zh: "当前阶段不能提交初始化方案。", en: "This stage cannot submit a setup proposal." },
+  "agent.dispatch_stage_disabled": { zh: "当前阶段不能执行任务分发。", en: "This stage cannot run task dispatch." },
   "agent.mcp_invalid_jsonrpc": { zh: "非法的 JSON-RPC。", en: "Invalid JSON-RPC request." },
   "agent.mcp_tool_name_required": { zh: "缺少工具名。", en: "Tool name is required." },
   "agent.mcp_unknown_tool": { zh: "没有这个工具：{name}", en: "Unknown tool: {name}" },

@@ -83,11 +83,12 @@ function buildStageContext(store: FolioStore, task: TaskRow, run: StageRunRow | 
   const stageId = run?.task_stage_id ?? task.current_stage_id;
   const stage = stageId ? store.workflow.getTaskStage(stageId) : null;
   const stages = store.workflow.listTaskStages(task.id);
-  const canReject = stage != null && stages.some(({ position }) => position < stage.position);
+  const canReject = stage != null && stages.some(({ position, allow_agent_dispatch }) => position < stage.position && allow_agent_dispatch !== 1);
   const defaultReject = stage?.default_reject_position != null
-    ? stages.find(({ position }) => position === stage.default_reject_position && position < stage.position)
+    ? stages.find(({ position, allow_agent_dispatch }) => position === stage.default_reject_position && position < stage.position && allow_agent_dispatch !== 1)
     : undefined;
   const stageAllowsEdit = stage?.allow_agent_edit_task === 1;
+  const canDispatch = Boolean(stage && stage.allow_agent_dispatch === 1);
   const handoff = run?.handoff_json ? JSON.parse(run.handoff_json) as ModelRespawnHandoff : null;
   // createAgent can start executing before its ACK binds the replacement to the run.
   const startingReplacement = run?.pending_switch_json ? handoff : null;
@@ -136,6 +137,7 @@ function buildStageContext(store: FolioStore, task: TaskRow, run: StageRunRow | 
       allowAgentSpawnTasks: stage.allow_agent_spawn_tasks === 1,
       allowAgentEditFutureStages: stage.allow_agent_edit_future_stages === 1,
       allowAgentSubmitSetupProposal: stage.allow_agent_submit_setup_proposal === 1,
+      allowAgentDispatch: stage.allow_agent_dispatch === 1,
     } : null,
     stagesSummary: stages.map(({ id, position, name, kind, status }) => ({ id, position, name, kind, status })),
     rules: {
@@ -160,6 +162,10 @@ function buildStageContext(store: FolioStore, task: TaskRow, run: StageRunRow | 
       canSubmitSetupProposal: stage?.allow_agent_submit_setup_proposal === 1,
       setupProposalGuidance: stage?.allow_agent_submit_setup_proposal === 1
         ? "Call get_setup_context and list_setup_history. Read session bodies with read_setup_history_session only when the task description allows it. Then submit_setup_proposal with the draft. Do not create projects, templates, or project settings yourself, and do not edit the reading scope. A person confirms the draft in Folio before anything is created."
+        : null,
+      canDispatch,
+      dispatchGuidance: canDispatch
+        ? "This is the task dispatch stage. Call get_dispatch_context to inspect projects, host connections, and templates, then call dispatch_task once with route_project_template, run_direct, complete, or split and a reason. Do not call deliver_stage to bypass dispatch, never enable allowAgentDispatch on later stages, and if core information is missing ask with add_comment and stop without dispatching or exposing secrets."
         : null,
       availableActions: workflowAvailableActions(store, actor, task),
       ...(inject ? { evidenceGuidance: "Submit structured acceptance evidence with add_evidence before delivery. Report only what you observed; only humans can tick the checklist." } : {}),
@@ -281,8 +287,8 @@ function buildTaskContext(store: FolioStore, task: TaskRow, full: boolean, actor
       const attachmentsMeta = collectionMeta(attachmentTotal, context.attachments.length);
       const artifactsMeta = collectionMeta(artifactTotal, context.artifacts.length);
       const linksMeta = collectionMeta(linkTotal, context.links.length);
-      const stages = compact ? fullStages.map(({ id, position, name, kind, status, autoAdvance, allowAgentEditTask, allowAgentSpawnTasks, promptTemplate, promptTemplateTruncated, promptTemplateLength }) => ({
-        id, position, name, kind, status, autoAdvance, allowAgentEditTask, allowAgentSpawnTasks,
+      const stages = compact ? fullStages.map(({ id, position, name, kind, status, autoAdvance, allowAgentEditTask, allowAgentSpawnTasks, allowAgentDispatch, promptTemplate, promptTemplateTruncated, promptTemplateLength }) => ({
+        id, position, name, kind, status, autoAdvance, allowAgentEditTask, allowAgentSpawnTasks, allowAgentDispatch,
         ...(id === activeStageId || !promptTemplate
           ? { promptTemplate, promptTemplateTruncated, promptTemplateLength }
           : { promptTemplateTruncated: true, promptTemplateLength: promptTemplateLength ?? promptTemplate.length }),
@@ -441,7 +447,7 @@ export function addTaskComment(store: FolioStore, actor: FolioActor, taskId: str
     if (actor.kind === "run") {
       const run = store.runs.getStageRun(actor.stageRunId);
       const stage = run ? store.workflow.getTaskStage(run.task_stage_id) : null;
-      if (stage?.allow_agent_submit_setup_proposal === 1) commentBody = redactSensitiveText(commentBody, knownSecrets);
+      if (stage?.allow_agent_submit_setup_proposal === 1 || stage?.allow_agent_dispatch === 1) commentBody = redactSensitiveText(commentBody, knownSecrets);
     }
     const saved = {
       id: newId("cmt"),

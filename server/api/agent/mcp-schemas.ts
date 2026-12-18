@@ -48,6 +48,7 @@ const STAGE_ITEM: JsonField = {
     allowAgentSpawnTasks: { type: "boolean", description: "是否允许阶段 Agent 创建子任务，仅代理阶段可用，默认 false" },
     allowAgentEditFutureStages: { type: "boolean", description: "是否允许阶段 Agent 调整后续未开始阶段。仅 agent 阶段可开启，默认 false" },
     allowAgentSubmitSetupProposal: { type: "boolean", description: "是否允许阶段 Agent 提交初始化方案。仅 agent 阶段可开启，默认 false。初始化方案里的新流程不能开启" },
+    allowAgentDispatch: { type: "boolean", description: "是否允许阶段 Agent 原地分发任务。仅 agent 阶段可开启，默认 false" },
     delaySeconds: { type: "number", description: "相对等待秒数" },
     waitUntil: { type: "string", description: "绝对等待时间，ISO-8601" },
     waitUntilTime: { type: "string", description: "每日时刻 HH:mm" },
@@ -355,6 +356,62 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     cwd: field("string", "分析阶段工作目录，可省略"),
     modelCandidates: field("array", "分析阶段模型候选，可省略", { items: field("object", "候选模型") }),
   }),
+  get_dispatch_context: schema("读取任务分发所需的脱敏项目、宿主机与流程模板概览。不含任何密码、令牌、密钥或连接地址。仅分发阶段或管理令牌可用。", {
+    taskId: field("string", "任务 id。阶段令牌可省略，传入则必须是本任务"),
+  }),
+  dispatch_task: schema("在当前任务的分发阶段一次性完成路由并自动交付：route_project_template 归入工程项目并套用模板，run_direct 无模板挂载 1 到 5 个轻量阶段，complete 当场答复并结单，split 拆分 2 到 10 个子任务。所有动作必填 action 与 reason。核心信息缺失时不要调用本工具。", {
+    taskId: field("string", "任务 id。阶段令牌可省略，传入则必须是本任务"),
+    expectedRunId: field(["string", "null"], "当前运行 id。管理令牌必填；阶段令牌可省略"),
+    action: { type: "string", enum: ["route_project_template", "run_direct", "complete", "split"], description: "分发动作" },
+    reason: field("string", "分发原因，去首尾空白后 1 到 2000 字"),
+    projectId: field("string", "route_project_template 必填且不能是默认项目；run_direct 可省略表示留在当前项目"),
+    templateId: field("string", "route_project_template 的目标流程模板，省略取项目默认模板"),
+    worktreeEnabled: field(["boolean", "null"], "固化目标项目 worktree 开关"),
+    worktreeBase: field(["string", "null"], "固化目标项目 worktree 基线"),
+    nextAction: field("string", "下一步指引，最多 500 字"),
+    stages: field("array", "run_direct 的 1 到 5 个阶段，省略 kind 默认为 agent；禁止开启 allowAgentDispatch 或 allowAgentSubmitSetupProposal", { items: STAGE_ITEM }),
+    summary: field("string", "complete 的答复结论，1 到 20000 字"),
+    tasks: field("array", "split 的 2 到 10 个子任务；落入默认项目时必须指定 templateId 或 stages，禁止递归分发", {
+      items: {
+        type: "object",
+        description: "子任务",
+        properties: {
+          title: { type: "string", description: "标题，1 到 160 字" },
+          description: { type: "string", description: "说明" },
+          acceptanceCriteria: { type: "string", description: "验收标准，最多 4000 字" },
+          priority: { type: "string", description: "优先级：urgent、high、medium、low 或 none" },
+          projectId: { type: "string", description: "目标项目，省略留在当前项目" },
+          templateId: { type: "string", description: "流程模板，与 stages 互斥" },
+          stages: { type: "array", description: "自定义阶段，与 templateId 互斥", items: STAGE_ITEM },
+          worktreeEnabled: { type: ["boolean", "null"], description: "worktree 开关" },
+          worktreeBase: { type: ["string", "null"], description: "worktree 基线" },
+          autoStart: { type: "boolean", description: "是否立即启动，默认 true" },
+        },
+        required: ["title"],
+      },
+    }),
+    closeParent: field("boolean", "split 后是否关闭原任务，默认 true"),
+  }, ["action", "reason"]),
+  get_dispatch_config: schema("读取任务分发配置。仅 admin。", {}),
+  update_dispatch_config: schema("更新任务分发配置。仅 admin。version 必须等于当前版本，过期返回 409。", {
+    version: field("number", "当前配置版本，非负整数"),
+    enabled: field("boolean", "是否对缺省入口任务启用自动分发"),
+    connectionId: field(["string", "null"], "分发阶段默认宿主机连接，null 表示自动探测"),
+    cwd: field("string", "分发阶段工作目录，0 到 2000 字符"),
+    modelCandidates: field("array", "分发阶段模型候选池，最多 16 项", {
+      items: {
+        type: "object",
+        description: "候选模型",
+        properties: {
+          provider: { type: "string", description: "provider/model" },
+          modeId: { type: "string", description: "模式，可省略" },
+          thinkingOptionId: { type: "string", description: "思考档，可省略" },
+        },
+        required: ["provider"],
+      },
+    }),
+    promptTemplate: field("string", "分发提示词，0 到 20000 字符；留空使用内置英文指引"),
+  }, ["version"]),
 };
 
 function field(type: string | string[], description: string, extra?: Pick<JsonField, "items" | "properties">): JsonField {

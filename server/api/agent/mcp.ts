@@ -1,10 +1,11 @@
 import type { Hono } from "hono";
-import { ADMIN_TOOLS, SETUP_TOOLS, STAGE_TOOLS } from "@shared/agent-tools.js";
+import { ADMIN_TOOLS, DISPATCH_TOOLS, SETUP_TOOLS, STAGE_TOOLS } from "@shared/agent-tools.js";
 import { MAX_JSON_BYTES } from "@shared/dto/common.js";
 import { renderError } from "@shared/errors.js";
 import type { FolioActor, FolioVariables } from "../../actors.js";
 import type { AdminOptions } from "./admin.js";
 import { callTool } from "./mcp-handlers.js";
+import { adminDispatchAllowed, runDispatchAllowed } from "./dispatch-access.js";
 import { toolSchema } from "./mcp-schemas.js";
 import { ExternalHttpError, HttpError, httpError } from "../../errors.js";
 import { AGENT_LANGUAGE, errorBody } from "../../i18n.js";
@@ -16,6 +17,7 @@ import type { FolioStore } from "../../store/index.js";
 const STAGE_SET: Record<string, true> = Object.fromEntries(STAGE_TOOLS.map((name) => [name, true]));
 const ADMIN_SET: Record<string, true> = Object.fromEntries(ADMIN_TOOLS.map((name) => [name, true]));
 const SETUP_SET: Record<string, true> = Object.fromEntries(SETUP_TOOLS.map((name) => [name, true]));
+const DISPATCH_SET: Record<string, true> = Object.fromEntries(DISPATCH_TOOLS.map((name) => [name, true]));
 
 function runSpawnListed(store: FolioStore, actor: FolioActor): boolean {
   if (actor.kind !== "run") return false;
@@ -33,7 +35,7 @@ function runRejectListed(store: FolioStore, actor: FolioActor): boolean {
   if (!open) return false;
   const stage = store.workflow.getTaskStage(run.task_stage_id);
   if (!stage) return false;
-  return store.workflow.listTaskStages(task.id).some((item) => item.position < stage.position);
+  return store.workflow.listTaskStages(task.id).some((item) => item.position < stage.position && item.allow_agent_dispatch !== 1);
 }
 
 function runEditTaskAllowed(store: FolioStore, actor: FolioActor): boolean {
@@ -109,12 +111,14 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
         const runSpawn = runSpawnListed(opts.store, actor);
         const runFuture = runFutureStagesAllowed(opts.store, actor);
         const runSetup = runSetupProposalAllowed(opts.store, actor);
+        const runDispatch = runDispatchAllowed(opts.store, actor);
         const names = actor.kind === "agent"
-          ? [...STAGE_TOOLS, "spawn_child_tasks", ...SETUP_TOOLS, ...ADMIN_TOOLS]
+          ? [...STAGE_TOOLS, "spawn_child_tasks", ...SETUP_TOOLS, ...DISPATCH_TOOLS, ...ADMIN_TOOLS]
           : [
               ...STAGE_TOOLS,
               ...(runSpawn ? ["spawn_child_tasks" as const] : []),
               ...(runSetup ? [...SETUP_TOOLS] : []),
+              ...(runDispatch ? [...DISPATCH_TOOLS] : []),
               ...(runReject ? ["reject_stage" as const] : []),
               ...(runEdit ? ["update_task" as const] : []),
               ...(runFuture ? ["patch_task_workflow" as const] : []),
@@ -136,7 +140,7 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
         const params = asRecord(message.params);
         const name = typeof params?.name === "string" ? params.name : "";
         const args = asRecord(params?.arguments) ?? {};
-        const metricTool = STAGE_SET[name] === true || ADMIN_SET[name] === true || SETUP_SET[name] === true || name === "spawn_child_tasks"
+        const metricTool = STAGE_SET[name] === true || ADMIN_SET[name] === true || SETUP_SET[name] === true || DISPATCH_SET[name] === true || name === "spawn_child_tasks"
           ? name
           : "unknown";
         const started = performance.now();
@@ -151,13 +155,25 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
             outcome = "denied";
             return c.json({ jsonrpc: "2.0", id, result: toolError(403, "setup_proposal_disabled", renderError("agent.setup_stage_disabled", "en")) });
           }
+          if (DISPATCH_SET[name] && actor.kind === "run" && !runDispatchAllowed(opts.store, actor)) {
+            outcome = "denied";
+            return c.json({ jsonrpc: "2.0", id, result: toolError(403, "dispatch_disabled", renderError("agent.dispatch_stage_disabled", "en")) });
+          }
+          if (DISPATCH_SET[name] && actor.kind === "agent") {
+            const taskId = typeof args.taskId === "string" ? args.taskId.trim() : "";
+            if (taskId && !adminDispatchAllowed(opts.store, taskId)) {
+              outcome = "denied";
+              return c.json({ jsonrpc: "2.0", id, result: toolError(403, "dispatch_disabled", renderError("agent.dispatch_stage_disabled", "en")) });
+            }
+          }
           const runRejectCall = name === "reject_stage" && actor.kind === "run";
           const runEditCall = name === "update_task" && actor.kind === "run";
           const runFutureCall = name === "patch_task_workflow" && actor.kind === "run" && runFutureStagesAllowed(opts.store, actor);
-          const known = STAGE_SET[name] === true || ADMIN_SET[name] === true || SETUP_SET[name] === true || name === "spawn_child_tasks";
+          const known = STAGE_SET[name] === true || ADMIN_SET[name] === true || SETUP_SET[name] === true || DISPATCH_SET[name] === true || name === "spawn_child_tasks";
           const allowed = STAGE_SET[name] === true
-            || (actor.kind === "agent" && (ADMIN_SET[name] === true || SETUP_SET[name] === true || name === "spawn_child_tasks"))
+            || (actor.kind === "agent" && (ADMIN_SET[name] === true || SETUP_SET[name] === true || DISPATCH_SET[name] === true || name === "spawn_child_tasks"))
             || runRejectCall || runEditCall || (name === "spawn_child_tasks" && actor.kind === "run") || runFutureCall
+            || (DISPATCH_SET[name] === true && actor.kind === "run" && runDispatchAllowed(opts.store, actor))
             || (SETUP_SET[name] === true && actor.kind === "run" && runSetupProposalAllowed(opts.store, actor));
           if (!known) {
             return c.json({ jsonrpc: "2.0", id, error: { code: -32602, message: renderError("agent.mcp_unknown_tool", "en", { name }) } });

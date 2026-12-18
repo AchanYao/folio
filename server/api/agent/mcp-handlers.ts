@@ -36,6 +36,9 @@ import { drainTaskProjects } from "../../domain/stage-slot.js";
 import { presentSetupProposal, setupContext, submitSetupProposal } from "../../domain/setup-proposal.js";
 import { listSetupHistory, readSetupHistorySession } from "../../domain/setup-history.js";
 import { createOrReuseSetupTask } from "../../domain/setup-task.js";
+import { dispatchContext } from "../../domain/task-dispatch-context.js";
+import { readDispatchConfig, saveDispatchConfig } from "../../dispatch-settings.js";
+import { assertDispatchAdminActor, assertDispatchRunActor, dispatchConnectionStatus } from "./dispatch-access.js";
 import { httpError } from "../../errors.js";
 import { requiredText } from "../../http/validate.js";
 import {
@@ -135,6 +138,14 @@ export async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets
     if (name === "list_setup_history") return listSetupHistory(opts.store, opts.bridge, taskId, secrets);
     return readSetupHistorySession(opts.store, opts.bridge, taskId, args, secrets);
   }
+  if (name === "get_dispatch_context" || name === "dispatch_task") {
+    const taskId = taskIdOf(actor, args);
+    if (actor.kind === "run") assertDispatchRunActor(opts.store, actor);
+    else assertDispatchAdminActor(opts.store, taskId);
+    if (name === "get_dispatch_context") return dispatchContext(opts.store, dispatchConnectionStatus(opts.bridge));
+    const result = await opts.engine.dispatchTask(taskId, workflowActor(actor), args);
+    return { ...result, task: presentTask(result.task) };
+  }
   if (actor.kind !== "agent") {
     throw httpError(403, "forbidden", "agent.tool_forbidden");
   }
@@ -147,6 +158,8 @@ export async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets
   }
   if (name === "get_scheduling_settings") return readSchedulingSettings(opts.store);
   if (name === "update_scheduling_settings") return saveSchedulingSettings(opts.store, args, new Date().toISOString());
+  if (name === "get_dispatch_config") return readDispatchConfig(opts.store);
+  if (name === "update_dispatch_config") return saveDispatchConfig(opts.store, args, new Date().toISOString());
   if (name === "create_setup_task") {
     if (actor.kind !== "agent") throw httpError(403, "forbidden", "agent.tool_forbidden");
     const language = args.language === undefined || args.language === null || args.language === "" ? "zh-CN" : args.language;

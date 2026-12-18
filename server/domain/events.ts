@@ -9,6 +9,8 @@ import { parseRoutingRules } from "../events/rules.js";
 import { humanName } from "../human-name.js";
 import { redactSensitiveText } from "../redact.js";
 import { taskTemplatePreference } from "./templates/preference.js";
+import { dispatchEnabled } from "../dispatch-settings.js";
+import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import { buildTaskRow } from "./tasks/factory.js";
 import { dryRunFromPlan, planInboundEvent, sourceNamespace, type InboundEventInput, type InboundPlan } from "./event-plan.js";
 import { classifyStart, type ExternalStartStatus } from "./workflow/rules.js";
@@ -30,7 +32,7 @@ export type IngestResult = {
 };
 
 export async function ingestExternalEvent(store: FolioStore, engine: WorkflowStarter, input: InboundEventInput): Promise<IngestResult> {
-  const plan = planInboundEvent(store, input);
+  const plan = planInboundEvent(store, input, undefined, { ensureDefaultProject: true });
   if (plan.kind === "dedup" && plan.existing) return duplicated(store, plan.existing);
   if (plan.kind === "ignored") return finish(store, input, "ignored", null, null, runSummary(plan, {}));
   if (plan.kind === "error") {
@@ -369,6 +371,7 @@ function claimInbound(
     if (existing) return { mode: "dedup", existing };
   }
   let task = store.tasks.findTaskByExternalIdentity(plan.projectId, plan.namespace, plan.externalRef);
+  if (!task && plan.projectId === DEFAULT_PROJECT_ID) task = store.tasks.findTaskByExternalIdentityAnyProject(plan.namespace, plan.externalRef);
   if (!task && plan.action === "comment_only") return { mode: "comment_only" };
   if (!task) {
     // 建单只保存经过校验的显式偏好，不固化项目默认模板，也不生成 task_stages 快照。
@@ -396,7 +399,8 @@ function claimInbound(
       let startStatus: ExternalStartStatus = "not_requested";
       if (plan.autoStart) {
         const project = store.tasks.getProject(plan.projectId);
-        startStatus = preference !== null || Boolean(project?.default_template_id) ? "pending" : "skipped_no_template";
+        const dispatchPending = plan.projectId === DEFAULT_PROJECT_ID && dispatchEnabled(store) && preference === null && !project?.default_template_id;
+        startStatus = preference !== null || Boolean(project?.default_template_id) || dispatchPending ? "pending" : "skipped_no_template";
       }
       const summary = buildEventRunSummary({
         outcome: "created_task",

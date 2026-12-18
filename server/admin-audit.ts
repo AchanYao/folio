@@ -18,6 +18,7 @@ export type TemplateAuditStage = {
   allow_agent_spawn_tasks: number;
   allow_agent_edit_future_stages: number;
   allow_agent_submit_setup_proposal: number;
+  allow_agent_dispatch: number;
   timeout_seconds: number | null;
   timeout_escalation: string | null;
   max_concurrency: number | null;

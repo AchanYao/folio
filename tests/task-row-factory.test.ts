@@ -45,6 +45,7 @@ const TASK_COLUMNS = [
   "external_source_id",
   "worktree_enabled",
   "worktree_base",
+  "worktree_frozen",
   "created_at",
   "updated_at",
   "current_run_id",
@@ -491,6 +492,7 @@ describe("buildTaskRow", () => {
       auto_reject_source_stage_id: null,
       worktree_enabled: null,
       worktree_base: null,
+      worktree_frozen: 0,
     });
   });
 
@@ -595,6 +597,7 @@ function fresh(overrides: Record<string, unknown>): Record<string, unknown> {
     external_namespace: null,
     worktree_enabled: null,
     worktree_base: null,
+    worktree_frozen: 0,
     created_at: STAMP,
     updated_at: STAMP,
     current_run_id: null,

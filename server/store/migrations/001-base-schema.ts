@@ -40,6 +40,7 @@ export const STAGE_COLUMNS = {
         allow_agent_spawn_tasks INTEGER NOT NULL DEFAULT 0,
         allow_agent_edit_future_stages INTEGER NOT NULL DEFAULT 0,
        allow_agent_submit_setup_proposal INTEGER NOT NULL DEFAULT 0,
+        allow_agent_dispatch INTEGER NOT NULL DEFAULT 0,
         max_concurrency INTEGER,
         concurrency_key TEXT,
         archived_at TEXT,
@@ -72,6 +73,7 @@ export const STAGE_COLUMNS = {
         allow_agent_spawn_tasks INTEGER NOT NULL DEFAULT 0,
         allow_agent_edit_future_stages INTEGER NOT NULL DEFAULT 0,
         allow_agent_submit_setup_proposal INTEGER NOT NULL DEFAULT 0,
+        allow_agent_dispatch INTEGER NOT NULL DEFAULT 0,
         max_concurrency INTEGER,
         concurrency_key TEXT,
         status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN (${sqlInList(vocab.TASK_STAGE_STATUSES)})),
@@ -190,6 +192,7 @@ export function applyBaseSchema(db: Database.Database): void {
         external_source_id TEXT,
         worktree_enabled INTEGER,
         worktree_base TEXT,
+        worktree_frozen INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );

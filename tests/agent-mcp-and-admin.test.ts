@@ -41,6 +41,8 @@ const STAGE_TOOLS = [
   "wait_for_task_events",
 ];
 
+const DISPATCH_TOOLS = ["get_dispatch_context", "dispatch_task"];
+
 const ADMIN_TOOLS = [
   "get_inbox",
   "list_projects",
@@ -75,6 +77,8 @@ const ADMIN_TOOLS = [
   "list_task_events",
   "cancel_stage_wait",
   "create_setup_task",
+  "get_dispatch_config",
+  "update_dispatch_config",
 ];
 
 describe("agent mcp and admin", () => {
@@ -622,6 +626,7 @@ describe("agent mcp and admin", () => {
     const names = toolNames(listed.body);
     expect(names).toEqual(STAGE_TOOLS);
     for (const adminTool of ADMIN_TOOLS) expect(names).not.toContain(adminTool);
+    for (const dispatchTool of DISPATCH_TOOLS) expect(names).not.toContain(dispatchTool);
 
     const context = await rpc(desk, token, 3, "tools/call", { name: "get_task_context", arguments: {} });
     const packed = toolJson(context.body);
@@ -941,7 +946,7 @@ describe("agent mcp and admin", () => {
 
     const listed = await rpc(desk, admin, 4, "tools/list", {});
     const tools = listed.body.result?.tools ?? [];
-    expect(tools.map((tool) => tool.name)).toEqual([...STAGE_TOOLS, "spawn_child_tasks", "get_setup_context", "list_setup_history", "read_setup_history_session", "submit_setup_proposal", ...ADMIN_TOOLS]);
+    expect(tools.map((tool) => tool.name)).toEqual([...STAGE_TOOLS, "spawn_child_tasks", "get_setup_context", "list_setup_history", "read_setup_history_session", "submit_setup_proposal", ...DISPATCH_TOOLS, ...ADMIN_TOOLS]);
     const required: Record<string, string[]> = {
       get_linked_task: ["linkedTaskId"],
       add_comment: ["body"],

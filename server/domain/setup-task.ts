@@ -1,4 +1,3 @@
-import { getUnattendedModeId } from "@getpaseo/protocol/provider-manifest";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import type { FolioLanguage } from "@shared/dto/common.js";
 import type { ModelCandidate } from "@shared/dto/connection.js";
@@ -8,11 +7,11 @@ import type { TaskStageRow } from "../store/workflow.js";
 import type { WorkflowStageInput } from "../store/templates.js";
 import type { ProjectRow, TaskRow } from "../store/tasks.js";
 import { HttpError, httpError } from "../errors.js";
-import type { CatalogProject, SetupTaskPaseoPort } from "./ports/paseo.js";
-import { isTempWorktreePath } from "./ports/paseo-helpers.js";
+import type { SetupTaskPaseoPort } from "./ports/paseo.js";
 import type { StageEnvGap } from "../stage-env.js";
 import type { WorkflowActor } from "./workflow/rules.js";
 import { buildTaskRow } from "./tasks/factory.js";
+import { resolveTaskEnv, type ResolvedTaskEnv } from "./task-env.js";
 
 type SetupTaskOutcome = {
   task: TaskRow;
@@ -24,12 +23,6 @@ type SetupTaskOutcome = {
 
 type Starter = {
   startWorkflow(taskId: string, actor: WorkflowActor): Promise<void>;
-};
-
-type ResolvedEnv = {
-  connectionId: string | null;
-  cwd: string | null;
-  candidates: ModelCandidate[];
 };
 
 export async function createOrReuseSetupTask(
@@ -148,62 +141,8 @@ async function resolveSetupEnv(
   bridge: SetupTaskPaseoPort,
   project: ProjectRow,
   explicit: { connectionId?: string; cwd?: string; modelCandidates?: ModelCandidate[] },
-): Promise<ResolvedEnv> {
-  const connectionId = pickConnection(store, bridge, explicit.connectionId, project.default_connection_id);
-  const explicitModels = explicit.modelCandidates ?? [];
-  const stored = connectionId ? store.connections.getModelCatalog(connectionId) : null;
-  const cwdGiven = explicit.cwd?.trim() || project.default_cwd.trim();
-  const needModels = explicitModels.length === 0 && !stored;
-  let projects: CatalogProject[] = [];
-  if (connectionId && bridge.isLive(connectionId) && (needModels || !cwdGiven)) {
-    try {
-      projects = (await bridge.listCatalog(connectionId)).projects ?? [];
-    } catch {
-      projects = [];
-    }
-  }
-  const catalog = connectionId ? store.connections.getModelCatalog(connectionId) ?? stored : stored;
-  const cwd = cwdGiven || projectRoot(projects) || observedCwd(store, connectionId);
-  const candidates = explicitModels.length > 0 ? explicitModels : catalogModel(catalog);
-  return { connectionId, cwd: cwd || null, candidates };
-}
-
-function pickConnection(store: FolioStore, bridge: SetupTaskPaseoPort, explicit: string | undefined, fallbackId: string | null): string | null {
-  const connections = store.connections.listConnections();
-  const requested = explicit?.trim();
-  if (requested) return connections.some((item) => item.id === requested) ? requested : null;
-  if (fallbackId && connections.some((item) => item.id === fallbackId)) return fallbackId;
-  return connections.find((item) => bridge.isLive(item.id))?.id ?? connections[0]?.id ?? null;
-}
-
-function projectRoot(projects: CatalogProject[]): string | null {
-  return projects.find((project) => project.rootPath.trim() && !isTempWorktreePath(project.rootPath))?.rootPath ?? null;
-}
-
-function observedCwd(store: FolioStore, connectionId: string | null): string | null {
-  if (!connectionId) return null;
-  for (const row of store.connections.listObservations(connectionId)) {
-    try {
-      const payload: unknown = JSON.parse(row.payload_json);
-      const cwd = payload && typeof payload === "object" && "cwd" in payload && typeof payload.cwd === "string" ? payload.cwd.trim() : "";
-      if (cwd && !isTempWorktreePath(cwd)) return cwd;
-    } catch {
-      continue;
-    }
-  }
-  return null;
-}
-
-function catalogModel(catalog: { providers: Array<{ id: string; enabled: boolean; models: Array<{ id: string }> }> } | null): ModelCandidate[] {
-  const provider = catalog?.providers.find((item) => item.enabled && item.models.length > 0);
-  const model = provider?.models[0];
-  if (!provider || !model) return [];
-  const candidate: ModelCandidate = { provider: `${provider.id}/${model.id}`, modeId: null, thinkingOptionId: null };
-  if (provider.id === "omp") {
-    const modeId = getUnattendedModeId("omp");
-    if (typeof modeId === "string" && modeId.trim()) candidate.modeId = modeId;
-  }
-  return [candidate];
+): Promise<ResolvedTaskEnv> {
+  return resolveTaskEnv(store, bridge, project, explicit);
 }
 
 function openSetupTask(store: FolioStore): TaskRow | null {
@@ -250,7 +189,7 @@ function candidatesOf(stage: TaskStageRow): ModelCandidate[] {
   });
 }
 
-function stagesFor(language: FolioLanguage, env: ResolvedEnv): WorkflowStageInput[] {
+function stagesFor(language: FolioLanguage, env: ResolvedTaskEnv): WorkflowStageInput[] {
   const copy = taskCopy(language);
   const first = env.candidates[0];
   return [

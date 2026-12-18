@@ -5,6 +5,7 @@ export type BindableStage = {
   kind: string;
   name: string;
   allow_agent_submit_setup_proposal: number;
+  allow_agent_dispatch: number;
 };
 
 export function bindPortableStages(existing: readonly BindableStage[], stages: unknown): unknown {
@@ -22,6 +23,9 @@ export function bindPortableStages(existing: readonly BindableStage[], stages: u
     const next: Record<string, unknown> = { ...stage, id };
     if (!Object.hasOwn(next, "allowAgentSubmitSetupProposal") && current) {
       next.allowAgentSubmitSetupProposal = current.allow_agent_submit_setup_proposal === 1;
+    }
+    if (!Object.hasOwn(next, "allowAgentDispatch") && current) {
+      next.allowAgentDispatch = current.allow_agent_dispatch === 1;
     }
     return next;
   });

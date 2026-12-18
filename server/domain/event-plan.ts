@@ -1,4 +1,5 @@
 import type { RoutingRule } from "@shared/dto/events.js";
+import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import type { EventDryRun, EventRunOutcome } from "@shared/event-run-summary.js";
 import type { FolioStore } from "../store/index.js";
 import type { ExternalEventRow } from "../store/events.js";
@@ -6,6 +7,7 @@ import { renderError, type ErrorKey } from "@shared/errors.js";
 import { HttpError, httpError } from "../errors.js";
 import { readRoutingRules, ruleMatches } from "../events/rules.js";
 import { taskTemplatePreference } from "./templates/preference.js";
+import { dispatchEnabled } from "../dispatch-settings.js";
 
 export type InboundEventInput = {
   sourceId: string | null;
@@ -48,7 +50,12 @@ export function sourceNamespace(sourceId: string | null, sourceType: string): st
   return sourceId ? `src:${sourceId}` : `direct:${sourceType}`;
 }
 
-export function planInboundEvent(store: FolioStore, input: InboundEventInput, draftRules?: RoutingRule[]): InboundPlan {
+export function planInboundEvent(
+  store: FolioStore,
+  input: InboundEventInput,
+  draftRules?: RoutingRule[],
+  options?: { ensureDefaultProject?: boolean },
+): InboundPlan {
   const source = input.sourceId ? store.events.getEventSource(input.sourceId) : null;
   if (input.sourceId && !source) throw httpError(400, "bad_source", "event.source_not_found");
   const namespace = sourceNamespace(input.sourceId, input.sourceType);
@@ -84,7 +91,10 @@ export function planInboundEvent(store: FolioStore, input: InboundEventInput, dr
   }));
   const rule = matchedRuleIndex >= 0 ? rules[matchedRuleIndex] : null;
   const action = rule?.action ?? "create_or_update";
-  const projectId = rule?.projectId ?? input.projectId ?? source?.default_project_id ?? null;
+  const dispatchOn = dispatchEnabled(store);
+  const explicitProjectId = rule?.projectId ?? input.projectId ?? source?.default_project_id ?? null;
+  const dispatchFallback = !explicitProjectId && dispatchOn;
+  const projectId = explicitProjectId ?? (dispatchFallback ? DEFAULT_PROJECT_ID : null);
   const specifiedTemplate = rule?.templateId ?? input.templateId ?? source?.default_template_id ?? undefined;
   const autoStart = rule?.autoStart !== undefined ? rule.autoStart : input.autoStart !== null ? input.autoStart : source?.auto_start === 1;
   const matched = {
@@ -96,19 +106,27 @@ export function planInboundEvent(store: FolioStore, input: InboundEventInput, dr
     autoStart,
   };
   if (action === "ignore") return { ...matched, kind: "ignored" };
-  const project = projectId ? store.tasks.getProject(projectId) : null;
-  if (!projectId || !project) return { ...matched, kind: "error", error: renderError("event.target_project_missing", "zh"), errorKey: "event.target_project_missing", errorCode: "bad_project" };
-  const task = store.tasks.findTaskByExternalIdentity(projectId, namespace, externalRef);
-  if (!task && action === "comment_only") return { ...matched, kind: "ignored", projectDefaultTemplateId: project.default_template_id };
+  const explicitProject = explicitProjectId ? store.tasks.getProject(explicitProjectId) : null;
+  if (explicitProjectId && !explicitProject) return projectMissing(matched);
+  let project = explicitProject ?? (dispatchFallback ? store.tasks.getDefaultProject() : null);
+  if (!projectId) return projectMissing(matched);
+  let task = store.tasks.findTaskByExternalIdentity(projectId, namespace, externalRef);
+  if (!task && dispatchFallback) task = store.tasks.findTaskByExternalIdentityAnyProject(namespace, externalRef);
+  if (!task && action === "comment_only") return { ...matched, kind: "ignored", projectDefaultTemplateId: project?.default_template_id ?? null };
   if (task) {
     return {
       ...matched,
       kind: "append",
       targetTaskId: task.id,
-      projectDefaultTemplateId: project.default_template_id,
+      projectDefaultTemplateId: project?.default_template_id ?? null,
       preference: task.template_id,
     };
   }
+  if (dispatchFallback && !project) {
+    project = options?.ensureDefaultProject ? store.tasks.ensureDefaultProject() : store.tasks.getDefaultProject();
+    if (!project) return projectMissing(matched);
+  }
+  if (!project) return projectMissing(matched);
   let preference: string | null;
   try {
     preference = taskTemplatePreference(store, specifiedTemplate);
@@ -116,8 +134,13 @@ export function planInboundEvent(store: FolioStore, input: InboundEventInput, dr
     if (error instanceof HttpError) return { ...matched, kind: "error", error: error.message, errorKey: error.errorKey ?? null, errorCode: "bad_template" };
     throw error;
   }
-  const predictedStart = !autoStart ? "not_requested" : preference !== null || Boolean(project.default_template_id) ? "pending" : "skipped_no_template";
+  const dispatchPending = projectId === DEFAULT_PROJECT_ID && dispatchOn && preference === null && !project.default_template_id;
+  const predictedStart = !autoStart ? "not_requested" : preference !== null || Boolean(project.default_template_id) || dispatchPending ? "pending" : "skipped_no_template";
   return { ...matched, kind: "create", preference, projectDefaultTemplateId: project.default_template_id, predictedStart };
+}
+
+function projectMissing(matched: Omit<InboundPlan, "kind">): InboundPlan {
+  return { ...matched, kind: "error", error: renderError("event.target_project_missing", "zh"), errorKey: "event.target_project_missing", errorCode: "bad_project" };
 }
 
 export function dryRunFromPlan(plan: InboundPlan): EventDryRun {

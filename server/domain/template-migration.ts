@@ -87,10 +87,14 @@ function planMigration(store: FolioStore, taskId: string, language?: FolioLangua
     return { ops: [], token: null, preview: previewOf(task, null, false, taskCategory, false, false, null, blocking, [], [], EMPTY_PATCH_SUMMARY, [], null, [], language) };
   }
 
-  const alignment = alignStages(previous, next, removedIds);
+  const hasDispatchStage = previous.some((stage) => stage.allow_agent_dispatch === 1);
+  const excludedTemplateIds = new Set(next
+    .filter((stage) => stage.allow_agent_dispatch === 1 || (hasDispatchStage && stage.name.trim() === "任务分发"))
+    .map((stage) => stage.id));
+  const alignment = alignStages(previous, next, removedIds, excludedTemplateIds);
   const dropped = new Set<string>();
   const workspaceIssues: Skip[] = [];
-  let built = buildDraft(store, task, previous, runs, next, zones, alignment, dropped);
+  let built = buildDraft(store, task, previous, runs, next, zones, alignment, dropped, excludedTemplateIds);
   for (let attempt = 0; attempt < previous.length + next.length + 2; attempt += 1) {
     let compiled: ReturnType<typeof tryCompileWorkflowPatch>;
     try {
@@ -119,7 +123,7 @@ function planMigration(store: FolioStore, taskId: string, language?: FolioLangua
       }
       dropped.add("*");
     } else dropped.add(id);
-    built = buildDraft(store, task, previous, runs, next, zones, alignment, dropped);
+    built = buildDraft(store, task, previous, runs, next, zones, alignment, dropped, excludedTemplateIds);
   }
   if (workspaceIssues.length) {
     built = { ...built, skips: [...built.skips.filter((item) => item.code !== "migration_workspace_broken"), ...workspaceIssues] };
@@ -148,6 +152,7 @@ function buildDraft(
   zones: ReturnType<typeof partitionTaskStages>,
   alignment: ReturnType<typeof alignStages>,
   dropped: Set<string>,
+  excludedTemplateIds: Set<string>,
 ) {
   const { mapping, ambiguous, blockedTemplateIds } = alignment;
   const structural = !dropped.has("*");
@@ -158,7 +163,8 @@ function buildDraft(
   const pause = currentRow?.status === "delivered";
   const anchor = unstarted ? "all" as const : anchorOf(zones, mapping, ambiguous, currentRow);
   if (anchor === "none") skips.push({ code: "migration_unaligned", text: copy("在途任务与模板没有可对齐的阶段，已跳过结构增删和重排。", "No stage in this in-progress task matches the template, so structural edits were skipped.") });
-  const historical = historicalTemplateIds(next, zones.delivered, mapping, ambiguous, anchor, pause);
+  const historical = historicalTemplateIds(next, zones.delivered, mapping, ambiguous, anchor, pause, excludedTemplateIds);
+  if (excludedTemplateIds.size > 0) warnings.push(copy("模板中的任务分发阶段不会迁入任务，不会生成可再次分发的后续阶段。", "Dispatch stages in the template are not migrated into the task, so no recursive dispatch stage is added."));
   const represented = new Map<string, string>();
   for (const stage of [...zones.delivered, ...zones.current]) {
     if (ambiguous.has(stage.id)) continue;
@@ -209,6 +215,7 @@ function buildDraft(
       represented.set(mapped.id, stage.id);
     }
     for (const stage of next) {
+      if (excludedTemplateIds.has(stage.id)) continue;
       if (historical.has(stage.id) || represented.has(stage.id) || blockedTemplateIds.has(stage.id)) continue;
       const id = plannedStageId(task.id, stage.id);
       if (dropped.has(id)) {
@@ -238,7 +245,7 @@ function buildDraft(
     removed = [];
   }
 
-  const futureOrder = orderFuture(zones.future, removed, kept, inserts, next, historical, represented, structural && anchor !== "none");
+  const futureOrder = orderFuture(zones.future, removed, kept, inserts, next, historical, represented, structural && anchor !== "none", excludedTemplateIds);
   const prefix = [...zones.delivered, ...zones.current];
   const finalIds = [...prefix.map((stage) => stage.id), ...futureOrder.map((slot) => slot.id)];
   const position = new Map(finalIds.map((id, index) => [id, index]));
@@ -331,14 +338,14 @@ function buildDraft(
 
 function orderFuture(
   future: TaskStageRow[], removed: TaskStageRow[], kept: Map<string, TaskStageRow>, inserts: { id: string; template: WorkflowStageRow }[],
-  next: WorkflowStageRow[], historical: Set<string>, represented: Map<string, string>, structural: boolean,
+  next: WorkflowStageRow[], historical: Set<string>, represented: Map<string, string>, structural: boolean, excludedTemplateIds: Set<string>,
 ): Slot[] {
   if (!structural) return future.map((stage) => ({ id: stage.id, origin: stage, template: null }));
   const removedIds = new Set(removed.map((stage) => stage.id));
   const slots: Slot[] = [];
   const consumed = new Set<string>();
   for (const templateStage of next) {
-    if (historical.has(templateStage.id)) continue;
+    if (excludedTemplateIds.has(templateStage.id) || historical.has(templateStage.id)) continue;
     const id = represented.get(templateStage.id);
     if (!id || removedIds.has(id)) continue;
     const origin = future.find((stage) => stage.id === id) ?? null;
@@ -372,10 +379,10 @@ function anchorOf(
 
 function historicalTemplateIds(
   next: WorkflowStageRow[], delivered: TaskStageRow[], mapping: Map<string, WorkflowStageRow>, ambiguous: Set<string>,
-  anchor: number | "all" | "none", pause: boolean,
+  anchor: number | "all" | "none", pause: boolean, excludedTemplateIds: Set<string>,
 ): Set<string> {
   const ids = new Set<string>();
-  if (typeof anchor === "number") for (const stage of next) if (pause ? stage.position <= anchor : stage.position < anchor) ids.add(stage.id);
+  if (typeof anchor === "number") for (const stage of next) if (!excludedTemplateIds.has(stage.id) && (pause ? stage.position <= anchor : stage.position < anchor)) ids.add(stage.id);
   for (const stage of delivered) {
     if (ambiguous.has(stage.id)) continue;
     const mapped = mapping.get(stage.id);
@@ -464,8 +471,8 @@ function display(id: string, position: number, name: string, kind: MigrationStag
 
 const OPEN_STATUS: Record<string, true> = { starting: true, running: true, waiting_human: true, waiting_timer: true, awaiting_delivery: true };
 
-function alignStages(previous: TaskStageRow[], next: WorkflowStageRow[], removedIds: Set<string>) {
-  const available = new Map(next.map((stage) => [stage.id, stage]));
+function alignStages(previous: TaskStageRow[], next: WorkflowStageRow[], removedIds: Set<string>, excludedTemplateIds: Set<string>) {
+  const available = new Map(next.filter((stage) => !excludedTemplateIds.has(stage.id)).map((stage) => [stage.id, stage]));
   const mapping = new Map<string, WorkflowStageRow>();
   const ambiguous = new Set<string>();
   const blockedTemplateIds = new Set<string>();
@@ -473,6 +480,7 @@ function alignStages(previous: TaskStageRow[], next: WorkflowStageRow[], removed
   const key = (stage: { kind: string; name: string }) => `${stage.kind}\0${stage.name.trim()}`;
   const activeIds = new Set(available.keys());
   for (const stage of previous) {
+    if (stage.allow_agent_dispatch === 1) continue;
     const direct = stage.source_stage_id && available.get(stage.source_stage_id);
     if (direct) {
       mapping.set(stage.id, direct);

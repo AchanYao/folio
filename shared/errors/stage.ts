@@ -52,6 +52,9 @@ export const stageErrors = {
     hint: { zh: "{detail}", en: "{detail}" },
   },
   "dispatch.record_missing": { zh: "派发记录丢失。", en: "Dispatch record is missing." },
+  "dispatch.stages_count": { zh: "任务分发阶段需要 {min} 到 {max} 个。", en: "Task dispatch needs {min} to {max} stages." },
+  "dispatch.split_tasks_count": { zh: "拆分需要 2 到 10 个子任务。", en: "Split needs 2 to 10 child tasks." },
+  "dispatch.split_stage_template_exclusive": { zh: "子任务不能同时指定 templateId 和 stages。", en: "A child task cannot set both templateId and stages." },
 
   "stage.wait_conditions_count": { zh: "等待条件需要 1 到 20 条。", en: "A wait needs 1 to 20 conditions." },
   "stage.wait_target_missing": { zh: "要等待的任务不存在。", en: "The task to wait for does not exist." },
@@ -74,6 +77,9 @@ export const stageErrors = {
   "stage.future_insert_only": { zh: "阶段令牌只能在当前阶段之后插入阶段。", en: "A stage token can only insert stages after the current stage." },
   "stage.future_spread_edit": { zh: "阶段令牌不能给后续阶段开启调整后续阶段的权限。", en: "A stage token cannot grant later stages permission to edit the workflow." },
   "stage.future_spread_setup": { zh: "阶段令牌不能给后续阶段开启提交初始化方案的权限。", en: "A stage token cannot grant later stages permission to submit a setup proposal." },
+  "stage.future_spread_dispatch": { zh: "阶段令牌不能给后续阶段开启任务分发权限。", en: "A stage token cannot grant later stages permission to dispatch tasks." },
+  "stage.future_spread_spawn": { zh: "分发阶段不能给后续阶段开启创建子任务的权限。", en: "A dispatch stage cannot grant later stages permission to create child tasks." },
+  "stage.future_spread_edit_task": { zh: "分发阶段不能给后续阶段开启编辑任务正文的权限。", en: "A dispatch stage cannot grant later stages permission to edit task requirement text." },
 
   "patch.stage_patches_list": { zh: "stagePatches 需要是列表。", en: "stagePatches must be a list." },
   "patch.stages_and_patches": { zh: "不能同时传入 stages 和 stagePatches。", en: "stages and stagePatches cannot be sent together." },
@@ -86,6 +92,7 @@ export const stageErrors = {
   "patch.reorder_ids": { zh: "重排需要阶段 id 列表。", en: "Reorder needs a list of stage ids." },
   "patch.agent_only_future_edit": { zh: "只有 Agent 阶段可以允许调整后续未开始阶段。", en: "Only an Agent stage can be allowed to edit later stages." },
   "patch.agent_only_setup": { zh: "只有 Agent 阶段可以提交初始化方案。", en: "Only an Agent stage can submit a setup proposal." },
+  "patch.agent_only_dispatch": { zh: "只有 Agent 阶段可以开启任务分发。", en: "Only an Agent stage can enable task dispatch." },
   "patch.unknown_op": { zh: "未知的流程补丁操作。", en: "Unknown workflow patch operation." },
   "patch.stage_malformed": { zh: "新阶段格式不对。", en: "The inserted stage is malformed." },
   "patch.stage_fields_malformed": { zh: "阶段字段格式不对。", en: "Stage fields are malformed." },

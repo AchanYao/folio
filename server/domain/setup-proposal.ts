@@ -391,10 +391,7 @@ function runBindings(store: FolioStore, proposalId: string, payload: StoredSetup
 }
 
 function createTemplate(store: FolioStore, item: StoredSetupTemplate, now: string): string {
-  const stages = parseStages(item.stages);
-  if (stages.some((stage) => stage.allow_agent_submit_setup_proposal === 1)) {
-    throw httpError(400, "bad_field", "setup.workflow_self_submit_forbidden");
-  }
+  const stages = parseStages(item.stages, { forbidSetupSubmitKey: "setup.workflow_self_submit_forbidden" });
   assertStageConnections(store, stages);
   if (item.catalogConnectionId && !store.connections.getConnection(item.catalogConnectionId)) {
     throw httpError(400, "connection_missing", "setup.catalog_host_missing");
@@ -584,10 +581,7 @@ function normalizeTemplate(store: FolioStore, value: unknown, knownSecrets: read
   const key = keyOf(record.key, "流程键");
   const stages = Array.isArray(record.stages) ? record.stages.map((stage) => cloneStage(stage, knownSecrets)) : null;
   if (!stages) throw httpError(400, "bad_stages", "setup.stages_not_list");
-  const parsed = parseStages(stages);
-  if (parsed.some((stage) => stage.allow_agent_submit_setup_proposal === 1)) {
-    throw httpError(400, "bad_field", "setup.workflow_submit_forbidden");
-  }
+  const parsed = parseStages(stages, { forbidSetupSubmitKey: "setup.workflow_submit_forbidden" });
   assertStageConnections(store, parsed);
   const catalog = record.catalogConnectionId === undefined || record.catalogConnectionId === null
     ? null

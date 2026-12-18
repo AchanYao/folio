@@ -54,4 +54,5 @@ export const setupErrors = {
   "setup.history_own_session": { zh: "不能读取这次初始化任务自己的会话。", en: "This setup task's own session cannot be read." },
   "setup.history_excluded": { zh: "该会话在排除范围内。", en: "That session is excluded." },
   "setup.session_not_found": { zh: "会话不存在。", en: "The session does not exist." },
+  "setup.workflow_dispatch_forbidden": { zh: "初始化方案里的流程不能开启任务分发权限。", en: "A workflow in a setup proposal cannot enable task dispatch." },
 } as const satisfies ErrorCatalog;
