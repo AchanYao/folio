@@ -154,6 +154,26 @@ describe("folioctl config", () => {
     }
   });
 
+  it("uses the personal config when an uninjected stage has only task and run ids", async () => {
+    const home = await temp("folioctl-stage-ids-only-");
+    const cwd = path.join(home, "work");
+    mkdirSync(cwd, { recursive: true });
+    const configPath = path.join(home, "config.json");
+    await writeFile(configPath, JSON.stringify({ baseUrl: "http://from-file.example/", token: ADMIN_SECRET }));
+    const seen = await captureUpload(home, cwd, {
+      FOLIO_TASK_ID: "tsk_stage",
+      FOLIO_STAGE_RUN_ID: "run_stage",
+      FOLIO_CONFIG_PATH: configPath,
+    });
+    expect(seen.code).toBe(0);
+    expect(seen.url).toBe("http://from-file.example/api/agent/v1/tasks/tsk_1/attachments");
+    expect(seen.authorization).toBe(`Bearer ${ADMIN_SECRET}`);
+    expect(seen.err).toContain("未注入 FOLIO_TOKEN");
+    expect(seen.err).toContain(configPath);
+    expect(seen.out).not.toContain(ADMIN_SECRET);
+    expect(seen.err).not.toContain(ADMIN_SECRET);
+  });
+
   it("downloads the exact bytes when a stage falls back to the personal config", async () => {
     const home = await temp("folioctl-stage-dl-");
     const cwd = path.join(home, "work");

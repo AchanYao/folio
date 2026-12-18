@@ -12,7 +12,7 @@ import type { WorkflowObservations } from "../workflow-observations.js";
 import type { WorkflowPaseoPort } from "../ports/paseo.js";
 import { reuseUsageBaseline, updateUsageHistory } from "../task-cost.js";
 import { waitResumeText } from "../stage-waits.js";
-import { appendStageInstructions, OPEN_RUN_STATUS, stagePromptRecord, STAGE_FIRST_READ } from "./rules.js";
+import { appendStageInstructions, OPEN_RUN_STATUS, stageFirstRead, stagePromptRecord } from "./rules.js";
 import { parseHistory, parsePendingSwitch, respawnHistory, type PendingSwitch, type ReuseBaseline, type SwitchMeta } from "./model-switch-state.js";
 import type { WorkspacePlacement } from "./workspace-placement.js";
 
@@ -496,5 +496,5 @@ function reuseStagePrompt(currentPrompt: string, lastConfirmed: string | null): 
 function reuseContinuation(stageName: string, attempt: number, runId: string, inject: boolean, promptTemplate: string): string {
   const header = `The task has re-entered "${stageName}" (attempt ${attempt}). Continue in this session and redo the stage using the latest task details and send-back feedback. Current run ID: ${runId}.`
     + (inject ? " When calling Folio tools, omit stageRunId to use the run bound to the current token. Do not pass the old FOLIO_STAGE_RUN_ID." : "");
-  return appendStageInstructions(`${header}\n\n${STAGE_FIRST_READ}`, promptTemplate);
+  return appendStageInstructions(`${header}\n\n${stageFirstRead(inject)}`, promptTemplate);
 }

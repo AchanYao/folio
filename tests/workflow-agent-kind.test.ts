@@ -932,8 +932,10 @@ describe("unified agent stage", () => {
     const taskId = await makeTask(offDesk, offAuth, project, "切换", templateId);
     expect((await json(offDesk, offAuth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const offPrompt = off.creates[0]?.options.prompt ?? "";
-    expect(offPrompt.replace(taskId, "<taskId>")).toBe(onPrompt.replace(onOptions.env!.FOLIO_TASK_ID!, "<taskId>"));
-    expect(offPrompt).toBe(expectedStartupPrompt(taskId, "切换", "开发角色"));
+    expect(offPrompt).not.toBe(onPrompt.replace(onOptions.env!.FOLIO_TASK_ID!, taskId));
+    expect(offPrompt).toMatch(/did not inject Folio MCP or a stage token/i);
+    expect(onPrompt).not.toMatch(/did not inject Folio MCP or a stage token/i);
+    expect(offPrompt).toBe(expectedStartupPrompt(taskId, "切换", "开发角色", false));
     expect(onPrompt).toBe(expectedStartupPrompt(onOptions.env!.FOLIO_TASK_ID!, "切换", "开发角色"));
   });
 

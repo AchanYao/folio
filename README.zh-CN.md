@@ -316,6 +316,8 @@ FOLIO_BASE_URL=http://127.0.0.1:47321 FOLIO_TOKEN=desk_... npm run mcp
 
 宿主机开启 Folio MCP 注入时，Folio 会为阶段 Agent 配置 HTTP MCP 和一次性的 `folio_run_` 令牌。外部客户端不会默认接入；如需管理，请为客户端配置 `desk_` 管理员令牌，调用同一个 `POST /api/agent/v1/mcp` 端点。
 
+宿主机关闭 Folio MCP 注入时，Folio 只为阶段 Agent 传递 `FOLIO_TASK_ID` 与 `FOLIO_STAGE_RUN_ID`，不再传递 `FOLIO_BASE_URL`、`FOLIO_TOKEN`、`mcpServers` 或 `toolPolicy`。新建与续跑提示词，以及 `get_task_context`（`mode: "stage"`）中的交付、打回与附件指引会说明本轮未注入 Folio MCP 与阶段令牌，引导 Agent 检查并使用宿主机已预配的标准授权 Folio 入口（例如已配置的 MCP CLI），并显式携带 `taskId`。指引明文禁止读取站点凭据或口令、借用人类浏览器或会话 Cookie、以人类身份登录或自行签发临时管理令牌；本机没有已预授权入口时，Agent 必须如实停下等待人工在 Folio 中处理，不得声称已交付。
+
 新建阶段 Agent 从任务 ID 开始，用 `get_task_context` 的 `mode: "stage"`（或 `GET /api/agent/v1/tasks/:id/context?mode=stage`）首读完整任务要求、阶段说明、交付规则和本轮打回或换模型交接，不带历史预览。MCP 中阶段令牌可省略 `taskId`，只能指定自己的 `runId`；即使宿主机未注入 Folio MCP，预配的 admin 令牌也能按任务 ID 首读并交付。
 
 省略 `mode` 返回不超过 48 KiB 的默认视图，包含省略数量和 `readMore` 续读指引。用 `mode: "full"` 读取原有未收缩视图，其中评论和运行仍各预览最近 20 条；原文可用 `get_task_comments` 和 `get_stage_runs` 按 ID 或分页读取。`get_linked_task` 默认同样有界，也支持用 `mode: "full"` 在既有权限内读取未收缩的一跳视图。

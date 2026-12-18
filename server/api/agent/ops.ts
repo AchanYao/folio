@@ -100,10 +100,10 @@ function buildStageContext(store: FolioStore, task: TaskRow, run: StageRunRow | 
   const canEditTask = stageAllowsEdit && inject;
   const deliveryGuidance = inject
     ? "When finished, call deliver_stage with a delivery summary. Omit stageRunId or use this run's ID, never an old run ID. Only the current open run can be delivered. Human-only stages require authorization."
-    : "Writing a delivery summary at the end of your reply does not deliver this stage or advance the workflow. This run did not inject Folio MCP or a stage token. If this host has another authorized Folio entry, call deliver_stage explicitly with the current taskId and stageRunId. If no authorized entry is available, stop and do not claim this stage was delivered; wait for a human to approve or send it back in Folio.";
+    : "Writing a delivery summary at the end of your reply does not deliver this stage or advance the workflow. This run did not inject Folio MCP or a stage token. Check for a pre-authorized Folio entry already configured on this host (such as a configured MCP CLI); if present, use it to add comments and call deliver_stage explicitly with the current taskId and stageRunId. Never read site credentials or passwords, borrow a human browser or session cookie, sign in as a human, or issue a temporary admin token yourself. If no pre-authorized Folio entry is available, stop and do not claim this stage was delivered; wait for a human to approve or send it back in Folio.";
   const rejectGuidance = !inject
     ? canReject
-      ? "This run did not inject a stage token. If an authorized admin entry is available, call reject_stage with the current stageId, targetStageId, expectedRunId, and a reason. Otherwise record the blocker for a human to handle in Folio."
+      ? "This run did not inject a stage token. Check for a pre-authorized Folio entry already configured on this host (such as a configured MCP CLI); if present, use it to call reject_stage with the current stageId, targetStageId, expectedRunId, and a reason. Never read site credentials or passwords, borrow a human browser or session cookie, sign in as a human, or issue a temporary admin token yourself. If no pre-authorized Folio entry is available, stop and leave the blocker for a human to handle in Folio."
       : "There is no earlier stage to send this task back to."
     : canReject
       ? `With a stage token, call reject_stage with a reason to send work back to an earlier stage only. ${defaultReject ? `Omitting targetStageId sends the task back to "${defaultReject.name}".` : "Supply targetStageId."} Once the hard limit is reached, further automatic send-backs are blocked and handed to a human. Admins must supply the current stageId and expectedRunId.`
@@ -175,7 +175,8 @@ function buildStageContext(store: FolioStore, task: TaskRow, run: StageRunRow | 
       attachments: "Download raw bytes directly from the configured Folio service with Authorization: Bearer <token>; no Folio CLI or local site is needed. "
         + "For this task: GET /api/agent/v1/tasks/{taskId}/attachments/{attachmentId}. "
         + "With a stage token, download from a directly linked task: GET /api/agent/v1/tasks/{taskId}/linked/{linkedTaskId}/attachments/{attachmentId} (put this stage's task ID first). "
-        + "Encode each ID as a path segment. Read the full context if you need the complete attachment list.",
+        + "Encode each ID as a path segment. Read the full context if you need the complete attachment list."
+        + (inject ? "" : " This run did not inject a stage token, so use only the personal config credentials already configured on this host (FOLIO_CONFIG_PATH or ~/.config/folio/config.json). Never read site credentials, borrow a human browser or session cookie, sign in as a human, or issue a temporary admin token yourself."),
     },
     attachments, attachmentsTotal, attachmentsOmitted: attachmentsTotal - attachments.length,
     artifacts: store.collaboration.listArtifacts(task.id).map(({ id, label, href }) => ({ id, label, href })),

@@ -97,14 +97,14 @@ describe("inject folio mcp", () => {
       const run = desk.store.runs.getStageRun(current())!;
       const options = session.creates.at(-1)!.options;
       const stageName = desk.store.workflow.listTaskStages(taskId).find((row) => row.id === stageId)!.name;
-      assertStartupPrompt(options.prompt, taskId, title, marked(stageName));
+      assertStartupPrompt(options.prompt, taskId, title, marked(stageName), inject);
       expect(options.prompt).not.toMatch(/任务说明原文|验收条件原文|只通过 Folio|task-history|Attachments:|External artifacts:|Linked tasks:|Tools:|MCP folio|REJECT THRESHOLD|Current stage:|nextAction|首读验证|上一模型内容|429 rate limit|folio_run_|desk_|external-probe-9f3a/);
       expect(options).toMatchObject({
         cwd: "/work/app", provider: run.provider, modeId: null, thinkingOptionId: null,
         title: `[${taskId.slice(4, 16)}] ${stageName} - ${title}`,
         idempotencyKey: `${run.id}:${options.labels?.["folio.spawn_nonce"]}`,
         labels: { "folio.run_id": run.id, "folio.task_id": taskId, "folio.stage_id": stageId },
-        env: { FOLIO_BASE_URL: "http://folio.test", FOLIO_TASK_ID: taskId, FOLIO_STAGE_RUN_ID: run.id },
+        env: { ...(inject ? { FOLIO_BASE_URL: "http://folio.test" } : {}), FOLIO_TASK_ID: taskId, FOLIO_STAGE_RUN_ID: run.id },
       });
       if (worktree) expect(options.worktree).toMatchObject({ mode: "branch-off", newBranch: expect.stringMatching(/^folio\//) });
       else expect(options.workspaceId).toBe(run.paseo_workspace_id);
@@ -114,10 +114,12 @@ describe("inject folio mcp", () => {
         expect(options.mcpServers?.folio).toMatchObject({ url: "http://folio.test/api/agent/v1/mcp", headers: { Authorization: `Bearer ${options.env?.FOLIO_TOKEN}` } });
         expect(preapprovedTools(options.toolPolicy)).toEqual(stageId === target!.id ? STAGE_TOOLS : [...STAGE_TOOLS, "reject_stage"]);
       } else {
+        expect(Object.keys(options.env ?? {}).sort()).toEqual(["FOLIO_STAGE_RUN_ID", "FOLIO_TASK_ID"]);
         expect(options.env).not.toHaveProperty("FOLIO_TOKEN");
         expect(options.labels).not.toHaveProperty("folio.mcp");
         expect(options).not.toHaveProperty("mcpServers");
         expect(options).not.toHaveProperty("toolPolicy");
+        expect(JSON.stringify(options)).not.toMatch(/FOLIO_BASE_URL|FOLIO_TOKEN|folio_run_|mcpServers|toolPolicy/);
       }
       return options.env?.FOLIO_TOKEN;
     };
@@ -206,7 +208,7 @@ describe("inject folio mcp", () => {
     }));
     expect(start.status).toBe(200);
     expect(session.creates).toHaveLength(1);
-    assertStartupPrompt(session.creates[0]!.options.prompt, taskId, normalized, "开发角色");
+    assertStartupPrompt(session.creates[0]!.options.prompt, taskId, normalized, "开发角色", inject);
     expect(desk.store.tasks.getTask(taskId)?.title).toBe(original);
     const runId = desk.store.tasks.getTask(taskId)!.current_run_id!;
 
@@ -217,8 +219,8 @@ describe("inject folio mcp", () => {
 
     expect(session.creates).toHaveLength(2);
     expect(session.sends).toHaveLength(0);
-    assertStartupPrompt(session.creates[0]!.options.prompt, taskId, normalized, "开发角色");
-    assertStartupPrompt(session.creates[1]!.options.prompt, taskId, latest, "复查角色");
+    assertStartupPrompt(session.creates[0]!.options.prompt, taskId, normalized, "开发角色", inject);
+    assertStartupPrompt(session.creates[1]!.options.prompt, taskId, latest, "复查角色", inject);
   });
 
   it.each([false, true])("returns the same English stage guidance across transports, token scopes and Web languages (custom limit prompt: %s)", async (hasCustom) => {
@@ -1252,7 +1254,7 @@ describe("inject folio mcp", () => {
           evidenceGuidance?: string;
           canReject: boolean;
         };
-        readMore: { evidences?: string };
+        readMore: { attachments: string; evidences?: string };
       };
     };
 
@@ -1271,14 +1273,20 @@ describe("inject folio mcp", () => {
       expect(opened.rules.deliveryGuidance).toMatch(/writing a delivery summary.*does not deliver this stage or advance the workflow/i);
       expect(opened.rules.deliveryGuidance).toMatch(/did not inject Folio MCP or a stage token/i);
       expect(opened.rules.deliveryGuidance).toMatch(/call deliver_stage explicitly with the current taskId and stageRunId/i);
+      expect(opened.rules.deliveryGuidance).toMatch(/pre-authorized Folio entry already configured on this host.*configured MCP CLI.*add comments/i);
+      expect(opened.rules.deliveryGuidance).toMatch(/never read site credentials.*borrow a human browser.*session cookie.*sign in as a human.*issue a temporary admin token/i);
       expect(opened.rules.deliveryGuidance).toMatch(/do not claim this stage was delivered/i);
       expect(opened.rules.rejectGuidance).toMatch(/no earlier stage/i);
       expect(opened.rules.rejectGuidance).not.toMatch(/stage token/i);
       expect(opened.rules.evidenceGuidance).toBeUndefined();
       expect(opened.readMore.evidences).toBeUndefined();
-      expect(JSON.stringify(session.creates.at(-1)?.options)).not.toMatch(/FOLIO_TOKEN|folio_run_|mcpServers|toolPolicy/);
+      expect(opened.readMore.attachments).toContain("FOLIO_CONFIG_PATH");
+      expect(opened.readMore.attachments).toContain("~/.config/folio/config.json");
+      expect(opened.readMore.attachments).toMatch(/never read site credentials.*issue a temporary admin token/i);
+      expect(JSON.stringify(session.creates.at(-1)?.options)).not.toMatch(/FOLIO_BASE_URL|FOLIO_TOKEN|folio_run_|mcpServers|toolPolicy/);
     }
-    expect([opened.rules.modeGuidance, opened.rules.deliveryGuidance, opened.rules.rejectGuidance, opened.rules.editGuidance].join("\n")).not.toMatch(/\p{Script=Han}/u);
+    expect([opened.rules.modeGuidance, opened.rules.deliveryGuidance, opened.rules.rejectGuidance, opened.rules.editGuidance, opened.readMore.attachments].join("\n")).not.toMatch(/\p{Script=Han}/u);
+    expect([opened.rules.deliveryGuidance, opened.rules.rejectGuidance, opened.readMore.attachments].join("\n")).not.toContain("mcp-cli");
 
     const runId = session.creates.at(-1)!.options.env!.FOLIO_STAGE_RUN_ID!;
     await desk.engine.deliverStage(taskId, runId, { kind: "human", name: "验收人" }, { summary: "交给实现" });
@@ -1313,18 +1321,21 @@ describe("inject folio mcp", () => {
       expect(editable.rules.deliveryGuidance).toMatch(/writing a delivery summary.*does not deliver this stage or advance the workflow/i);
       expect(editable.rules.rejectGuidance).toMatch(/did not inject a stage token/i);
       expect(editable.rules.rejectGuidance).toMatch(/stageId, targetStageId, expectedRunId, and a reason/);
+      expect(editable.rules.rejectGuidance).toMatch(/pre-authorized Folio entry already configured on this host.*configured MCP CLI/i);
+      expect(editable.rules.rejectGuidance).toMatch(/never read site credentials.*borrow a human browser.*session cookie.*sign in as a human.*issue a temporary admin token/i);
+      expect(editable.rules.rejectGuidance).toMatch(/stop and leave the blocker for a human to handle in Folio/i);
       expect(editable.rules.rejectGuidance).not.toMatch(/With a stage token/);
       expect(editable.rules.rejectLimitGuidance).toContain("Ask a human to confirm the upstream decision rather than guessing.");
       expect(editable.rules.rejectLimitGuidance).toContain("Then stop without delivering this stage.");
       expect(editable.rules.rejectLimitGuidance).not.toContain("Prefer using reject_stage");
-      expect(JSON.stringify(session.creates.at(-1)?.options)).not.toMatch(/FOLIO_TOKEN|folio_run_|mcpServers|toolPolicy/);
+      expect(JSON.stringify(session.creates.at(-1)?.options)).not.toMatch(/FOLIO_BASE_URL|FOLIO_TOKEN|folio_run_|mcpServers|toolPolicy/);
     }
   });
 });
 
-function assertStartupPrompt(prompt: string | undefined, taskId: string | undefined, title: string, promptTemplate: string): void {
+function assertStartupPrompt(prompt: string | undefined, taskId: string | undefined, title: string, promptTemplate: string, inject = true): void {
   expect(taskId).toBeTruthy();
-  expect(prompt).toBe(expectedStartupPrompt(taskId ?? "", title, promptTemplate));
+  expect(prompt).toBe(expectedStartupPrompt(taskId ?? "", title, promptTemplate, inject));
 }
 
 function assertNotInjected(
@@ -1336,15 +1347,13 @@ function assertNotInjected(
   expect(options?.toolPolicy).toBeUndefined();
   expect(options?.env?.FOLIO_TOKEN).toBeUndefined();
   expect(options?.env).toMatchObject({
-    FOLIO_BASE_URL: "http://folio.test",
     FOLIO_TASK_ID: expect.any(String),
     FOLIO_STAGE_RUN_ID: expect.any(String),
   });
-  expect(Object.keys(options?.env ?? {}).sort()).toEqual(["FOLIO_BASE_URL", "FOLIO_STAGE_RUN_ID", "FOLIO_TASK_ID"]);
+  expect(Object.keys(options?.env ?? {}).sort()).toEqual(["FOLIO_STAGE_RUN_ID", "FOLIO_TASK_ID"]);
   const packed = JSON.stringify(options);
-  expect(packed).not.toContain("folio_run_");
-  expect(packed).not.toContain("mcpServers");
-  assertStartupPrompt(options?.prompt, options?.env?.FOLIO_TASK_ID, title, promptTemplate);
+  expect(packed).not.toMatch(/FOLIO_BASE_URL|FOLIO_TOKEN|folio_run_|mcpServers|toolPolicy/);
+  expect(options?.prompt).toBe(expectedStartupPrompt(options?.env?.FOLIO_TASK_ID ?? "", title, promptTemplate, false));
   expect(options?.prompt?.split("\n").filter((_, index) => index !== 1).join("\n")).not.toContain("add_evidence");
 }
 

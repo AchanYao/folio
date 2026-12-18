@@ -17,7 +17,7 @@ import { spawnWorkspaceBinding } from "../workflow-archive.js";
 import type { WorkflowObservations } from "../workflow-observations.js";
 import { matchSpawn } from "./creation-ledger.js";
 import { parsePendingSwitch, type PendingSwitch } from "./model-switch-state.js";
-import { appendStageInstructions, STAGE_FIRST_READ } from "./rules.js";
+import { appendStageInstructions, stageFirstRead } from "./rules.js";
 import type { WorkspacePlacement } from "./workspace-placement.js";
 
 // Where a stage agent is allowed to run and how its create call is assembled:
@@ -346,12 +346,12 @@ export class CreationWorkspace {
     const unattended = selected.modeId != null && selected.modeId === getUnattendedModeId(selected.provider.split("/")[0] ?? "");
     const tools = this.stageTools(task, stage);
     const env: Record<string, string> = {
-      FOLIO_BASE_URL: agentBaseUrl,
+      ...(inject ? { FOLIO_BASE_URL: agentBaseUrl } : {}),
       FOLIO_TASK_ID: task.id,
       FOLIO_STAGE_RUN_ID: run.id,
+      ...(inject ? { FOLIO_TOKEN: token } : {}),
     };
-    if (inject) env.FOLIO_TOKEN = token;
-    const startup = startupPrompt(task.id, normalizedTitle, promptTemplate);
+    const startup = startupPrompt(task.id, normalizedTitle, promptTemplate, inject);
     const waitResume = waitResumeText(store, run.id);
     const prompt = waitResume ? `${startup}\n\n${waitResume}` : startup;
     return {
@@ -413,8 +413,8 @@ function shortTaskId(id: string): string {
   return raw.slice(0, 12);
 }
 
-function startupPrompt(taskId: string, normalizedTitle: string, promptTemplate: string): string {
-  return appendStageInstructions(`Task ID: ${taskId}\nTitle: ${normalizedTitle}\n\n${STAGE_FIRST_READ}`, promptTemplate);
+function startupPrompt(taskId: string, normalizedTitle: string, promptTemplate: string, inject: boolean): string {
+  return appendStageInstructions(`Task ID: ${taskId}\nTitle: ${normalizedTitle}\n\n${stageFirstRead(inject)}`, promptTemplate);
 }
 
 function branchOffWorktree(branch: string, base: string | null | undefined): { mode: "branch-off"; newBranch: string; base?: string } {
