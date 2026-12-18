@@ -10,6 +10,7 @@ import type { DispatchRow, TaskRow } from "../store/tasks.js";
 import { closedUpstreamTasks, CREATE_RETRY_EXHAUSTED, humanAcceptanceAction, isBlockSatisfied, observedPermissions, UNRECONCILED_SPAWN_KIND, UNRECONCILED_UNKNOWN_OUTCOME_BODY, UNRECONCILED_UNSUPPORTED_BODY } from "./workflow/rules.js";
 import { blockedStageWait } from "./stage-waits.js";
 import { isTaskClosed } from "./task-closure.js";
+import { parseRuntimeInterrupted, runtimeInterruptedText } from "./runtime-interrupted.js";
 
 type InboxReason = InboxItemDto["reason"];
 
@@ -18,6 +19,10 @@ type LocalizedDetail = { "zh-CN": string; en: string };
 const AWAITING_DELIVERY_DETAIL: LocalizedDetail = {
   "zh-CN": "代理已经停下，但没有调用交付。可以在 Paseo 里继续对话，或在 Folio 里通过或打回；不会自动进入下一阶段。",
   en: "The agent stopped without delivering. Continue the conversation in Paseo, or approve or send back in Folio; it will not advance on its own.",
+};
+const RUNTIME_INTERRUPTED_DETAIL: LocalizedDetail = {
+  "zh-CN": "运行中回合被宿主机重启或进程回收打断，未自动续跑。可在 Paseo 继续对话，或在 Folio 里通过或打回。",
+  en: "The running turn was interrupted by a host restart or process collection and was not resumed automatically. Continue in Paseo, or approve or send back in Folio.",
 };
 const EXECUTION_ERROR_HELP: LocalizedDetail = {
   "zh-CN": "可以在 Paseo 里继续，或在 Folio 里通过或打回。",
@@ -80,6 +85,7 @@ const RANK: Record<InboxReason, number> = {
   blocked: 1,
   workflow_failed: 1,
   execution_error: 1,
+  runtime_interrupted: 1,
   needs_check: 2,
   awaiting_delivery: 2,
   stage_timeout: 2,
@@ -195,11 +201,21 @@ export function buildInbox(store: FolioStore, language?: FolioLanguage): InboxIt
       && currentRun?.status === "awaiting_delivery"
       && currentRun.error != null
       && currentRun.error !== "";
+    const interrupted = !executionError
+      && task.workflow_state === "awaiting_delivery"
+      && currentRun?.status === "awaiting_delivery"
+      && currentRun.runtime_interrupted_json != null;
     if (executionError) {
       candidates.push(item(task, "execution_error", {
         "zh-CN": `执行报错：${currentRun.error}。${EXECUTION_ERROR_HELP["zh-CN"]}`,
         en: `Execution error: ${currentRun.error}. ${EXECUTION_ERROR_HELP.en}`,
       }));
+    } else if (interrupted) {
+      const info = parseRuntimeInterrupted(currentRun.runtime_interrupted_json);
+      candidates.push(item(task, "runtime_interrupted", info ? {
+        "zh-CN": runtimeInterruptedText(info, "zh-CN", true),
+        en: runtimeInterruptedText(info, "en", true),
+      } : RUNTIME_INTERRUPTED_DETAIL));
     } else if (task.workflow_state === "awaiting_delivery") {
       candidates.push(item(task, "awaiting_delivery", AWAITING_DELIVERY_DETAIL));
     }
@@ -340,6 +356,7 @@ function waitingStart(
     case "needs_check": return dispatch?.updated_at ?? activityAt([UNRECONCILED_SPAWN_KIND], run?.started_at) ?? run?.started_at ?? runUpdate;
     case "workflow_failed": return run?.finished_at ?? runUpdate;
     case "execution_error": return activityAt(["execution_error"], run?.started_at) ?? runUpdate;
+    case "runtime_interrupted": return activityAt(["runtime_interrupted", "runtime_interrupted_resume_failed"], run?.started_at) ?? runUpdate;
     case "awaiting_delivery": return activityAt(["awaiting_delivery", "paseo_runtime_collected"], run?.started_at) ?? runUpdate;
     case "blocked": return activityAt(["human_blocked"]) ?? task.updated_at;
     case "awaiting_review": {

@@ -491,6 +491,7 @@ export class PaseoBridge implements PaseoPort {
     return this.requireLiveEndpoint(connectionId, endpointGeneration).openingPrompt(snapshot.id, snapshot);
   }
 
+  inspectClosedTurn(connectionId: string, snapshot: NormalizedAgent, endpointGeneration: number) { return this.requireLiveEndpoint(connectionId, endpointGeneration).inspectClosedTurn(snapshot.id, snapshot); }
   async wait(connectionId: string, agentId: string, timeoutMs: number): Promise<WaitReceipt> {
     const session = this.requireLive(connectionId);
     return session.waitForFinish(agentId, timeoutMs);

@@ -1,5 +1,5 @@
 import { isUnreconciledRun } from "../store/stage-runs.js";
-import type { StageStopReasonDto } from "@shared/dto/workflow.js";
+import type { RuntimeInterruptedInfo, StageStopReasonDto } from "@shared/dto/workflow.js";
 import type { FolioStore } from "../store/index.js";
 import type { TaskStageRow } from "../store/workflow.js";
 import type { StageRunRow } from "../store/stage-runs.js";
@@ -8,6 +8,7 @@ import type { ActivityRow } from "../store/collaboration.js";
 
 import { sameEndpoint } from "./ports/paseo-helpers.js";
 import { redactSensitiveText } from "../redact.js";
+import { parseRuntimeInterrupted, runtimeInterruptedText } from "./runtime-interrupted.js";
 
 const PERMISSION_FALLBACK = "需要人在 Paseo 里处理权限。";
 
@@ -29,6 +30,7 @@ type StopRun = {
   unreconciled: boolean;
   autoRejectParked: boolean;
   startedAt: string;
+  interrupted: RuntimeInterruptedInfo | null;
 };
 
 const CLOSED_WORKFLOW: Record<string, true> = {
@@ -54,10 +56,14 @@ export function readStageStopReason(store: FolioStore, task: TaskRow, stage: Tas
     permissionActivity: activity.filter((row) => row.kind === "permission"),
   });
   if (!reason) return null;
+  const interruption = reason.interruption
+    ? { ...reason.interruption, detail: reason.interruption.detail == null ? null : redactSensitiveText(reason.interruption.detail, secrets) }
+    : null;
   return {
     ...reason,
     text: reason.text == null ? null : redactSensitiveText(reason.text, secrets),
     message: reason.message == null ? null : redactSensitiveText(reason.message, secrets),
+    ...(interruption ? { interruption } : {}),
   };
 }
 
@@ -90,6 +96,9 @@ function deriveStageStopReason(input: {
   const error = run.error?.trim() ? run.error : null;
   const message = run.lastMessage?.trim() ? run.lastMessage : null;
   if (error) return { kind: "execution_error", text: error, message, collected: run.collected };
+  if (run.interrupted) {
+    return { kind: "runtime_interrupted", text: runtimeInterruptedText(run.interrupted), message, collected: run.collected, interruption: run.interrupted };
+  }
   if (run.collected) return { kind: "runtime_collected", text: message, message: null, collected: true };
   const finished = input.observation?.status === "idle" && input.observation.attentionReason === "finished";
   if (message || finished) return { kind: "turn_finished", text: message, message: null, collected: false };
@@ -107,6 +116,7 @@ function stopRun(run: StageRunRow): StopRun {
     unreconciled: isUnreconciledRun(run),
     autoRejectParked: run.auto_reject_parked === 1,
     startedAt: run.started_at,
+    interrupted: parseRuntimeInterrupted(run.runtime_interrupted_json),
   };
 }
 

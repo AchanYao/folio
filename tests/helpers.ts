@@ -8,7 +8,7 @@ import { openFolio } from "../server/open.js";
 import { FolioStore } from "../server/store/index.js";
 import { hashSecret, hashToken, newId } from "../server/crypto.js";
 import type { DeskSession, BranchSuggestions, CreateAgentOptions, CreatedAgent, HistoryAgentListing, HistoryAgentRecord, ProviderSwitchCall, TimelineExcerptLimits, WaitReceipt } from "../server/paseo/official.js";
-import { IncompleteArchiveDirectory, type CreationInspectResult, type PaseoCatalog, type PromptTurn, type SwitchAgentModelOptions, type SwitchAgentProviderOptions, type TimelineExcerpt } from "../server/domain/ports/paseo.js";
+import { IncompleteArchiveDirectory, type ClosedTurnInspection, type CreationInspectResult, type PaseoCatalog, type PromptTurn, type SwitchAgentModelOptions, type SwitchAgentProviderOptions, type TimelineExcerpt } from "../server/domain/ports/paseo.js";
 import { conversationMessages, takeConversationExcerpt } from "../server/paseo/history-excerpt.js";
 import type { ScheduleCreateInput, ScheduleRecordRaw, ScheduleRunRaw, ScheduleUpdateInput } from "../server/paseo/schedule-session.js";
 import { normalizeNewAgentConfig, splitProviderModel } from "../server/paseo/schedule-session.js";
@@ -51,6 +51,9 @@ export class FakeSession implements DeskSession {
   /** Latest opener already on an idle timeline. Null means the tail could not be read. */
   idleOpener: { messageId: string | null } | null = null;
   openingPromptUnknown = false;
+  /** Scripted tail inspections for resumable closed turns. Empty falls back to `closedTurn`. */
+  closedTurns: Array<ClosedTurnInspection | Error> = [];
+  closedTurn: ClosedTurnInspection = { kind: "finished", lastMessage: null };
   /** Recent chat lines the host would hand to the next provider. Folio must not copy them into the continuation. */
   transcript: string[] = [];
   providerHandoff: { agentId: string; included: string[]; text: string } | null = null;
@@ -190,6 +193,12 @@ export class FakeSession implements DeskSession {
     if (prompt) return { messageId: prompt.clientMessageId };
     if ((snapshot.status === "idle" || snapshot.status === "error") && this.idleOpener) return this.idleOpener;
     return null;
+  }
+
+  async inspectClosedTurn(_agentId: string, _snapshot: NormalizedAgent): Promise<ClosedTurnInspection> {
+    const scripted = this.closedTurns.shift() ?? this.closedTurn;
+    if (scripted instanceof Error) throw scripted;
+    return scripted;
   }
 
   async matchPromptTurn(agentId: string, messageId: string, expected: PromptTurn): Promise<string | null> {

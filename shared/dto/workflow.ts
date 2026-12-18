@@ -99,9 +99,20 @@ export type SlotWaitDto = {
 
 export type PaseoSessionFailure = "archived" | "missing" | "not_resumable" | "invalid_workspace";
 
-const STAGE_STOP_KINDS = ["permission", "execution_error", "runtime_collected", "turn_finished", "unrecorded"] as const; // eslint-disable-line @typescript-eslint/no-unused-vars -- type-only union source
+const STAGE_STOP_KINDS = ["permission", "execution_error", "runtime_interrupted", "runtime_collected", "turn_finished", "unrecorded"] as const; // eslint-disable-line @typescript-eslint/no-unused-vars -- type-only union source
 
 type StageStopKind = (typeof STAGE_STOP_KINDS)[number];
+
+export type RuntimeInterruptedCause = "unsafe_tool" | "unverified_timeline" | "resume_limit" | "resume_unconfirmed" | "resume_failed" | "blocked_state";
+
+export type RuntimeInterruptedInfo = {
+  cause: RuntimeInterruptedCause;
+  toolName: string | null;
+  detail: string | null;
+  attempts: number;
+  maxAttempts: number;
+  at: string;
+};
 
 /** Why the current agent stage stopped before delivery. Null when it is not in a stop state. */
 export type StageStopReasonDto = {
@@ -112,6 +123,8 @@ export type StageStopReasonDto = {
   message: string | null;
   /** An execution error whose process was later collected, or a collection stop. */
   collected: boolean;
+  /** Structured cause of a resumed-after-restart interruption stop. */
+  interruption?: RuntimeInterruptedInfo | null;
 };
 
 export type StageRunDto = {

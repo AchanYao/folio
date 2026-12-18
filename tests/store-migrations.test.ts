@@ -287,7 +287,10 @@ function withoutRebuildDroppedColumns(catalog: string[]): string[] {
   return catalog.map((line) => line
     .replace("paseo_unreachable_at:TEXT:0::0,", "")
     .replace("paseo_unreachable_reason:TEXT:0::0,", "")
-    .replace("outage_delivery_blocked_at:TEXT:0::0,", ""));
+    .replace("outage_delivery_blocked_at:TEXT:0::0,", "")
+    .replace("runtime_interrupted_json:TEXT:0::0,", "")
+    .replace("interrupted_resume_count:INTEGER:1:0:0,", "")
+    .replace("interrupted_resume_snapshot_at:TEXT:0::0,", ""));
 }
 
 function indexNames(db: Database.Database): string[] {

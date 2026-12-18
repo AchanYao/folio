@@ -42,7 +42,7 @@ Status meaning is carried by semantic tone, never by ad-hoc color classes. The f
 |---|---|---|---|
 | In progress | `primary` | `--accent` / `--primary` | `running`, `in_progress`, `active`, `agent` |
 | Needs human | `warning` | `--warning-soft` / `--warning` | `awaiting_review`, `waiting_human`, `human_only`, `awaiting_delivery`, `stage_timeout`, `soft_limit` |
-| Failed / blocked / error | `danger` | `--destructive-soft` / `--destructive` | `failed`, `workflow_failed`, `rejected`, `blocked`, `error`, `permission`, `paseo_unreachable`, `needs_check`, `stale`, `hard_limit` |
+| Failed / blocked / error | `danger` | `--destructive-soft` / `--destructive` | `failed`, `workflow_failed`, `rejected`, `blocked`, `error`, `execution_error`, `runtime_interrupted`, `permission`, `paseo_unreachable`, `needs_check`, `stale`, `hard_limit` |
 | Normal wait / finished | `neutral` / `success` | `--muted` / `--muted-foreground` + `--border`; `--success-soft` / `--success` | neutral: `waiting_timer`, `waiting_dependencies`, `waiting_slot`, `stage_wait_blocked`, `paused`, `closed`, `backlog`, `idle`; success: `done`, `completed`, `delivered`, `live` |
 
 - One status renders one tone. Do not introduce a fifth status color or reuse `warning` for failures.

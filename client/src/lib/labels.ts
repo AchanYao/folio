@@ -46,7 +46,7 @@ const dispatch: Record<DispatchState, MessageKey> = {
   rejected_permission: "dispatchRejectedPermission", rejected_closed: "dispatchClosed", rejected_unsafe: "dispatchUnsafe",
 };
 const inbox: Record<InboxItemDto["reason"], MessageKey> = {
-  paseo_unreachable: "connectionInterrupted", execution_error: "needsManualAction", awaiting_delivery: "awaitingDelivery", permission: "permissionBlocked",
+  paseo_unreachable: "connectionInterrupted", execution_error: "needsManualAction", runtime_interrupted: "runtimeInterrupted", awaiting_delivery: "awaitingDelivery", permission: "permissionBlocked",
   workflow_failed: "workflowFailed", awaiting_review: "awaitingAcceptance", blocked: "blocked", needs_check: "needsConfirmation",
   upstream_closed: "upstreamClosed", stage_wait_blocked: "stageWaitBlockedBadge", stage_timeout: "stageTimeoutBadge",
 };

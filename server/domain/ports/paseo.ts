@@ -125,6 +125,22 @@ export type TimelineMessage = {
 
 export type TimelineExcerpt = { agent: NormalizedAgent; entries: TimelineMessage[]; truncated: boolean };
 
+/** One in-flight tool call observed at the tail of a closed turn. */
+export type ClosedTurnTool = {
+  name: string;
+  detailType: string;
+  command?: string | null;
+  target?: string | null;
+  mcp?: boolean;
+};
+
+/** What the tail of a resumable closed turn proves about how it ended. */
+export type ClosedTurnInspection =
+  | { kind: "finished"; lastMessage: string | null }
+  | { kind: "interrupted"; runningTools: ClosedTurnTool[]; loadingCompaction: boolean }
+  | { kind: "unverified"; reason: string }
+  | { kind: "retry" };
+
 export type CreationInspectResult =
   | { supported: false }
   | { supported: true; snapshot: CreationLedgerSnapshot | null; error: string | null };
@@ -230,6 +246,7 @@ export type WorkflowObservationPaseoPort = {
   listAgentsLive(connectionId: string): Promise<NormalizedAgent[]>;
   matchPromptTurn(connectionId: string, agentId: string, messageId: string, expected: PromptTurn, endpointGeneration: number): Promise<string | null>;
   openingPrompt(connectionId: string, snapshot: NormalizedAgent, endpointGeneration: number): Promise<{ messageId: string | null } | null>;
+  inspectClosedTurn(connectionId: string, snapshot: NormalizedAgent, endpointGeneration: number): Promise<ClosedTurnInspection>;
 };
 
 /** Methods WorkflowEngine actually calls, including the slices it passes through. */

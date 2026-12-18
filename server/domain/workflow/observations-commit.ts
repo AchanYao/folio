@@ -1,5 +1,5 @@
 import type { AgentUsageDto, NormalizedAgent } from "@shared/dto/connection.js";
-import type { PaseoSessionFailure } from "@shared/dto/workflow.js";
+import type { PaseoSessionFailure, RuntimeInterruptedInfo } from "@shared/dto/workflow.js";
 import { redactSensitiveText } from "../../redact.js";
 import type { FolioStore } from "../../store/index.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
@@ -9,9 +9,11 @@ import { updateUsageHistory } from "../task-cost.js";
 import { spawnWorkspaceBinding } from "../workflow-archive.js";
 import type { WorkflowObservations } from "../workflow-observations.js";
 import { sameEndpoint } from "../ports/paseo-helpers.js";
-import type { ObservationTarget, ObservationTicket, WaitReceipt, WorkflowObservation, WorkflowPaseoPort } from "../ports/paseo.js";
+import type { ClosedTurnInspection, ObservationTarget, ObservationTicket, WaitReceipt, WorkflowObservation, WorkflowPaseoPort } from "../ports/paseo.js";
+import { MAX_INTERRUPTED_RESUMES } from "../runtime-interrupted.js";
 import { reuseMessageId } from "./agent-reuse.js";
 import type { CreationFlow } from "./creation.js";
+import { classifyInterruptedTurn } from "./interrupted-tools.js";
 import type { ModelSwitchFlow } from "./model-switch-flow.js";
 import { parseHistory, parsePendingSwitch, type ReuseBaseline } from "./model-switch-state.js";
 import { OPEN_RUN_STATUS } from "./rules.js";
@@ -427,10 +429,6 @@ export class ObservationsCommit {
       if (!agent) return this.terminal.failSession(run, "missing");
       if (agent.archivedAt) return this.terminal.failSession(run, "archived");
       if (agent.status === "closed" && agent.resumable === false) return this.terminal.failSession(run, "not_resumable");
-      settlesStart = run.status === "starting";
-      this.terminal.clearUnreachable(run, agent.status === "closed" ? "原代理进程已回收，持久会话仍可继续。"
-        : agent.pendingPermissions.length > 0 ? "原代理正在等待权限。"
-        : agent.status === "idle" ? "原代理已停止，等待交付。" : agent.status === "error" ? "原代理报告执行报错。" : "继续跟踪原代理。");
       const currentTask = store.tasks.getTask(run.task_id);
       const keepOutage = Boolean(run.outage_delivery_blocked_at)
         && run.external_session !== 1
@@ -441,6 +439,33 @@ export class ObservationsCommit {
         && !agent.archivedAt
         && !(agent.status === "closed" && agent.resumable === false)
         && Boolean(currentTask && !host.humanBlockHeld(currentTask));
+      const interruptedCandidate = agent.status === "closed"
+        && (run.status === "running" || (run.status === "starting" && run.paseo_agent_id != null))
+        && agent.pendingPermissions.length === 0
+        && !keepOutage;
+      let inspectedTurn: ClosedTurnInspection | null = null;
+      if (interruptedCandidate) {
+        const inspection = await observations.inspectClosedTurn(ticket.connectionId, agent, run.paseo_endpoint_generation ?? 0);
+        const fresh = this.observedRun(run.id);
+        if (host.stopped() || !fresh || !this.ownsObservation(fresh, ticket)) return;
+        if (stale()) {
+          if (!observations.newerCheck(ticket)) observations.retry(run.id, directoryRetryMs);
+          return;
+        }
+        if (!inspection.ok) {
+          this.terminal.holdForRecovery(fresh, inspection.reason, inspection.unreachable);
+          return;
+        }
+        if (inspection.value.kind === "retry") {
+          if (!observations.newerCheck(ticket)) observations.retry(run.id, directoryRetryMs);
+          return;
+        }
+        inspectedTurn = inspection.value;
+      }
+      settlesStart = run.status === "starting";
+      this.terminal.clearUnreachable(run, agent.status === "closed" ? "原代理进程已回收，持久会话仍可继续。"
+        : agent.pendingPermissions.length > 0 ? "原代理正在等待权限。"
+        : agent.status === "idle" ? "原代理已停止，等待交付。" : agent.status === "error" ? "原代理报告执行报错。" : "继续跟踪原代理。");
       if (run.outage_delivery_blocked_at && !keepOutage) this.terminal.clearOutageDeliveryBlock(run);
       observations.accept(ticket, agent);
       if (run.connection_id) this.noteAgent(run.connection_id, agent, run.candidate_index);
@@ -454,7 +479,27 @@ export class ObservationsCommit {
         this.terminal.parkPermission(run, pending.title ?? "需要人在 Paseo 里处理权限。");
         this.follow(run.id);
       } else if (agent.status === "closed") {
-        if (!(await this.terminal.wakeBlockedOutageDelivery(run, true))) this.terminal.parkIdle(run, true);
+        if (inspectedTurn?.kind === "finished") {
+          const finishedReply = inspectedTurn.lastMessage?.trim()
+            ? redactSensitiveText(inspectedTurn.lastMessage, bridge.knownSecrets()) : null;
+          if (!run.last_message?.trim() && finishedReply) {
+            store.runs.updateStageRun(run.id, { last_message: finishedReply, updated_at: host.stamp() });
+          }
+          this.terminal.parkIdle(run, true);
+        } else if (inspectedTurn?.kind === "unverified") {
+          this.terminal.parkInterrupted(run, this.interruptedAlert(run, "unverified_timeline", null, null));
+        } else if (inspectedTurn?.kind === "interrupted") {
+          const verdict = classifyInterruptedTurn(inspectedTurn);
+          if (verdict.safe) {
+            await this.terminal.resumeInterrupted(run, agent);
+          } else {
+            const toolName = redactSensitiveText(verdict.toolName, bridge.knownSecrets()).slice(0, 80);
+            const detail = redactSensitiveText(verdict.detail, bridge.knownSecrets()).slice(0, 160);
+            this.terminal.parkInterrupted(run, this.interruptedAlert(run, "unsafe_tool", toolName, detail));
+          }
+        } else if (!(await this.terminal.wakeBlockedOutageDelivery(run, true))) {
+          this.terminal.parkIdle(run, true);
+        }
       } else if (agent.status === "idle") {
         if (lastMessage) store.runs.updateStageRun(run.id, { last_message: redactSensitiveText(lastMessage, bridge.knownSecrets()), updated_at: host.stamp() });
         if (!(await this.terminal.wakeBlockedOutageDelivery(run, false))
@@ -481,6 +526,22 @@ export class ObservationsCommit {
     } else {
       this.follow(runId);
     }
+  }
+
+  private interruptedAlert(
+    run: StageRunRow,
+    cause: "unsafe_tool" | "unverified_timeline",
+    toolName: string | null,
+    detail: string | null,
+  ): RuntimeInterruptedInfo {
+    return {
+      cause,
+      toolName,
+      detail,
+      attempts: run.interrupted_resume_count ?? 0,
+      maxAttempts: MAX_INTERRUPTED_RESUMES,
+      at: this.deps.host.stamp(),
+    };
   }
 
   private follow(runId: string): void {

@@ -1,7 +1,7 @@
 import { useId } from "react";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { ExternalLink } from "lucide-react";
-import type { StageStopReasonDto, StageWaitDto, WorkflowTemplateDto } from "@shared/dto/workflow";
+import type { RuntimeInterruptedCause, StageStopReasonDto, StageWaitDto, WorkflowTemplateDto } from "@shared/dto/workflow";
 import { EvidenceWarning } from "./acceptance";
 import { Button } from "@/components/ui/button";
 import { elapsedMs, formatDuration, formatWhen, quoteTitle } from "@/lib/format";
@@ -15,10 +15,47 @@ import type { DetailPayload, RejectDraft } from "./types";
 const STOP_LABEL: Record<StageStopReasonDto["kind"], MessageKey> = {
   permission: "stopPermission",
   execution_error: "stopExecutionError",
+  runtime_interrupted: "stopRuntimeInterrupted",
   runtime_collected: "stopRuntimeCollected",
   turn_finished: "stopTurnFinished",
   unrecorded: "stopUnrecorded",
 };
+
+const INTERRUPTED_CAUSE: Record<RuntimeInterruptedCause, MessageKey> = {
+  unsafe_tool: "stopInterruptedUnsafeTool",
+  unverified_timeline: "stopInterruptedUnverified",
+  resume_limit: "stopInterruptedLimit",
+  resume_unconfirmed: "stopInterruptedUnconfirmed",
+  resume_failed: "stopInterruptedFailed",
+  blocked_state: "stopInterruptedBlocked",
+};
+
+const BLOCKED_STATE_LABEL: Record<string, MessageKey> = {
+  human_blocked: "stopInterruptedBlockedHuman",
+  external_session: "stopInterruptedBlockedExternal",
+  auto_reject_parked: "stopInterruptedBlockedParked",
+  endpoint_changed: "stopInterruptedBlockedEndpoint",
+  pending_permission: "stopInterruptedBlockedPermission",
+  not_current: "stopInterruptedBlockedNotCurrent",
+};
+
+function InterruptedDetails({ reason, t }: { reason: StageStopReasonDto; t: Translator }) {
+  const info = reason.interruption ?? null;
+  if (!info) return reason.text ? <Quoted text={reason.text} label={t("stopInterruptedHeading")} /> : <p>{t("stopReasonMissing")}</p>;
+  const blocked = info.cause === "blocked_state" && info.detail ? BLOCKED_STATE_LABEL[info.detail] : undefined;
+  const cause = blocked ? t(blocked)
+    : info.cause === "resume_limit" ? t("stopInterruptedLimit", info.attempts, info.maxAttempts)
+    : t(INTERRUPTED_CAUSE[info.cause]);
+  const showDetail = Boolean(info.detail) && info.cause !== "unverified_timeline" && info.cause !== "resume_limit"
+    && !(info.cause === "blocked_state" && blocked);
+  return (
+    <>
+      <p>{t("stopInterruptedNote")}</p>
+      <p>{cause}</p>
+      {showDetail && info.detail ? <Quoted text={info.detail} label={t("stopInterruptedHeading")} /> : null}
+    </>
+  );
+}
 
 function StopReasonBlock({ reason, t }: { reason: StageStopReasonDto; t: Translator }) {
   const assistant = reason.kind === "execution_error" ? reason.message
@@ -30,6 +67,7 @@ function StopReasonBlock({ reason, t }: { reason: StageStopReasonDto; t: Transla
       {reason.kind === "execution_error" && reason.text ? <Quoted text={reason.text} label={t("stopErrorHeading")} /> : null}
       {reason.kind === "permission" && reason.text ? <Quoted text={reason.text} label={t("stopPermissionHeading")} /> : null}
       {reason.kind === "permission" && !reason.text ? <p>{t("stopPermissionMissing")}</p> : null}
+      {reason.kind === "runtime_interrupted" ? <InterruptedDetails reason={reason} t={t} /> : null}
       {assistant ? <Quoted text={assistant} label={t("stopAssistantHeading")} /> : null}
       {(reason.kind === "turn_finished" || reason.kind === "runtime_collected") && !reason.text ? <p>{t("stopMessageMissing")}</p> : null}
       {reason.kind === "unrecorded" ? <p>{t("stopReasonMissing")}</p> : null}

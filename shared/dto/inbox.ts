@@ -24,7 +24,7 @@ export type InboxItemDto = {
   title: string;
   projectName: string;
   status: TaskStatus;
-  reason: "permission" | "blocked" | "needs_check" | "awaiting_review" | "awaiting_delivery" | "workflow_failed" | "execution_error" | "paseo_unreachable" | "upstream_closed" | "stage_wait_blocked" | "stage_timeout";
+  reason: "permission" | "blocked" | "needs_check" | "awaiting_review" | "awaiting_delivery" | "workflow_failed" | "execution_error" | "runtime_interrupted" | "paseo_unreachable" | "upstream_closed" | "stage_wait_blocked" | "stage_timeout";
   timeout?: { runId: string; escalatedAt: string; mode: TimeoutEscalationMode };
   detail: string;
   /** Present only for an explicit supported language header on `/api/inbox`. */

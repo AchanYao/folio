@@ -6,12 +6,8 @@ import { catalogRootKey } from "@shared/catalog-root.js";
 import { httpError } from "../errors.js";
 import {
   IncompleteArchiveDirectory,
-  type CatalogProject,
-  type CreateAgentOptions,
-  type CreatedAgent,
-  type CreationInspectResult,
-  type CreationLedgerSnapshot,
-  type CreationPhase,
+  type CatalogProject, type ClosedTurnInspection, type CreateAgentOptions,
+  type CreatedAgent, type CreationInspectResult, type CreationLedgerSnapshot, type CreationPhase,
   type FinalActivity,
   type HistoryAgentRecord,
   type PaseoCatalog,
@@ -26,7 +22,7 @@ import {
 import { commandFailureKind, isTempWorktreePath } from "../domain/ports/paseo-helpers.js";
 import { explainConnectError, isCapabilityError } from "./explain.js";
 import { normalizeAgent, type RawAgentSnapshot } from "./normalize.js";
-import { conversationMessages, takeConversationExcerpt, type TimelineExcerptLimits } from "./history-excerpt.js";
+import { conversationMessages, inspectClosedTurnTail, takeConversationExcerpt, type TimelineExcerptLimits } from "./history-excerpt.js";
 import {
   createDaemonSchedule,
   daemonScheduleLogs,
@@ -81,6 +77,7 @@ export type DeskSession = {
   ): Promise<() => Promise<void>>;
   refreshAgent(agentId: string): Promise<NormalizedAgent | null>;
   openingPrompt(agentId: string, snapshot: NormalizedAgent): Promise<{ messageId: string | null } | null>;
+  inspectClosedTurn(agentId: string, snapshot: NormalizedAgent): Promise<ClosedTurnInspection>;
   matchPromptTurn(agentId: string, messageId: string, expected: PromptTurn): Promise<string | null>;
   send(
     agentId: string,
@@ -470,6 +467,8 @@ export class OfficialSession implements DeskSession {
     const opener = page.entries.find((entry) => entry.turnId === turnId);
     return opener?.item.type === "user_message" ? { messageId: opener.item.clientMessageId ?? null } : null;
   }
+
+  inspectClosedTurn(agentId: string, snapshot: NormalizedAgent): Promise<ClosedTurnInspection> { return inspectClosedTurnTail(this.client.agents.ref(agentId).timeline, agentId, snapshot); }
 
   async matchPromptTurn(agentId: string, messageId: string, expected: PromptTurn): Promise<string | null> {
     // A reused dispatch can sit behind later human turns. Walk the public timeline

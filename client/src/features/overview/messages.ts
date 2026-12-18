@@ -32,6 +32,7 @@ export const overviewMessages = messageCatalog({
   deliverApproveOrSendBack: ["补交付，或在任务中通过或打回", "Deliver, approve, or send back in the task"],
   checkFailureThenSendBack: ["检查失败原因后打回重做", "Check why it failed before sending it back"],
   continueInPaseoOrApprove: ["在 Paseo 继续，或在任务中通过或打回", "Continue in Paseo, or approve or send back in the task"],
+  runtimeInterruptedNext: ["核查中断原因，在 Paseo 续跑或在任务中通过或打回", "Check why it stopped, then continue in Paseo or approve or send back in the task"],
   waitForAutomaticVerificationBefore: ["等待自动查证，恢复后再操作", "Wait for automatic verification before taking action"],
   workOverview: ["工作 / 总览", "Work / Overview"],
   needsYourAttention: ["需要你处理", "Needs your attention"],

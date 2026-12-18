@@ -1,6 +1,7 @@
 import type { NormalizedAgent } from "@shared/dto/connection.js";
 import type {
   CommandOutcome,
+  ClosedTurnInspection,
   ObservationAnswer,
   ObservationTarget,
   ObservationTicket,
@@ -171,6 +172,10 @@ export class WorkflowObservations {
 
   openingPrompt(connectionId: string, snapshot: NormalizedAgent, endpointGeneration: number) {
     return this.readCurrent(connectionId, () => this.bridge.openingPrompt(connectionId, snapshot, endpointGeneration));
+  }
+
+  async inspectClosedTurn(connectionId: string, snapshot: NormalizedAgent, endpointGeneration: number): Promise<ObservationAnswer<ClosedTurnInspection>> {
+    return this.readCurrent(connectionId, () => this.bridge.inspectClosedTurn(connectionId, snapshot, endpointGeneration));
   }
 
   private async readCurrent<T>(connectionId: string, call: () => Promise<T>): Promise<ObservationAnswer<T>> {

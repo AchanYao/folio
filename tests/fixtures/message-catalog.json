@@ -3708,6 +3708,14 @@
     "运行中",
     "Running"
   ],
+  "runtimeInterrupted": [
+    "重启中断",
+    "Interrupted"
+  ],
+  "runtimeInterruptedNext": [
+    "核查中断原因，在 Paseo 续跑或在任务中通过或打回",
+    "Check why it stopped, then continue in Paseo or approve or send back in the task"
+  ],
   "sameChat": [
     "原对话",
     "Same chat"
@@ -5010,6 +5018,62 @@
     "执行报错",
     "Execution error"
   ],
+  "stopInterruptedBlocked": [
+    "当前运行状态不允许自动续跑。",
+    "The current run state does not allow an automatic resume."
+  ],
+  "stopInterruptedBlockedEndpoint": [
+    "宿主机端点已变更。",
+    "The host endpoint changed."
+  ],
+  "stopInterruptedBlockedExternal": [
+    "会话已被外部接管。",
+    "The session is externally attached."
+  ],
+  "stopInterruptedBlockedHuman": [
+    "任务处于人工受阻。",
+    "The task is manually blocked."
+  ],
+  "stopInterruptedBlockedNotCurrent": [
+    "运行已不是当前运行。",
+    "The run is no longer current."
+  ],
+  "stopInterruptedBlockedParked": [
+    "自动打回已达上限挂起。",
+    "Automatic send-backs are paused at their limit."
+  ],
+  "stopInterruptedBlockedPermission": [
+    "存在待处理权限。",
+    "A permission request is pending."
+  ],
+  "stopInterruptedFailed": [
+    "自动续跑指令发送失败，未继续发送。",
+    "The automatic resume message failed to send and was not retried."
+  ],
+  "stopInterruptedHeading": [
+    "中断原因",
+    "Interruption"
+  ],
+  "stopInterruptedLimit": [
+    "自动续跑已达上限（{0}/{1}），未再次续跑。",
+    "Automatic resume reached its limit ({0}/{1}); no further resume was sent."
+  ],
+  "stopInterruptedNote": [
+    "运行中回合被宿主机重启或进程回收打断。",
+    "The running turn was interrupted by a host restart or process collection."
+  ],
+  "stopInterruptedUnconfirmed": [
+    "同一中断快照的自动续跑结果未确认，未重复发送。",
+    "The automatic resume for this interruption snapshot was not confirmed and was not sent again."
+  ],
+  "stopInterruptedUnsafeTool": [
+    "中断点涉及未列入安全白名单的工具或命令，未自动续跑。",
+    "The turn was interrupted during a tool or command outside the read-only allowlist, so it was not resumed automatically."
+  ],
+  "stopInterruptedUnverified": [
+    "无法核实最后回合是否已正常收尾，未自动续跑。",
+    "The end of the last turn could not be verified, so it was not resumed automatically."
+  ],
   "stopMessageMissing": [
     "未记录最新助手消息。",
     "The latest assistant message was not recorded."
@@ -5033,6 +5097,10 @@
   "stopRuntimeCollected": [
     "进程回收",
     "Process collected"
+  ],
+  "stopRuntimeInterrupted": [
+    "重启中断",
+    "Interrupted by restart"
   ],
   "stopTurnFinished": [
     "回合结束",

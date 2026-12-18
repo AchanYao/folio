@@ -121,6 +121,7 @@ export const commonMessages = messageCatalog({
   updating: ["正在更新…", "Updating…"],
   updated: ["更新", "Updated"],
   connectionInterrupted: ["通信中断", "Connection interrupted"],
+  runtimeInterrupted: ["重启中断", "Interrupted"],
   awaitingVerification: ["待对账", "Awaiting verification"],
   needsHuman: ["待人工", "Needs human"],
   awaitingDelivery: ["待补交付", "Awaiting delivery"],

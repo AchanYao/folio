@@ -8,7 +8,7 @@
       "reason": "Paseo 多宿主机连接池、重连状态机、活跃度推导与日程/历史门面共享同一组连接不变量"
     },
     "server/paseo/official.ts": {
-      "maxLines": 1036,
+      "maxLines": 1035,
       "reason": "唯一允许导入 @getpaseo/client 内部 daemon-client 的官方 SDK 适配边界"
     },
     "server/domain/setup-proposal.ts": {

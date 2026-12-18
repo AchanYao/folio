@@ -9,6 +9,7 @@ export const inboxNext: Record<InboxItemDto["reason"], MessageKey> = {
   awaiting_delivery: "deliverApproveOrSendBack",
   workflow_failed: "checkFailureThenSendBack",
   execution_error: "continueInPaseoOrApprove",
+  runtime_interrupted: "runtimeInterruptedNext",
   paseo_unreachable: "waitForAutomaticVerificationBefore",
   upstream_closed: "resolveClosedDependency",
   stage_wait_blocked: "cancelStageWait",

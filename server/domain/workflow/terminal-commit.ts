@@ -1,5 +1,5 @@
 import type { NormalizedAgent } from "@shared/dto/connection.js";
-import type { PaseoSessionFailure } from "@shared/dto/workflow.js";
+import type { PaseoSessionFailure, RuntimeInterruptedCause, RuntimeInterruptedInfo } from "@shared/dto/workflow.js";
 import { redactSensitiveText } from "../../redact.js";
 import type { FolioStore } from "../../store/index.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
@@ -11,6 +11,7 @@ import type { ModelSwitchFlow } from "./model-switch-flow.js";
 import { parseHistory } from "./model-switch-state.js";
 import type { WorkspacePlacement } from "./workspace-placement.js";
 import { observedPermissions, OPEN_RUN_STATUS, RETARGETED_RUN, TERMINAL_RUN_STATUS } from "./rules.js";
+import { MAX_INTERRUPTED_RESUMES, runtimeInterruptedText } from "../runtime-interrupted.js";
 
 // Terminal receipts and the run-state transitions that answer them. A wait
 // receipt or a confirmed directory snapshot is judged here, and only here does a
@@ -58,6 +59,18 @@ export type TerminalCommitHost = {
 };
 
 const OUTAGE_DELIVERY_RETRY_PROMPT = 'The host connection to Folio is restored and the communication interruption is cleared. First call get_task_context(mode: "stage") to check the current stage status. If this stage\'s work is already complete, retry deliver_stage now with the current taskId and stageRunId explicitly; do not redo completed work.';
+
+const RUNTIME_INTERRUPTED_RESUME_PROMPT = '上一回合因宿主机重启或进程回收而中断，本阶段尚未交付。请先核查现场再继续：先调用 get_task_context(mode: "stage") 确认当前阶段与交付要求，并检查本地工作区、git 状态和运行日志，确认哪些步骤已经完成。不要盲目重复已完成步骤，也不要重复可能产生外部副作用的操作；确认无误后继续完成本阶段并交付，若无法继续请说明原因后停下。';
+
+function interruptedInfo(
+  cause: RuntimeInterruptedCause,
+  toolName: string | null,
+  detail: string | null,
+  attempts: number,
+  at: string,
+): RuntimeInterruptedInfo {
+  return { cause, toolName, detail, attempts, maxAttempts: MAX_INTERRUPTED_RESUMES, at };
+}
 
 export type TerminalCommitDeps = {
   store: FolioStore;
@@ -187,6 +200,118 @@ export class TerminalCommit {
     host.follow(latest.id);
     host.activity(fresh.task_id, "outage_delivery_resumed", "宿主机通信已恢复，已自动唤醒原代理核对状态并重试交付。");
     return true;
+  }
+
+  /** Cleanly park an interrupted run with an explicit, structured alert. */
+  parkInterrupted(
+    run: StageRunRow,
+    info: RuntimeInterruptedInfo,
+    activityKind: "runtime_interrupted" | "runtime_interrupted_resume_failed" = "runtime_interrupted",
+  ): void {
+    const { store, host } = this.deps;
+    const current = store.runs.getStageRun(run.id);
+    const task = current ? store.tasks.getTask(current.task_id) : null;
+    if (!current || !task || task.current_run_id !== current.id || !OPEN_RUN_STATUS[current.status]) return;
+    const serialized = JSON.stringify(info);
+    if (current.status === "awaiting_delivery" && current.paseo_runtime_collected === 1 && current.runtime_interrupted_json === serialized) return;
+    this.clearOutageDeliveryBlock(current);
+    const now = host.stamp();
+    host.untrack(current.id);
+    store.transaction(() => {
+      store.runs.updateStageRun(current.id, {
+        status: "awaiting_delivery",
+        error: current.status === "awaiting_delivery" ? current.error : null,
+        paseo_runtime_collected: 1,
+        runtime_interrupted_json: serialized,
+        updated_at: now,
+      });
+      store.tasks.updateTask(current.task_id, {
+        workflow_state: "awaiting_delivery",
+        ...(host.humanBlockHeld(task) ? {} : { status: "in_progress" as const }),
+        updated_at: now,
+      });
+      host.activity(current.task_id, activityKind, runtimeInterruptedText(info));
+    });
+    void host.drainWaitingSlots(task.project_id);
+  }
+
+  /**
+   * Atomically claim one bounded automatic resume for an interrupted running
+   * turn, then send a deterministic inspect-then-continue message. A crash or
+   * send failure never replays the claim.
+   */
+  async resumeInterrupted(run: StageRunRow, agent: NormalizedAgent): Promise<void> {
+    const { store, bridge, host } = this.deps;
+    const snapshotAt = agent.updatedAt;
+    type Claim =
+      | { kind: "claimed"; fresh: StageRunRow; attempt: number }
+      | { kind: "alert"; latest: StageRunRow | null; info: RuntimeInterruptedInfo }
+      | { kind: "none" };
+    const claim = store.transaction((): Claim => {
+      const current = store.runs.getStageRun(run.id);
+      const task = current ? store.tasks.getTask(current.task_id) : null;
+      const now = host.stamp();
+      const attempts = current?.interrupted_resume_count ?? 0;
+      const alert = (cause: RuntimeInterruptedCause, detail: string | null, latest: StageRunRow | null): Claim => ({
+        kind: "alert", latest, info: interruptedInfo(cause, null, detail, attempts, now),
+      });
+      if (!current || !task || task.current_run_id !== current.id || !OPEN_RUN_STATUS[current.status]
+        || (current.status !== "running" && current.status !== "starting")) {
+        return alert("blocked_state", "not_current", null);
+      }
+      if (host.humanBlockHeld(task)) return alert("blocked_state", "human_blocked", current);
+      if (current.external_session === 1) return alert("blocked_state", "external_session", current);
+      if (current.auto_reject_parked === 1) return alert("blocked_state", "auto_reject_parked", current);
+      const connection = current.connection_id ? store.connections.getConnection(current.connection_id) : null;
+      if (!current.connection_id || !current.paseo_agent_id || !sameEndpoint(current, connection)) {
+        return alert("blocked_state", "endpoint_changed", current);
+      }
+      if (agent.pendingPermissions.length > 0 || observedPermissions(store, current).length > 0) {
+        return alert("blocked_state", "pending_permission", current);
+      }
+      if (current.interrupted_resume_snapshot_at === snapshotAt) {
+        return alert("resume_unconfirmed", null, current);
+      }
+      if (attempts >= MAX_INTERRUPTED_RESUMES) return alert("resume_limit", null, current);
+      const attempt = attempts + 1;
+      store.runs.updateStageRun(current.id, {
+        interrupted_resume_count: attempt,
+        interrupted_resume_snapshot_at: snapshotAt,
+        updated_at: now,
+      });
+      return { kind: "claimed", fresh: { ...current, interrupted_resume_count: attempt, interrupted_resume_snapshot_at: snapshotAt }, attempt };
+    });
+    if (claim.kind === "none") return;
+    if (claim.kind === "alert") {
+      if (claim.latest) this.parkInterrupted(claim.latest, claim.info);
+      return;
+    }
+    const { fresh, attempt } = claim;
+    const connectionId = fresh.connection_id ?? "";
+    const agentId = fresh.paseo_agent_id ?? "";
+    try {
+      await bridge.send(connectionId, agentId, RUNTIME_INTERRUPTED_RESUME_PROMPT, {
+        messageId: `runtime-interrupted-resume:${fresh.id}:${attempt}:${snapshotAt}`,
+        activeTurnBehavior: "steer",
+      }, fresh.paseo_endpoint_generation ?? 0);
+    } catch (error) {
+      if (host.stopped()) return;
+      const latest = store.runs.getStageRun(fresh.id);
+      const latestTask = latest ? store.tasks.getTask(latest.task_id) : null;
+      if (!latest || !latestTask || latestTask.current_run_id !== latest.id || !OPEN_RUN_STATUS[latest.status]) return;
+      const detail = redactSensitiveText(error instanceof Error ? error.message : "发送失败", bridge.knownSecrets()).slice(0, 160);
+      this.parkInterrupted(latest, interruptedInfo("resume_failed", null, detail, attempt, host.stamp()), "runtime_interrupted_resume_failed");
+      return;
+    }
+    const latest = store.runs.getStageRun(fresh.id);
+    const latestTask = latest ? store.tasks.getTask(latest.task_id) : null;
+    if (host.stopped() || !latest || !latestTask || latestTask.current_run_id !== latest.id || !OPEN_RUN_STATUS[latest.status]) return;
+    host.forgetAgentNote(connectionId, agentId);
+    host.advanceTurnGeneration(latest.id);
+    this.resumeRun(latest, false);
+    host.follow(latest.id);
+    host.activity(fresh.task_id, "runtime_interrupted_resumed",
+      `运行中回合曾因宿主机重启或进程回收中断，已自动发送续跑指令（第 ${attempt}/${MAX_INTERRUPTED_RESUMES} 次）并恢复跟踪。`);
   }
 
   holdForRecovery(run: StageRunRow, reason: string, unreachable = true): void {

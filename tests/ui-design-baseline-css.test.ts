@@ -81,7 +81,7 @@ it("maps every status chip to one of the four semantic tone groups in primitives
   const groups = {
     primary: ["running", "in_progress", "active", "agent", "starting"],
     warning: ["awaiting_review", "waiting_human", "human_only", "awaiting_delivery", "stage_timeout", "soft_limit", "upstream_closed"],
-    danger: ["failed", "workflow_failed", "rejected", "blocked", "error", "execution_error", "permission", "paseo_unreachable", "needs_check", "stale", "hard_limit"],
+    danger: ["failed", "workflow_failed", "rejected", "blocked", "error", "execution_error", "runtime_interrupted", "permission", "paseo_unreachable", "needs_check", "stale", "hard_limit"],
     neutral: ["waiting_timer", "waiting_dependencies", "waiting_slot", "stage_wait_blocked", "paused", "closed", "backlog", "idle", "pending", "canceled", "skipped", "handled"],
     success: ["done", "completed", "delivered", "live", "succeeded"],
   } as const;

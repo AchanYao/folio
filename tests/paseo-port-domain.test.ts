@@ -62,6 +62,7 @@ function observationPort(ready = false): WorkflowObservationPaseoPort & {
     listAgentsLive: async () => [],
     matchPromptTurn: async () => null,
     openingPrompt: async () => null,
+    inspectClosedTurn: async () => ({ kind: "finished", lastMessage: null }),
   };
   return port;
 }

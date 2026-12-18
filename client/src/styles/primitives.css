@@ -76,6 +76,7 @@
 .chip[data-kind="blocked"],
 .chip[data-kind="error"],
 .chip[data-kind="execution_error"],
+.chip[data-kind="runtime_interrupted"],
 .chip[data-kind="permission"],
 .chip[data-kind="paseo_unreachable"],
 .chip[data-kind="needs_check"],

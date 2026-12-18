@@ -17,6 +17,7 @@ import {
 } from "./004-post-tx-stage-rebuild-and-converge.js";
 import { ensureExternalEventSummary } from "./005-external-event-summary.js";
 import { ensureOutageDeliveryBlockedColumn } from "./006-outage-delivery-blocked.js";
+import { ensureRuntimeInterruptedColumns } from "./007-runtime-interrupted-recovery.js";
 
 export function runMigrations(db: Database.Database, options: { schedulingSettingKey: string }): void {
   const apply = db.transaction(() => {
@@ -32,6 +33,7 @@ export function runMigrations(db: Database.Database, options: { schedulingSettin
     migrateSchedulingPolicy(db, options.schedulingSettingKey);
     ensureExternalEventSummary(db);
     ensureOutageDeliveryBlockedColumn(db);
+    ensureRuntimeInterruptedColumns(db);
   });
   apply();
   // foreign_keys cannot change inside a transaction, so the stage rebuild stays outside.
