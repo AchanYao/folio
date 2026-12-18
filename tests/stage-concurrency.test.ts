@@ -258,7 +258,7 @@ describe("stage concurrency admission", () => {
     const other = await otherProject(fx);
     const occupantId = await makeTask(fx, "对方", templateId, other);
     await start(fx, occupantId);
-    const moved = await json(fx.desk, fx.auth, "PATCH", `/api/tasks/${home}`, { projectId: other });
+    const moved = await json(fx.desk, fx.auth, "PATCH", `/api/tasks/${home}`, { projectId: other, keepBoundWorkflow: true });
     expect(moved.status).toBe(200);
     expect(fx.desk.store.tasks.getTask(home)?.workflow_state).toBe("waiting_slot");
     expect(fx.desk.store.tasks.getTask(occupantId)?.workflow_state).toBe("running");

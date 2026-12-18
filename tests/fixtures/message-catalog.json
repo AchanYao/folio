@@ -5107,6 +5107,18 @@
     "任务属性已保存",
     "Task properties saved"
   ],
+  "changeProjectConfirmTitle": [
+    "更换所属项目？",
+    "Change project?"
+  ],
+  "changeProjectConfirmDescription": [
+    "更换项目只调整所属项目与并发归属，不会更换已有阶段与执行环境（流程阶段、宿主机、工作目录或 worktree 配置）。其他属性的修改照常保存。",
+    "Changing the project only updates ownership and concurrency; existing stages and the execution environment (workflow stages, host, working directory, or worktree settings) stay unchanged. Other edited properties are saved as usual."
+  ],
+  "confirmProjectChange": [
+    "确认更换",
+    "Change project"
+  ],
   "taskSections": [
     "任务分区",
     "Task sections"

@@ -91,6 +91,9 @@ export async function updateTask(deps: TaskWriteDeps, actor: TaskWriteActor, id:
   if (body.projectId !== undefined && !store.tasks.getProject(text(body.projectId, "项目", 1, 80))) {
     throw httpError(400, "bad_project", "project.not_found");
   }
+  if (body.keepBoundWorkflow !== undefined && typeof body.keepBoundWorkflow !== "boolean") {
+    throw httpError(400, "bad_field", "stage_config.workflow_flag_boolean", { key: "keepBoundWorkflow" });
+  }
   const now = new Date().toISOString();
   let previousProjectId = "";
   const saved = store.transaction(() => {
@@ -98,6 +101,12 @@ export async function updateTask(deps: TaskWriteDeps, actor: TaskWriteActor, id:
     const templatePatch = taskTemplatePreferencePatch(store, current, body);
     assertWorktreePreferenceEditable(current, store.workflow.taskHasStages(current.id), body);
     assertTaskNotClosed(current);
+    const nextProjectId = body.projectId === undefined ? undefined : text(body.projectId, "项目", 1, 80);
+    const hasStages = store.workflow.taskHasStages(current.id);
+    const projectChanged = nextProjectId !== undefined && nextProjectId !== current.project_id;
+    if (hasStages && projectChanged && body.keepBoundWorkflow !== true) {
+      throw httpError(409, "workflow_project_locked", "workflow.project_locked");
+    }
     if (body.status !== undefined) parseStatus(body.status, "patch");
     const priority = priorityForPatch(body.priority);
     previousProjectId = current.project_id;
@@ -112,11 +121,12 @@ export async function updateTask(deps: TaskWriteDeps, actor: TaskWriteActor, id:
     ) {
       throw httpError(409, "workflow_managed", "task_event.workflow_status_completed");
     }
-    store.tasks.updateTask(current.id, {
+    if (hasStages && projectChanged) freezeBoundExecutionEnv(store, current, nextProjectId ?? current.project_id, now);
+    const patch = {
       ...templatePatch,
       ...taskWorktreeColumns(body),
       ...(priority === undefined ? {} : { priority }),
-      ...(body.projectId === undefined ? {} : { project_id: text(body.projectId, "项目", 1, 80) }),
+      ...(nextProjectId === undefined ? {} : { project_id: nextProjectId }),
       ...(body.title === undefined ? {} : { title: text(body.title, "标题", 1, 160) }),
       ...(body.description === undefined ? {} : { description: text(body.description, "说明", 0, 20000) }),
       ...(body.status === undefined ? {} : { status: parseStatus(body.status, "patch") }),
@@ -125,12 +135,61 @@ export async function updateTask(deps: TaskWriteDeps, actor: TaskWriteActor, id:
       ...(body.nextAction === undefined ? {} : { next_action: text(body.nextAction, "下一步", 0, 500) }),
       ...(body.acceptanceCriteria === undefined ? {} : { acceptance_criteria: text(body.acceptanceCriteria, "验收标准", 0, 4000) }),
       updated_at: now,
-    });
-    record(store, current.id, actor, "updated", "更新了任务。");
+    };
+    store.tasks.updateTask(current.id, patch);
+    if (hasStages && projectChanged) {
+      const project = nextProjectId ? store.tasks.getProject(nextProjectId) : null;
+      record(store, current.id, actor, "project_moved", `仅将所属项目调整为「${project?.name ?? nextProjectId}」，已绑定的阶段与执行环境未变更。`);
+      const before = Object.fromEntries(Object.entries(current));
+      const otherChanged = Object.entries(patch).some(([key, value]) => key !== "project_id" && key !== "updated_at" && before[key] !== value);
+      if (otherChanged) record(store, current.id, actor, "updated", "更新了任务。");
+    } else {
+      record(store, current.id, actor, "updated", "更新了任务。");
+    }
     return store.tasks.getTask(current.id) ?? current;
   });
   if (saved.project_id !== previousProjectId) await engine.noteProjectMove(saved.id, previousProjectId, saved.project_id);
   return store.tasks.getTask(saved.id) ?? saved;
+}
+
+/** Freeze the old project's inherited environment onto the task and its stages before a bound task moves. */
+function freezeBoundExecutionEnv(store: FolioStore, task: TaskRow, nextProjectId: string, at: string): void {
+  const project = store.tasks.getProject(task.project_id);
+  const nextProject = store.tasks.getProject(nextProjectId);
+  const missing = new Set<string>();
+  const stagePatches: Array<{ id: string; patch: { connection_id?: string; cwd?: string; updated_at: string } }> = [];
+  for (const stage of store.workflow.listTaskStages(task.id)) {
+    if (stage.kind !== "agent") continue;
+    const patch: { connection_id?: string; cwd?: string; updated_at: string } = { updated_at: at };
+    if (stage.connection_id == null) {
+      const source = (project?.default_connection_id ?? "").trim();
+      const destination = (nextProject?.default_connection_id ?? "").trim();
+      if (!source && destination) missing.add("connectionId");
+      else if (project?.default_connection_id) patch.connection_id = project.default_connection_id;
+    }
+    if (!stage.cwd) {
+      const source = (project?.default_cwd ?? "").trim();
+      const destination = (nextProject?.default_cwd ?? "").trim();
+      if (!source && destination) missing.add("cwd");
+      else if (project?.default_cwd) patch.cwd = project.default_cwd;
+    }
+    if (patch.connection_id !== undefined || patch.cwd !== undefined) stagePatches.push({ id: stage.id, patch });
+  }
+  if (task.worktree_base == null) {
+    const source = (project?.worktree_base ?? "").trim();
+    const destination = (nextProject?.worktree_base ?? "").trim();
+    if (!source && destination) missing.add("worktreeBase");
+  }
+  if (missing.size > 0) {
+    throw httpError(409, "workflow_project_env_unpreservable", "workflow.project_env_unpreservable", { fields: [...missing].join(", ") });
+  }
+  for (const { id, patch } of stagePatches) store.workflow.patchTaskStageEnv(id, patch);
+  const taskPatch: { worktree_enabled?: number; worktree_base?: string; updated_at: string } = { updated_at: at };
+  if (task.worktree_enabled === null) taskPatch.worktree_enabled = project?.worktree_enabled ?? 1;
+  if (task.worktree_base == null && project?.worktree_base) taskPatch.worktree_base = project.worktree_base;
+  if (taskPatch.worktree_enabled !== undefined || taskPatch.worktree_base !== undefined) {
+    store.tasks.updateTask(task.id, taskPatch);
+  }
 }
 
 export async function deleteTask(deps: TaskWriteDeps, id: string): Promise<void> {

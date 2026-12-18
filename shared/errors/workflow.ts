@@ -4,9 +4,54 @@ import type { ErrorCatalog } from "./types.js";
 export const workflowErrors = {
   "workflow.start_token_forbidden": { zh: "当前令牌不能启动流程。", en: "This token cannot start a workflow." },
   "workflow.already_done": { zh: "任务已经验收。", en: "The task has already been accepted." },
-  "workflow.start_custom_bound": { zh: "任务已绑定流程，不能在启动时再定制阶段。", en: "This task already has a workflow snapshot and cannot be customized at start." },
-  "workflow.start_template_bound": { zh: "任务已绑定流程，不能通过启动更换模板。", en: "This task already has a workflow snapshot and cannot switch templates at start." },
-  "workflow.start_run_failed": { zh: "阶段运行已失败，请打回重做。", en: "Send the failed stage back to redo it." },
+  "workflow.project_locked": {
+    zh: "任务已绑定流程阶段，不能直接更换所属项目。",
+    en: "This task already has bound workflow stages and cannot move to another project directly.",
+    hint: {
+      zh: "更换项目不会更换已绑定的阶段、宿主机、工作目录或 worktree。仅调整归属并保留原流程时请传 keepBoundWorkflow: true；要换用目标项目的流程，请关闭本任务并在目标项目新建。",
+      en: "Changing the project does not replace the bound stages, host, working directory, or worktree. To change only ownership and keep the original workflow, pass keepBoundWorkflow: true. To use the target project's workflow, close this task and create a new one in that project.",
+    },
+  },
+  "workflow.project_env_unpreservable": {
+    zh: "源项目缺少默认执行环境，无法在保持原环境不变的情况下迁移任务。",
+    en: "The source project lacks default execution settings, so the task cannot move without changing its environment.",
+    hint: {
+      zh: "目标项目会补齐源项目缺少的默认值：{fields}。请先在源项目补齐相同配置，或清理目标项目对应默认值后再带 keepBoundWorkflow: true 迁移。",
+      en: "The destination project would supply defaults the source project lacks: {fields}. Set matching defaults on the source project first, or clear those destination defaults before moving with keepBoundWorkflow: true.",
+    },
+  },
+  "workflow.start_custom_bound": {
+    zh: "任务已绑定流程，不能在启动时再定制阶段。",
+    en: "This task already has a workflow snapshot and cannot be customized at start.",
+    hint: {
+      zh: "任务阶段已经固化。调整尚未开始的后续阶段请用 patch_task_workflow；同步模板更新请先 preview_task_template_migration 再 migrate_task_template。",
+      en: "The task stages are already frozen. Use patch_task_workflow to change later unstarted stages; to sync template updates, call preview_task_template_migration and then migrate_task_template.",
+    },
+  },
+  "workflow.start_template_bound": {
+    zh: "任务已绑定流程，不能通过启动更换模板。",
+    en: "This task already has a workflow snapshot and cannot switch templates at start.",
+    hint: {
+      zh: "不能通过 start_workflow 更换已有阶段任务的模板。同步模板更新请先 preview_task_template_migration 再 migrate_task_template，调整未开始的后续阶段请用 patch_task_workflow；要换其他模板请关闭本任务后重建。",
+      en: "start_workflow cannot switch the template of a task with bound stages. To sync template updates, call preview_task_template_migration and then migrate_task_template; use patch_task_workflow for later unstarted stages; to use another template, close this task and create a new one.",
+    },
+  },
+  "workflow.start_run_failed": {
+    zh: "阶段运行已失败，请打回重做。",
+    en: "Send the failed stage back to redo it.",
+    hint: {
+      zh: "reject_stage 只会按当前已绑定的阶段、宿主机与目录重跑，不会更换项目或模板。原配置正确时再打回（传 stageId、targetStageId、expectedRunId、reason）；项目或模板有误请勿打回，应关闭本任务后重建。",
+      en: "reject_stage only reruns the currently bound stage, host, and directory; it does not change the project or template. Send back only when the original configuration is right (pass stageId, targetStageId, expectedRunId, reason). If the project or template is wrong, do not send back; close this task and create a new one.",
+    },
+  },
+  "workflow.stage_env_missing": {
+    zh: "阶段运行缺少必要的环境配置。",
+    en: "The stage is missing required environment configuration.",
+    hint: {
+      zh: "缺少：{fields}。请用 update_project 补齐项目默认宿主机连接或工作目录，或在流程模板/启动时的自定义 stages 中为该阶段设置连接、目录与模型。",
+      en: "Missing: {fields}. Use update_project to fill the project's default host connection or working directory, or set the connection, directory, and model for this stage in the workflow template or custom stages at start.",
+    },
+  },
   "workflow.start_failed": { zh: "流程启动失败。", en: "Failed to start the workflow." },
   "workflow.start_already_started": { zh: "流程已经启动。", en: "The workflow has already started." },
   "workflow.attach_human_only": { zh: "只有登录的人可以把游离会话关联到阶段。", en: "Only a signed-in person can link an unmanaged session to a stage." },

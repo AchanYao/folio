@@ -26,14 +26,7 @@ import {
   presentTaskStage,
 } from "../present.js";
 import { assertStageRunCurrent } from "../../domain/stage-run-guard.js";
-
-const OPEN_RUN: Record<string, true> = {
-  running: true,
-  waiting_human: true,
-  waiting_timer: true,
-  awaiting_delivery: true,
-  starting: true,
-};
+import { OPEN_RUN, workflowAvailableActions } from "./available-actions.js";
 
 const DEFAULT_CONTEXT_BYTES = 48 * 1024;
 const DEFAULT_CONTEXT_ATTACHMENTS = 50;
@@ -78,15 +71,15 @@ export function readTaskContext(
       throw httpError(403, "forbidden", "agent.context_own_run");
     }
   }
-  if (mode !== "stage" && runId === undefined) return buildTaskContext(store, task, mode === "full");
+  if (mode !== "stage" && runId === undefined) return buildTaskContext(store, task, mode === "full", actor);
   const selectedRunId = runId ?? (actor.kind === "run" ? actor.stageRunId : task.current_run_id);
   const found = selectedRunId ? store.runs.getStageRun(selectedRunId) : null;
   const run = found?.task_id === task.id ? found : null;
   if (runId !== undefined && !run) throw httpError(404, "not_found", "stage_run.not_found");
-  return mode === "stage" ? buildStageContext(store, task, run) : buildTaskContext(store, task, mode === "full");
+  return mode === "stage" ? buildStageContext(store, task, run, actor) : buildTaskContext(store, task, mode === "full", actor);
 }
 
-function buildStageContext(store: FolioStore, task: TaskRow, run: StageRunRow | null) {
+function buildStageContext(store: FolioStore, task: TaskRow, run: StageRunRow | null, actor: FolioActor) {
   const stageId = run?.task_stage_id ?? task.current_stage_id;
   const stage = stageId ? store.workflow.getTaskStage(stageId) : null;
   const stages = store.workflow.listTaskStages(task.id);
@@ -168,6 +161,7 @@ function buildStageContext(store: FolioStore, task: TaskRow, run: StageRunRow | 
       setupProposalGuidance: stage?.allow_agent_submit_setup_proposal === 1
         ? "Call get_setup_context and list_setup_history. Read session bodies with read_setup_history_session only when the task description allows it. Then submit_setup_proposal with the draft. Do not create projects, templates, or project settings yourself, and do not edit the reading scope. A person confirms the draft in Folio before anything is created."
         : null,
+      availableActions: workflowAvailableActions(store, actor, task),
       ...(inject ? { evidenceGuidance: "Submit structured acceptance evidence with add_evidence before delivery. Report only what you observed; only humans can tick the checklist." } : {}),
     },
     setupProposal: setupProposalSummary(store.setupProposals.latestSetupProposal(task.id)),
@@ -197,7 +191,7 @@ function buildStageContext(store: FolioStore, task: TaskRow, run: StageRunRow | 
   };
 }
 
-function buildTaskContext(store: FolioStore, task: TaskRow, full: boolean, linkedFrom?: { taskId: string; allowEvidence: boolean }) {
+function buildTaskContext(store: FolioStore, task: TaskRow, full: boolean, actor: FolioActor, linkedFrom?: { taskId: string; allowEvidence: boolean }) {
   const taskId = task.id;
   const source = task.external_source_id ? store.events.getEventSource(task.external_source_id) : null;
   const commentRows = store.collaboration.listComments(taskId);
@@ -207,6 +201,7 @@ function buildTaskContext(store: FolioStore, task: TaskRow, full: boolean, linke
   const runs = runRows.slice(-PROMPT_HISTORY_LIMIT).map((row) => namedRun(store, row, false));
   const context = {
     task: presentTask(task),
+    ...(linkedFrom ? {} : { rules: { availableActions: workflowAvailableActions(store, actor, task) } }),
     stages: stages.map(presentTaskStage),
     runs,
     comments,
@@ -434,7 +429,7 @@ export function linkedTaskContext(store: FolioStore, actor: FolioActor, taskId: 
   if (mode !== undefined && mode !== "full") throw httpError(400, "bad_field", "agent.mode_full");
   const task = store.tasks.getTask(linkedTaskId);
   if (!task) throw httpError(404, "not_found", "task.not_found");
-  return buildTaskContext(store, task, mode === "full", { taskId, allowEvidence: actor.kind !== "run" });
+  return buildTaskContext(store, task, mode === "full", actor, { taskId, allowEvidence: actor.kind !== "run" });
 }
 
 export function addTaskComment(store: FolioStore, actor: FolioActor, taskId: string, body: unknown, knownSecrets: readonly string[] = []) {

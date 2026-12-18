@@ -1616,7 +1616,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect(marked.status).toBe(200);
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "blocked", workflow_state: "running", current_run_id: startedRun });
 
-    const moved = await json(desk, auth, "PATCH", `/api/tasks/${taskId}`, { projectId: fullProject });
+    const moved = await json(desk, auth, "PATCH", `/api/tasks/${taskId}`, { projectId: fullProject, keepBoundWorkflow: true });
     expect(moved.status).toBe(200);
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({
       status: "blocked",

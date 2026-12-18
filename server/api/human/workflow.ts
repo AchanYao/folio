@@ -68,7 +68,10 @@ export function mountHumanWorkflowApi(app: Hono<AppEnv>, opts: AdminOptions): vo
     const id = c.req.param("id");
     requireTask(opts.store, id);
     const body = await readJsonObject(c.req.raw, MAX_JSON_BYTES, undefined, true);
-    const task = await startTask(opts, { kind: "human", name: actor.name }, id, body);
+    // Humans cannot customize an unbound start today; only let a bound task hit the explicit
+    // start_custom_bound error instead of silently ignoring requested custom stages.
+    const bound = opts.store.workflow.taskHasStages(id);
+    const task = await startTask(opts, { kind: "human", name: actor.name }, id, body, bound ? { allowCustom: true } : undefined);
     return c.json({ task: presentTask(task) });
   });
 

@@ -205,10 +205,14 @@ describe("task history and stage context", () => {
     expect(compact).toMatchObject({ evidenceSummary: { total: 5, currentCycleTotal: 5 }, rules: { evidenceGuidance: expect.stringContaining("add_evidence") } });
     expect(compact).not.toHaveProperty("evidences");
     const restText = await read(admin, "/context");
+    const adminMcpText = (await call(admin, "get_task_context", { taskId })).body.result!.content![0]!.text!;
+    const runRestText = await read(runToken, "/context");
     const mcpText = (await call(runToken, "get_task_context", {})).body.result!.content![0]!.text!;
     expect(Buffer.byteLength(restText)).toBeLessThanOrEqual(48 * 1024);
+    expect(Buffer.byteLength(runRestText)).toBeLessThanOrEqual(48 * 1024);
     expect(Buffer.byteLength(mcpText)).toBeLessThanOrEqual(48 * 1024);
-    expect(mcpText).toBe(restText);
+    expect(adminMcpText).toBe(restText);
+    expect(mcpText).toBe(runRestText);
     expect(restText).not.toContain("\uFFFD");
     const packed = JSON.parse(restText);
     expect(packed).not.toHaveProperty("evidences");
@@ -289,7 +293,7 @@ describe("task history and stage context", () => {
     try {
       const continued = toolJson((await call(runToken, tool, fullArgs)).body);
       expect(continued).toMatchObject({ task: { description, acceptanceCriteria }, stages: stages.map(({ id }, index) => ({ id, promptTemplate: prompts[index] })) });
-      expect(JSON.parse(await read(admin, "/context?mode=full"))).toEqual(continued);
+      expect(JSON.parse(await read(admin, "/context?mode=full"))).toEqual(toolJson((await call(admin, tool, fullArgs)).body));
     } finally { vi.useRealTimers(); }
     expect(JSON.parse(await read(admin, "/context?mode=stage"))).toMatchObject({ task: { description, acceptanceCriteria }, currentStage: { promptTemplate: prompt } });
     expect(JSON.parse(await read(admin, ""))).toMatchObject({ task: { description, acceptanceCriteria } });

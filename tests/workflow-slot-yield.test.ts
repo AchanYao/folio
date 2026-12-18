@@ -664,7 +664,7 @@ describe("unreconciled starting slot release", () => {
     expect(desk.store.runs.countRunningTasks(proj2.id)).toBe(1);
 
     // Move yielded task A into full proj2 -> enforceCapacity must NOT cancel A or move it to waiting_slot.
-    const moved = await json(desk, ws.auth, "PATCH", `/api/tasks/${taskA}`, { projectId: proj2.id });
+    const moved = await json(desk, ws.auth, "PATCH", `/api/tasks/${taskA}`, { projectId: proj2.id, keepBoundWorkflow: true });
     expect(moved.status).toBe(200);
     expect(desk.store.tasks.getTask(taskA)).toMatchObject({
       project_id: proj2.id,

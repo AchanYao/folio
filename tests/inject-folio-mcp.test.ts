@@ -28,6 +28,14 @@ const STAGE_TOOLS = [
 ];
 const MODE_LINE = /complete this stage independently.*end your reply.*delivery summary/i;
 
+/** Stage-token and admin contexts share guidance; only availableActions follows caller permissions. */
+function withoutActionList(value: unknown): unknown {
+  if (!value || typeof value !== "object" || !("rules" in value)) return value;
+  const rules = value.rules;
+  if (!rules || typeof rules !== "object") return value;
+  return { ...value, rules: Object.fromEntries(Object.entries(rules).filter(([key]) => key !== "availableActions")) };
+}
+
 afterEach(async () => {
   while (opened.length) {
     const item = opened.pop();
@@ -125,7 +133,7 @@ describe("inject folio mcp", () => {
       rejection: null, handoff: null,
     });
     expect(normal.artifacts).toEqual([expect.objectContaining({ label: "外链探针", href: "https://example.test/external-probe-9f3a" })]);
-    expect(await tool(normalToken ?? admin, "get_task_context", normalToken ? { mode: "stage" } : args)).toEqual(normal);
+    expect(withoutActionList(await tool(normalToken ?? admin, "get_task_context", normalToken ? { mode: "stage" } : args))).toEqual(withoutActionList(normal));
     await deliver("正常交付", normalToken);
 
     for (let round = 1; round <= 2; round++) {
@@ -145,8 +153,8 @@ describe("inject folio mcp", () => {
         currentRun: { id: current(), attempt: round + 1 }, handoff: null,
         rejection: { commentId: rejection.id, sourceRunId, sourceStageId: source!.id, sourceStageName: source!.name, actorName: rejection.actor_name, reason },
       });
-      if (newRunToken) expect(await tool(newRunToken, "get_task_context", { mode: "stage" })).toEqual(redone);
-      expect(await rest(newRunToken ?? admin)).toEqual(redone);
+      if (newRunToken) expect(withoutActionList(await tool(newRunToken, "get_task_context", { mode: "stage" }))).toEqual(withoutActionList(redone));
+      expect(withoutActionList(await rest(newRunToken ?? admin))).toEqual(withoutActionList(redone));
       await deliver(`重做交付 ${round}`, newRunToken);
       expect(await rest()).toMatchObject({ rejection: null, handoff: null });
     }
@@ -167,7 +175,7 @@ describe("inject folio mcp", () => {
         currentRun: { id: finalRun, candidateIndex: candidate }, rejection: null,
         handoff: { kind: "model_switch_respawn", fromCandidateIndex: candidate - 1, toCandidateIndex: candidate, reason: `${reason} Bearer [REDACTED]`, lastMessage: `${lastMessage} Bearer [REDACTED]`, previousAgentId },
       });
-      expect(await rest(replaceToken ?? admin)).toEqual(result);
+      expect(withoutActionList(await rest(replaceToken ?? admin))).toEqual(withoutActionList(result));
     }
     await deliver("换模型交付", replaceToken);
     expect(desk.store.runs.getStageRun(finalRun)?.delivery_summary).toBe("换模型交付");
@@ -259,26 +267,26 @@ describe("inject folio mcp", () => {
           };
           const context = await rest("stage");
           baseline ??= context;
-          expect(context).toEqual(baseline);
-          expect(await mcp("stage")).toEqual(baseline);
+          expect(withoutActionList(context)).toEqual(withoutActionList(baseline));
+          expect(withoutActionList(await mcp("stage"))).toEqual(withoutActionList(baseline));
           const bounded = await rest();
           defaultBaseline ??= bounded;
-          expect(bounded).toEqual(defaultBaseline);
+          expect(withoutActionList(bounded)).toEqual(withoutActionList(defaultBaseline));
           expect(bounded).toMatchObject({
             task: { id: taskId }, runs: expect.any(Array), comments: expect.any(Array),
             contextMeta: { mode: "default", budgetBytes: 48 * 1024 },
             readMore: { full: { tool: "get_task_context", taskId, mode: "full" } },
           });
-          expect(await mcp()).toEqual(bounded);
+          expect(withoutActionList(await mcp())).toEqual(withoutActionList(bounded));
           vi.useFakeTimers({ toFake: ["Date"] });
           vi.setSystemTime(new Date(desk.store.runs.getStageRun(runId!)!.started_at));
           try {
             const full = await rest("full");
             fullBaseline ??= full;
-            expect(full).toEqual(fullBaseline);
+            expect(withoutActionList(full)).toEqual(withoutActionList(fullBaseline));
             expect(full).toMatchObject({ task: { id: taskId }, runs: expect.any(Array), comments: expect.any(Array) });
             expect(full).not.toHaveProperty("readMore");
-            expect(await mcp("full")).toEqual(full);
+            expect(withoutActionList(await mcp("full"))).toEqual(withoutActionList(full));
           } finally { vi.useRealTimers(); }
         }
       }
@@ -1226,8 +1234,8 @@ describe("inject folio mcp", () => {
         for (const language of ["zh-CN", "en"]) {
           const { rest, mcp } = await readStage(bearer, language);
           baseline ??= rest;
-          expect(rest).toEqual(baseline);
-          expect(mcp).toEqual(baseline);
+          expect(withoutActionList(rest)).toEqual(withoutActionList(baseline));
+          expect(withoutActionList(mcp)).toEqual(withoutActionList(baseline));
         }
       }
       return baseline as {

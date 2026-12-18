@@ -230,7 +230,7 @@ describe("task update, delete, and start write the same rows from every entry", 
       expect((await start(desk, auth, token, "human", queued, {})).status).toBe(200);
       expect(desk.store.tasks.getTask(holder)?.workflow_state).toBe("running");
       expect(desk.store.tasks.getTask(queued)?.workflow_state).toBe("waiting_slot");
-      const moved = await update(desk, auth, token, entry, mover, { projectId: dest });
+      const moved = await update(desk, auth, token, entry, mover, { projectId: dest, keepBoundWorkflow: true });
       expect(moved.status, entry).toBe(200);
       expect(stored(desk.store, mover).project_id, entry).toBe(dest);
       expect(desk.store.tasks.getTask(mover)?.workflow_state, entry).toBe("waiting_slot");
@@ -240,7 +240,7 @@ describe("task update, delete, and start write the same rows from every entry", 
       observed.push({
         mover: comparableTask(stored(desk.store, mover)),
         queued: desk.store.tasks.getTask(queued)?.workflow_state,
-        updated: updatedActivity(desk.store, mover),
+        updated: activityOf(desk.store, mover, "project_moved"),
       });
     }
     expect(observed[1]!.mover).toEqual(observed[0]!.mover);
@@ -248,8 +248,11 @@ describe("task update, delete, and start write the same rows from every entry", 
     expect(observed[1]!.queued).toBe(observed[0]!.queued);
     expect(observed[2]!.queued).toBe(observed[0]!.queued);
     expect(observed[0]!.updated.actor_type).toBe("human");
-    expect(observed[1]!.updated).toMatchObject({ actor_type: "agent", actor_name: "管家", kind: "updated", body: "更新了任务。" });
-    expect(observed[2]!.updated).toMatchObject({ actor_type: "agent", actor_name: "管家", kind: "updated", body: "更新了任务。" });
+    expect(observed[0]!.updated.body).toContain("已绑定的阶段与执行环境未变更");
+    expect(observed[1]!.updated).toMatchObject({ actor_type: "agent", actor_name: "管家", kind: "project_moved" });
+    expect(observed[1]!.updated.body).toContain("仅将所属项目调整为「admin-满」");
+    expect(observed[2]!.updated).toMatchObject({ actor_type: "agent", actor_name: "管家", kind: "project_moved" });
+    expect(observed[2]!.updated.body).toContain("仅将所属项目调整为「tool-满」");
   });
 
   it("deletes through human and admin with the same attachment queue, wake, and slot release", async () => {
@@ -565,6 +568,18 @@ function comparableTask(row: Record<string, unknown>): Record<string, unknown> {
 function updatedActivity(store: FolioStore, taskId: string) {
   const row = store.collaboration.listActivity(taskId).find((item) => item.kind === "updated");
   if (!row) throw new Error("missing updated activity");
+  return {
+    actor_type: row.actor_type,
+    actor_name: row.actor_name,
+    kind: row.kind,
+    body: row.body,
+    created_at: row.created_at,
+  };
+}
+
+function activityOf(store: FolioStore, taskId: string, kind: string) {
+  const row = store.collaboration.listActivity(taskId).find((item) => item.kind === kind);
+  if (!row) throw new Error(`missing ${kind} activity`);
   return {
     actor_type: row.actor_type,
     actor_name: row.actor_name,

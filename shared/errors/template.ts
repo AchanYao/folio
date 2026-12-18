@@ -2,7 +2,14 @@ import type { ErrorCatalog } from "./types.js";
 
 /** Workflow template copy, template import/export, and stage configuration checks. */
 export const templateErrors = {
-  "template.preference_locked": { zh: "只有尚未绑定流程且未完成或关闭的任务才能修改模板偏好。", en: "Only open, unfinished tasks that have not bound a workflow can change their template preference." },
+  "template.preference_locked": {
+    zh: "只有尚未绑定流程且未完成或关闭的任务才能修改模板偏好。",
+    en: "Only open, unfinished tasks that have not bound a workflow can change their template preference.",
+    hint: {
+      zh: "任务已绑定阶段或已结束。调整尚未开始的后续阶段请用 patch_task_workflow；同步模板更新请先 preview_task_template_migration 再 migrate_task_template；要换其他模板请关闭本任务后重建。",
+      en: "The task has bound stages or has ended. Use patch_task_workflow to change later unstarted stages; to sync template updates, call preview_task_template_migration and then migrate_task_template; to use another template, close this task and create a new one.",
+    },
+  },
   "template.plan_token": { zh: "缺少或无效的迁移预览令牌（planToken）。", en: "The migration preview token (planToken) is missing or invalid." },
   "template.stale_plan": { zh: "预览已过期：模板、任务状态或解锁关联已变化，请重新预览后再确认。", en: "The preview expired because the template, task state, or unlock links changed. Preview again before confirming." },
   "template.migration_scope": { zh: "迁移已改为统一 Patch，不再接受 scope（full、prompts_only、tail 均已移除）。请省略 scope 后重新预览。", en: "Template migration now uses one patch plan. full, prompts_only, and tail were removed. Omit scope and preview again." },

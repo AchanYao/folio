@@ -1,4 +1,5 @@
 import { selectPendingStage } from "@shared/pending-stage.js";
+import { renderErrorHint } from "@shared/errors.js";
 import type { CloseTaskResult } from "@shared/dto/task.js";
 import { newId } from "../../crypto.js";
 import { HttpError, httpError } from "../../errors.js";
@@ -6,7 +7,7 @@ import type { FolioStore } from "../../store/index.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
 import type { StartWorktree } from "../../project-fields.js";
-import { stageEnvMissingText } from "../../stage-env.js";
+import { stageEnvMissingFields, stageEnvMissingText } from "../../stage-env.js";
 import { performAttachExternalSession, type AttachContext, type AttachSessionInput, type AttachSessionResult } from "../attach-session.js";
 import type { WorkflowPaseoPort } from "../ports/paseo.js";
 import { ensureSetupTaskEnvironment } from "../setup-task.js";
@@ -294,7 +295,11 @@ export class WorkflowEngine {
           const gaps = stageEnvGaps(stage, project);
           if (gaps.length > 0) {
             const copy = stageEnvMissingText(gaps);
-            throw new HttpError(400, "stage_env_missing", copy.zh, undefined, copy.en);
+            const params = { fields: stageEnvMissingFields(gaps) };
+            const error = new HttpError(400, "stage_env_missing", copy.zh, renderErrorHint("workflow.stage_env_missing", "zh", params), copy.en);
+            error.errorKey = "workflow.stage_env_missing";
+            error.errorParams = params;
+            throw error;
           }
         }
       }

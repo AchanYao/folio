@@ -8,6 +8,7 @@ import type { AssociationDto, ConnectionDto, DispatchDto } from "@shared/dto/con
 import type { ProjectDto, TaskDto } from "@shared/dto/task";
 import type { TaskStageDto, WorkflowTemplateDto } from "@shared/dto/workflow";
 import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { Select } from "@/components/ui/select";
 import { api } from "@/lib/api";
@@ -46,6 +47,7 @@ export function PropertiesPanel({
   const [statusEdit, setStatusEdit] = useState<string | null>(null);
   const [templateEdit, setTemplateEdit] = useState<string | null>(null);
   const [projectEdit, setProjectEdit] = useState(task.projectId);
+  const [pendingProjectMove, setPendingProjectMove] = useState<Record<string, unknown> | null>(null);
   const [worktreeMode, setWorktreeMode] = useState<WorktreeMode>(taskWorktreeMode(task.worktreeEnabled));
   const [worktreeBase, setWorktreeBase] = useState(task.worktreeBase ?? "");
   const worktreeModeTouched = useRef(false);
@@ -65,17 +67,7 @@ export function PropertiesPanel({
     connection.freshness === "live" ? connection.agents.map((agent) => ({ connection, agent })) : [],
   );
 
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const body: Record<string, unknown> = {
-      title: form.get("title"),
-      projectId: form.get("projectId"),
-      description: form.get("description"),
-      nextAction: form.get("nextAction"),
-      acceptanceCriteria: form.get("acceptanceCriteria"),
-      priority: form.get("priority"),
-    };
+  async function submit(body: Record<string, unknown>) {
     if (!locked && statusEdit && statusEdit !== task.status) body.status = statusEdit;
     if (unboundEditable && templateEdit !== null) body.templateId = templateEdit || null;
     if (unboundEditable && worktreeModeTouched.current) body.worktreeEnabled = taskWorktreePayload(worktreeMode, worktreeBase).worktreeEnabled;
@@ -90,6 +82,24 @@ export function PropertiesPanel({
     } catch (err) {
       setError(errorText(err));
     } finally { op.end(); }
+  }
+
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const body: Record<string, unknown> = {
+      title: form.get("title"),
+      projectId: form.get("projectId"),
+      description: form.get("description"),
+      nextAction: form.get("nextAction"),
+      acceptanceCriteria: form.get("acceptanceCriteria"),
+      priority: form.get("priority"),
+    };
+    if (stages.length > 0 && body.projectId !== task.projectId) {
+      setPendingProjectMove(body);
+      return;
+    }
+    void submit(body);
   }
 
   async function act(path: string, body?: unknown, method = "POST") {
@@ -107,6 +117,21 @@ export function PropertiesPanel({
   return (
     <section className="section">
       {error ? <p className="note bad">{display(error, language)}</p> : null}
+      <Dialog
+        open={pendingProjectMove !== null}
+        onOpenChange={(open) => { if (!open) setPendingProjectMove(null); }}
+        title={t("changeProjectConfirmTitle")}
+        description={t("changeProjectConfirmDescription")}
+      >
+        <div className="detail-actions">
+          <Button type="button" variant="outline" disabled={op.pending} onClick={() => setPendingProjectMove(null)}>{t("cancel")}</Button>
+          <Button type="button" disabled={op.pending} onClick={() => {
+            const next = pendingProjectMove;
+            setPendingProjectMove(null);
+            if (next) void submit({ ...next, keepBoundWorkflow: true });
+          }}>{t("confirmProjectChange")}</Button>
+        </div>
+      </Dialog>
       {editing && !closed ? <form className="form-grid" onSubmit={save}>
         <Field label={t("title")}><input name="title" defaultValue={task.title} /></Field>
         <div className="split">

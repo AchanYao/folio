@@ -25,3 +25,13 @@ export function stageEnvMissingText(gaps: readonly StageEnvGap[]): { zh: string;
     en: `${present.map((gap) => COPY[gap].en).join("; ")}. Or move the task to another project that already has this environment.`,
   };
 }
+
+/** Config field names for the missing gaps, matching project and stage DTO keys. */
+export function stageEnvMissingFields(gaps: readonly StageEnvGap[]): string {
+  const fields: Record<StageEnvGap, string> = {
+    connection: "connectionId",
+    cwd: "cwd",
+    model: "modelCandidates",
+  };
+  return ORDER.filter((gap) => gaps.includes(gap)).map((gap) => fields[gap]).join(", ");
+}

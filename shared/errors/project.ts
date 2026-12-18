@@ -11,7 +11,14 @@ export const projectErrors = {
   "project.root_taken": { zh: "这台宿主机上已有使用该根目录的项目，没有新增或覆盖。", en: "This host already has a project with that root directory. Nothing was added or overwritten." },
   "template.row_missing": { zh: "模板没有写上。", en: "No template was provided." },
   "template.preset_missing": { zh: "预设模板没有写上。", en: "Preset template was not provided." },
-  "template.none_available": { zh: "没有可用流程模板，请先选择模板。", en: "No workflow template is configured. Choose a template first." },
+  "template.none_available": {
+    zh: "没有可用流程模板，请先选择模板。",
+    en: "No workflow template is configured. Choose a template first.",
+    hint: {
+      zh: "目标项目未配置默认模板。可在 start_workflow 传 templateId 或自定义 stages，或先为项目配置默认模板。",
+      en: "The target project has no default template. Pass templateId or custom stages to start_workflow, or configure a default template for the project first.",
+    },
+  },
   "template.stage_token_forbidden": { zh: "阶段令牌不能导入或导出流程模板。", en: "Stage tokens cannot import or export workflow templates." },
   "template.content_too_large": { zh: "模板内容不能超过 1 MiB。", en: "Template content cannot exceed 1 MiB." },
   "template.draft_too_large": { zh: "模板草稿 JSON 不能超过 2 MiB。", en: "The template draft JSON cannot exceed 2 MiB." },
