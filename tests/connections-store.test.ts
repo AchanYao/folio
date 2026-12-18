@@ -22,6 +22,7 @@ const removedMethods = [
   "updateConnection",
   "deleteConnection",
   "replaceObservations",
+  "syncObservations",
   "listObservations",
   "getObservation",
   "clearObservations",
@@ -49,6 +50,12 @@ function connection(id: string, createdAt: string): ConnectionRow {
 
 function observation(connectionId: string, agentId: string, payload: string): ObservationRow {
   return { connection_id: connectionId, agent_id: agentId, payload_json: payload, observed_at: "2026-01-01T00:00:00.000Z" };
+}
+
+function queryCounts(desk: FolioStore): { insert: number; update: number; delete: number } {
+  const snapshot = desk.observability.registry.snapshot();
+  const count = (op: string) => snapshot["folio_db_queries_total"]?.series.find((entry) => entry.labels.op === op)?.value ?? 0;
+  return { insert: count("insert"), update: count("update"), delete: count("delete") };
 }
 
 function provider(id: string): ModelCatalogProvider {
@@ -114,6 +121,40 @@ it("keeps connections and observations on ConnectionsStore, including the FolioS
   expect(mounted.connections.listObservations(newer.id)).toEqual([]);
   const template = mounted.desk.db.prepare("SELECT catalog_connection_id FROM workflow_templates WHERE id = ?").get("tpl_1") as { catalog_connection_id: string | null };
   expect(template.catalog_connection_id).toBeNull();
+});
+
+it("syncs observations incrementally: no-op is zero SQL, upserts touch only changed rows, deletes are per agent", () => {
+  const { desk, connections: direct } = deskWith("direct");
+  const row = connection("con_sync", "2026-01-01T00:00:00.000Z");
+  direct.insertConnection(row);
+  const first = observation(row.id, "agt_1", "{\"n\":1}");
+  const second = observation(row.id, "agt_2", "{\"n\":2}");
+
+  const before = queryCounts(desk);
+  direct.syncObservations(row.id, { upserts: [], deleteAgentIds: [] });
+  expect(queryCounts(desk)).toEqual(before);
+
+  direct.syncObservations(row.id, { upserts: [first, second], deleteAgentIds: [] });
+  expect(queryCounts(desk)).toEqual({ ...before, insert: before.insert + 2 });
+  expect(direct.listObservations(row.id)).toHaveLength(2);
+
+  const afterInsert = queryCounts(desk);
+  direct.syncObservations(row.id, { upserts: [], deleteAgentIds: [] });
+  expect(queryCounts(desk)).toEqual(afterInsert);
+
+  const updated = { ...first, payload_json: "{\"n\":10}", observed_at: "2026-01-02T00:00:00.000Z" };
+  direct.syncObservations(row.id, { upserts: [updated], deleteAgentIds: [] });
+  expect(direct.listObservations(row.id)).toEqual([updated, second]);
+  const afterUpdate = queryCounts(desk);
+  expect(afterUpdate.insert).toBe(afterInsert.insert + 1);
+  expect(afterUpdate.delete).toBe(afterInsert.delete);
+
+  direct.syncObservations(row.id, { upserts: [], deleteAgentIds: ["agt_1"] });
+  expect(direct.listObservations(row.id)).toEqual([second]);
+  expect(queryCounts(desk).delete).toBe(afterUpdate.delete + 1);
+
+  direct.syncObservations(row.id, { upserts: [], deleteAgentIds: ["agt_2"] });
+  expect(direct.listObservations(row.id)).toEqual([]);
 });
 
 it("reserves catalog fetches and rejects stale or mismatched writes from either entry", () => {

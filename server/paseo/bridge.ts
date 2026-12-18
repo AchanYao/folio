@@ -13,6 +13,7 @@ import type { BranchSuggestions } from "./official.js";
 import type { ScheduleCreateInput, ScheduleRecordRaw, ScheduleUpdateInput } from "./schedule-session.js";
 import { presentRun, presentSchedule, presentSummary } from "./schedule-view.js";
 import { relayPlace } from "./target.js";
+import { DEFAULT_OBSERVATION_FLUSH_MS, latestObservedAt, ObservationSync, redactAgentSnapshot } from "./observation-sync.js";
 import type { CreateAgentOptions, CreatedAgent, CreationInspectResult, PaseoCatalog, PaseoPort, PromptTurn, ProviderSwitchCall, SetupHistoryListing, SwitchAgentModelOptions, SwitchAgentProviderOptions, TimelineExcerpt, WaitReceipt, WorkflowConnectionState } from "../domain/ports/paseo.js";
 
 type AgentView = NormalizedAgent & {
@@ -100,6 +101,7 @@ type PaseoBridgeOptions = {
   retryBaseMs?: number;
   retryMaxMs?: number;
   scheduleListTimeoutMs?: number;
+  observationFlushMs?: number;
 };
 
 export class PaseoBridge implements PaseoPort {
@@ -112,6 +114,7 @@ export class PaseoBridge implements PaseoPort {
   private retryBaseMs: number;
   private retryMaxMs: number;
   private scheduleListTimeoutMs: number;
+  private observations: ObservationSync;
   private closed = false;
 
   constructor(
@@ -124,6 +127,13 @@ export class PaseoBridge implements PaseoPort {
     this.retryBaseMs = Math.max(10, options.retryBaseMs ?? RETRY_BASE_MS);
     this.retryMaxMs = Math.max(this.retryBaseMs, options.retryMaxMs ?? RETRY_MAX_MS);
     this.scheduleListTimeoutMs = Math.max(1, options.scheduleListTimeoutMs ?? 8_000);
+    this.observations = new ObservationSync({
+      store,
+      flushMs: Math.max(1, options.observationFlushMs ?? DEFAULT_OBSERVATION_FLUSH_MS),
+      canWrite: (id) => this.observationTargetCurrent(id),
+      canFlushTimer: (id, watchGen) => !this.closed && this.observationTargetCurrent(id)
+        && this.runtimes.get(id)?.watchGen === watchGen,
+    });
   }
 
   track(work: Promise<void>): void {
@@ -140,6 +150,7 @@ export class PaseoBridge implements PaseoPort {
   }
 
   async shutdown(): Promise<void> {
+    for (const id of this.runtimes.keys()) this.observations.flush(id);
     this.closed = true;
     await Promise.all([...this.runtimes.keys()].map((id) => this.unwatch(id, false)));
   }
@@ -172,9 +183,11 @@ export class PaseoBridge implements PaseoPort {
       throw new Error("missing connection");
     }
     const runtime = this.runtimes.get(id);
-    const stored = this.store.connections.listObservations(id);
+    const stored = !runtime || (runtime.agents.size === 0 && !runtime.snapshotReady) || runtime.observedAt === null
+      ? this.store.connections.listObservations(id)
+      : [];
     const agents = runtime && runtime.agents.size > 0 ? [...runtime.agents.values()] : stored.map((row) => JSON.parse(row.payload_json) as NormalizedAgent);
-    const observedAt = runtime?.observedAt ?? stored[0]?.observed_at ?? null;
+    const observedAt = runtime?.observedAt ?? latestObservedAt(stored);
     const connectionPhase = runtime?.connection ?? "idle";
     const subscription = runtime?.subscription ?? "none";
     const ever = agents.length > 0 || Boolean(observedAt);
@@ -185,6 +198,7 @@ export class PaseoBridge implements PaseoPort {
         : "stale";
     const transport = connection.transport === "relay" ? "relay" : "direct";
     const place = transport === "relay" ? relayPlace(connection.url) : connection.url;
+    const known = this.secrets.allValues();
     return {
       id: connection.id,
       name: connection.name,
@@ -205,7 +219,7 @@ export class PaseoBridge implements PaseoPort {
       lastError: runtime?.lastError ?? null,
       compatWarning: runtime?.compatWarning ?? null,
       agents: agents.map((agent) => {
-        const safe = this.redactAgent(agent);
+        const safe = redactAgentSnapshot(agent, known);
         const liveness = deriveLiveness({
           connection: connectionPhase,
           subscription,
@@ -332,6 +346,7 @@ export class PaseoBridge implements PaseoPort {
       }
       return;
     }
+    this.observations.reset(id);
     runtime.watchGen += 1;
     this.clearRetry(runtime);
     runtime.retryAttempt = 0;
@@ -366,7 +381,7 @@ export class PaseoBridge implements PaseoPort {
     if (!connection || (runtime && runtime.endpointGeneration !== connection.endpoint_generation)) return null;
     if (!runtime?.session || runtime.connection !== "connected") {
       const stored = this.store.connections.getObservation(connectionId, agentId);
-      return stored ? this.redactAgent(JSON.parse(stored.payload_json) as NormalizedAgent) : null;
+      return stored ? redactAgentSnapshot(JSON.parse(stored.payload_json) as NormalizedAgent, this.secrets.allValues()) : null;
     }
     const watchGen = runtime.watchGen;
     const endpointGeneration = runtime.endpointGeneration;
@@ -375,9 +390,9 @@ export class PaseoBridge implements PaseoPort {
     const current = this.store.connections.getConnection(connectionId);
     if (!still || still.watchGen !== watchGen || !current || current.endpoint_generation !== endpointGeneration) return null;
     if (!fresh) return null;
-    const clean = this.redactAgent(fresh);
+    const clean = redactAgentSnapshot(fresh, this.secrets.allValues());
     still.agents.set(clean.id, clean);
-    this.persist(connectionId, still);
+    this.observations.persistAgent(connectionId, clean, new Date().toISOString());
     return clean;
   }
 
@@ -413,7 +428,7 @@ export class PaseoBridge implements PaseoPort {
       subscription: runtime.subscription,
       snapshotReady: runtime.snapshotReady,
       endpointMatched,
-      liveAgent: agent ? this.redactAgent(agent) : null,
+      liveAgent: agent ? redactAgentSnapshot(agent, this.secrets.allValues()) : null,
     };
   }
 
@@ -450,7 +465,7 @@ export class PaseoBridge implements PaseoPort {
       throw liveReadError("unknown", "查证期间连接已断开，代理状态未知。");
     }
     if (!fresh) return null;
-    return this.redactAgent(fresh);
+    return redactAgentSnapshot(fresh, this.secrets.allValues());
   }
 
   /**
@@ -466,10 +481,10 @@ export class PaseoBridge implements PaseoPort {
     if (runtime.endpointGeneration !== connection.endpoint_generation) return;
     this.applyConnectionState(connectionId, runtime.session.getConnectionState());
     if (runtime.connection !== "connected" || !runtime.snapshotReady) return;
-    const clean = this.redactAgent(agent);
+    const clean = redactAgentSnapshot(agent, this.secrets.allValues());
     runtime.agents.set(clean.id, clean);
     runtime.observedAt = new Date().toISOString();
-    this.persist(connectionId, runtime);
+    this.observations.persistAgent(connectionId, clean, runtime.observedAt);
   }
 
   async send(
@@ -1055,6 +1070,7 @@ export class PaseoBridge implements PaseoPort {
     let runtime = this.runtimes.get(id);
     if (!runtime) {
       const stored = this.store.connections.listObservations(id);
+      this.observations.hydrate(id, stored);
       runtime = {
         session: null,
         release: null,
@@ -1062,7 +1078,7 @@ export class PaseoBridge implements PaseoPort {
         snapshotReady: false,
         announced: false,
         subscription: "none",
-        observedAt: stored[0]?.observed_at ?? null,
+        observedAt: latestObservedAt(stored),
         agents: new Map(stored.map((row) => [row.agent_id, JSON.parse(row.payload_json) as NormalizedAgent])),
         lastError: null,
         compatWarning: null,
@@ -1075,6 +1091,12 @@ export class PaseoBridge implements PaseoPort {
       this.runtimes.set(id, runtime);
     }
     return runtime;
+  }
+
+  private observationTargetCurrent(id: string): boolean {
+    const runtime = this.runtimes.get(id);
+    const connection = this.store.connections.getConnection(id);
+    return Boolean(runtime && connection && runtime.endpointGeneration === connection.endpoint_generation);
   }
 
   private clearRetry(runtime: Runtime): void {
@@ -1196,12 +1218,14 @@ export class PaseoBridge implements PaseoPort {
     if (!current || current.endpoint_generation !== runtime.endpointGeneration) return;
     this.applyConnectionState(id, runtime.session.getConnectionState());
     if (!complete && !runtime.snapshotReady) return;
-    const clean = agents.map((agent) => this.redactAgent(agent));
+    const known = this.secrets.allValues();
+    const clean = agents.map((agent) => redactAgentSnapshot(agent, known));
     runtime.agents = new Map(clean.map((agent) => [agent.id, agent]));
     runtime.observedAt = new Date().toISOString();
     runtime.subscription = subscription;
     runtime.snapshotReady = runtime.connection === "connected";
-    this.persist(id, runtime);
+    this.observations.applySnapshot(id, clean, runtime.observedAt, watchGen);
+    if (runtime.connection !== "connected") this.observations.flush(id);
     this.emitWorkflowState(id);
     const snapshot = clean;
     for (const listener of this.agentListeners) {
@@ -1213,40 +1237,12 @@ export class PaseoBridge implements PaseoPort {
     }
   }
 
-  private persist(id: string, runtime: Runtime): void {
-    const observedAt = runtime.observedAt ?? new Date().toISOString();
-    this.store.connections.replaceObservations(
-      id,
-      [...runtime.agents.values()].map((agent) => ({
-        connection_id: id,
-        agent_id: agent.id,
-        payload_json: JSON.stringify(this.redactAgent(agent)),
-        observed_at: observedAt,
-      })),
-    );
-  }
-
   private rememberServerId(id: string, session: DeskSession, endpointGeneration: number): void {
     const next = session.getServerId?.()?.trim() ?? "";
     const current = this.store.connections.getConnection(id);
     if (!current || current.endpoint_generation !== endpointGeneration) return;
     if (!next || current.server_id === next) return;
     this.store.connections.updateConnection(id, { server_id: next, updated_at: new Date().toISOString() });
-  }
-
-  private redactAgent(agent: NormalizedAgent): NormalizedAgent {
-    const known = this.secrets.allValues();
-    const clean = (value: string | null): string | null => (value == null ? value : redactSensitiveText(value, known));
-    return {
-      ...agent,
-      lastError: clean(agent.lastError),
-      pendingPermissions: agent.pendingPermissions.map((item) => ({
-        ...item,
-        name: redactSensitiveText(item.name, known),
-        title: clean(item.title),
-        description: clean(item.description),
-      })),
-    };
   }
 
   private poll(id: string): void {
@@ -1298,6 +1294,7 @@ export class PaseoBridge implements PaseoPort {
     const replaced = next === "connected" && runtime.connection === "connected" && runtime.sdkEpoch !== undefined
       && state.epoch !== undefined && runtime.sdkEpoch !== state.epoch;
     const invalidated = replaced || (runtime.connection === "connected" && next !== "connected");
+    if (invalidated) this.observations.flush(id);
     runtime.connection = next;
     runtime.sdkEpoch = state.epoch;
     runtime.sdkAttempt = state.attempt;

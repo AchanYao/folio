@@ -43,6 +43,7 @@ export function openFolio(
     timerPollMs?: number;
     createConfirmDelaysMs?: number[];
     scheduleListTimeoutMs?: number;
+    observationFlushMs?: number;
     slowRequestMs?: number;
     slowQueryMs?: number;
     slowTransactionMs?: number;
@@ -70,6 +71,7 @@ export function openFolio(
   const secrets = new ConnectionSecrets(path.join(dataDir, "secrets.json"));
   const bridge = new PaseoBridge(store, secrets, extras?.opener ?? openLiveSession, {
     ...(extras?.scheduleListTimeoutMs === undefined ? {} : { scheduleListTimeoutMs: extras.scheduleListTimeoutMs }),
+    ...(extras?.observationFlushMs === undefined ? {} : { observationFlushMs: extras.observationFlushMs }),
   });
   observability.onScrape(() => {
     const counts: Record<string, number> = {};

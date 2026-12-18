@@ -106,6 +106,28 @@ export class ConnectionsStore {
     tx();
   }
 
+  /**
+   * Incremental snapshot write. No change means no SQL and no transaction;
+   * otherwise only the named rows are upserted or deleted.
+   */
+  syncObservations(connectionId: string, change: { upserts: ObservationRow[]; deleteAgentIds: string[] }): void {
+    if (change.upserts.length === 0 && change.deleteAgentIds.length === 0) return;
+    const tx = this.db.transaction(() => {
+      if (change.upserts.length > 0) {
+        const upsert = this.db.prepare(
+          `INSERT INTO agent_observations(connection_id, agent_id, payload_json, observed_at) VALUES (?, ?, ?, ?)
+           ON CONFLICT(connection_id, agent_id) DO UPDATE SET payload_json = excluded.payload_json, observed_at = excluded.observed_at`,
+        );
+        for (const row of change.upserts) upsert.run(row.connection_id, row.agent_id, row.payload_json, row.observed_at);
+      }
+      if (change.deleteAgentIds.length > 0) {
+        const remove = this.db.prepare("DELETE FROM agent_observations WHERE connection_id = ? AND agent_id = ?");
+        for (const agentId of change.deleteAgentIds) remove.run(connectionId, agentId);
+      }
+    });
+    tx();
+  }
+
   listObservations(connectionId: string): ObservationRow[] {
     return this.db
       .prepare("SELECT * FROM agent_observations WHERE connection_id = ?")
