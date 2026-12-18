@@ -26,7 +26,11 @@ export class WorkflowObservations {
   private closed = false;
   private unsubscribers: Array<() => void>;
 
-  constructor(private bridge: WorkflowObservationPaseoPort, private publish: (event: WorkflowObservation) => void | Promise<void>) {
+  constructor(
+    private bridge: WorkflowObservationPaseoPort,
+    private publish: (event: WorkflowObservation) => void | Promise<void>,
+    private hooks?: { onReconnect?: () => void },
+  ) {
     this.unsubscribers = [
       bridge.onWorkflowConnectionState((connectionId, state) => {
         const previous = this.links.get(connectionId);
@@ -34,6 +38,9 @@ export class WorkflowObservations {
         const generation = (previous?.generation ?? 0) + (previous?.phase !== state.phase || previous?.ready && !state.ready ? 1 : 0);
         this.links.set(connectionId, { ...state, generation });
         if (state.ready && !previous?.ready) this.firstDirectory.add(connectionId);
+        if (previous && (previous.ready && !state.ready || previous.phase === "connected" && state.phase !== "connected")) {
+          this.hooks?.onReconnect?.();
+        }
         if (!previous || previous.generation !== generation) {
           const reason = state.reason ? this.safe(state.reason) : null;
           const code = reason?.match(/\bcode\s*[=:]?\s*(1\d{3})\b/i)?.[1];

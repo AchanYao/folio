@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
+import { routePath } from "hono/route";
 import { FOLIO_LANGUAGE_HEADER, SUGGESTED_DAEMON_URL } from "@shared/dto/common.js";
 import { mountAgentApi } from "./api/agent/rest.js";
 import { mountHumanAttachmentsApi } from "./api/human/attachments.js";
@@ -29,6 +30,7 @@ export type { FolioAppOptions };
 export function createApp(opts: FolioAppOptions): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   const waitTimeoutMs = opts.waitTimeoutMs ?? 10 * 60 * 1000;
+  const observability = opts.store.observability;
 
   app.onError((error, c) => {
     const language = c.get("requestLanguage") ?? LEGACY_LANGUAGE;
@@ -40,23 +42,41 @@ export function createApp(opts: FolioAppOptions): Hono<AppEnv> {
   });
 
   app.use("*", async (c, next) => {
-    const pathname = c.req.path;
-    if (pathname.startsWith("/api/agent/")) {
-      c.set("requestLanguage", AGENT_LANGUAGE);
-    } else if (pathname.startsWith("/api/") && !pathname.startsWith("/api/hooks/")) {
-      c.set("requestLanguage", requestLanguage(c.req.header(FOLIO_LANGUAGE_HEADER)));
+    const method = normalizeMethod(c.req.method);
+    const started = performance.now();
+    let status = 500;
+    observability.httpRequestStarted();
+    try {
+      const pathname = c.req.path;
+      if (pathname.startsWith("/api/agent/")) {
+        c.set("requestLanguage", AGENT_LANGUAGE);
+      } else if (pathname.startsWith("/api/") && !pathname.startsWith("/api/hooks/")) {
+        c.set("requestLanguage", requestLanguage(c.req.header(FOLIO_LANGUAGE_HEADER)));
+      }
+      c.header("X-Content-Type-Options", "nosniff");
+      c.set("allowedHosts", opts.allowedHosts);
+      c.header("Referrer-Policy", "no-referrer");
+      c.header("X-Frame-Options", "DENY");
+      c.header("Cache-Control", "no-store");
+      const urlHost = new URL(c.req.url).hostname;
+      const headerHost = c.req.header("host");
+      if (!isAcceptedRequestHost(urlHost, opts.allowedHosts) || (headerHost && !isAcceptedRequestHost(headerHost, opts.allowedHosts))) {
+        throw httpError(403, "loopback_only", "http.loopback_only");
+      }
+      await next();
+      status = c.res?.status ?? 404;
+    } catch (error) {
+      status = error instanceof HttpError ? error.status : 500;
+      throw error;
+    } finally {
+      observability.httpRequestFinished();
+      observability.observeHttpRequest({
+        method,
+        route: metricRoute(c),
+        status,
+        durationMs: performance.now() - started,
+      });
     }
-    c.header("X-Content-Type-Options", "nosniff");
-    c.set("allowedHosts", opts.allowedHosts);
-    c.header("Referrer-Policy", "no-referrer");
-    c.header("X-Frame-Options", "DENY");
-    c.header("Cache-Control", "no-store");
-    const urlHost = new URL(c.req.url).hostname;
-    const headerHost = c.req.header("host");
-    if (!isAcceptedRequestHost(urlHost, opts.allowedHosts) || (headerHost && !isAcceptedRequestHost(headerHost, opts.allowedHosts))) {
-      throw httpError(403, "loopback_only", "http.loopback_only");
-    }
-    await next();
   });
 
   app.get("/health", (c) => c.json({ ok: true, demo: opts.demo, sdk: opts.sdkVersion }));
@@ -93,6 +113,19 @@ export function createApp(opts: FolioAppOptions): Hono<AppEnv> {
 
   if (opts.serveClient && opts.clientDir) mountClient(app, opts.clientDir);
   return app;
+}
+
+function normalizeMethod(method: string): string {
+  const upper = method.toUpperCase();
+  return ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].includes(upper) ? upper : "OTHER";
+}
+
+function metricRoute(c: Context<AppEnv>): string {
+  const pathname = c.req.path;
+  const apiPath = pathname === "/api" || pathname.startsWith("/api/") || pathname === "/health";
+  const matched = routePath(c);
+  if (!matched || matched.includes("*")) return apiPath ? "unmatched" : "static";
+  return matched;
 }
 
 function mountClient(app: Hono<AppEnv>, clientDir: string): void {

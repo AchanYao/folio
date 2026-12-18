@@ -43,6 +43,8 @@ describe("server config contract", () => {
       "FOLIO_S3_PREFIX",
       "FOLIO_S3_FORCE_PATH_STYLE",
       "FOLIO_S3_ENDPOINT",
+      "FOLIO_METRICS_PORT",
+      "FOLIO_METRICS_BIND",
     ]);
     for (const entry of Object.values(SERVER_ENV_CONTRACT)) expect(entry.aliases).toEqual([]);
     expect(loadStartupConfig({ DESK_URL: "1" }).port).toEqual({ ok: true, value: DEFAULT_PORT });

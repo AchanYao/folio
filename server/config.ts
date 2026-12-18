@@ -30,6 +30,8 @@ export const SERVER_ENV_CONTRACT = {
   FOLIO_S3_PREFIX: { aliases: [] as readonly string[] },
   FOLIO_S3_FORCE_PATH_STYLE: { aliases: [] as readonly string[] },
   FOLIO_S3_ENDPOINT: { aliases: [] as readonly string[] },
+  FOLIO_METRICS_PORT: { aliases: [] as readonly string[] },
+  FOLIO_METRICS_BIND: { aliases: [] as readonly string[] },
 };
 
 export type ServerEnvName = keyof typeof SERVER_ENV_CONTRACT;
@@ -56,10 +58,16 @@ export type StartupConfig = {
   env: NodeJS.ProcessEnv;
   listen: ListenHostResult;
   port: { ok: true; value: number } | { ok: false; message: string };
+  metrics: MetricsStartupConfig;
   dev: boolean;
   /** `DESK_DATA_DIR` before applying the default directory. Empty string stays empty. */
   rawDataDir: string | undefined;
 };
+
+export type MetricsStartupConfig =
+  | { enabled: false }
+  | { enabled: true; ok: true; port: number; host: string }
+  | { enabled: true; ok: false; message: string };
 
 export type ServerOpenConfig = {
   demo: boolean;
@@ -91,15 +99,17 @@ function serverEnv(env: NodeJS.ProcessEnv, name: ServerEnvName): string | undefi
 /** Listen, port, and dev flags. Does not reject `DESK_PORT=0` callers of `openFolio`, and does not throw on storage or web URL. */
 export function loadStartupConfig(env: NodeJS.ProcessEnv = readProcessEnv()): StartupConfig {
   const port = Number(serverEnv(env, "DESK_PORT") ?? DEFAULT_PORT);
+  const portResult = Number.isInteger(port) && port >= 1 && port <= 65535
+    ? { ok: true as const, value: port }
+    : { ok: false as const, message: PORT_ERROR };
   return {
     env,
     listen: resolveListenHost({
       DESK_BIND: serverEnv(env, "DESK_BIND"),
       DESK_CONTAINER: serverEnv(env, "DESK_CONTAINER"),
     }),
-    port: Number.isInteger(port) && port >= 1 && port <= 65535
-      ? { ok: true, value: port }
-      : { ok: false, message: PORT_ERROR },
+    port: portResult,
+    metrics: loadMetricsConfig(env, portResult.ok ? portResult.value : undefined),
     dev: serverEnv(env, "DESK_DEV") === "1",
     rawDataDir: serverEnv(env, "DESK_DATA_DIR"),
   };
@@ -109,6 +119,29 @@ export function loadStartupConfig(env: NodeJS.ProcessEnv = readProcessEnv()): St
 export function assertStartupRuntime(env: NodeJS.ProcessEnv): void {
   readAttachmentConfig(env);
   resolvePaseoWebBaseUrl({ FOLIO_PASEO_WEB_URL: serverEnv(env, "FOLIO_PASEO_WEB_URL") });
+  const metrics = loadMetricsConfig(env);
+  if (metrics.enabled && !metrics.ok) throw new Error(metrics.message);
+}
+
+/** Independent metrics listener configuration. Disabled unless FOLIO_METRICS_PORT is non-empty. */
+export function loadMetricsConfig(env: NodeJS.ProcessEnv, mainPort?: number): MetricsStartupConfig {
+  const raw = serverEnv(env, "FOLIO_METRICS_PORT");
+  const trimmed = raw?.trim() ?? "";
+  if (!trimmed) return { enabled: false };
+  const port = /^\d+$/.test(trimmed) ? Number(trimmed) : Number.NaN;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    return { enabled: true, ok: false, message: "[folio] FOLIO_METRICS_PORT 不是有效端口。" };
+  }
+  const deskPort = mainPort ?? Number(serverEnv(env, "DESK_PORT") ?? DEFAULT_PORT);
+  if (Number.isInteger(deskPort) && deskPort === port) {
+    return { enabled: true, ok: false, message: "[folio] FOLIO_METRICS_PORT 不能与 DESK_PORT 相同。" };
+  }
+  const listen = resolveListenHost({
+    DESK_BIND: serverEnv(env, "FOLIO_METRICS_BIND"),
+    DESK_CONTAINER: serverEnv(env, "DESK_CONTAINER"),
+  });
+  if (!listen.ok) return { enabled: true, ok: false, message: listen.message.replace("[folio] ", "[folio] FOLIO_METRICS_BIND：") };
+  return { enabled: true, ok: true, port, host: listen.host };
 }
 
 /** Instance opening values. Does not apply listen-host rejection or the 1..65535 port check. */

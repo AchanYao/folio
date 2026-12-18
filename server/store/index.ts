@@ -1,6 +1,9 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
+import { performance } from "node:perf_hooks";
 import Database from "better-sqlite3";
+import { createObservability, type Observability } from "../observability/index.js";
+import type { SqlMeta } from "../observability/logging.js";
 import { AdminAuditStore } from "./audit.js";
 import { AuthStore } from "./auth.js";
 import { CollaborationStore } from "./collaboration.js";
@@ -20,6 +23,7 @@ import { presentTaskEvent, type TaskEventDto, type TaskEventRow } from "../domai
 
 export class FolioStore {
   readonly db: Database.Database;
+  readonly observability: Observability;
   readonly settings: SettingsStore;
   readonly audit: AdminAuditStore;
   readonly auth: AuthStore;
@@ -37,14 +41,18 @@ export class FolioStore {
   private knownSecretSource: () => readonly string[] = () => [];
   private commitLayers: Array<{ events: TaskEventRow[]; readyTaskIds: string[] }> = [];
   private commitListeners = new Set<(batch: { events: TaskEventDto[]; readyTaskIds: string[] }) => void>();
+  private readonly ownsObservability: boolean;
 
-  constructor(file: string) {
+  constructor(file: string, observability?: Observability) {
     if (file !== ":memory:") mkdirSync(path.dirname(file), { recursive: true });
     this.db = new Database(file);
     this.db.pragma("journal_mode = WAL");
     this.db.pragma("foreign_keys = ON");
     this.db.pragma("busy_timeout = 3000");
     runMigrations(this.db, { schedulingSettingKey: SCHEDULING_SETTING_KEY });
+    this.observability = observability ?? createObservability({ dbFile: file });
+    this.ownsObservability = observability === undefined;
+    instrumentDatabase(this.db, this.observability);
     this.settings = new SettingsStore(this.db);
     this.audit = new AdminAuditStore(this.db);
     this.auth = new AuthStore(this.db);
@@ -74,6 +82,7 @@ export class FolioStore {
 
   close(): void {
     this.db.close();
+    if (this.ownsObservability) this.observability.close();
   }
 
   transaction<T>(fn: () => T): T {
@@ -132,4 +141,126 @@ export class FolioStore {
       }
     }
   }
+}
+
+function instrumentDatabase(db: Database.Database, observability: Observability): void {
+  const rawPrepare = db.prepare.bind(db);
+  const rawExec = db.exec.bind(db);
+  const rawTransaction = db.transaction.bind(db);
+  db.prepare = ((sql: string) => wrapStatement(rawPrepare(sql), sql, observability)) as typeof db.prepare;
+  db.exec = ((sql: string) => {
+    const meta = observability.sqlMeta(sql);
+    const start = performance.now();
+    try {
+      return rawExec(sql);
+    } finally {
+      observability.observeDbQuery(meta, performance.now() - start);
+    }
+  }) as typeof db.exec;
+  db.transaction = ((fn: (...args: never[]) => unknown) => {
+    const transaction = rawTransaction(fn) as unknown as ((...args: unknown[]) => unknown) & {
+      deferred: (...args: unknown[]) => unknown;
+      immediate: (...args: unknown[]) => unknown;
+      exclusive: (...args: unknown[]) => unknown;
+    };
+    return wrapTransaction(transaction, observability);
+  }) as typeof db.transaction;
+}
+
+function wrapStatement(statement: Database.Statement, sql: string, observability: Observability): Database.Statement {
+  const meta = observability.sqlMeta(sql);
+  const time = <T>(call: () => T): T => {
+    const start = performance.now();
+    try {
+      return call();
+    } finally {
+      observability.observeDbQuery(meta, performance.now() - start);
+    }
+  };
+  const wrapResult = (result: unknown) => (result === statement ? proxy : result);
+  const proxy: Database.Statement = new Proxy(statement, {
+    get(target, prop) {
+      if (prop === "get") return (...args: unknown[]) => time(() => Reflect.apply(target.get, target, args));
+      if (prop === "all") return (...args: unknown[]) => time(() => Reflect.apply(target.all, target, args));
+      if (prop === "run") return (...args: unknown[]) => time(() => Reflect.apply(target.run, target, args));
+      if (prop === "iterate") {
+        return (...args: unknown[]) => wrapIterator(Reflect.apply(target.iterate, target, args) as IterableIterator<unknown>, meta, observability);
+      }
+      const value = Reflect.get(target, prop, target);
+      if (typeof value !== "function") return value;
+      if (prop === "pluck" || prop === "raw" || prop === "bind" || prop === "safeIntegers" || prop === "expand") {
+        return (...args: unknown[]) => wrapResult(Reflect.apply(value, target, args));
+      }
+      return value.bind(target);
+    },
+  });
+  return proxy;
+}
+
+function wrapIterator(iterator: IterableIterator<unknown>, meta: SqlMeta, observability: Observability): IterableIterator<unknown> {
+  let total = 0;
+  let finished = false;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    observability.observeDbQuery(meta, total);
+  };
+  const wrapped: IterableIterator<unknown> = {
+    next(...args: [] | [undefined]): IteratorResult<unknown> {
+      const start = performance.now();
+      try {
+        const result = iterator.next(...args);
+        total += performance.now() - start;
+        if (result.done) finish();
+        return result;
+      } catch (error) {
+        total += performance.now() - start;
+        finish();
+        throw error;
+      }
+    },
+    return(value?: unknown): IteratorResult<unknown> {
+      finish();
+      return iterator.return ? iterator.return(value as never) : { done: true, value };
+    },
+    throw(error?: unknown): IteratorResult<unknown> {
+      finish();
+      if (iterator.throw) return iterator.throw(error);
+      throw error;
+    },
+    [Symbol.iterator]() {
+      return wrapped;
+    },
+  };
+  return wrapped;
+}
+
+function wrapTransaction<F extends (...args: unknown[]) => unknown>(transaction: F, observability: Observability): F {
+  const run = <T>(call: () => T): T => {
+    const observation = observability.beginTransaction();
+    let outcome: "commit" | "rollback" = "rollback";
+    try {
+      const result = call();
+      outcome = "commit";
+      return result;
+    } finally {
+      observation.end(outcome);
+    }
+  };
+  const native = transaction as F & {
+    deferred: (...args: unknown[]) => unknown;
+    immediate: (...args: unknown[]) => unknown;
+    exclusive: (...args: unknown[]) => unknown;
+    database?: unknown;
+  };
+  const wrapped = ((...args: unknown[]) => run(() => Reflect.apply(transaction, undefined, args))) as unknown as F;
+  const variant = (call: (...args: unknown[]) => unknown) => (...args: unknown[]) => run(() => Reflect.apply(call, native, args));
+  Object.defineProperties(wrapped, {
+    default: { value: wrapped },
+    deferred: { value: variant(native.deferred) },
+    immediate: { value: variant(native.immediate) },
+    exclusive: { value: variant(native.exclusive) },
+    database: { value: native.database },
+  });
+  return wrapped;
 }

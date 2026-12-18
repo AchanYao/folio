@@ -8,6 +8,7 @@ import { getRequestListener } from "@hono/node-server";
 import type { ViteDevServer } from "vite";
 import { openFolio, type OpenedFolio } from "./open.js";
 import { assertStartupRuntime, loadStartupConfig } from "./config.js";
+import { startMetricsServer, type MetricsServerHandle } from "./observability/server.js";
 import { dataFingerprint, dataFlag, instanceFlag, instanceHeader, instanceIdPattern, lockSite, openSiteControl, removeSite, siteLog, siteUrl, trackDirectNonLoopback, writeSite, type SiteControl } from "./site-instance.js";
 import { isLoopbackListenHost } from "./site-passphrase.js";
 
@@ -25,6 +26,10 @@ if (!startup.port.ok) {
   process.exit(1);
 }
 const port = startup.port.value;
+if (startup.metrics.enabled && !startup.metrics.ok) {
+  console.error(startup.metrics.message);
+  process.exit(1);
+}
 
 const dev = startup.dev;
 try {
@@ -35,6 +40,14 @@ try {
 }
 if (dev) {
   const desk = openFolio(startup.env, { serveClient: false, listenHost: host });
+  let metricsServer: MetricsServerHandle | undefined;
+  try {
+    metricsServer = await startMetrics(desk);
+  } catch (error) {
+    console.error(`[folio] ${error instanceof Error ? error.message : "指标监听启动失败。"}`);
+    await desk.close();
+    process.exit(1);
+  }
   const viteHolder: { current?: ViteDevServer } = {};
   const listener = getRequestListener(desk.app.fetch);
   const server = createServer((req, res) => {
@@ -54,6 +67,11 @@ if (dev) {
     if (desk.demo) console.log("[folio] 示例库有明显标记，不会写入 data/desk。口令是 demo-owner。");
   });
   const shutdown = async () => {
+    if (metricsServer) {
+      const closing = metricsServer;
+      metricsServer = undefined;
+      await closing.close();
+    }
     await viteHolder.current?.close();
     await desk.close();
     server.close();
@@ -79,6 +97,7 @@ async function runProduction(): Promise<void> {
   let stopping = false;
   let release: (() => void) | undefined;
   let control: SiteControl | undefined;
+  let metricsServer: MetricsServerHandle | undefined;
   let published = false;
   const server = createServer(getRequestListener(async (req) => {
     if (!ready || !desk) return new Response("Folio is not ready", { status: 503 });
@@ -93,6 +112,11 @@ async function runProduction(): Promise<void> {
     ready = false;
     try {
       control?.close();
+      if (metricsServer) {
+        const closing = metricsServer;
+        metricsServer = undefined;
+        await closing.close();
+      }
       if (server.listening) {
         const closed = once(server, "close");
         server.close();
@@ -136,6 +160,7 @@ async function runProduction(): Promise<void> {
     // An occupied port must not open, reconcile or migrate the daily database.
     if (stopping) return;
     desk = openFolio(startup.env, { serveClient: true, listenHost: host });
+    metricsServer = await startMetrics(desk);
     if (instanceId && dataDir) {
       const state = { pid: process.pid, host, port, dataDir, instanceId, startedAt: new Date().toISOString(),
         commandHint: fileURLToPath(import.meta.url), logFile: siteLog(dataDir),
@@ -170,6 +195,24 @@ async function runProduction(): Promise<void> {
       } else process.send?.({ error: message });
     }
     await shutdown(1);
+  }
+}
+
+async function startMetrics(desk: OpenedFolio): Promise<MetricsServerHandle | undefined> {
+  const config = startup.metrics;
+  if (!config.enabled) return undefined;
+  if (!config.ok) throw new Error(config.message);
+  try {
+    const handle = await startMetricsServer({ registry: desk.observability.registry, port: config.port, host: config.host });
+    const shownHost = config.host === "0.0.0.0" ? "127.0.0.1" : config.host;
+    console.log(`[folio] 指标 http://${shownHost}:${handle.port}/metrics`);
+    return handle;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    const message = code === "EADDRINUSE" ? `指标端口 ${config.host}:${config.port} 已被占用；请更换端口。`
+      : code ? `无法启动指标监听 ${config.host}:${config.port}（${code}）。`
+      : error instanceof Error ? error.message : "指标监听启动失败。";
+    throw new Error(message, { cause: error });
   }
 }
 

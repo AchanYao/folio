@@ -31,8 +31,20 @@ function openTaskEventStream(store: FolioStore, filter: TaskEventFilter, signal:
   let unsubscribe = () => {};
   let timer: ReturnType<typeof setInterval> | undefined;
   let closed = false;
+  let counted = false;
+  let stopStream = () => {};
   const pending: TaskEventDto[] = [];
   let wake: (() => void) | null = null;
+  const acquire = () => {
+    if (counted) return;
+    counted = true;
+    store.observability.sseClientOpened();
+  };
+  const release = () => {
+    if (!counted) return;
+    counted = false;
+    store.observability.sseClientClosed();
+  };
   const matches = (event: TaskEventDto) => {
     if (filter.taskId && event.taskId !== filter.taskId) return false;
     if (filter.types && !filter.types.includes(event.type)) return false;
@@ -40,14 +52,35 @@ function openTaskEventStream(store: FolioStore, filter: TaskEventFilter, signal:
   };
   return new ReadableStream({
     start(controller) {
+      acquire();
+      const stop = () => {
+        const alreadyClosed = closed;
+        closed = true;
+        unsubscribe();
+        clearInterval(timer);
+        wake?.();
+        if (!alreadyClosed) {
+          try {
+            controller.close();
+          } catch {
+            // The client already went away.
+          }
+        }
+        release();
+      };
+      stopStream = stop;
       const push = (chunk: string) => {
         if (closed) return;
         try {
           controller.enqueue(encoder.encode(chunk));
         } catch {
-          closed = true;
+          stop();
         }
       };
+      if (signal.aborted) {
+        stop();
+        return;
+      }
       unsubscribe = store.onCommit((batch) => {
         for (const event of batch.events) {
           if (matches(event)) pending.push(event);
@@ -65,19 +98,8 @@ function openTaskEventStream(store: FolioStore, filter: TaskEventFilter, signal:
         cursor = page.nextAfterSeq;
         if (!page.hasMore) break;
       }
+      if (closed) return;
       timer = setInterval(() => push(": ping\n\n"), HEARTBEAT_MS);
-      const stop = () => {
-        if (closed) return;
-        closed = true;
-        unsubscribe();
-        clearInterval(timer);
-        wake?.();
-        try {
-          controller.close();
-        } catch {
-          // The client already went away.
-        }
-      };
       signal.addEventListener("abort", stop, { once: true });
       const pump = async () => {
         while (!closed) {
@@ -100,10 +122,7 @@ function openTaskEventStream(store: FolioStore, filter: TaskEventFilter, signal:
       void pump();
     },
     cancel() {
-      closed = true;
-      unsubscribe();
-      clearInterval(timer);
-      wake?.();
+      stopStream();
     },
   });
 }

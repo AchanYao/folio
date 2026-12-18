@@ -94,6 +94,10 @@ export class StageRunsStore {
     return this.db.prepare("SELECT * FROM stage_runs WHERE task_id = ? ORDER BY started_at ASC, rowid ASC").all(taskId) as StageRunRow[];
   }
 
+  countByStatus(): Array<{ status: string; count: number }> {
+    return this.db.prepare("SELECT status, COUNT(*) AS count FROM stage_runs GROUP BY status").all() as Array<{ status: string; count: number }>;
+  }
+
   latestStageAgent(run: StageRunRow): { candidate: StageRunRow; stageIds: string[] } | null {
     return this.boundStageAgent(run.task_id, run.task_stage_id, run.id);
   }

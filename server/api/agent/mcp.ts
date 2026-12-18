@@ -136,27 +136,42 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
         const params = asRecord(message.params);
         const name = typeof params?.name === "string" ? params.name : "";
         const args = asRecord(params?.arguments) ?? {};
-        if (!name) return c.json({ jsonrpc: "2.0", id, error: { code: -32602, message: renderError("agent.mcp_tool_name_required", "en") } });
-        if (name === "spawn_child_tasks" && actor.kind === "run" && !runSpawnListed(opts.store, actor)) {
-          return c.json({ jsonrpc: "2.0", id, result: toolError(403, "agent_spawn_disabled", renderError("workflow.child_spawn_disabled", "en")) });
+        const metricTool = STAGE_SET[name] === true || ADMIN_SET[name] === true || SETUP_SET[name] === true || name === "spawn_child_tasks"
+          ? name
+          : "unknown";
+        const started = performance.now();
+        let outcome: "ok" | "error" | "denied" = "error";
+        try {
+          if (!name) return c.json({ jsonrpc: "2.0", id, error: { code: -32602, message: renderError("agent.mcp_tool_name_required", "en") } });
+          if (name === "spawn_child_tasks" && actor.kind === "run" && !runSpawnListed(opts.store, actor)) {
+            outcome = "denied";
+            return c.json({ jsonrpc: "2.0", id, result: toolError(403, "agent_spawn_disabled", renderError("workflow.child_spawn_disabled", "en")) });
+          }
+          if (SETUP_SET[name] && actor.kind === "run" && !runSetupProposalAllowed(opts.store, actor)) {
+            outcome = "denied";
+            return c.json({ jsonrpc: "2.0", id, result: toolError(403, "setup_proposal_disabled", renderError("agent.setup_stage_disabled", "en")) });
+          }
+          const runRejectCall = name === "reject_stage" && actor.kind === "run";
+          const runEditCall = name === "update_task" && actor.kind === "run";
+          const runFutureCall = name === "patch_task_workflow" && actor.kind === "run" && runFutureStagesAllowed(opts.store, actor);
+          const known = STAGE_SET[name] === true || ADMIN_SET[name] === true || SETUP_SET[name] === true || name === "spawn_child_tasks";
+          const allowed = STAGE_SET[name] === true
+            || (actor.kind === "agent" && (ADMIN_SET[name] === true || SETUP_SET[name] === true || name === "spawn_child_tasks"))
+            || runRejectCall || runEditCall || (name === "spawn_child_tasks" && actor.kind === "run") || runFutureCall
+            || (SETUP_SET[name] === true && actor.kind === "run" && runSetupProposalAllowed(opts.store, actor));
+          if (!known) {
+            return c.json({ jsonrpc: "2.0", id, error: { code: -32602, message: renderError("agent.mcp_unknown_tool", "en", { name }) } });
+          }
+          if (!allowed) {
+            outcome = "denied";
+            return c.json({ jsonrpc: "2.0", id, result: toolError(403, "forbidden", renderError("agent.tool_forbidden", "en")) });
+          }
+          const payload = await callTool(opts, actor, name, args, name === "deliver_stage" ? responseFinished(c.env) : undefined);
+          outcome = "ok";
+          return c.json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(payload) }] } });
+        } finally {
+          opts.store.observability.observeMcpToolCall(metricTool, outcome, performance.now() - started);
         }
-        if (SETUP_SET[name] && actor.kind === "run" && !runSetupProposalAllowed(opts.store, actor)) {
-          return c.json({ jsonrpc: "2.0", id, result: toolError(403, "setup_proposal_disabled", renderError("agent.setup_stage_disabled", "en")) });
-        }
-        const runRejectCall = name === "reject_stage" && actor.kind === "run";
-        const runEditCall = name === "update_task" && actor.kind === "run";
-        const runFutureCall = name === "patch_task_workflow" && actor.kind === "run" && runFutureStagesAllowed(opts.store, actor);
-        const known = STAGE_SET[name] === true || ADMIN_SET[name] === true || SETUP_SET[name] === true || name === "spawn_child_tasks";
-        const allowed = STAGE_SET[name] === true
-          || (actor.kind === "agent" && (ADMIN_SET[name] === true || SETUP_SET[name] === true || name === "spawn_child_tasks"))
-          || runRejectCall || runEditCall || (name === "spawn_child_tasks" && actor.kind === "run") || runFutureCall
-          || (SETUP_SET[name] === true && actor.kind === "run" && runSetupProposalAllowed(opts.store, actor));
-        if (!known) {
-          return c.json({ jsonrpc: "2.0", id, error: { code: -32602, message: renderError("agent.mcp_unknown_tool", "en", { name }) } });
-        }
-        if (!allowed) return c.json({ jsonrpc: "2.0", id, result: toolError(403, "forbidden", renderError("agent.tool_forbidden", "en")) });
-        const payload = await callTool(opts, actor, name, args, name === "deliver_stage" ? responseFinished(c.env) : undefined);
-        return c.json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(payload) }] } });
       }
       return c.json({ jsonrpc: "2.0", id, error: { code: -32601, message: renderError("agent.mcp_method_not_found", "en") } });
     } catch (error) {

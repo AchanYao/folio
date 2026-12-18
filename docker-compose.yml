@@ -28,6 +28,10 @@ services:
       FOLIO_S3_PREFIX: ${FOLIO_S3_PREFIX:-}
       FOLIO_S3_ACCESS_KEY_ID: ${FOLIO_S3_ACCESS_KEY_ID:-}
       FOLIO_S3_SECRET_ACCESS_KEY: ${FOLIO_S3_SECRET_ACCESS_KEY:-}
+      # 可选的独立 Prometheus 指标端口，默认关闭（空值不监听）。不发布宿主端口。
+      # 容器内接入监控网络时设 FOLIO_METRICS_PORT=47322 与 FOLIO_METRICS_BIND=0.0.0.0。
+      FOLIO_METRICS_PORT: ${FOLIO_METRICS_PORT:-}
+      FOLIO_METRICS_BIND: ${FOLIO_METRICS_BIND:-}
     volumes:
       - folio:/data
     restart: unless-stopped

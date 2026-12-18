@@ -78,13 +78,17 @@ export class WorkflowEngine {
     private bridge: WorkflowPaseoPort,
     agentBaseUrl: string,
     private waitTimeoutMs = 10 * 60 * 1000,
-    options?: { now?: () => Date; timerPollMs?: number; connectionGraceMs?: number; directoryRetryMs?: number; missingStartRetries?: number; createConfirmDelaysMs?: number[] },
+    options?: { now?: () => Date; timerPollMs?: number; connectionGraceMs?: number; directoryRetryMs?: number; missingStartRetries?: number; createConfirmDelaysMs?: number[]; onPaseoReconnect?: () => void },
   ) {
     this.clock = options?.now ?? (() => new Date());
     this.archive = new WorkflowArchive(store, bridge, () => this.stamp());
     const directoryRetryMs = options?.directoryRetryMs ?? 25;
     this.directoryRetryMs = directoryRetryMs;
-    this.observations = new WorkflowObservations(bridge, (event) => this.flows.observationsCommit.onObservation(event));
+    this.observations = new WorkflowObservations(
+      bridge,
+      (event) => this.flows.observationsCommit.onObservation(event),
+      { onReconnect: options?.onPaseoReconnect },
+    );
     this.hosts = buildHosts({
       store,
       core: this.core(),

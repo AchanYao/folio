@@ -356,6 +356,8 @@ X-Folio-Signature-256: sha256=<hmac-sha256 of raw body>
 | `FOLIO_S3_BUCKET` / `FOLIO_S3_REGION` | Required for S3 |
 | `FOLIO_S3_ENDPOINT` / `FOLIO_S3_FORCE_PATH_STYLE` / `FOLIO_S3_PREFIX` | Optional, for an S3-compatible store |
 | `FOLIO_S3_ACCESS_KEY_ID` / `FOLIO_S3_SECRET_ACCESS_KEY` | Both set, or both omitted so ambient credentials are used. Do not commit them |
+| `FOLIO_METRICS_PORT` | Optional independent Prometheus metrics listener, off by default. It must be a valid port, different from `DESK_PORT`. No listener and no `/metrics` on the main port when unset |
+| `FOLIO_METRICS_BIND` | Metrics listener bind address, default `127.0.0.1`. Only loopback is accepted unless `DESK_CONTAINER=1`; container setups must not publish this port to the host |
 
 ## Trust boundary
 

@@ -89,35 +89,40 @@ export class Timers {
   }
 
   private async sweepDueTimers(nowDate?: Date): Promise<void> {
-    if (this.deps.host.stopped()) return;
-    const now = nowDate ?? this.deps.clock();
-    const nowIso = now.toISOString();
-    for (const candidate of this.store.runs.listStageTimeoutCandidates(nowIso)) {
-      const applyTimeout = () => {
-        const run = this.store.runs.getStageRun(candidate.id);
-        if (!run || run.kind !== "agent" || run.status !== "running" || run.timeout_escalated_at
-          || run.paseo_unreachable_at || run.auto_reject_parked === 1) return null;
-        const task = this.store.tasks.getTask(run.task_id);
-        const stage = this.store.workflow.getActiveTaskStage(run.task_stage_id);
-        if (!task || task.current_run_id !== run.id || task.current_stage_id !== stage?.id || isTaskClosed(task)
-          || task.workflow_state !== "running" || stage.kind !== "agent" || stage.timeout_seconds === null
-          || observedPermissions(this.store, run).length > 0) return null;
-        const timeoutSeconds = stage.timeout_seconds;
-        const startedAt = Date.parse(run.started_at);
-        const deadline = Math.max(startedAt + timeoutSeconds * 1000, run.timeout_snoozed_until ? Date.parse(run.timeout_snoozed_until) : 0);
-        if (!Number.isFinite(deadline) || now.getTime() < deadline) return null;
-        const escalationCount = (run.timeout_escalation_count ?? 0) + 1;
-        this.store.runs.updateStageRun(run.id, { timeout_escalated_at: nowIso, timeout_snoozed_until: null, timeout_escalation_count: escalationCount, updated_at: nowIso });
-        const elapsed = Math.floor((now.getTime() - startedAt) / 1000);
-        this.deps.host.activity(task.id, { kind: "system", name: "Folio" }, "stage_timeout_escalated",
-          `「${stage.name}」已运行 ${elapsed} 秒（阈值 ${timeoutSeconds} 秒）。未自动取消、重跑或通过。`, nowIso);
-        return { timeoutSeconds, escalationCount, mode: stage.timeout_escalation ?? "inbox" };
-      };
-      const payload = this.store.transaction(applyTimeout);
-      if (payload) emitFolioEvent({ type: "stage.timeout_escalated", taskId: candidate.task_id, stageRunId: candidate.id, at: nowIso, payload });
+    const started = performance.now();
+    try {
+      if (this.deps.host.stopped()) return;
+      const now = nowDate ?? this.deps.clock();
+      const nowIso = now.toISOString();
+      for (const candidate of this.store.runs.listStageTimeoutCandidates(nowIso)) {
+        const applyTimeout = () => {
+          const run = this.store.runs.getStageRun(candidate.id);
+          if (!run || run.kind !== "agent" || run.status !== "running" || run.timeout_escalated_at
+            || run.paseo_unreachable_at || run.auto_reject_parked === 1) return null;
+          const task = this.store.tasks.getTask(run.task_id);
+          const stage = this.store.workflow.getActiveTaskStage(run.task_stage_id);
+          if (!task || task.current_run_id !== run.id || task.current_stage_id !== stage?.id || isTaskClosed(task)
+            || task.workflow_state !== "running" || stage.kind !== "agent" || stage.timeout_seconds === null
+            || observedPermissions(this.store, run).length > 0) return null;
+          const timeoutSeconds = stage.timeout_seconds;
+          const startedAt = Date.parse(run.started_at);
+          const deadline = Math.max(startedAt + timeoutSeconds * 1000, run.timeout_snoozed_until ? Date.parse(run.timeout_snoozed_until) : 0);
+          if (!Number.isFinite(deadline) || now.getTime() < deadline) return null;
+          const escalationCount = (run.timeout_escalation_count ?? 0) + 1;
+          this.store.runs.updateStageRun(run.id, { timeout_escalated_at: nowIso, timeout_snoozed_until: null, timeout_escalation_count: escalationCount, updated_at: nowIso });
+          const elapsed = Math.floor((now.getTime() - startedAt) / 1000);
+          this.deps.host.activity(task.id, { kind: "system", name: "Folio" }, "stage_timeout_escalated",
+            `「${stage.name}」已运行 ${elapsed} 秒（阈值 ${timeoutSeconds} 秒）。未自动取消、重跑或通过。`, nowIso);
+          return { timeoutSeconds, escalationCount, mode: stage.timeout_escalation ?? "inbox" };
+        };
+        const payload = this.store.transaction(applyTimeout);
+        if (payload) emitFolioEvent({ type: "stage.timeout_escalated", taskId: candidate.task_id, stageRunId: candidate.id, at: nowIso, payload });
+      }
+      const due = this.store.runs.listDueTimerStageRuns(nowIso);
+      await Promise.all(due.map((run) => this.finishDueTimer(run.id)));
+    } finally {
+      this.store.observability.observeTimerSweep(performance.now() - started);
     }
-    const due = this.store.runs.listDueTimerStageRuns(nowIso);
-    await Promise.all(due.map((run) => this.finishDueTimer(run.id)));
   }
 
   private async finishDueTimer(runId: string): Promise<void> {

@@ -354,6 +354,8 @@ X-Folio-Signature-256: sha256=<hmac-sha256 of raw body>
 | `FOLIO_S3_BUCKET` / `FOLIO_S3_REGION` | S3 必填 |
 | `FOLIO_S3_ENDPOINT` / `FOLIO_S3_FORCE_PATH_STYLE` / `FOLIO_S3_PREFIX` | 可选，兼容自建 S3 |
 | `FOLIO_S3_ACCESS_KEY_ID` / `FOLIO_S3_SECRET_ACCESS_KEY` | 成对出现，或一起省略走环境凭证。不要写进仓库 |
+| `FOLIO_METRICS_PORT` | 可选的独立 Prometheus 指标监听端口，默认关闭。必须是有效端口且不能与 `DESK_PORT` 相同；未设置时不监听额外端口，主端口也不暴露 `/metrics` |
+| `FOLIO_METRICS_BIND` | 指标监听地址，默认 `127.0.0.1`。非容器只允许环回；容器模式可绑定容器内网，但不要把该端口发布到宿主机 |
 
 ## 信任边界
 

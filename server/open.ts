@@ -13,8 +13,9 @@ import { openLiveSession } from "./paseo/official.js";
 import { WorkflowEngine } from "./domain/workflow/engine.js";
 import { ConnectionSecrets } from "./secrets.js";
 import { readInstalledSdkVersion } from "./sdk.js";
-import { loadOpenConfig, readProcessEnv } from "./config.js";
+import { loadMetricsConfig, loadOpenConfig, readProcessEnv } from "./config.js";
 import { observeSitePassphrase } from "./site-passphrase.js";
+import { createObservability, type Observability } from "./observability/index.js";
 import { createAttachmentStorage, drainPendingAttachmentDeletes, rememberAttachmentBackend, stopPendingAttachmentDeleteDrain, type AttachmentStorage } from "./storage/attachments.js";
 
 export type OpenedFolio = {
@@ -23,6 +24,7 @@ export type OpenedFolio = {
   bridge: PaseoBridge;
   engine: WorkflowEngine;
   secrets: ConnectionSecrets;
+  observability: Observability;
   dataDir: string;
   demo: boolean;
   start: () => Promise<void>;
@@ -41,27 +43,54 @@ export function openFolio(
     timerPollMs?: number;
     createConfirmDelaysMs?: number[];
     scheduleListTimeoutMs?: number;
+    slowRequestMs?: number;
+    slowQueryMs?: number;
+    slowTransactionMs?: number;
     beforeShareWrite?: () => void | Promise<void>;
   },
 ): OpenedFolio {
   const config = loadOpenConfig(env);
+  const metricsConfig = loadMetricsConfig(env);
   const demo = config.demo;
   const dataDir = config.dataDir;
   assertDataDir(demo, dataDir);
   mkdirSync(dataDir, { recursive: true });
   if (process.platform === "win32") assertDataDir(demo, realpathSync.native(dataDir));
-  const store = new FolioStore(path.join(dataDir, "desk.sqlite"));
+  const dbFile = path.join(dataDir, "desk.sqlite");
+  const observability = createObservability({
+    metricsEnabled: metricsConfig.enabled && metricsConfig.ok,
+    dbFile,
+    slowRequestMs: extras?.slowRequestMs,
+    slowQueryMs: extras?.slowQueryMs,
+    slowTransactionMs: extras?.slowTransactionMs,
+  });
+  const store = new FolioStore(dbFile, observability);
   if (demo) ensureDemoOwner(store, dataDir);
   reconcileUnfinishedDispatches(store);
   const secrets = new ConnectionSecrets(path.join(dataDir, "secrets.json"));
   const bridge = new PaseoBridge(store, secrets, extras?.opener ?? openLiveSession, {
     ...(extras?.scheduleListTimeoutMs === undefined ? {} : { scheduleListTimeoutMs: extras.scheduleListTimeoutMs }),
   });
+  observability.onScrape(() => {
+    const counts: Record<string, number> = {};
+    for (const connection of bridge.view()) {
+      counts[connection.connection] = (counts[connection.connection] ?? 0) + 1;
+    }
+    observability.setPaseoConnections(counts);
+  });
+  observability.onScrape(() => {
+    const counts: Record<string, number> = {};
+    for (const row of store.runs.countByStatus()) {
+      counts[row.status] = (counts[row.status] ?? 0) + row.count;
+    }
+    observability.setStageRuns(counts);
+  });
   const agentBaseUrl = config.agentBaseUrl;
   const engine = new WorkflowEngine(store, bridge, agentBaseUrl, extras?.waitTimeoutMs, {
     now: extras?.now,
     timerPollMs: extras?.timerPollMs,
     createConfirmDelaysMs: extras?.createConfirmDelaysMs,
+    onPaseoReconnect: () => observability.paseoReconnected(),
   });
   if (demo) seedDemoIfEmpty(store);
   store.tasks.ensureDefaultProject();
@@ -97,6 +126,7 @@ export function openFolio(
     bridge,
     engine,
     secrets,
+    observability,
     dataDir,
     demo,
     start: () => startFolio(bridge, engine),
@@ -105,6 +135,7 @@ export function openFolio(
       await engine.close();
       stopPendingAttachmentDeleteDrain(storage);
       await bridge.shutdown();
+      observability.close();
       store.close();
     },
   };
