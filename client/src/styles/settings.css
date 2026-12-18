@@ -1,4 +1,8 @@
 .model-switch { min-width: 0; overflow-wrap: anywhere; }
+.model-switch .panel { display: grid; gap: 10px; align-content: start; }
+.model-switch .panel > h3,
+.model-switch .panel > .pool-head { margin-bottom: 0; }
+.model-switch .panel > .ui-button { justify-self: start; width: fit-content; max-width: 100%; }
 .model-switch :is(.stack, .panel, .field, .page-head, .detail-actions) { min-width: 0; max-width: 100%; }
 .model-switch .page-head { flex-wrap: wrap; }
 .model-switch :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) { width: 100%; max-width: 100%; min-width: 0; }
@@ -20,9 +24,13 @@
 .share-stage, .share-link-row { display: grid; gap: 4px; min-width: 0; padding: 10px 0; border-top: 1px solid hsl(var(--border)); }
 .share-raw { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .share-form { display: grid; gap: 8px; }
+.share-form ~ * { margin-top: 12px; }
+.share-form + div { display: grid; gap: 8px; justify-items: start; }
+.share-form ~ section h3 { margin: 0 0 8px; }
 .share-form fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 6px; min-width: 0; }
 .share-form input[type="datetime-local"] { width: 100%; min-width: 0; }
 .share-links { list-style: none; margin: 0; padding: 0; }
+.share-link-row > .ui-button { justify-self: start; width: fit-content; max-width: 100%; }
 
 .settings-page {
   display: grid;

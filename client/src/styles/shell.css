@@ -43,6 +43,7 @@
 .rail-utility-actions { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .rail-utility-actions .ui-button { flex: none; width: 32px; height: 32px; padding: 0; }
 .rail-heading { margin: 12px 8px 4px; color: hsl(var(--muted-foreground)); font-size: 12px; font-weight: 600; }
+.nav > .rail-heading:first-child { margin-top: 2px; }
 .nav .manage-toggle { display: none; }
 .manage-menu { display: grid; gap: 4px; }
 .manage-menu .nav-btn { min-height: 44px; }
@@ -184,6 +185,7 @@
 .stage.solo { grid-template-columns: minmax(0, 1fr); }
 
 .page-head { display: flex; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 12px; }
+.stack > .page-head { margin-bottom: 0; }
 .page-head h2 { font-size: 16px; margin: 0; font-weight: 650; }
 .page-head p { margin: 2px 0 0; color: hsl(var(--muted-foreground)); font-size: 12px; }
 

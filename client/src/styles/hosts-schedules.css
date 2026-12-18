@@ -27,6 +27,7 @@
 .schedule-agent-option[aria-selected="true"] { border-color: hsl(var(--primary)); box-shadow: inset 0 0 0 1px hsl(var(--primary)); }
 .schedule-agent-option :is(strong, span) { min-width: 0; overflow-wrap: anywhere; }
 .host-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.host-card-head > div:not(.detail-actions) { display: grid; gap: 4px; min-width: 0; }
 .host-name { font-size: 15px; font-weight: 650; }
 .host-card-head .detail-actions { margin-left: auto; justify-content: flex-end; }
 .status-dot { width: 8px; height: 8px; border-radius: 999px; background: hsl(var(--muted-foreground)); flex: none; }

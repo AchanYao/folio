@@ -64,6 +64,7 @@
   font-size: 13px;
 }
 .timeout-warning p { margin: 0; }
+.timeout-warning .detail-actions { margin-top: 4px; }
 .timeout-warning .tiny { font-size: 12px; }
 .timeout-warning .timeout-continue { border-color: hsl(var(--warning) / .55); font-weight: 650; }
 details.panel summary { cursor: pointer; font-weight: 650; }

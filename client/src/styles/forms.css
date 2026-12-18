@@ -10,6 +10,8 @@ img { max-width: 100%; height: auto; }
 .note.bad { background: hsl(var(--destructive-soft)); color: hsl(var(--destructive)); }
 .note.ok { background: hsl(var(--success-soft)); color: hsl(var(--success)); }
 .note.evidence-warning { color: hsl(var(--foreground)); }
+.note:has(> .ui-button) { display: grid; gap: 8px; justify-items: start; }
+.page-wrap > .note { margin-bottom: 12px; }
 .empty { padding: 20px 4px; color: hsl(var(--muted-foreground)); display: grid; gap: 6px; max-width: 36rem; }
 .empty button { width: fit-content; justify-self: start; }
 .empty h2 { color: hsl(var(--foreground)); margin: 0; font-size: 15px; font-weight: 650; }
@@ -42,6 +44,8 @@ textarea.prompt-compact { min-height: 4.6em; height: 4.6em; }
 .stage-head .detail-actions { margin: 0; }
 .pool-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
 .pool-head h3 { margin: 0; }
+.panel > .pool-head { margin-bottom: 10px; }
+.panel > h3 + .ui-button { margin-bottom: 8px; }
 .pool-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-left: auto; min-width: 0; max-width: 100%; }
 .pool-host { display: flex; align-items: center; gap: 6px; min-height: 0; min-width: 0; max-width: 100%; flex-wrap: wrap; }
 .template-catalog { width: 100%; }

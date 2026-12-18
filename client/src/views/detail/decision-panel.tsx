@@ -263,7 +263,7 @@ export function DecisionPanel({
       {error && <p className="note bad" role="alert">{display(error, language)}</p>}
       {rejectDraft === "stale" && <p className="note" role="status">{t("sendBackDraftCleared")}</p>}
       {evidenceWarningVisible && data.evidencePack && <EvidenceWarning pack={data.evidencePack} items={items} />}
-      <div ref={dockRef} className={inboxDock ? "inbox-decision-dock" : undefined}>
+      <div ref={dockRef} className={inboxDock ? "inbox-decision-dock decision-dock" : "decision-dock"}>
         {decisionsLocked ? <p className="tiny" role="status">{t("inboxDecisionHold")}</p> : null}
         {!closed && <fieldset disabled={workflowPending || closePending || decisionsLocked} aria-busy={workflowPending || decisionsLocked} className="workflow-controls">
           <WorkflowBar
