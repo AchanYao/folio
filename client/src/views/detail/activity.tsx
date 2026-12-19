@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComponentProps, FormEvent } from "react";
 import { createPortal } from "react-dom";
 import type { ActivityDto, CommentDto, CommentMention, CommentNotification } from "@shared/dto/collaboration";
-import type { TaskStageDto } from "@shared/dto/workflow";
+import type { StageRunDto, TaskStageDto } from "@shared/dto/workflow";
 import type { CommentKind } from "@shared/vocab";
 import { COMMENT_KINDS } from "@shared/vocab";
 import { Badge } from "@/components/ui/badge";
@@ -18,11 +18,14 @@ import { api } from "@/lib/api";
 import { errorText } from "@/lib/labels";
 import { ActivityMarkdown } from "./activity-markdown";
 import { CommentCard, kindLabel } from "./comment-card";
+import { buildFollowDraft, resolveFollowStage } from "./comment-outline";
+import { CommentSelectionBar } from "./comment-selection-bar";
 import { CommentStageField } from "./comment-stage-field";
 import { notificationSummary } from "./comment-notifications";
 
 type Filter = "all" | "comments" | "flow";
-type CommentStage = Pick<TaskStageDto, "id" | "kind" | "name" | "position">;
+type CommentStage = Pick<TaskStageDto, "id" | "kind" | "name" | "position"> & { status?: TaskStageDto["status"] };
+type CommentRun = Pick<StageRunDto, "id" | "taskStageId">;
 const GROUP_WINDOW_MS = 5 * 60 * 1000;
 type Row = {
   rowKey: string;
@@ -38,7 +41,7 @@ type Row = {
 };
 type Group = { key: string; kind: "comment"; actorType: Row["actorType"]; actorName: string; rows: Row[] }
   | { key: string; kind: "flow"; row: Row };
-type RevealTarget = { id: string | null; itemId: string | null; block: "nearest" | "center"; highlight: boolean };
+type RevealTarget = { id: string | null; itemId: string | null; section?: number | null; block: "nearest" | "center"; highlight: boolean };
 type OpenEntry = {
   key: string;
   commentId: string;
@@ -53,6 +56,8 @@ export function ActivityPanel({
   comments,
   activity,
   stages = [],
+  runs = [],
+  currentStageId = null,
   commentStageIds,
   readOnly = false,
   onChanged,
@@ -61,6 +66,8 @@ export function ActivityPanel({
   comments: CommentDto[];
   activity: ActivityDto[];
   stages?: CommentStage[];
+  runs?: CommentRun[];
+  currentStageId?: string | null;
   commentStageIds?: string[];
   readOnly?: boolean;
   onChanged: () => void;
@@ -74,9 +81,11 @@ export function ActivityPanel({
   const [followTarget, setFollowTarget] = useState<{ commentId: string; itemId: string | null } | null>(null);
   const [queueOpen, setQueueOpen] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
-  const [highlight, setHighlight] = useState<{ commentId: string; itemId: string | null } | null>(null);
+  const [highlight, setHighlight] = useState<{ commentId: string; itemId: string | null; section: number | null } | null>(null);
   const highlightTimer = useRef<number | null>(null);
   const [revealTick, setRevealTick] = useState(0);
+  const [focusTick, setFocusTick] = useState(0);
+  const autoDraft = useRef<{ body: string; mentions: CommentMention[] } | null>(null);
   const submission = useRef<{ payload: string; id: string } | null>(null);
   const eligible = readOnly ? [] : stages.filter((stage) => stage.kind === "agent" && commentStageIds?.includes(stage.id));
   const op = usePending();
@@ -155,15 +164,20 @@ export function ActivityPanel({
     const reveal = revealTarget.current;
     if (!reveal) return;
     const target = reveal.id
-      ? reveal.itemId
-        ? box.querySelector<HTMLElement>(`[data-comment-item="${CSS.escape(`${reveal.id}:${reveal.itemId}`)}"]`)
-        : box.querySelector<HTMLElement>(`[data-comment-id="${CSS.escape(reveal.id)}"]`)
+      ? reveal.section != null
+        ? box.querySelector<HTMLElement>(`[data-comment-id="${CSS.escape(reveal.id)}"] [data-comment-section="${reveal.section}"]`)
+        : reveal.itemId
+          ? box.querySelector<HTMLElement>(`[data-comment-item="${CSS.escape(`${reveal.id}:${reveal.itemId}`)}"]`)
+          : box.querySelector<HTMLElement>(`[data-comment-id="${CSS.escape(reveal.id)}"]`)
       : [...box.querySelectorAll<HTMLElement>("[data-comment-id]")].at(-1);
-    if (!target) return;
+    if (!target) {
+      if (reveal.section != null) revealTarget.current = null;
+      return;
+    }
     revealTarget.current = null;
     target.scrollIntoView({ block: reveal.block, inline: "nearest" });
     if (reveal.highlight && reveal.id) {
-      setHighlight({ commentId: reveal.id, itemId: reveal.itemId });
+      setHighlight({ commentId: reveal.id, itemId: reveal.itemId, section: reveal.section ?? null });
       if (highlightTimer.current !== null) window.clearTimeout(highlightTimer.current);
       highlightTimer.current = window.setTimeout(() => setHighlight(null), 2400);
     }
@@ -205,10 +219,45 @@ export function ActivityPanel({
     setRevealTick((value) => value + 1);
   }
 
-  function startFollow(commentId: string, itemId: string | null, kind: "question" | "change_request") {
+  function locateSection(commentId: string, section: number) {
+    clearActionHint();
+    setExpanded((current) => {
+      if (current.has(commentId)) return current;
+      const next = new Set(current);
+      next.add(commentId);
+      return next;
+    });
+    revealTarget.current = { id: commentId, itemId: null, section, block: "center", highlight: true };
+    setRevealTick((value) => value + 1);
+  }
+
+  function startFollow(commentId: string, itemId: string | null, kind: "question" | "change_request", quote: string | null = null) {
     setError(null);
     setFollowTarget({ commentId, itemId });
     setIntent(kind);
+    const target = commentById.get(commentId);
+    const stage = target ? resolveFollowStage(target, runs, currentStageId, eligible) : null;
+    const auto = autoDraft.current;
+    const untouched = body.trim().length === 0
+      || (auto !== null && body === auto.body && sameMentions(mentions, auto.mentions));
+    const next = untouched
+      ? buildFollowDraft({ body: "", mentions: [], quote, stage })
+      : buildFollowDraft({ body, mentions, quote, stage });
+    setBody(next.body);
+    setMentions(next.mentions);
+    autoDraft.current = untouched && next.body.trim().length > 0 ? { body: next.body, mentions: next.mentions } : null;
+    setFocusTick((value) => value + 1);
+  }
+
+  function cancelFollow() {
+    const auto = autoDraft.current;
+    if (auto && body === auto.body && sameMentions(mentions, auto.mentions)) {
+      setBody("");
+      setMentions([]);
+      autoDraft.current = null;
+    }
+    setFollowTarget(null);
+    setIntent("note");
   }
 
   async function patchComment(commentId: string, payload: Record<string, unknown>) {
@@ -250,6 +299,7 @@ export function ActivityPanel({
       });
       setBody("");
       setMentions([]);
+      autoDraft.current = null;
       setIntent("note");
       setFollowTarget(null);
       submission.current = null;
@@ -342,6 +392,7 @@ export function ActivityPanel({
                   expanded={expanded.has(comment.id)}
                   highlight={highlight?.commentId === comment.id}
                   highlightedItemId={highlight?.commentId === comment.id ? highlight.itemId : null}
+                  highlightedSection={highlight?.commentId === comment.id ? highlight.section : null}
                   parentComment={parent} stageName={stage?.name ?? null} hintEvents={hintEvents}
                   onEditStart={() => { clearActionHint(); setEditing(row.commentId!); setDraft(row.body); }}
                   onDraftChange={setDraft}
@@ -361,6 +412,7 @@ export function ActivityPanel({
                   onFollow={startFollow}
                   onPatch={(commentId, payload) => { void patchComment(commentId, payload); }}
                   onJump={(parentId, itemId) => locateTarget(parentId, itemId)}
+                  onSectionJump={locateSection}
                 />
               );
             })}
@@ -371,7 +423,7 @@ export function ActivityPanel({
         {followTarget ? (
           <div className="comment-follow-banner" data-follow-ref={followRefLabel ?? undefined}>
             <span>{followRefLabel ? t("commentFollowing", followRefLabel) : t("commentFollowDeleted")}</span>
-            <Button type="button" size="sm" variant="outline" onClick={() => { setFollowTarget(null); setIntent("note"); }}>
+            <Button type="button" size="sm" variant="outline" onClick={cancelFollow}>
               {t("commentCancelFollow")}
             </Button>
           </div>
@@ -383,9 +435,12 @@ export function ActivityPanel({
           </Select>
         </label>
         <CommentStageField body={body} mentions={mentions} options={eligible}
+          focusTick={focusTick}
           onChange={(nextBody, nextMentions) => { setBody(nextBody); setMentions(nextMentions); }} />
         <Button type="submit">{t("postComment")}</Button>
       </form> : null}
+      <CommentSelectionBar enabled={!readOnly && editing === null && deleteTarget === null} resetKey={filter}
+        onFollow={(commentId, kind, quote) => startFollow(commentId, null, kind, quote)} />
       {!readOnly && !op.pending && !deleteTarget && (focusedAction || hoveredAction) ? (
         <CommentActionHint focused={focusedAction} hovered={hoveredAction} language={language} />
       ) : null}
@@ -520,4 +575,12 @@ function trimmedDraft(body: string, mentions: CommentMention[]) {
       return end > start ? [{ ...mention, start, end }] : [];
     }),
   };
+}
+
+function sameMentions(left: readonly CommentMention[], right: readonly CommentMention[]) {
+  return left.length === right.length && left.every((mention, index) => {
+    const other = right[index]!;
+    return mention.stageId === other.stageId && mention.label === other.label
+      && mention.start === other.start && mention.end === other.end;
+  });
 }

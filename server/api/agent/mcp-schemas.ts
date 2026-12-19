@@ -104,14 +104,14 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
   add_comment: schema(`给任务追加评论。${COMMENT_DETAIL}`, {
     taskId: field("string", "任务 id"),
     body: field("string", `评论正文。${COMMENT_DETAIL}`),
-    summary: field("string", "一句话结论摘要，最多 200 字；省略时由正文首段推导"),
-    kind: { type: "string", enum: [...COMMENT_KINDS], description: "语义类型，默认 note" },
+    summary: field("string", "一句话结论摘要（最多 200 字）：用一句平实的话写清结论、取舍或风险，不要重复首行标题；省略时由正文首段推导"),
+    kind: { type: "string", enum: [...COMMENT_KINDS], description: "按评论的真实语义选择类型，默认 note" },
     status: { type: "string", enum: [...COMMENT_STATUSES], description: "生命周期状态；question/change_request 默认 open" },
     scope: { type: "string", enum: [...COMMENT_SCOPES], description: "作用域，默认 task；阶段运行写 stage 时默认绑定当前阶段" },
     scopeStageId: field("string", "作用域阶段 id，必须属于本任务"),
     parentCommentId: field("string", "被跟进的父评论 id"),
     targetItemId: field("string", "被跟进的父评论条目 id，需同时传 parentCommentId"),
-    items: field("array", "评论内结构化条目，最多 30 条", { items: { type: "object", description: "评论条目", properties: {
+    items: field("array", "评论内结构化条目，需要逐条跟踪时使用，最多 30 条", { items: { type: "object", description: "评论条目", properties: {
       text: field("string", "条目文本"),
       kind: { type: "string", enum: [...COMMENT_ITEM_KINDS], description: "条目类型，默认 note" },
       status: { type: "string", enum: [...COMMENT_ITEM_STATUSES], description: "条目状态，默认 open" },

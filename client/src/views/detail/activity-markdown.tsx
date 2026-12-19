@@ -8,6 +8,7 @@ import type {} from "remark-parse"; // Augments unified's Data with the parser e
 import type { Processor } from "unified";
 import type { CommentMention } from "@shared/dto/collaboration";
 import { useTranslator } from "@/lib/language";
+import { extractCommentOutline, type CommentOutlineHeading } from "./comment-outline";
 
 function MarkdownTable({ children }: ComponentPropsWithoutRef<"table">) {
   const t = useTranslator();
@@ -18,12 +19,28 @@ function MarkdownTable({ children }: ComponentPropsWithoutRef<"table">) {
   );
 }
 
+type SectionHeadingProps = ComponentPropsWithoutRef<"h4"> & {
+  node?: unknown;
+  "data-comment-section"?: string;
+  "data-comment-signal"?: string;
+  "data-highlight"?: string;
+};
+
+function sectionAttributes(props: SectionHeadingProps) {
+  return {
+    "data-comment-section": props["data-comment-section"],
+    "data-comment-signal": props["data-comment-signal"],
+    "data-highlight": props["data-highlight"],
+  };
+}
+
 const components: Components = {
-  h1: ({ children }) => <h4>{children}</h4>,
-  h2: ({ children }) => <h5>{children}</h5>,
-  h3: ({ children }) => <h6>{children}</h6>,
-  h4: ({ children }) => <h6>{children}</h6>,
-  h5: ({ children }) => <h6>{children}</h6>,
+  h1: (props) => <h4 {...sectionAttributes(props)}>{props.children}</h4>,
+  h2: (props) => <h5 {...sectionAttributes(props)}>{props.children}</h5>,
+  h3: (props) => <h6 {...sectionAttributes(props)}>{props.children}</h6>,
+  h4: (props) => <h6 {...sectionAttributes(props)}>{props.children}</h6>,
+  h5: (props) => <h6 {...sectionAttributes(props)}>{props.children}</h6>,
+  h6: (props) => <h6 {...sectionAttributes(props)}>{props.children}</h6>,
   a: ({ href, children }) => href
     ? <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>
     : <>{children}</>,
@@ -251,12 +268,48 @@ function remarkMentionMarkers(plan: MentionPlan) {
   };
 }
 
-export function ActivityMarkdown({ body, mentions }: { body: string; mentions?: CommentMention[] }) {
+function headingText(node: Nodes): string {
+  if (node.type === "text" || node.type === "inlineCode") return node.value;
+  if ("children" in node) return (node.children as Nodes[]).map(headingText).join("");
+  return "";
+}
+
+function remarkCommentSections(outline: CommentOutlineHeading[], highlightedSection: number | null) {
+  return (tree: Root) => {
+    if (outline.length === 0) return;
+    const byLine = new Map(outline.map((section) => [section.line, section]));
+    let fallbackIndex = 0;
+    for (const child of tree.children) {
+      if (child.type !== "heading") continue;
+      const startLine = child.position?.start.line;
+      let section = startLine != null ? byLine.get(startLine) : undefined;
+      if (!section && startLine == null) {
+        const text = headingText(child).trim();
+        while (fallbackIndex < outline.length && outline[fallbackIndex]!.text !== text) fallbackIndex++;
+        section = outline[fallbackIndex];
+        if (section) fallbackIndex += 1;
+      }
+      if (!section) continue;
+      child.data ??= {};
+      const properties = (child.data.hProperties ??= {}) as Record<string, unknown>;
+      properties["data-comment-section"] = String(section.index);
+      if (section.highSignal) properties["data-comment-signal"] = "true";
+      if (highlightedSection === section.index) properties["data-highlight"] = "true";
+    }
+  };
+}
+
+export function ActivityMarkdown({ body, mentions, highlightedSection = null }: {
+  body: string;
+  mentions?: CommentMention[];
+  highlightedSection?: number | null;
+}) {
   const plan = prepareMentions(body, mentions);
+  const outline = extractCommentOutline(body);
   return (
     <div className="activity-markdown">
       {/* Inline HTML uses the renderer's default literal handling; never enable rehype-raw. */}
-      <Markdown remarkPlugins={[remarkGfmTable, remarkBreaks, [remarkMentionMarkers, plan], remarkLiteralHtmlBlocks]} components={components} urlTransform={activityUrl}>{plan.source}</Markdown>
+      <Markdown remarkPlugins={[remarkGfmTable, remarkBreaks, [remarkMentionMarkers, plan], [remarkCommentSections, outline, highlightedSection], remarkLiteralHtmlBlocks]} components={components} urlTransform={activityUrl}>{plan.source}</Markdown>
     </div>
   );
 }

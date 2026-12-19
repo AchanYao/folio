@@ -9,6 +9,7 @@ import { commandFailureKind, sameEndpoint } from "./ports/paseo-helpers.js";
 import { redactSensitiveText } from "../redact.js";
 import { isTaskClosed } from "./task-closure.js";
 import type { WorkflowEngine } from "./workflow/engine.js";
+import { commentHasOpenItems } from "./comments.js";
 
 type SkippedReason = Extract<CommentNotificationResult, { status: "skipped" }>["reason"];
 function skipped(reason: SkippedReason): CommentNotificationResult {
@@ -108,10 +109,30 @@ async function deliverCommentGroup(
   if (eligible.some((entry) => engine.hasPendingAgentArchive(entry.run.id))
     || (guardedRun && engine.hasPendingAgentArchive(guardedRun.id))) return skipped("archiving");
 
-  const text = redactSensitiveText(
-    `Folio comment ${comment.id}\nTask: ${task.title} (${task.id})\nStages: ${eligible.map(({ stage }) => `#${stage.position + 1} ${stage.name}`).join(", ")}\nComment by: ${comment.actor_name}\n\n${comment.body}`,
-    bridge.knownSecrets(),
-  );
+  const lines = [
+    typeof comment.seq === "number" ? `Folio comment #C${comment.seq} (${comment.id})` : `Folio comment ${comment.id}`,
+    `Task: ${task.title} (${task.id})`,
+    `Stages: ${eligible.map(({ stage }) => `#${stage.position + 1} ${stage.name}`).join(", ")}`,
+    `Kind: ${comment.kind ?? "note"}${comment.status != null ? ` (${comment.status})` : ""}`,
+    `Comment by: ${comment.actor_name}`,
+  ];
+  if (comment.parent_comment_id) {
+    const parent = store.collaboration.getComment(comment.parent_comment_id);
+    const targetSuffix = comment.target_item_id ? `.${comment.target_item_id}` : "";
+    if (parent && parent.task_id === task.id) {
+      const parentRef = typeof parent.seq === "number" ? `#C${parent.seq}` : parent.id;
+      lines.push(`Follows: ${parentRef}${targetSuffix} (${parent.id})`);
+    } else {
+      lines.push(`Follows: ${comment.parent_comment_id}${targetSuffix}`);
+    }
+  }
+  if (comment.status === "open" || commentHasOpenItems(comment)) {
+    const ref = comment.seq != null ? `#C${comment.seq}` : comment.id;
+    lines.push(connection?.inject_folio_mcp !== 0
+      ? `Action: Once addressed, reply and resolve ${ref} (${comment.id}) in Folio (using add_comment resolves or update_comment_status).`
+      : `Action: Once addressed, reply and mark ${ref} (${comment.id}) resolved in Folio via your pre-authorized Folio entry.`);
+  }
+  const text = redactSensitiveText(`${lines.join("\n")}\n\n${comment.body}`, bridge.knownSecrets());
   const messageId = `comment:${comment.id}:${eligible[0]!.stage.id}`;
   // Keep the send's identity independently of the visible comment (which can be deleted).
   // The host can publish a turn before it acknowledges the request, or after a restart.

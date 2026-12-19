@@ -40,11 +40,12 @@ function MentionOverlay({ body, mentions, viewportRef }: { body: string; mention
   return <div ref={viewportRef} className="comment-mention-overlay" aria-hidden="true">{parts}</div>;
 }
 
-export function CommentStageField({ body, mentions, options, onChange }: {
+export function CommentStageField({ body, mentions, options, onChange, focusTick }: {
   body: string;
   mentions: CommentMention[];
   options: Stage[];
   onChange: (body: string, mentions: CommentMention[]) => void;
+  focusTick?: number;
 }) {
   const t = useTranslator();
   const menuId = useId();
@@ -84,6 +85,17 @@ export function CommentStageField({ body, mentions, options, onChange }: {
     painted.scrollTop = textarea.scrollTop;
     painted.scrollLeft = textarea.scrollLeft;
   }, [body, mentions]);
+
+  const focusEnd = useEffectEvent(() => {
+    const textarea = input.current;
+    if (!textarea) return;
+    textarea.focus({ preventScroll: true });
+    textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+  });
+  useLayoutEffect(() => {
+    if (!focusTick) return;
+    focusEnd();
+  }, [focusTick]);
 
   useLayoutEffect(() => {
     const box = menu.current;

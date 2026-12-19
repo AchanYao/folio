@@ -1,3 +1,4 @@
+import { useMemo, useState } from "react";
 import type { ComponentProps } from "react";
 import { Pencil, Trash2 } from "lucide-react";
 import type { CommentDto, CommentItemDto, CommentMention, CommentNotification } from "@shared/dto/collaboration";
@@ -12,6 +13,9 @@ import { notificationText } from "./comment-notifications";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { formatWhen } from "@/lib/format";
 import { ActivityMarkdown } from "./activity-markdown";
+import { extractCommentOutline, isLongComment, shouldShowCommentOutline, type CommentOutlineHeading } from "./comment-outline";
+
+export { isLongComment };
 
 export type CommentCardRow = {
   commentId: string;
@@ -33,6 +37,7 @@ export type CommentCardProps = {
   expanded: boolean;
   highlight: boolean;
   highlightedItemId: string | null;
+  highlightedSection?: number | null;
   parentComment: CommentDto | null;
   stageName: string | null;
   hintEvents?: Pick<ComponentProps<"button">, "onPointerEnter" | "onPointerLeave" | "onFocus" | "onBlur">;
@@ -45,6 +50,7 @@ export type CommentCardProps = {
   onFollow: (commentId: string, itemId: string | null, kind: "question" | "change_request") => void;
   onPatch: (commentId: string, payload: Record<string, unknown>) => void;
   onJump: (commentId: string, itemId: string | null) => void;
+  onSectionJump: (commentId: string, section: number) => void;
 };
 
 export function kindLabel(t: ReturnType<typeof useTranslator>, kind: CommentKind): string {
@@ -72,20 +78,14 @@ export function statusTone(status: CommentStatus): "warning" | "success" | "neut
   return "neutral";
 }
 
-export function isLongComment(body: string): boolean {
-  if (body.length > 260) return true;
-  if (body.split(/\r?\n/).length > 6) return true;
-  return /```/.test(body) || /^\s*\|.*\|\s*$/m.test(body);
-}
-
 export function shouldCollapseComment(comment: CommentDto): boolean {
   return isLongComment(comment.body) || comment.status === "addressed" || comment.status === "superseded";
 }
 
 export function CommentCard({
-  comment, row, firstInGroup, readOnly, editing, draft, expanded, highlight, highlightedItemId,
+  comment, row, firstInGroup, readOnly, editing, draft, expanded, highlight, highlightedItemId, highlightedSection = null,
   parentComment, stageName, hintEvents, onEditStart, onDraftChange, onSaveEdit, onCancelEdit, onDelete,
-  onToggleExpand, onFollow, onPatch, onJump,
+  onToggleExpand, onFollow, onPatch, onJump, onSectionJump,
 }: CommentCardProps) {
   const language = useLanguage();
   const t = useTranslator();
@@ -95,6 +95,8 @@ export function CommentCard({
   const collapsible = shouldCollapseComment(comment) && summary.length > 0;
   const collapsed = collapsible && !expanded;
   const items = comment.items ?? [];
+  const outline = useMemo(() => extractCommentOutline(row.body), [row.body]);
+  const showOutline = shouldShowCommentOutline(row.body, outline);
   const followRef = comment.parentCommentId && parentComment
     ? `${parentComment.ref || commentRef(parentComment.seq)}${comment.targetItemId ? `.${comment.targetItemId}` : ""}`
     : null;
@@ -149,19 +151,26 @@ export function CommentCard({
           </div>
         </form>
       ) : collapsed ? (
-        <Disclosure className="comment-collapse" open={false} onOpenChange={onToggleExpand}
-          summary={<span className="comment-summary">{summary}</span>}
-          meta={<span className="tiny">{t("commentExpand")}</span>}>
-          {null}
-        </Disclosure>
+        <>
+          <Disclosure className="comment-collapse" open={false} onOpenChange={onToggleExpand}
+            summary={<span className="comment-summary">{summary}</span>}
+            meta={<span className="tiny">{t("commentExpand")}</span>}>
+            {null}
+          </Disclosure>
+          {showOutline ? <CommentOutline headings={outline} onJump={(section) => onSectionJump(comment.id, section)} /> : null}
+        </>
       ) : collapsible ? (
         <Disclosure className="comment-collapse" open={true} onOpenChange={onToggleExpand}
           summary={<span className="comment-summary">{summary}</span>}
           meta={<span className="tiny">{t("commentCollapse")}</span>}>
-          <ActivityMarkdown body={row.body} mentions={row.mentions} />
+          {showOutline ? <CommentOutline headings={outline} onJump={(section) => onSectionJump(comment.id, section)} /> : null}
+          <ActivityMarkdown body={row.body} mentions={row.mentions} highlightedSection={highlightedSection} />
         </Disclosure>
       ) : (
-        <ActivityMarkdown body={row.body} mentions={row.mentions} />
+        <>
+          {showOutline ? <CommentOutline headings={outline} onJump={(section) => onSectionJump(comment.id, section)} /> : null}
+          <ActivityMarkdown body={row.body} mentions={row.mentions} highlightedSection={highlightedSection} />
+        </>
       )}
       {items.length ? (
         <div className="comment-items">
@@ -209,6 +218,31 @@ export function CommentCard({
         </ul>
       ) : null}
     </article>
+  );
+}
+
+function CommentOutline({ headings, onJump }: {
+  headings: CommentOutlineHeading[];
+  onJump: (section: number) => void;
+}) {
+  const t = useTranslator();
+  const [showAll, setShowAll] = useState(false);
+  const visible = showAll ? headings : headings.slice(0, 8);
+  const hidden = headings.length - visible.length;
+  return (
+    <div className="comment-outline" role="navigation" aria-label={t("commentOutline")}>
+      {visible.map((heading) => (
+        <Button key={heading.index} type="button" size="sm" variant="ghost" className="comment-outline-item"
+          data-section={heading.index} data-signal={heading.highSignal ? "true" : undefined} title={heading.text || "#"}
+          onClick={() => onJump(heading.index)}>
+          <span className="comment-outline-label">{heading.text || "#"}</span>
+        </Button>
+      ))}
+      {!showAll && hidden > 0 ? (
+        <Button type="button" size="sm" variant="ghost" className="comment-outline-item comment-outline-more"
+          aria-label={t("commentOutlineMore", hidden)} onClick={() => setShowAll(true)}>+{hidden}</Button>
+      ) : null}
+    </div>
   );
 }
 
