@@ -154,6 +154,8 @@ function contentType(file: string): string {
   if (file.endsWith(".js")) return "text/javascript; charset=utf-8";
   if (file.endsWith(".css")) return "text/css; charset=utf-8";
   if (file.endsWith(".svg")) return "image/svg+xml";
+  if (file.endsWith(".png")) return "image/png";
+  if (file.endsWith(".webmanifest")) return "application/manifest+json; charset=utf-8";
   if (file.endsWith(".html")) return "text/html; charset=utf-8";
   if (file.endsWith(".woff2")) return "font/woff2";
   return "application/octet-stream";

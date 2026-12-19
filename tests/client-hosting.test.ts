@@ -12,8 +12,12 @@ it("serves the SPA and root-relative assets without swallowing API and health re
     const clientDir = path.join(desk.root, "client");
     await mkdir(path.join(clientDir, "assets"), { recursive: true });
     const index = '<script type="module" src="/assets/app.js"></script>';
+    const manifest = JSON.stringify({ name: "Folio", display: "standalone" });
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     await writeFile(path.join(clientDir, "index.html"), index);
     await writeFile(path.join(clientDir, "assets/app.js"), "export {};");
+    await writeFile(path.join(clientDir, "manifest.webmanifest"), manifest);
+    await writeFile(path.join(clientDir, "pwa-icon-192.png"), png);
     const app = createApp({
       ...desk, dataDirName: "desk", sdkVersion: "test", sdkPin: "test", allowedHosts: allowedRequestHosts(undefined),
       paseoWebBaseUrl: "http://localhost", storage: createAttachmentStorage({}, desk.dataDir), serveClient: true, clientDir,
@@ -29,6 +33,16 @@ it("serves the SPA and root-relative assets without swallowing API and health re
     expect(asset.status).toBe(200);
     expect(asset.headers.get("content-type")).toContain("javascript");
     expect(await asset.text()).toBe("export {};");
+    const webmanifest = await app.request("http://localhost/manifest.webmanifest");
+    expect(webmanifest.status).toBe(200);
+    expect(webmanifest.headers.get("content-type")).toContain("application/manifest+json");
+    expect(webmanifest.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(await webmanifest.text()).toBe(manifest);
+    const icon = await app.request("http://localhost/pwa-icon-192.png");
+    expect(icon.status).toBe(200);
+    expect(icon.headers.get("content-type")).toBe("image/png");
+    expect(icon.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(Buffer.from(await icon.arrayBuffer()).equals(png)).toBe(true);
     for (const pathname of ["/api", "/api/nonexistent"]) {
       const missing = await app.request(`http://localhost${pathname}`);
       expect(missing.status).toBe(404);

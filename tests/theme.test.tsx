@@ -91,6 +91,18 @@ function enter(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
 }
 
 const theme = () => document.documentElement.dataset.theme;
+const themeColor = () => document.querySelector('meta[name="theme-color"]')?.getAttribute("content");
+
+function ensureThemeColorMeta() {
+  let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (!meta) {
+    meta = document.createElement("meta");
+    meta.name = "theme-color";
+    meta.content = "#ffffff";
+    document.head.append(meta);
+  }
+  return meta;
+}
 
 afterEach(async () => {
   await act(async () => root?.unmount());
@@ -99,6 +111,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   document.documentElement.removeAttribute("data-theme");
   document.documentElement.style.removeProperty("color-scheme");
+  document.querySelector('meta[name="theme-color"]')?.remove();
   document.body.replaceChildren();
   localStorage.clear();
   window.history.replaceState(null, "", "/");
@@ -207,9 +220,9 @@ it("switches and locks for this page when storage reads and writes throw", async
 });
 
 it.each([
-  ["dark", false, "dark"], ["light", true, "light"], [null, true, "dark"],
-  ["sepia", true, "dark"], [null, undefined, "light"], ["throws", true, "dark"],
-] as const)("sets the initial root theme before the app loads (saved %s, system dark %s)", (saved, dark, expected) => {
+  ["dark", false, "dark", "#17181c"], ["light", true, "light", "#ffffff"], [null, true, "dark", "#17181c"],
+  ["sepia", true, "dark", "#17181c"], [null, undefined, "light", "#ffffff"], ["throws", true, "dark", "#17181c"],
+] as const)("sets the initial root theme before the app loads (saved %s, system dark %s)", (saved, dark, expected, expectedColor) => {
   const html = readFileSync(new FileURL("../client/index.html", import.meta.url), "utf8");
   const page = new DOMParser().parseFromString(html, "text/html");
   const storage = {
@@ -227,6 +240,21 @@ it.each([
   }
   expect(page.documentElement.dataset.theme).toBe(expected);
   expect(page.documentElement.style.colorScheme).toBe(expected);
+  expect(page.querySelector('meta[name="theme-color"]')?.getAttribute("content")).toBe(expectedColor);
   expect(storage.getItem).toHaveBeenCalledWith(key);
   expect(storage.setItem).not.toHaveBeenCalled();
+});
+
+it("keeps meta[name=theme-color] in sync when switching themes or following system changes", async () => {
+  ensureThemeColorMeta();
+  const changeSystem = systemTheme(false);
+  localStorage.setItem("folio.interface-language", "en");
+  await mount(true);
+  expect(themeColor()).toBe("#ffffff");
+  await changeSystem(true);
+  expect(themeColor()).toBe("#17181c");
+  await act(async () => toggle("Switch to light mode").click());
+  expect(themeColor()).toBe("#ffffff");
+  await act(async () => toggle("Switch to dark mode").click());
+  expect(themeColor()).toBe("#17181c");
 });

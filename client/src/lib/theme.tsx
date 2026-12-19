@@ -6,6 +6,11 @@ import { useTranslator } from "./language";
 type Theme = "light" | "dark";
 const storageKey = "folio.theme";
 const systemQuery = "(prefers-color-scheme: dark)";
+// Keep in sync with --background in client/src/styles/tokens.css and the inline script in client/index.html.
+const themeColors: Record<Theme, string> = {
+  light: "#ffffff",
+  dark: "#17181c",
+};
 
 function savedTheme(): Theme | null {
   try {
@@ -37,6 +42,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     if (changed) root.dataset.themeChanging = "";
     root.dataset.theme = theme;
     root.style.colorScheme = theme;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", themeColors[theme]);
     if (changed) {
       // Commit the palette with zero-duration transitions before restoring interaction motion.
       void root.offsetWidth;
