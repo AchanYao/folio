@@ -601,7 +601,11 @@ it("shows the newly posted comment when sending from the workflow-only filter", 
   const field = document.querySelector<HTMLTextAreaElement>(".comment-composer textarea")!;
   const text = "流程筛选中发出的新评论";
   await act(async () => setTextarea(field, text));
-  await act(async () => field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+  const plainEnter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+  await act(async () => field.dispatchEvent(plainEnter));
+  expect(plainEnter.defaultPrevented).toBe(false);
+  expect(requests.filter((entry) => entry.method === "POST" && entry.pathname === `/api/tasks/${id}/comments`)).toHaveLength(0);
+  await act(async () => field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true })));
   await until(() => expect(requests).toContainEqual({
     method: "POST", pathname: `/api/tasks/${id}/comments`, status: 201,
     body: { body: text, submissionId: expect.any(String) },

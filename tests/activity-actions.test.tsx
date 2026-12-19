@@ -387,23 +387,84 @@ it("sends plain comments with a stable submission id and never adds stage ids", 
   expect(third.submissionId).not.toBe(first.submissionId);
 });
 
-it("sends through the keyboard but leaves Shift+Enter and IME composition alone", async () => {
+it("submits with Ctrl/Cmd+Enter while leaving Enter, extra modifiers, repeat, and IME composition alone", async () => {
   const { fetch } = await setup("en", { commentStageIds: ["earlier"] });
   const textarea = composer();
   await act(async () => textarea.focus());
   await changeDraft(textarea, "Line");
 
-  const shifted = await key(textarea, "Enter", { shiftKey: true });
-  expect(shifted.defaultPrevented).toBe(false);
+  for (const init of [
+    {},
+    { shiftKey: true },
+    { altKey: true },
+    { ctrlKey: true, shiftKey: true },
+    { metaKey: true, shiftKey: true },
+    { ctrlKey: true, altKey: true },
+  ] satisfies KeyboardEventInit[]) {
+    const ignored = await key(textarea, "Enter", init);
+    expect(ignored.defaultPrevented, JSON.stringify(init)).toBe(false);
+  }
+  for (const init of [
+    { isComposing: true },
+    { ctrlKey: true, isComposing: true },
+    { metaKey: true, isComposing: true },
+    { keyCode: 229 },
+    { ctrlKey: true, keyCode: 229 },
+    { metaKey: true, keyCode: 229 },
+  ] satisfies Array<KeyboardEventInit & { isComposing?: boolean }>) {
+    await key(textarea, "Enter", init);
+  }
   expect(fetch).not.toHaveBeenCalled();
 
-  await key(textarea, "Enter", { isComposing: true });
+  const repeated = await key(textarea, "Enter", { ctrlKey: true, repeat: true });
+  expect(repeated.defaultPrevented).toBe(true);
   expect(fetch).not.toHaveBeenCalled();
 
-  const enter = await key(textarea, "Enter");
-  expect(enter.defaultPrevented).toBe(true);
+  const ctrlEnter = await key(textarea, "Enter", { ctrlKey: true });
+  expect(ctrlEnter.defaultPrevented).toBe(true);
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
   expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({ body: "Line", submissionId: expect.any(String) });
+
+  await changeDraft(textarea, "Second line");
+  const cmdEnter = await key(textarea, "Enter", { metaKey: true });
+  expect(cmdEnter.defaultPrevented).toBe(true);
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+  expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toEqual({ body: "Second line", submissionId: expect.any(String) });
+
+  await changeDraft(textarea, "   \n  ");
+  const blankSubmit = await key(textarea, "Enter", { ctrlKey: true });
+  expect(blankSubmit.defaultPrevented).toBe(true);
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  ["ctrlKey", { ctrlKey: true }],
+  ["metaKey", { metaKey: true }],
+] as const)("closes the @ stage menu and submits raw draft on %s+Enter without inserting a mention", async (_label, modifier) => {
+  const { fetch } = await setup("en", { commentStageIds: ["earlier", "current"] });
+  const textarea = composer();
+  await act(async () => textarea.focus());
+  await changeDraft(textarea, "Draft @");
+  expect(stageOptions()).toHaveLength(2);
+
+  const submit = await key(textarea, "Enter", modifier);
+  expect(submit.defaultPrevented).toBe(true);
+  expect(stageOptions()).toHaveLength(0);
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  const payload = JSON.parse(String(fetch.mock.calls[0]?.[1]?.body));
+  expect(payload).toEqual({ body: "Draft @", submissionId: expect.any(String) });
+  expect(payload).not.toHaveProperty("notifyStageIds");
+  expect(payload).not.toHaveProperty("mentions");
+});
+
+it.each([
+  ["en", true, "Type @ to choose a stage to notify. Press Ctrl/Cmd+Enter to post, Enter for a new line."],
+  ["en", false, "Press Ctrl/Cmd+Enter to post, Enter for a new line."],
+  ["zh-CN", true, "输入 @ 选择要通知的阶段。按 Ctrl/Cmd+Enter 发送，Enter 换行。"],
+  ["zh-CN", false, "按 Ctrl/Cmd+Enter 发送，Enter 换行。"],
+] as const)("renders the bilingual shortcut hint (%s, stages=%s)", async (language, hasStages, expected) => {
+  await setup(language, hasStages ? { commentStageIds: ["earlier"] } : { stages: [stages[1]!] });
+  expect(document.querySelector(".comment-composer .field-hint")?.textContent).toBe(expected);
 });
 
 it("keeps the workflow-only filter and draft when posting fails", async () => {

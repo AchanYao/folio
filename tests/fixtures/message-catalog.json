@@ -731,13 +731,17 @@
     "阶段：{0}",
     "Stage: {0}"
   ],
+  "commentShortcutHint": [
+    "按 Ctrl/Cmd+Enter 发送，Enter 换行。",
+    "Press Ctrl/Cmd+Enter to post, Enter for a new line."
+  ],
   "commentStageAllNamed": [
     "@所有 Agent 阶段",
     "@All Agent stages"
   ],
   "commentStageHint": [
-    "输入 @ 选择要通知的阶段。",
-    "Type @ to choose a stage to notify."
+    "输入 @ 选择要通知的阶段。按 Ctrl/Cmd+Enter 发送，Enter 换行。",
+    "Type @ to choose a stage to notify. Press Ctrl/Cmd+Enter to post, Enter for a new line."
   ],
   "commentStageList": [
     "可通知的 Agent 阶段",

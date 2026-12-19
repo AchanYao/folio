@@ -222,7 +222,7 @@ export function CommentStageField({ body, mentions, options, onChange, focusTick
         replacementRange.current = null;
       }
     }}>
-      <Field label={t("comment")} hint={options.length ? t("commentStageHint") : undefined}>
+      <Field label={t("comment")} hint={options.length ? t("commentStageHint") : t("commentShortcutHint")}>
         <div className="comment-editor">
           <MentionOverlay body={body} mentions={mentions} viewportRef={overlay} />
           <textarea ref={input} value={body} placeholder={t("writeToPeopleInLater")}
@@ -265,6 +265,7 @@ export function CommentStageField({ body, mentions, options, onChange, focusTick
               if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
               const textarea = event.currentTarget;
               const { selectionStart, selectionEnd } = textarea;
+              const isSubmitShortcut = event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
               if (active) {
                 if (event.key === "Escape") {
                   event.preventDefault();
@@ -274,10 +275,14 @@ export function CommentStageField({ body, mentions, options, onChange, focusTick
                   event.preventDefault();
                   const next = entries.indexOf(active) + (event.key === "ArrowDown" ? 1 : -1);
                   setIndex((next + entries.length) % entries.length);
-                } else if (!event.shiftKey && event.key === "Enter") {
+                } else if (event.key === "Enter" && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
                   event.preventDefault();
                   if (active.kind === "stage") insertMentions([active.stage]);
                   else insertMentions(available);
+                } else if (isSubmitShortcut) {
+                  event.preventDefault();
+                  setToken(null);
+                  if (!event.repeat) textarea.form?.requestSubmit();
                 } else if (event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "Home" || event.key === "End") {
                   setToken(null);
                 }
@@ -305,9 +310,9 @@ export function CommentStageField({ body, mentions, options, onChange, focusTick
                   }
                 }
               }
-              if (event.key === "Enter" && !event.shiftKey) {
+              if (isSubmitShortcut) {
                 event.preventDefault();
-                textarea.form?.requestSubmit();
+                if (!event.repeat) textarea.form?.requestSubmit();
               }
             }} />
         </div>
