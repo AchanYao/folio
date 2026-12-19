@@ -58,7 +58,7 @@ export function Pipeline({
   const latest = attempts[0];
   const current = open.id === currentStageId;
   const featured = current ? attempts.find((run) => run.id === currentRunId) : latest;
-  const featuredText = featured && ((featured.id !== featuredErrorRunId && featured.error) || featured.deliverySummary || featured.lastMessage);
+  const featuredText = featured && ((featured.id !== featuredErrorRunId && featured.error) || featured.deliverySummary);
   const history = attempts.filter((run) => run.id !== featured?.id);
   const target = stages.find((stage) => stage.position === open.defaultRejectPosition);
   return (

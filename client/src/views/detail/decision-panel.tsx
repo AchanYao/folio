@@ -58,8 +58,6 @@ function InterruptedDetails({ reason, t }: { reason: StageStopReasonDto; t: Tran
 }
 
 function StopReasonBlock({ reason, t }: { reason: StageStopReasonDto; t: Translator }) {
-  const assistant = reason.kind === "execution_error" ? reason.message
-    : reason.kind === "turn_finished" || reason.kind === "runtime_collected" ? reason.text : null;
   return (
     <div className="stop-reason" data-kind={reason.kind}>
       <strong className="chip" data-stop-label>{t(STOP_LABEL[reason.kind])}</strong>
@@ -68,8 +66,6 @@ function StopReasonBlock({ reason, t }: { reason: StageStopReasonDto; t: Transla
       {reason.kind === "permission" && reason.text ? <Quoted text={reason.text} label={t("stopPermissionHeading")} /> : null}
       {reason.kind === "permission" && !reason.text ? <p>{t("stopPermissionMissing")}</p> : null}
       {reason.kind === "runtime_interrupted" ? <InterruptedDetails reason={reason} t={t} /> : null}
-      {assistant ? <Quoted text={assistant} label={t("stopAssistantHeading")} /> : null}
-      {(reason.kind === "turn_finished" || reason.kind === "runtime_collected") && !reason.text ? <p>{t("stopMessageMissing")}</p> : null}
       {reason.kind === "unrecorded" ? <p>{t("stopReasonMissing")}</p> : null}
     </div>
   );

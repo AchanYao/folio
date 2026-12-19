@@ -5094,10 +5094,6 @@
     "状态",
     "Status"
   ],
-  "stopAssistantHeading": [
-    "最新助手消息",
-    "Latest assistant message"
-  ],
   "stopCollectedNote": [
     "报错之后，远端进程已闲置回收。",
     "The remote process was collected after this error."
@@ -5165,10 +5161,6 @@
   "stopInterruptedUnverified": [
     "无法核实最后回合是否已正常收尾，未自动续跑。",
     "The end of the last turn could not be verified, so it was not resumed automatically."
-  ],
-  "stopMessageMissing": [
-    "未记录最新助手消息。",
-    "The latest assistant message was not recorded."
   ],
   "stopPermission": [
     "等待权限",

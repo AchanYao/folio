@@ -38,8 +38,6 @@ export const workflowMessages = messageCatalog({
   stopUnrecorded: ["未记录原因", "Reason not recorded"],
   stopPermissionHeading: ["权限说明", "Permission"],
   stopErrorHeading: ["报错原文", "Error"],
-  stopAssistantHeading: ["最新助手消息", "Latest assistant message"],
-  stopMessageMissing: ["未记录最新助手消息。", "The latest assistant message was not recorded."],
   stopPermissionMissing: ["未记录具体权限说明。", "The specific permission was not recorded."],
   stopReasonMissing: ["未记录原因。", "No reason was recorded."],
   stopCollectedNote: ["报错之后，远端进程已闲置回收。", "The remote process was collected after this error."],

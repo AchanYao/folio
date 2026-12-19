@@ -26,12 +26,12 @@ type Stop = { kind: string; text: string | null; message: string | null; collect
 
 describe("stage stop reason panel", () => {
   it.each([
-    ["turn_finished", "助手原文\n第二行", null, false, "回合结束", "Turn finished", "助手原文\n第二行"],
-    ["runtime_collected", null, null, true, "进程回收", "Process collected", "未记录最新助手消息"],
-    ["unrecorded", null, null, false, "未记录原因", "Reason not recorded", "未记录原因"],
-    ["permission", null, null, false, "等待权限", "Waiting for permission", "未记录具体权限说明"],
-    ["execution_error", "disk full", "同时的输出", true, "执行报错", "Execution error", "disk full"],
-  ] as const)("labels %s in both languages without inventing text", async (kind, text, message, collected, zh, en, visible) => {
+    ["turn_finished", "助手原文\n第二行", null, false, "回合结束", "Turn finished"],
+    ["runtime_collected", null, null, true, "进程回收", "Process collected"],
+    ["unrecorded", null, null, false, "未记录原因", "Reason not recorded"],
+    ["permission", null, null, false, "等待权限", "Waiting for permission"],
+    ["execution_error", "disk full", "同时的输出", true, "执行报错", "Execution error"],
+  ] as const)("labels %s in both languages without inventing text", async (kind, text, message, collected, zh, en) => {
     const body = payload();
     body.task.workflowState = kind === "permission" ? "blocked" : "awaiting_delivery";
     body.runs[0]!.status = kind === "permission" ? "running" : "awaiting_delivery";
@@ -42,18 +42,31 @@ describe("stage stop reason panel", () => {
     const label = () => block().querySelector("[data-stop-label]")?.textContent;
     expect(block().dataset.kind).toBe(kind);
     expect(label()).toBe(zh);
-    expect(block().textContent).toContain(visible);
+    expect(block().textContent).not.toContain("最新助手消息");
+    expect(block().textContent).not.toContain("未记录最新助手消息");
     if (kind === "execution_error") {
-      expect(block().textContent).toContain("同时的输出");
+      expect(block().textContent).toContain("disk full");
+      expect(block().textContent).not.toContain("同时的输出");
       expect(block().textContent).toContain("闲置回收");
-      expect(document.querySelectorAll(".raw-diagnostic pre").length).toBe(2);
+      expect(block().querySelectorAll(".raw-diagnostic pre")).toHaveLength(1);
+      expect(block().querySelector(".raw-diagnostic pre")?.textContent).toBe("disk full");
     }
+    if (kind === "turn_finished" || kind === "runtime_collected") {
+      expect(block().querySelector(".raw-diagnostic")).toBeNull();
+      if (text) expect(block().textContent).not.toContain(text);
+    }
+    if (kind === "unrecorded") expect(block().textContent).toContain("未记录原因。");
+    if (kind === "permission") expect(block().textContent).toContain("未记录具体权限说明");
+    if (message) expect(block().textContent).not.toContain(message);
+    if (kind !== "execution_error" && text) expect(block().textContent).not.toContain(text);
     await choose("en");
     expect(label()).toBe(en);
     expect(label()).not.toMatch(/\p{Script=Han}/u);
     if (text === null && message === null) expect(block().textContent).not.toMatch(/\p{Script=Han}/u);
-    if (text) expect(block().textContent).toContain(text);
-    if (message) expect(block().textContent).toContain(message);
+    if (kind === "execution_error") {
+      expect(block().textContent).toContain(text);
+      expect(block().textContent).not.toContain(message);
+    }
     expect([...document.querySelectorAll(".decision-panel button")].some((button) => button.textContent === "Send back")).toBe(true);
     expect(document.body.textContent).not.toMatch(/approve permission|代批权限|批准权限/i);
   });
@@ -83,7 +96,9 @@ describe("stage stop reason panel", () => {
     const panel = document.querySelector(".decision-panel")!;
     expect(panel.textContent).toContain("未注入 Folio MCP");
     expect(panel.querySelector(".stop-reason")?.textContent).toContain("回合结束");
-    expect(panel.querySelector(".stop-reason pre")?.textContent).toBe("已写完");
+    expect(panel.querySelector(".stop-reason pre")).toBeNull();
+    expect(panel.querySelector(".stop-reason")?.textContent).not.toContain("已写完");
+    expect(panel.querySelector(".stop-reason")?.textContent).not.toContain("最新助手消息");
   });
 
   it("does not show a stop reason while a final agent is still running under a manual board block", async () => {
@@ -166,7 +181,8 @@ describe("stage stop reason panel", () => {
     const legacy = document.querySelector(".decision-panel")?.textContent ?? "";
     expect(legacy).toContain("未注入 Folio MCP");
     expect(document.querySelector(".stop-reason")?.textContent).toContain("回合结束");
-    expect(document.querySelector(".stop-reason")?.textContent).toContain("未记录最新助手消息");
+    expect(document.querySelector(".stop-reason")?.textContent).not.toContain("未记录最新助手消息");
+    expect(document.querySelector(".stop-reason pre")).toBeNull();
     expect(legacy).not.toContain("让 Agent 交付");
   });
 
