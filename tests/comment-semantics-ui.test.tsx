@@ -227,5 +227,92 @@ it("starts follow-ups from comments/items, posts structured payloads and patches
   await click(anchor);
   expect(scrolled.at(-1)).toBe(document.querySelector('[data-comment-item="c_parent:2"]'));
   expect(document.querySelector('[data-comment-item="c_parent:2"]')?.getAttribute("data-highlight")).toBe("true");
+  expect(document.querySelector('[data-comment-id="c_parent"]')?.getAttribute("data-highlight")).toBeNull();
   scroll.mockRestore();
+});
+
+it("reduces noise on settled collapsed comments and layers item ghost actions against whole-comment footer controls", async () => {
+  const long = "长".repeat(260);
+  const body = ["## 背景", long, "## 结论", long, "## 风险", long, "## 待办", long].join("\n");
+  const resolvedComment = comment({
+    id: "c_resolved", seq: 1, ref: "#C1", kind: "question", status: "addressed", body, summary: "已解决长评摘要",
+    items: [
+      { id: "1", text: "已解决一", kind: "question", status: "addressed", resolvedBy: "Owner", resolvedAt: null, resolvedByCommentId: null },
+      { id: "2", text: "已解决二", kind: "change_request", status: "addressed", resolvedBy: "Owner", resolvedAt: null, resolvedByCommentId: null },
+    ],
+  });
+  const mixedComment = comment({
+    id: "c_mixed", seq: 2, ref: "#C2", kind: "review", status: "addressed", body, summary: "含未解决条目摘要",
+    items: [
+      { id: "1", text: "仍待处理", kind: "question", status: "open", resolvedBy: null, resolvedAt: null, resolvedByCommentId: null },
+      { id: "2", text: "已处理条目", kind: "note", status: "addressed", resolvedBy: "Owner", resolvedAt: null, resolvedByCommentId: null },
+    ],
+  });
+  const settledDecision = comment({
+    id: "c_decision_done", seq: 3, ref: "#C3", kind: "decision", status: "addressed", body, summary: "已解决决定摘要",
+  });
+  await setup([resolvedComment, mixedComment, settledDecision]);
+
+  // #C1 collapsed: no outline, resolved items folded with count, single ghost reopen button.
+  const c1 = document.querySelector<HTMLElement>('[data-comment-id="c_resolved"]')!;
+  expect(c1.querySelector(".comment-outline")).toBeNull();
+  expect(c1.querySelector(".comment-items")).toBeNull();
+  expect(c1.querySelector(".comment-collapse-meta")?.textContent).toBe("2 项已解决 · 展开全文");
+  const c1Footer = c1.querySelector<HTMLElement>(".comment-footer-actions")!;
+  expect(c1Footer.dataset.compact).toBe("true");
+  expect([...c1Footer.querySelectorAll("button")].map((btn) => btn.textContent)).toEqual(["重开"]);
+  expect(c1Footer.querySelector("button")?.getAttribute("title")).toBe("针对 #C1：重开");
+  expect(c1Footer.querySelector("button")?.className).not.toContain("border ");
+
+  // #C1 expanded: outline restored, resolved items show single inline reopen, footer splits primary outline vs secondary ghost with scope label.
+  await click(c1.querySelector(".comment-collapse summary"));
+  expect(c1.querySelector(".comment-outline")).not.toBeNull();
+  const c1Items = [...c1.querySelectorAll<HTMLElement>(".comment-item")];
+  expect(c1Items).toHaveLength(2);
+  for (const [index, item] of c1Items.entries()) {
+    expect(item.dataset.status).toBe("addressed");
+    const actions = item.querySelector<HTMLElement>(".comment-item-head .comment-item-actions")!;
+    expect(actions).not.toBeNull();
+    const buttons = [...actions.querySelectorAll("button")];
+    expect(buttons.map((btn) => btn.textContent)).toEqual(["重开"]);
+    expect(buttons[0]?.getAttribute("title")).toBe(`针对 #C1.${index + 1}：重开`);
+    expect(buttons[0]?.className).not.toContain("border ");
+  }
+  const c1ExpandedFooter = c1.querySelector<HTMLElement>(".comment-footer-actions")!;
+  expect(c1ExpandedFooter.dataset.compact).toBeUndefined();
+  expect(c1ExpandedFooter.querySelector(".comment-actions-scope")?.textContent).toBe("整条 #C1");
+  const c1Primary = [...c1ExpandedFooter.querySelectorAll<HTMLButtonElement>(".comment-footer-primary button")];
+  expect(c1Primary.map((btn) => btn.textContent)).toEqual(["提问", "要求修改"]);
+  expect(c1Primary.every((btn) => btn.className.includes("border "))).toBe(true);
+  const c1Secondary = [...c1ExpandedFooter.querySelectorAll<HTMLButtonElement>(".comment-footer-secondary button")];
+  expect(c1Secondary.map((btn) => btn.textContent)).toEqual(["重开"]);
+  expect(c1Secondary.every((btn) => !btn.className.includes("border "))).toBe(true);
+
+  // #C2 collapsed: open item stays exposed with inline ghost actions; resolved item is folded with count.
+  const c2 = document.querySelector<HTMLElement>('[data-comment-id="c_mixed"]')!;
+  expect(c2.querySelector(".comment-collapse-meta")?.textContent).toBe("1 项已解决 · 展开全文");
+  expect(c2.querySelectorAll(".comment-item")).toHaveLength(1);
+  const openItem = c2.querySelector<HTMLElement>('[data-comment-item="c_mixed:1"]')!;
+  const openItemButtons = [...openItem.querySelectorAll<HTMLButtonElement>(".comment-item-head .comment-item-actions button")];
+  expect(openItemButtons.map((btn) => btn.textContent)).toEqual(["提问", "要求修改", "核销"]);
+  expect(openItemButtons.every((btn) => !btn.className.includes("border "))).toBe(true);
+  expect(c2.querySelector(".comment-footer-actions .comment-actions-scope")?.textContent).toBe("整条 #C2");
+  expect([...c2.querySelectorAll(".comment-footer-actions button")].map((btn) => btn.textContent)).toEqual(["重开"]);
+
+  // #C3 collapsed vs expanded decision: supersede only appears when expanded, in secondary ghost group.
+  const c3 = document.querySelector<HTMLElement>('[data-comment-id="c_decision_done"]')!;
+  expect(c3.querySelector(".comment-outline")).toBeNull();
+  expect([...c3.querySelectorAll(".comment-footer-actions button")].map((btn) => btn.textContent)).toEqual(["重开"]);
+  await click(c3.querySelector(".comment-collapse summary"));
+  expect([...c3.querySelectorAll(".comment-footer-primary button")].map((btn) => btn.textContent)).toEqual(["提问", "要求修改"]);
+  const c3Secondary = [...c3.querySelectorAll<HTMLButtonElement>(".comment-footer-secondary button")];
+  expect(c3Secondary.map((btn) => btn.textContent)).toEqual(["标为已替代", "重开"]);
+  expect(c3Secondary.every((btn) => !btn.className.includes("border "))).toBe(true);
+
+  // Read-only view renders no write buttons on comments or items.
+  await act(async () => root?.unmount());
+  document.body.replaceChildren();
+  await setup([resolvedComment, mixedComment, settledDecision], { readOnly: true });
+  expect(document.querySelectorAll(".comment-footer-actions")).toHaveLength(0);
+  expect(document.querySelectorAll(".comment-item-actions")).toHaveLength(0);
 });

@@ -131,8 +131,11 @@ it("shows section jump tags on long comments, highlights signal sections, and ju
   expect(card.textContent).not.toContain(long);
   const outline = card.querySelector<HTMLElement>(".comment-outline")!;
   expect(outline).not.toBeNull();
+  expect(outline.tagName).toBe("NAV");
+  expect(outline.querySelector(".comment-outline-prefix")?.textContent).toBe("目录");
   expect(card.querySelector(".comment-collapse .comment-outline")).toBeNull();
   const items = [...outline.querySelectorAll<HTMLButtonElement>(".comment-outline-item")];
+  expect(items.every((item) => !item.classList.contains("ui-button"))).toBe(true);
   expect(items.map((item) => item.textContent)).toEqual(["结论", "不做项", "风险"]);
   expect(items.map((item) => item.dataset.signal ?? "")).toEqual(["", "true", "true"]);
 
@@ -145,6 +148,7 @@ it("shows section jump tags on long comments, highlights signal sections, and ju
   expect(heading.textContent).toBe("不做项");
   expect(heading.dataset.commentSignal).toBe("true");
   expect(heading.dataset.highlight).toBe("true");
+  expect(card.getAttribute("data-highlight")).toBeNull();
   expect(scrolled.at(-1)).toBe(heading);
   const disclosureBody = card.querySelector<HTMLElement>(".comment-collapse .ui-disclosure-body")!;
   expect(disclosureBody.querySelector(".comment-outline")).not.toBeNull();
@@ -153,18 +157,46 @@ it("shows section jump tags on long comments, highlights signal sections, and ju
   scroll.mockRestore();
 });
 
-it("caps visible outline items at eight and reveals the rest in place", async () => {
+it("caps visible outline items at eight, reveals the rest in place, and keeps expanded state after jumping", async () => {
   const long = "长".repeat(300);
   const body = Array.from({ length: 10 }, (_, index) => `## 章节 ${index}\n${long}`).join("\n");
   await setup([comment({ id: "c_many", body, summary: "多章节摘要" })]);
   const card = document.querySelector<HTMLElement>('[data-comment-id="c_many"]')!;
-  const outline = card.querySelector<HTMLElement>(".comment-outline")!;
-  expect(outline.querySelectorAll(".comment-outline-item[data-section]")).toHaveLength(8);
-  const more = outline.querySelector<HTMLButtonElement>(".comment-outline-more")!;
+  const collapsedOutline = card.querySelector<HTMLElement>(".comment-outline")!;
+  expect(collapsedOutline.querySelectorAll(".comment-outline-item[data-section]")).toHaveLength(8);
+  const more = collapsedOutline.querySelector<HTMLButtonElement>(".comment-outline-more")!;
   expect(more.textContent).toBe("+2");
   await click(more);
-  expect(outline.querySelectorAll(".comment-outline-item[data-section]")).toHaveLength(10);
-  expect(outline.querySelector(".comment-outline-more")).toBeNull();
+  const expandedItems = [...collapsedOutline.querySelectorAll<HTMLButtonElement>(".comment-outline-item[data-section]")];
+  expect(expandedItems).toHaveLength(10);
+  expect(collapsedOutline.querySelector(".comment-outline-more")).toBeNull();
+
+  const scroll = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => undefined);
+  await click(expandedItems[9]);
+  const bodyOutline = card.querySelector<HTMLElement>(".comment-collapse .ui-disclosure-body .comment-outline")!;
+  expect(bodyOutline.querySelectorAll(".comment-outline-item[data-section]")).toHaveLength(10);
+  expect(bodyOutline.querySelector(".comment-outline-more")).toBeNull();
+  expect(card.querySelector<HTMLElement>('[data-comment-section="9"]')?.dataset.highlight).toBe("true");
+  expect(card.getAttribute("data-highlight")).toBeNull();
+  scroll.mockRestore();
+});
+
+it("hides the outline on settled collapsed comments and restores it when expanded", async () => {
+  const long = "长".repeat(300);
+  const body = ["## 背景", long, "## 结论", long].join("\n");
+  await setup([
+    comment({ id: "c_settled_addr", kind: "question", status: "addressed", body, summary: "已解决长评" }),
+    comment({ id: "c_settled_sup", kind: "decision", status: "superseded", body, summary: "已替代决定" }),
+  ]);
+  for (const id of ["c_settled_addr", "c_settled_sup"]) {
+    const card = document.querySelector<HTMLElement>(`[data-comment-id="${id}"]`)!;
+    expect(card.querySelector(".comment-outline")).toBeNull();
+    await click(card.querySelector(".comment-collapse summary"));
+    const outline = card.querySelector<HTMLElement>(".comment-collapse .ui-disclosure-body .comment-outline")!;
+    expect(outline).not.toBeNull();
+    expect(outline.querySelector(".comment-outline-prefix")?.textContent).toBe("目录");
+    expect([...outline.querySelectorAll(".comment-outline-item[data-section]")].map((el) => el.textContent)).toEqual(["背景", "结论"]);
+  }
 });
 
 it("aligns headings with identifiers, inline code, and tildes across outline labels, signals, jumps and highlights", async () => {

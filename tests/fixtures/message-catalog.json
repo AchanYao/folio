@@ -551,9 +551,17 @@
     "章节跳转",
     "Section jump"
   ],
+  "commentOutlineLabel": [
+    "目录",
+    "Sections"
+  ],
   "commentOutlineMore": [
     "还有 {0} 个章节",
     "{0} more sections"
+  ],
+  "commentActionsWhole": [
+    "整条 {0}",
+    "Whole {0}"
   ],
   "commentSelectionActions": [
     "划词跟进",
@@ -702,6 +710,14 @@
   "commentResolvedBy": [
     "由 {0} 核销",
     "Resolved by {0}"
+  ],
+  "commentResolvedItemsCount": [
+    "{0} 项已解决",
+    "{0} resolved"
+  ],
+  "commentScopedActionTitle": [
+    "针对 {0}：{1}",
+    "{1} on {0}"
   ],
   "commentSaved": [
     "评论已保存",

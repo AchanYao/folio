@@ -335,7 +335,7 @@ export function ActivityPanel({
               return (
                 <CommentCard key={row.rowKey} comment={comment} row={{ commentId: row.commentId!, at: row.at, actorType: row.actorType, actorName: row.actorName, body: row.body, mentions: row.mentions, notifications: row.notifications }} firstInGroup={index === 0} readOnly={readOnly}
                   expanded={expanded.has(comment.id)}
-                  highlight={highlight?.commentId === comment.id}
+                  highlight={highlight?.commentId === comment.id && highlight.itemId == null && highlight.section == null}
                   highlightedItemId={highlight?.commentId === comment.id ? highlight.itemId : null}
                   highlightedSection={highlight?.commentId === comment.id ? highlight.section : null}
                   parentComment={parent} stageName={stage?.name ?? null}

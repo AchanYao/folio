@@ -77,14 +77,23 @@ export function CommentCard({
 }: CommentCardProps) {
   const language = useLanguage();
   const t = useTranslator();
+  const [outlineShowAll, setOutlineShowAll] = useState(false);
   const seq = comment.seq;
   const refLabel = comment.ref || commentRef(seq);
   const summary = comment.summary?.trim() ?? "";
+  const settled = comment.status === "addressed" || comment.status === "superseded";
   const collapsible = shouldCollapseComment(comment) && summary.length > 0;
   const collapsed = collapsible && !expanded;
+  const compactFooter = settled && collapsed;
   const items = comment.items ?? [];
+  const visibleItems = compactFooter ? items.filter((item) => item.status === "open") : items;
+  const hiddenResolvedCount = items.length - visibleItems.length;
+  const hasVisibleItems = visibleItems.length > 0;
   const outline = useMemo(() => extractCommentOutline(row.body), [row.body]);
   const showOutline = shouldShowCommentOutline(row.body, outline);
+  const showOutlineInCollapsed = showOutline && !settled;
+  const showSupersede = comment.kind === "decision" && comment.status !== "superseded";
+  const footerTitle = (label: string) => t("commentScopedActionTitle", refLabel, label);
   const followRef = comment.parentCommentId && parentComment
     ? `${parentComment.ref || commentRef(parentComment.seq)}${comment.targetItemId ? `.${comment.targetItemId}` : ""}`
     : null;
@@ -122,27 +131,40 @@ export function CommentCard({
         <>
           <Disclosure className="comment-collapse" open={false} onOpenChange={onToggleExpand}
             summary={<span className="comment-summary">{summary}</span>}
-            meta={<span className="tiny">{t("commentExpand")}</span>}>
+            meta={(
+              <span className="tiny comment-collapse-meta">
+                {hiddenResolvedCount > 0 ? `${t("commentResolvedItemsCount", hiddenResolvedCount)} · ${t("commentExpand")}` : t("commentExpand")}
+              </span>
+            )}>
             {null}
           </Disclosure>
-          {showOutline ? <CommentOutline headings={outline} onJump={(section) => onSectionJump(comment.id, section)} /> : null}
+          {showOutlineInCollapsed ? (
+            <CommentOutline headings={outline} showAll={outlineShowAll} onShowAll={() => setOutlineShowAll(true)}
+              onJump={(section) => onSectionJump(comment.id, section)} />
+          ) : null}
         </>
       ) : collapsible ? (
         <Disclosure className="comment-collapse" open={true} onOpenChange={onToggleExpand}
           summary={<span className="comment-summary">{summary}</span>}
-          meta={<span className="tiny">{t("commentCollapse")}</span>}>
-          {showOutline ? <CommentOutline headings={outline} onJump={(section) => onSectionJump(comment.id, section)} /> : null}
+          meta={<span className="tiny comment-collapse-meta">{t("commentCollapse")}</span>}>
+          {showOutline ? (
+            <CommentOutline headings={outline} showAll={outlineShowAll} onShowAll={() => setOutlineShowAll(true)}
+              onJump={(section) => onSectionJump(comment.id, section)} />
+          ) : null}
           <ActivityMarkdown body={row.body} mentions={row.mentions} highlightedSection={highlightedSection} />
         </Disclosure>
       ) : (
         <>
-          {showOutline ? <CommentOutline headings={outline} onJump={(section) => onSectionJump(comment.id, section)} /> : null}
+          {showOutline ? (
+            <CommentOutline headings={outline} showAll={outlineShowAll} onShowAll={() => setOutlineShowAll(true)}
+              onJump={(section) => onSectionJump(comment.id, section)} />
+          ) : null}
           <ActivityMarkdown body={row.body} mentions={row.mentions} highlightedSection={highlightedSection} />
         </>
       )}
-      {items.length ? (
+      {hasVisibleItems ? (
         <div className="comment-items">
-          {items.map((item) => (
+          {visibleItems.map((item) => (
             <CommentItemRow key={item.id} comment={comment} item={item} readOnly={readOnly}
               highlighted={highlightedItemId === item.id}
               onFollow={onFollow} onPatch={onPatch} />
@@ -150,30 +172,57 @@ export function CommentCard({
         </div>
       ) : null}
       {!readOnly ? (
-        <div className="comment-footer-actions">
-          <Button type="button" size="sm" variant="outline" onClick={() => onFollow(comment.id, null, "question")}>
-            {t("commentFollowQuestion")}
-          </Button>
-          <Button type="button" size="sm" variant="outline" onClick={() => onFollow(comment.id, null, "change_request")}>
-            {t("commentFollowChangeRequest")}
-          </Button>
-          {comment.status === "open" ? (
-            <Button type="button" size="sm" variant="outline" onClick={() => onPatch(comment.id, { status: "addressed" })}>
-              {t("commentResolve")}
-            </Button>
-          ) : null}
-          {comment.kind === "decision" && comment.status !== "superseded" ? (
-            <Button type="button" size="sm" variant="outline" onClick={() => onPatch(comment.id, { status: "superseded" })}>
-              {t("commentSupersede")}
-            </Button>
-          ) : null}
-          {comment.status === "addressed" || comment.status === "superseded" ? (
-            <Button type="button" size="sm" variant="outline"
+        compactFooter ? (
+          <div className="comment-footer-actions" data-compact="true">
+            {hasVisibleItems ? <span className="comment-actions-scope tiny">{t("commentActionsWhole", refLabel)}</span> : null}
+            <Button type="button" size="sm" variant="ghost"
+              title={footerTitle(t("commentReopen"))}
               onClick={() => onPatch(comment.id, { status: comment.kind === "decision" ? null : "open" })}>
               {t("commentReopen")}
             </Button>
-          ) : null}
-        </div>
+          </div>
+        ) : (
+          <div className="comment-footer-actions">
+            {hasVisibleItems ? <span className="comment-actions-scope tiny">{t("commentActionsWhole", refLabel)}</span> : null}
+            <div className="comment-footer-primary">
+              <Button type="button" size="sm" variant="outline"
+                title={footerTitle(t("commentFollowQuestion"))}
+                onClick={() => onFollow(comment.id, null, "question")}>
+                {t("commentFollowQuestion")}
+              </Button>
+              <Button type="button" size="sm" variant="outline"
+                title={footerTitle(t("commentFollowChangeRequest"))}
+                onClick={() => onFollow(comment.id, null, "change_request")}>
+                {t("commentFollowChangeRequest")}
+              </Button>
+              {comment.status === "open" ? (
+                <Button type="button" size="sm" variant="outline"
+                  title={footerTitle(t("commentResolve"))}
+                  onClick={() => onPatch(comment.id, { status: "addressed" })}>
+                  {t("commentResolve")}
+                </Button>
+              ) : null}
+            </div>
+            {showSupersede || settled ? (
+              <div className="comment-footer-secondary">
+                {showSupersede ? (
+                  <Button type="button" size="sm" variant="ghost"
+                    title={footerTitle(t("commentSupersede"))}
+                    onClick={() => onPatch(comment.id, { status: "superseded" })}>
+                    {t("commentSupersede")}
+                  </Button>
+                ) : null}
+                {settled ? (
+                  <Button type="button" size="sm" variant="ghost"
+                    title={footerTitle(t("commentReopen"))}
+                    onClick={() => onPatch(comment.id, { status: comment.kind === "decision" ? null : "open" })}>
+                    {t("commentReopen")}
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        )
       ) : null}
       {row.notifications.length ? (
         <ul className="comment-notifications">
@@ -189,28 +238,30 @@ export function CommentCard({
   );
 }
 
-function CommentOutline({ headings, onJump }: {
+function CommentOutline({ headings, showAll, onShowAll, onJump }: {
   headings: CommentOutlineHeading[];
+  showAll: boolean;
+  onShowAll: () => void;
   onJump: (section: number) => void;
 }) {
   const t = useTranslator();
-  const [showAll, setShowAll] = useState(false);
   const visible = showAll ? headings : headings.slice(0, 8);
   const hidden = headings.length - visible.length;
   return (
-    <div className="comment-outline" role="navigation" aria-label={t("commentOutline")}>
+    <nav className="comment-outline" aria-label={t("commentOutline")}>
+      <span className="comment-outline-prefix">{t("commentOutlineLabel")}</span>
       {visible.map((heading) => (
-        <Button key={heading.index} type="button" size="sm" variant="ghost" className="comment-outline-item"
+        <button key={heading.index} type="button" className="comment-outline-item"
           data-section={heading.index} data-signal={heading.highSignal ? "true" : undefined} title={heading.text || "#"}
           onClick={() => onJump(heading.index)}>
           <span className="comment-outline-label">{heading.text || "#"}</span>
-        </Button>
+        </button>
       ))}
       {!showAll && hidden > 0 ? (
-        <Button type="button" size="sm" variant="ghost" className="comment-outline-item comment-outline-more"
-          aria-label={t("commentOutlineMore", hidden)} onClick={() => setShowAll(true)}>+{hidden}</Button>
+        <button type="button" className="comment-outline-item comment-outline-more"
+          aria-label={t("commentOutlineMore", hidden)} onClick={onShowAll}>+{hidden}</button>
       ) : null}
-    </div>
+    </nav>
   );
 }
 
@@ -224,6 +275,7 @@ function CommentItemRow({ comment, item, readOnly, highlighted, onFollow, onPatc
 }) {
   const t = useTranslator();
   const refLabel = commentItemRef(comment.seq, item.id);
+  const itemTitle = (label: string) => t("commentScopedActionTitle", refLabel, label);
   return (
     <div className="comment-item" data-comment-item={`${comment.id}:${item.id}`} data-item-ref={refLabel}
       data-status={item.status} data-highlight={highlighted ? "true" : undefined}>
@@ -236,29 +288,37 @@ function CommentItemRow({ comment, item, readOnly, highlighted, onFollow, onPatc
         {item.status === "addressed" && item.resolvedBy ? (
           <span className="tiny">{t("commentResolvedBy", item.resolvedBy)}</span>
         ) : null}
+        {!readOnly ? (
+          <div className="comment-item-actions">
+            {item.status === "open" ? (
+              <>
+                <Button type="button" size="sm" variant="ghost"
+                  title={itemTitle(t("commentFollowQuestion"))}
+                  onClick={() => onFollow(comment.id, item.id, "question")}>
+                  {t("commentFollowQuestion")}
+                </Button>
+                <Button type="button" size="sm" variant="ghost"
+                  title={itemTitle(t("commentFollowChangeRequest"))}
+                  onClick={() => onFollow(comment.id, item.id, "change_request")}>
+                  {t("commentFollowChangeRequest")}
+                </Button>
+                <Button type="button" size="sm" variant="ghost" data-action="resolve"
+                  title={itemTitle(t("commentResolve"))}
+                  onClick={() => onPatch(comment.id, { itemUpdates: [{ itemId: item.id, status: "addressed" }] })}>
+                  {t("commentResolve")}
+                </Button>
+              </>
+            ) : (
+              <Button type="button" size="sm" variant="ghost" data-action="reopen"
+                title={itemTitle(t("commentReopen"))}
+                onClick={() => onPatch(comment.id, { itemUpdates: [{ itemId: item.id, status: "open" }] })}>
+                {t("commentReopen")}
+              </Button>
+            )}
+          </div>
+        ) : null}
       </div>
       <p className="comment-item-text">{item.text}</p>
-      {!readOnly ? (
-        <div className="comment-item-actions">
-          <Button type="button" size="sm" variant="outline" onClick={() => onFollow(comment.id, item.id, "question")}>
-            {t("commentFollowQuestion")}
-          </Button>
-          <Button type="button" size="sm" variant="outline" onClick={() => onFollow(comment.id, item.id, "change_request")}>
-            {t("commentFollowChangeRequest")}
-          </Button>
-          {item.status === "open" ? (
-            <Button type="button" size="sm" variant="outline"
-              onClick={() => onPatch(comment.id, { itemUpdates: [{ itemId: item.id, status: "addressed" }] })}>
-              {t("commentResolve")}
-            </Button>
-          ) : (
-            <Button type="button" size="sm" variant="outline"
-              onClick={() => onPatch(comment.id, { itemUpdates: [{ itemId: item.id, status: "open" }] })}>
-              {t("commentReopen")}
-            </Button>
-          )}
-        </div>
-      ) : null}
     </div>
   );
 }
