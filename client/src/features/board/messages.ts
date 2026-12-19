@@ -24,6 +24,7 @@ export const boardMessages = messageCatalog({
   external: ["外部", "External"],
   linkCount: ["关联 {0}", "{0} links", "{0} link"],
   boardDropToStart: ["松开以启动流程", "Drop to start workflow"],
+  boardDropToArchiveFreeSession: ["松开以在 Paseo 归档游离会话", "Drop to archive unmanaged session in Paseo"],
   boardStartStarting: ["启动中…", "Starting…"],
   boardStartRunning: ["已启动流程。", "Workflow started."],
   boardStartWaitingTimer: ["已启动，进入定时等待（已移至待验收）。", "Started. Waiting for the timer (moved to awaiting acceptance)."],
@@ -65,4 +66,7 @@ export const boardMessages = messageCatalog({
   freeSessionError: ["出错", "Error"],
   freeSessionFinished: ["已结束", "Finished"],
   freeSessionIdle: ["空闲", "Idle"],
+  freeSessionArchiving: ["归档中…", "Archiving…"],
+  freeSessionArchived: ["已在 Paseo 归档游离会话「{0}」，需要时可在 Paseo 恢复。", "Archived unmanaged session \"{0}\" in Paseo. You can restore it in Paseo if needed."],
+  freeSessionArchivedAlready: ["游离会话「{0}」此前已在 Paseo 归档，已同步移除。", "Unmanaged session \"{0}\" was already archived in Paseo and has been removed."],
 });

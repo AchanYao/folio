@@ -12,6 +12,7 @@ import { relayPlace, resolveConnectionTarget, type ResolvedConnection } from "..
 import { buildPaseoAgentUrl } from "../../paseo/web-url.js";
 import type { ConnectionSecrets } from "../../secrets.js";
 import type { FolioStore } from "../../store/index.js";
+import type { WorkflowEngine } from "../../domain/workflow/engine.js";
 import { booleanOrUndefined, readBody, requireHuman, type AppEnv } from "./context.js";
 
 function presentConnection(opts: { bridge: PaseoBridge; store: FolioStore; paseoWebBaseUrl: string }, id: string) {
@@ -71,7 +72,7 @@ function chosenPassword(
 
 export function mountHumanConnectionsApi(
   app: Hono<AppEnv>,
-  opts: { store: FolioStore; bridge: PaseoBridge; secrets: ConnectionSecrets; paseoWebBaseUrl: string },
+  opts: { store: FolioStore; bridge: PaseoBridge; engine: WorkflowEngine; secrets: ConnectionSecrets; paseoWebBaseUrl: string },
 ): void {
   app.get("/api/connections", (c) => {
     requireHuman(c, opts.store);
@@ -220,6 +221,12 @@ export function mountHumanConnectionsApi(
       throw error;
     }
     return c.json({ connection: presentConnection(opts, c.req.param("id")) });
+  });
+
+  app.post("/api/connections/:id/agents/:agentId/archive", async (c) => {
+    const actor = requireHuman(c, opts.store);
+    const result = await opts.engine.archiveUnmanagedAgent(c.req.param("id"), c.req.param("agentId"), actor);
+    return c.json(result);
   });
 
   app.post("/api/connections/:id/unwatch", async (c) => {

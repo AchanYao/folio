@@ -1,5 +1,5 @@
 import type { ConnectionPhase, SubscriptionPhase } from "@shared/liveness.js";
-import { deriveLiveness, type ExecutionKind, type SnapshotFreshness } from "@shared/liveness.js";
+import { deriveLiveness, type SnapshotFreshness } from "@shared/liveness.js";
 import type { HostSchedulesDto, ScheduleDetailDto, ScheduleRunDto, ScheduleSummaryDto } from "@shared/dto/schedules.js";
 import type { NormalizedAgent } from "@shared/dto/connection.js";
 import type { FolioStore } from "../store/index.js";
@@ -15,34 +15,7 @@ import { presentRun, presentSchedule, presentSummary } from "./schedule-view.js"
 import { relayPlace } from "./target.js";
 import { DEFAULT_OBSERVATION_FLUSH_MS, latestObservedAt, ObservationSync, redactAgentSnapshot } from "./observation-sync.js";
 import type { CreateAgentOptions, CreatedAgent, CreationInspectResult, PaseoCatalog, PaseoPort, PromptTurn, ProviderSwitchCall, SetupHistoryListing, SwitchAgentModelOptions, SwitchAgentProviderOptions, TimelineExcerpt, WaitReceipt, WorkflowConnectionState } from "../domain/ports/paseo.js";
-
-type AgentView = NormalizedAgent & {
-  snapshot: SnapshotFreshness;
-  execution: ExecutionKind;
-  label: string;
-};
-
-type ConnectionRuntimeView = {
-  id: string;
-  name: string;
-  url: string;
-  transport: "direct" | "relay";
-  place: string;
-  hasPassword: boolean;
-  hasRelayKey: boolean;
-  watchEnabled: boolean;
-  injectFolioMcp: boolean;
-  connection: ConnectionPhase;
-  subscription: SubscriptionPhase;
-  freshness: SnapshotFreshness;
-  observedAt: string | null;
-  retrying: boolean;
-  nextRetryAt: string | null;
-  retryAttempt: number;
-  lastError: ExplainedError | null;
-  compatWarning: string | null;
-  agents: AgentView[];
-};
+import type { ConnectionRuntimeView } from "./bridge-types.js";
 
 type Runtime = {
   session: DeskSession | null;
@@ -483,6 +456,25 @@ export class PaseoBridge implements PaseoPort {
     if (runtime.connection !== "connected" || !runtime.snapshotReady) return;
     const clean = redactAgentSnapshot(agent, this.secrets.allValues());
     runtime.agents.set(clean.id, clean);
+    runtime.observedAt = new Date().toISOString();
+    this.observations.persistAgent(connectionId, clean, runtime.observedAt);
+  }
+
+  /**
+   * Reflect a confirmed archive in the live cache and stored snapshot so the next
+   * connection read does not resurrect the card while the subscription catches up.
+   */
+  markAgentArchived(connectionId: string, agentId: string, archivedAt: string, expectedEndpointGeneration: number): void {
+    const runtime = this.runtimes.get(connectionId);
+    const connection = this.store.connections.getConnection(connectionId);
+    if (!runtime?.session || !connection) return;
+    if (connection.endpoint_generation !== expectedEndpointGeneration || runtime.endpointGeneration !== expectedEndpointGeneration) return;
+    this.applyConnectionState(connectionId, runtime.session.getConnectionState());
+    if (runtime.connection !== "connected" || !runtime.snapshotReady) return;
+    const current = runtime.agents.get(agentId);
+    if (!current) return;
+    const clean = redactAgentSnapshot({ ...current, archivedAt }, this.secrets.allValues());
+    runtime.agents.set(agentId, clean);
     runtime.observedAt = new Date().toISOString();
     this.observations.persistAgent(connectionId, clean, runtime.observedAt);
   }

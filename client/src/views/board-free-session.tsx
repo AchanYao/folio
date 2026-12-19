@@ -1,4 +1,5 @@
 import { ExternalLink } from "lucide-react";
+import type { DragEvent as ReactDragEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import type { BoardFreeSession, FreeSessionChipKind } from "@/features/board/free-sessions";
 import { formatWhen } from "@/lib/format";
 import { useLanguage, useTranslator } from "@/lib/language";
@@ -31,16 +32,46 @@ const CHIP_TONE: Record<FreeSessionChipKind, string> = {
   idle: "awaiting_review",
 };
 
-export function FreeSessionCard({ session }: { session: BoardFreeSession }) {
+export function FreeSessionCard({
+  session,
+  archiving = false,
+  dragging = false,
+  onPointerDown,
+  onClick,
+  onKeyDown,
+  onDragStart,
+  onContextMenu,
+}: {
+  session: BoardFreeSession;
+  archiving?: boolean;
+  dragging?: boolean;
+  onPointerDown?: (event: ReactPointerEvent<HTMLElement>) => void;
+  onClick?: (event: ReactMouseEvent<HTMLElement>) => void;
+  onKeyDown?: (event: ReactKeyboardEvent<HTMLElement>) => void;
+  onDragStart?: (event: ReactDragEvent<HTMLElement>) => void;
+  onContextMenu?: (event: ReactMouseEvent<HTMLElement>) => void;
+}) {
   const t = useTranslator();
   const model = session.model || session.provider;
+  const state = {
+    "data-free-session": "true",
+    "data-archivable": session.archivable ? "true" : undefined,
+    "data-archiving": archiving ? "true" : undefined,
+    "data-dragging": dragging ? "true" : undefined,
+    "aria-busy": archiving || undefined,
+    onPointerDown,
+    onClick,
+    onKeyDown,
+    onDragStart,
+    onContextMenu,
+  };
   const body = (
     <>
       <div className="task-card-top">
         <span className="task-card-lead"><span className="tiny">{session.projectName}</span></span>
         <span className="chips free-session-chips">
           <span className="chip">{t("freeSessionBadge")}</span>
-          <span className="chip" data-kind={CHIP_TONE[session.chipKind]}>{t(CARD_CHIP_KEY[session.chipKind])}</span>
+          <span className="chip" data-kind={CHIP_TONE[session.chipKind]}>{archiving ? t("freeSessionArchiving") : t(CARD_CHIP_KEY[session.chipKind])}</span>
         </span>
       </div>
       <h3 className="free-session-title">{session.title}</h3>
@@ -56,7 +87,7 @@ export function FreeSessionCard({ session }: { session: BoardFreeSession }) {
   );
   if (!session.paseoUrl) {
     return (
-      <article className="task-card-shell free-session-card" data-free-session="true" data-readonly="true" aria-label={`${t("freeSessionBadge")} · ${session.title}`}>
+      <article className="task-card-shell free-session-card" {...state} data-readonly="true" aria-label={`${t("freeSessionBadge")} · ${session.title}`}>
         {body}
       </article>
     );
@@ -64,7 +95,7 @@ export function FreeSessionCard({ session }: { session: BoardFreeSession }) {
   return (
     <a
       className="task-card-shell free-session-card"
-      data-free-session="true"
+      {...state}
       href={session.paseoUrl}
       target="_blank"
       rel="noopener noreferrer"

@@ -22,6 +22,7 @@ export type BoardFreeSession = {
   projectName: string;
   column: FreeSessionColumn;
   chipKind: FreeSessionChipKind;
+  archivable: boolean;
   paseoUrl: string | null;
   provider: string;
   model: string | null;
@@ -57,6 +58,7 @@ export function projectFreeSessions(input: {
         projectName: project?.name ?? connection.name,
         column: sessionColumn(agent),
         chipKind: sessionChipKind(agent),
+        archivable: sessionArchivable(agent),
         paseoUrl: agent.paseoUrl ?? null,
         provider: agent.provider,
         model: agent.model?.trim() || null,
@@ -112,6 +114,15 @@ function sessionChipKind(agent: AgentViewDto): FreeSessionChipKind {
   if (agent.execution === "running" || agent.status === "running") return "running";
   if (agent.execution === "initializing" || agent.status === "initializing") return "initializing";
   return agent.execution === "finished_turn" ? "finished_turn" : "idle";
+}
+
+/** Only an idle awaiting-acceptance session with no active turn or pending permission may be archived from the board. */
+function sessionArchivable(agent: AgentViewDto): boolean {
+  return sessionColumn(agent) === "awaiting_review"
+    && agent.status === "idle"
+    && agent.activeTurn === null
+    && agent.pendingPermissions.length === 0
+    && (agent.execution === "idle" || agent.execution === "finished_turn");
 }
 
 function matchesQuery(row: BoardFreeSession, query: string): boolean {

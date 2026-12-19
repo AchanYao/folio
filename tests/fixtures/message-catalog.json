@@ -303,6 +303,10 @@
     "看板",
     "Board"
   ],
+  "boardDropToArchiveFreeSession": [
+    "松开以在 Paseo 归档游离会话",
+    "Drop to archive unmanaged session in Paseo"
+  ],
   "boardDropToStart": [
     "松开以启动流程",
     "Drop to start workflow"
@@ -1930,6 +1934,18 @@
     "跟随项目默认（当前：{0}）",
     "Follow project default (currently {0})"
   ],
+  "freeSessionArchived": [
+    "已在 Paseo 归档游离会话「{0}」，需要时可在 Paseo 恢复。",
+    "Archived unmanaged session \"{0}\" in Paseo. You can restore it in Paseo if needed."
+  ],
+  "freeSessionArchivedAlready": [
+    "游离会话「{0}」此前已在 Paseo 归档，已同步移除。",
+    "Unmanaged session \"{0}\" was already archived in Paseo and has been removed."
+  ],
+  "freeSessionArchiving": [
+    "归档中…",
+    "Archiving…"
+  ],
   "freeSessionBadge": [
     "游离会话",
     "Unmanaged"
@@ -1975,16 +1991,16 @@
     "Unmanaged sessions"
   ],
   "freeSessionSectionLead": [
-    "在任务看板和列表只读展示在线宿主机上的活跃游离会话。不创建任务、不写入数据库，点击卡片即可回到 Paseo 处理。",
-    "Show active unmanaged sessions from live hosts read-only on the task board and list. No task is created and nothing is stored; click a card to handle it in Paseo."
+    "在任务看板和列表展示在线宿主机上的活跃游离会话。不创建任务、不写入数据库；点击卡片可回到 Paseo，看板支持将待验收游离会话拖至已结单直接归档（触屏长按卡片后拖动）。",
+    "Show active unmanaged sessions from live hosts on the task board and list. No task is created and nothing is stored; click a card to open Paseo, or drag an awaiting-acceptance session to Finished on the board to archive it (on touch screens, press and hold the card first)."
   ],
   "freeSessionShowOnBoard": [
-    "在任务看板只读展示在线游离会话",
-    "Show live unmanaged sessions read-only on the task board"
+    "在任务看板展示在线游离会话",
+    "Show live unmanaged sessions on the task board"
   ],
   "freeSessionShowOnBoardHint": [
-    "默认关闭。只展示在线实时宿主机上未归属 Folio 任务的活跃会话；关闭时看板与列表保持原样。",
-    "Off by default. Shows only active sessions not linked to a Folio task on live hosts; when off, the board and list stay unchanged."
+    "默认关闭。只展示在线实时宿主机上未归属 Folio 任务的活跃会话；看板可将待验收游离会话拖至已结单归档（触屏长按卡片后拖动）。关闭时看板与列表保持原样。",
+    "Off by default. Shows only active sessions not linked to a Folio task on live hosts; on the board, drag an awaiting-acceptance session to Finished to archive it (on touch screens, press and hold the card first). When off, the board and list stay unchanged."
   ],
   "freeSessionStarting": [
     "启动中",

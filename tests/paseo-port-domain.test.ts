@@ -77,6 +77,7 @@ function workflowPort(): WorkflowPaseoPort {
     cachedAgent: () => null,
     cachedAgents: () => [],
     inspect: async () => null,
+    markAgentArchived: () => undefined,
     archiveAgent: async () => ({ archivedAt: "2026-12-15T00:00:00.000Z" }),
     archiveWorkspace: async () => ({ workspaceId: "ws", archivedAt: null, error: null }),
     listAgentsForWorkspaceArchive: async () => [],

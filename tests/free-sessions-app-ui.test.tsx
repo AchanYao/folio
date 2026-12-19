@@ -146,7 +146,9 @@ it("keeps the setting off by default, saves showOnBoard, syncs the board, and re
   expect(sections.at(-1)?.id).toBe("settings-free-sessions");
   const section = host.querySelector<HTMLElement>("#settings-free-sessions")!;
   expect(section.textContent).toContain("游离会话");
-  expect(section.textContent).toContain("在任务看板只读展示在线游离会话");
+  expect(section.textContent).toContain("在任务看板展示在线游离会话");
+  expect(section.textContent).toContain("拖至已结单直接归档");
+  expect(section.textContent).toContain("触屏长按卡片后拖动");
   expect(section.textContent).toContain("不创建任务、不写入数据库");
   const select = section.querySelector<HTMLSelectElement>('select[name="showOnBoard"]')!;
   expect(select.value).toBe("off");
@@ -177,7 +179,9 @@ it("reloads the stored value and shows a conflict alert, and renders the English
   await waitForPage("#settings-free-sessions");
   const section = host.querySelector<HTMLElement>("#settings-free-sessions")!;
   expect(section.textContent).toContain("Unmanaged sessions");
-  expect(section.textContent).toContain("Show live unmanaged sessions read-only on the task board");
+  expect(section.textContent).toContain("Show live unmanaged sessions on the task board");
+  expect(section.textContent).toContain("drag an awaiting-acceptance session to Finished on the board to archive it");
+  expect(section.textContent).toContain("on touch screens, press and hold the card first");
   const select = section.querySelector<HTMLSelectElement>('select[name="showOnBoard"]')!;
   expect(select.value).toBe("off");
   expect([...select.options].map((option) => option.textContent)).toEqual(["Off (default)", "On"]);

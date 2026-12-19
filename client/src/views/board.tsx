@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { ExternalLink } from "lucide-react";
-import { display, message, translate, type DisplayText } from "@/lib/messages";
+import { display, translate, type DisplayText } from "@/lib/messages";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { TASK_PRIORITIES, TASK_STATUSES, isTaskStatus } from "@shared/vocab";
 import type { ConnectionDto } from "@shared/dto/connection";
@@ -12,83 +12,48 @@ import { formatWhen } from "@/lib/format";
 import { compareFinishedDesc, FINISHED_BOARD_PREVIEW_LIMIT } from "@/lib/finished-lane";
 import { taskPriorityLabel, taskStatusHint, taskStatusLabel, workflowChip, workflowLabel } from "@/lib/labels";
 import { projectOptionText } from "@/lib/project-label";
-import { projectFreeSessions } from "@/features/board/free-sessions";
+import { projectFreeSessions, type BoardFreeSession } from "@/features/board/free-sessions";
+import { archiveNoticeFor, noticeFor, type BoardStartResult, type StartNotice } from "@/features/board/board-notices";
+import { findVerticalScroller, TOUCH_CANCEL_PX, TOUCH_LONG_PRESS_MS, touchAutoScrollDelta } from "@/features/board/touch-autoscroll";
+import type { BoardArchiveResult } from "@/features/board/use-free-session-archive";
 import { FreeSessionCard, FreeSessionRow } from "./board-free-session";
+
+export type { BoardStartResult } from "@/features/board/board-notices";
 
 const ACTIVE_BOARD_STATUSES = ["backlog", "in_progress", "blocked", "awaiting_review"] as const;
 const DRAG_THRESHOLD_PX = 5;
-const TEMPLATE_START_CODES: Record<string, true> = { no_template: true, bad_template: true, empty_template: true };
 
-export type BoardStartResult =
-  | { ok: true; task: TaskDto }
-  | { ok: false; status: number; code: string; message: DisplayText; refreshFailed?: boolean };
-
-type StartNotice = {
-  tone: "ok" | "warn" | "bad";
-  text: DisplayText;
-  taskId?: string;
-  action?: "template" | "details";
-  refreshFailed?: boolean;
-};
+type DragSubject =
+  | { kind: "task_start"; key: string; taskId: string }
+  | { kind: "free_archive"; key: string; connectionId: string; agentId: string; title: string };
 
 type DragSession = {
-  taskId: string;
+  drag: DragSubject;
   pointerId: number;
   pointerType: string;
   startX: number;
   startY: number;
+  lastX: number;
+  lastY: number;
   active: boolean;
   cancelled: boolean;
+  touch: boolean;
+  timer: number | null;
+  raf: number;
   target: HTMLElement;
   move: (event: PointerEvent) => void;
   end: (event: PointerEvent) => void;
   key: (event: KeyboardEvent) => void;
+  touchMove: (event: TouchEvent) => void;
+  scroll: () => void;
 };
 
 function canDragStart(task: TaskDto, pending: ReadonlySet<string>, enabled: boolean) {
   return enabled && task.status === "backlog" && task.workflowState === "idle" && !pending.has(task.id);
 }
 
-function noticeFor(result: BoardStartResult, taskId: string): StartNotice | null {
-  if (!result.ok) {
-    if (result.status === 401 || result.code === "duplicate") return null;
-    const template = result.code in TEMPLATE_START_CODES;
-    const text = result.refreshFailed
-      ? {
-        "zh-CN": `${display(result.message, "zh-CN")} ${translate("zh-CN", "boardStartRefreshFailed")}`,
-        en: `${display(result.message, "en")} ${translate("en", "boardStartRefreshFailed")}`,
-      }
-      : result.message;
-    return { tone: "bad", text, taskId: template ? taskId : undefined, action: template ? "template" : undefined, refreshFailed: result.refreshFailed };
-  }
-  const task = result.task;
-  switch (task.workflowState) {
-    case "running":
-    case "awaiting_delivery":
-      return { tone: "ok", text: message("boardStartRunning") };
-    case "waiting_timer":
-      return { tone: "ok", text: message("boardStartWaitingTimer") };
-    case "waiting_human":
-      return { tone: "ok", text: message("boardStartWaitingHuman") };
-    case "waiting_dependencies":
-      return { tone: "warn", text: message("boardStartWaitingDependencies") };
-    case "waiting_slot":
-      return { tone: "warn", text: message("boardStartWaitingSlot") };
-    case "blocked":
-      return { tone: "bad", text: message("boardStartBlocked"), taskId, action: "details" };
-    case "failed":
-      return { tone: "bad", text: message("boardStartFailed"), taskId, action: "details" };
-    case "completed":
-      return { tone: "ok", text: message("boardStartCompleted") };
-    default:
-      return {
-        tone: "warn",
-        text: {
-          "zh-CN": translate("zh-CN", "boardStartUpdated", workflowLabel(task.workflowState, "zh-CN")),
-          en: translate("en", "boardStartUpdated", workflowLabel(task.workflowState, "en")),
-        },
-      };
-  }
+function freeSessionKey(session: Pick<BoardFreeSession, "connectionId" | "id">): string {
+  return `${session.connectionId}:${session.id}`;
 }
 
 export function Board({
@@ -118,6 +83,8 @@ export function Board({
   onClearFilters,
   onRetry,
   onStartTask,
+  onArchiveFreeSession,
+  onRetryConnections,
   connections = [],
   showFreeSessions = false,
 }: {
@@ -149,6 +116,8 @@ export function Board({
   onClearFilters: () => void;
   onRetry: () => void;
   onStartTask?: (taskId: string) => Promise<BoardStartResult>;
+  onArchiveFreeSession?: (connectionId: string, agentId: string, title: string) => Promise<BoardArchiveResult>;
+  onRetryConnections?: () => void;
 }) {
   const language = useLanguage();
   const t = useTranslator();
@@ -158,13 +127,18 @@ export function Board({
   const overRef = useRef<string | null>(null);
   const dragClickTarget = useRef<HTMLElement | null>(null);
   const startRef = useRef(onStartTask);
+  const archiveRef = useRef(onArchiveFreeSession);
   const pendingRef = useRef(new Set<string>());
+  const pendingFreeRef = useRef(new Set<string>());
   const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [archivingKeys, setArchivingKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dragKind, setDragKind] = useState<DragSubject["kind"] | null>(null);
   const [dropStatus, setDropStatus] = useState<string | null>(null);
   const [notice, setNotice] = useState<StartNotice | null>(null);
   const [sort, setSort] = useState<"updated" | "priority">("updated");
   startRef.current = onStartTask;
+  archiveRef.current = onArchiveFreeSession;
   const projectName = projects.find((project) => project.id === projectId)?.name;
   const priorityLabel = TASK_PRIORITIES.find((item) => item === priority);
   const filters = [
@@ -184,10 +158,19 @@ export function Board({
   const hasBoardContent = tasks.length > 0 || freeSessions.length > 0;
 
   function detach(session: DragSession) {
+    if (session.timer !== null) {
+      window.clearTimeout(session.timer);
+      session.timer = null;
+    }
+    if (session.raf) {
+      window.cancelAnimationFrame(session.raf);
+      session.raf = 0;
+    }
     window.removeEventListener("pointermove", session.move);
     window.removeEventListener("pointerup", session.end);
     window.removeEventListener("pointercancel", session.end);
     window.removeEventListener("keydown", session.key);
+    window.removeEventListener("touchmove", session.touchMove);
     session.target.style.pointerEvents = "";
   }
 
@@ -198,12 +181,15 @@ export function Board({
     const over = overRef.current;
     overRef.current = null;
     setDraggingId(null);
+    setDragKind(null);
     setDropStatus(null);
     if (!session.active) return;
     // Only the dragged card's own release click is swallowed. Escape finishes while the button is still down,
     // so the next deliberate pointer gesture clears the suppression instead of a timer that could run too early.
     dragClickTarget.current = session.target;
-    if (!session.cancelled && over === "in_progress") void beginStart(session.taskId);
+    if (session.cancelled) return;
+    if (session.drag.kind === "task_start" && over === "in_progress") void beginStart(session.drag.taskId);
+    if (session.drag.kind === "free_archive" && over === "finished") void beginArchiveFreeSession(session.drag);
   }
 
   async function beginStart(taskId: string) {
@@ -219,41 +205,130 @@ export function Board({
     }
   }
 
-  function onCardPointerDown(event: ReactPointerEvent<HTMLButtonElement>, task: TaskDto) {
-    if (event.button !== 0 || event.pointerType !== "mouse" || window.innerWidth <= 960) return;
-    if (!canDragStart(task, pendingRef.current, Boolean(startRef.current))) return;
+  async function beginArchiveFreeSession(drag: Extract<DragSubject, { kind: "free_archive" }>) {
+    const archive = archiveRef.current;
+    const key = `${drag.connectionId}:${drag.agentId}`;
+    if (!archive || pendingFreeRef.current.has(key)) return;
+    pendingFreeRef.current.add(key);
+    setArchivingKeys(new Set(pendingFreeRef.current));
+    try {
+      setNotice(archiveNoticeFor(await archive(drag.connectionId, drag.agentId, drag.title), drag.title));
+    } finally {
+      pendingFreeRef.current.delete(key);
+      setArchivingKeys(new Set(pendingFreeRef.current));
+    }
+  }
+
+  function updateDrop(x: number, y: number) {
+    const hit = document.elementFromPoint(x, y);
+    const column = hit instanceof Element ? hit.closest(".board .column") : null;
+    const status = column?.getAttribute("data-status") ?? null;
+    if (overRef.current === status) return;
+    overRef.current = status;
+    setDropStatus(status);
+  }
+
+  function beginPointerDrag(event: ReactPointerEvent<HTMLElement>, subject: DragSubject) {
+    const touch = event.pointerType === "touch";
+    if (drag.current) return;
+    if (touch) {
+      if (subject.kind !== "free_archive") return;
+    } else if (event.pointerType !== "mouse" || event.button !== 0 || window.innerWidth <= 960) {
+      return;
+    }
     const target = event.currentTarget;
     const session: DragSession = {
-      taskId: task.id,
+      drag: subject,
       pointerId: event.pointerId,
       pointerType: event.pointerType,
       startX: event.clientX,
       startY: event.clientY,
+      lastX: event.clientX,
+      lastY: event.clientY,
       active: false,
       cancelled: false,
+      touch,
+      timer: null,
+      raf: 0,
       target,
       move: () => {},
       end: () => {},
       key: () => {},
+      touchMove: () => {},
+      scroll: () => {},
+    };
+    const activate = () => {
+      if (drag.current !== session || session.active || session.cancelled) return;
+      if (session.timer !== null) {
+        window.clearTimeout(session.timer);
+        session.timer = null;
+      }
+      session.active = true;
+      // The card stays under the pointer, so hit-testing has to see the column beneath it.
+      target.style.pointerEvents = "none";
+      setDraggingId(subject.key);
+      setDragKind(subject.kind);
+      updateDrop(session.lastX, session.lastY);
+      const board = target.closest(".board");
+      const canAutoScroll = (board ? board.scrollWidth > board.clientWidth : false)
+        || findVerticalScroller(target) !== null
+        || document.documentElement.scrollHeight > window.innerHeight;
+      if (touch && canAutoScroll) session.raf = window.requestAnimationFrame(session.scroll);
+    };
+    session.scroll = () => {
+      if (drag.current !== session || !session.active) return;
+      let scrolled = false;
+      const board = target.closest(".board");
+      if (board && board.scrollWidth > board.clientWidth) {
+        const rect = board.getBoundingClientRect();
+        const delta = touchAutoScrollDelta(session.lastX, rect.left, rect.right);
+        if (delta !== 0) {
+          const before = board.scrollLeft;
+          board.scrollLeft = Math.max(0, before + delta);
+          if (board.scrollLeft !== before) scrolled = true;
+        }
+      }
+      const scroller = findVerticalScroller(target);
+      if (scroller) {
+        const rect = scroller.getBoundingClientRect();
+        const deltaY = touchAutoScrollDelta(session.lastY, rect.top, rect.bottom);
+        if (deltaY !== 0) {
+          const before = scroller.scrollTop;
+          scroller.scrollTop = Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight, before + deltaY));
+          if (scroller.scrollTop !== before) scrolled = true;
+        }
+      } else {
+        const deltaY = touchAutoScrollDelta(session.lastY, 0, window.innerHeight);
+        if (deltaY !== 0) {
+          const before = window.scrollY;
+          window.scrollBy(0, deltaY);
+          if (window.scrollY !== before) scrolled = true;
+        }
+      }
+      if (scrolled) updateDrop(session.lastX, session.lastY);
+      session.raf = window.requestAnimationFrame(session.scroll);
+    };
+    session.touchMove = (ev) => {
+      if (drag.current === session && session.active) ev.preventDefault();
     };
     session.move = (ev) => {
       if (drag.current !== session || ev.pointerId !== session.pointerId) return;
-      if (!session.active && Math.hypot(ev.clientX - session.startX, ev.clientY - session.startY) < DRAG_THRESHOLD_PX) return;
+      session.lastX = ev.clientX;
+      session.lastY = ev.clientY;
       if (!session.active) {
-        session.active = true;
-        // The card stays under the cursor, so hit-testing has to see the column beneath it.
-        target.style.pointerEvents = "none";
-        setDraggingId(session.taskId);
+        const distance = Math.hypot(ev.clientX - session.startX, ev.clientY - session.startY);
+        if (touch) {
+          if (distance >= TOUCH_CANCEL_PX) finish(session);
+          return;
+        }
+        if (distance < DRAG_THRESHOLD_PX) return;
+        activate();
       }
-      const hit = document.elementFromPoint(ev.clientX, ev.clientY);
-      const column = hit instanceof Element ? hit.closest(".board .column") : null;
-      const status = column?.getAttribute("data-status") ?? null;
-      if (overRef.current === status) return;
-      overRef.current = status;
-      setDropStatus(status);
+      updateDrop(ev.clientX, ev.clientY);
     };
     session.end = (ev) => {
       if (ev.pointerId !== session.pointerId) return;
+      if (ev.type === "pointercancel") session.cancelled = true;
       finish(session);
     };
     session.key = (ev) => {
@@ -267,7 +342,28 @@ export function Board({
     window.addEventListener("pointerup", session.end);
     window.addEventListener("pointercancel", session.end);
     window.addEventListener("keydown", session.key);
-    try { target.setPointerCapture(event.pointerId); } catch { /* Window listeners still track the gesture. */ }
+    if (touch) {
+      // Keep native scrolling until the long-press lifts the card, then suppress it for the rest of the drag.
+      window.addEventListener("touchmove", session.touchMove, { passive: false });
+      session.timer = window.setTimeout(activate, TOUCH_LONG_PRESS_MS);
+    } else {
+      try { target.setPointerCapture(event.pointerId); } catch { /* Window listeners still track the gesture. */ }
+    }
+  }
+
+  function onCardPointerDown(event: ReactPointerEvent<HTMLButtonElement>, task: TaskDto) {
+    if (!canDragStart(task, pendingRef.current, Boolean(startRef.current))) return;
+    beginPointerDrag(event, { kind: "task_start", key: task.id, taskId: task.id });
+  }
+
+  function onFreeSessionPointerDown(event: ReactPointerEvent<HTMLElement>, session: BoardFreeSession) {
+    if (mode !== "board" || !session.archivable || !archiveRef.current) return;
+    const key = freeSessionKey(session);
+    if (pendingFreeRef.current.has(key)) return;
+    beginPointerDrag(event, {
+      kind: "free_archive", key: `free:${key}`,
+      connectionId: session.connectionId, agentId: session.id, title: session.title,
+    });
   }
 
   useEffect(() => () => {
@@ -332,7 +428,12 @@ export function Board({
           {notice.action === "details" && notice.taskId ? (
             <button type="button" className="linkish" onClick={() => onOpen(notice.taskId!)}>{t("boardStartOpenDetails")}</button>
           ) : null}
-          {notice.refreshFailed ? <button type="button" className="linkish" onClick={onRetry}>{t("retry")}</button> : null}
+          {notice.refreshFailed ? (
+            <button type="button" className="linkish" onClick={() => {
+              if (notice.retry === "connections" && onRetryConnections) onRetryConnections();
+              else onRetry();
+            }}>{t("retry")}</button>
+          ) : null}
           <button type="button" className="linkish" onClick={() => setNotice(null)}>{t("boardStartDismiss")}</button>
         </div>
       ) : null}
@@ -405,7 +506,7 @@ export function Board({
                   <td>{formatWhen(task.updatedAt, language)}</td>
                 </tr>
               ))}
-              {freeSessions.map((session) => <FreeSessionRow key={`free:${session.id}`} session={session} />)}
+              {freeSessions.map((session) => <FreeSessionRow key={`free:${freeSessionKey(session)}`} session={session} />)}
             </tbody>
           </table>
         </div>
@@ -430,14 +531,14 @@ export function Board({
   function lane(key: string, label: string, hint: string, items: TaskDto[], preview: TaskDto[], outcome: boolean) {
     const hiddenCount = items.length - preview.length;
     const free = freeSessions.filter((session) => session.column === key);
-    const dropTarget = Boolean(draggingId) && key === "in_progress";
+    const dropTarget = dragKind === "task_start" ? key === "in_progress" : dragKind === "free_archive" ? key === "finished" : false;
     return (
       <section
         key={key}
         className="column"
         data-status={key}
         data-drop-target={dropTarget ? "true" : undefined}
-        data-drop-active={dropTarget && dropStatus === "in_progress" ? "true" : undefined}
+        data-drop-active={dropTarget && dropStatus === key ? "true" : undefined}
         aria-label={label}
       >
         <header>
@@ -446,7 +547,7 @@ export function Board({
         </header>
         <p className="tiny">{hint}</p>
         <div className="cards">
-          {dropTarget ? <p className="drop-hint">{t("boardDropToStart")}</p> : null}
+          {dropTarget ? <p className="drop-hint">{t(dragKind === "free_archive" ? "boardDropToArchiveFreeSession" : "boardDropToStart")}</p> : null}
           {items.length === 0 && free.length === 0 ? <p className="column-empty">{t("noTasks")}</p> : null}
           {preview.map((task) => (
             <div
@@ -495,7 +596,39 @@ export function Board({
               {task.currentAgent ? <TaskAgentRow agent={task.currentAgent} listStale={listStale} /> : null}
             </div>
           ))}
-          {free.map((session) => <FreeSessionCard key={`free:${session.id}`} session={session} />)}
+          {free.map((session) => {
+            const key = freeSessionKey(session);
+            const archiving = archivingKeys.has(key);
+            const canDragArchive = session.archivable && !archiving;
+            return (
+              <FreeSessionCard
+                key={`free:${key}`}
+                session={session}
+                archiving={archiving}
+                dragging={draggingId === `free:${key}`}
+                onPointerDown={(event) => {
+                  if (dragClickTarget.current === event.currentTarget) dragClickTarget.current = null;
+                  if (canDragArchive) onFreeSessionPointerDown(event, session);
+                }}
+                onClick={(event) => {
+                  if (dragClickTarget.current === event.currentTarget) {
+                    dragClickTarget.current = null;
+                    event.preventDefault();
+                    event.stopPropagation();
+                  }
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") dragClickTarget.current = null;
+                }}
+                onDragStart={(event) => {
+                  if (canDragArchive) event.preventDefault();
+                }}
+                onContextMenu={(event) => {
+                  if (drag.current) event.preventDefault();
+                }}
+              />
+            );
+          })}
           {hiddenCount > 0 ? (
             <Button type="button" variant="outline" className="done-history h-auto min-h-8 min-w-0 whitespace-normal px-2 py-1.5 text-xs"
               onClick={() => {

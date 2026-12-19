@@ -38,6 +38,13 @@ export const stageErrors = {
   "session.workspace_mismatch": { zh: "会话的工作区或目录和这个阶段不一致，没有改动任务。", en: "The session workspace or directory does not match this stage. The task was not changed." },
   "session.stage_gone": { zh: "目标阶段已经不在，请重新选择。", en: "That stage is gone. Choose the stage again." },
   "session.already_bound": { zh: "这个会话已经绑在一个未结束的阶段上。", en: "This session is already bound to an open stage." },
+  "session.archive_human_only": { zh: "只有登录的人可以归档游离会话。", en: "Only a signed-in person can archive an unmanaged session." },
+  "session.archive_host_offline": { zh: "宿主机不在线，不能归档游离会话。", en: "The host is offline, so the unmanaged session cannot be archived." },
+  "session.archive_unreachable": { zh: "无法连到宿主机核实会话状态，没有归档。", en: "Could not reach the host to verify the session; nothing was archived." },
+  "session.archive_owned_by_folio": { zh: "这个会话已归属 Folio 任务，不能作为游离会话归档。", en: "This session belongs to a Folio task and cannot be archived as an unmanaged session." },
+  "session.archive_has_permissions": { zh: "这个会话有待批权限，不能归档。", en: "This session has pending permissions and cannot be archived." },
+  "session.archive_not_archivable": { zh: "只有空闲等待的会话可以归档。", en: "Only idle sessions can be archived." },
+  "session.archive_failed": { zh: "Paseo 没有完成这次归档，请稍后在 Paseo 重试。", en: "Paseo did not complete this archive. Try again in Paseo." },
 
   "dispatch.idempotency_key": { zh: "缺少稳定的幂等键。重复点击必须带同一个键，才不会多发一次。", en: "Missing a stable idempotency key. Repeated clicks must use the same key so the prompt is not sent twice." },
   "dispatch.in_progress": { zh: "同一次派发还在处理，没有再次发送。", en: "The same dispatch is still being processed; nothing was sent again." },

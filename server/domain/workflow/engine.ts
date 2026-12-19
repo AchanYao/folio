@@ -11,6 +11,7 @@ import type { StartWorktree } from "../../project-fields.js";
 import { stageEnvMissingFields, stageEnvMissingText } from "../../stage-env.js";
 import { performAttachExternalSession, type AttachContext, type AttachSessionInput, type AttachSessionResult } from "../attach-session.js";
 import type { WorkflowPaseoPort } from "../ports/paseo.js";
+import { performArchiveUnmanagedAgent, type ArchiveUnmanagedAgentResult } from "../unmanaged-archive.js";
 import { ensureSetupTaskEnvironment } from "../setup-task.js";
 import { readDispatchConfig } from "../../dispatch-settings.js";
 import { dispatchPromptOf, resolveDispatchEnv, type ResolvedDispatch } from "../dispatch-env.js";
@@ -425,6 +426,21 @@ export class WorkflowEngine {
       ? performAttachExternalSession(this.attachContext(), taskId, actor, input)
       : this.exclusive(keys[index]!, () => run(index + 1));
     return run(0);
+  }
+
+  async archiveUnmanagedAgent(connectionId: string, agentId: string, actor: WorkflowActor): Promise<ArchiveUnmanagedAgentResult> {
+    if (actor.kind !== "human") {
+      throw httpError(403, "forbidden", "session.archive_human_only");
+    }
+    return this.exclusive(`attach-agent:${connectionId}:${agentId}`, () => performArchiveUnmanagedAgent({
+      store: this.store,
+      bridge: this.bridge,
+      actor,
+      connectionId,
+      agentId,
+      ready: (id) => this.observations.ready(id),
+      inspect: (id, target) => this.observations.inspect(id, target),
+    }));
   }
 
   private attachContext(): AttachContext {

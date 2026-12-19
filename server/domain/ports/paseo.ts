@@ -251,6 +251,7 @@ export type WorkflowObservationPaseoPort = {
 
 /** Methods WorkflowEngine actually calls, including the slices it passes through. */
 export type WorkflowPaseoPort = SetupTaskPaseoPort & WorkflowArchivePaseoPort & WorkflowObservationPaseoPort & {
+  markAgentArchived(connectionId: string, agentId: string, archivedAt: string, expectedEndpointGeneration: number): void;
   inspectCreation(connectionId: string, idempotencyKey: string, endpointGeneration: number): Promise<CreationInspectResult>;
   listArchivedAgents(connectionId: string, endpointGeneration: number): Promise<NormalizedAgent[]>;
   cachedAgents(connectionId: string): NormalizedAgent[];

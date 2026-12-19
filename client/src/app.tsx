@@ -10,6 +10,7 @@ import { GlobalSearch, useGlobalSearch } from "@/features/shell/global-search";
 import { SessionGate, type DeskSession } from "@/features/shell/session-gate";
 import { usePageRoute } from "@/features/shell/use-page-route";
 import { useBoardTasks } from "@/features/board/use-board-tasks";
+import { useFreeSessionArchive } from "@/features/board/use-free-session-archive";
 import { CreateDialog } from "@/features/create/create-dialog";
 import { OverviewWorkspace } from "@/features/overview/overview-workspace";
 import { useInboxWorkspace } from "@/features/overview/use-inbox-workspace";
@@ -145,6 +146,10 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
     closeSearch: () => closeSearchRef.current(),
     clearInbox: inboxWorkspace.clearForTaskOpen,
   });
+  const archiveFreeSession = useFreeSessionArchive({
+    applyMutation: connectionResource.applyMutation,
+    onExpired,
+  });
   const search = useGlobalSearch({
     signedIn,
     onExpired,
@@ -275,7 +280,9 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           onClearQuery={board.clearQuery}
           onClearFilters={board.clearFilters}
           onRetry={() => board.setTaskReload((value) => value + 1)}
+          onRetryConnections={() => connectionResource.retry()}
           onStartTask={board.startTaskFromBoard}
+          onArchiveFreeSession={archiveFreeSession}
         />
       ) : null}
       {view === "agents" ? <Agents connections={connections} tokens={tokens} onChange={() => setRevision((value) => value + 1)} onboarding={guide.host} /> : null}
