@@ -156,20 +156,41 @@ it("keeps comments, activity, artifacts, and attachments on CollaborationStore",
   mounted.collaboration.removeCommentTurnDispatch(run.id, "comment:cmt_1");
   expect(direct.hasCommentTurnDispatch(run)).toBe(false);
 
-  const edited = activity("act_edit", "comment_edited", "2026-01-02T00:00:00.000Z");
-  const saved = direct.updateTaskComment("tsk_1", "cmt_1", "cmt_1", edited);
-  expect(saved?.mentions_json).toBe("[{\"stageId\":\"stg_1\"}]");
-  expect(mounted.collaboration.hasActivity("tsk_1", "act_edit", "comment_edited")).toBe(true);
-  const changed = mounted.collaboration.updateTaskComment("tsk_1", "cmt_1", "改过", activity("act_edit_2", "comment_edited", "2026-01-03T00:00:00.000Z"));
-  expect(changed).toMatchObject({ body: "改过", mentions_json: null });
-  expect(direct.updateTaskComment("tsk_other", "cmt_1", "不该写入", activity("act_skip", "comment_edited", "2026-01-04T00:00:00.000Z"))).toBeNull();
-  expect(direct.getComment("cmt_1")?.body).toBe("改过");
-  expect(direct.hasActivity("tsk_1", "act_skip", "comment_edited")).toBe(false);
-  expect(() => direct.updateTaskComment("tsk_1", "cmt_1", "回滚", edited)).toThrow(/UNIQUE/);
-  expect(mounted.collaboration.getComment("cmt_1")?.body).toBe("改过");
-
-  direct.deleteComment("cmt_2");
-  expect(mounted.collaboration.listComments("tsk_1")).toHaveLength(1);
+  expect("deleteComment" in direct).toBe(false);
+  expect("updateTaskComment" in direct).toBe(false);
+  const blockedPatch = {
+    body: "不该写入",
+    summary: "不该写入摘要",
+    kind: "decision",
+    scope: "stage",
+    scope_stage_id: "stg_1",
+    parent_comment_id: "cmt_2",
+    target_item_id: "1",
+  } as Partial<CommentRow>;
+  const unchanged = direct.updateCommentSemantics("tsk_1", "cmt_1", blockedPatch);
+  expect(unchanged).toMatchObject({
+    body: "cmt_1",
+    summary: null,
+    kind: "note",
+    scope: "task",
+    scope_stage_id: null,
+    parent_comment_id: null,
+    target_item_id: null,
+    mentions_json: "[{\"stageId\":\"stg_1\"}]",
+  });
+  const semanticUpdate = mounted.collaboration.updateCommentSemantics("tsk_1", "cmt_1", {
+    status: "addressed",
+    resolved_by: "人",
+    resolved_at: "2026-01-03T00:00:00.000Z",
+  });
+  expect(semanticUpdate).toMatchObject({
+    body: "cmt_1",
+    status: "addressed",
+    resolved_by: "人",
+    resolved_at: "2026-01-03T00:00:00.000Z",
+  });
+  expect(direct.updateCommentSemantics("tsk_other", "cmt_1", { status: "open" })).toBeNull();
+  expect(mounted.collaboration.listComments("tsk_1")).toHaveLength(2);
 
   direct.insertArtifact(artifact("art_old", "2026-01-01T00:00:00.000Z"));
   mounted.collaboration.insertArtifact(artifact("art_new", "2026-01-02T00:00:00.000Z"));

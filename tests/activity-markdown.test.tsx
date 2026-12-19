@@ -66,18 +66,8 @@ it("renders two tables in a stored comment without changing its original or meta
   expect(comment.querySelector(".activity-markdown > p:last-child")?.textContent).toBe("预览进程已停。");
   const meta = `审阅者 · 人工 · ${formatWhen(commentAt)}`;
   expect(comment.querySelector(".comment-meta")?.textContent).toBe(meta);
-
-  await act(async () => comment.querySelector<HTMLButtonElement>('[aria-label="编辑评论"]')!.click());
-  expect(comment.querySelector("textarea")?.value).toBe(body);
-  expect(comment.querySelector("table")).toBeNull();
-  expect(comment.querySelector(".comment-meta")?.textContent).toBe(meta);
-  await act(async () => [...comment.querySelectorAll("button")].find((button) => button.textContent === "取消")!.click());
-  expect(comment.querySelectorAll("table")).toHaveLength(2);
-
-  await act(async () => comment.querySelector<HTMLButtonElement>('[aria-label="删除评论"]')!.click());
-  const dialog = document.querySelector('[role="dialog"]')!;
-  expect([...dialog.querySelectorAll(".comment-meta")].map((el) => el.textContent)).toEqual(["审阅者", `${body.slice(0, 160)}…`]);
-  expect(dialog.querySelector("table")).toBeNull();
+  expect(comment.querySelector('[aria-label="编辑评论"]')).toBeNull();
+  expect(comment.querySelector('[aria-label="删除评论"]')).toBeNull();
 });
 
 it("does not parse table-like code, invalid separators or other GFM syntax", async () => {
@@ -192,16 +182,14 @@ it("keeps both history bodies readable and validates links without URL.canParse"
   }
 });
 
-it("preserves plain lines and paragraphs, and presents the stored original when editing", async () => {
+it("preserves plain lines and paragraphs without exposing comment edit controls", async () => {
   const body = "## 旧评论\n\n第一行\n第二行\n\n第三行";
   const [comment, flow] = await render(body, "实现已交付。\n第二行");
   expect([...comment.querySelectorAll("p")].map((el) => el.textContent)).toEqual(["第一行\n第二行", "第三行"]);
   expect(comment.querySelectorAll("p > br")).toHaveLength(1);
   expect(flow.querySelector("p")?.textContent).toBe("实现已交付。\n第二行");
   expect(flow.querySelectorAll("p > br")).toHaveLength(1);
-  const edit = comment.querySelector<HTMLButtonElement>('button[aria-label="编辑评论"]');
-  await act(async () => edit?.click());
-  expect(comment.querySelector("textarea")?.value).toBe(body);
+  expect(comment.querySelector('button[aria-label="编辑评论"]')).toBeNull();
 });
 
 it("displays raw HTML literally and keeps disallowed links and images inert", async () => {

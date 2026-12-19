@@ -85,8 +85,7 @@ export function mountHumanCommentsApi(app: Hono<AppEnv>, opts: { store: FolioSto
     assertTaskNotClosed(task);
     const comment = opts.store.collaboration.getComment(c.req.param("commentId"));
     if (!comment || comment.task_id !== task.id) throw httpError(404, "not_found", "comment.not_found");
-    opts.store.collaboration.deleteComment(comment.id);
-    return c.json({ ok: true });
+    throw httpError(403, "forbidden", "comment.field_forbidden");
   });
 
   app.patch("/api/tasks/:id/comments/:commentId", async (c) => {
@@ -94,10 +93,7 @@ export function mountHumanCommentsApi(app: Hono<AppEnv>, opts: { store: FolioSto
     const body = await readStrictBody(c);
     const task = requireTask(opts.store, c.req.param("id"));
     assertTaskNotClosed(task);
-    const updated = updateCommentService(opts.store, task.id, c.req.param("commentId"), { kind: "human", name: actor.name }, body, {
-      allowBody: true,
-      strictFields: false,
-    });
+    const updated = updateCommentService(opts.store, task.id, c.req.param("commentId"), { kind: "human", name: actor.name }, body);
     return c.json({ comment: presentComment(updated) });
   });
 }

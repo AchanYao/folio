@@ -10,7 +10,7 @@
   :root[data-theme-changing] { --motion-feedback: 0ms; }
 
   .nav-btn, .ui-button, .search-clear, .linkish, button.chip-remove, .project-table button,
-  .comment-actions .comment-action, .task-card, .task-card-shell, .agent-card, .metric, .row-link, .list tbody tr,
+  .task-card, .task-card-shell, .agent-card, .metric, .row-link, .list tbody tr,
   .seg button, .tabs button, .console-index button, .console-index small, .stage-index, .step,
   input, select, textarea, .dropzone, .search-option {
     transition:

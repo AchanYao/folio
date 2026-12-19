@@ -1,13 +1,10 @@
 import { useMemo, useState } from "react";
-import type { ComponentProps } from "react";
-import { Pencil, Trash2 } from "lucide-react";
 import type { CommentDto, CommentItemDto, CommentMention, CommentNotification } from "@shared/dto/collaboration";
 import { commentItemRef, commentRef } from "@shared/comment-semantics";
 import type { CommentKind, CommentStatus } from "@shared/vocab";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
-import { Field } from "@/components/ui/field";
 import { display } from "@/lib/messages";
 import { notificationText } from "./comment-notifications";
 import { useLanguage, useTranslator } from "@/lib/language";
@@ -32,20 +29,12 @@ export type CommentCardProps = {
   row: CommentCardRow;
   firstInGroup: boolean;
   readOnly: boolean;
-  editing: boolean;
-  draft: string;
   expanded: boolean;
   highlight: boolean;
   highlightedItemId: string | null;
   highlightedSection?: number | null;
   parentComment: CommentDto | null;
   stageName: string | null;
-  hintEvents?: Pick<ComponentProps<"button">, "onPointerEnter" | "onPointerLeave" | "onFocus" | "onBlur">;
-  onEditStart: () => void;
-  onDraftChange: (value: string) => void;
-  onSaveEdit: () => void;
-  onCancelEdit: () => void;
-  onDelete: (trigger: HTMLButtonElement) => void;
   onToggleExpand: (open: boolean) => void;
   onFollow: (commentId: string, itemId: string | null, kind: "question" | "change_request") => void;
   onPatch: (commentId: string, payload: Record<string, unknown>) => void;
@@ -83,9 +72,8 @@ export function shouldCollapseComment(comment: CommentDto): boolean {
 }
 
 export function CommentCard({
-  comment, row, firstInGroup, readOnly, editing, draft, expanded, highlight, highlightedItemId, highlightedSection = null,
-  parentComment, stageName, hintEvents, onEditStart, onDraftChange, onSaveEdit, onCancelEdit, onDelete,
-  onToggleExpand, onFollow, onPatch, onJump, onSectionJump,
+  comment, row, firstInGroup, readOnly, expanded, highlight, highlightedItemId, highlightedSection = null,
+  parentComment, stageName, onToggleExpand, onFollow, onPatch, onJump, onSectionJump,
 }: CommentCardProps) {
   const language = useLanguage();
   const t = useTranslator();
@@ -129,28 +117,8 @@ export function CommentCard({
             ) : null}
           </div>
         </div>
-        {!readOnly && !editing ? (
-          <div className="comment-actions" role="group" aria-label={t("commentActions")}>
-            <Button {...hintEvents} type="button" size="sm" variant="outline" className="comment-action" aria-label={t("editComment")}
-              onClick={onEditStart}>
-              <Pencil size={14} aria-hidden="true" />
-            </Button>
-            <Button {...hintEvents} type="button" size="sm" variant="outline" className="comment-action comment-action-delete" aria-label={t("deleteComment")}
-              onClick={(event) => onDelete(event.currentTarget)}>
-              <Trash2 size={14} aria-hidden="true" />
-            </Button>
-          </div>
-        ) : null}
       </header>
-      {!readOnly && editing ? (
-        <form className="form-grid" onSubmit={(event) => { event.preventDefault(); onSaveEdit(); }}>
-          <Field label={t("editComment")}><textarea value={draft} onChange={(event) => onDraftChange(event.target.value)} /></Field>
-          <div className="detail-actions">
-            <Button type="submit" size="sm">{t("save")}</Button>
-            <Button type="button" size="sm" variant="ghost" onClick={onCancelEdit}>{t("cancel")}</Button>
-          </div>
-        </form>
-      ) : collapsed ? (
+      {collapsed ? (
         <>
           <Disclosure className="comment-collapse" open={false} onOpenChange={onToggleExpand}
             summary={<span className="comment-summary">{summary}</span>}

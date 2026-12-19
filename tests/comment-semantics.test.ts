@@ -64,7 +64,8 @@ describe("comment semantics migration and sequence", () => {
         body: "new", created_at: "2025-01-02T00:00:00.000Z",
       });
       expect(store.collaboration.getComment("cmt_d")?.seq).toBe(4);
-      store.collaboration.deleteComment("cmt_d");
+      // Simulate a historically deleted row from before comments became append-only.
+      store.db.prepare("DELETE FROM comments WHERE id = ?").run("cmt_d");
       store.collaboration.insertComment({
         id: "cmt_e", task_id: "tsk_m", stage_run_id: null, actor_type: "human", actor_name: "Owner",
         body: "after delete", created_at: "2025-01-03T00:00:00.000Z",
@@ -164,10 +165,16 @@ describe("human comment semantics and follow-up lifecycle", () => {
 
     const scopeBad = await sendJson(desk, auth, "PATCH", `${base}/comments/${change.id}`, { scope: "stage", scopeStageId: "not_a_stage" });
     expect(scopeBad.status).toBe(400);
-    expect((await scopeBad.json() as { error: { code: string } }).error.code).toBe("bad_field");
+    expect((await scopeBad.json() as { error: { code: string; message: string } }).error).toMatchObject({
+      code: "bad_field",
+      message: "已落地的评论仅允许更新跟进或替代状态，不能修改内容或删除。",
+    });
 
-    expect((await sendJson(desk, auth, "DELETE", `${base}/comments/${newDecision.id}`, undefined)).status).toBe(200);
-    const afterDelete = await sendJson(desk, auth, "POST", `${base}/comments`, { body: "删除后新评论" });
+    const deleteDenied = await sendJson(desk, auth, "DELETE", `${base}/comments/${newDecision.id}`, undefined);
+    expect(deleteDenied.status).toBe(403);
+    expect((await deleteDenied.json() as { error: { code: string } }).error.code).toBe("forbidden");
+    expect((await getDetail(desk, auth, taskId)).comments.some((comment) => comment.id === newDecision.id)).toBe(true);
+    const afterDelete = await sendJson(desk, auth, "POST", `${base}/comments`, { body: "追加新评论" });
     expect((await afterDelete.json() as { comment: CommentView }).comment).toMatchObject({ seq: 5, ref: "#C5" });
 
     const badKind = await sendJson(desk, auth, "POST", `${base}/comments`, { body: "x", kind: "evidence" });

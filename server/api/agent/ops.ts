@@ -543,7 +543,7 @@ export function updateCommentStatusForActor(
       name: actor.name,
       stageRunId: actor.kind === "run" ? actor.stageRunId : null,
       defaultStageId: run?.task_stage_id ?? null,
-    }, record, { allowBody: false, strictFields: true });
+    }, record);
   });
 }
 

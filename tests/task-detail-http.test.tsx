@@ -656,7 +656,7 @@ it("hides the composer and comment actions after close while keeping the history
   });
   const commentPath = `${commentsPath}/${store.collaboration.listComments(id).find((row) => row.body === original)!.id}`;
   const actions = ".activity button[aria-label='编辑评论'], .activity button[aria-label='删除评论']";
-  expect(document.querySelectorAll(actions)).toHaveLength(2);
+  expect(document.querySelectorAll(actions)).toHaveLength(0);
 
   await click(() => button("流程干预"));
   await click(() => button("关闭任务"));

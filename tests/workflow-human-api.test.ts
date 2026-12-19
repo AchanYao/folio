@@ -218,14 +218,14 @@ describe("workflow human API", () => {
       `http://localhost/api/tasks/${taskA.task.id}/comments/${commentBody.comment.id}`,
       authed(auth, { method: "DELETE" }),
     );
-    expect(removedComment.status).toBe(200);
+    expect(removedComment.status).toBe(403);
     const removedLink = await desk.app.request(
       `http://localhost/api/tasks/${taskA.task.id}/links/${link.id}`,
       authed(auth, { method: "DELETE" }),
     );
     expect(removedLink.status).toBe(200);
     const after = await (await desk.app.request(`http://localhost/api/tasks/${taskA.task.id}`, authed(auth))).json();
-    expect(after.comments).toEqual([]);
+    expect(after.comments.map((item: { id: string }) => item.id)).toEqual([commentBody.comment.id]);
     expect(after.links).toEqual([]);
 
     const cleared = await desk.app.request(`http://localhost/api/projects/${projectA.project.id}`, authed(auth, {
@@ -336,19 +336,30 @@ describe("workflow human API", () => {
     const peer = await (await jsonRequest(desk, auth, "/api/tasks", { projectId: otherProject.project.id, title: "对端" })).json();
     const stranger = await (await jsonRequest(desk, auth, "/api/tasks", { projectId: otherProject.project.id, title: "无关" })).json();
     const comment = await (await jsonRequest(desk, auth, `/api/tasks/${task.task.id}/comments`, { body: "原文" })).json();
-    const edited = await desk.app.request(
+    for (const payload of [
+      { body: "改过" },
+      { body: "  " },
+      { summary: "新摘要" },
+      { kind: "decision" },
+      { scope: "stage" },
+      {},
+    ]) {
+      const rejected = await desk.app.request(
+        `http://localhost/api/tasks/${task.task.id}/comments/${comment.comment.id}`,
+        authed(auth, { method: "PATCH", body: JSON.stringify(payload) }),
+      );
+      expect(rejected.status).toBe(400);
+      expect((await rejected.json() as { error: { code: string } }).error.code).toBe("bad_field");
+    }
+    const deniedDelete = await desk.app.request(
       `http://localhost/api/tasks/${task.task.id}/comments/${comment.comment.id}`,
-      authed(auth, { method: "PATCH", body: JSON.stringify({ body: "改过" }) }),
+      authed(auth, { method: "DELETE" }),
     );
-    expect(edited.status).toBe(200);
-    expect((await edited.json()).comment.body).toBe("改过");
+    expect(deniedDelete.status).toBe(403);
+    expect((await deniedDelete.json() as { error: { code: string } }).error.code).toBe("forbidden");
     const detail = await (await desk.app.request(`http://localhost/api/tasks/${task.task.id}`, authed(auth))).json();
-    expect(detail.activity.some((item: { kind: string }) => item.kind === "comment_updated")).toBe(true);
-    const blank = await desk.app.request(
-      `http://localhost/api/tasks/${task.task.id}/comments/${comment.comment.id}`,
-      authed(auth, { method: "PATCH", body: JSON.stringify({ body: "  " }) }),
-    );
-    expect(blank.status).toBe(400);
+    expect(detail.comments.find((item: { id: string }) => item.id === comment.comment.id)?.body).toBe("原文");
+    expect(detail.activity.some((item: { kind: string }) => item.kind === "comment_updated")).toBe(false);
     const crossComment = await desk.app.request(
       `http://localhost/api/tasks/${stranger.task.id}/comments/${comment.comment.id}`,
       authed(auth, { method: "PATCH", body: JSON.stringify({ body: "越权" }) }),
@@ -588,12 +599,12 @@ describe("workflow human API", () => {
       `http://localhost/api/tasks/${task.task.id}/comments/${comment.comment.id}`,
       authed(auth, { method: "DELETE" }),
     );
-    expect(removedComment.status).toBe(200);
+    expect(removedComment.status).toBe(403);
     editing.release();
     const edited = await commentPatch;
-    expect(edited.status).toBe(404);
+    expect(edited.status).toBe(400);
     const detail = await (await desk.app.request(`http://localhost/api/tasks/${task.task.id}`, authed(auth))).json();
-    expect(detail.comments).toEqual([]);
+    expect(detail.comments.map((item: { id: string; body: string }) => [item.id, item.body])).toEqual([[comment.comment.id, "原文"]]);
     expect(detail.activity.some((item: { kind: string }) => item.kind === "comment_updated")).toBe(false);
 
     const relinking = gatedJson({ relation: "blocks" });

@@ -239,28 +239,9 @@ export class CollaborationStore {
       );
   }
 
-  deleteComment(id: string): void {
-    this.db.prepare("DELETE FROM comments WHERE id = ?").run(id);
-  }
-
-  updateTaskComment(taskId: string, commentId: string, body: string, activity: ActivityRow): CommentRow | null {
-    let saved: CommentRow | null = null;
-    const tx = this.db.transaction(() => {
-      // The edit form carries only prose, so an edited body no longer has authoritative mention positions.
-      const info = this.db.prepare("UPDATE comments SET mentions_json = CASE WHEN body = ? THEN mentions_json ELSE NULL END, body = ? WHERE id = ? AND task_id = ?")
-        .run(body, body, commentId, taskId);
-      if (info.changes !== 1) return;
-      this.insertActivity(activity);
-      saved = this.getComment(commentId);
-    });
-    tx();
-    return saved;
-  }
-
   updateCommentSemantics(taskId: string, commentId: string, patch: Partial<CommentRow>): CommentRow | null {
     const columns = [
-      "body", "mentions_json", "summary", "kind", "status", "scope", "scope_stage_id", "parent_comment_id",
-      "target_item_id", "items_json", "resolved_by", "resolved_at", "resolved_by_comment_id",
+      "mentions_json", "status", "items_json", "resolved_by", "resolved_at", "resolved_by_comment_id",
       "superseded_by_comment_id", "notification_json",
     ] as const;
     const keys = columns.filter((key) => patch[key] !== undefined);

@@ -59,14 +59,14 @@ async function saved(response: Response) {
   return (await response.json()).comment;
 }
 
-it("keeps plain text mentions, edits, deletes, Agent REST and MCP comments silent", async () => {
+it("keeps plain text mentions, rejected edits and deletes, Agent REST and MCP comments silent", async () => {
   const f = await setup();
   const refresh = f.session.refreshCalls;
   const target = f.stages[0]!.id;
   const plain = await saved(await f.request("POST", f.commentPath, { body: "@Review is just text" }));
   expect(plain.notifications).toBeUndefined();
-  expect((await f.request("PATCH", `${f.commentPath}/${plain.id}`, { body: "@Review edited", notifyStageIds: [target] })).status).toBe(200);
-  expect((await f.request("DELETE", `${f.commentPath}/${plain.id}`)).status).toBe(200);
+  expect((await f.request("PATCH", `${f.commentPath}/${plain.id}`, { body: "@Review edited", notifyStageIds: [target] })).status).toBe(400);
+  expect((await f.request("DELETE", `${f.commentPath}/${plain.id}`)).status).toBe(403);
   const token = bindRunToken(f.store, f.run().id);
   const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
   const agent = await f.app.request(`http://localhost/api/agent/v1/tasks/${f.id}/comments`, {
@@ -78,12 +78,12 @@ it("keeps plain text mentions, edits, deletes, Agent REST and MCP comments silen
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "add_comment", arguments: { body: "@Review agent MCP", notifyStageIds: [target] } } }),
   });
   expect(mcp.status).toBe(200);
-  expect((await f.comments()).map((c) => c.body)).toEqual(["@Review agent REST", "@Review agent MCP"]);
+  expect((await f.comments()).map((c) => c.body)).toEqual(["@Review is just text", "@Review agent REST", "@Review agent MCP"]);
   expect(f.session.sends).toEqual([]);
   expect(f.session.refreshCalls).toBe(refresh);
 });
 
-it("keeps explicit mention offsets separate from prose, delivery and edited comments", async () => {
+it("keeps explicit mention offsets separate from prose, delivery and immutable comments", async () => {
   const f = await setup();
   const stageId = f.stages[0]!.id;
   const name = "Review [*] <draft> | next";
@@ -102,12 +102,8 @@ it("keeps explicit mention offsets separate from prose, delivery and edited comm
 
   const editedBody = `A different prefix ${body}`;
   const patched = await f.request("PATCH", `${f.commentPath}/${comment.id}`, { body: editedBody, mentions, notifyStageIds: [stageId] });
-  expect(patched.status).toBe(200);
-  const edited = (await patched.json()).comment;
-  expect(edited.body).toBe(editedBody);
-  expect(edited.mentions).toBeUndefined();
-  expect(edited.notifications).toEqual(comment.notifications);
-  expect(await f.comments()).toContainEqual(edited);
+  expect(patched.status).toBe(400);
+  expect(await f.comments()).toContainEqual(comment);
   expect(f.session.sends).toHaveLength(1);
 });
 

@@ -318,68 +318,23 @@ export function updateTaskComment(
   commentId: string,
   actor: CommentActor,
   input: Record<string, unknown>,
-  options: { allowBody: boolean; strictFields: boolean },
 ): CommentRow {
   return store.transaction(() => {
     const existing = store.collaboration.getComment(commentId);
     if (!existing || existing.task_id !== taskId) throw httpError(404, "not_found", "comment.not_found");
-    if (options.strictFields) {
-      const allowed = new Set(["status", "itemUpdates", "resolvedByCommentId", "supersededByCommentId"]);
-      for (const [key, value] of Object.entries(input)) {
-        if (value === undefined) continue;
-        if (!allowed.has(key)) throw httpError(400, "bad_field", "comment.field_forbidden");
-      }
+    const allowedFields = ["status", "itemUpdates", "resolvedByCommentId", "supersededByCommentId"] as const;
+    const allowed = new Set<string>(allowedFields);
+    for (const [key, value] of Object.entries(input)) {
+      if (value === undefined) continue;
+      if (!allowed.has(key)) throw httpError(400, "bad_field", "comment.field_forbidden");
     }
-    if (input.body !== undefined && !options.allowBody) throw httpError(400, "bad_field", "comment.field_forbidden");
-    const provided = ["body", "summary", "kind", "status", "scope", "scopeStageId", "itemUpdates", "resolvedByCommentId", "supersededByCommentId"]
-      .filter((key) => input[key] !== undefined);
+    const provided = allowedFields.filter((key) => input[key] !== undefined);
     if (provided.length === 0) throw httpError(400, "bad_field", "comment.empty_patch");
 
     const now = new Date().toISOString();
     const patch: Partial<CommentRow> = {};
     const activities: Array<{ kind: string; body: string }> = [];
     const currentSeq = existing.seq ?? null;
-
-    if (input.body !== undefined) {
-      const body = text(input.body, "评论", 1, 20000);
-      if (body !== existing.body) {
-        patch.body = body;
-        // An edited body invalidates mention offsets just like the legacy edit flow.
-        patch.mentions_json = null;
-        activities.push({ kind: "comment_updated", body: "更新了评论。" });
-      }
-    }
-    if (input.summary !== undefined) patch.summary = parseSummary(input.summary);
-    if (input.kind !== undefined) {
-      const kind = parseKind(input.kind, existing.kind ?? "note");
-      if (kind !== (existing.kind ?? "note")) {
-        patch.kind = kind;
-        if ((existing.status ?? null) === null && (kind === "question" || kind === "change_request")) {
-          patch.status = "open";
-        }
-      }
-    }
-    if (input.scope !== undefined || input.scopeStageId !== undefined) {
-      const scope = parseScope(input.scope, existing.scope ?? "task");
-      const providedStage = input.scopeStageId;
-      let scopeStageId: string | null;
-      if (providedStage !== undefined) {
-        if (providedStage === null || providedStage === "") {
-          scopeStageId = scope === "stage" ? parseScopeStageId(store, taskId, scope, null, actor) : null;
-        } else {
-          scopeStageId = parseScopeStageId(store, taskId, scope, providedStage, actor);
-        }
-      } else {
-        if (scope === "task") scopeStageId = null;
-        else if ((existing.scope ?? "task") === "stage") scopeStageId = existing.scope_stage_id ?? parseScopeStageId(store, taskId, scope, null, actor);
-        else scopeStageId = parseScopeStageId(store, taskId, scope, null, actor);
-      }
-      if (scope !== (existing.scope ?? "task") || scopeStageId !== (existing.scope_stage_id ?? null)) {
-        patch.scope = scope;
-        patch.scope_stage_id = scopeStageId;
-        activities.push({ kind: "comment_updated", body: "更新了评论作用域。" });
-      }
-    }
 
     const requestedResolverId = input.resolvedByCommentId === undefined
       ? undefined : parseResolveCommentId(store, taskId, input.resolvedByCommentId);
