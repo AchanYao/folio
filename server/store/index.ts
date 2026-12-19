@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import Database from "better-sqlite3";
@@ -21,6 +21,20 @@ import { WorkflowStore } from "./workflow.js";
 import { runMigrations } from "./migrations/index.js";
 import { presentTaskEvent, type TaskEventDto, type TaskEventRow } from "../domain/task-events.js";
 
+export type FolioStoreWalOptions = {
+  journalSizeLimitBytes?: number;
+  truncateThresholdBytes?: number;
+  idleMs?: number;
+};
+
+type WalCheckpointRow = { busy: number; log: number; checkpointed: number };
+
+export const DEFAULT_BUSY_TIMEOUT_MS = 3_000;
+export const DEFAULT_WAL_JOURNAL_SIZE_LIMIT_BYTES = 8 * 1024 * 1024;
+export const DEFAULT_WAL_TRUNCATE_THRESHOLD_BYTES = 4 * 1024 * 1024;
+export const DEFAULT_WAL_IDLE_MS = 10_000;
+const SHUTDOWN_CHECKPOINT_BUSY_TIMEOUT_MS = 500;
+
 export class FolioStore {
   readonly db: Database.Database;
   readonly observability: Observability;
@@ -42,17 +56,34 @@ export class FolioStore {
   private commitLayers: Array<{ events: TaskEventRow[]; readyTaskIds: string[] }> = [];
   private commitListeners = new Set<(batch: { events: TaskEventDto[]; readyTaskIds: string[] }) => void>();
   private readonly ownsObservability: boolean;
+  private readonly file: string;
+  private readonly walJournalSizeLimitBytes: number;
+  private readonly walTruncateThresholdBytes: number;
+  private readonly walIdleMs: number;
+  private lastWriteAt = -Infinity;
 
-  constructor(file: string, observability?: Observability) {
+  constructor(file: string, observability?: Observability, walOptions?: FolioStoreWalOptions) {
     if (file !== ":memory:") mkdirSync(path.dirname(file), { recursive: true });
+    this.file = file;
+    this.walJournalSizeLimitBytes = Math.max(0, Math.floor(walOptions?.journalSizeLimitBytes ?? DEFAULT_WAL_JOURNAL_SIZE_LIMIT_BYTES));
+    this.walTruncateThresholdBytes = Math.max(0, Math.floor(walOptions?.truncateThresholdBytes ?? DEFAULT_WAL_TRUNCATE_THRESHOLD_BYTES));
+    this.walIdleMs = Math.max(0, Math.floor(walOptions?.idleMs ?? DEFAULT_WAL_IDLE_MS));
     this.db = new Database(file);
     this.db.pragma("journal_mode = WAL");
     this.db.pragma("foreign_keys = ON");
-    this.db.pragma("busy_timeout = 3000");
+    this.db.pragma(`busy_timeout = ${DEFAULT_BUSY_TIMEOUT_MS}`);
+    if (file !== ":memory:") {
+      this.db.pragma(`journal_size_limit = ${this.walJournalSizeLimitBytes}`);
+    }
     runMigrations(this.db, { schedulingSettingKey: SCHEDULING_SETTING_KEY });
+    if (file !== ":memory:") {
+      this.reclaimWalIfOversized({ force: true });
+    }
     this.observability = observability ?? createObservability({ dbFile: file });
     this.ownsObservability = observability === undefined;
-    instrumentDatabase(this.db, this.observability);
+    instrumentDatabase(this.db, this.observability, () => {
+      this.lastWriteAt = performance.now();
+    });
     this.settings = new SettingsStore(this.db);
     this.audit = new AdminAuditStore(this.db);
     this.auth = new AuthStore(this.db);
@@ -80,9 +111,58 @@ export class FolioStore {
     this.runs = new StageRunsStore(this.db, this.workflow);
   }
 
+  reclaimWalIfOversized(options?: { force?: boolean }): boolean {
+    if (this.file === ":memory:" || !this.db.open || this.db.inTransaction) return false;
+    try {
+      const walBytes = readWalSizeBytes(`${this.file}-wal`);
+      if (walBytes <= this.walTruncateThresholdBytes) return false;
+      if (
+        !options?.force
+        && walBytes < this.walJournalSizeLimitBytes
+        && performance.now() - this.lastWriteAt < this.walIdleMs
+      ) {
+        return false;
+      }
+      // Check with zero-wait PASSIVE first, then run TRUNCATE with busy_timeout=0 so external readers never stall the event loop.
+      const passive = this.checkpointWal("PASSIVE");
+      if (!isFullyCheckpointed(passive)) return false;
+      let truncated: WalCheckpointRow | undefined;
+      this.db.pragma("busy_timeout = 0");
+      try {
+        truncated = this.checkpointWal("TRUNCATE");
+      } finally {
+        if (this.db.open) this.db.pragma(`busy_timeout = ${DEFAULT_BUSY_TIMEOUT_MS}`);
+      }
+      return isFullyCheckpointed(truncated);
+    } catch (error) {
+      console.warn("[folio] SQLite WAL 回收跳过", error instanceof Error ? error.name : "error");
+      return false;
+    }
+  }
+
   close(): void {
-    this.db.close();
-    if (this.ownsObservability) this.observability.close();
+    if (!this.db.open) {
+      if (this.ownsObservability) this.observability.close();
+      return;
+    }
+    try {
+      if (this.file !== ":memory:" && !this.db.inTransaction) {
+        try {
+          this.db.pragma(`busy_timeout = ${SHUTDOWN_CHECKPOINT_BUSY_TIMEOUT_MS}`);
+          this.checkpointWal("TRUNCATE");
+        } catch (error) {
+          console.warn("[folio] 停机 SQLite WAL 截断跳过", error instanceof Error ? error.name : "error");
+        }
+      }
+    } finally {
+      if (this.db.open) this.db.close();
+      if (this.ownsObservability) this.observability.close();
+    }
+  }
+
+  private checkpointWal(mode: "PASSIVE" | "TRUNCATE"): WalCheckpointRow | undefined {
+    const rows = this.db.pragma(`wal_checkpoint(${mode})`) as WalCheckpointRow[];
+    return rows[0];
   }
 
   transaction<T>(fn: () => T): T {
@@ -143,11 +223,29 @@ export class FolioStore {
   }
 }
 
-function instrumentDatabase(db: Database.Database, observability: Observability): void {
+function readWalSizeBytes(walFile: string): number {
+  try {
+    return statSync(walFile).size;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0;
+    throw error;
+  }
+}
+
+function isFullyCheckpointed(row: WalCheckpointRow | undefined): boolean {
+  if (!row) return false;
+  return row.busy === 0 && (row.log < 0 || row.checkpointed >= row.log);
+}
+
+function isWriteOp(op: SqlMeta["op"]): boolean {
+  return op === "insert" || op === "update" || op === "delete";
+}
+
+function instrumentDatabase(db: Database.Database, observability: Observability, onWrite: () => void): void {
   const rawPrepare = db.prepare.bind(db);
   const rawExec = db.exec.bind(db);
   const rawTransaction = db.transaction.bind(db);
-  db.prepare = ((sql: string) => wrapStatement(rawPrepare(sql), sql, observability)) as typeof db.prepare;
+  db.prepare = ((sql: string) => wrapStatement(rawPrepare(sql), sql, observability, onWrite)) as typeof db.prepare;
   db.exec = ((sql: string) => {
     const meta = observability.sqlMeta(sql);
     const start = performance.now();
@@ -155,6 +253,7 @@ function instrumentDatabase(db: Database.Database, observability: Observability)
       return rawExec(sql);
     } finally {
       observability.observeDbQuery(meta, performance.now() - start);
+      if (isWriteOp(meta.op)) onWrite();
     }
   }) as typeof db.exec;
   db.transaction = ((fn: (...args: never[]) => unknown) => {
@@ -167,7 +266,7 @@ function instrumentDatabase(db: Database.Database, observability: Observability)
   }) as typeof db.transaction;
 }
 
-function wrapStatement(statement: Database.Statement, sql: string, observability: Observability): Database.Statement {
+function wrapStatement(statement: Database.Statement, sql: string, observability: Observability, onWrite: () => void): Database.Statement {
   const meta = observability.sqlMeta(sql);
   const time = <T>(call: () => T): T => {
     const start = performance.now();
@@ -175,6 +274,7 @@ function wrapStatement(statement: Database.Statement, sql: string, observability
       return call();
     } finally {
       observability.observeDbQuery(meta, performance.now() - start);
+      if (isWriteOp(meta.op)) onWrite();
     }
   };
   const wrapResult = (result: unknown) => (result === statement ? proxy : result);
@@ -184,7 +284,7 @@ function wrapStatement(statement: Database.Statement, sql: string, observability
       if (prop === "all") return (...args: unknown[]) => time(() => Reflect.apply(target.all, target, args));
       if (prop === "run") return (...args: unknown[]) => time(() => Reflect.apply(target.run, target, args));
       if (prop === "iterate") {
-        return (...args: unknown[]) => wrapIterator(Reflect.apply(target.iterate, target, args) as IterableIterator<unknown>, meta, observability);
+        return (...args: unknown[]) => wrapIterator(Reflect.apply(target.iterate, target, args) as IterableIterator<unknown>, meta, observability, onWrite);
       }
       const value = Reflect.get(target, prop, target);
       if (typeof value !== "function") return value;
@@ -197,13 +297,14 @@ function wrapStatement(statement: Database.Statement, sql: string, observability
   return proxy;
 }
 
-function wrapIterator(iterator: IterableIterator<unknown>, meta: SqlMeta, observability: Observability): IterableIterator<unknown> {
+function wrapIterator(iterator: IterableIterator<unknown>, meta: SqlMeta, observability: Observability, onWrite: () => void): IterableIterator<unknown> {
   let total = 0;
   let finished = false;
   const finish = () => {
     if (finished) return;
     finished = true;
     observability.observeDbQuery(meta, total);
+    if (isWriteOp(meta.op)) onWrite();
   };
   const wrapped: IterableIterator<unknown> = {
     next(...args: [] | [undefined]): IteratorResult<unknown> {

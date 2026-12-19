@@ -1,6 +1,6 @@
 # Store (`server/store/`)
 
-职责：SQLite 持久层。`server/store/index.ts` 打开数据库（WAL、`foreign_keys=ON`、`busy_timeout`），触发迁移，提供嵌套 `transaction()` 与 `onCommit` 事件/就绪任务冲刷，登记密文脱敏源，并装配 14 个子仓库。
+职责：SQLite 持久层。`server/store/index.ts` 打开数据库（WAL、`journal_size_limit`、`foreign_keys=ON`、`busy_timeout`），触发迁移与启动/低峰/停机非阻塞 WAL 截断回收，提供嵌套 `transaction()` 与 `onCommit` 事件/就绪任务冲刷，登记密文脱敏源，并装配 14 个子仓库。
 
 ## 公开入口
 

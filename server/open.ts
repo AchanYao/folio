@@ -31,6 +31,8 @@ export type OpenedFolio = {
   close: () => Promise<void>;
 };
 
+const DEFAULT_WAL_MAINTENANCE_INTERVAL_MS = 5 * 60 * 1000;
+
 export function openFolio(
   env: NodeJS.ProcessEnv = readProcessEnv(),
   extras?: {
@@ -47,6 +49,10 @@ export function openFolio(
     slowRequestMs?: number;
     slowQueryMs?: number;
     slowTransactionMs?: number;
+    walMaintenanceIntervalMs?: number;
+    walJournalSizeLimitBytes?: number;
+    walTruncateThresholdBytes?: number;
+    walIdleMs?: number;
     beforeShareWrite?: () => void | Promise<void>;
   },
 ): OpenedFolio {
@@ -65,7 +71,17 @@ export function openFolio(
     slowQueryMs: extras?.slowQueryMs,
     slowTransactionMs: extras?.slowTransactionMs,
   });
-  const store = new FolioStore(dbFile, observability);
+  const walOptions =
+    extras?.walJournalSizeLimitBytes !== undefined
+    || extras?.walTruncateThresholdBytes !== undefined
+    || extras?.walIdleMs !== undefined
+      ? {
+          journalSizeLimitBytes: extras.walJournalSizeLimitBytes,
+          truncateThresholdBytes: extras.walTruncateThresholdBytes,
+          idleMs: extras.walIdleMs,
+        }
+      : undefined;
+  const store = new FolioStore(dbFile, observability, walOptions);
   if (demo) ensureDemoOwner(store, dataDir);
   reconcileUnfinishedDispatches(store);
   const secrets = new ConnectionSecrets(path.join(dataDir, "secrets.json"));
@@ -122,6 +138,13 @@ export function openFolio(
   const app = createApp(options);
   store.collaboration.settleInterruptedCommentNotifications();
   const stopPassphraseObserver = observeSitePassphrase(store, demo, extras?.listenHost);
+  const walMaintenanceIntervalMs = extras?.walMaintenanceIntervalMs ?? DEFAULT_WAL_MAINTENANCE_INTERVAL_MS;
+  const walMaintenanceTimer = walMaintenanceIntervalMs > 0
+    ? setInterval(() => {
+        store.reclaimWalIfOversized();
+      }, walMaintenanceIntervalMs)
+    : undefined;
+  walMaintenanceTimer?.unref();
   return {
     app,
     store,
@@ -133,6 +156,7 @@ export function openFolio(
     demo,
     start: () => startFolio(bridge, engine),
     close: async () => {
+      if (walMaintenanceTimer) clearInterval(walMaintenanceTimer);
       stopPassphraseObserver?.();
       await engine.close();
       stopPendingAttachmentDeleteDrain(storage);
