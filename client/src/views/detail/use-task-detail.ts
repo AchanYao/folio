@@ -212,7 +212,7 @@ export function useTaskDetail({
       });
       fetchSeq.current += 1;
       setData((payload) => payload?.task.id === result.task.id ? {
-        ...payload, task: result.task, acceptanceAction: null, currentWorkspace: null, closePreview: result,
+        ...payload, task: result.task, acceptanceAction: null, currentWorkspace: null, latestHistoricalAgent: null, closePreview: result,
         runs: payload.runs.map((run) => result.canceledRunIds.includes(run.id) ? { ...run, status: "canceled", finishedAt: result.task.closedAt } : run),
       } : payload);
       setCloseDraft(null);

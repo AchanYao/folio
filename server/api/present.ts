@@ -222,7 +222,7 @@ export function presentTaskStage(row: TaskStageRow): TaskStageDto {
   };
 }
 
-export function presentStageRun(row: StageRunRow): Omit<StageRunDto, "paseoWorkspaceId"> {
+export function presentStageRun(row: StageRunRow): Omit<StageRunDto, "paseoWorkspaceId" | "paseoAgentUrl"> {
   return {
     id: row.id,
     taskId: row.task_id,
@@ -412,7 +412,7 @@ export function presentExternalEventIngest(result: {
 
 export function presentAttachSession(result: { task: TaskRow; run: StageRunRow }): {
   task: TaskDto;
-  run: Omit<StageRunDto, "paseoWorkspaceId">;
+  run: Omit<StageRunDto, "paseoWorkspaceId" | "paseoAgentUrl">;
 } {
   return { task: presentTask(result.task), run: presentStageRun(result.run) };
 }

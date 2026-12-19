@@ -152,6 +152,8 @@ export type StageRunDto = {
   error: string | null;
   paseoSessionFailure?: PaseoSessionFailure;
   workspaceRestoreSuggested?: boolean;
+  /** Human task detail only. Direct Paseo session link when the run binding is still valid. */
+  paseoAgentUrl?: string | null;
   startedAt: string;
   finishedAt: string | null;
   updatedAt: string;

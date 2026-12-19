@@ -1,6 +1,6 @@
 import type { AcceptanceAction, TaskCostSummaryDto, TaskDto, TaskLinkDto } from "@shared/dto/task";
 import type { AcceptanceChecklistItemDto, ActivityDto, ArtifactDto, AttachmentDto, CommentDto, EvidencePackDto } from "@shared/dto/collaboration";
-import type { AssociationDto, CurrentWorkspaceDto, DispatchDto } from "@shared/dto/connection";
+import type { AssociationDto, CurrentWorkspaceDto, DispatchDto, HistoricalAgentDto } from "@shared/dto/connection";
 import type { InboxItemDto } from "@shared/dto/inbox";
 import type { StageRunDto, StageStopReasonDto, TaskStageDto, StageWaitDto, SlotWaitDto } from "@shared/dto/workflow";
 import type { SetupProposalDto } from "@shared/dto/setup";
@@ -24,6 +24,7 @@ export type DetailPayload = {
   attachments: AttachmentDto[];
   links: TaskLinkDto[];
   currentWorkspace: CurrentWorkspaceDto | null;
+  latestHistoricalAgent?: HistoricalAgentDto | null;
   costSummary: TaskCostSummaryDto | null;
   paseoPermissionPending?: boolean;
   closePreview?: ClosePreview;

@@ -16,12 +16,14 @@ import { httpError } from "../../errors.js";
 import { optionalId, requiredRunId, text } from "../../http/validate.js";
 import { presentActivity, presentArtifact, presentAssociation, presentAttachSession, presentAttachment, presentCloseTaskResult, presentComment, presentDispatch, presentStageRun, presentTask, presentTaskStage } from "../present.js";
 import { resolveCurrentWorkspace } from "../../paseo/current-workspace.js";
+import { resolveLatestHistoricalAgent, resolveStageRunAgentUrl } from "../../paseo/historical-agent.js";
 import { resolveListedCurrentAgents } from "../../paseo/current-agent.js";
 import { parsePriorityFilter } from "../../priority.js";
 import { redactSensitiveText } from "../../redact.js";
 import { startWorktreeFromBody } from "../../project-fields.js";
 import { isUnreconciledRun } from "../../store/stage-runs.js";
 import type { FolioStore } from "../../store/index.js";
+import type { ConnectionRow } from "../../store/connections.js";
 import type { TaskRow } from "../../store/tasks.js";
 import { eventStreamResponse, listEvents, readEventFilter } from "../../task-event-http.js";
 import { booleanOrUndefined, empty, readBody, record, requireHuman, requireTask, type AppEnv, type FolioAppOptions } from "./context.js";
@@ -259,6 +261,13 @@ function taskDetail(opts: FolioAppOptions, id: string) {
   const stages = store.workflow.listTaskStages(id);
   const archivedStages = store.workflow.listArchivedTaskStages(id);
   const runs = store.runs.listStageRuns(id);
+  const connections = new Map<string, ConnectionRow | null>();
+  const loadConnection = (connectionId: string): ConnectionRow | null => {
+    if (connections.has(connectionId)) return connections.get(connectionId) ?? null;
+    const row = store.connections.getConnection(connectionId);
+    connections.set(connectionId, row);
+    return row;
+  };
   const currentRun = runs.find((run) => run.id === task.current_run_id) ?? null;
   const currentStage = stages.find((stage) => stage.id === task.current_stage_id) ?? null;
   const artifacts = store.collaboration.listArtifacts(id);
@@ -296,7 +305,11 @@ function taskDetail(opts: FolioAppOptions, id: string) {
     commentStageIds: isTaskClosed(task) ? [] : stages.filter((stage) => stage.kind === "agent" && store.runs.latestBoundStageAgent(id, stage.id)).map((stage) => stage.id),
     archivedStages: archivedStages.map(presentTaskStage),
     runs: runs.map((row) => {
-      const run = { ...presentStageRun(row), paseoWorkspaceId: row.paseo_workspace_id };
+      const run = {
+        ...presentStageRun(row),
+        paseoWorkspaceId: row.paseo_workspace_id,
+        paseoAgentUrl: resolveStageRunAgentUrl(row, loadConnection, opts.paseoWebBaseUrl),
+      };
       return { ...run, error: redact(run.error), lastMessage: redact(run.lastMessage) };
     }),
     comments: store.collaboration.listComments(id).map(presentComment),
@@ -310,6 +323,15 @@ function taskDetail(opts: FolioAppOptions, id: string) {
       task,
       store,
       bridge: opts.bridge,
+      webBaseUrl: opts.paseoWebBaseUrl,
+    }),
+    latestHistoricalAgent: resolveLatestHistoricalAgent({
+      task,
+      currentStage,
+      stages,
+      archivedStages,
+      runs,
+      loadConnection,
       webBaseUrl: opts.paseoWebBaseUrl,
     }),
   };

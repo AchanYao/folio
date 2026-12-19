@@ -156,6 +156,16 @@ export type CurrentWorkspaceDto = {
   stageRunId: string;
 };
 
+export type HistoricalAgentDto = {
+  url: string;
+  agentId: string;
+  stageId: string;
+  stageName: string;
+  stageRunId: string;
+  connectionId: string;
+  connectionName: string;
+};
+
 export type AgentViewDto = NormalizedAgent & {
   snapshot: "none" | "live" | "stale";
   execution: string;

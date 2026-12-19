@@ -89,11 +89,15 @@
 .archived-stage-history { margin: 0; padding: 12px 16px; border-top: 1px solid hsl(var(--border)); }
 .archived-stage-history > .tiny { margin: 0 0 8px; }
 .run-info { padding:8px 0; display:grid; gap:6px; }
+.run-agent-link { display:inline-flex; align-items:center; gap:4px; }
 .read-values { display:flex; flex-wrap:wrap; gap:12px 28px; padding:12px 0 0; }
 .read-values dt { font-size:12px; color:hsl(var(--muted-foreground)); }
 .read-values dd { font-weight:580; overflow-wrap:anywhere; }
 @media (max-width: 960px) {
   .workflow-controls button { min-height:44px; }
+}
+@media (max-width: 960px), (pointer: coarse) {
+  .run-agent-link, .workspace-link a { min-height:44px; }
 }
 @media(max-width:680px){
   .console-grid { display:block; }

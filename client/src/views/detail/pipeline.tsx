@@ -6,6 +6,7 @@ import { rejectHardLimit } from "@shared/reject-policy";
 import type { StageRunDto, TaskStageDto } from "@shared/dto/workflow";
 import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
+import { ExternalLink } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { elapsedMs, formatDuration, formatPercent, formatTokenCount, formatUsd, formatWhen } from "@/lib/format";
 import { errorText, runStatusLabel, stageKindLabel, stageStatusLabel } from "@/lib/labels";
@@ -89,10 +90,10 @@ export function Pipeline({
           <p className="console-label">{t("stagePositionAndKind", number(open.position + 1), number(stages.length), stageKindLabel(open.kind, language))}</p>
           <h3>{open.name}</h3>
           {(!current || featured) && <div className="run-result" data-kind={featured?.status}>
-            <div className="chips"><strong>{featured ? `${current ? t("currentAttempt") : t("latestRun")} · ${runStatusLabel(featured.status, language)}` : t("notRunYet")}</strong>{featured && <span className="tiny">{t("attemptAndTime", featured.attempt, formatWhen(featured.finishedAt ?? featured.startedAt, language))}</span>}</div>
+            <div className="chips"><strong>{featured ? `${current ? t("currentAttempt") : t("latestRun")} · ${runStatusLabel(featured.status, language)}` : t("notRunYet")}</strong>{featured && <span className="tiny">{t("attemptAndTime", featured.attempt, formatWhen(featured.finishedAt ?? featured.startedAt, language))}</span>}{featured?.paseoAgentUrl ? <a className="linkish run-agent-link" href={featured.paseoAgentUrl} target="_blank" rel="noopener noreferrer" title={t("openPaseoSession")}><ExternalLink size={12} aria-hidden="true" />{t("openPaseoSession")}</a> : null}</div>
             {featured && <>
               {featuredText && <p className="break">{featuredText}</p>}
-              <Disclosure summary={t("runInformation")}><RunInfo run={featured} omit={featuredText} errorShownAbove={featured.id === featuredErrorRunId} /></Disclosure>
+              <Disclosure summary={t("runInformation")}><RunInfo run={featured} omit={featuredText} errorShownAbove={featured.id === featuredErrorRunId} agentLinkShownAbove={Boolean(featured.paseoAgentUrl)} /></Disclosure>
             </>}
           </div>}
           <div className="console-block"><header><h4>{t("runHistory")}</h4><small>{t("attemptCount", history.length)}</small></header>
@@ -137,7 +138,7 @@ export function Pipeline({
 
 function number(value: number) { return String(value).padStart(2, "0"); }
 
-function RunInfo({ run, omit, errorShownAbove }: { run: StageRunDto; omit?: string | null; errorShownAbove?: boolean }) {
+function RunInfo({ run, omit, errorShownAbove, agentLinkShownAbove }: { run: StageRunDto; omit?: string | null; errorShownAbove?: boolean; agentLinkShownAbove?: boolean }) {
   const language = useLanguage();
   const t = useTranslator();
   const usage = run.usage;
@@ -145,7 +146,7 @@ function RunInfo({ run, omit, errorShownAbove }: { run: StageRunDto; omit?: stri
   const contextRatio = usage && usage.contextWindowUsedTokens !== null && usage.contextWindowMaxTokens
     ? usage.contextWindowUsedTokens / usage.contextWindowMaxTokens : null;
   return <div className="run-info">
-    <div className="kv"><span>{t("provider")}</span><span className="mono break">{run.provider || "—"}</span><span>Agent</span><span className="break">{run.paseoAgentTitle} {run.paseoAgentId || "—"} {run.paseoAgentId && <button type="button" className="linkish" onClick={() => void copyText(run.paseoAgentId!)}>{t("copy")}</button>}</span></div>
+    <div className="kv"><span>{t("provider")}</span><span className="mono break">{run.provider || "—"}</span><span>Agent</span><span className="break">{run.paseoAgentTitle} {run.paseoAgentId || "—"}{run.paseoAgentId && <>{" "}<button type="button" className="linkish" onClick={() => void copyText(run.paseoAgentId!)}>{t("copy")}</button></>}{run.paseoAgentUrl && !agentLinkShownAbove && <>{" "}<a className="linkish run-agent-link" href={run.paseoAgentUrl} target="_blank" rel="noopener noreferrer" title={t("openPaseoSession")}><ExternalLink size={12} aria-hidden="true" />{t("openPaseoSession")}</a></>}</span></div>
     {usage ? (
       <div className="kv run-usage">
         <span>{t("usageTokenTitle")}</span>

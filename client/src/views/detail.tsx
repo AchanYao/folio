@@ -93,7 +93,8 @@ export function TaskDetail({
     {leaveDialog}
   </div>;
   const view = buildDetailView({ data, projects, connections, workspaceHold, language, t });
-  const { task, closed, stages, items, checklistRevision, workspace, timeoutActive, action, closedUpstreams, canAttach, attachStageId, projectDefaultTemplateId } = view;
+  const { task, closed, stages, items, checklistRevision, workspace, historicalAgent, timeoutActive, action, closedUpstreams, canAttach, attachStageId, projectDefaultTemplateId } = view;
+  const historicalCaption = historicalAgent ? [historicalAgent.stageName, historicalAgent.connectionName].filter(Boolean).join(" · ") : "";
   function openRejectDraft(preferCurrent: boolean) {
     if (!view.current) return;
     if (preferCurrent) setTargetStageId(view.current.id);
@@ -161,6 +162,15 @@ export function TaskDetail({
                   <ExternalLink size={14} aria-hidden="true" />{t("openPaseoWorkspace")}</a>
               </Button>
               <span className="tiny workspace-host">{workspace.connectionName}</span>
+            </div>
+          ) : null}
+          {historicalAgent && !workspace && !timeoutActive ? (
+            <div className="chips workspace-link">
+              <Button variant="outline" size="sm" asChild>
+                <a href={historicalAgent.url} target="_blank" rel="noreferrer noopener" title={historicalCaption ? `${historicalCaption} · ${t("openPaseoSession")}` : t("openPaseoSession")}>
+                  <ExternalLink size={14} aria-hidden="true" />{t("openPaseoSession")}</a>
+              </Button>
+              <span className="tiny workspace-host">{historicalCaption}</span>
             </div>
           ) : null}
           {data.setupProposal ? <SetupProposalPanel key={`${data.setupProposal.id}:${data.setupProposal.revision}`} taskId={task.id} expectedRunId={task.currentRunId} proposal={data.setupProposal}

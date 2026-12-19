@@ -1,7 +1,7 @@
 import { parseAcceptanceChecklist } from "@shared/acceptance-checklist";
 import type { AcceptanceAction, ProjectDto, TaskDto, TaskLinkDto } from "@shared/dto/task";
 import type { AcceptanceChecklistItemDto } from "@shared/dto/collaboration";
-import type { ConnectionDto, CurrentWorkspaceDto } from "@shared/dto/connection";
+import type { ConnectionDto, CurrentWorkspaceDto, HistoricalAgentDto } from "@shared/dto/connection";
 import type { StageRunDto, StageStopReasonDto, TaskStageDto } from "@shared/dto/workflow";
 import type { Translator } from "@/lib/language";
 import { quoteTitle } from "@/lib/format";
@@ -27,6 +27,7 @@ export type DetailView = {
   showReject: boolean;
   paseoUnreachable: boolean;
   workspace: CurrentWorkspaceDto | null;
+  historicalAgent: HistoricalAgentDto | null;
   timeoutActive: boolean;
   autoClosing: boolean;
   agentStage: boolean;
@@ -95,6 +96,7 @@ export function buildDetailView({
   const showReject = !closed && Boolean(current && REJECT_STATES[task.workflowState]);
   const paseoUnreachable = Boolean(run?.paseoUnreachableAt && (run.status === "starting" || run.status === "running"));
   const workspace = workspaceHold || closed ? null : data.currentWorkspace;
+  const historicalAgent = workspaceHold || closed || workspace ? null : data.latestHistoricalAgent ?? null;
   // A timeout reminder must never outrank an outage or a permission block.
   const timeoutActive = Boolean(run?.timeoutEscalatedAt && run.status === "running" && current && !closed
     && task.workflowState === "running" && !run.autoRejectParked && !paseoUnreachable && !data.paseoPermissionPending);
@@ -143,7 +145,7 @@ export function buildDetailView({
   const attachStageId = linkableAgentStage(task, stages)?.id ?? null;
   return {
     task, closed, canClose, closedUpstreams, blockedWaitDetail, stages, unbound, canAttach, projectDefaultTemplateId, project,
-    current, run, prior, showReject, paseoUnreachable, workspace, timeoutActive, autoClosing, agentStage, closeInIntervention,
+    current, run, prior, showReject, paseoUnreachable, workspace, historicalAgent, timeoutActive, autoClosing, agentStage, closeInIntervention,
     interventionAdvance, handoffTarget, mcpDisabled,
     rejectPlain, stageId, visibleApproval, visibleAcceptance, visiblePrimary, action, rawOwnedByStop, mcpOffCopy, showMcpOff,
     waitingOn, items, evidenceWarningVisible, checklistRevision, attachStageId, stop, permissionPending,
