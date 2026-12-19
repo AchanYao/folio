@@ -6,7 +6,7 @@ import { readModelSwitchConfig, listModelSwitchCooldowns, rememberModelSwitchCoo
 import { redactSensitiveText } from "../../redact.js";
 import type { FolioStore } from "../../store/index.js";
 import type { TaskStageRow } from "../../store/workflow.js";
-import type { ModelRespawnHandoff, StageRunRow } from "../../store/stage-runs.js";
+import { taskBodyHash, type ModelRespawnHandoff, type StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
 import { effectiveWorktreeEnabled } from "../../project-fields.js";
 import type { WorkflowObservations } from "../workflow-observations.js";
@@ -336,7 +336,9 @@ export class ModelSwitchFlow {
           this.deps.host.activity(current.task_id, "spawn_retry",
             `远端确认未受理这次创建，已自动重试（${retryCount + 1}/${MAX_CREATE_RETRIES}）。`);
         }
-        this.deps.store.runs.setPendingStagePrompt(current.id, stagePromptRecord(frozenPrompt));
+        this.deps.store.runs.setPendingStagePrompt(current.id, stagePromptRecord(frozenPrompt), {
+          bodyHash: taskBodyHash(this.deps.store.tasks.getTask(current.task_id) ?? task),
+        });
         return true;
       });
       if (!armed || !token) return;
@@ -545,7 +547,9 @@ export class ModelSwitchFlow {
           handoff_json: JSON.stringify(handoff),
           updated_at: now,
         });
-        this.deps.store.runs.setPendingStagePrompt(run.id, stagePromptRecord(frozenPrompt));
+        this.deps.store.runs.setPendingStagePrompt(run.id, stagePromptRecord(frozenPrompt), {
+          bodyHash: taskBodyHash(this.deps.store.tasks.getTask(run.task_id) ?? task),
+        });
         return true;
       });
       if (!armed || !token) return;

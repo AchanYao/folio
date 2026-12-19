@@ -3,7 +3,7 @@ import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.j
 import type { AgentUsageDto, ModelCandidate, NormalizedAgent } from "@shared/dto/connection.js";
 import type { FolioStore } from "../../store/index.js";
 import type { TaskStageRow } from "../../store/workflow.js";
-import type { ModelRespawnHandoff, StageRunRow } from "../../store/stage-runs.js";
+import { taskBodyHash, type ModelRespawnHandoff, type StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
 import { effectiveWorktreeEnabled } from "../../project-fields.js";
 import { rememberModelSwitchEvent } from "../../model-switch.js";
@@ -12,7 +12,7 @@ import type { WorkflowObservations } from "../workflow-observations.js";
 import type { WorkflowPaseoPort } from "../ports/paseo.js";
 import { reuseUsageBaseline, updateUsageHistory } from "../task-cost.js";
 import { waitResumeText } from "../stage-waits.js";
-import { appendStageInstructions, OPEN_RUN_STATUS, stageFirstRead, stagePromptRecord } from "./rules.js";
+import { appendStageInstructions, OPEN_RUN_STATUS, stagePromptRecord, stageReuseRead } from "./rules.js";
 import { parseHistory, parsePendingSwitch, respawnHistory, type PendingSwitch, type ReuseBaseline, type SwitchMeta } from "./model-switch-state.js";
 import type { WorkspacePlacement } from "./workspace-placement.js";
 
@@ -214,15 +214,16 @@ export class AgentReuseFlow {
     const prepared = store.transaction(() => {
       if (!stillCurrent() || !sameDispatchSettings()) return false;
       const currentPrompt = (store.workflow.getTaskStage(run.task_stage_id) ?? stage).prompt_template;
+      const latestTask = store.tasks.getTask(task.id) ?? task;
       const bound = store.runs.latestStageAgent(store.runs.getStageRun(run.id) ?? run);
-      const lastConfirmed = store.runs.latestConfirmedStagePrompt({
+      const lastConfirmed = store.runs.latestConfirmedStageState({
         taskId: task.id,
         stageIds: bound?.stageIds ?? history.stageIds,
         connectionId,
         endpointGeneration,
         agentId,
       });
-      const decision = reuseStagePrompt(currentPrompt, lastConfirmed);
+      const decision = reuseStagePrompt(currentPrompt, lastConfirmed?.prompt ?? null);
       prompt = reuseContinuation(stage.name, run.attempt, run.id, inject, decision.messagePrompt);
       const waitResume = waitResumeText(store, run.id);
       if (waitResume) prompt = `${prompt}\n\n${waitResume}`;
@@ -234,7 +235,10 @@ export class AgentReuseFlow {
         spawn_nonce: nonce, reuse_dispatch_json: payload, agent_token_id: originalTokenId,
         ...(plan ? { pending_switch_json: JSON.stringify({ ...plan, nonce }) } : {}),
         updated_at: now });
-      store.runs.setPendingStagePrompt(run.id, decision.record);
+      store.runs.setPendingStagePrompt(run.id, decision.record, {
+        bodyHash: taskBodyHash(latestTask),
+        reusedBodyHash: lastConfirmed?.taskBodyHash ?? null,
+      });
       return true;
     });
     if (!prepared) return stillCurrent() ? defer("发送前宿主机连接或设置已变化。") : null;
@@ -334,6 +338,7 @@ export class AgentReuseFlow {
         handoff_json: JSON.stringify(handoff),
         updated_at: now,
       });
+      store.runs.clearPendingStagePrompt(current.id);
       return true;
     });
   }
@@ -498,5 +503,5 @@ function reuseStagePrompt(currentPrompt: string, lastConfirmed: string | null): 
 function reuseContinuation(stageName: string, attempt: number, runId: string, inject: boolean, promptTemplate: string): string {
   const header = `The task has re-entered "${stageName}" (attempt ${attempt}). Continue in this session and redo the stage using the latest task details and send-back feedback. Current run ID: ${runId}.`
     + (inject ? " When calling Folio tools, omit stageRunId to use the run bound to the current token. Do not pass the old FOLIO_STAGE_RUN_ID." : "");
-  return appendStageInstructions(`${header}\n\n${stageFirstRead(inject)}`, promptTemplate);
+  return appendStageInstructions(`${header}\n\n${stageReuseRead(inject)}`, promptTemplate);
 }

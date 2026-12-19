@@ -3,7 +3,7 @@ import type { ModelCandidate, NormalizedAgent } from "@shared/dto/connection.js"
 import { effectiveWorktreeEnabled } from "../../project-fields.js";
 import { stageEnvMissingText, type StageEnvGap } from "../../stage-env.js";
 import type { FolioStore } from "../../store/index.js";
-import { isUnreconciledRun, type StageRunRow } from "../../store/stage-runs.js";
+import { isUnreconciledRun, taskBodyHash, type StageRunRow } from "../../store/stage-runs.js";
 import type { ProjectRow, TaskRow } from "../../store/tasks.js";
 import type { TaskStageRow } from "../../store/workflow.js";
 import { rememberModelSwitchEvent } from "../../model-switch.js";
@@ -707,7 +707,7 @@ export class CreationFlow {
           host.activity(fresh.task_id, "spawn_retry",
             `远端确认未受理这次创建，已自动重试（${retryCount + 1}/${MAX_CREATE_RETRIES}）。`);
         }
-        store.runs.setPendingStagePrompt(fresh.id, stagePromptRecord(promptTemplate));
+        store.runs.setPendingStagePrompt(fresh.id, stagePromptRecord(promptTemplate), { bodyHash: taskBodyHash(store.tasks.getTask(fresh.task_id) ?? task) });
         return promptTemplate;
       });
       if (frozenPrompt === null) return;

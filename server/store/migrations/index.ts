@@ -20,6 +20,7 @@ import { ensureOutageDeliveryBlockedColumn } from "./006-outage-delivery-blocked
 import { ensureRuntimeInterruptedColumns } from "./007-runtime-interrupted-recovery.js";
 import { ensureTaskDispatchColumns } from "./008-task-dispatch.js";
 import { ensureCommentSemantics } from "./009-comment-semantics.js";
+import { ensureStageContextDedupColumns } from "./010-stage-context-dedup.js";
 
 export function runMigrations(db: Database.Database, options: { schedulingSettingKey: string }): void {
   const apply = db.transaction(() => {
@@ -38,6 +39,7 @@ export function runMigrations(db: Database.Database, options: { schedulingSettin
     ensureRuntimeInterruptedColumns(db);
     ensureTaskDispatchColumns(db);
     ensureCommentSemantics(db);
+    ensureStageContextDedupColumns(db);
   });
   apply();
   // foreign_keys cannot change inside a transaction, so the stage rebuild stays outside.

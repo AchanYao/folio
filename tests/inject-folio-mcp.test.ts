@@ -27,7 +27,6 @@ const STAGE_TOOLS = [
   "deliver_stage",
   "wait_for_task_events",
 ];
-const MODE_LINE = /complete this stage independently.*end your reply.*delivery summary/i;
 
 /** Stage-token and admin contexts share guidance; only availableActions follows caller permissions. */
 function withoutActionList(value: unknown): unknown {
@@ -135,10 +134,13 @@ describe("inject folio mcp", () => {
     expect(normal).toMatchObject({
       task: { id: taskId, projectName: "首读验证", title, description, acceptanceCriteria },
       currentRun: { id: current(), attempt: 1, stageName: target!.name },
-      currentStage: { promptTemplate: marked("重做目标") },
-      rules: { canReject: false, canEditTask: false, modeGuidance: expect.stringMatching(MODE_LINE) },
+      currentStage: { promptTemplateInPrompt: true, promptTemplateLength: marked("重做目标").length },
+      rules: { canReject: false, canEditTask: false },
       rejection: null, handoff: null,
     });
+    expect(normal.currentStage).not.toHaveProperty("promptTemplate");
+    expect(normal.rules).not.toHaveProperty("modeGuidance");
+    expect(normal.rules).not.toHaveProperty("futureStageGuidance");
     expect(normal.artifacts).toEqual([expect.objectContaining({ label: "外链探针", href: "https://example.test/external-probe-9f3a" })]);
     expect(withoutActionList(await tool(normalToken ?? admin, "get_task_context", normalToken ? { mode: "stage" } : args))).toEqual(withoutActionList(normal));
     await deliver("正常交付", normalToken);
@@ -301,19 +303,19 @@ describe("inject folio mcp", () => {
 
       expect(baseline).toMatchObject({
         task: { title: "混合 Title", projectName: "产品 Project" },
-        currentStage: { name: stageName, promptTemplate: `${stageName}角色` },
-        rules: { canReject: position > 0, canEditTask: position === 2, modeGuidance: expect.stringMatching(MODE_LINE) },
+        currentStage: { name: stageName, promptTemplateInPrompt: true, promptTemplateLength: `${stageName}角色`.length },
+        rules: { canReject: position > 0, canEditTask: position === 2 },
         readMore: { comments: "get_task_comments", runs: "get_stage_runs", linkedTask: "get_linked_task" },
       });
       const { rules, readMore } = baseline;
+      expect(baseline.currentStage).not.toHaveProperty("promptTemplate");
+      expect(rules).not.toHaveProperty("modeGuidance");
+      expect(rules).not.toHaveProperty("futureStageGuidance");
       expect(rules.deliveryGuidance).toMatch(/deliver_stage.*delivery summary.*stageRunId.*open.*authorization/i);
-      expect(readMore.attachments).toContain("Authorization: Bearer <token>");
-      expect(readMore.attachments).toContain("GET /api/agent/v1/tasks/{taskId}/attachments/{attachmentId}");
-      expect(readMore.attachments).toContain("GET /api/agent/v1/tasks/{taskId}/linked/{linkedTaskId}/attachments/{attachmentId}");
-      expect(readMore.attachments).toMatch(/no Folio CLI or local site.*encode each ID as a path segment/i);
+      expect(readMore.attachments).toBeUndefined();
       expect(rules.evidenceGuidance).toContain("add_evidence");
       expect(readMore.evidences).toContain("mode=full");
-      const fixedGuidance = [rules.modeGuidance, rules.deliveryGuidance, rules.rejectGuidance.replace(target, ""), rules.editGuidance, rules.evidenceGuidance, readMore.attachments, readMore.evidences];
+      const fixedGuidance = [rules.deliveryGuidance, rules.rejectGuidance.replace(target, ""), rules.editGuidance, rules.evidenceGuidance, readMore.evidences, readMore.omitted];
       if (position === 0) {
         expect(rules.rejectGuidance).toContain("no earlier stage");
         expect(rules.rejectLimitGuidance).toBeNull();
@@ -1260,46 +1262,49 @@ describe("inject folio mcp", () => {
           canEditTask: boolean;
           editableFields: string[];
           editGuidance: string | null;
+          authGuidance?: string;
           deliveryGuidance: string;
           rejectGuidance: string;
           rejectLimitGuidance: string | null;
-          modeGuidance: string;
+          modeGuidance?: string;
           evidenceGuidance?: string;
           canReject: boolean;
         };
-        readMore: { attachments: string; evidences?: string };
+        readMore: { attachments?: string; evidences?: string };
       };
     };
 
     const opened = await sameOnEveryPath(session.creates.at(-1)?.options.env?.FOLIO_TOKEN);
     expect(opened.rules.folioMcpInjected).toBe(inject);
-    expect(opened.rules.modeGuidance).toMatch(MODE_LINE);
+    expect(opened.rules.modeGuidance).toBeUndefined();
     expect(opened.currentStage).toMatchObject({ name: "定稿", allowAgentEditTask: false });
     expect(opened.rules).toMatchObject({ canEditTask: false, canReject: false, editableFields: [], editGuidance: null, rejectLimitGuidance: null });
+    expect(opened.readMore.attachments).toBeUndefined();
     if (inject) {
+      expect(opened.rules.authGuidance).toBeUndefined();
       expect(opened.rules.deliveryGuidance).toMatch(/deliver_stage.*delivery summary.*stageRunId.*open.*authorization/i);
       expect(opened.rules.rejectGuidance).toContain("no earlier stage");
       expect(opened.rules.rejectGuidance).toMatch(/stage token/i);
       expect(opened.rules.evidenceGuidance).toContain("add_evidence");
       expect(opened.readMore.evidences).toContain("mode=full");
     } else {
+      expect(opened.rules.authGuidance).toMatch(/did not inject Folio MCP or a stage token/i);
+      expect(opened.rules.authGuidance).toMatch(/pre-authorized Folio entry already configured on this host.*configured MCP CLI/i);
+      expect(opened.rules.authGuidance).toContain("FOLIO_CONFIG_PATH");
+      expect(opened.rules.authGuidance).toContain("~/.config/folio/config.json");
+      expect(opened.rules.authGuidance).toMatch(/never read site credentials.*borrow a human browser.*session cookie.*sign in as a human.*issue a temporary admin token/i);
+      expect(opened.rules.authGuidance).toMatch(/do not claim this stage was delivered/i);
       expect(opened.rules.deliveryGuidance).toMatch(/writing a delivery summary.*does not deliver this stage or advance the workflow/i);
-      expect(opened.rules.deliveryGuidance).toMatch(/did not inject Folio MCP or a stage token/i);
       expect(opened.rules.deliveryGuidance).toMatch(/call deliver_stage explicitly with the current taskId and stageRunId/i);
-      expect(opened.rules.deliveryGuidance).toMatch(/pre-authorized Folio entry already configured on this host.*configured MCP CLI.*add comments/i);
-      expect(opened.rules.deliveryGuidance).toMatch(/never read site credentials.*borrow a human browser.*session cookie.*sign in as a human.*issue a temporary admin token/i);
-      expect(opened.rules.deliveryGuidance).toMatch(/do not claim this stage was delivered/i);
+      expect(opened.rules.deliveryGuidance).not.toMatch(/never read site credentials|session cookie|temporary admin token/i);
       expect(opened.rules.rejectGuidance).toMatch(/no earlier stage/i);
       expect(opened.rules.rejectGuidance).not.toMatch(/stage token/i);
       expect(opened.rules.evidenceGuidance).toBeUndefined();
       expect(opened.readMore.evidences).toBeUndefined();
-      expect(opened.readMore.attachments).toContain("FOLIO_CONFIG_PATH");
-      expect(opened.readMore.attachments).toContain("~/.config/folio/config.json");
-      expect(opened.readMore.attachments).toMatch(/never read site credentials.*issue a temporary admin token/i);
       expect(JSON.stringify(session.creates.at(-1)?.options)).not.toMatch(/FOLIO_BASE_URL|FOLIO_TOKEN|folio_run_|mcpServers|toolPolicy/);
     }
-    expect([opened.rules.modeGuidance, opened.rules.deliveryGuidance, opened.rules.rejectGuidance, opened.rules.editGuidance, opened.readMore.attachments].join("\n")).not.toMatch(/\p{Script=Han}/u);
-    expect([opened.rules.deliveryGuidance, opened.rules.rejectGuidance, opened.readMore.attachments].join("\n")).not.toContain("mcp-cli");
+    expect([opened.rules.authGuidance, opened.rules.deliveryGuidance, opened.rules.rejectGuidance, opened.rules.editGuidance].join("\n")).not.toMatch(/\p{Script=Han}/u);
+    expect([opened.rules.authGuidance, opened.rules.deliveryGuidance, opened.rules.rejectGuidance].join("\n")).not.toContain("mcp-cli");
 
     const runId = session.creates.at(-1)!.options.env!.FOLIO_STAGE_RUN_ID!;
     await desk.engine.deliverStage(taskId, runId, { kind: "human", name: "验收人" }, { summary: "交给实现" });
@@ -1311,7 +1316,7 @@ describe("inject folio mcp", () => {
     expect(editable.currentStage).toMatchObject({ name: "实现", allowAgentEditTask: true });
     expect(editable.rules.canReject).toBe(true);
     const english = [
-      editable.rules.modeGuidance,
+      editable.rules.authGuidance,
       editable.rules.deliveryGuidance,
       editable.rules.rejectGuidance.replaceAll("定稿", ""),
       editable.rules.editGuidance,
@@ -1332,13 +1337,11 @@ describe("inject folio mcp", () => {
       expect(editable.rules.editGuidance).toMatch(/did not inject a stage token/i);
       expect(editable.rules.editGuidance).toMatch(/cannot call update_task/i);
       expect(editable.rules.editGuidance).not.toMatch(/Use the current stage token/);
+      expect(editable.rules.authGuidance).toMatch(/did not inject Folio MCP or a stage token/i);
       expect(editable.rules.deliveryGuidance).toMatch(/writing a delivery summary.*does not deliver this stage or advance the workflow/i);
-      expect(editable.rules.rejectGuidance).toMatch(/did not inject a stage token/i);
       expect(editable.rules.rejectGuidance).toMatch(/stageId, targetStageId, expectedRunId, and a reason/);
-      expect(editable.rules.rejectGuidance).toMatch(/pre-authorized Folio entry already configured on this host.*configured MCP CLI/i);
-      expect(editable.rules.rejectGuidance).toMatch(/never read site credentials.*borrow a human browser.*session cookie.*sign in as a human.*issue a temporary admin token/i);
-      expect(editable.rules.rejectGuidance).toMatch(/stop and leave the blocker for a human to handle in Folio/i);
-      expect(editable.rules.rejectGuidance).not.toMatch(/With a stage token/);
+      expect(editable.rules.rejectGuidance).toMatch(/leave the blocker for a human in Folio/i);
+      expect(editable.rules.rejectGuidance).not.toMatch(/With a stage token|never read site credentials|session cookie|temporary admin token/i);
       expect(editable.rules.rejectLimitGuidance).toContain("Ask a human to confirm the upstream decision rather than guessing.");
       expect(editable.rules.rejectLimitGuidance).toContain("Then stop without delivering this stage.");
       expect(editable.rules.rejectLimitGuidance).not.toContain("Prefer using reject_stage");

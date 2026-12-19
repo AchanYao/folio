@@ -129,7 +129,7 @@ export function workflowAvailableActions(store: FolioStore, actor: FolioActor, t
           tool: "dispatch_task",
           when: "Route this task in place and deliver the dispatch stage.",
           required: { action: null, reason: null },
-          note: "Choose route_project_template, run_direct, complete, or split. Do not call deliver_stage; if core information is missing, ask with add_comment and stop.",
+          note: "Route with an action and reason; do not call deliver_stage.",
         },
       ];
     }
@@ -194,7 +194,7 @@ export function workflowAvailableActions(store: FolioStore, actor: FolioActor, t
         tool: "dispatch_task",
         when: "Route this task in place and deliver the dispatch stage for the agent.",
         required: { taskId: task.id, expectedRunId: run.id, action: null, reason: null },
-        note: "Choose route_project_template, run_direct, complete, or split. Do not call deliver_stage; if core information is missing, ask the agent to comment and stop.",
+        note: "Route with an action and reason; do not call deliver_stage.",
       },
     ];
   }

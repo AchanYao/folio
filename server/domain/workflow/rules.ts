@@ -58,9 +58,14 @@ export function stagePromptRecord(prompt: string): string {
 }
 export const STAGE_FIRST_READ = 'First read this task\'s compact stage context from Folio (get_task_context, mode: "stage"), then follow its instructions to complete the current stage.';
 export const STAGE_FIRST_READ_UNINJECTED = 'This run did not inject Folio MCP or a stage token. Check for a pre-authorized Folio entry already configured on this host (such as a configured MCP CLI); if present, use it with the explicit taskId to read this task\'s compact stage context (get_task_context, mode: "stage"), add comments, and follow its instructions to complete the current stage. Never read site credentials or passwords, borrow a human browser or session cookie, sign in as a human, or issue a temporary admin token yourself. If no pre-authorized Folio entry is available on this host, stop and wait for a human to handle this stage in Folio; do not claim this stage was delivered.';
+export const STAGE_REUSE_READ_UNINJECTED = 'No Folio MCP or stage token was injected. Use a pre-authorized host Folio entry (such as a configured MCP CLI) with the explicit taskId to read get_task_context (mode: "stage") and continue this stage. Never read site credentials or passwords, borrow a human browser or session cookie, sign in as a human, or issue a temporary admin token. Without one, stop for a human in Folio; do not claim delivery.';
 
 export function stageFirstRead(inject: boolean): string {
   return inject ? STAGE_FIRST_READ : STAGE_FIRST_READ_UNINJECTED;
+}
+
+export function stageReuseRead(inject: boolean): string {
+  return inject ? STAGE_FIRST_READ : STAGE_REUSE_READ_UNINJECTED;
 }
 
 export function appendStageInstructions(lead: string, promptTemplate: string): string {

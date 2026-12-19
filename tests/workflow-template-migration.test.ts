@@ -97,15 +97,18 @@ async function setup(names = ["A", "B", "C"], agentOwner = false, isolateWorkspa
 
 const arrange = (stages: object[]) => stages.map((stage, position) => ({ ...stage, position }));
 
-async function currentContext(f: Pick<OpenedFolio, "app">, taskId: string, token: string) {
+async function currentContext(f: Pick<OpenedFolio, "app">, taskId: string, token: string, includeOmitted = true) {
   const response = await f.app.request("http://localhost/api/agent/v1/mcp", {
     method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_task_context", arguments: { taskId, mode: "stage" } } }),
+    body: JSON.stringify({
+      jsonrpc: "2.0", id: 1, method: "tools/call",
+      params: { name: "get_task_context", arguments: { taskId, mode: "stage", ...(includeOmitted ? { includeOmitted: true } : {}) } },
+    }),
   });
   expect(response.status).toBe(200);
   const { result } = await response.json();
   expect(result.isError).not.toBe(true);
-  const context = JSON.parse(result.content[0].text) as { task: { id: string }; currentStage: { promptTemplate: string } | null };
+  const context = JSON.parse(result.content[0].text) as { task: { id: string }; currentStage: { promptTemplate?: string; promptTemplateInPrompt?: boolean; promptTemplateLength?: number } | null };
   expect(context.task.id).toBe(taskId);
   return context.currentStage;
 }

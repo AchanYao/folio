@@ -108,6 +108,8 @@ export const STAGE_COLUMNS = {
         handoff_json TEXT,
         reuse_dispatch_json TEXT,
         pending_stage_prompt TEXT,
+        pending_body_hash TEXT,
+        reused_body_hash TEXT,
         reuse_baseline_json TEXT,
         agent_token_id TEXT,
         usage_json TEXT,

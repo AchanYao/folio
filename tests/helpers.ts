@@ -635,6 +635,7 @@ export function bindTaskSnapshot(store: FolioStore, taskId: string, templateId: 
 
 export const STAGE_FIRST_READ = 'First read this task\'s compact stage context from Folio (get_task_context, mode: "stage"), then follow its instructions to complete the current stage.';
 export const STAGE_FIRST_READ_UNINJECTED = 'This run did not inject Folio MCP or a stage token. Check for a pre-authorized Folio entry already configured on this host (such as a configured MCP CLI); if present, use it with the explicit taskId to read this task\'s compact stage context (get_task_context, mode: "stage"), add comments, and follow its instructions to complete the current stage. Never read site credentials or passwords, borrow a human browser or session cookie, sign in as a human, or issue a temporary admin token yourself. If no pre-authorized Folio entry is available on this host, stop and wait for a human to handle this stage in Folio; do not claim this stage was delivered.';
+export const STAGE_REUSE_READ_UNINJECTED = 'No Folio MCP or stage token was injected. Use a pre-authorized host Folio entry (such as a configured MCP CLI) with the explicit taskId to read get_task_context (mode: "stage") and continue this stage. Never read site credentials or passwords, borrow a human browser or session cookie, sign in as a human, or issue a temporary admin token. Without one, stop for a human in Folio; do not claim delivery.';
 
 export function expectedStartupPrompt(taskId: string, title: string, promptTemplate: string, inject = true): string {
   const lead = `Task ID: ${taskId}\nTitle: ${title}\n\n${inject ? STAGE_FIRST_READ : STAGE_FIRST_READ_UNINJECTED}`;
@@ -645,7 +646,7 @@ export function expectedStartupPrompt(taskId: string, title: string, promptTempl
 export function expectedReusePrompt(stageName: string, attempt: number, runId: string, inject: boolean, promptTemplate: string): string {
   const header = `The task has re-entered "${stageName}" (attempt ${attempt}). Continue in this session and redo the stage using the latest task details and send-back feedback. Current run ID: ${runId}.`
     + (inject ? " When calling Folio tools, omit stageRunId to use the run bound to the current token. Do not pass the old FOLIO_STAGE_RUN_ID." : "");
-  const lead = `${header}\n\n${inject ? STAGE_FIRST_READ : STAGE_FIRST_READ_UNINJECTED}`;
+  const lead = `${header}\n\n${inject ? STAGE_FIRST_READ : STAGE_REUSE_READ_UNINJECTED}`;
   if (promptTemplate.trim() === "") return lead;
   return `${lead}\n\nStage instructions:\n${promptTemplate}`;
 }

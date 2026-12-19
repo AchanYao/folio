@@ -113,11 +113,13 @@ it.each([true, false])("omits an unchanged stage prompt on reuse and keeps it on
   if (inject) {
     expect(text).toMatch(/omit stageRunId.*FOLIO_STAGE_RUN_ID/);
     expect(text).not.toContain(token!);
-    expect(await f.call("get_task_context", { mode: "stage" }, token)).toMatchObject({
+    const context = await f.call("get_task_context", { mode: "stage" }, token);
+    expect(context).toMatchObject({
       task: { description: longDescription, acceptanceCriteria: acceptance },
-      currentStage: { promptTemplate: role },
+      currentStage: { promptTemplateInPrompt: true, promptTemplateLength: role.length },
       rejection: { reason },
     });
+    expect(context.currentStage).not.toHaveProperty("promptTemplate");
     await f.call("deliver_stage", { summary: "复用后交付" }, token);
   } else {
     expect(text).not.toMatch(/MCP folio|\/api\/agent\/v1\/|deliver_stage|reject_stage|update_task|get_task_comments|get_stage_runs|folio_run_|desk_/);
@@ -125,7 +127,8 @@ it.each([true, false])("omits an unchanged stage prompt on reuse and keeps it on
     const context = await f.call("get_task_context", { taskId: id, mode: "stage" }, issued.secret);
     expect(context.rejection.reason).toBe(reason);
     expect(context.task).toMatchObject({ description: longDescription, acceptanceCriteria: acceptance });
-    expect(context.currentStage.promptTemplate).toBe(role);
+    expect(context.currentStage.promptTemplate).toBeUndefined();
+    expect(context.currentStage).toMatchObject({ promptTemplateInPrompt: true, promptTemplateLength: role.length });
     await f.engine.deliverStage(id, resumed.id, human, { summary: "复用后交付" });
   }
   expect(f.store.runs.getStageRun(resumed.id)?.delivery_summary).toBe("复用后交付");

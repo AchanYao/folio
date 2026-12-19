@@ -127,7 +127,9 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
 
   app.get("/api/agent/v1/tasks/:id/context", (c) => {
     return c.json(readTaskContext(opts.store, actorOf(c), c.req.param("id"), {
-      mode: c.req.query("mode"), runId: c.req.query("runId"),
+      mode: c.req.query("mode"),
+      runId: c.req.query("runId"),
+      includeOmitted: c.req.query("includeOmitted"),
     }));
   });
 

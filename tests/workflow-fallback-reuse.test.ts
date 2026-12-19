@@ -176,10 +176,11 @@ it.each([true, false])("reuses the previous provider's agent after a send-back f
     const context = JSON.parse((await f.mcp("get_task_context", { mode: "stage" }, previousToken)).body.result.content[0].text);
     expect(context).toMatchObject({
       rejection: { reason: "请重做" },
-      currentStage: { promptTemplate: f.prompt },
+      currentStage: { promptTemplateInPrompt: true, promptTemplateLength: f.prompt.length },
       handoff: { kind: "model_switch_respawn", fromProvider: "omp/viate/grok-4.7", toProvider: "codex/gpt-6.1-sol", previousAgentId: again.paseo_agent_id, reason: "429 insufficient_quota", lastMessage: "跨厂输出" },
       currentRun: { id: resumed.id, provider: "codex/gpt-6.1-sol", candidateIndex: 1 },
     });
+    expect(context.currentStage).not.toHaveProperty("promptTemplate");
     expect(JSON.stringify(context.handoff)).not.toMatch(/folio_run_|desk_/);
     await expect.poll(() => f.current().usage_json ?? "").toContain("30");
     f.patchAgent(previous, { lastUsage: { inputTokens: 26, cachedInputTokens: null, outputTokens: null, totalCostUsd: 0,

@@ -1,7 +1,7 @@
 import { rejectHardLimit } from "@shared/reject-policy.js";
 import type { FolioActor } from "../../actors.js";
 import type { FolioStore } from "../../store/index.js";
-import type { ModelRespawnHandoff, StageRejection, StageRunRow } from "../../store/stage-runs.js";
+import { taskBodyHash, type ModelRespawnHandoff, type StageRejection, type StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
 import type { CommentRow } from "../../store/collaboration.js";
 import { rejectLimitGuidance } from "../../domain/reject-guidance.js";
@@ -56,11 +56,13 @@ export function listVisibleTasks(
   return store.tasks.listTasks(query);
 }
 
+const UNINJECTED_AUTH_GUIDANCE = "This run did not inject Folio MCP or a stage token. Check for a pre-authorized Folio entry already configured on this host (such as a configured MCP CLI); if present, use it with the explicit taskId. For attachment downloads, use only the personal config credentials already configured on this host (FOLIO_CONFIG_PATH or ~/.config/folio/config.json). Never read site credentials or passwords, borrow a human browser or session cookie, sign in as a human, or issue a temporary admin token yourself. If no pre-authorized Folio entry is available on this host, stop and wait for a human to handle this stage in Folio; do not claim this stage was delivered.";
+
 export function readTaskContext(
   store: FolioStore,
   actor: FolioActor,
   taskId: string,
-  query: { mode?: unknown; runId?: unknown },
+  query: { mode?: unknown; runId?: unknown; includeOmitted?: unknown },
 ) {
   const task = requireTaskAccess(store, taskId, actor);
   if (actor.kind === "run") assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
@@ -68,6 +70,7 @@ export function readTaskContext(
   if (mode !== undefined && mode !== "stage" && mode !== "full") {
     throw httpError(400, "bad_field", "agent.mode_stage_or_full");
   }
+  const includeOmitted = parseIncludeOmitted(query.includeOmitted);
   let runId: string | undefined;
   if (query.runId !== undefined) {
     if (typeof query.runId !== "string" || !query.runId.trim()) throw httpError(400, "bad_field", "agent.run_id_required");
@@ -81,10 +84,16 @@ export function readTaskContext(
   const found = selectedRunId ? store.runs.getStageRun(selectedRunId) : null;
   const run = found?.task_id === task.id ? found : null;
   if (runId !== undefined && !run) throw httpError(404, "not_found", "stage_run.not_found");
-  return mode === "stage" ? buildStageContext(store, task, run, actor) : buildTaskContext(store, task, mode === "full", actor);
+  return mode === "stage" ? buildStageContext(store, task, run, actor, includeOmitted) : buildTaskContext(store, task, mode === "full", actor);
 }
 
-function buildStageContext(store: FolioStore, task: TaskRow, run: StageRunRow | null, actor: FolioActor) {
+function buildStageContext(
+  store: FolioStore,
+  task: TaskRow,
+  run: StageRunRow | null,
+  actor: FolioActor,
+  includeOmitted: boolean,
+) {
   const stageId = run?.task_stage_id ?? task.current_stage_id;
   const stage = stageId ? store.workflow.getTaskStage(stageId) : null;
   const stages = store.workflow.listTaskStages(task.id);
@@ -101,15 +110,47 @@ function buildStageContext(store: FolioStore, task: TaskRow, run: StageRunRow | 
     id, filename, mimeType: mime_type, sizeBytes: size_bytes, createdAt: created_at,
   }));
   const attachmentsTotal = store.collaboration.countAttachments(task.id);
+  const attachmentsOmitted = attachmentsTotal - attachments.length;
+  const links = store.tasks.listTaskLinks(task.id).map((row) => {
+    const { id, relation, unlockStageId, unlockStageName, peer } = presentTaskLink(store, row, task.id);
+    const { id: peerId, title, projectName, status, workflowState, currentStageName } = peer;
+    return {
+      id, relation, unlockStageId, unlockStageName,
+      peer: { id: peerId, title, projectName, status, workflowState, currentStageName },
+      peerAttachmentsCount: store.collaboration.countAttachments(peerId),
+    };
+  });
+  const hasLinkedAttachments = links.some((link) => link.peerAttachmentsCount > 0);
+  const hasAttachments = attachmentsTotal > 0 || hasLinkedAttachments;
   const external = run?.external_session === 1;
   const inject = !external && (!run?.connection_id || store.connections.getConnection(run.connection_id)?.inject_folio_mcp !== 0);
   const canEditTask = stageAllowsEdit && inject;
-  const deliveryGuidance = inject
-    ? "When finished, call deliver_stage with a delivery summary. Omit stageRunId or use this run's ID, never an old run ID. Only the current open run can be delivered. Human-only stages require authorization."
-    : "Writing a delivery summary at the end of your reply does not deliver this stage or advance the workflow. This run did not inject Folio MCP or a stage token. Check for a pre-authorized Folio entry already configured on this host (such as a configured MCP CLI); if present, use it to add comments and call deliver_stage explicitly with the current taskId and stageRunId. Never read site credentials or passwords, borrow a human browser or session cookie, sign in as a human, or issue a temporary admin token yourself. If no pre-authorized Folio entry is available, stop and do not claim this stage was delivered; wait for a human to approve or send it back in Folio.";
+  const deliveredPrompt = run ? store.runs.deliveredStagePrompt(run) : null;
+  const omitPrompt = Boolean(
+    stage
+    && stage.prompt_template.trim() !== ""
+    && deliveredPrompt !== null
+    && deliveredPrompt === stage.prompt_template
+    && !includeOmitted,
+  );
+  const bodyUnchanged = Boolean(
+    run
+    && run.kind === "agent"
+    && !external
+    && run.reused_body_hash != null
+    && run.reused_body_hash === taskBodyHash(task),
+  );
+  const omitDescription = bodyUnchanged && !includeOmitted && task.description.trim() !== "";
+  const omitAcceptance = bodyUnchanged && !includeOmitted && task.acceptance_criteria.trim() !== "";
+  const hasOmittedFields = omitPrompt || omitDescription || omitAcceptance;
+  const deliveryGuidance = canDispatch
+    ? "Complete this dispatch stage by calling dispatch_task after inspecting get_dispatch_context; do not call deliver_stage."
+    : inject
+      ? "When finished, call deliver_stage with a delivery summary. Omit stageRunId or use this run's ID, never an old run ID. Only the current open run can be delivered. Human-only stages require authorization."
+      : "Writing a delivery summary in your reply does not deliver this stage or advance the workflow. Call deliver_stage explicitly with the current taskId and stageRunId via a pre-authorized entry, or stop without claiming delivery.";
   const rejectGuidance = !inject
     ? canReject
-      ? "This run did not inject a stage token. Check for a pre-authorized Folio entry already configured on this host (such as a configured MCP CLI); if present, use it to call reject_stage with the current stageId, targetStageId, expectedRunId, and a reason. Never read site credentials or passwords, borrow a human browser or session cookie, sign in as a human, or issue a temporary admin token yourself. If no pre-authorized Folio entry is available, stop and leave the blocker for a human to handle in Folio."
+      ? "Call reject_stage with the current stageId, targetStageId, expectedRunId, and a reason via a pre-authorized entry, or leave the blocker for a human in Folio."
       : "There is no earlier stage to send this task back to."
     : canReject
       ? `With a stage token, call reject_stage with a reason to send work back to an earlier stage only. ${defaultReject ? `Omitting targetStageId sends the task back to "${defaultReject.name}".` : "Supply targetStageId."} Once the hard limit is reached, further automatic send-backs are blocked and handed to a human. Admins must supply the current stageId and expectedRunId.`
@@ -119,10 +160,23 @@ function buildStageContext(store: FolioStore, task: TaskRow, run: StageRunRow | 
     : stageAllowsEdit
       ? "This run did not inject a stage token, so you cannot call update_task on the audited stage-token path. Do not assume you have stage-token edit rights."
       : null;
+  const attachmentsReadMore = hasAttachments
+    ? "Download raw bytes with Authorization: Bearer <token>; no Folio CLI or local site is needed. "
+      + "GET /api/agent/v1/tasks/{taskId}/attachments/{attachmentId}."
+      + (hasLinkedAttachments ? " Linked task (stage token): GET /api/agent/v1/tasks/{taskId}/linked/{linkedTaskId}/attachments/{attachmentId}." : "")
+      + " Encode each ID as a path segment."
+      + (attachmentsOmitted > 0 ? " Use mode=full to list all attachments." : "")
+      + (inject ? "" : " Use only personal config credentials (FOLIO_CONFIG_PATH or ~/.config/folio/config.json); see rules.authGuidance.")
+    : null;
   return {
     task: {
       id: task.id, projectId: task.project_id, projectName: task.project_name ?? "", title: task.title,
-      description: task.description, acceptanceCriteria: task.acceptance_criteria,
+      ...(omitDescription
+        ? { descriptionInSession: true, descriptionLength: task.description.length }
+        : { description: task.description }),
+      ...(omitAcceptance
+        ? { acceptanceCriteriaInSession: true, acceptanceCriteriaLength: task.acceptance_criteria.length }
+        : { acceptanceCriteria: task.acceptance_criteria }),
       priority: task.priority,
       status: task.status, workflowState: task.workflow_state,
       currentStageId: task.current_stage_id, currentRunId: task.current_run_id,
@@ -137,7 +191,10 @@ function buildStageContext(store: FolioStore, task: TaskRow, run: StageRunRow | 
     } : null,
     currentStage: stage ? {
       id: stage.id, position: stage.position, name: stage.name, kind: stage.kind,
-      promptTemplate: stage.prompt_template, autoAdvance: stage.auto_advance === 1,
+      ...(omitPrompt
+        ? { promptTemplateInPrompt: true, promptTemplateLength: stage.prompt_template.length }
+        : { promptTemplate: stage.prompt_template }),
+      autoAdvance: stage.auto_advance === 1,
       allowAgentEditTask: stageAllowsEdit, defaultRejectPosition: stage.default_reject_position,
       allowAgentSpawnTasks: stage.allow_agent_spawn_tasks === 1,
       allowAgentEditFutureStages: stage.allow_agent_edit_future_stages === 1,
@@ -147,7 +204,7 @@ function buildStageContext(store: FolioStore, task: TaskRow, run: StageRunRow | 
     stagesSummary: stages.map(({ id, position, name, kind, status }) => ({ id, position, name, kind, status })),
     rules: {
       folioMcpInjected: inject,
-      modeGuidance: "Complete this stage independently and end your reply with a clear delivery summary.",
+      ...(inject ? {} : { authGuidance: UNINJECTED_AUTH_GUIDANCE }),
       deliverableStatuses: Object.keys(OPEN_RUN),
       deliveryGuidance,
       canReject,
@@ -161,16 +218,13 @@ function buildStageContext(store: FolioStore, task: TaskRow, run: StageRunRow | 
       editableFields: canEditTask ? ["title", "description", "acceptanceCriteria"] : [],
       editGuidance,
       canEditFutureStages: Boolean(stage && stage.allow_agent_edit_future_stages === 1 && inject),
-      futureStageGuidance: stage?.allow_agent_edit_future_stages === 1
-        ? "Use patch_task_workflow to change only stages that have not started and come after this one. Do not change this stage, task policy, later human-only stages, or grant the same permission. A reason, expectedStageId, and expectedRunId are required."
-        : null,
       canSubmitSetupProposal: stage?.allow_agent_submit_setup_proposal === 1,
       setupProposalGuidance: stage?.allow_agent_submit_setup_proposal === 1
-        ? "Call get_setup_context and list_setup_history. Read session bodies with read_setup_history_session only when the task description allows it. Then submit_setup_proposal with the draft. Do not create projects, templates, or project settings yourself, and do not edit the reading scope. A person confirms the draft in Folio before anything is created."
+        ? "Call get_setup_context and list_setup_history, then submit_setup_proposal for human confirmation; read session bodies only if the task allows it and do not create settings directly."
         : null,
       canDispatch,
       dispatchGuidance: canDispatch
-        ? "This is the task dispatch stage. Call get_dispatch_context to inspect projects, host connections, and templates, then call dispatch_task once with route_project_template, run_direct, complete, or split and a reason. Do not call deliver_stage to bypass dispatch, never enable allowAgentDispatch on later stages, and if core information is missing ask with add_comment and stop without dispatching or exposing secrets."
+        ? "Inspect projects, hosts, and templates with get_dispatch_context, then route once with dispatch_task; ask via add_comment and stop if core information is missing."
         : null,
       availableActions: workflowAvailableActions(store, actor, task),
       ...(inject ? { evidenceGuidance: "Submit structured acceptance evidence with add_evidence before delivery. Report only what you observed; only humans can tick the checklist." } : {}),
@@ -184,23 +238,12 @@ function buildStageContext(store: FolioStore, task: TaskRow, run: StageRunRow | 
     readMore: {
       comments: "get_task_comments", runs: "get_stage_runs", linkedTask: "get_linked_task",
       ...(inject ? { evidences: "Use mode=full or GET /api/agent/v1/tasks/{taskId}/evidences to read evidence." } : {}),
-      attachments: "Download raw bytes directly from the configured Folio service with Authorization: Bearer <token>; no Folio CLI or local site is needed. "
-        + "For this task: GET /api/agent/v1/tasks/{taskId}/attachments/{attachmentId}. "
-        + "With a stage token, download from a directly linked task: GET /api/agent/v1/tasks/{taskId}/linked/{linkedTaskId}/attachments/{attachmentId} (put this stage's task ID first). "
-        + "Encode each ID as a path segment. Read the full context if you need the complete attachment list."
-        + (inject ? "" : " This run did not inject a stage token, so use only the personal config credentials already configured on this host (FOLIO_CONFIG_PATH or ~/.config/folio/config.json). Never read site credentials, borrow a human browser or session cookie, sign in as a human, or issue a temporary admin token yourself."),
+      ...(attachmentsReadMore ? { attachments: attachmentsReadMore } : {}),
+      ...(hasOmittedFields ? { omitted: "Re-read omitted prompt or task body fields with includeOmitted=true (mode=stage) or mode=full." } : {}),
     },
-    attachments, attachmentsTotal, attachmentsOmitted: attachmentsTotal - attachments.length,
+    attachments, attachmentsTotal, attachmentsOmitted,
     artifacts: store.collaboration.listArtifacts(task.id).map(({ id, label, href }) => ({ id, label, href })),
-    links: store.tasks.listTaskLinks(task.id).map((row) => {
-      const { id, relation, unlockStageId, unlockStageName, peer } = presentTaskLink(store, row, task.id);
-      const { id: peerId, title, projectName, status, workflowState, currentStageName } = peer;
-      return {
-        id, relation, unlockStageId, unlockStageName,
-        peer: { id: peerId, title, projectName, status, workflowState, currentStageName },
-        peerAttachmentsCount: store.collaboration.countAttachments(peerId),
-      };
-    }),
+    links,
   };
 }
 
@@ -693,5 +736,11 @@ function historyFull(value: unknown): boolean {
   if (value === undefined || value === null || value === "" || value === false || value === "false" || value === "0") return false;
   if (value === true || value === "true" || value === "1") return true;
   throw httpError(400, "bad_field", "agent.full_boolean");
+}
+
+function parseIncludeOmitted(value: unknown): boolean {
+  if (value === undefined || value === false || value === "false" || value === "0") return false;
+  if (value === true || value === "true" || value === "1") return true;
+  throw httpError(400, "bad_field", "agent.include_omitted_boolean");
 }
 

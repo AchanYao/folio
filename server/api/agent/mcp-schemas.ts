@@ -65,10 +65,11 @@ const TASK_CARD_TOOL = "任务说明与验收标准面向人类阅读，用简�
 const COMMENT_DETAIL = "用于记录代码定位、日志证据、技术方案与实现细节。";
 
 const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchema }> = {
-  get_task_context: schema("读取任务上下文。省略 mode 返回不超过 48 KiB 的默认视图，含省略与续读信息。mode=stage 精简首读，含阶段指示和本轮交接；mode=full 返回未收缩视图，历史仍为最近 20 条、每段最多 200 UTF-16 单元的预览。阶段令牌可以省略 taskId。", {
+  get_task_context: schema("读取任务上下文。省略 mode 返回不超过 48 KiB 的默认视图，含省略与续读信息。mode=stage 精简首读，默认省略已随提示词或同会话投递且未变更的阶段指令与任务正文（含省略标记）；传 includeOmitted=true 可显式回读被省略字段。mode=full 返回未收缩视图，历史仍为最近 20 条、每段最多 200 UTF-16 单元的预览。阶段令牌可以省略 taskId。", {
     taskId: field("string", "任务 id"),
     mode: { type: "string", enum: ["stage", "full"], description: "省略为有界默认视图；stage 精简首读；full 未收缩视图" },
     runId: field("string", "首读运行 id，默认当前运行；阶段令牌只能指定自身运行"),
+    includeOmitted: field("boolean", "mode=stage 时显式回读已随提示词或旧会话投递而省略的字段，默认 false"),
   }),
   get_setup_context: schema("读取初始化方案所需的宿主机、已有项目、已有流程和当前方案。不含密码、配对密钥或凭据地址。阶段令牌仅在开启提交权限时可用，可以省略 taskId。", {
     taskId: field("string", "任务 id。阶段令牌可省略，传入则必须是本任务"),

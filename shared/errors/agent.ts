@@ -28,6 +28,7 @@ export const agentErrors = {
   "agent.evidence_stage_run_invalid": { zh: "证据字段 stageRunId 不合法。", en: "The stageRunId evidence field is invalid." },
   "agent.limit_range": { zh: "limit 必须是 1 到 100 的整数。", en: "limit must be an integer from 1 to 100." },
   "agent.full_boolean": { zh: "full 必须是布尔值。", en: "full must be true or false." },
+  "agent.include_omitted_boolean": { zh: "includeOmitted 必须是布尔值。", en: "includeOmitted must be true or false." },
   "agent.template_id_mismatch": { zh: "id 与 templateId 不一致。", en: "id and templateId do not match." },
   "agent.config_version_invalid": { zh: "配置版本必须是非负整数。", en: "Configuration version must be a non-negative integer." },
   "agent.setup_token_forbidden": { zh: "当前令牌不能提交初始化方案。", en: "This token cannot submit a setup proposal." },

@@ -918,7 +918,9 @@ describe("unified agent stage", () => {
     const onPrompt = onOptions.prompt;
     expect(onPrompt).not.toMatch(MODE_LINE);
     const onRead = await onDesk.app.request(`http://localhost/api/agent/v1/tasks/${onOptions.env!.FOLIO_TASK_ID}/context?mode=stage`, { headers: { authorization: `Bearer ${onOptions.env!.FOLIO_TOKEN}` } });
-    expect(await onRead.json()).toMatchObject({ currentStage: { kind: "agent" }, rules: { modeGuidance: expect.stringMatching(MODE_LINE), deliveryGuidance: expect.stringContaining("deliver_stage") } });
+    const onBody = await onRead.json() as { currentStage: { kind: string; promptTemplateInPrompt?: boolean }; rules: { modeGuidance?: string; deliveryGuidance: string } };
+    expect(onBody).toMatchObject({ currentStage: { kind: "agent", promptTemplateInPrompt: true }, rules: { deliveryGuidance: expect.stringContaining("deliver_stage") } });
+    expect(onBody.rules.modeGuidance).toBeUndefined();
     expect(onPrompt).not.toContain("本宿主机未注入 Folio MCP");
     expect(onPrompt).not.toContain("本阶段请在 Paseo 里和人确认口径或方案");
 

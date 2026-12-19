@@ -28,9 +28,12 @@ const UNINJECTED_FORBIDDEN_REQUIRED = [
   /pre-authorized Folio entry already configured on this host \(such as a configured MCP CLI\)/i,
   /never read site credentials or passwords.*borrow a human browser or session cookie.*sign in as a human.*issue a temporary admin token/i,
 ];
-const UNINJECTED_REQUIRED = [
-  ...UNINJECTED_FORBIDDEN_REQUIRED,
+const UNINJECTED_REUSE_REQUIRED = [
+  /No Folio MCP or stage token was injected/i,
+  /pre-authorized host Folio entry \(such as a configured MCP CLI\)/i,
   /explicit taskId.*get_task_context.*mode: "stage"/i,
+  /never read site credentials or passwords.*borrow a human browser or session cookie.*sign in as a human.*issue a temporary admin token/i,
+  /Without one, stop for a human in Folio; do not claim delivery/i,
 ];
 
 type StageInput = {
@@ -98,27 +101,47 @@ async function stageContext(
   return JSON.parse(body.result!.content![0]!.text);
 }
 
+const UNINJECTED_REQUIRED = [
+  ...UNINJECTED_FORBIDDEN_REQUIRED,
+  /explicit taskId.*get_task_context.*mode: "stage"/i,
+];
 type StageContext = {
   rules: {
     folioMcpInjected: boolean; canReject: boolean; canEditTask: boolean; editableFields: string[];
-    deliveryGuidance: string; rejectGuidance: string; editGuidance: string | null; modeGuidance: string;
+    authGuidance?: string;
+    deliveryGuidance: string; rejectGuidance: string; editGuidance: string | null;
+    modeGuidance?: string; futureStageGuidance?: string;
     evidenceGuidance?: string;
   };
-  readMore: { attachments: string; evidences?: string };
+  readMore: { attachments?: string; evidences?: string; omitted?: string };
 };
 
-function expectUninjectedDelivery(guidance: string): void {
+function expectUninjectedAuth(guidance: string | undefined): void {
+  expect(guidance).toBeTruthy();
   for (const pattern of UNINJECTED_FORBIDDEN_REQUIRED) expect(guidance).toMatch(pattern);
-  expect(guidance).toMatch(/add comments and call deliver_stage explicitly with the current taskId and stageRunId/i);
-  expect(guidance).toMatch(/if no pre-authorized Folio entry is available, stop and do not claim this stage was delivered; wait for a human to approve or send it back in Folio/i);
-  expect(guidance).not.toMatch(/another authorized Folio entry|an authorized admin entry/i);
-}
-
-function expectUninjectedAttachments(guidance: string): void {
+  expect(guidance).toContain("explicit taskId");
   expect(guidance).toContain("FOLIO_CONFIG_PATH");
   expect(guidance).toContain("~/.config/folio/config.json");
   expect(guidance).toMatch(/use only the personal config credentials already configured on this host/i);
-  expect(guidance).toMatch(/never read site credentials.*borrow a human browser or session cookie.*sign in as a human.*issue a temporary admin token/i);
+  expect(guidance).toMatch(/if no pre-authorized Folio entry is available on this host, stop and wait for a human to handle this stage in Folio; do not claim this stage was delivered/i);
+  expect(guidance).not.toContain("mcp-cli");
+}
+
+function expectUninjectedDelivery(guidance: string): void {
+  expect(guidance).toMatch(/writing a delivery summary.*does not deliver this stage or advance the workflow/i);
+  expect(guidance).toMatch(/call deliver_stage explicitly with the current taskId and stageRunId via a pre-authorized entry/i);
+  expect(guidance).toMatch(/stop without claiming delivery/i);
+  expect(guidance).not.toMatch(/never read site credentials|session cookie|temporary admin token|did not inject Folio MCP/i);
+}
+
+function expectUninjectedAttachments(guidance: string | undefined): void {
+  expect(guidance).toBeTruthy();
+  expect(guidance).toContain("Authorization: Bearer <token>");
+  expect(guidance).toContain("GET /api/agent/v1/tasks/{taskId}/attachments/{attachmentId}");
+  expect(guidance).toContain("FOLIO_CONFIG_PATH");
+  expect(guidance).toContain("~/.config/folio/config.json");
+  expect(guidance).toContain("rules.authGuidance");
+  expect(guidance).not.toMatch(/never read site credentials|session cookie|temporary admin token/i);
   expect(guidance).not.toContain("mcp-cli");
 }
 
@@ -162,10 +185,11 @@ describe("uninjected stage guidance", () => {
       expect(text).not.toMatch(/did not inject Folio MCP or a stage token/i);
       return;
     }
-    for (const pattern of UNINJECTED_REQUIRED) expect(text).toMatch(pattern);
+    for (const pattern of UNINJECTED_REUSE_REQUIRED) expect(text).toMatch(pattern);
     expect(text).not.toContain("stageRunId");
     expect(text).not.toContain("FOLIO_STAGE_RUN_ID");
     expect(text).not.toMatch(FORBIDDEN_PROMPT);
+    expect(text.length).toBeLessThan(expectedStartupPrompt(taskId, "Uninjected reuse", "", false).length);
   });
 
   it("tightens stage context guidance on uninjected hosts and external sessions", async () => {
@@ -178,6 +202,8 @@ describe("uninjected stage guidance", () => {
     const admin = await desk.issue();
     const first = await stageContext(desk, admin, taskId, "zh-CN", "REST") as StageContext;
     expect(first.rules.folioMcpInjected).toBe(false);
+    expect(first.rules.modeGuidance).toBeUndefined();
+    expect(first.rules.futureStageGuidance).toBeUndefined();
     expect(first.rules.canReject).toBe(false);
     expect(first.rules.canEditTask).toBe(false);
     expect(first.rules.editableFields).toEqual([]);
@@ -186,9 +212,10 @@ describe("uninjected stage guidance", () => {
     expect(first.rules.editGuidance).toMatch(/did not inject a stage token.*cannot call update_task/i);
     expect(first.rules.evidenceGuidance).toBeUndefined();
     expect(first.readMore.evidences).toBeUndefined();
+    expect(first.readMore.attachments).toBeUndefined();
+    expectUninjectedAuth(first.rules.authGuidance);
     expectUninjectedDelivery(first.rules.deliveryGuidance);
-    expectUninjectedAttachments(first.readMore.attachments);
-    expect([first.rules.modeGuidance, first.rules.deliveryGuidance, first.rules.rejectGuidance, first.rules.editGuidance, first.readMore.attachments].join("\n")).not.toMatch(HAN);
+    expect([first.rules.authGuidance, first.rules.deliveryGuidance, first.rules.rejectGuidance, first.rules.editGuidance].join("\n")).not.toMatch(HAN);
     expect(JSON.stringify(first)).not.toContain("mcp-cli");
     expect(await stageContext(desk, admin, taskId, "en", "REST")).toEqual(first);
     expect(await stageContext(desk, admin, taskId, "zh-CN", "MCP")).toEqual(first);
@@ -196,19 +223,25 @@ describe("uninjected stage guidance", () => {
 
     const firstRun = desk.store.runs.getStageRun(desk.store.tasks.getTask(taskId)!.current_run_id!)!;
     await desk.engine.deliverStage(taskId, firstRun.id, { kind: "human", name: "Owner" }, { summary: "Design done" });
+    desk.store.collaboration.insertAttachment({
+      id: "att_guidance_1", task_id: taskId, stage_run_id: null, filename: "spec.txt", mime_type: "text/plain",
+      size_bytes: 12, sha256: "a".repeat(64), storage_backend: "local", storage_key: "att_guidance_1",
+      uploaded_by_type: "human", uploaded_by_name: "Owner", created_at: "2026-12-19T00:00:00.000Z",
+    });
     const second = await stageContext(desk, admin, taskId, "zh-CN", "REST") as StageContext;
     expect(second.rules.folioMcpInjected).toBe(false);
+    expect(second.rules.modeGuidance).toBeUndefined();
+    expect(second.rules.futureStageGuidance).toBeUndefined();
     expect(second.rules.canReject).toBe(true);
     expect(second.rules.canEditTask).toBe(false);
-    expect(second.rules.rejectGuidance).toMatch(/did not inject a stage token/i);
-    expect(second.rules.rejectGuidance).toMatch(/pre-authorized Folio entry already configured on this host \(such as a configured MCP CLI\).*call reject_stage with the current stageId, targetStageId, expectedRunId, and a reason/i);
-    expect(second.rules.rejectGuidance).toMatch(/never read site credentials or passwords.*borrow a human browser or session cookie.*sign in as a human.*issue a temporary admin token/i);
-    expect(second.rules.rejectGuidance).toMatch(/if no pre-authorized Folio entry is available, stop and leave the blocker for a human to handle in Folio/i);
-    expect(second.rules.rejectGuidance).not.toMatch(/an authorized admin entry/i);
+    expectUninjectedAuth(second.rules.authGuidance);
+    expect(second.rules.rejectGuidance).toMatch(/call reject_stage with the current stageId, targetStageId, expectedRunId, and a reason via a pre-authorized entry/i);
+    expect(second.rules.rejectGuidance).toMatch(/leave the blocker for a human in Folio/i);
+    expect(second.rules.rejectGuidance).not.toMatch(/never read site credentials|session cookie|temporary admin token|an authorized admin entry/i);
     expect(second.rules.editGuidance).toMatch(/did not inject a stage token.*cannot call update_task/i);
     expectUninjectedDelivery(second.rules.deliveryGuidance);
     expectUninjectedAttachments(second.readMore.attachments);
-    expect([second.rules.modeGuidance, second.rules.deliveryGuidance, second.rules.rejectGuidance, second.rules.editGuidance, second.readMore.attachments].join("\n")).not.toMatch(HAN);
+    expect([second.rules.authGuidance, second.rules.deliveryGuidance, second.rules.rejectGuidance, second.rules.editGuidance, second.readMore.attachments].join("\n")).not.toMatch(HAN);
     expect(JSON.stringify(second)).not.toContain("mcp-cli");
 
     // External-session runs follow the same uninjected path even when the host injects Folio MCP.
@@ -221,10 +254,12 @@ describe("uninjected stage guidance", () => {
     const injectedAdmin = await injectedDesk.issue();
     const before = await stageContext(injectedDesk, injectedAdmin, injectedTask, "en", "REST") as StageContext;
     expect(before.rules.folioMcpInjected).toBe(true);
+    expect(before.rules.authGuidance).toBeUndefined();
+    expect(before.rules.modeGuidance).toBeUndefined();
+    expect(before.rules.futureStageGuidance).toBeUndefined();
     expect(before.rules.deliveryGuidance).toBe("When finished, call deliver_stage with a delivery summary. Omit stageRunId or use this run's ID, never an old run ID. Only the current open run can be delivered. Human-only stages require authorization.");
     expect(before.rules.rejectGuidance).toContain("A stage token cannot send this task back because there is no earlier stage.");
-    expect(before.readMore.attachments).not.toContain("did not inject a stage token");
-    expect(before.readMore.attachments).not.toContain("FOLIO_CONFIG_PATH");
+    expect(before.readMore.attachments).toBeUndefined();
     const externalRun = injectedDesk.store.runs.getStageRun(injectedDesk.store.tasks.getTask(injectedTask)!.current_run_id!)!;
     injectedDesk.store.runs.markExternalSession(externalRun.id);
     const external = await stageContext(injectedDesk, injectedAdmin, injectedTask, "zh-CN", "MCP") as StageContext;
@@ -232,9 +267,10 @@ describe("uninjected stage guidance", () => {
     expect(external.rules.canEditTask).toBe(false);
     expect(external.rules.editableFields).toEqual([]);
     expect(external.rules.editGuidance).toMatch(/did not inject a stage token.*cannot call update_task/i);
+    expect(external.readMore.attachments).toBeUndefined();
+    expectUninjectedAuth(external.rules.authGuidance);
     expectUninjectedDelivery(external.rules.deliveryGuidance);
-    expectUninjectedAttachments(external.readMore.attachments);
-    expect([external.rules.modeGuidance, external.rules.deliveryGuidance, external.rules.rejectGuidance, external.rules.editGuidance, external.readMore.attachments].join("\n")).not.toMatch(HAN);
+    expect([external.rules.authGuidance, external.rules.deliveryGuidance, external.rules.rejectGuidance, external.rules.editGuidance].join("\n")).not.toMatch(HAN);
     expect(JSON.stringify(external)).not.toContain("mcp-cli");
   });
 });

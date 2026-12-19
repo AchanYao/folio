@@ -77,12 +77,15 @@ describe("task history and stage context", () => {
     };
     const baseline = await read();
     expect(baseline.payload).toMatchObject({
-      task: { description, acceptanceCriteria }, currentRun: { attempt: 1 }, currentStage: { promptTemplate: currentTemplate },
+      task: { description, acceptanceCriteria }, currentRun: { attempt: 1 },
+      currentStage: { promptTemplateInPrompt: true, promptTemplateLength: currentTemplate.length },
       rejection: null, handoff: null, historySummary: { commentsTotal: 0, runsTotal: 1 },
       attachments: [{ id: "att_own", filename: "file-att_own.txt", mimeType: "text/plain", sizeBytes: 10 }],
       artifacts: [{ label: "产物", href: "https://example.test/work" }],
       links: [{ peer: { id: peerId, title: "关联文档" }, peerAttachmentsCount: 0 }],
     });
+    expect(baseline.payload.currentStage).not.toHaveProperty("promptTemplate");
+    expect(baseline.payload.readMore.attachments).not.toContain("/linked/{linkedTaskId}/attachments/{attachmentId}");
     const history = "长历史不应内联。".repeat(500);
     const delivery = "关联任务的长交付。".repeat(500);
     for (let i = 0; i < 100; i++) putComment(desk, { id: `cmt_load_${i}`, taskId, body: history, createdAt: now, actorType: "human", actorName: "测试" });
@@ -94,9 +97,16 @@ describe("task history and stage context", () => {
     expect(filled.payload).toEqual({
       ...baseline.payload,
       historySummary: { commentsTotal: 100, runsTotal: 61 },
+      readMore: {
+        ...baseline.payload.readMore,
+        attachments: baseline.payload.readMore.attachments.replace(
+          "GET /api/agent/v1/tasks/{taskId}/attachments/{attachmentId}.",
+          "GET /api/agent/v1/tasks/{taskId}/attachments/{attachmentId}. Linked task (stage token): GET /api/agent/v1/tasks/{taskId}/linked/{linkedTaskId}/attachments/{attachmentId}.",
+        ),
+      },
       links: [{ ...baseline.payload.links[0], peerAttachmentsCount: 75 }],
     });
-    expect(filled.bytes - baseline.bytes).toBe(4);
+    expect(filled.bytes - baseline.bytes).toBeLessThan(150);
     expect(filled.payload).not.toHaveProperty("comments");
     expect(filled.payload).not.toHaveProperty("runs");
     expect(JSON.stringify(filled.payload)).not.toContain(otherTemplate);
@@ -296,7 +306,10 @@ describe("task history and stage context", () => {
       expect(continued).toMatchObject({ task: { description, acceptanceCriteria }, stages: stages.map(({ id }, index) => ({ id, promptTemplate: prompts[index] })) });
       expect(JSON.parse(await read(admin, "/context?mode=full"))).toEqual(toolJson((await call(admin, tool, fullArgs)).body));
     } finally { vi.useRealTimers(); }
-    expect(JSON.parse(await read(admin, "/context?mode=stage"))).toMatchObject({ task: { description, acceptanceCriteria }, currentStage: { promptTemplate: prompt } });
+    expect(JSON.parse(await read(admin, "/context?mode=stage"))).toMatchObject({
+      task: { description, acceptanceCriteria },
+      currentStage: { promptTemplateInPrompt: true, promptTemplateLength: prompt.length },
+    });
     expect(JSON.parse(await read(admin, ""))).toMatchObject({ task: { description, acceptanceCriteria } });
     desk.store.auth.revokeRunTokens(currentRun.id, timestamp);
     expect((await agentJson(desk, runToken, "GET", `${base}/context`)).status).toBe(401);

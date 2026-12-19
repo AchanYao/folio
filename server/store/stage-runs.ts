@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
 import type { PaseoSessionFailure } from "@shared/dto/workflow.js";
 import type { StageKind, StageRunStatus } from "@shared/vocab.js";
@@ -30,6 +31,8 @@ export type StageRunRow = {
   handoff_json?: string | null;
   reuse_dispatch_json?: string | null;
   pending_stage_prompt?: string | null;
+  pending_body_hash?: string | null;
+  reused_body_hash?: string | null;
   reuse_baseline_json?: string | null;
   agent_token_id?: string | null;
   cwd: string | null;
@@ -57,6 +60,10 @@ export type StageRunRow = {
   timeout_escalation_count?: number;
   external_session?: number;
 };
+
+export function taskBodyHash(task: { description: string; acceptance_criteria: string }): string {
+  return createHash("sha256").update(task.description).update("\0").update(task.acceptance_criteria).digest("hex");
+}
 
 export function isUnreconciledRun(run: StageRunRow | null): boolean {
   return run?.status === "starting" && run.unreconciled_nonce != null && run.unreconciled_nonce === run.spawn_nonce;
@@ -109,17 +116,20 @@ export class StageRunsStore {
     return this.boundStageAgent(taskId, stageId)?.candidate ?? null;
   }
 
-  setPendingStagePrompt(id: string, prompt: string): void {
-    this.db.prepare("UPDATE stage_runs SET pending_stage_prompt = ? WHERE id = ?").run(prompt, id);
+  setPendingStagePrompt(id: string, prompt: string, opts?: { bodyHash?: string | null; reusedBodyHash?: string | null }): void {
+    this.db.prepare("UPDATE stage_runs SET pending_stage_prompt = ?, pending_body_hash = ?, reused_body_hash = ? WHERE id = ?")
+      .run(prompt, opts?.bodyHash ?? null, opts?.reusedBodyHash ?? null, id);
   }
 
   clearPendingStagePrompt(id: string): void {
-    this.db.prepare("UPDATE stage_runs SET pending_stage_prompt = NULL WHERE id = ?").run(id);
+    this.db.prepare("UPDATE stage_runs SET pending_stage_prompt = NULL, pending_body_hash = NULL, reused_body_hash = NULL WHERE id = ?")
+      .run(id);
   }
 
   // Appends the frozen snapshot under the session that was actually sent.
   // A later unbind or rebind of that run must not move or erase this record.
   // A missing pending value confirms nothing, including an upgraded run.
+  // Keeps reused_body_hash intact so the confirmed reused run compares against it for its lifetime.
   confirmPendingStagePrompt(
     id: string,
     at: string,
@@ -128,12 +138,30 @@ export class StageRunsStore {
     const run = this.getStageRun(id);
     if (!run || run.pending_stage_prompt == null || !session.agentId || !session.connectionId) return;
     this.db.prepare(`INSERT INTO stage_prompt_confirmations(
-      task_id, task_stage_id, stage_run_id, connection_id, endpoint_generation, agent_id, prompt, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      task_id, task_stage_id, stage_run_id, connection_id, endpoint_generation, agent_id, prompt, task_body_hash, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
       run.task_id, run.task_stage_id, run.id, session.connectionId, session.endpointGeneration,
-      session.agentId, run.pending_stage_prompt, at,
+      session.agentId, run.pending_stage_prompt, run.pending_body_hash ?? null, at,
     );
-    this.db.prepare("UPDATE stage_runs SET pending_stage_prompt = NULL WHERE id = ?").run(id);
+    this.db.prepare("UPDATE stage_runs SET pending_stage_prompt = NULL, pending_body_hash = NULL WHERE id = ?").run(id);
+  }
+
+  latestConfirmedStageState(input: {
+    taskId: string;
+    stageIds: readonly string[];
+    connectionId: string;
+    endpointGeneration: number;
+    agentId: string;
+  }): { prompt: string; taskBodyHash: string | null } | null {
+    if (!input.stageIds.length || !input.agentId) return null;
+    const row = this.db.prepare(`SELECT prompt, task_body_hash FROM stage_prompt_confirmations
+      WHERE task_id = ? AND task_stage_id IN (${input.stageIds.map(() => "?").join(", ")})
+        AND connection_id = ? AND endpoint_generation = ? AND agent_id = ?
+      ORDER BY id DESC LIMIT 1`)
+      .get(input.taskId, ...input.stageIds, input.connectionId, input.endpointGeneration, input.agentId) as
+      | { prompt: string; task_body_hash: string | null }
+      | undefined;
+    return row ? { prompt: row.prompt, taskBodyHash: row.task_body_hash ?? null } : null;
   }
 
   latestConfirmedStagePrompt(input: {
@@ -143,13 +171,17 @@ export class StageRunsStore {
     endpointGeneration: number;
     agentId: string;
   }): string | null {
-    if (!input.stageIds.length || !input.agentId) return null;
+    return this.latestConfirmedStageState(input)?.prompt ?? null;
+  }
+
+  deliveredStagePrompt(run: StageRunRow): string | null {
+    if (run.kind !== "agent" || run.external_session === 1) return null;
+    if (run.pending_stage_prompt != null) return run.pending_stage_prompt;
+    if (!run.paseo_agent_id) return null;
     const row = this.db.prepare(`SELECT prompt FROM stage_prompt_confirmations
-      WHERE task_id = ? AND task_stage_id IN (${input.stageIds.map(() => "?").join(", ")})
-        AND connection_id = ? AND endpoint_generation = ? AND agent_id = ?
-      ORDER BY id DESC LIMIT 1`)
-      .get(input.taskId, ...input.stageIds, input.connectionId, input.endpointGeneration, input.agentId) as { prompt: string } | undefined;
-    return row ? row.prompt : null;
+      WHERE stage_run_id = ? AND agent_id = ?
+      ORDER BY id DESC LIMIT 1`).get(run.id, run.paseo_agent_id) as { prompt: string } | undefined;
+    return row?.prompt ?? null;
   }
 
   private boundStageAgent(taskId: string, stageId: string, beforeRunId?: string): { candidate: StageRunRow; stageIds: string[] } | null {
