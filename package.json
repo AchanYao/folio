@@ -13,6 +13,7 @@
     "start": "tsx server/main.ts",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
+    "typecheck:build": "tsc -p tsconfig.build.json --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
     "check:arch": "node scripts/check-arch.mjs",

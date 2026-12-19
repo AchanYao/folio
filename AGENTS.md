@@ -21,7 +21,8 @@ npm run dev          # Local dev server (DESK_DEV=1, Vite middleware, 127.0.0.1:
 npm run demo         # Isolated demo mode (data/demo, passphrase "demo-owner", red demo banner)
 npm run build        # Build frontend into dist/client
 npm start            # Production server serving dist/client
-npm run typecheck    # tsc --noEmit (client, server, shared, cli, tests)
+npm run typecheck       # tsc --noEmit (client, server, shared, cli, tests)
+npm run typecheck:build # tsc -p tsconfig.build.json --noEmit (runtime/build sources only, used in Dockerfile)
 npm run lint         # eslint .
 npm test             # vitest run (file-parallel)
 npm run check:arch   # Architecture gate (scripts/check-arch.mjs)

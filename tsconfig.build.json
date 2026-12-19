@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "include": [
+    "client",
+    "server",
+    "shared",
+    "cli",
+    "vite.config.ts"
+  ]
+}
