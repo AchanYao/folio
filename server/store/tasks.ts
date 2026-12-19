@@ -2,6 +2,7 @@ import type Database from "better-sqlite3";
 import { retainedAcceptanceKeys } from "@shared/acceptance-checklist.js";
 import { DEFAULT_PROJECT_ID, DEFAULT_PROJECT_NAME } from "@shared/default-project.js";
 import type { DispatchState, RunStatus } from "@shared/dto/connection.js";
+import { escapeSqlLike, parseTaskIdQuery } from "@shared/task-search.js";
 import type { LinkRelation, TaskPriority, TaskStatus, WorkflowState } from "@shared/vocab.js";
 import type * as vocab from "@shared/vocab.js";
 import { newId } from "../crypto.js";
@@ -305,18 +306,53 @@ export class TasksStore {
       where.push("t.workflow_state = ?");
       args.push(filter.workflowState);
     }
-    if (filter.q) {
-      where.push("(t.title LIKE ? OR t.description LIKE ? OR t.next_action LIKE ? OR p.name LIKE ?)");
-      const like = `%${filter.q.replace(/[\\%_]/g, "\\$&")}%`;
-      args.push(like, like, like, like);
+    const orderBy: string[] = [];
+    const orderArgs: unknown[] = [];
+    const parsedQ = filter.q ? parseTaskIdQuery(filter.q) : null;
+    if (parsedQ) {
+      const { q, isPrefix, hasPrefixTail, isBareFragment } = parsedQ;
+      const escaped = escapeSqlLike(q);
+      const like = `%${escaped}%`;
+      const idClauses = ["LOWER(t.id) = LOWER(?)"];
+      const idArgs: unknown[] = [q];
+      if (isPrefix) {
+        idClauses.push("LOWER(t.id) LIKE LOWER(?) ESCAPE '\\'");
+        idArgs.push(`${escaped}%`);
+      } else if (isBareFragment) {
+        idClauses.push("LOWER(t.id) LIKE LOWER(?) ESCAPE '\\'");
+        idArgs.push(`tsk\\_%${escaped}%`);
+      }
+      where.push(
+        `(${idClauses.join(" OR ")} OR t.title LIKE ? ESCAPE '\\' OR t.description LIKE ? ESCAPE '\\' OR t.next_action LIKE ? ESCAPE '\\' OR p.name LIKE ? ESCAPE '\\')`,
+      );
+      args.push(...idArgs, like, like, like, like);
+
+      const rankCases = [
+        "WHEN t.id = ? THEN 0",
+        "WHEN LOWER(t.id) = LOWER(?) THEN 1",
+      ];
+      orderArgs.push(q, q);
+      if (!isPrefix) {
+        rankCases.push("WHEN LOWER(t.id) = LOWER(?) THEN 2");
+        orderArgs.push(`tsk_${q}`);
+      }
+      if (hasPrefixTail) {
+        rankCases.push("WHEN LOWER(t.id) LIKE LOWER(?) ESCAPE '\\' THEN 3");
+        orderArgs.push(`${escaped}%`);
+      } else if (isBareFragment) {
+        rankCases.push("WHEN LOWER(t.id) LIKE LOWER(?) ESCAPE '\\' THEN 3");
+        orderArgs.push(`tsk\\_%${escaped}%`);
+      }
+      orderBy.push(`CASE ${rankCases.join(" ")} ELSE 4 END ASC`);
     }
+    orderBy.push("t.updated_at DESC");
     const sql = `
       SELECT t.*, p.name AS project_name
       FROM tasks t JOIN projects p ON p.id = t.project_id
       ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
-      ORDER BY t.updated_at DESC
+      ORDER BY ${orderBy.join(", ")}
     `;
-    return this.db.prepare(sql).all(...args) as TaskRow[];
+    return this.db.prepare(sql).all(...args, ...orderArgs) as TaskRow[];
   }
 
   listTasksByTemplate(templateId: string): TaskRow[] {

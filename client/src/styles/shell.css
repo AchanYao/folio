@@ -163,7 +163,10 @@
   padding: 8px 10px;
   color: inherit;
 }
-.search-option { display: grid; gap: 2px; min-height: 44px; }
+.search-option { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-height: 44px; min-width: 0; }
+.search-option-meta { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.search-option-project { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-option-id { flex: none; font-size: 11px; white-space: nowrap; }
 .search-option[data-active="true"] { background: hsl(var(--accent)); box-shadow: inset 2px 0 0 hsl(var(--primary)); }
 .search-status { display: grid; gap: 6px; margin: 0; color: hsl(var(--muted-foreground)); }
 .search-foot { border-top: 1px solid hsl(var(--border)); color: hsl(var(--primary)); font-weight: 650; min-height: 40px; }

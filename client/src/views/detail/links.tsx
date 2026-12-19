@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import type { LinkRelation } from "@shared/vocab";
 import type { LinkStageDto, TaskDto, TaskLinkDto } from "@shared/dto/task";
+import { matchTaskIdRank, parseTaskIdQuery } from "@shared/task-search";
 import { Button } from "@/components/ui/button";
 import { ConstraintField, Field } from "@/components/ui/field";
 import { Select } from "@/components/ui/select";
@@ -43,6 +44,18 @@ export function LinksPanel({
   const [projectFilter, setProjectFilter] = useState("");
   const [query, setQuery] = useState("");
   const projectOptions = [...new Map(tasks.map((item) => [item.projectId, item.projectName])).entries()].sort((left, right) => left[1].localeCompare(right[1], language));
+  const parsedQuery = parseTaskIdQuery(query);
+  const candidateTasks = tasks
+    .filter((item) => !projectFilter || item.projectId === projectFilter)
+    .flatMap((item) => {
+      if (!parsedQuery) return [{ item, rank: 4 }];
+      const idRank = matchTaskIdRank(item.id, parsedQuery);
+      const qLower = parsedQuery.q.toLowerCase();
+      const textMatch = item.title.toLowerCase().includes(qLower) || item.projectName.toLowerCase().includes(qLower);
+      if (idRank === null && !textMatch) return [];
+      return [{ item, rank: idRank ?? 4 }];
+    });
+  if (parsedQuery) candidateTasks.sort((a, b) => a.rank - b.rank);
   const incoming = relation === "blocks_incoming";
   const blocking = incoming || relation === "blocks";
   const selectedLookup = incoming && lookup?.target === target ? lookup : null;
@@ -182,7 +195,7 @@ export function LinksPanel({
         }>
           <Select value={target} onChange={(event) => chooseTarget(event.target.value)} required>
             <option value="">{t("chooseATask")}</option>
-            {tasks.filter((item) => (!projectFilter || item.projectId === projectFilter) && (!query.trim() || `${item.title} ${item.projectName}`.toLowerCase().includes(query.trim().toLowerCase()))).map((item) => <option key={item.id} value={item.id}>[{item.projectName}] {item.title}</option>)}
+            {candidateTasks.map(({ item }) => <option key={item.id} value={item.id}>[{item.projectName}] {item.title}</option>)}
           </Select>
         </ConstraintField>
         <Field label={t("relationship")}>

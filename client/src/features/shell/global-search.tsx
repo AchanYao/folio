@@ -259,7 +259,10 @@ export function GlobalSearch({ search }: { search: GlobalSearchController }) {
               onClick={() => search.openSearchHit(task.id, search.searchRef.current)}
             >
               <span className="row-title">{task.title}</span>
-              <span className="tiny">{task.projectName}</span>
+              <span className="search-option-meta tiny">
+                <span className="search-option-project">{task.projectName}</span>
+                <span className="search-option-id mono">{task.id}</span>
+              </span>
             </button>
           ))}
           <button type="button" className="search-foot" onClick={search.showSearchOnBoard}>{t("viewOnTaskBoard", search.searchReady ? t("boardSearchResultCount", search.searchHits.length) : "")}</button>

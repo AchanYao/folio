@@ -964,7 +964,7 @@ describe("board search and filters", () => {
     for (let i = 0; i < 20 && !document.body.textContent?.includes("旧任务"); i += 1) await tick();
     expect(document.querySelector(".task-card")?.textContent).toContain("旧任务");
 
-    const input = document.querySelector<HTMLInputElement>("input[aria-label='搜索任务、说明、项目']");
+    const input = document.querySelector<HTMLInputElement>("input[aria-label='搜索任务、ID、说明、项目']");
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
     await act(async () => {
       setter?.call(input, "失败");
@@ -1035,7 +1035,7 @@ describe("board search and filters", () => {
     clickNav("总览");
     expect(document.querySelector("h2")?.textContent).toBe("需要你处理");
 
-    const input = document.querySelector<HTMLInputElement>("input[aria-label='搜索任务、说明、项目']");
+    const input = document.querySelector<HTMLInputElement>("input[aria-label='搜索任务、ID、说明、项目']");
     expect(input).toBeTruthy();
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
     await act(async () => {

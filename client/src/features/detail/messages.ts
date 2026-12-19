@@ -234,7 +234,7 @@ export const detailMessages = messageCatalog({
   unavailableUnlockStage: ["当前阶段不可用", "Current stage unavailable"],
   filterByProject: ["按项目筛选", "Filter by project"],
   searchForTargetTask: ["搜索目标任务", "Search for target task"],
-  titleOrProject: ["标题或项目", "Title or project"],
+  titleOrProject: ["标题、ID 或项目", "Title, ID, or project"],
   chooseATask: ["选择任务", "Choose a task"],
   targetTask: ["目标任务", "Target task"],
   blocksThisTaskIsUpstream: ["阻塞（本任务是上游）", "Blocks (this task is upstream)"],

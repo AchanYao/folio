@@ -243,7 +243,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
   list_tasks: schema("按条件列出任务。仅 admin。", {
     projectId: field("string", "项目"),
     status: field("string", "状态"),
-    q: field("string", "搜索"),
+    q: field("string", "搜索（支持任务 ID、标题、说明、下一步、项目名）"),
     priority: field("string", "任务优先级筛选：urgent、high、medium、low 或 none。省略或空字符串表示全部"),
   }),
   create_task: schema(`创建任务。仅 admin。流程快照在启动时绑定。${TASK_CARD_TOOL}`, {

@@ -4513,16 +4513,16 @@
     "Search for target task"
   ],
   "searchPlaceholder": [
-    "搜索任务、说明、项目",
-    "Search task text or projects"
+    "搜索任务、ID、项目",
+    "Search tasks, ID, projects"
   ],
   "searchResults": [
     "搜索结果",
     "Search results"
   ],
   "searchTasks": [
-    "搜索任务、说明、项目",
-    "Search tasks, descriptions, or projects"
+    "搜索任务、ID、说明、项目",
+    "Search tasks, IDs, descriptions, or projects"
   ],
   "searching": [
     "正在搜索",
@@ -6318,8 +6318,8 @@
     "Title"
   ],
   "titleOrProject": [
-    "标题或项目",
-    "Title or project"
+    "标题、ID 或项目",
+    "Title, ID, or project"
   ],
   "tokenDefaultName": [
     "工作令牌",

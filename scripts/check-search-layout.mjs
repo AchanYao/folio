@@ -12,8 +12,8 @@ const base = new URL(url);
 assert.equal(base.origin, `http://127.0.0.1:${base.port}`, "Use an isolated loopback preview");
 const { chromium } = await import(path.resolve(playwrightModule, "index.mjs"));
 const copy = {
-  en: { label: "Search tasks, descriptions, or projects", placeholder: "Search task text or projects", clear: "Clear search", empty: "No matching tasks" },
-  "zh-CN": { label: "搜索任务、说明、项目", placeholder: "搜索任务、说明、项目", clear: "清除搜索", empty: "没有匹配的任务" },
+  en: { label: "Search tasks, IDs, descriptions, or projects", placeholder: "Search tasks, ID, projects", clear: "Clear search", empty: "No matching tasks" },
+  "zh-CN": { label: "搜索任务、ID、说明、项目", placeholder: "搜索任务、ID、项目", clear: "清除搜索", empty: "没有匹配的任务" },
 };
 const language = /^(Language|界面语言)$/;
 const query = "混合 Query no-match テスト".repeat(12);
