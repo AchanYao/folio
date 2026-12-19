@@ -153,6 +153,7 @@ exports[`route contract > snapshots every human and agent method and path 1`] = 
     "POST /api/auth/logout",
     "POST /api/connections",
     "POST /api/connections/:id/agents/:agentId/archive",
+    "POST /api/connections/:id/pairing-link",
     "POST /api/connections/:id/schedules",
     "POST /api/connections/:id/schedules/:scheduleId/pause",
     "POST /api/connections/:id/schedules/:scheduleId/resume",

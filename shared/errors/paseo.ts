@@ -54,8 +54,8 @@ export const paseoErrors = {
     zh: "这台机器以外的守护进程请用中继配对链接。",
     en: "Daemons on other machines must use a relay pairing link.",
     hint: {
-      zh: "在那台设备上运行 paseo daemon pair，或在 Paseo 桌面端打开「配对设备」并启用 relay，然后把完整配对链接粘贴到这里。钥匙不会回显。本机守护进程仍用环回地址上的 ws://…/ws。",
-      en: "Run paseo daemon pair on that device, or open “Pair device” in the Paseo desktop app and enable relay, then paste the full pairing link here. The key is never echoed. The local daemon still uses ws://…/ws on a loopback address.",
+      zh: "在那台设备上运行 paseo daemon pair，或在 Paseo 桌面端打开「配对设备」并启用 relay，然后把完整配对链接粘贴到这里。钥匙保存在服务器的 secrets 文件中，常规列表与日志不会回显。本机守护进程仍用环回地址上的 ws://…/ws。",
+      en: "Run paseo daemon pair on that device, or open “Pair device” in the Paseo desktop app and enable relay, then paste the full pairing link here. The key is stored in the server's secrets file and is not echoed in standard lists or logs. The local daemon still uses ws://…/ws on a loopback address.",
     },
   },
   "connection.offer_missing": {

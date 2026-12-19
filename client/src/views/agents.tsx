@@ -285,11 +285,31 @@ function ConnectionDetail({
   const [inject, setInject] = useState(connection.injectFolioMcp);
   const [pending, setPending] = useState(false);
   const [toggleError, setToggleError] = useState<DisplayText | null>(null);
+  const [pairingDialog, setPairingDialog] = useState<{ pairingLink: string; hasPassword: boolean } | null>(null);
+  const [pairingPending, setPairingPending] = useState(false);
+  const [pairingError, setPairingError] = useState<DisplayText | null>(null);
   const injectHintId = useId();
   const catalogTicket = useRef(0);
+  const pairingTicket = useRef(0);
+  const pairingButtonRef = useRef<HTMLButtonElement>(null);
+  const mountedRef = useRef(true);
+  const canCopyPairingLink = connection.transport === "relay" && connection.hasRelayKey;
   const saved = connection.modelCatalog;
   const providers = live?.providers ?? saved?.providers ?? null;
   const showingLive = live != null && catalogError == null;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      pairingTicket.current += 1;
+    };
+  }, []);
+  useEffect(() => {
+    pairingTicket.current += 1;
+    setPairingDialog(null);
+    setPairingError(null);
+    setPairingPending(false);
+  }, [connection.id, canCopyPairingLink]);
   useEffect(() => {
     setLive(null);
     setLiveAt(null);
@@ -303,6 +323,39 @@ function ConnectionDetail({
   useEffect(() => {
     setInject(connection.injectFolioMcp);
   }, [connection.injectFolioMcp]);
+
+  async function handleCopyPairingLink() {
+    if (pairingPending) return;
+    const ticket = pairingTicket.current + 1;
+    pairingTicket.current = ticket;
+    const connectionId = connection.id;
+    setPairingPending(true);
+    setPairingError(null);
+    setPairingDialog(null);
+    try {
+      const payload = await api.request<{ pairingLink: string; hasPassword: boolean }>(
+        `/api/connections/${connectionId}/pairing-link`,
+        { method: "POST" },
+      );
+      if (!mountedRef.current || ticket !== pairingTicket.current) return;
+      try {
+        if (!navigator.clipboard?.writeText) throw new Error("clipboard_unavailable");
+        await navigator.clipboard.writeText(payload.pairingLink);
+        if (!mountedRef.current || ticket !== pairingTicket.current) return;
+        notify(message(payload.hasPassword ? "hostPairingLinkCopiedNoPassword" : "hostPairingLinkCopied"));
+      } catch {
+        if (!mountedRef.current || ticket !== pairingTicket.current) return;
+        setPairingDialog(payload);
+      }
+    } catch (err) {
+      if (!mountedRef.current || ticket !== pairingTicket.current) return;
+      setPairingError(errorText(err));
+    } finally {
+      if (mountedRef.current && ticket === pairingTicket.current) {
+        setPairingPending(false);
+      }
+    }
+  }
 
   async function toggleInject(next: boolean) {
     const previous = inject;
@@ -341,6 +394,11 @@ function ConnectionDetail({
           <p className="tiny break">{display(connection.placeText ?? connection.place, language)}</p>
         </div>
         <div className="detail-actions">
+          {canCopyPairingLink ? (
+            <Button ref={pairingButtonRef} type="button" variant="outline" disabled={busy || pairingPending} onClick={() => { void handleCopyPairingLink(); }}>
+              {t("hostCopyPairingLink")}
+            </Button>
+          ) : null}
           <Button type="button" variant="outline" disabled={busy} onClick={() => onRun(async () => {
             const tested = await api.request<{ ok: true; agentCount: number } | { ok: false; error: ExplainedError }>(`/api/connections/${connection.id}/test`, { method: "POST" });
             setResult({ ok: tested.ok, text: tested.ok ? message("hostTestPassed", tested.agentCount)
@@ -380,6 +438,7 @@ function ConnectionDetail({
       </label>
       {!inject && <p className="tiny" id={injectHintId}>{t("hostInjectHint")}</p>}
       {toggleError ? <p className="note bad" role="alert">{display(toggleError, language)}</p> : null}
+      {pairingError ? <p className="note bad" role="alert">{display(pairingError, language)}</p> : null}
       {connection.lastError ? <p className="note bad">{display(connectionErrorText(connection.lastError), language)}</p> : null}
       {connection.retrying && connection.nextRetryAt ? (
         <p className="note">{t("hostRetryHint", formatWhen(connection.nextRetryAt, language))}</p>
@@ -405,6 +464,24 @@ function ConnectionDetail({
           onDelete();
         })}>{t("hostDelete")}</Button>
       </div>
+      <Dialog
+        open={Boolean(pairingDialog)}
+        onOpenChange={(open) => { if (!open) setPairingDialog(null); }}
+        title={t("hostPairingLinkDialogTitle")}
+        description={t("hostPairingLinkDialogRisk")}
+        className="hosts-dialog"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          pairingButtonRef.current?.focus();
+        }}
+      >
+        {pairingDialog?.hasPassword ? <p className="note">{t("hostPairingLinkPasswordExcluded")}</p> : null}
+        <p className="secret mono">{pairingDialog?.pairingLink}</p>
+        <div className="form-actions">
+          <Button type="button" onClick={() => { if (pairingDialog) void copyText(pairingDialog.pairingLink); }}>{t("copy")}</Button>
+          <Button type="button" variant="ghost" onClick={() => setPairingDialog(null)}>{t("closeDialog")}</Button>
+        </div>
+      </Dialog>
     </div>
   );
 }

@@ -4,9 +4,11 @@ import {
 } from "@getpaseo/protocol/connection-offer";
 import {
   buildRelayWebSocketUrl,
+  extractHostPortFromWebSocketUrl,
   parseRelayConnectionUri,
   shouldUseTlsForDefaultHostedRelay,
 } from "@getpaseo/protocol/daemon-endpoints";
+import { Buffer } from "node:buffer";
 import { renderError, renderErrorHint, type ErrorKey, type ErrorParams } from "@shared/errors.js";
 import type { FolioLanguage } from "@shared/dto/common.js";
 import { validateDaemonUrl } from "../url.js";
@@ -67,6 +69,45 @@ export function relayPlace(url: string, language: FolioLanguage = "zh-CN"): stri
   } catch {
     return label;
   }
+}
+
+export function buildRelayPairingLink(input: {
+  webBaseUrl: string;
+  url: string;
+  serverId: string | null | undefined;
+  daemonPublicKeyB64: string | null | undefined;
+  minimumSecurityMode?: string | null;
+}): string | null {
+  const base = input.webBaseUrl.trim().replace(/\/+$/, "");
+  const serverId = input.serverId?.trim() ?? "";
+  const daemonPublicKeyB64 = input.daemonPublicKeyB64?.trim() ?? "";
+  if (!base || !serverId || !daemonPublicKeyB64) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(input.url);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "wss:" && parsed.protocol !== "ws:") return null;
+  if (parsed.username || parsed.password) return null;
+  let endpoint: string;
+  try {
+    endpoint = extractHostPortFromWebSocketUrl(input.url);
+  } catch {
+    return null;
+  }
+  const offer: ConnectionOffer = {
+    v: 2,
+    serverId,
+    daemonPublicKeyB64,
+    relay: {
+      endpoint,
+      useTls: parsed.protocol === "wss:",
+    },
+    ...(input.minimumSecurityMode === "protected" ? { minimumSecurityMode: "protected" } : {}),
+  };
+  const encoded = Buffer.from(JSON.stringify(offer), "utf8").toString("base64url");
+  return `${base}/#offer=${encoded}`;
 }
 
 function fromOffer(input: string): ResolvedConnection {

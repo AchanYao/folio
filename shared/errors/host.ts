@@ -6,16 +6,16 @@ export const hostErrors = {
     zh: "配对钥匙无法使用。",
     en: "The pairing key cannot be used.",
     hint: {
-      zh: "请重新从那台设备复制完整配对链接。钥匙只留在服务器上，不会回显。",
-      en: "Copy the full pairing link from that device again. The key stays on the server and is never echoed.",
+      zh: "请重新从那台设备复制完整配对链接。钥匙保存在服务器的 secrets 文件中，常规列表与日志不会回显。",
+      en: "Copy the full pairing link from that device again. The key is stored in the server's secrets file and is not echoed in standard lists or logs.",
     },
   },
   "host.relay_failed": {
     zh: "中继没有接通。",
     en: "The relay did not connect.",
     hint: {
-      zh: "确认那台设备已经启用 relay，并且粘贴的是完整配对链接。链接相当于钥匙，只留在服务器上，不会回显。直连仍然只接受本机环回地址。",
-      en: "Confirm that device has relay enabled and that you pasted the full pairing link. The link acts as a key, stays on the server, and is never echoed. Direct connections still accept only local loopback addresses.",
+      zh: "确认那台设备已经启用 relay，并且粘贴的是完整配对链接。链接相当于钥匙，保存在服务器的 secrets 文件中，常规列表与日志不会回显。直连仍然只接受本机环回地址。",
+      en: "Confirm that device has relay enabled and that you pasted the full pairing link. The link acts as a key, is stored in the server's secrets file, and is not echoed in standard lists or logs. Direct connections still accept only local loopback addresses.",
     },
   },
   "host.daemon_unreachable": {
@@ -72,8 +72,8 @@ export const hostErrors = {
     zh: "这条中继连接没有配对钥匙。",
     en: "This relay connection has no pairing key.",
     hint: {
-      zh: "重新粘贴那台设备的配对链接。钥匙只写在 secrets 文件里，不会回到浏览器。",
-      en: "Paste the pairing link from that device again. The key is written only to the secrets file and never returns to the browser.",
+      zh: "重新粘贴那台设备的配对链接。钥匙保存在服务器的 secrets 文件中，常规列表与日志不会回显。",
+      en: "Paste the pairing link from that device again. The key is stored in the server's secrets file and is not echoed in standard lists or logs.",
     },
   },
   "host.endpoint_changed": {

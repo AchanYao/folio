@@ -2086,6 +2086,10 @@
     "宿主机连接",
     "Host connections"
   ],
+  "hostCopyPairingLink": [
+    "复制配对链接",
+    "Copy pairing link"
+  ],
   "hostDefaultName": [
     "Paseo 宿主机",
     "Paseo host"
@@ -2177,6 +2181,26 @@
   "hostNotInjecting": [
     "未注入 MCP",
     "MCP injection off"
+  ],
+  "hostPairingLinkCopied": [
+    "已复制配对链接。此链接等同该宿主机访问凭证，请勿外传；退出或关闭 Folio 不会使其失效。",
+    "Pairing link copied. It grants access to this host—do not share it; signing out of or closing Folio will not revoke it."
+  ],
+  "hostPairingLinkCopiedNoPassword": [
+    "已复制配对链接（不含守护进程密码，配对时需另填）。此链接等同该宿主机访问凭证，请勿外传；退出或关闭 Folio 不会使其失效。",
+    "Pairing link copied (daemon password excluded—enter it when pairing). It grants access to this host—do not share it; signing out of or closing Folio will not revoke it."
+  ],
+  "hostPairingLinkDialogRisk": [
+    "浏览器限制了自动复制，请手动复制。此链接等同该宿主机访问凭证，请勿外传；退出或关闭 Folio 不会使其失效。关闭后不会留在浏览器中。",
+    "Automatic copying was blocked. Copy it manually. This link grants access to this host—do not share it; signing out of or closing Folio will not revoke it. Closing clears it from memory."
+  ],
+  "hostPairingLinkDialogTitle": [
+    "手动复制配对链接",
+    "Copy pairing link manually"
+  ],
+  "hostPairingLinkPasswordExcluded": [
+    "此链接不包含守护进程密码，在新设备配对时需另行填写。",
+    "This link does not include the daemon password. Enter it separately on the new device."
   ],
   "hostPassword": [
     "守护进程密码（可选）",

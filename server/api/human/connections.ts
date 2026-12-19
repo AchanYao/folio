@@ -8,7 +8,7 @@ import { explainedErrorBody, LEGACY_LANGUAGE } from "../../i18n.js";
 import type { PaseoBridge } from "../../paseo/bridge.js";
 import { explainedToHttpError, readExplained } from "../../paseo/explain.js";
 import { resolveServerId } from "../../paseo/current-workspace.js";
-import { relayPlace, resolveConnectionTarget, type ResolvedConnection } from "../../paseo/target.js";
+import { buildRelayPairingLink, relayPlace, resolveConnectionTarget, type ResolvedConnection } from "../../paseo/target.js";
 import { buildPaseoAgentUrl } from "../../paseo/web-url.js";
 import type { ConnectionSecrets } from "../../secrets.js";
 import type { FolioStore } from "../../store/index.js";
@@ -234,6 +234,32 @@ export function mountHumanConnectionsApi(
     if (!opts.store.connections.getConnection(c.req.param("id"))) throw httpError(404, "not_found", "connection.not_found");
     await opts.bridge.unwatch(c.req.param("id"));
     return c.json({ connection: presentConnection(opts, c.req.param("id")) });
+  });
+
+  app.post("/api/connections/:id/pairing-link", (c) => {
+    requireHuman(c, opts.store);
+    c.header("Cache-Control", "no-store");
+    const id = c.req.param("id");
+    const row = opts.store.connections.getConnection(id);
+    if (!row) throw httpError(404, "not_found", "connection.not_found");
+    if (row.transport !== "relay") {
+      throw httpError(409, "relay_only", "connection.pairing_link_relay_only");
+    }
+    const daemonPublicKeyB64 = opts.secrets.getDaemonKey(id);
+    if (!daemonPublicKeyB64) {
+      throw httpError(409, "relay_key_missing", "host.relay_key_missing");
+    }
+    const pairingLink = buildRelayPairingLink({
+      webBaseUrl: opts.paseoWebBaseUrl,
+      url: row.url,
+      serverId: resolveServerId(row),
+      daemonPublicKeyB64,
+      minimumSecurityMode: row.relay_security,
+    });
+    if (!pairingLink) {
+      throw httpError(409, "pairing_link_unavailable", "connection.pairing_link_unavailable");
+    }
+    return c.json({ pairingLink, hasPassword: opts.secrets.has(id) });
   });
 
   app.get("/api/connections/:id/branches", async (c) => {
