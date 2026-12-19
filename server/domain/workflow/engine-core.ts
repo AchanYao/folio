@@ -21,6 +21,7 @@ import type { Timers } from "./timers.js";
 
 export type EngineCore = {
   stopped(): boolean;
+  track(work: Promise<void>): void;
   stamp(): string;
   now(): Date;
   isLaunching(runId: string): boolean;

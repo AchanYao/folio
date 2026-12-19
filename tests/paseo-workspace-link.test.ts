@@ -248,6 +248,7 @@ describe("current paseo workspace", () => {
     expect(mid.runs.find((item) => item.id === mid.task.currentRunId)?.paseoWorkspaceId).toBeNull();
     release();
     await delivering;
+    await desk.bridge.drain();
     const after = await load(desk, auth, taskId);
     expect(session.creates[1]?.options.workspaceId).toBe("ws_1");
     expect(session.creates[1]?.options.worktree).toBeUndefined();
@@ -269,6 +270,7 @@ describe("current paseo workspace", () => {
     const firstRun = (await load(desk, auth, taskId)).task.currentRunId ?? "";
     session.createdWorkspaceId = "ws_other";
     await desk.engine.deliverStage(taskId, firstRun, { kind: "agent", name: "开发 #1", stageRunId: firstRun }, { summary: "交给审查" });
+    await desk.bridge.drain();
     const after = await load(desk, auth, taskId);
     expect(session.creates[1]?.options.workspaceId).toBe("ws_shared");
     expect(after.currentWorkspace).toMatchObject({ workspaceId: "ws_shared", stageRunId: after.task.currentRunId });

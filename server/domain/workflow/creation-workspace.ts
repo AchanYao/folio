@@ -29,6 +29,7 @@ import type { WorkspacePlacement } from "./workspace-placement.js";
 const TITLE_UNITS = 180;
 
 export type CreationWorkspaceHost = {
+  stopped(): boolean;
   stamp(): string;
   activity(taskId: string, kind: string, body: string): void;
   runIsCurrent(runId: string, status: StageRunRow["status"], candidateIndex: number): boolean;
@@ -53,10 +54,12 @@ export class CreationWorkspace {
   constructor(private readonly deps: CreationWorkspaceDeps) {}
 
   async resolveSharedWorkspace(task: TaskRow, stage: TaskStageRow, run: StageRunRow): Promise<WorkspacePlacement | null> {
+    if (this.deps.host.stopped()) return null;
     const project = this.deps.store.tasks.getProject(task.project_id);
     if (effectiveWorktreeEnabled(task, project)) {
       const isolated = await this.resolveIsolatedWorkspace(task, stage, run, project);
       if (isolated) return isolated;
+      if (this.deps.host.stopped()) return null;
     }
     return this.resolvePlainWorkspace(task, run, project);
   }
@@ -86,6 +89,7 @@ export class CreationWorkspace {
 
     const agentId = source.paseo_agent_id;
     const answer = agentId ? await observations.inspect(connectionId, agentId) : null;
+    if (host.stopped()) return null;
     if (!sameEndpoint(source, store.connections.getConnection(connectionId))) return retargeted;
     if (answer && !answer.ok) return { mode: "unverified", error: answer.reason, unreachable: answer.unreachable };
     const inspected = answer?.value ?? null;
@@ -121,6 +125,7 @@ export class CreationWorkspace {
     const retargeted = { mode: "fail", workspaceInvalid: true, error: `连接端点已变更，无法复用阶段『${owner.name}』的 worktree。` } as const;
     if (!sameEndpoint(candidate, store.connections.getConnection(connectionId))) return retargeted;
     const answer = await observations.directory(connectionId);
+    if (host.stopped()) return null;
     if (!sameEndpoint(candidate, store.connections.getConnection(connectionId))) return retargeted;
     if (!answer.ok) return { mode: "unverified", error: answer.reason, unreachable: answer.unreachable };
     return store.transaction<WorkspacePlacement | null>(() => {
@@ -242,6 +247,7 @@ export class CreationWorkspace {
   // Re-enters the spawn path only after the caller's launch lock is released.
   schedulePlainFallback(run: StageRunRow, workspaceId: string, reason: string): void {
     const { store, host } = this.deps;
+    if (host.stopped()) return;
     const fresh = store.runs.getStageRun(run.id) ?? run;
     if (fresh.paseo_agent_id || fresh.status !== "starting" || !host.runIsCurrent(fresh.id, "starting", fresh.candidate_index)) return;
     if (this.unavailablePlainWorkspaces.has(`${fresh.task_id}\0${workspaceId}`)) {
@@ -266,6 +272,7 @@ export class CreationWorkspace {
       });
       store.runs.clearPendingStagePrompt(fresh.id);
       queueMicrotask(() => {
+        if (host.stopped()) return;
         const current = store.runs.getStageRun(fresh.id);
         if (!current || current.status !== "starting" || current.paseo_agent_id || current.spawn_nonce
           || !host.runIsCurrent(current.id, "starting", current.candidate_index)) return;
@@ -286,6 +293,7 @@ export class CreationWorkspace {
     store.runs.clearPendingStagePrompt(fresh.id);
     host.setDeferredToken(fresh.id, token);
     queueMicrotask(() => {
+      if (host.stopped()) return;
       const current = store.runs.getStageRun(fresh.id);
       if (!current || current.status !== "starting" || current.paseo_agent_id || current.spawn_nonce
         || !host.runIsCurrent(current.id, "starting", current.candidate_index)) return;

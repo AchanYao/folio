@@ -163,6 +163,7 @@ it("sends the full prompt for a new session, a same-text next stage, and a repla
   ] });
   expect(f.session.creates[0]!.options.prompt).toBe(expectedStartupPrompt(f.id, "原任务", same));
   await f.engine.deliverStage(f.id, f.current().id, human, { summary: "先完成" });
+  await f.bridge.drain();
   expect(f.session.creates[1]!.options.prompt).toBe(expectedStartupPrompt(f.id, "原任务", same));
   expect(f.session.creates[1]!.options.prompt).toContain(`Stage instructions:\n${same}`);
   const replaced = await setup(same, { reuse: false });

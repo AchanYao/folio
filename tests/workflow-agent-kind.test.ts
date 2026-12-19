@@ -593,6 +593,7 @@ describe("unified agent stage", () => {
     const dev = (await load(desk, auth, taskId)).runs[0];
     if (!dev) throw new Error("missing dev run");
     await desk.engine.deliverStage(taskId, dev.id, { kind: "agent", name: "开发 #1", stageRunId: dev.id }, { summary: "开发完成" });
+    await desk.bridge.drain();
     const review = await load(desk, auth, taskId);
     const reviewRun = review.runs.find((run) => run.status === "running");
     const reviewStage = review.stages.find((item) => item.name === "审查");

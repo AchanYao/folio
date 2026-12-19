@@ -91,9 +91,13 @@ describe("inject folio mcp", () => {
       return response.json();
     };
     const deliverPath = `/api/agent/v1/tasks/${taskId}/deliver`;
-    const deliver = (summary: string, runToken?: string) => transport === "MCP"
-      ? tool(runToken ?? admin, "deliver_stage", { ...(runToken ? {} : { taskId }), summary })
-      : rest(runToken ?? admin, deliverPath, summary);
+    const deliver = async (summary: string, runToken?: string) => {
+      const result = transport === "MCP"
+        ? await tool(runToken ?? admin, "deliver_stage", { ...(runToken ? {} : { taskId }), summary })
+        : await rest(runToken ?? admin, deliverPath, summary);
+      await desk.bridge.drain();
+      return result;
+    };
     const assertCreate = (stageId: string, worktree: boolean) => {
       const run = desk.store.runs.getStageRun(current())!;
       const options = session.creates.at(-1)!.options;
@@ -217,6 +221,7 @@ describe("inject folio mcp", () => {
     expect((await json(desk, auth, "PATCH", `/api/tasks/${taskId}`, { title: latest })).status).toBe(200);
     expect(session.creates).toHaveLength(1);
     await desk.engine.deliverStage(taskId, runId, { kind: "human", name: "验收人" }, { summary: "推进复查" });
+    await desk.bridge.drain();
 
     expect(session.creates).toHaveLength(2);
     expect(session.sends).toHaveLength(0);
@@ -335,6 +340,7 @@ describe("inject folio mcp", () => {
       }
       expect(fixedGuidance.join(" ")).not.toMatch(/\p{Script=Han}/u);
       await desk.engine.deliverStage(taskId, runId!, { kind: "human", name: "验证者" }, { summary: "阶段交付" });
+      await desk.bridge.drain();
     }
   });
 
@@ -368,6 +374,7 @@ describe("inject folio mcp", () => {
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/comments`, { body: "排队中的普通留言" })).status).toBe(201);
     const occupiedRun = desk.store.tasks.getTask(occupying)!.current_run_id!;
     await desk.engine.deliverStage(occupying, occupiedRun, { kind: "human", name: "验收人" }, { summary: "释放槽位" });
+    await desk.bridge.drain();
     expect(session.creates).toHaveLength(3);
     expect(session.sends).toHaveLength(0);
     expect(desk.store.collaboration.listActivity(taskId).some((item) => item.kind === "stage_agent_reuse_skipped")).toBe(reuseStageAgent);
@@ -440,6 +447,7 @@ describe("inject folio mcp", () => {
       });
       expect(response.status).toBe(200);
       expect(desk.store.runs.getStageRun(runId)?.delivery_summary).toBe("恢复后交付");
+      await desk.bridge.drain();
     } finally {
       await engine.close();
     }
@@ -857,6 +865,7 @@ describe("inject folio mcp", () => {
 
     let detail = await load(desk, auth, taskId);
     await desk.engine.deliverStage(taskId, detail.runs[0]!.id, { kind: "agent", name: "澄清 #1", stageRunId: detail.runs[0]!.id }, { summary: "澄清完成" });
+    await desk.bridge.drain();
     expect(session.creates).toHaveLength(2);
     assertNotInjected(session.creates[1]?.options, "不注入", "开发角色");
     expect(session.creates[1]?.options.prompt).not.toContain("澄清完成");
@@ -871,6 +880,7 @@ describe("inject folio mcp", () => {
       expectedRunId: desk.store.tasks.getTask(taskId)?.current_run_id,
     });
     expect(approved.status).toBe(200);
+    await desk.bridge.drain();
     detail = await load(desk, auth, taskId);
     expect(detail.stages.map((item) => item.status)).toEqual(["delivered", "delivered", "active"]);
     expect(detail.task.workflowState).toBe("waiting_human");
@@ -897,6 +907,7 @@ describe("inject folio mcp", () => {
 
     const detail = await load(desk, auth, taskId);
     await desk.engine.deliverStage(taskId, detail.runs[0]!.id, { kind: "agent", name: "澄清 #1", stageRunId: detail.runs[0]!.id }, { summary: "澄清完成" });
+    await desk.bridge.drain();
     assertInjected(session.creates[1]?.options, [...STAGE_TOOLS, "reject_stage"], "保持注入", "开发角色");
     const read = await rpc(desk, session.creates[1]!.options.env!.FOLIO_TOKEN!, "tools/call", { name: "get_task_context", arguments: { mode: "stage" } });
     expect(toolJson(read.body)).toMatchObject({ rules: {
@@ -951,6 +962,7 @@ describe("inject folio mcp", () => {
 
     const started = await load(desk, auth, taskId);
     await desk.engine.deliverStage(taskId, started.runs[0]!.id, { kind: "agent", name: "澄清 #1", stageRunId: started.runs[0]!.id }, { summary: "澄清完成" });
+    await desk.bridge.drain();
     const secondToken = session.creates[1]?.options.env?.FOLIO_TOKEN ?? "";
     const listed = await rpc(desk, secondToken, "tools/list", {});
     expect(toolNames(listed.body)).toEqual([...STAGE_TOOLS, "reject_stage"]);
@@ -1291,6 +1303,7 @@ describe("inject folio mcp", () => {
 
     const runId = session.creates.at(-1)!.options.env!.FOLIO_STAGE_RUN_ID!;
     await desk.engine.deliverStage(taskId, runId, { kind: "human", name: "验收人" }, { summary: "交给实现" });
+    await desk.bridge.drain();
     const row = desk.store.tasks.getTask(taskId)!;
     desk.store.tasks.updateTask(taskId, { auto_reject_count: row.max_rejects, updated_at: row.updated_at });
     const editable = await sameOnEveryPath(session.creates.at(-1)?.options.env?.FOLIO_TOKEN);

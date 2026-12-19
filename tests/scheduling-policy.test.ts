@@ -861,6 +861,7 @@ async function deliver(fx: { desk: OpenedFolio }, taskId: string): Promise<void>
   const runId = fx.desk.store.tasks.getTask(taskId)?.current_run_id;
   if (!runId) throw new Error(`missing run for ${taskId}`);
   await fx.desk.engine.deliverStage(taskId, runId, { kind: "human", name: "验收人" }, { summary: "交付" });
+  await fx.desk.bridge.drain();
 }
 
 function stage(fx: { desk: OpenedFolio }, taskId: string, name: string) {

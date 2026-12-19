@@ -137,6 +137,7 @@ it("notifies only the newest bound Agent at a past stage, preserves workflow and
   expect(latest.attempt).toBe(2);
   expect(latest.paseo_agent_id).not.toBe(first.paseo_agent_id);
   await f.engine.deliverStage(f.id, latest.id, owner, { summary: "Done" });
+  await f.bridge.drain();
   expect(f.run().task_stage_id).toBe(f.stages[1]!.id);
   const beforeTask = f.store.tasks.getTask(f.id)!;
   const before = [f.store.workflow.listTaskStages(f.id), f.store.runs.listStageRuns(f.id), f.session.creates.length];
@@ -157,6 +158,7 @@ it.each([false, true])("delivers to the latest selected bindings, coalescing sha
   await f.engine.rejectStage(f.id, first.task_stage_id, owner, { reason: "Retry review", expectedRunId: first.id });
   const latest = f.run();
   await f.engine.deliverStage(f.id, latest.id, owner, { summary: "Done" });
+  await f.bridge.drain();
   const current = f.run();
   if (shared) f.store.runs.updateStageRun(current.id, { paseo_agent_id: latest.paseo_agent_id, updated_at: current.updated_at });
   const stages = [latest.task_stage_id, current.task_stage_id];
@@ -190,6 +192,7 @@ it("keeps independent receipts when another selected stage has pending permissio
   const f = await setup();
   const first = f.run();
   await f.engine.deliverStage(f.id, first.id, owner, { summary: "Done" });
+  await f.bridge.drain();
   const current = f.run();
   f.patchAgent(first.paseo_agent_id!, { pendingPermissions: [{ id: "approval", name: "edit", kind: "tool", title: null, description: null }] });
   const notifyStageIds = [first.task_stage_id, current.task_stage_id];
@@ -210,6 +213,7 @@ it.each(["permissions", "rejected", "unknown"] as const)("persists all three out
   const f = await setup();
   const initial = f.run();
   await f.engine.deliverStage(f.id, initial.id, owner, { summary: "Done" });
+  await f.bridge.drain();
   const active = f.run();
   const thirdStage = f.stages[4]!;
   const archiveId = "archive-fixture";

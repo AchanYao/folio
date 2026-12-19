@@ -67,6 +67,7 @@ describe("task event stream", () => {
 
     const summary = `交付 ${secretPassword} ${leakedRun}`;
     expect((await agent(desk, runToken, "POST", `/api/agent/v1/tasks/${taskId}/deliver`, { summary })).status).toBe(200);
+    await desk.bridge.drain();
     const running = await taskOf(desk, auth, taskId);
     expect(running.currentStageId).toBe(running.stages[1]?.id);
     const rejected = await json(desk, auth, "POST", `/api/tasks/${taskId}/stages/${running.currentStageId}/reject`, {
@@ -76,6 +77,7 @@ describe("task event stream", () => {
     expect(rejected.status).toBe(200);
     const resumeToken = session.creates.at(-1)?.options.env?.FOLIO_TOKEN ?? "";
     expect((await agent(desk, resumeToken, "POST", `/api/agent/v1/tasks/${taskId}/deliver`, { summary: "再次交付" })).status).toBe(200);
+    await desk.bridge.drain();
     expect((await json(desk, auth, "POST", `/api/tasks/${closedId}/close`, { reason: "不再做", expectedRunId: null })).status).toBe(200);
 
     const all = await events(desk, auth);
@@ -428,6 +430,7 @@ describe("task event stream", () => {
       conditions: [{ targetTaskId: enteredUpstream, targetStageId: enteredSource.stages[1]!.id, eventType: "stage.entered" }],
     })).status).toBe(200);
     expect((await agent(desk, tokenFor(session, enteredUpstream), "POST", `/api/agent/v1/tasks/${enteredUpstream}/deliver`, { summary: "进入下一阶段" })).status).toBe(200);
+    await desk.bridge.drain();
     const enteredResumed = await taskOf(desk, auth, enteredWaiter);
     expect(enteredResumed.workflowState).toBe("running");
     expect(enteredResumed.currentStageId).toBe(enteredResumed.stages[0]?.id);
@@ -463,9 +466,11 @@ describe("task event stream", () => {
     })).status).toBe(200);
     const allRun = tokenFor(session, allUpstream);
     expect((await agent(desk, allRun, "POST", `/api/agent/v1/tasks/${allUpstream}/deliver`, { summary: "第一段" })).status).toBe(200);
+    await desk.bridge.drain();
     expect((await taskOf(desk, auth, allWaiter)).workflowState).toBe("waiting_dependencies");
     const secondRun = tokenFor(session, allUpstream);
     expect((await agent(desk, secondRun, "POST", `/api/agent/v1/tasks/${allUpstream}/deliver`, { summary: "第二段" })).status).toBe(200);
+    await desk.bridge.drain();
     expect((await taskOf(desk, auth, allWaiter)).workflowState).toBe("running");
 
     const humanUpstream = await makeTask(desk, auth, projectId, "人类目标", templateId);
@@ -508,6 +513,7 @@ describe("task event stream", () => {
       conditions: [{ targetTaskId: reuseUpstream, targetStageId: reuseSource.stages[0]!.id, eventType: "stage.delivered" }],
     })).status).toBe(200);
     expect((await agent(desk, tokenFor(session, reuseUpstream), "POST", `/api/agent/v1/tasks/${reuseUpstream}/deliver`, { summary: "复用触发" })).status).toBe(200);
+    await desk.bridge.drain();
     expect(session.creates.filter((item) => item.options.env?.FOLIO_TASK_ID === reuseWaiter).length).toBe(reuseCreates);
     const resent = session.sends.at(-1)?.text ?? "";
     expect(resent).toContain("stage.delivered");
@@ -524,6 +530,7 @@ describe("task event stream", () => {
       conditions: [{ targetTaskId: freshUpstream, targetStageId: freshSource.stages[0]!.id, eventType: "stage.delivered" }],
     })).status).toBe(200);
     expect((await agent(desk, tokenFor(session, freshUpstream), "POST", `/api/agent/v1/tasks/${freshUpstream}/deliver`, { summary: "新建触发" })).status).toBe(200);
+    await desk.bridge.drain();
     expect(session.creates.filter((item) => item.options.env?.FOLIO_TASK_ID === freshWaiter).length).toBe(freshCreates + 1);
 
     const heldUpstream = await makeTask(desk, auth, projectId, "受阻上游", templateId);
@@ -537,6 +544,7 @@ describe("task event stream", () => {
     })).status).toBe(200);
     expect((await taskOf(desk, auth, heldWaiter)).status).toBe("blocked");
     expect((await agent(desk, tokenFor(session, heldUpstream), "POST", `/api/agent/v1/tasks/${heldUpstream}/deliver`, { summary: "受阻触发" })).status).toBe(200);
+    await desk.bridge.drain();
     const held = await taskOf(desk, auth, heldWaiter);
     expect(held.workflowState).toBe("running");
     expect(held.status).toBe("blocked");

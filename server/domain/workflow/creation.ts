@@ -119,6 +119,7 @@ export class CreationFlow {
       observations,
       agentBaseUrl,
       host: {
+        stopped: () => host.stopped(),
         stamp: () => host.stamp(),
         activity: (taskId, kind, body) => host.activity(taskId, kind, body),
         runIsCurrent: (runId, status, candidateIndex) => host.runIsCurrent(runId, status, candidateIndex),
@@ -222,6 +223,17 @@ export class CreationFlow {
       if (isUnreconciledRun(fresh)) {
         host.silenceUnreachable(fresh);
         observations.clearRetry(fresh.id);
+        return;
+      }
+      if (!fresh.spawn_nonce && !pending) {
+        observations.clearRetry(fresh.id);
+        host.clearMissingStartProbes(fresh.id);
+        const token = store.transaction(() => {
+          store.auth.revokeRunTokens(fresh.id, host.stamp());
+          return host.issueToken(fresh, stage, host.stamp());
+        });
+        host.setDeferredToken(fresh.id, token);
+        await this.spawnAgent(fresh, token);
         return;
       }
       const seen = host.incrementMissingStartProbe(fresh.id);
@@ -400,6 +412,7 @@ export class CreationFlow {
     outcome: CommandOutcome<CreatedAgent & { endpointGeneration: number }>,
   ): boolean {
     const { store, observations, host } = this.deps;
+    if (host.stopped()) return false;
     const run = store.runs.getStageRun(expected.id);
     const current = run?.spawn_nonce === nonce && run.connection_id === connectionId
       && host.runIsCurrent(run.id, "starting", expected.candidate_index);
@@ -616,6 +629,7 @@ export class CreationFlow {
         return;
       }
       const placement = await this.workspace.resolveSharedWorkspace(task, stage, fresh);
+      if (host.stopped()) return;
       if (!placement) return;
       if (placement.mode === "unverified") {
         if (!host.runIsCurrent(fresh.id, expectedStatus, expectedIndex)) return;
@@ -651,6 +665,7 @@ export class CreationFlow {
       }
       if (task.reuse_stage_agent === 1) {
         const reused = await host.tryStageAgentReuse(task, stage, fresh, selected, placement, connectionId, endpointGeneration, token);
+        if (host.stopped()) return;
         if (!reused) return;
         token = reused.token;
       }
@@ -702,6 +717,7 @@ export class CreationFlow {
           this.workspace.agentOptions(stage, fresh, token, selected, false, nonce, connectionId, placement, cwd, frozenPrompt),
           endpointGeneration,
       ));
+      if (host.stopped()) return;
       if (!this.finishCreate(fresh, connectionId, nonce, generation, placement, token, outcome)
         && outcome.kind === "accepted" && !host.runIsCurrent(fresh.id, expectedStatus, expectedIndex)) {
         host.settleLaunchingExternalEvents(task.id, "started");

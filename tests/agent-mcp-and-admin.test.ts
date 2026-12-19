@@ -509,6 +509,7 @@ describe("agent mcp and admin", () => {
     const firstId = desk.store.tasks.getTask(taskId)!.current_run_id!;
     session.failCreate = new Error("第二阶段被 Paseo 拒绝");
     await desk.engine.deliverStage(taskId, firstId, { kind: "agent", name: "Agent", stageRunId: firstId }, { summary: "规划完成" });
+    await desk.bridge.drain();
     session.failCreate = null;
     const failed = desk.store.tasks.getTask(taskId)!;
     expect(failed.workflow_state).toBe("failed");

@@ -322,6 +322,7 @@ describe("workflow completion and gating", () => {
       })).status).toBe(201);
       const running = desk.store.runs.listStageRuns(holder)[0];
       await desk.engine.deliverStage(holder, running?.id ?? "", { kind: "agent", name: "占槽 #1", stageRunId: running?.id }, { summary: "让出槽" });
+      await desk.bridge.drain();
       expect(desk.store.tasks.getTask(queued)?.workflow_state).toBe("waiting_dependencies");
       expect(desk.store.runs.listStageRuns(queued).some((run) => run.status === "starting" || run.status === "running")).toBe(false);
     });
@@ -376,6 +377,7 @@ describe("workflow completion and gating", () => {
       const release = async (id: string) => {
         const runId = desk.store.tasks.getTask(id)!.current_run_id!;
         await desk.engine.deliverStage(id, runId, { kind: "agent", name: "开发", stageRunId: runId }, { summary: "让出槽" });
+        await desk.bridge.drain();
       };
       await release(holder);
       expect(desk.store.tasks.getTask(legacy)).toMatchObject({ status: "in_progress", workflow_state: "running" });

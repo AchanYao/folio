@@ -37,6 +37,7 @@ type StageEnterOptions = { fromQueue?: boolean; deferRemote?: boolean; rejection
 
 export type SchedulingHost = {
   stopped(): boolean;
+  track(work: Promise<void>): void;
   stamp(): string;
   now(): Date;
   deliverDueDelay(taskId: string, runId: string): Promise<void>;
@@ -94,6 +95,7 @@ export class Scheduling {
     }
     try {
       for (const taskId of [...ranked, ...ids.filter((taskId) => !rankedIds.has(taskId))]) {
+        if (this.host.stopped()) return;
         try {
           await this.wake(taskId);
         } catch (error: unknown) {
@@ -113,7 +115,10 @@ export class Scheduling {
           if (this.deferredSlotProjects.delete(projectId)) released.push(projectId);
         }
       }
-      for (const projectId of released) await this.drainWaitingSlots(projectId);
+      for (const projectId of released) {
+        if (this.host.stopped()) continue;
+        await this.drainWaitingSlots(projectId);
+      }
     }
   }
 
@@ -218,6 +223,7 @@ export class Scheduling {
         if (claimed.mode === "released") continue;
         if (claimed.mode === "spawn") await this.startPreparedAgent(claimed.run, claimed.token, options?.deferRemote);
         else await this.launch(claimed.taskId, { kind: "system", name: "Folio" }, { fromQueue: true, deferRemote: options?.deferRemote });
+        if (this.host.stopped()) return;
         const after = this.store.tasks.getTask(claimed.taskId);
         if (after?.workflow_state === "waiting_slot") {
           const stage = after.current_stage_id ? this.store.workflow.getTaskStage(after.current_stage_id) : null;
@@ -232,7 +238,7 @@ export class Scheduling {
         }
       }
     } finally {
-      await this.host.flushReadyWaits();
+      if (!this.host.stopped()) await this.host.flushReadyWaits();
     }
   }
 
@@ -308,6 +314,7 @@ export class Scheduling {
       return this.prepareStageInTx(taskId, stage.id, { kind: "system", name: "Folio" });
     });
     if (prepared) await this.settleStageEntry(taskId, prepared);
+    if (this.host.stopped()) return;
     const after = this.store.tasks.getTask(taskId);
     if (after?.workflow_state === "waiting_slot") await this.drainWaitingSlots(after.project_id);
   }
@@ -318,24 +325,35 @@ export class Scheduling {
   }
 
   async settleStageEntry(taskId: string, prepared: StageMaterial | null, deferRemote?: boolean, options?: StageEnterOptions): Promise<void> {
+    if (this.host.stopped()) return;
     if (!prepared || prepared.kind === "queued") {
-      if (!options?.fromQueue) await this.drainIfYielded(taskId);
+      if (!options?.fromQueue) {
+        if (deferRemote) this.host.track(this.drainIfYielded(taskId));
+        else await this.drainIfYielded(taskId);
+      }
       return;
     }
     if (prepared.kind === "delay") {
       this.host.settleLaunchingExternalEvents(taskId, "started");
       if (prepared.run.wake_at && prepared.run.wake_at <= this.host.now().toISOString()) {
-        await this.host.deliverDueDelay(taskId, prepared.run.id);
+        if (deferRemote) this.host.track(this.host.deliverDueDelay(taskId, prepared.run.id));
+        else await this.host.deliverDueDelay(taskId, prepared.run.id);
         return;
       }
       const task = this.store.tasks.getTask(taskId);
-      if (task) await this.drainWaitingSlots(task.project_id);
+      if (task) {
+        if (deferRemote) this.host.track(this.drainWaitingSlots(task.project_id));
+        else await this.drainWaitingSlots(task.project_id);
+      }
       return;
     }
     if (prepared.kind === "human") {
       this.host.settleLaunchingExternalEvents(taskId, "started");
       const task = this.store.tasks.getTask(taskId);
-      if (task) await this.drainWaitingSlots(task.project_id);
+      if (task) {
+        if (deferRemote) this.host.track(this.drainWaitingSlots(task.project_id));
+        else await this.drainWaitingSlots(task.project_id);
+      }
       return;
     }
     await this.startPreparedAgent(prepared.run, prepared.token, deferRemote);
@@ -343,9 +361,7 @@ export class Scheduling {
 
   private async startPreparedAgent(run: StageRunRow, token: string, deferRemote?: boolean): Promise<void> {
     if (deferRemote) {
-      void this.host.spawnAgent(run, token).catch((error: unknown) => {
-        console.error("[folio] launch", error instanceof Error ? error.name : "error");
-      });
+      this.host.track(this.host.spawnAgent(run, token));
       return;
     }
     await this.host.spawnAgent(run, token);

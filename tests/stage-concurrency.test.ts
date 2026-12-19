@@ -337,6 +337,7 @@ async function deliver(fx: { desk: OpenedFolio }, taskId: string) {
   const runId = fx.desk.store.tasks.getTask(taskId)?.current_run_id;
   if (!runId) throw new Error(`missing run for ${taskId}`);
   await fx.desk.engine.deliverStage(taskId, runId, { kind: "human", name: "验收人" }, { summary: "交付" });
+  await fx.desk.bridge.drain();
 }
 
 async function slotWait(fx: { desk: OpenedFolio; auth: { cookie: string; csrf: string } }, taskId: string) {

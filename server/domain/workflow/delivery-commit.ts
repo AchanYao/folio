@@ -34,6 +34,8 @@ export type DeliveryFollowUp = {
 };
 
 export type DeliveryCommitHost = {
+  stopped(): boolean;
+  track(work: Promise<void>): void;
   assertCanDeliver(run: StageRunRow, actor: WorkflowActor): void;
   unmetBlocks(taskId: string): TaskLinkRow[];
   markWaiting(task: TaskRow, links: TaskLinkRow[], stageId?: string): void;
@@ -58,7 +60,6 @@ export type CompleteWorkflowInput = {
   summary?: string;
   stageRunId?: string;
   expectedRunId?: string | null;
-  followUp?: "await" | "background";
   responseFinished?: Promise<boolean>;
 };
 
@@ -174,11 +175,11 @@ export class DeliveryCommit {
   // straight to done/completed, and an explicit human acceptance lands here too.
   // Every terminal write, the token revocation and the stage event are one
   // transaction; archive, dependents and slots run after it commits.
-  async completeWorkflowTask(
+  completeWorkflowTask(
     taskId: string,
     actor: WorkflowActor,
     input: CompleteWorkflowInput,
-  ): Promise<void> {
+  ): void {
     const { store, archive, host } = this.deps;
     const task = requireTask(store, taskId);
     assertTaskNotClosed(task);
@@ -276,20 +277,17 @@ export class DeliveryCommit {
     emitFolioEvent({ type: "workflow.completed", taskId, at: now });
     archive.enqueue(taskId, emitted.stage?.stageRunId ?? null, completionId, input.responseFinished);
     const followUp = async () => {
+      if (host.stopped()) return;
       await host.evaluateBlockedDependents(taskId);
+      if (host.stopped()) return;
       await host.flushReadyWaits();
+      if (host.stopped()) return;
       await host.drainWaitingSlots(task.project_id);
     };
-    if (input.followUp === "background") {
-      void followUp().catch((error: unknown) => {
-        console.error("[folio] timer", error instanceof Error ? error.name : "error");
-      });
-      return;
-    }
-    await followUp();
+    host.track(followUp());
   }
 
-  async settle(follow: DeliveryFollowUp, awaitRemote: boolean, responseFinished?: Promise<boolean>): Promise<void> {
+  settle(follow: DeliveryFollowUp, responseFinished?: Promise<boolean>): void {
     const { store, archive, creation, host } = this.deps;
     if (follow.stageEvent) {
       emitFolioEvent({
@@ -303,29 +301,33 @@ export class DeliveryCommit {
     const launch = follow.launch ? creation.spawnAgent(follow.launch.run, follow.launch.token) : undefined;
     archive.enqueue(follow.taskId, follow.stageEvent?.stageRunId ?? null, null, responseFinished, launch);
     const remote = (async () => {
-      if (launch) await launch;
+      if (launch) {
+        try {
+          await launch;
+        } catch (error: unknown) {
+          console.error("[folio] launch", error instanceof Error ? error.name : "error");
+        }
+      }
+      if (host.stopped()) return;
       if (follow.dueDelayRunId) {
         const delayRun = store.runs.getStageRun(follow.dueDelayRunId);
         if (delayRun?.status === "waiting_timer") {
           try {
             await host.deliverDueDelay(delayRun.task_id, delayRun.id, responseFinished);
           } catch (error: unknown) {
-            // 前一阶段已经提交。人工受阻时到期 delay 不能结单，但这次 409 不能把已交付的阶段报成失败。
-            if (!(error instanceof HttpError) || error.status !== 409 || error.code !== "workflow_blocked") throw error;
+            // 前一阶段已经提交。到期 delay 的任何 409 竞态都不能把已交付的阶段报成失败，也不能阻断后续唤醒。
+            if (!(error instanceof HttpError) || error.status !== 409) throw error;
             console.error("[folio] timer", `${error.status} ${error.code}`);
           }
         }
       }
+      if (host.stopped()) return;
       await host.evaluateBlockedDependents(follow.taskId);
+      if (host.stopped()) return;
       await host.flushReadyWaits();
+      if (host.stopped()) return;
       await host.drainWaitingSlots(follow.projectId);
     })();
-    if (awaitRemote) {
-      await remote;
-      return;
-    }
-    void remote.catch((error: unknown) => {
-      console.error("[folio] delivery", error instanceof Error ? error.name : "error");
-    });
+    host.track(remote);
   }
 }

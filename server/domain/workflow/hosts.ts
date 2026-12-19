@@ -216,6 +216,8 @@ export function buildHosts(deps: HostDeps): Hosts {
     },
 
     delivery: {
+      stopped: () => core.stopped(),
+      track: (work) => core.track(work),
       assertCanDeliver: (run, actor) => assertCanDeliver(run, actor),
       unmetBlocks: (taskId) => unmetBlocks(store, taskId),
       markWaiting: (task, links, stageId) => markWaiting(store, task, links, core.stamp(), stageId),
@@ -237,6 +239,7 @@ export function buildHosts(deps: HostDeps): Hosts {
 
     scheduling: {
       stopped: () => core.stopped(),
+      track: (work) => core.track(work),
       stamp: () => core.stamp(),
       now: () => core.now(),
       deliverDueDelay: (taskId, runId) => core.deliverDueDelay(taskId, runId),
@@ -319,7 +322,7 @@ export function buildHosts(deps: HostDeps): Hosts {
       exclusive: (runId, fn) => core.exclusive(runId, fn),
       commitDelivery: (task, run, stage, next, advance, actor, summary, nextAction) =>
         flows().delivery.commit(task, run, stage, next, advance, actor, summary, nextAction),
-      settleDelivery: (follow, awaitRemote) => flows().delivery.settle(follow, awaitRemote),
+      settleDelivery: (follow) => flows().delivery.settle(follow),
       completeWorkflowTask: (taskId, actor, input) => flows().delivery.completeWorkflowTask(taskId, actor, input),
       startWorkflow: (taskId, actor, options) => core.startWorkflow(taskId, actor, options),
     },

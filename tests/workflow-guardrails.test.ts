@@ -442,6 +442,7 @@ describe("available actions in task context", () => {
     }
 
     await desk.engine.deliverStage(runTask, firstRunId, { kind: "human", name: "验收人" }, { summary: "进入复查" });
+    await desk.bridge.drain();
     const secondRunId = desk.store.tasks.getTask(runTask)?.current_run_id ?? "";
     const secondStageId = desk.store.tasks.getTask(runTask)?.current_stage_id ?? "";
     expect(secondStageId).not.toBe(firstStageId);

@@ -108,6 +108,7 @@ describe("workflow engine", () => {
 
     let detail = await load(desk, auth, taskId);
     await desk.engine.deliverStage(taskId, detail.runs[0]!.id, { kind: "agent", name: "需求澄清 #1", stageRunId: detail.runs[0]!.id }, { summary: "澄清完成" });
+    await desk.bridge.drain();
     expect(session.creates).toHaveLength(2);
     const nextOptions = session.creates[1]!.options;
     expect(nextOptions.prompt).not.toMatch(/澄清完成|请写清口径|notes\.txt|文档任务/);
@@ -139,6 +140,7 @@ describe("workflow engine", () => {
     detail = await load(desk, auth, taskId);
     const rerun = detail.runs.find((run) => run.status === "running");
     await desk.engine.deliverStage(taskId, rerun!.id, { kind: "agent", name: "需求澄清 #2", stageRunId: rerun!.id }, { summary: "再次澄清" });
+    await desk.bridge.drain();
     detail = await load(desk, auth, taskId);
     const devAgain = detail.runs.find((run) => run.status === "running");
     await desk.engine.deliverStage(taskId, devAgain!.id, { kind: "agent", name: "开发实现 #2", stageRunId: devAgain!.id }, { summary: "再次开发" });
@@ -386,6 +388,7 @@ describe("workflow engine", () => {
     expect((await json(desk, auth, "POST", `/api/tasks/${upstream}/start`, {})).status).toBe(200);
     let detail = await load(desk, auth, upstream);
     await desk.engine.deliverStage(upstream, detail.runs[0]!.id, { kind: "agent", name: "开发", stageRunId: detail.runs[0]!.id }, { summary: "开发交了" });
+    await desk.bridge.drain();
     expect((await load(desk, auth, downstream)).task.workflowState).toBe("waiting_dependencies");
     detail = await load(desk, auth, upstream);
     const review = detail.runs.find((run) => run.status === "running");

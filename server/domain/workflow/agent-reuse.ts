@@ -242,6 +242,7 @@ export class AgentReuseFlow {
     const outcome = await observations.command(() => bridge.send(connectionId, agentId, prompt, {
       messageId: reuseMessageId(run.id, nonce), activeTurnBehavior: "interrupt",
     }, endpointGeneration));
+    if (!stillCurrent()) return null;
     const current = store.runs.getStageRun(run.id);
     if (!current || !stillCurrent() || current.reuse_dispatch_json !== payload || current.spawn_nonce !== nonce) return null;
     const sameEndpointNow = host.runOnCurrentEndpoint(current);
@@ -370,8 +371,9 @@ export class AgentReuseFlow {
     if (!nonce || endpointGeneration == null) return;
     const generation = observations.connectionGeneration(connectionId);
     const currentRun = () => {
+      if (host.stopped()) return null;
       const current = host.observedRun(run.id);
-      return !host.stopped() && current?.status === "starting" && current.spawn_nonce === nonce
+      return current?.status === "starting" && current.spawn_nonce === nonce
         && host.runOnCurrentEndpoint(current) ? current : null;
     };
     host.lockRun(run.id);

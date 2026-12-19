@@ -81,6 +81,7 @@ describe("workflow Paseo archive policy", () => {
     await f.engine.startWorkflow(id, human);
     f.session.createdWorkspaceId = "isolated-second";
     await f.deliver(id);
+    await f.bridge.drain();
     await f.deliver(id);
     const current = f.run(id);
     const result = await f.engine.closeTask(id, human, { reason: "No longer needed", expectedRunId: current.id });
@@ -214,7 +215,9 @@ describe("workflow Paseo archive policy", () => {
     await f.engine.startWorkflow(id, human);
     f.session.createdWorkspaceId = "second-workspace";
     await f.deliver(id);
+    await f.bridge.drain();
     await f.deliver(id);
+    await f.bridge.drain();
     const finalAgent = f.run(id).paseo_agent_id;
     const order: string[] = [];
     const list = f.session.listAgents.bind(f.session);
@@ -291,6 +294,7 @@ describe("workflow Paseo archive policy", () => {
     await f.engine.startWorkflow(id, human);
     const owner = f.run(id);
     await f.deliver(id);
+    await f.bridge.drain();
     const follower = f.run(id);
     const workspaceId = owner.paseo_workspace_id;
     expect(workspaceId).toBeTruthy();
@@ -327,7 +331,10 @@ describe("workflow Paseo archive policy", () => {
     expect(attempts).toEqual([workspaceId, workspaceId, workspaceId]);
     expect(f.store.tasks.getTask(id)?.auto_reject_count).toBe(3);
 
-    if (target === "owner") await f.deliver(id);
+    if (target === "owner") {
+      await f.deliver(id);
+      await f.bridge.drain();
+    }
     await f.deliver(id);
     await f.bridge.drain();
     expect(f.store.tasks.getTask(id)?.workflow_state).toBe("completed");
@@ -529,6 +536,7 @@ describe("workflow Paseo archive policy", () => {
       return create(options);
     };
     await f.deliver(id);
+    await f.bridge.drain();
     expect(f.store.tasks.getTask(id)?.workflow_state).toBe("failed");
     const failed = f.run(id);
     expect(failed).toMatchObject({ status: "error", error: "Paseo 启动拒绝 [REDACTED]", workspace_restore_suggested: enabled ? 1 : 0 });

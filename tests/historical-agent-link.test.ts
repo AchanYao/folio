@@ -70,6 +70,7 @@ describe("historical paseo agent links", () => {
     expect(devRun.paseoAgentUrl).toBe(devUrl);
 
     await desk.engine.deliverStage(taskId, devRunId, { kind: "agent", name: "开发 #1", stageRunId: devRunId }, { summary: "交给审查" });
+    await desk.bridge.drain();
     const review = await load(desk, auth, taskId);
     const reviewStage = review.stages.find((item) => item.name === "审查");
     const reviewRunId = review.task.currentRunId ?? "";
@@ -81,6 +82,7 @@ describe("historical paseo agent links", () => {
     expect(reviewRun.paseoAgentUrl).toBe(reviewUrl);
 
     await desk.engine.deliverStage(taskId, reviewRunId, { kind: "agent", name: "审查 #1", stageRunId: reviewRunId }, { summary: "交给人工" });
+    await desk.bridge.drain();
     const human = await load(desk, auth, taskId);
     expect(human.stages.find((item) => item.id === human.task.currentStageId)?.kind).toBe("human_only");
     expect(human.currentWorkspace).toBeNull();
@@ -123,6 +125,7 @@ describe("historical paseo agent links", () => {
     const started = await load(desk, auth, taskId);
     const runId = started.task.currentRunId ?? "";
     await desk.engine.deliverStage(taskId, runId, { kind: "agent", name: "开发 #1", stageRunId: runId }, { summary: "进入观察窗" });
+    await desk.bridge.drain();
     const waiting = await load(desk, auth, taskId);
     const agentRun = waiting.runs.find((item) => item.id === runId);
     if (!agentRun?.paseoAgentId) throw new Error("missing agent run");
@@ -156,9 +159,11 @@ describe("historical paseo agent links", () => {
     if (!devRun?.paseoAgentId) throw new Error("missing development run");
     const devUrl = `https://app.paseo.sh/h/srv_A/agent/${devRun.paseoAgentId}`;
     await desk.engine.deliverStage(taskId, devRunId, { kind: "agent", name: "开发 #1", stageRunId: devRunId }, { summary: "交给审查" });
+    await desk.bridge.drain();
     const review = await load(desk, auth, taskId);
     const reviewRunId = review.task.currentRunId ?? "";
     await desk.engine.deliverStage(taskId, reviewRunId, { kind: "agent", name: "审查 #1", stageRunId: reviewRunId }, { summary: "交给人工" });
+    await desk.bridge.drain();
     const human = await load(desk, auth, taskId);
     expect(human.latestHistoricalAgent?.stageRunId).toBe(reviewRunId);
 
@@ -202,6 +207,7 @@ describe("historical paseo agent links", () => {
     const started = await load(desk, auth, taskId);
     const runId = started.task.currentRunId ?? "";
     await desk.engine.deliverStage(taskId, runId, { kind: "agent", name: "开发 #1", stageRunId: runId }, { summary: "交给人工" });
+    await desk.bridge.drain();
     expect((await load(desk, auth, taskId)).latestHistoricalAgent).not.toBeNull();
     expect((await json(desk, auth, "DELETE", `/api/connections/${connectionId}`, {})).status).toBe(200);
     const gone = await load(desk, auth, taskId);
@@ -233,6 +239,7 @@ describe("historical paseo agent links", () => {
     expect(started.latestHistoricalAgent).toBeNull();
     const agentRunId = started.task.currentRunId ?? "";
     await desk.engine.deliverStage(taskId, agentRunId, { kind: "agent", name: "开发 #1", stageRunId: agentRunId }, { summary: "交给人工" });
+    await desk.bridge.drain();
     const human = await load(desk, auth, taskId);
     expect(human.latestHistoricalAgent).not.toBeNull();
     const originalState = human.task.workflowState;
@@ -255,6 +262,7 @@ describe("historical paseo agent links", () => {
     const doneStart = await load(desk, auth, doneTask);
     const doneRunId = doneStart.task.currentRunId ?? "";
     await desk.engine.deliverStage(doneTask, doneRunId, { kind: "agent", name: "收尾 #1", stageRunId: doneRunId }, { summary: "完成" });
+    await desk.bridge.drain();
     const done = await load(desk, auth, doneTask);
     expect(done.task.status).toBe("done");
     expect(done.task.workflowState).toBe("completed");
@@ -275,6 +283,7 @@ describe("historical paseo agent links", () => {
     const started = await load(desk, auth, taskId);
     const runId = started.task.currentRunId ?? "";
     await desk.engine.deliverStage(taskId, runId, { kind: "agent", name: "开发 #1", stageRunId: runId }, { summary: "交给人工" });
+    await desk.bridge.drain();
     expect((await load(desk, auth, taskId)).latestHistoricalAgent).not.toBeNull();
 
     const listedResponse = await desk.app.request("http://localhost/api/tasks", authed(auth));

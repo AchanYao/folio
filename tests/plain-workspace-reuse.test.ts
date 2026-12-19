@@ -144,6 +144,7 @@ async function deliver(desk: OpenedFolio, taskId: string): Promise<void> {
   const runId = desk.store.tasks.getTask(taskId)?.current_run_id;
   if (!runId) throw new Error("missing run");
   await desk.engine.deliverStage(taskId, runId, { kind: "agent", name: "阶段", stageRunId: runId }, { summary: "交付" });
+  await desk.bridge.drain();
 }
 
 async function until(ready: () => boolean | Promise<boolean>): Promise<void> {

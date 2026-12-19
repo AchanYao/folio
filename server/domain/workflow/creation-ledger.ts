@@ -95,6 +95,7 @@ export class CreationLedgerFlow {
     const fresh = store.runs.getStageRun(run.id) ?? run;
     if (!this.sameMissingSpawn(fresh, run)) return;
     const ledger = await this.readCreationLedger(fresh);
+    if (host.stopped()) return;
     if (!this.sameMissingSpawn(store.runs.getStageRun(run.id), run)) return;
     await this.applyCreationLedger(fresh, ledger, "first");
   }
@@ -115,6 +116,7 @@ export class CreationLedgerFlow {
       return;
     }
     const answer = await observations.directory(run.connection_id);
+    if (host.stopped()) return;
     const fresh = store.runs.getStageRun(runId);
     if (!fresh || !this.sameMissingSpawn(fresh, run)) return;
     if (!answer.ok) {
@@ -127,6 +129,7 @@ export class CreationLedgerFlow {
       return;
     }
     const ledger = await this.readCreationLedger(fresh);
+    if (host.stopped()) return;
     if (!this.sameMissingSpawn(store.runs.getStageRun(runId), run)) return;
     await this.applyCreationLedger(fresh, ledger, "confirm");
   }
@@ -179,6 +182,7 @@ export class CreationLedgerFlow {
     }
     try {
       const agents = await bridge.listArchivedAgents(run.connection_id, run.paseo_endpoint_generation);
+      if (host.stopped()) return;
       const fresh = store.runs.getStageRun(run.id);
       if (!fresh || !this.sameMissingSpawn(fresh, run)) return;
       const found = matchSpawn(agents, fresh, parsePendingSwitch(fresh.pending_switch_json));
@@ -211,6 +215,7 @@ export class CreationLedgerFlow {
     }
     try {
       const agent = await bridge.inspectLive(run.connection_id, agentId);
+      if (host.stopped()) return;
       const fresh = store.runs.getStageRun(run.id);
       if (!fresh || !this.sameMissingSpawn(fresh, run)) return;
       if (!agent) {
@@ -248,7 +253,7 @@ export class CreationLedgerFlow {
     }
     const reason = snapshot.error?.trim() || "远端创建失败。";
     if (workspaceLost(reason) && !snapshot.agentId) {
-      void this.fallbackFailedPlainCreate(run, reason);
+      void this.fallbackFailedPlainCreate(run, reason).catch((error: unknown) => host.reportReconcile(error));
       return;
     }
     if (workspaceLost(reason)) {
@@ -261,6 +266,7 @@ export class CreationLedgerFlow {
 
   private async fallbackFailedPlainCreate(run: StageRunRow, reason: string): Promise<void> {
     const { store, host } = this.deps;
+    if (host.stopped()) return;
     const fresh = store.runs.getStageRun(run.id) ?? run;
     if (fresh.paseo_agent_id || fresh.status !== "starting" || !host.runIsCurrent(fresh.id, "starting", fresh.candidate_index)) return;
     const task = store.tasks.getTask(fresh.task_id);
@@ -270,6 +276,7 @@ export class CreationLedgerFlow {
       return;
     }
     const placement = await host.resolveSharedWorkspace(task, stage, fresh);
+    if (host.stopped()) return;
     const current = store.runs.getStageRun(fresh.id) ?? fresh;
     if (current.paseo_agent_id || !host.runIsCurrent(current.id, "starting", current.candidate_index)) return;
     if (!placement || placement.mode !== "reuse" || !placement.plain) {

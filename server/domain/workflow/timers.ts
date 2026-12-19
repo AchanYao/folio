@@ -41,8 +41,8 @@ export type TimersHost = {
     summary: string,
     nextAction: string,
   ): DeliveryFollowUp;
-  settleDelivery(follow: DeliveryFollowUp, awaitRemote: boolean): Promise<void>;
-  completeWorkflowTask(taskId: string, actor: WorkflowActor, input: CompleteWorkflowInput): Promise<void>;
+  settleDelivery(follow: DeliveryFollowUp): void;
+  completeWorkflowTask(taskId: string, actor: WorkflowActor, input: CompleteWorkflowInput): void;
   startWorkflow(taskId: string, actor: WorkflowActor, options?: { deferRemote?: boolean }): Promise<void>;
 };
 
@@ -147,19 +147,16 @@ export class Timers {
       if (!task || !stage) return null;
       const next = this.store.workflow.listTaskStages(task.id).find((item) => item.position > stage.position) ?? null;
       if (!next) {
-        await this.deps.host.completeWorkflowTask(task.id, { kind: "system", name: "定时器" }, {
+        this.deps.host.completeWorkflowTask(task.id, { kind: "system", name: "定时器" }, {
           summary: "定时等待已到期",
           stageRunId: current.id,
-          followUp: "background",
         });
         return null;
       }
       return this.deps.host.commitDelivery(task, current, stage, next, true, { kind: "system", name: "定时器" }, "定时等待已到期", "");
     });
     if (!follow) return;
-    void this.deps.host.settleDelivery(follow, false).catch((error: unknown) => {
-      console.error("[folio] timer", error instanceof Error ? error.name : "error");
-    });
+    this.deps.host.settleDelivery(follow);
   }
 
   async snoozeTimeout(taskId: string, stageId: string, actor: WorkflowActor, input: { expectedRunId: string; extendSeconds?: number }): Promise<void> {
@@ -202,9 +199,11 @@ export class Timers {
       }
       try {
         await this.deps.host.startWorkflow(task.id, { kind: "system", name: "Folio" }, { deferRemote: true });
+        if (this.deps.host.stopped()) return;
         const outcome = this.externalStartOutcome(task.id);
         this.store.events.setExternalEventStart(row.id, outcome.status, outcome.error);
       } catch (error) {
+        if (this.deps.host.stopped()) return;
         if (error instanceof HttpError && error.code === "no_template") {
           this.store.events.setExternalEventStart(row.id, "skipped_no_template", null);
           continue;

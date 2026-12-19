@@ -172,6 +172,7 @@ export class WorkflowEngine {
   private core(): EngineCore {
     return {
       stopped: () => this.stopped,
+      track: (work) => this.bridge.track(work),
       stamp: () => this.stamp(),
       now: () => this.now(),
       isLaunching: (runId) => this.launching.has(runId),
@@ -471,12 +472,12 @@ export class WorkflowEngine {
     const passesHumanGate = actor.kind === "human" || (actor.allowHumanStage === true && stage.kind === "human_only");
     const canAutoComplete = !next && (passesHumanGate || stage.kind === "delay" || stage.auto_advance === 1);
     if (canAutoComplete) {
-      await this.flows.delivery.completeWorkflowTask(taskId, actor, { ...input, stageRunId: run.id });
+      this.flows.delivery.completeWorkflowTask(taskId, actor, { ...input, stageRunId: run.id });
       return;
     }
     const advance = stage.kind === "delay" ? Boolean(next) : stage.auto_advance === 1 || passesHumanGate;
     const follow = this.flows.delivery.commit(task, run, stage, next ?? null, advance, actor, input.summary.trim(), input.nextAction ?? "");
-    await this.flows.delivery.settle(follow, true, input.responseFinished);
+    this.flows.delivery.settle(follow, input.responseFinished);
   }
 
   noteOutageDeliveryBlocked(runId: string): void {
@@ -517,7 +518,7 @@ export class WorkflowEngine {
   async acceptTask(taskId: string, actor: WorkflowActor, expectedRunId: string | null): Promise<void> {
     if (actor.kind !== "human") throw httpError(403, "human_accept_required", "workflow.accept_human_only");
     assertSetupProposalSettled(this.store, taskId);
-    await this.flows.delivery.completeWorkflowTask(taskId, actor, { expectedRunId });
+    this.flows.delivery.completeWorkflowTask(taskId, actor, { expectedRunId });
   }
 
   async approveStage(taskId: string, stageId: string, actor: WorkflowActor, input: { summary: string; nextAction?: string; expectedRunId?: string | null }): Promise<void> {
@@ -530,8 +531,8 @@ export class WorkflowEngine {
     const next = this.store.workflow.listTaskStages(taskId).find((item) => item.position > stage.position);
     if (stage.status === "delivered" && next) {
       if (next.status === "pending" && task.current_stage_id === stage.id) {
-        await this.flows.scheduling.enterStage(taskId, next.id, actor, { nextAction: input.nextAction ?? "" });
-        await this.flushReadyWaits();
+        await this.flows.scheduling.enterStage(taskId, next.id, actor, { nextAction: input.nextAction ?? "", deferRemote: true });
+        this.track(this.flushReadyWaits());
       }
       return;
     }
@@ -574,6 +575,7 @@ export class WorkflowEngine {
       if (this.stopped) return;
       await this.flows.scheduling.drainWaitingSlots(projectId);
     }
+    if (this.stopped) return;
     await this.flushReadyWaits();
   }
 
@@ -639,6 +641,17 @@ export class WorkflowEngine {
     return this.flows.scheduling.drainWaitingSlots(projectId, options);
   }
 
+  settleAcceptedTask(taskId: string, projectId: string): void {
+    this.track((async () => {
+      if (this.stopped) return;
+      await this.flows.scheduling.evaluateBlockedDependents(taskId);
+      if (this.stopped) return;
+      await this.flushReadyWaits();
+      if (this.stopped) return;
+      await this.flows.scheduling.drainWaitingSlots(projectId);
+    })());
+  }
+
   async noteConcurrency(projectId: string, before: number, after: number): Promise<void> {
     return this.flows.scheduling.noteConcurrency(projectId, before, after);
   }
@@ -649,10 +662,15 @@ export class WorkflowEngine {
 
   private async flushReadyWaits(): Promise<void> {
     for (;;) {
+      if (this.stopped) return;
       const ids = this.readyTaskIds.splice(0);
       if (ids.length === 0) return;
       await this.flows.scheduling.wakeTasks(ids);
     }
+  }
+
+  private track(work: Promise<void>): void {
+    this.bridge.track(work);
   }
 
   private turnGenerationOf(runId: string): number {

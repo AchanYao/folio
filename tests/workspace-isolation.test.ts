@@ -631,6 +631,7 @@ async function deliverCurrent(desk: OpenedFolio, taskId: string): Promise<void> 
   const runId = task?.current_run_id;
   if (!runId) throw new Error("missing run");
   await desk.engine.deliverStage(taskId, runId, { kind: "agent", name: "阶段", stageRunId: runId }, { summary: "交付" });
+  await desk.bridge.drain();
 }
 
 async function load(desk: OpenedFolio, auth: { cookie: string; csrf: string }, taskId: string) {

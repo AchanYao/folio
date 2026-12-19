@@ -110,12 +110,14 @@ export class PaseoBridge implements PaseoPort {
   }
 
   track(work: Promise<void>): void {
-    this.tails.add(work);
-    void work.finally(() => this.tails.delete(work));
+    const tail = work.then(() => undefined, (error: unknown) => {
+      console.error("[folio] background", error instanceof Error ? error.name : "error");
+    }).finally(() => this.tails.delete(tail));
+    this.tails.add(tail);
   }
 
   async drain(): Promise<void> {
-    await Promise.all([...this.tails]);
+    while (this.tails.size > 0) await Promise.all([...this.tails]);
   }
 
   knownSecrets(): string[] {

@@ -124,8 +124,7 @@ export function mountHumanTasksApi(app: Hono<AppEnv>, opts: FolioAppOptions, wai
       opts.store.tasks.updateTask(task.id, { status: "done", completed_at: now, auto_reject_count: 0, auto_reject_source_stage_id: null, updated_at: now });
       record(opts.store, task.id, actor, "accepted", `${actor.name} 验收通过。`, now);
     });
-    await opts.engine.evaluateBlockedDependents(task.id);
-    await opts.engine.drainWaitingSlots(task.project_id);
+    opts.engine.settleAcceptedTask(task.id, task.project_id);
     return c.json({ task: presentTask(opts.store.tasks.getTask(task.id)!) });
   });
 

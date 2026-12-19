@@ -65,9 +65,11 @@ it.each([true, false])("omits an unchanged stage prompt on reuse and keeps it on
   const id = f.id;
   const earlier = f.current();
   await f.engine.deliverStage(id, earlier.id, human, { summary: "定稿通过" });
+  await f.bridge.drain();
   const original = f.current();
   const token = f.session.creates.at(-1)?.options.env?.FOLIO_TOKEN;
   await f.engine.deliverStage(id, original.id, human, { summary: "首轮 Done" });
+  await f.bridge.drain();
   const description = "说明 line 1\n第二行 & 原文";
   const acceptance = `可验收 Criteria\n${"长验收。".repeat(250)}LONGAC_TAIL`;
   const longDescription = `${description}\n${"长说明。".repeat(400)}LONGDESC_TAIL`;
