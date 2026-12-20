@@ -43,8 +43,30 @@ export function commentItemRef(seq: number | null | undefined, itemId: string): 
   return `${commentRef(seq)}.${itemId}`;
 }
 
+export type CommentStatusViolation =
+  | "comment.status_open_todo_only"
+  | "comment.status_addressed_todo_only"
+  | "comment.status_null_non_todo_only"
+  | "comment.supersede_not_decision";
+
+export function isFollowUpCommentKind(kind: CommentKind): boolean {
+  return kind === "question" || kind === "change_request";
+}
+
 export function defaultCommentStatus(kind: CommentKind): CommentStatus | null {
-  return kind === "question" || kind === "change_request" ? "open" : null;
+  return isFollowUpCommentKind(kind) ? "open" : null;
+}
+
+export function commentStatusViolation(kind: CommentKind, status: CommentStatus | null): CommentStatusViolation | null {
+  if (isFollowUpCommentKind(kind)) {
+    if (status === null) return "comment.status_null_non_todo_only";
+    if (status === "superseded") return "comment.supersede_not_decision";
+    return null;
+  }
+  if (status === "open") return "comment.status_open_todo_only";
+  if (status === "addressed") return "comment.status_addressed_todo_only";
+  if (status === "superseded" && kind !== "decision") return "comment.supersede_not_decision";
+  return null;
 }
 
 export function effectiveCommentSummary(summary: string | null | undefined, body: string): string {

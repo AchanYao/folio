@@ -261,10 +261,25 @@ describe("agent comment semantics, idempotency and soft gate", () => {
       status: "superseded", supersededByCommentId: newDecision.id,
     });
 
-    const supersedeByStatus = await patch(runToken, resolver.id, { status: "superseded", supersededByCommentId: newDecision.id });
+    const noteSupersedeDenied = await patch(runToken, resolver.id, { status: "superseded", supersededByCommentId: newDecision.id });
+    expect(noteSupersedeDenied.status).toBe(400);
+    expect((await noteSupersedeDenied.json() as { error: { code: string; message: string } }).error).toMatchObject({
+      code: "bad_field",
+      message: "Only decision comments can be superseded.",
+    });
+    const noteSupersedeByRefDenied = await patch(runToken, resolver.id, { supersededByCommentId: newDecision.id });
+    expect(noteSupersedeByRefDenied.status).toBe(400);
+    expect((await noteSupersedeByRefDenied.json() as { error: { code: string; message: string } }).error).toMatchObject({
+      code: "bad_field",
+      message: "Only decision comments can be superseded.",
+    });
+
+    const thirdDecisionRes = await post(admin, { body: "管理员最终决定", kind: "decision" });
+    const thirdDecision = (await thirdDecisionRes.json() as { comment: CommentView }).comment;
+    const supersedeByStatus = await patch(runToken, newDecision.id, { status: "superseded", supersededByCommentId: thirdDecision.id });
     expect(supersedeByStatus.status).toBe(200);
     expect((await supersedeByStatus.json() as { comment: CommentView }).comment).toMatchObject({
-      status: "superseded", supersededByCommentId: newDecision.id,
+      status: "superseded", supersededByCommentId: thirdDecision.id,
     });
 
     expect((await patch(runToken, openComment.id, { body: "不允许改正文" })).status).toBe(400);

@@ -1,5 +1,6 @@
 import {
-  COMMENT_ITEMS_MAX, COMMENT_SUMMARY_MAX, commentItemRef, commentRef, defaultCommentStatus,
+  COMMENT_ITEMS_MAX, COMMENT_SUMMARY_MAX, commentItemRef, commentRef, commentStatusViolation,
+  defaultCommentStatus, isFollowUpCommentKind,
 } from "@shared/comment-semantics.js";
 import type { CommentItemDto } from "@shared/dto/collaboration.js";
 import {
@@ -74,6 +75,16 @@ function parseCommentStatus(value: unknown, fallback: CommentStatus | null): Com
   if (value === null) return null;
   if (typeof value !== "string" || !isCommentStatus(value)) throw httpError(400, "bad_field", "comment.status_invalid");
   return value;
+}
+
+function assertValidCommentStatus(kind: CommentKind, status: CommentStatus | null): void {
+  const violation = commentStatusViolation(kind, status);
+  if (violation) throw httpError(400, "bad_field", violation);
+}
+
+function canResolveComment(kind: CommentKind, status: CommentStatus | null): boolean {
+  // Legacy non-todo rows persisted as open/addressed stay resolvable and idempotent for cleanup.
+  return isFollowUpCommentKind(kind) || status === "open" || status === "addressed";
 }
 
 function parseSummary(value: unknown): string | null {
@@ -225,6 +236,7 @@ export function createTaskComment(
     const body = text(input.body, "评论", 1, 20000);
     const kind = parseKind(input.kind);
     const rawStatus = input.status === undefined ? defaultCommentStatus(kind) : parseCommentStatus(input.status, null);
+    assertValidCommentStatus(kind, rawStatus);
     const scope = parseScope(input.scope);
     const scopeStageId = parseScopeStageId(store, taskId, scope, input.scopeStageId, actor);
     const summary = parseSummary(input.summary);
@@ -255,8 +267,14 @@ export function createTaskComment(
       for (const target of resolves) {
         const targetRow = store.collaboration.getComment(target.commentId);
         if (!targetRow || targetRow.task_id !== taskId) throw httpError(400, "bad_field", "comment.resolves_invalid");
-        if (target.itemId && !commentItems(targetRow).some((item) => item.id === target.itemId)) {
-          throw httpError(400, "bad_field", "comment.item_not_found");
+        if (target.itemId !== undefined) {
+          if (!commentItems(targetRow).some((item) => item.id === target.itemId)) {
+            throw httpError(400, "bad_field", "comment.item_not_found");
+          }
+          continue;
+        }
+        if (!canResolveComment(targetRow.kind ?? "note", targetRow.status ?? null)) {
+          throw httpError(400, "bad_field", "comment.status_addressed_todo_only");
         }
       }
     }
@@ -341,31 +359,51 @@ export function updateTaskComment(
     const requestedSupersederId = input.supersededByCommentId === undefined
       ? undefined : parseResolveCommentId(store, taskId, input.supersededByCommentId);
 
+    const existingKind: CommentKind = existing.kind ?? "note";
+    const previous = existing.status ?? null;
+    if (requestedSupersederId !== undefined && requestedSupersederId !== null && existingKind !== "decision") {
+      throw httpError(400, "bad_field", "comment.supersede_not_decision");
+    }
+
     if (input.status !== undefined || input.supersededByCommentId !== undefined) {
       const requested = input.status !== undefined
-        ? parseCommentStatus(input.status, existing.status ?? null)
+        ? parseCommentStatus(input.status, previous)
         : "superseded";
       if (requested !== "addressed" && requested !== "superseded" && requested !== "open" && requested !== null) {
         throw httpError(400, "bad_field", "comment.status_invalid");
       }
-      const previous = existing.status ?? null;
       if (requested === "addressed") {
+        if (!canResolveComment(existingKind, previous)) {
+          throw httpError(400, "bad_field", "comment.status_addressed_todo_only");
+        }
         patch.status = "addressed";
         patch.resolved_by = actor.name;
         patch.resolved_at = now;
         patch.resolved_by_comment_id = requestedResolverId ?? existing.resolved_by_comment_id ?? null;
         if (previous !== "addressed") activities.push({ kind: "comment_addressed", body: `将评论 ${commentRef(currentSeq)} 标为已解决。` });
       } else if (requested === "superseded") {
+        assertValidCommentStatus(existingKind, "superseded");
         patch.status = "superseded";
+        patch.resolved_by = null;
+        patch.resolved_at = null;
+        patch.resolved_by_comment_id = null;
         patch.superseded_by_comment_id = requestedSupersederId ?? existing.superseded_by_comment_id ?? null;
         if (previous !== "superseded") activities.push({ kind: "comment_superseded", body: `将评论 ${commentRef(currentSeq)} 标为已替代。` });
       } else {
+        assertValidCommentStatus(existingKind, requested);
         patch.status = requested;
         patch.resolved_by = null;
         patch.resolved_at = null;
         patch.resolved_by_comment_id = null;
         patch.superseded_by_comment_id = null;
-        if (previous !== requested) activities.push({ kind: "comment_reopened", body: `将评论 ${commentRef(currentSeq)} 标为待处理。` });
+        if (previous !== requested) {
+          const body = requested === null
+            ? (existingKind === "decision"
+              ? `将决定评论 ${commentRef(currentSeq)} 恢复为生效状态。`
+              : `已恢复评论 ${commentRef(currentSeq)} 的默认状态。`)
+            : `将评论 ${commentRef(currentSeq)} 标为待处理。`;
+          activities.push({ kind: "comment_reopened", body });
+        }
       }
     }
 

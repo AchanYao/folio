@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { CommentDto, CommentItemDto, CommentMention, CommentNotification } from "@shared/dto/collaboration";
-import { commentItemRef, commentRef } from "@shared/comment-semantics";
+import { commentItemRef, commentRef, defaultCommentStatus } from "@shared/comment-semantics";
 import type { CommentKind, CommentStatus } from "@shared/vocab";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -177,7 +177,7 @@ export function CommentCard({
             {hasVisibleItems ? <span className="comment-actions-scope tiny">{t("commentActionsWhole", refLabel)}</span> : null}
             <Button type="button" size="sm" variant="ghost"
               title={footerTitle(t("commentReopen"))}
-              onClick={() => onPatch(comment.id, { status: comment.kind === "decision" ? null : "open" })}>
+              onClick={() => onPatch(comment.id, { status: defaultCommentStatus(comment.kind) })}>
               {t("commentReopen")}
             </Button>
           </div>
@@ -215,7 +215,7 @@ export function CommentCard({
                 {settled ? (
                   <Button type="button" size="sm" variant="ghost"
                     title={footerTitle(t("commentReopen"))}
-                    onClick={() => onPatch(comment.id, { status: comment.kind === "decision" ? null : "open" })}>
+                    onClick={() => onPatch(comment.id, { status: defaultCommentStatus(comment.kind) })}>
                     {t("commentReopen")}
                   </Button>
                 ) : null}

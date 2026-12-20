@@ -21,6 +21,18 @@ export const taskErrors = {
   "comment.notify_stage": { zh: "请选择本任务的 Agent 阶段。", en: "Select an Agent stage on this task." },
   "comment.kind_invalid": { zh: "评论语义类型不合法。", en: "Comment kind is invalid." },
   "comment.status_invalid": { zh: "评论状态不合法。", en: "Comment status is invalid." },
+  "comment.status_open_todo_only": {
+    zh: "只有「提问」或「变更要求」评论可以设为待处理；其他类型请省略 status（默认留空生效），需要逐条跟踪请改用 items。",
+    en: "Only question or change_request comments can be set to open. Omit status (defaults to null) for other kinds, or use items to track action items.",
+  },
+  "comment.status_addressed_todo_only": {
+    zh: "只有「提问」或「变更要求」评论可以标为已解决；其他类型请省略 status（决定仅支持留空生效或标为已替代）。",
+    en: "Only question or change_request comments can be marked addressed. Omit status for other kinds (decisions only allow null or superseded).",
+  },
+  "comment.status_null_non_todo_only": {
+    zh: "「提问」和「变更要求」评论必须使用待处理或已解决状态，不能设为空。",
+    en: "Question and change_request comments must use open or addressed status and cannot be set to null.",
+  },
   "comment.scope_invalid": { zh: "评论作用域不合法。", en: "Comment scope is invalid." },
   "comment.scope_stage_not_found": { zh: "评论绑定阶段不属于本任务。", en: "The comment scope stage does not belong to this task." },
   "comment.only_open_boolean": { zh: "onlyOpen 必须是 true 或 false。", en: "onlyOpen must be true or false." },

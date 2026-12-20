@@ -106,13 +106,13 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     taskId: field("string", "任务 id"),
     body: field("string", `评论正文。${COMMENT_DETAIL}`),
     summary: field("string", "一句话结论摘要（最多 200 字）：用一句平实的话写清结论、取舍或风险，不要重复首行标题；省略时由正文首段推导"),
-    kind: { type: "string", enum: [...COMMENT_KINDS], description: "按评论的真实语义选择类型，默认 note" },
-    status: { type: "string", enum: [...COMMENT_STATUSES], description: "生命周期状态；question/change_request 默认 open" },
+    kind: { type: "string", enum: [...COMMENT_KINDS], description: "按评论的真实语义选择类型，默认 note。非待办类（decision/note/review/handoff）请省略父级 status；需逐条跟踪请改用 items" },
+    status: { type: ["string", "null"], description: "评论级状态（运行时按 kind 校验）：question/change_request 默认 open，仅允许 open/addressed，禁止 null/superseded；decision 默认 null（当前生效，不占未闭环），仅允许 null/superseded，禁止 open/addressed；note/review/handoff 默认 null，仅允许 null，禁止 open/addressed/superseded。非待办评论请省略此字段" },
     scope: { type: "string", enum: [...COMMENT_SCOPES], description: "作用域，默认 task；阶段运行写 stage 时默认绑定当前阶段" },
     scopeStageId: field("string", "作用域阶段 id，必须属于本任务"),
     parentCommentId: field("string", "被跟进的父评论 id"),
     targetItemId: field("string", "被跟进的父评论条目 id，需同时传 parentCommentId"),
-    items: field("array", "评论内结构化条目，需要逐条跟踪时使用，最多 30 条", { items: { type: "object", description: "评论条目", properties: {
+    items: field("array", "评论内结构化条目，非待办类评论需逐条跟踪时使用（可省略父级 status），最多 30 条", { items: { type: "object", description: "评论条目", properties: {
       text: field("string", "条目文本"),
       kind: { type: "string", enum: [...COMMENT_ITEM_KINDS], description: "条目类型，默认 note" },
       status: { type: "string", enum: [...COMMENT_ITEM_STATUSES], description: "条目状态，默认 open" },
@@ -127,7 +127,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
   update_comment_status: schema("核销、重开或标记评论与条目状态。阶段令牌只能改状态，不能修改评论正文或删除评论。", {
     taskId: field("string", "任务 id，阶段令牌可省略"),
     commentId: field("string", "评论 id"),
-    status: { type: "string", enum: [...COMMENT_STATUSES], description: "评论状态：open、addressed 或 superseded" },
+    status: { type: ["string", "null"], description: "评论级状态（运行时按原评论 kind 校验）：question/change_request 仅允许 open/addressed（禁止 null/superseded）；decision 仅允许 null（恢复生效）或 superseded（禁止 open，仅允许清理历史遗留的 open/addressed）；note/review/handoff 仅允许 null（禁止 open/superseded，仅允许清理历史遗留的 open/addressed）" },
     itemUpdates: field("array", "评论内条目状态更新，最多 30 条", { items: { type: "object", description: "条目更新", properties: {
       itemId: field("string", "条目 id"),
       status: { type: "string", enum: [...COMMENT_ITEM_STATUSES], description: "open 或 addressed" },
