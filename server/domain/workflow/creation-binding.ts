@@ -1,0 +1,228 @@
+import type { NormalizedAgent } from "@shared/dto/connection.js";
+import type { FolioStore } from "../../store/index.js";
+import type { StageRunRow } from "../../store/stage-runs.js";
+import type { TaskRow } from "../../store/tasks.js";
+import { rememberModelSwitchEvent } from "../../model-switch.js";
+import { updateUsageHistory } from "../task-cost.js";
+import { isTaskClosed } from "../task-closure.js";
+import { sameEndpoint } from "../ports/paseo-helpers.js";
+import type { CreatedAgent, WorkflowPaseoPort } from "../ports/paseo.js";
+import { spawnWorkspaceBinding } from "../workflow-archive.js";
+import { handoffFromPendingSwitch, parseHistory, parsePendingSwitch, respawnHistory } from "./model-switch-state.js";
+import { matchSpawn } from "./creation-ledger.js";
+
+// Spawn identity binding and late metadata backfill for early-delivered runs.
+// Keeps atomic transaction guards and post-commit callbacks separate from
+// dispatch orchestration in creation.ts.
+
+export type SpawnBinding = Partial<Pick<
+  StageRunRow,
+  "paseo_workspace_id" | "paseo_endpoint_generation" | "workspace_created_by_folio" | "workspace_creation_cwd" | "cwd"
+>>;
+
+export type CreationBindingHost = {
+  runIsCurrent(runId: string, status: StageRunRow["status"], candidateIndex: number): boolean;
+  humanBlockHeld(task: TaskRow): boolean;
+  advanceTurnGeneration(runId: string): void;
+  clearDeferredToken(runId: string): void;
+  clearMissingStartProbes(runId: string): void;
+  settleLaunchingEvents(): void;
+  followCreated(runId: string): void;
+  stamp(): string;
+};
+
+export type CreationBindingDeps = {
+  store: FolioStore;
+  bridge: WorkflowPaseoPort;
+  host: CreationBindingHost;
+};
+
+export class CreationBindingFlow {
+  constructor(private readonly deps: CreationBindingDeps) {}
+
+  acceptedSpawn(connectionId: string, agentId: string, nonce: string): boolean {
+    const agent = this.deps.bridge.cachedAgent(connectionId, agentId);
+    const label = agent?.labels?.["folio.spawn_nonce"];
+    if (typeof label !== "string" || label.length === 0) return true;
+    return label === nonce;
+  }
+
+  // A spawn identity (ACK or nonce match) locates the remote agent. Once a run
+  // has lost communication, only a live check may change its execution state.
+  bindStartedAgent(
+    run: StageRunRow,
+    agentId: string,
+    title: string | null,
+    binding: SpawnBinding,
+    found?: NormalizedAgent,
+  ): boolean {
+    const { store, bridge, host } = this.deps;
+    const now = host.stamp();
+    const adopted = store.transaction(() => {
+      const current = store.runs.getStageRun(run.id);
+      if (!current || current.paseo_agent_id || !host.runIsCurrent(run.id, "starting", run.candidate_index)
+        || current.connection_id !== run.connection_id || current.spawn_nonce !== run.spawn_nonce) return false;
+      const connection = current.connection_id ? store.connections.getConnection(current.connection_id) : null;
+      if (!sameEndpoint(current, connection)) return false;
+      const switchPlan = parsePendingSwitch(current.pending_switch_json);
+      const tokens = store.auth.activeRunTokens(current.id);
+      const tokenOk = switchPlan ? tokens.some((row) => row.id === switchPlan.newTokenId) : tokens.length > 0;
+      if (!tokenOk) return false;
+      const recoveredHandoff = switchPlan && !current.handoff_json ? handoffFromPendingSwitch(current, switchPlan, now, bridge.knownSecrets()) : null;
+      const history = parseHistory(current.fallback_history_json);
+      if (switchPlan) {
+        const switchReason = recoveredHandoff?.reason ?? switchPlan.reason;
+        history.push(respawnHistory(current.provider ?? "", switchPlan, switchReason, now));
+        rememberModelSwitchEvent(store, {
+          outcome: "switched",
+          taskId: current.task_id,
+          stageName: store.workflow.getTaskStage(current.task_stage_id)?.name ?? "",
+          fromProvider: current.provider ?? "",
+          toProvider: switchPlan.targetProvider,
+          source: switchPlan.source,
+          mode: "respawn",
+          ruleId: switchPlan.ruleId,
+          ruleName: switchPlan.ruleName,
+          reasonCode: "switched",
+          errorExcerpt: switchReason,
+        }, now, bridge.knownSecrets());
+        for (const row of tokens) {
+          if (row.id !== switchPlan.newTokenId) store.auth.revokeRunToken(row.id, now);
+        }
+      }
+      const snapshot = found ?? bridge.cachedAgent(connection.id, agentId);
+      const usageHistory = updateUsageHistory({ ...current, ...binding, paseo_agent_id: agentId }, snapshot?.lastUsage
+        ? { usage: snapshot.lastUsage, updatedAt: snapshot.updatedAt, observedAt: now } : null);
+      store.runs.updateStageRun(current.id, {
+        ...(current.paseo_unreachable_at ? {} : { status: "running" as const, ...(switchPlan ? {} : { started_at: now }) }),
+        paseo_agent_id: agentId,
+        paseo_agent_title: title,
+        unreconciled_nonce: null,
+        ...binding,
+        provider: switchPlan?.targetProvider ?? current.provider,
+        agent_token_id: switchPlan?.newTokenId ?? tokens[0]?.id ?? null,
+        reuse_baseline_json: null,
+        candidate_index: switchPlan?.targetCandidateIndex ?? current.candidate_index,
+        fallback_history_json: JSON.stringify(history),
+        pending_switch_json: null,
+        ...(usageHistory ? { usage_json: usageHistory } : {}),
+        ...(recoveredHandoff ? { handoff_json: JSON.stringify(recoveredHandoff) } : {}),
+        updated_at: now,
+      });
+      if (current.connection_id) {
+        store.runs.confirmPendingStagePrompt(current.id, now, {
+          connectionId: current.connection_id,
+          endpointGeneration: binding.paseo_endpoint_generation ?? current.paseo_endpoint_generation ?? 0,
+          agentId,
+        });
+      }
+      if (!current.paseo_unreachable_at) {
+        const task = store.tasks.getTask(current.task_id);
+        store.tasks.updateTask(current.task_id, {
+          workflow_state: "running",
+          ...(task && host.humanBlockHeld(task) ? {} : { status: "in_progress" as const }),
+          updated_at: now,
+        });
+      }
+      if (switchPlan) host.advanceTurnGeneration(current.id);
+      return true;
+    });
+    if (!adopted) return false;
+    host.clearDeferredToken(run.id);
+    host.clearMissingStartProbes(run.id);
+    host.settleLaunchingEvents();
+    host.followCreated(run.id);
+    return true;
+  }
+
+  backfillDeliveredCreate(
+    expected: StageRunRow,
+    connectionId: string,
+    nonce: string,
+    created: CreatedAgent & { endpointGeneration: number },
+    resolveBinding: (run: StageRunRow) => SpawnBinding,
+  ): boolean {
+    const { store } = this.deps;
+    if (!this.acceptedSpawn(connectionId, created.agentId, nonce)) return false;
+    return store.transaction(() => {
+      const run = store.runs.getStageRun(expected.id);
+      if (!run || run.status !== "delivered") return false;
+      if (run.spawn_nonce !== nonce || run.connection_id !== connectionId
+        || run.candidate_index !== expected.candidate_index) return false;
+      if (created.endpointGeneration !== (run.paseo_endpoint_generation ?? 0)) return false;
+      const connection = store.connections.getConnection(connectionId);
+      if (!sameEndpoint(run, connection)) return false;
+      const task = store.tasks.getTask(run.task_id);
+      if (!task || isTaskClosed(task)) return false;
+      return this.writeDeliveredBinding(
+        run,
+        connectionId,
+        connection.endpoint_generation,
+        created.agentId,
+        created.title,
+        resolveBinding(run),
+      );
+    });
+  }
+
+  backfillDeliveredSpawn(expected: StageRunRow, found: NormalizedAgent): boolean {
+    const { store } = this.deps;
+    const connectionId = expected.connection_id;
+    if (!connectionId) return false;
+    return store.transaction(() => {
+      const run = store.runs.getStageRun(expected.id);
+      if (!run || run.status !== "delivered" || !run.spawn_nonce
+        || run.connection_id !== connectionId) return false;
+      const task = store.tasks.getTask(run.task_id);
+      if (!task || isTaskClosed(task)) return false;
+      const connection = store.connections.getConnection(connectionId);
+      if (!sameEndpoint(run, connection)) return false;
+      if (matchSpawn([found], run, parsePendingSwitch(run.pending_switch_json))?.id !== found.id) return false;
+      return this.writeDeliveredBinding(
+        run,
+        connection.id,
+        connection.endpoint_generation,
+        found.id,
+        found.title,
+        { ...spawnWorkspaceBinding(run, found.workspaceId), paseo_endpoint_generation: connection.endpoint_generation },
+        found,
+      );
+    });
+  }
+
+  // Late receipt/directory backfill for a normally delivered run: metadata only.
+  // Never touches status, task state, tokens, tracking, or activity.
+  private writeDeliveredBinding(
+    run: StageRunRow,
+    connectionId: string,
+    endpointGeneration: number,
+    agentId: string,
+    title: string | null,
+    binding: SpawnBinding,
+    found?: NormalizedAgent,
+  ): boolean {
+    const { store, bridge, host } = this.deps;
+    if (run.paseo_agent_id && run.paseo_agent_id !== agentId) return false;
+    const now = host.stamp();
+    const snapshot = found ?? bridge.cachedAgent(connectionId, agentId);
+    const nextRun = { ...run, ...binding, paseo_agent_id: agentId };
+    const usageHistory = snapshot?.lastUsage
+      ? updateUsageHistory(nextRun, { usage: snapshot.lastUsage, updatedAt: snapshot.updatedAt, observedAt: now })
+      : null;
+    if (run.paseo_agent_id === agentId && (run.paseo_workspace_id || !binding.paseo_workspace_id)) {
+      if (!usageHistory) return true;
+      store.runs.updateStageRun(run.id, { usage_json: usageHistory, updated_at: now });
+      return true;
+    }
+    store.runs.updateStageRun(run.id, {
+      paseo_agent_id: agentId,
+      paseo_agent_title: title,
+      ...binding,
+      paseo_endpoint_generation: binding.paseo_endpoint_generation ?? endpointGeneration,
+      ...(usageHistory ? { usage_json: usageHistory } : {}),
+      updated_at: now,
+    });
+    store.runs.confirmPendingStagePrompt(run.id, now, { connectionId, endpointGeneration, agentId });
+    return true;
+  }
+}

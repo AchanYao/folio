@@ -3,29 +3,23 @@ import type { ModelCandidate, NormalizedAgent } from "@shared/dto/connection.js"
 import { effectiveWorktreeEnabled } from "../../project-fields.js";
 import { stageEnvMissingText, type StageEnvGap } from "../../stage-env.js";
 import type { FolioStore } from "../../store/index.js";
-import { isUnreconciledRun, taskBodyHash, type StageRunRow } from "../../store/stage-runs.js";
+import { taskBodyHash, type StageRunRow } from "../../store/stage-runs.js";
 import type { ProjectRow, TaskRow } from "../../store/tasks.js";
 import type { TaskStageRow } from "../../store/workflow.js";
-import { rememberModelSwitchEvent } from "../../model-switch.js";
-import { updateUsageHistory } from "../task-cost.js";
-import { isTaskClosed } from "../task-closure.js";
-import { sameEndpoint } from "../ports/paseo-helpers.js";
 import type { CommandOutcome, CreatedAgent, WorkflowPaseoPort } from "../ports/paseo.js";
 import type { WorkflowObservations } from "../workflow-observations.js";
-import { spawnWorkspaceBinding } from "../workflow-archive.js";
-import { handoffFromPendingSwitch, parseHistory, parsePendingSwitch, respawnHistory, type PendingSwitch } from "./model-switch-state.js";
-import { MAX_CREATE_RETRIES, RETARGETED_RUN, stagePromptRecord, UNRECONCILED_SPAWN_KIND, workspaceLost, type StageMaterial } from "./rules.js";
-import { CreationLedgerFlow, DEFAULT_CREATE_CONFIRM_DELAYS_MS, matchSpawn, type CreationLedgerHost } from "./creation-ledger.js";
+import type { PendingSwitch } from "./model-switch-state.js";
+import { MAX_CREATE_RETRIES, RETARGETED_RUN, stagePromptRecord, workspaceLost, type StageMaterial } from "./rules.js";
+import { CreationLedgerFlow, DEFAULT_CREATE_CONFIRM_DELAYS_MS, type CreationLedgerHost } from "./creation-ledger.js";
 import { CreationWorkspace } from "./creation-workspace.js";
 import { CreateSwitchFlow } from "./create-switch.js";
+import { CreationBindingFlow, type SpawnBinding } from "./creation-binding.js";
+import { CreationRecoveryFlow } from "./creation-recovery.js";
 import { workspaceSpawnFields, type WorkspacePlacement } from "./workspace-placement.js";
 
-// Delegated create dispatch: the durable spawn nonce, the receipt binding, the
-// directory claim that follows a reconnect, and the startup recovery that lands a
-// create whose answer was lost. The engine owns the launch lock and every mutable
-// collection; this collaborator only asks for the narrow actions in CreationHost.
-
-const UNRECONCILED_SPAWN_BODY = "重启后暂未在 Paseo 目录找到原代理，已保留原令牌等待自动对账；如确认远端未启动，可打回重做。";
+// Delegated create dispatch: coordinates the launch lock, workspace resolution,
+// durable spawn nonce, receipt handling, and failure policy while delegating
+// atomic binding/backfill and startup reconciliation to sibling collaborators.
 
 export type CreationHost = {
   stopped(): boolean;
@@ -91,11 +85,11 @@ export class CreationFlow {
   private readonly workspace: CreationWorkspace;
   private readonly ledger: CreationLedgerFlow;
   private readonly createSwitch: CreateSwitchFlow;
-  private readonly missingStartRetries: number;
+  private readonly binding: CreationBindingFlow;
+  private readonly recovery: CreationRecoveryFlow;
 
   constructor(private readonly deps: CreationDeps) {
-    const { store, bridge, observations, agentBaseUrl, createConfirmDelaysMs, host } = deps;
-    this.missingStartRetries = deps.missingStartRetries ?? 2;
+    const { store, bridge, observations, agentBaseUrl, directoryRetryMs, createConfirmDelaysMs, host } = deps;
     this.createSwitch = new CreateSwitchFlow({
       store,
       bridge,
@@ -136,12 +130,63 @@ export class CreationFlow {
         },
       },
     });
+    this.binding = new CreationBindingFlow({
+      store,
+      bridge,
+      host: {
+        runIsCurrent: (runId, status, candidateIndex) => host.runIsCurrent(runId, status, candidateIndex),
+        humanBlockHeld: (task) => host.humanBlockHeld(task),
+        advanceTurnGeneration: (runId) => host.advanceTurnGeneration(runId),
+        clearDeferredToken: (runId) => host.clearDeferredToken(runId),
+        clearMissingStartProbes: (runId) => host.clearMissingStartProbes(runId),
+        settleLaunchingEvents: () => host.settleLaunchingEvents(),
+        followCreated: (runId) => host.followCreated(runId),
+        stamp: () => host.stamp(),
+      },
+    });
     this.ledger = new CreationLedgerFlow({
       store,
       bridge,
       observations,
       createConfirmDelaysMs: createConfirmDelaysMs?.length ? createConfirmDelaysMs : DEFAULT_CREATE_CONFIRM_DELAYS_MS,
       host: this.ledgerHost(),
+    });
+    this.recovery = new CreationRecoveryFlow({
+      store,
+      bridge,
+      observations,
+      directoryRetryMs,
+      missingStartRetries: deps.missingStartRetries ?? 2,
+      host: {
+        stopped: () => host.stopped(),
+        isLaunching: (runId) => host.isLaunching(runId),
+        runIsCurrent: (runId, status, candidateIndex) => host.runIsCurrent(runId, status, candidateIndex),
+        runOnCurrentEndpoint: (run) => host.runOnCurrentEndpoint(run),
+        deferredToken: (runId) => host.deferredToken(runId),
+        setDeferredToken: (runId, token) => host.setDeferredToken(runId, token),
+        incrementMissingStartProbe: (runId) => host.incrementMissingStartProbe(runId),
+        clearMissingStartProbes: (runId) => host.clearMissingStartProbes(runId),
+        advanceTurnGeneration: (runId) => host.advanceTurnGeneration(runId),
+        issueToken: (run, stage, now) => host.issueToken(run, stage, now),
+        forgetRun: (runId) => host.forgetRun(runId),
+        reconcileReuse: (run, connectionId) => host.reconcileReuse(run, connectionId),
+        reconcileMissingSpawn: (run) => this.ledger.reconcileMissingSpawn(run),
+        continuePendingSwitch: (run, stage, task, pending) => host.continuePendingSwitch(run, stage, task, pending),
+        materializeStage: (task, stage, project, actor, now, queueWithoutRun, pinnedConnectionId, rejectionJson) =>
+          host.materializeStage(task, stage, project, actor, now, queueWithoutRun, pinnedConnectionId, rejectionJson),
+        deliverDueDelay: (taskId, runId) => host.deliverDueDelay(taskId, runId),
+        drainIfYielded: (taskId) => host.drainIfYielded(taskId),
+        drainWaitingSlots: (projectId) => host.drainWaitingSlots(projectId),
+        spawnAgent: (run, token) => this.spawnAgent(run, token),
+        bindStartedAgent: (run, agentId, title, binding, found) => this.binding.bindStartedAgent(run, agentId, title, binding, found),
+        backfillDeliveredSpawn: (expected, found) => this.binding.backfillDeliveredSpawn(expected, found),
+        failRun: (run, error, workspaceRestoreSuggested) => host.failRun(run, error, workspaceRestoreSuggested),
+        holdForRecovery: (run, reason, unreachable) => host.holdForRecovery(run, reason, unreachable),
+        markUnreachable: (run, reason) => host.markUnreachable(run, reason),
+        silenceUnreachable: (run) => host.silenceUnreachable(run),
+        activity: (taskId, kind, body) => host.activity(taskId, kind, body),
+        stamp: () => host.stamp(),
+      },
     });
   }
 
@@ -170,236 +215,26 @@ export class CreationFlow {
     };
   }
 
-  async recoverStarting(run: StageRunRow, connectionId: string): Promise<void> {
-    const { store, observations, host } = this.deps;
-    if (host.stopped()) return;
-    if (run.reuse_dispatch_json) {
-      await host.reconcileReuse(run, connectionId);
-      return;
-    }
-    const stage = store.workflow.getTaskStage(run.task_stage_id);
-    const task = store.tasks.getTask(run.task_id);
-    if (!stage || !task) {
-      host.failRun(run, "阶段已经不在，无法对账这次运行。");
-      return;
-    }
-    const deferred = host.deferredToken(run.id);
-    const directPending = parsePendingSwitch(run.pending_switch_json);
-    if (!run.spawn_nonce && (deferred || run.paseo_unreachable_at || task.reuse_stage_agent === 1
-      || (directPending && directPending.transport !== "continue"))) {
-      if (directPending) {
-        await host.continuePendingSwitch(run, stage, task, directPending);
-        return;
-      }
-      const token = deferred ?? store.transaction(() => {
-        store.auth.revokeRunTokens(run.id, host.stamp());
-        return host.issueToken(run, stage, host.stamp());
-      });
-      host.setDeferredToken(run.id, token);
-      await this.spawnAgent(run, token);
-      return;
-    }
-    const answer = await observations.directory(connectionId);
-    if (host.stopped() || !host.runIsCurrent(run.id, "starting", run.candidate_index)) return;
-    if (!answer.ok) {
-      host.holdForRecovery(store.runs.getStageRun(run.id) ?? run, answer.reason, answer.unreachable);
-      return;
-    }
-    const fresh = store.runs.getStageRun(run.id) ?? run;
-    if (fresh.spawn_nonce !== run.spawn_nonce || fresh.connection_id !== connectionId || host.isLaunching(fresh.id)) return;
-    if (fresh.spawn_nonce && !host.runOnCurrentEndpoint(fresh)) {
-      host.markUnreachable(fresh, RETARGETED_RUN);
-      return;
-    }
-    const pending = parsePendingSwitch(fresh.pending_switch_json);
-    const remote = matchSpawn(answer.value, fresh, pending);
-    const tokens = store.auth.activeRunTokens(fresh.id);
-    const tokenOk = pending ? tokens.some((row) => row.id === pending.newTokenId) : tokens.length > 0;
-    if (remote) {
-      if (tokenOk) this.adoptMatchedStart(fresh, remote);
-      return;
-    }
-    if (!remote && tokenOk) {
-      if (isUnreconciledRun(fresh)) {
-        host.silenceUnreachable(fresh);
-        observations.clearRetry(fresh.id);
-        return;
-      }
-      if (!fresh.spawn_nonce && !pending) {
-        observations.clearRetry(fresh.id);
-        host.clearMissingStartProbes(fresh.id);
-        const token = store.transaction(() => {
-          store.auth.revokeRunTokens(fresh.id, host.stamp());
-          return host.issueToken(fresh, stage, host.stamp());
-        });
-        host.setDeferredToken(fresh.id, token);
-        await this.spawnAgent(fresh, token);
-        return;
-      }
-      const seen = host.incrementMissingStartProbe(fresh.id);
-      if (seen < this.missingStartRetries) {
-        observations.retry(fresh.id, this.deps.directoryRetryMs);
-        return;
-      }
-      observations.clearRetry(fresh.id);
-      await this.ledger.reconcileMissingSpawn(fresh);
-      return;
-    }
-    host.clearMissingStartProbes(fresh.id);
-    if (!remote && pending) {
-      await host.continuePendingSwitch(fresh, stage, task, pending);
-      return;
-    }
-    const prepared = store.transaction(() => {
-      const current = store.runs.getStageRun(run.id);
-      const freshTask = current ? store.tasks.getTask(current.task_id) : null;
-      const freshStage = current ? store.workflow.getTaskStage(current.task_stage_id) : null;
-      const project = freshTask ? store.tasks.getProject(freshTask.project_id) : null;
-      if (!current || !freshTask || !freshStage || !project) return null;
-      if (current.status !== "starting" || freshTask.current_run_id !== current.id) return null;
-      const now = host.stamp();
-      store.auth.revokeRunTokens(current.id, now);
-      store.runs.updateStageRun(current.id, { status: "canceled", finished_at: now, updated_at: now, reuse_baseline_json: null });
-      host.advanceTurnGeneration(current.id);
-      host.forgetRun(current.id);
-      // Stay on this run's host. A later project default must not receive the rebuilt agent.
-      return host.materializeStage(
-        freshTask,
-        freshStage,
-        project,
-        { kind: "system", name: "Folio" },
-        now,
-        false,
-        current.connection_id || connectionId,
-        current.rejection_json ?? null,
-      );
-    });
-    if (prepared?.kind === "human") return;
-    if (!prepared || prepared.kind === "queued") {
-      await host.drainIfYielded(run.task_id);
-      return;
-    }
-    if (prepared.kind === "agent") {
-      await this.spawnAgent(prepared.run, prepared.token);
-      return;
-    }
-    if (prepared.run.wake_at && prepared.run.wake_at <= host.stamp()) {
-      await host.deliverDueDelay(prepared.run.task_id, prepared.run.id);
-    }
+  recoverStarting(run: StageRunRow, connectionId: string): Promise<void> {
+    return this.recovery.recoverStarting(run, connectionId);
   }
 
   adoptMatchedStart(run: StageRunRow, found: NormalizedAgent): boolean {
-    const connection = run.connection_id ? this.deps.store.connections.getConnection(run.connection_id) : null;
-    if (!sameEndpoint(run, connection) || matchSpawn([found], run, parsePendingSwitch(run.pending_switch_json))?.id !== found.id) return false;
-    return this.bindStartedAgent(run, found.id, found.title, {
-      ...spawnWorkspaceBinding(run, found.workspaceId),
-      paseo_endpoint_generation: connection.endpoint_generation,
-    }, found);
+    return this.recovery.adoptMatchedStart(run, found);
   }
 
-  // A fast agent can deliver before createAgent returns. Bind from the cached
-  // directory snapshot before delivery materializes a follower that reuses worktree.
   adoptCachedSpawn(runId: string): void {
-    const { store } = this.deps;
-    const run = store.runs.getStageRun(runId);
-    if (!run || run.status !== "starting" || run.paseo_agent_id || run.reuse_dispatch_json
-      || !run.connection_id || !run.spawn_nonce) return;
-    const connection = store.connections.getConnection(run.connection_id);
-    if (!sameEndpoint(run, connection)) return;
-    const remote = matchSpawn(
-      this.deps.bridge.cachedAgents(run.connection_id),
-      run,
-      parsePendingSwitch(run.pending_switch_json),
-    );
-    if (remote) this.adoptMatchedStart(run, remote);
+    this.recovery.adoptCachedSpawn(runId);
   }
 
-  // A spawn identity (ACK or nonce match) locates the remote agent. Once a run
-  // has lost communication, only a live check may change its execution state.
   bindStartedAgent(
     run: StageRunRow,
     agentId: string,
     title: string | null,
-    binding: Partial<Pick<StageRunRow, "paseo_workspace_id" | "paseo_endpoint_generation" | "workspace_created_by_folio" | "workspace_creation_cwd" | "cwd">>,
+    binding: SpawnBinding,
     found?: NormalizedAgent,
   ): boolean {
-    const { store, bridge, host } = this.deps;
-    const now = host.stamp();
-    const adopted = store.transaction(() => {
-      const current = store.runs.getStageRun(run.id);
-      if (!current || current.paseo_agent_id || !host.runIsCurrent(run.id, "starting", run.candidate_index)
-        || current.connection_id !== run.connection_id || current.spawn_nonce !== run.spawn_nonce) return false;
-      const connection = current.connection_id ? store.connections.getConnection(current.connection_id) : null;
-      if (!sameEndpoint(current, connection)) return false;
-      const switchPlan = parsePendingSwitch(current.pending_switch_json);
-      const tokens = store.auth.activeRunTokens(current.id);
-      const tokenOk = switchPlan ? tokens.some((row) => row.id === switchPlan.newTokenId) : tokens.length > 0;
-      if (!tokenOk) return false;
-      const recoveredHandoff = switchPlan && !current.handoff_json ? handoffFromPendingSwitch(current, switchPlan, now, bridge.knownSecrets()) : null;
-      const history = parseHistory(current.fallback_history_json);
-      if (switchPlan) {
-        const switchReason = recoveredHandoff?.reason ?? switchPlan.reason;
-        history.push(respawnHistory(current.provider ?? "", switchPlan, switchReason, now));
-        rememberModelSwitchEvent(store, {
-          outcome: "switched",
-          taskId: current.task_id,
-          stageName: store.workflow.getTaskStage(current.task_stage_id)?.name ?? "",
-          fromProvider: current.provider ?? "",
-          toProvider: switchPlan.targetProvider,
-          source: switchPlan.source,
-          mode: "respawn",
-          ruleId: switchPlan.ruleId,
-          ruleName: switchPlan.ruleName,
-          reasonCode: "switched",
-          errorExcerpt: switchReason,
-        }, now, bridge.knownSecrets());
-        for (const row of tokens) {
-          if (row.id !== switchPlan.newTokenId) store.auth.revokeRunToken(row.id, now);
-        }
-      }
-      const snapshot = found ?? bridge.cachedAgent(connection.id, agentId);
-      const usageHistory = updateUsageHistory({ ...current, ...binding, paseo_agent_id: agentId }, snapshot?.lastUsage
-        ? { usage: snapshot.lastUsage, updatedAt: snapshot.updatedAt, observedAt: now } : null);
-      store.runs.updateStageRun(current.id, {
-        ...(current.paseo_unreachable_at ? {} : { status: "running" as const, ...(switchPlan ? {} : { started_at: now }) }),
-        paseo_agent_id: agentId,
-        paseo_agent_title: title,
-        unreconciled_nonce: null,
-        ...binding,
-        provider: switchPlan?.targetProvider ?? current.provider,
-        agent_token_id: switchPlan?.newTokenId ?? tokens[0]?.id ?? null,
-        reuse_baseline_json: null,
-        candidate_index: switchPlan?.targetCandidateIndex ?? current.candidate_index,
-        fallback_history_json: JSON.stringify(history),
-        pending_switch_json: null,
-        ...(usageHistory ? { usage_json: usageHistory } : {}),
-        ...(recoveredHandoff ? { handoff_json: JSON.stringify(recoveredHandoff) } : {}),
-        updated_at: now,
-      });
-      if (current.connection_id) {
-        store.runs.confirmPendingStagePrompt(current.id, now, {
-          connectionId: current.connection_id,
-          endpointGeneration: binding.paseo_endpoint_generation ?? current.paseo_endpoint_generation ?? 0,
-          agentId,
-        });
-      }
-      if (!current.paseo_unreachable_at) {
-        const task = store.tasks.getTask(current.task_id);
-        store.tasks.updateTask(current.task_id, {
-          workflow_state: "running",
-          ...(task && host.humanBlockHeld(task) ? {} : { status: "in_progress" as const }),
-          updated_at: now,
-        });
-      }
-      if (switchPlan) host.advanceTurnGeneration(current.id);
-      return true;
-    });
-    if (!adopted) return false;
-    host.clearDeferredToken(run.id);
-    host.clearMissingStartProbes(run.id);
-    host.settleLaunchingEvents();
-    host.followCreated(run.id);
-    return true;
+    return this.binding.bindStartedAgent(run, agentId, title, binding, found);
   }
 
   finishCreate(
@@ -437,13 +272,19 @@ export class CreationFlow {
       host.markUnreachable(run, RETARGETED_RUN);
       return false;
     }
-    if (current && this.acceptedSpawn(connectionId, created.agentId, nonce)) {
+    if (current && this.binding.acceptedSpawn(connectionId, created.agentId, nonce)) {
       const sameGeneration = !host.stopped() && observations.currentConnection(connectionId, generation);
       if (!sameGeneration) host.markUnreachable(run, "创建回执跨连接代，等待查证。");
       if (this.bindStartedAgent(run, created.agentId, created.title, this.workspace.workspaceBinding(run, created, placement))) return true;
     }
     if (run?.status === "delivered") {
-      if (this.backfillDeliveredCreate(expected, connectionId, nonce, created, placement)) return true;
+      if (this.binding.backfillDeliveredCreate(
+        expected,
+        connectionId,
+        nonce,
+        created,
+        (fresh) => this.workspace.workspaceBinding(fresh, created, placement),
+      )) return true;
       this.noteOrphan(expected.task_id, created.agentId);
       return false;
     }
@@ -452,132 +293,12 @@ export class CreationFlow {
     return false;
   }
 
-  private backfillDeliveredCreate(
-    expected: StageRunRow,
-    connectionId: string,
-    nonce: string,
-    created: CreatedAgent & { endpointGeneration: number },
-    placement: WorkspacePlacement,
-  ): boolean {
-    const { store } = this.deps;
-    if (!this.acceptedSpawn(connectionId, created.agentId, nonce)) return false;
-    return store.transaction(() => {
-      const run = store.runs.getStageRun(expected.id);
-      if (!run || run.status !== "delivered") return false;
-      if (run.spawn_nonce !== nonce || run.connection_id !== connectionId
-        || run.candidate_index !== expected.candidate_index) return false;
-      if (created.endpointGeneration !== (run.paseo_endpoint_generation ?? 0)) return false;
-      const connection = store.connections.getConnection(connectionId);
-      if (!sameEndpoint(run, connection)) return false;
-      const task = store.tasks.getTask(run.task_id);
-      if (!task || isTaskClosed(task)) return false;
-      return this.writeDeliveredBinding(
-        run,
-        connectionId,
-        connection.endpoint_generation,
-        created.agentId,
-        created.title,
-        this.workspace.workspaceBinding(run, created, placement),
-      );
-    });
-  }
-
-  private backfillDeliveredSpawn(expected: StageRunRow, found: NormalizedAgent): boolean {
-    const { store } = this.deps;
-    const connectionId = expected.connection_id;
-    if (!connectionId) return false;
-    return store.transaction(() => {
-      const run = store.runs.getStageRun(expected.id);
-      if (!run || run.status !== "delivered" || !run.spawn_nonce
-        || run.connection_id !== connectionId) return false;
-      const task = store.tasks.getTask(run.task_id);
-      if (!task || isTaskClosed(task)) return false;
-      const connection = store.connections.getConnection(connectionId);
-      if (!sameEndpoint(run, connection)) return false;
-      if (matchSpawn([found], run, parsePendingSwitch(run.pending_switch_json))?.id !== found.id) return false;
-      return this.writeDeliveredBinding(
-        run,
-        connection.id,
-        connection.endpoint_generation,
-        found.id,
-        found.title,
-        { ...spawnWorkspaceBinding(run, found.workspaceId), paseo_endpoint_generation: connection.endpoint_generation },
-        found,
-      );
-    });
-  }
-
-  // Late receipt/directory backfill for a normally delivered run: metadata only.
-  // Never touches status, task state, tokens, tracking, or activity.
-  private writeDeliveredBinding(
-    run: StageRunRow,
-    connectionId: string,
-    endpointGeneration: number,
-    agentId: string,
-    title: string | null,
-    binding: Partial<Pick<StageRunRow, "paseo_workspace_id" | "paseo_endpoint_generation" | "workspace_created_by_folio" | "workspace_creation_cwd" | "cwd">>,
-    found?: NormalizedAgent,
-  ): boolean {
-    const { store, bridge, host } = this.deps;
-    if (run.paseo_agent_id && run.paseo_agent_id !== agentId) return false;
-    const now = host.stamp();
-    const snapshot = found ?? bridge.cachedAgent(connectionId, agentId);
-    const nextRun = { ...run, ...binding, paseo_agent_id: agentId };
-    const usageHistory = snapshot?.lastUsage
-      ? updateUsageHistory(nextRun, { usage: snapshot.lastUsage, updatedAt: snapshot.updatedAt, observedAt: now })
-      : null;
-    if (run.paseo_agent_id === agentId && (run.paseo_workspace_id || !binding.paseo_workspace_id)) {
-      if (!usageHistory) return true;
-      store.runs.updateStageRun(run.id, { usage_json: usageHistory, updated_at: now });
-      return true;
-    }
-    store.runs.updateStageRun(run.id, {
-      paseo_agent_id: agentId,
-      paseo_agent_title: title,
-      ...binding,
-      paseo_endpoint_generation: binding.paseo_endpoint_generation ?? endpointGeneration,
-      ...(usageHistory ? { usage_json: usageHistory } : {}),
-      updated_at: now,
-    });
-    store.runs.confirmPendingStagePrompt(run.id, now, { connectionId, endpointGeneration, agentId });
-    return true;
-  }
-
   claimDirectoryStarts(connectionId: string, agents: NormalizedAgent[]): void {
-    const { store, host } = this.deps;
-    for (const run of store.runs.listStageRunsByStatus(["starting"])) {
-      if (host.isLaunching(run.id)) continue;
-      if (run.connection_id !== connectionId || run.paseo_agent_id || run.reuse_dispatch_json) continue;
-      const task = store.tasks.getTask(run.task_id);
-      if (!task || task.current_run_id !== run.id) continue;
-      const pending = parsePendingSwitch(run.pending_switch_json);
-      const remote = matchSpawn(agents, run, pending);
-      if (!remote) continue;
-      this.adoptMatchedStart(run, remote);
-    }
-    for (const run of store.runs.listStageRunsByStatus(["delivered"])) {
-      if (run.connection_id !== connectionId || !run.spawn_nonce || (run.paseo_agent_id && run.paseo_workspace_id)) continue;
-      const remote = matchSpawn(agents, run, parsePendingSwitch(run.pending_switch_json));
-      if (!remote) continue;
-      this.backfillDeliveredSpawn(run, remote);
-    }
+    this.recovery.claimDirectoryStarts(connectionId, agents);
   }
 
-  noteUnreconciledSpawn(run: StageRunRow, body = UNRECONCILED_SPAWN_BODY): void {
-    const { store, host } = this.deps;
-    const current = store.runs.getStageRun(run.id) ?? run;
-    let releasedSlot = false;
-    if (current.status === "starting" && !current.paseo_agent_id && current.spawn_nonce && current.unreconciled_nonce !== current.spawn_nonce) {
-      store.runs.updateStageRun(current.id, { unreconciled_nonce: current.spawn_nonce, updated_at: host.stamp() });
-      releasedSlot = true;
-    }
-    if (!store.collaboration.listActivity(run.task_id).some((row) => row.kind === UNRECONCILED_SPAWN_KIND && row.body === body)) {
-      host.activity(run.task_id, UNRECONCILED_SPAWN_KIND, body);
-    }
-    if (releasedSlot) {
-      const task = store.tasks.getTask(current.task_id);
-      if (task) void host.drainWaitingSlots(task.project_id);
-    }
+  noteUnreconciledSpawn(run: StageRunRow, body?: string): void {
+    this.recovery.noteUnreconciledSpawn(run, body);
   }
 
   private noteOrphan(taskId: string, agentId: string): void {
@@ -756,13 +477,6 @@ export class CreationFlow {
       host.clearDeferredToken(run.id);
     }
     host.holdForRecovery(run, outcome.reason);
-  }
-
-  private acceptedSpawn(connectionId: string, agentId: string, nonce: string): boolean {
-    const agent = this.deps.bridge.cachedAgent(connectionId, agentId);
-    const label = agent?.labels?.["folio.spawn_nonce"];
-    if (typeof label !== "string" || label.length === 0) return true;
-    return label === nonce;
   }
 
   /** Engine delegations for the creation collaborators. */
