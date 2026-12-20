@@ -4,6 +4,7 @@ import { notify, usePending } from "@/components/ui/feedback";
 import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { TASK_STATUSES, TASK_PRIORITIES } from "@shared/vocab";
+import type { ActivityDto } from "@shared/dto/collaboration";
 import type { AssociationDto, ConnectionDto, DispatchDto } from "@shared/dto/connection";
 import type { ProjectDto, TaskDto } from "@shared/dto/task";
 import type { TaskStageDto, WorkflowTemplateDto } from "@shared/dto/workflow";
@@ -15,6 +16,7 @@ import { api } from "@/lib/api";
 import { dispatchLabel, errorText, taskPriorityLabel, taskStatusLabel } from "@/lib/labels";
 import { projectOptionText } from "@/lib/project-label";
 import { TaskWorktreeFields, taskWorktreeMode, taskWorktreePayload, type WorktreeMode } from "@/components/task-worktree-fields";
+import { ActivityLogSection } from "./activity-log";
 
 export function PropertiesPanel({
   task,
@@ -25,6 +27,7 @@ export function PropertiesPanel({
   templatesReady = true,
   associations,
   dispatches,
+  activity = [],
   idempotencyKey,
   onChanged,
 }: {
@@ -36,6 +39,7 @@ export function PropertiesPanel({
   templatesReady?: boolean;
   associations: AssociationDto[];
   dispatches: DispatchDto[];
+  activity?: ActivityDto[];
   idempotencyKey: string;
   onChanged: () => void;
 }) {
@@ -215,6 +219,7 @@ export function PropertiesPanel({
           onAct={act}
         /></fieldset>
       )}
+      <ActivityLogSection key={task.id} activity={activity} />
     </section>
   );
 }

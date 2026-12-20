@@ -144,7 +144,6 @@ describe("agent edit task controls", () => {
         kind: "note", status: null, scope: "task", scopeStageId: null, summary: body.slice(0, 200), items: [],
         parentCommentId: null, targetItemId: null, resolvedBy: null, resolvedAt: null, resolvedByCommentId: null, supersededByCommentId: null,
       }],
-      activity: [],
       onChanged: () => undefined,
     }));
     const trail = [...document.querySelectorAll("article p")].find((item) => item.textContent?.includes("改前"));

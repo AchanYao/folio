@@ -102,7 +102,6 @@ export const workflowMessages = messageCatalog({
   sendBackReason: ["打回原因", "Send-back reason"],
   confirmSendBack: ["确认打回", "Confirm send-back"],
   sendBackDraftCleared: ["运行或对账状态已变化，原打回草稿已清除。如需打回，请重新填写原因。", "The run or verification status changed, so the send-back draft was cleared. Enter a new reason if you still need to send it back."],
-  workflowActivity: ["流程节点", "Workflow activity"],
   workflowRun: ["流程运行", "Workflow run"],
   stageCount: ["{0} 个阶段", "{0} stages", "{0} stage"],
   sendBacksUsed: ["打回次数：已用 {0} 次（提示阈值 {1} / 硬上限 {2}）", "Send-backs used: {0} (guidance threshold {1} / hard limit {2})"],

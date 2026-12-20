@@ -585,21 +585,20 @@ it("explains configured Workspace cleanup in both languages before and after clo
   await click(() => button("Confirm close"));
   await until(() => expect(document.querySelector(".decision-panel")?.textContent).toContain("Keep the decision"));
   await mount();
-  await until(() => expect(document.querySelector(".decision-panel")?.textContent).toContain("See the activity log"));
+  await until(() => expect(document.querySelector(".decision-panel")?.textContent).toContain("See Properties → Activity log"));
   expect(document.querySelector(".decision-panel")?.textContent).not.toContain("was not stopped automatically");
   await chooseLanguage("zh-CN", railFooter());
-  expect(document.querySelector(".decision-panel")?.textContent).toContain("活动记录");
+  expect(document.querySelector(".decision-panel")?.textContent).toContain("属性 → 活动记录");
   expect(document.querySelector(".decision-panel")?.textContent).not.toContain("已归档");
 });
 
-it("shows the newly posted comment when sending from the workflow-only filter", async () => {
+it("shows the newly posted comment directly in the purified comments tab", async () => {
   const { tasks, store, requests } = await openDeskPage();
   const { id } = tasks.unreachable;
   await openBoardTask(tasks.unreachable);
-  await click(() => button("流程节点"));
-  expect(button("流程节点")?.getAttribute("aria-pressed")).toBe("true");
+  expect(document.querySelector(".seg")).toBeNull();
   const field = document.querySelector<HTMLTextAreaElement>(".comment-composer textarea")!;
-  const text = "流程筛选中发出的新评论";
+  const text = "纯评论页发出的新评论";
   await act(async () => setTextarea(field, text));
   const plainEnter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
   await act(async () => field.dispatchEvent(plainEnter));
@@ -611,7 +610,6 @@ it("shows the newly posted comment when sending from the workflow-only filter", 
     body: { body: text, submissionId: expect.any(String) },
   }));
   await until(() => expect(document.querySelector(".activity > .activity-group:last-child > .activity-entry:last-child")?.textContent ?? "").toContain(text));
-  expect(button("全部")?.getAttribute("aria-pressed")).toBe("true");
   expect(field.value).toBe("");
   expect(store.collaboration.listComments(id).filter((comment) => comment.body === text)).toHaveLength(1);
 });
@@ -816,7 +814,7 @@ it("shows the original task body by default and omits blank fields", async () =>
   for (const [task, description, acceptance_criteria, hasChecklist] of cases) {
     store.tasks.updateTask(task.id, { description, acceptance_criteria, updated_at: new Date().toISOString() });
     await openBoardTask(task);
-    expect(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("活动与评论");
+    expect(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("评论");
     detailBodySections(description.trim() ? description : "", hasChecklist);
     expect(store.tasks.getTask(task.id)?.acceptance_criteria).toBe(acceptance_criteria);
     expect(document.querySelector(".detail form [name='description']")).toBeNull();
@@ -1060,7 +1058,9 @@ it("switches the interface in place from the top bar without losing detail tabs 
   await until(() => expect(document.querySelectorAll(".tabs button")[3]?.getAttribute("aria-selected")).toBe("true"));
   expect(document.body.textContent).toContain(description);
   const chinese = detailChrome();
-  expect(chinese.tabs).toEqual(["活动与评论", "附件与产物", "关联", "属性"]);
+  expect(chinese.tabs).toEqual(["评论", "附件与产物", "关联", "属性"]);
+  expect(document.querySelector(".activity-log")).not.toBeNull();
+  expect(document.querySelector<HTMLDetailsElement>(".activity-log")?.open).toBe(false);
   expect(document.body.textContent).not.toContain("流程任务由工作流引擎派发");
   const requestMark = requests.length;
 
@@ -1069,7 +1069,10 @@ it("switches the interface in place from the top bar without losing detail tabs 
   expect(languagePicker(railFooter()).getAttribute("aria-label")).toBe("Language");
   expect(document.querySelectorAll(".tabs button")[3]?.getAttribute("aria-selected")).toBe("true");
   expectEnglishChrome();
-  expect(detailChrome().tabs).toEqual(["Activity & comments", "Attachments & artifacts", "Links", "Properties"]);
+  expect(detailChrome().tabs).toEqual(["Comments", "Attachments & artifacts", "Links", "Properties"]);
+  expect(document.querySelector(".activity-log .ui-disclosure-title")?.textContent).toBe("Activity log");
+  await act(async () => { document.querySelector<HTMLElement>(".activity-log > summary")?.click(); });
+  expect(document.querySelector<HTMLDetailsElement>(".activity-log")?.open).toBe(true);
   expect(document.body.textContent).not.toContain("Manual dispatch to old sessions is unavailable");
   expect(document.querySelector(".detail h2")?.textContent).toBe(task.title);
   expect(document.body.textContent).toContain(description);
@@ -1137,12 +1140,12 @@ it("renders every seeded workflow state in the selected language", async () => {
     await openBoardTask(task);
     await until(() => expect(document.querySelector(".console-index button[aria-current='step'] small")?.textContent).toContain(label));
     const chinese = detailChrome();
-    expect(chinese.tabs).toEqual(["活动与评论", "附件与产物", "关联", "属性"]);
+    expect(chinese.tabs).toEqual(["评论", "附件与产物", "关联", "属性"]);
     const requestMark = requests.length;
 
     await chooseLanguage("en", railFooter());
     expectEnglishChrome();
-    expect(detailChrome().tabs).toEqual(["Activity & comments", "Attachments & artifacts", "Links", "Properties"]);
+    expect(detailChrome().tabs).toEqual(["Comments", "Attachments & artifacts", "Links", "Properties"]);
     expect(detailChrome().decisionLabel).not.toBe(chinese.decisionLabel);
     expect(document.querySelector(".detail h2")?.textContent).toBe(task.title);
 

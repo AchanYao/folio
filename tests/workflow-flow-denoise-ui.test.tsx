@@ -6,6 +6,8 @@ import type { ActivityDto, CommentDto } from "@shared/dto/collaboration";
 import type { StageRunDto, TaskStageDto } from "@shared/dto/workflow";
 import { LANGUAGE_STORAGE_KEY, LanguageProvider } from "../client/src/lib/language.js";
 import { ActivityPanel } from "../client/src/views/detail/activity.js";
+import { ActivityLogSection } from "../client/src/views/detail/activity-log.js";
+import { CommentSelectionBar } from "../client/src/views/detail/comment-selection-bar.js";
 import {
   activityTone,
   classifyActivityKind,
@@ -382,8 +384,8 @@ describe("Pipeline denoising", () => {
   });
 });
 
-describe("ActivityPanel flow denoising", () => {
-  it("folds consecutive routine logs, compacts long deliveries, and highlights danger/warning tones", async () => {
+describe("ActivityLogSection flow denoising and pure ActivityPanel", () => {
+  it("folds consecutive routine logs, compacts long deliveries, and highlights danger/warning tones inside ActivityLogSection", async () => {
     const longDeliveryBody = `开发实现 已交付。\n${"详细交付说明内容".repeat(12)}`;
     const activity: ActivityDto[] = [
       makeActivity("a1", "created", "创建了任务。", 1),
@@ -397,12 +399,13 @@ describe("ActivityPanel flow denoising", () => {
       makeActivity("a9", "paseo_agent_archived", "已归档 Agent。", 9),
     ];
 
-    await renderView(createElement(ActivityPanel, {
-      taskId: "tsk_1",
-      comments: [],
-      activity,
-      onChanged: () => {},
-    }), "zh-CN");
+    await renderView(createElement(ActivityLogSection, { activity }), "zh-CN");
+
+    const outer = document.querySelector<HTMLDetailsElement>(".activity-log")!;
+    expect(outer.open).toBe(false);
+    expect(outer.querySelector(".ui-disclosure-meta")?.textContent).toBe("9 条 · 含 2 条异常/提醒");
+    await act(async () => { outer.querySelector("summary")!.click(); });
+    expect(outer.open).toBe(true);
 
     const folds = [...document.querySelectorAll<HTMLDetailsElement>(".activity-flow-fold")];
     expect(folds).toHaveLength(2);
@@ -422,7 +425,7 @@ describe("ActivityPanel flow denoising", () => {
     ]);
 
     // Short delivery renders inline without Disclosure.
-    const topFlows = [...document.querySelectorAll<HTMLElement>(".activity > .activity-flow")];
+    const topFlows = [...document.querySelectorAll<HTMLElement>(".activity-log-list > .activity-flow")];
     expect(topFlows).toHaveLength(5);
     expect(topFlows[0]!.textContent).toContain("立项定稿 已交付。 方案已确认。");
     expect(topFlows[0]!.querySelector(".activity-flow-delivery")).toBeNull();
@@ -443,39 +446,30 @@ describe("ActivityPanel flow denoising", () => {
     expect(topFlows[3]!.textContent).toContain("Agent 已停下尚未交付");
     expect(topFlows[4]!.dataset.tone).toBeUndefined();
     expect(topFlows[4]!.textContent).toContain("未知事件依然直出");
-
-    // Workflow-only filter preserves folding too.
-    const flowBtn = [...document.querySelectorAll<HTMLButtonElement>(".seg button")].find((b) => b.textContent === "流程节点")!;
-    await act(async () => { flowBtn.click(); });
-    expect(document.querySelectorAll(".activity-flow-fold")).toHaveLength(2);
+    expect(outer.querySelector("button")).toBeNull();
   });
 
-  it("prevents routine log bursts from crowding out recent comments and locates comments across folds", async () => {
+  it("keeps ActivityPanel pure comments and locates open items across comment pagination", async () => {
     const comments: CommentDto[] = [
       makeComment("cmt_old", 1, "很早的未闭环问题", 0, { kind: "question", status: "open" }),
-      makeComment("cmt_recent", 2, "最近一条评论", 35),
+      ...Array.from({ length: 24 }, (_, index) =>
+        makeComment(`cmt_mid_${index}`, index + 2, `中间评论 #${index + 1}`, index + 1),
+      ),
+      makeComment("cmt_recent", 26, "最近一条评论", 35),
     ];
-    const activity: ActivityDto[] = Array.from({ length: 30 }, (_, index) =>
-      makeActivity(`routine_${index}`, "stage_entered", `过程日志 #${index + 1}`, index + 1),
-    );
 
     await renderView(createElement(ActivityPanel, {
       taskId: "tsk_1",
       comments,
-      activity,
       onChanged: () => {},
     }), "zh-CN");
 
-    // With 1 comment + 1 fold (30 routine logs) + 1 comment = 3 top-level groups (< 20),
-    // both comments stay visible without needing "Load earlier".
-    expect(document.querySelector(".inbox-earlier")).toBeNull();
-    expect(document.querySelector('[data-comment-id="cmt_old"]')).not.toBeNull();
+    expect(document.querySelector(".seg")).toBeNull();
+    expect(document.querySelector(".activity-flow")).toBeNull();
+    expect(document.querySelector(".activity-flow-fold")).toBeNull();
+    expect(document.querySelector('[data-comment-id="cmt_old"]')).toBeNull();
     expect(document.querySelector('[data-comment-id="cmt_recent"]')).not.toBeNull();
-    expect(document.querySelector(".activity-flow-fold summary")?.textContent).toContain("过程记录 · 30 条");
 
-    // Open-items queue jump still works across routine folds even when starting from the flow-only filter.
-    const flowBtn = [...document.querySelectorAll<HTMLButtonElement>(".seg button")].find((b) => b.textContent === "流程节点")!;
-    await act(async () => { flowBtn.click(); });
     const scrollSpy = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
     const queueSummary = document.querySelector<HTMLElement>(".activity-open-queue > summary")!;
     await act(async () => { queueSummary.click(); });
@@ -485,18 +479,18 @@ describe("ActivityPanel flow denoising", () => {
     expect(document.querySelector('[data-comment-id="cmt_old"]')?.getAttribute("data-highlight")).toBe("true");
   });
 
-  it("never shows the selection follow-up bar for selections inside flow rows or folded routine logs", async () => {
+  it("never shows the selection follow-up bar for selections inside ActivityLogSection", async () => {
     const activity: ActivityDto[] = [
       makeActivity("a1", "stage_entered", "进入开发实现阶段。", 1),
       makeActivity("a2", "stage_rejected", "打回原因说明。", 2),
     ];
 
-    await renderView(createElement(ActivityPanel, {
-      taskId: "tsk_1",
-      comments: [],
-      activity,
-      onChanged: () => {},
-    }), "en");
+    await renderView(createElement("div", null,
+      createElement(ActivityLogSection, { activity }),
+      createElement(CommentSelectionBar, { enabled: true, resetKey: "tsk_1", onFollow: () => {} }),
+    ), "en");
+    const outer = document.querySelector<HTMLDetailsElement>(".activity-log")!;
+    await act(async () => { outer.querySelector("summary")!.click(); });
 
     expect(document.querySelector(".activity-flow-fold summary")?.textContent).toContain("Process log · 1");
 

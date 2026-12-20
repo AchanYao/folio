@@ -49,8 +49,26 @@
     "Actions unavailable while disconnected"
   ],
   "activityComments": [
-    "活动与评论",
-    "Activity & comments"
+    "评论",
+    "Comments"
+  ],
+  "activityLogCount": [
+    "{0} 条",
+    "{0}"
+  ],
+  "activityLogCountWithAlerts": [
+    "{0} 条 · 含 {1} 条异常/提醒",
+    "{0} · {1} alerts",
+    "{0} · {1} alert",
+    1
+  ],
+  "activityLogEmpty": [
+    "暂无活动记录。",
+    "No activity logs yet."
+  ],
+  "activityLogTitle": [
+    "活动记录",
+    "Activity log"
   ],
   "addExternalLink": [
     "添加外链",
@@ -391,6 +409,14 @@
     "已取消",
     "Canceled"
   ],
+  "changeProjectConfirmDescription": [
+    "更换项目只调整所属项目与并发归属，不会更换已有阶段与执行环境（流程阶段、宿主机、工作目录或 worktree 配置）。其他属性的修改照常保存。",
+    "Changing the project only updates ownership and concurrency; existing stages and the execution environment (workflow stages, host, working directory, or worktree settings) stay unchanged. Other edited properties are saved as usual."
+  ],
+  "changeProjectConfirmTitle": [
+    "更换所属项目？",
+    "Change project?"
+  ],
   "changeRelationship": [
     "修改 {0} 的关系",
     "Change relationship for {0}"
@@ -488,8 +514,8 @@
     "You may lose uncommitted changes."
   ],
   "closeWorkspaceResultHint": [
-    "Folio 不会单独停止 Agent。结果见关闭后的活动记录；若归档跳过、失败或未确认，请到 Paseo 核实。",
-    "Folio does not stop Agents separately. See the activity log after closing. If archival is skipped, fails, or is unconfirmed, check Paseo."
+    "Folio 不会单独停止 Agent。结果见关闭后的「属性 → 活动记录」；若归档跳过、失败或未确认，请到 Paseo 核实。",
+    "Folio does not stop Agents separately. See Properties → Activity log after closing. If archival is skipped, fails, or is unconfirmed, check Paseo."
   ],
   "closeWorkspaceWarning": [
     "已开启 Workspace 自动归档。关闭后，Folio 会在后台按完成时相同的归属与共享规则检查本任务新建的 Workspace。",
@@ -512,8 +538,8 @@
     "A closed task’s status cannot be changed."
   ],
   "closedWorkspaceNotice": [
-    "关闭已触发专属 Workspace 归档检查。归档可能一并收起其中的 Agent 与终端、移除受管 worktree。Folio 未单独停止 Agent。结果见活动记录；若跳过、失败或未确认，请到 Paseo 核实。",
-    "Closing requested an archive check for task-owned Workspaces. Archiving may take their Agents and terminals offline and remove managed worktrees. Folio did not stop Agents separately. See the activity log for results. If archival was skipped, failed, or is unconfirmed, check Paseo."
+    "关闭已触发专属 Workspace 归档检查。归档可能一并收起其中的 Agent 与终端、移除受管 worktree。Folio 未单独停止 Agent。结果见「属性 → 活动记录」；若跳过、失败或未确认，请到 Paseo 核实。",
+    "Closing requested an archive check for task-owned Workspaces. Archiving may take their Agents and terminals offline and remove managed worktrees. Folio did not stop Agents separately. See Properties → Activity log for results. If archival was skipped, failed, or is unconfirmed, check Paseo."
   ],
   "collapseSidebar": [
     "收起侧栏",
@@ -522,6 +548,10 @@
   "comment": [
     "评论",
     "Comment"
+  ],
+  "commentActionsWhole": [
+    "整条 {0}",
+    "Whole {0}"
   ],
   "commentActorAgent": [
     "代理",
@@ -546,26 +576,6 @@
   "commentExpand": [
     "展开全文",
     "Show full text"
-  ],
-  "commentOutline": [
-    "章节跳转",
-    "Section jump"
-  ],
-  "commentOutlineLabel": [
-    "目录",
-    "Sections"
-  ],
-  "commentOutlineMore": [
-    "还有 {0} 个章节",
-    "{0} more sections"
-  ],
-  "commentActionsWhole": [
-    "整条 {0}",
-    "Whole {0}"
-  ],
-  "commentSelectionActions": [
-    "划词跟进",
-    "Selection follow-up"
   ],
   "commentFollowChangeRequest": [
     "要求修改",
@@ -691,6 +701,18 @@
     "未闭环",
     "Open items"
   ],
+  "commentOutline": [
+    "章节跳转",
+    "Section jump"
+  ],
+  "commentOutlineLabel": [
+    "目录",
+    "Sections"
+  ],
+  "commentOutlineMore": [
+    "还有 {0} 个章节",
+    "{0} more sections"
+  ],
   "commentPosted": [
     "评论已发送",
     "Comment posted"
@@ -715,10 +737,6 @@
     "{0} 项已解决",
     "{0} resolved"
   ],
-  "commentScopedActionTitle": [
-    "针对 {0}：{1}",
-    "{1} on {0}"
-  ],
   "commentSaved": [
     "评论已保存",
     "Comment saved"
@@ -730,6 +748,14 @@
   "commentScopeStageNamed": [
     "阶段：{0}",
     "Stage: {0}"
+  ],
+  "commentScopedActionTitle": [
+    "针对 {0}：{1}",
+    "{1} on {0}"
+  ],
+  "commentSelectionActions": [
+    "划词跟进",
+    "Selection follow-up"
   ],
   "commentShortcutHint": [
     "按 Ctrl/Cmd+Enter 发送，Enter 换行。",
@@ -802,6 +828,10 @@
   "confirmManualStageCompletion": [
     "确认人工完成",
     "Confirm manual completion"
+  ],
+  "confirmProjectChange": [
+    "确认更换",
+    "Change project"
   ],
   "confirmProjectDeletion": [
     "确认删除项目",
@@ -5356,18 +5386,6 @@
     "任务属性已保存",
     "Task properties saved"
   ],
-  "changeProjectConfirmTitle": [
-    "更换所属项目？",
-    "Change project?"
-  ],
-  "changeProjectConfirmDescription": [
-    "更换项目只调整所属项目与并发归属，不会更换已有阶段与执行环境（流程阶段、宿主机、工作目录或 worktree 配置）。其他属性的修改照常保存。",
-    "Changing the project only updates ownership and concurrency; existing stages and the execution environment (workflow stages, host, working directory, or worktree settings) stay unchanged. Other edited properties are saved as usual."
-  ],
-  "confirmProjectChange": [
-    "确认更换",
-    "Change project"
-  ],
   "taskSections": [
     "任务分区",
     "Task sections"
@@ -6346,10 +6364,6 @@
     "正在定时等待，到期后会自动继续，无需人工介入。",
     "The timer is running. The workflow resumes when it ends; no action is needed."
   ],
-  "timelineFilters": [
-    "时间线筛选",
-    "Timeline filters"
-  ],
   "title": [
     "标题",
     "Title"
@@ -6594,10 +6608,6 @@
   "workflow": [
     "流程",
     "Workflow"
-  ],
-  "workflowActivity": [
-    "流程节点",
-    "Workflow activity"
   ],
   "workflowChipWithoutStage": [
     "{0} 阶段 · {1}",

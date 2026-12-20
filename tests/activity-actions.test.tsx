@@ -39,7 +39,6 @@ async function setup(language: "en" | "zh-CN" = "en", options: {
   readOnly?: boolean;
   comments?: CommentDto[];
   commentStageIds?: string[];
-  activity?: boolean;
 } = {}) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
@@ -53,7 +52,6 @@ async function setup(language: "en" | "zh-CN" = "en", options: {
   await act(async () => root?.render(<LanguageProvider><ActivityPanel
     taskId={taskId} comments={options.comments ?? comments} stages={options.stages ?? stages}
     commentStageIds={options.commentStageIds} readOnly={options.readOnly} onChanged={onChanged}
-    activity={options.activity === false ? [] : [{ id: "act_1", taskId, kind: "delivered", actorType: "agent", actorName: "flow actor", body: "A flow record", createdAt }]}
   /></LanguageProvider>));
   const [human, agent, system] = [...document.querySelectorAll<HTMLElement>("article.activity-entry")];
   return { human: human!, agent: agent!, system: system!, fetch, onChanged };
@@ -335,7 +333,7 @@ it("groups consecutive comments by the same author inside a short window in one 
     { ...comments[1]!, id: "c4", body: "agent reply", createdAt: at(13) },
     { ...comments[2]!, id: "c5", body: "system reply", createdAt: at(13) },
   ];
-  await setup("en", { comments: grouped, activity: false });
+  await setup("en", { comments: grouped });
   const groups = [...document.querySelectorAll<HTMLElement>(".activity-group")];
   expect(groups).toHaveLength(4);
   expect(groups.map((group) => group.dataset.actorKind)).toEqual(["human", "human", "agent", "system"]);
@@ -354,14 +352,12 @@ it("groups consecutive comments by the same author inside a short window in one 
   expect(text).toContain("second");
 });
 
-it("keeps workflow rows as lightweight left-aligned entries outside comment groups", async () => {
+it("renders pure comments without the timeline filter bar or workflow rows", async () => {
   await setup("en", { comments: [comments[0]!] });
-  const flow = document.querySelector<HTMLElement>(".activity-flow")!;
-  expect(flow.dataset.align).toBeUndefined();
-  expect(flow.dataset.actorKind).toBe("agent");
-  expect(flow.textContent).toContain("flow actor · Workflow");
-  expect(flow.querySelector("article, .activity-entry")).toBeNull();
-  expect(flow.closest(".activity-group")).toBeNull();
+  expect(document.querySelector(".seg")).toBeNull();
+  expect(document.querySelector(".activity-flow")).toBeNull();
+  expect(document.querySelector(".activity-flow-fold")).toBeNull();
+  expect(document.querySelectorAll("article.activity-entry")).toHaveLength(1);
 });
 
 it("sends plain comments with a stable submission id and never adds stage ids", async () => {
@@ -467,15 +463,13 @@ it.each([
   expect(document.querySelector(".comment-composer .field-hint")?.textContent).toBe(expected);
 });
 
-it("keeps the workflow-only filter and draft when posting fails", async () => {
+it("keeps the draft when posting fails", async () => {
   const { fetch, onChanged } = await setup();
-  await click(button(document, "Workflow activity"));
   fetch.mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: "Post failed" } }), { status: 500 }));
   await changeDraft(composer(), "Keep this draft");
   await click(button(document, "Post comment"));
-  expect(button(document, "Workflow activity").getAttribute("aria-pressed")).toBe("true");
-  expect(feed().textContent).toContain("A flow record");
-  expect(feed().textContent).not.toContain("Original Markdown");
+  expect(document.querySelector(".seg")).toBeNull();
+  expect(feed().textContent).toContain("Original Markdown");
   expect(composer().value).toBe("Keep this draft");
   expect(document.querySelector(".note.bad")?.textContent).toContain("Post failed");
   expect(onChanged).not.toHaveBeenCalled();
@@ -502,7 +496,7 @@ it("keeps the timeline in the outer scroll flow and reveals sent comments", asyn
   await click(button(document, "Post comment"));
   const posted = { ...bulk[0]!, id: "cmt_new", body: "Newest", createdAt: new Date(Date.UTC(2026, 5, 1, 11)).toISOString() };
   await act(async () => root?.render(<LanguageProvider><ActivityPanel
-    taskId={taskId} comments={[...bulk, posted]} activity={[]} onChanged={() => undefined}
+    taskId={taskId} comments={[...bulk, posted]} onChanged={() => undefined}
   /></LanguageProvider>));
   await vi.waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" }));
   expect(revealed[0]?.dataset.commentId).toBe("cmt_new");
@@ -510,17 +504,16 @@ it("keeps the timeline in the outer scroll flow and reveals sent comments", asyn
   scroll.mockRestore();
 });
 
-it("centers the revealed comment when posting from the workflow-only filter", async () => {
+it("reveals the posted comment without a filter switch", async () => {
   await setup("en");
-  await click(button(document, "Workflow activity"));
   const revealed: HTMLElement[] = [];
   const scroll = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) { revealed[0] = this as HTMLElement; });
   const fetch = globalThis.fetch as ReturnType<typeof vi.fn>;
   fetch.mockResolvedValueOnce(Response.json({ comment: { id: "cmt_human" } }));
-  await changeDraft(composer(), "From flow");
+  await changeDraft(composer(), "From comments");
   await click(button(document, "Post comment"));
-  await vi.waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: "center", inline: "nearest" }));
-  expect(button(document, "All").getAttribute("aria-pressed")).toBe("true");
+  await vi.waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" }));
+  expect(document.querySelector(".seg")).toBeNull();
   expect(revealed[0]?.dataset.commentId).toBe("cmt_human");
   scroll.mockRestore();
 });
@@ -530,7 +523,6 @@ it.each([
   ["zh-CN", "编辑评论", "删除评论"],
 ] as const)("omits header edit and delete actions on all comments (%s)", async (language, edit, remove) => {
   const { human, agent, system } = await setup(language);
-  const flow = document.querySelector<HTMLElement>(".activity-flow")!;
   for (const row of [human, agent, system]) {
     const head = row.querySelector("header")!;
     expect(head.querySelector(".comment-actions")).toBeNull();
@@ -539,7 +531,6 @@ it.each([
     expect(row.querySelector(`button[aria-label="${remove}"]`)).toBeNull();
     expect(row.querySelector("textarea")).toBeNull();
   }
-  expect(flow.querySelector("button")).toBeNull();
   expect(document.querySelector(".comment-action-hint")).toBeNull();
   expect(document.querySelector('[role="dialog"]')).toBeNull();
 });

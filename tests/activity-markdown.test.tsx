@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { formatWhen } from "../client/src/lib/format.js";
 import { ActivityPanel } from "../client/src/views/detail/activity.js";
+import { ActivityLogSection } from "../client/src/views/detail/activity-log.js";
 import { ActivityMarkdown } from "../client/src/views/detail/activity-markdown.js";
 
 const commentAt = "2026-06-01T10:00:00.000Z";
@@ -115,16 +116,20 @@ it("keeps HTML, unsafe links, images and bare URLs inert inside table cells", as
 async function render(comment: string, flow = "打回到验收：请补证据") {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   view = createRoot(document.body.appendChild(document.createElement("div")));
-  await act(async () => view?.render(<ActivityPanel
-    taskId="tsk_1"
-    comments={[{
-      id: "cmt_1", taskId: "tsk_1", seq: 1, ref: "#C1", stageRunId: null, actorType: "human", actorName: "审阅者", body: comment, createdAt: commentAt,
-      kind: "note", status: null, scope: "task", scopeStageId: null, summary: comment.slice(0, 200), items: [], parentCommentId: null, targetItemId: null,
-      resolvedBy: null, resolvedAt: null, resolvedByCommentId: null, supersededByCommentId: null,
-    }]}
-    activity={[{ id: "act_1", taskId: "tsk_1", kind: "delivered", actorType: "agent", actorName: "实现代理", body: flow, createdAt: flowAt }]}
-    onChanged={() => undefined}
-  />));
+  await act(async () => view?.render(<>
+    <ActivityPanel
+      taskId="tsk_1"
+      comments={[{
+        id: "cmt_1", taskId: "tsk_1", seq: 1, ref: "#C1", stageRunId: null, actorType: "human", actorName: "审阅者", body: comment, createdAt: commentAt,
+        kind: "note", status: null, scope: "task", scopeStageId: null, summary: comment.slice(0, 200), items: [], parentCommentId: null, targetItemId: null,
+        resolvedBy: null, resolvedAt: null, resolvedByCommentId: null, supersededByCommentId: null,
+      }]}
+      onChanged={() => undefined}
+    />
+    <ActivityLogSection activity={[{ id: "act_1", taskId: "tsk_1", kind: "delivered", actorType: "agent", actorName: "实现代理", body: flow, createdAt: flowAt }]} />
+  </>));
+  const logToggle = document.querySelector<HTMLElement>(".activity-log > summary");
+  if (logToggle) await act(async () => logToggle.click());
   const toggle = document.querySelector<HTMLElement>("article.activity-entry .comment-collapse summary");
   if (toggle) await act(async () => toggle.click());
   return [...document.querySelectorAll("article")];

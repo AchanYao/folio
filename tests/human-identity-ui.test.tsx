@@ -5,6 +5,7 @@ import { afterEach, expect, it } from "vitest";
 import { LANGUAGE_STORAGE_KEY, LanguageProvider } from "../client/src/lib/language.js";
 import { formatWhen } from "../client/src/lib/format.js";
 import { ActivityPanel } from "../client/src/views/detail/activity.js";
+import { ActivityLogSection } from "../client/src/views/detail/activity-log.js";
 
 const at = "2026-06-01T10:00:00.000Z";
 let view: Root | undefined;
@@ -28,14 +29,15 @@ it.each(["zh-CN", "en"] as const)("shows the human signature User unchanged in %
           kind: "note", status: null, scope: "task", scopeStageId: null, summary: "请看", items: [], parentCommentId: null, targetItemId: null,
           resolvedBy: null, resolvedAt: null, resolvedByCommentId: null, supersededByCommentId: null,
         }]}
-        activity={[
-          { id: "act_agent", taskId: "tsk_1", kind: "delivered", actorType: "agent", actorName: "记录员", body: "已交付", createdAt: at },
-          { id: "act_system", taskId: "tsk_1", kind: "delivered", actorType: "system", actorName: "Folio", body: "系统记录", createdAt: at },
-        ]}
         onChanged={() => undefined}
       />
+      <ActivityLogSection activity={[
+        { id: "act_agent", taskId: "tsk_1", kind: "delivered", actorType: "agent", actorName: "记录员", body: "已交付", createdAt: at },
+        { id: "act_system", taskId: "tsk_1", kind: "delivered", actorType: "system", actorName: "Folio", body: "系统记录", createdAt: at },
+      ]} />
     </LanguageProvider>,
   ));
+  await act(async () => document.querySelector<HTMLElement>(".activity-log > summary")?.click());
   const comment = language === "zh-CN" ? "人工" : "Human";
   const flow = language === "zh-CN" ? "流程" : "Workflow";
   expect([...document.querySelectorAll(".comment-meta")].map((node) => node.textContent)).toEqual([

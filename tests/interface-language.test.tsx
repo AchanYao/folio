@@ -334,7 +334,7 @@ it("localizes task comments, links and attachment errors without changing draft 
   root = createRoot(host);
   await act(async () => root!.render(<LanguageProvider>
     <LanguageSelect />
-    <ActivityPanel taskId={attachment.taskId} comments={[]} activity={[]} onChanged={() => {}} />
+    <ActivityPanel taskId={attachment.taskId} comments={[]} onChanged={() => {}} />
     <LinksPanel taskId={attachment.taskId} links={[]} stages={[]} onOpen={() => {}} onChanged={async () => {}} />
     <FilesPanel taskId={attachment.taskId} attachments={[attachment]} artifacts={[]} onChanged={() => {}} />
   </LanguageProvider>));

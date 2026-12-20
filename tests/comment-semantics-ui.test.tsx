@@ -43,7 +43,7 @@ async function setup(comments: CommentDto[], options: { readOnly?: boolean } = {
   document.body.append(host);
   root = createRoot(host);
   await act(async () => root?.render(<LanguageProvider><ActivityPanel
-    taskId={taskId} comments={comments} activity={[]} stages={[
+    taskId={taskId} comments={comments} stages={[
       { id: "stg_1", name: "实现", kind: "agent", position: 0 },
       { id: "stg_2", name: "复核", kind: "agent", position: 1 },
     ]} commentStageIds={["stg_1"]} readOnly={options.readOnly} onChanged={onChanged}

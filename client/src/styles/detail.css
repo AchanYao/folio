@@ -47,6 +47,36 @@
 .activity-entry[data-actor-kind="human"] { background: hsl(var(--accent) / .45); }
 .activity-entry[data-first-in-group="false"] { border-top-left-radius: calc(var(--radius) - 2px); border-top-right-radius: calc(var(--radius) - 2px); }
 .activity-role { vertical-align: baseline; }
+.activity-log {
+  width: 100%;
+  min-width: 0;
+  background: hsl(var(--background));
+}
+.activity-log > .ui-disclosure-summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 2px;
+}
+.activity-log > .ui-disclosure-summary .ui-disclosure-meta {
+  margin-left: 0;
+  justify-self: end;
+  flex: initial;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.activity-log > .ui-disclosure-body {
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+}
+.activity-log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
 .activity-flow {
   width: 100%;
   min-width: 0;
@@ -98,24 +128,30 @@
   font-variant-numeric: tabular-nums;
 }
 @media (max-width: 680px) {
+  .activity-log > .ui-disclosure-summary,
   .activity-flow-fold > .ui-disclosure-summary {
     grid-template-columns: auto minmax(0, 1fr);
     align-items: start;
     padding-block: 8px;
   }
+  .activity-log .ui-disclosure-chevron,
   .activity-flow-fold .ui-disclosure-chevron { margin-top: 2px; }
+  .activity-log > .ui-disclosure-summary .ui-disclosure-meta,
   .activity-flow-fold .ui-disclosure-meta {
     grid-column: 2;
     justify-self: start;
   }
 }
 @container task-detail (max-width: 680px) {
+  .activity-log > .ui-disclosure-summary,
   .activity-flow-fold > .ui-disclosure-summary {
     grid-template-columns: auto minmax(0, 1fr);
     align-items: start;
     padding-block: 8px;
   }
+  .activity-log .ui-disclosure-chevron,
   .activity-flow-fold .ui-disclosure-chevron { margin-top: 2px; }
+  .activity-log > .ui-disclosure-summary .ui-disclosure-meta,
   .activity-flow-fold .ui-disclosure-meta {
     grid-column: 2;
     justify-self: start;
@@ -332,6 +368,8 @@
 .comment-intent-field .ui-select { min-width: 6.5rem; }
 @media (max-width: 960px), (any-pointer: coarse) {
   .activity-open-queue > .ui-disclosure-summary { min-height: 44px; }
+  .activity-log > .ui-disclosure-summary,
+  .activity-log .inbox-earlier,
   .activity-flow-fold > .ui-disclosure-summary,
   .activity-flow-delivery > .ui-disclosure-summary { min-height: 44px; }
   .comment-item-actions,

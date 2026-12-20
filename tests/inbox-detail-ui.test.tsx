@@ -462,7 +462,7 @@ it("loads earlier activity in batches and defers offscreen attachment bytes", as
   document.body.append(host);
   root = createRoot(host);
   await act(async () => root?.render(
-    <ActivityPanel taskId="tsk_1" comments={comments} activity={[]} onChanged={() => {}} />,
+    <ActivityPanel taskId="tsk_1" comments={comments} onChanged={() => {}} />,
   ));
   expect(document.querySelectorAll(".activity-entry")).toHaveLength(20);
   expect(document.querySelector(".inbox-earlier")?.textContent).toContain("还有 4 条");
@@ -472,7 +472,7 @@ it("loads earlier activity in batches and defers offscreen attachment bytes", as
   Object.defineProperty(host, "scrollHeight", { configurable: true, get: () => (heightReads++ === 0 ? 900 : 1200) });
   host.scrollTop = 30;
   const extra = [...comments, { ...comments[0]!, id: "cmt_extra", body: "后来的记录", createdAt: "2026-12-14T01:00:00.000Z" }];
-  await act(async () => root?.render(<ActivityPanel taskId="tsk_1" comments={extra} activity={[]} onChanged={() => {}} />));
+  await act(async () => root?.render(<ActivityPanel taskId="tsk_1" comments={extra} onChanged={() => {}} />));
   expect(host.scrollTop).toBe(30);
   heightReads = 0;
   await act(async () => document.querySelector<HTMLButtonElement>(".inbox-earlier")?.click());

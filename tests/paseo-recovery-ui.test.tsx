@@ -178,13 +178,22 @@ describe("paseo recovery ui", () => {
       children: [createElement(LanguageSelect, { key: "language" }), createElement(TaskDetail, { key: "detail", ...props() })],
     })); });
     const select = document.querySelector<HTMLSelectElement>(".language-select")!;
+    await act(async () => {
+      document.querySelectorAll<HTMLButtonElement>(".task-detail-tabs [role='tab']")[3]?.click();
+    });
+    await act(async () => {
+      document.querySelector<HTMLElement>(".activity-log > summary")?.click();
+    });
+    await act(async () => {
+      document.querySelector<HTMLElement>(".activity-flow-fold > summary")?.click();
+    });
     for (const [language, help] of [["en", "Continue in Paseo"], ["zh-CN", "可在 Paseo 继续对话"]]) {
       await act(async () => {
         select.value = language!;
         select.dispatchEvent(new Event("change", { bubbles: true }));
       });
       expect(document.querySelector(".decision-panel")?.textContent).toContain(help);
-      expect(document.querySelector(".activity article p")?.textContent).toBe(raw);
+      expect(document.querySelector(".activity-log article p")?.textContent).toBe(raw);
     }
   });
 
@@ -372,7 +381,15 @@ describe("paseo recovery ui", () => {
     expect(panel.querySelector(".raw-diagnostic pre")?.textContent).toBe(rawError);
     expect(panel.textContent).toContain("If this Workspace was archived in Paseo, restore it there before sending back the current stage.");
     expect(panel.textContent).not.toContain("先在 Paseo 恢复");
-    if (format === "legacy") expect(document.querySelector(".activity")?.textContent).toContain(oldHelp);
+    if (format === "legacy") {
+      await act(async () => {
+        document.querySelectorAll<HTMLButtonElement>(".task-detail-tabs [role='tab']")[3]?.click();
+      });
+      await act(async () => {
+        document.querySelector<HTMLElement>(".activity-log > summary")?.click();
+      });
+      expect(document.querySelector(".activity-log")?.textContent).toContain(oldHelp);
+    }
     expect(button("Send back").disabled).toBe(false);
     const select = document.querySelector<HTMLSelectElement>(".language-select")!;
     await act(async () => {
@@ -382,7 +399,7 @@ describe("paseo recovery ui", () => {
     expect(panel.querySelector(".raw-diagnostic pre")?.textContent).toBe(rawError);
     expect(panel.textContent).toContain("请先在 Paseo 恢复后再打回当前阶段重做。");
     expect(panel.textContent).not.toContain(oldHelp);
-    if (format === "legacy") expect(document.querySelector(".activity")?.textContent).toContain(oldHelp);
+    if (format === "legacy") expect(document.querySelector(".activity-log")?.textContent).toContain(oldHelp);
     expect(button("打回重做").disabled).toBe(false);
   });
 
