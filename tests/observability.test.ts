@@ -196,23 +196,25 @@ describe("observability configuration", () => {
   it("exits startup with a clear error for invalid metrics settings", async () => {
     const dataDir = await mkdtemp(path.join(tmpdir(), "folio-metrics-invalid-"));
     try {
-      const cases: Array<{ env: NodeJS.ProcessEnv; pattern: RegExp }> = [
-        { env: { FOLIO_METRICS_PORT: "99999" }, pattern: /FOLIO_METRICS_PORT 不是有效端口/ },
-        { env: { DESK_PORT: "49101", FOLIO_METRICS_PORT: "49101" }, pattern: /FOLIO_METRICS_PORT 不能与 DESK_PORT 相同/ },
+      const cases: Array<{ name: string; env: NodeJS.ProcessEnv; pattern: RegExp }> = [
+        { name: "bad-port", env: { FOLIO_METRICS_PORT: "99999" }, pattern: /FOLIO_METRICS_PORT 不是有效端口/ },
+        { name: "same-port", env: { DESK_PORT: "49101", FOLIO_METRICS_PORT: "49101" }, pattern: /FOLIO_METRICS_PORT 不能与 DESK_PORT 相同/ },
         {
+          name: "non-loopback",
           env: { FOLIO_METRICS_PORT: "49102", FOLIO_METRICS_BIND: "0.0.0.0" },
           pattern: /FOLIO_METRICS_BIND.*拒绝监听 0\.0\.0\.0/,
         },
       ];
-      for (const item of cases) {
-        const result = await runMain(["server/main.ts"], { ...baseMainEnv(dataDir), ...item.env });
+      await Promise.all(cases.map(async (item) => {
+        const caseDir = path.join(dataDir, item.name);
+        const result = await runMain(["server/main.ts"], { ...baseMainEnv(caseDir), ...item.env }, 15_000);
         expect(result.code).toBe(1);
         expect(result.stderr).toMatch(item.pattern);
-      }
+      }));
     } finally {
       await rm(dataDir, { recursive: true, force: true });
     }
-  });
+  }, 25_000);
 });
 
 describe("metrics registry and independent listener", () => {

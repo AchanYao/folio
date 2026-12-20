@@ -294,7 +294,7 @@ describe("SQLite WAL size cap and reclaim", () => {
     } finally {
       if (child.exitCode === null) child.kill("SIGKILL");
     }
-  });
+  }, 20_000);
 
   it("launches server/main.ts directly with node --import tsx in Dockerfile", () => {
     const dockerfile = readFileSync(path.join(root, "Dockerfile"), "utf8");

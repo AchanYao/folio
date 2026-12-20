@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,12 +7,51 @@ import { afterAll, describe, expect, it } from "vitest";
 const root = path.resolve(import.meta.dirname, "..");
 const tscBin = path.join(root, "node_modules", "typescript", "bin", "tsc");
 
-function runTsc(cwd: string, args: string[]) {
-  return spawnSync(process.execPath, [tscBin, ...args], {
+type TscResult = { status: number | null; stdout: string; stderr: string };
+
+function runTsc(cwd: string, args: string[]): TscResult {
+  const result = spawnSync(process.execPath, [tscBin, ...args], {
     cwd,
     encoding: "utf8",
     timeout: 60_000,
   });
+  return { status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
+}
+
+function runTscAsync(cwd: string, args: string[]): Promise<TscResult> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [tscBin, ...args], {
+      cwd,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      child.kill("SIGKILL");
+      reject(new Error(`tsc timed out: ${args.join(" ")}`));
+    }, 60_000);
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => { stdout += chunk; });
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr += chunk; });
+    child.once("error", (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.once("close", (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ status: code, stdout, stderr });
+    });
+  });
+}
+
+function escapeRegExp(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function normalizePosix(p: string) {
@@ -115,14 +154,9 @@ describe("container typecheck gate", () => {
     expect(shown.compilerOptions.noEmit).toBe(true);
     expect(shown.compilerOptions.strict).toBe(true);
 
-    const listResult = runTsc(root, ["-p", "tsconfig.build.json", "--listFilesOnly"]);
-    expect(listResult.status, listResult.stderr || listResult.stdout).toBe(0);
     const rootPosix = normalizePosix(root);
-    const projectFiles = listResult.stdout
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .map(normalizePosix)
+    const projectFiles = shown.files
+      .map((file) => normalizePosix(path.resolve(root, file)))
       .filter((file) => file.startsWith(`${rootPosix}/`) && !file.includes("/node_modules/"))
       .map((file) => file.slice(rootPosix.length + 1));
 
@@ -135,12 +169,36 @@ describe("container typecheck gate", () => {
     expect(projectFiles).not.toContain("vitest.config.ts");
   });
 
-  it("passes on clean tree, blocks server/shared/client/cli type errors, and ignores tests-only errors", { timeout: 120_000 }, () => {
+  it("passes on clean tree, blocks server/shared/client/cli type errors, and ignores tests-only errors", { timeout: 120_000 }, async () => {
     const dir = createIsolatedCopy();
     tempDirs.push(dir);
 
-    const clean = runTsc(dir, ["-p", "tsconfig.build.json", "--noEmit"]);
-    expect(clean.status, clean.stdout + clean.stderr).toBe(0);
+    const tsBuildInfoFile = path.join(dir, ".tsconfig.build.tsbuildinfo");
+    const buildArgs = ["-p", "tsconfig.build.json", "--noEmit", "--incremental", "--tsBuildInfoFile", tsBuildInfoFile];
+
+    const testProbe = "tests/__typecheck_gate_probe.ts";
+    fs.writeFileSync(
+      path.join(dir, testProbe),
+      "export const brokenTestFixture: number = \"stale-fixture\";\n",
+      "utf8",
+    );
+
+    const [buildWithTestError, fullWithTestError] = os.availableParallelism() > 2
+      ? await Promise.all([
+        runTscAsync(dir, buildArgs),
+        runTscAsync(dir, ["-p", "tsconfig.json", "--noEmit"]),
+      ])
+      : [
+        runTsc(dir, buildArgs),
+        runTsc(dir, ["-p", "tsconfig.json", "--noEmit"]),
+      ];
+
+    // Proves both that the clean runtime/build tree passes and that tests-only errors are ignored.
+    expect(buildWithTestError.status, buildWithTestError.stdout + buildWithTestError.stderr).toBe(0);
+
+    const fullOutput = fullWithTestError.stdout + fullWithTestError.stderr;
+    expect(fullWithTestError.status).not.toBe(0);
+    expect(fullOutput).toMatch(new RegExp(`${escapeRegExp(testProbe)}.*error TS2322:`));
 
     const runtimeProbes: Array<{ relPath: string; content: string; code: string }> = [
       {
@@ -190,30 +248,12 @@ describe("container typecheck gate", () => {
       fs.writeFileSync(path.join(dir, probe.relPath), probe.content, "utf8");
     }
 
-    const withRuntimeErrors = runTsc(dir, ["-p", "tsconfig.build.json", "--noEmit"]);
+    const withRuntimeErrors = runTsc(dir, buildArgs);
     const runtimeOutput = withRuntimeErrors.stdout + withRuntimeErrors.stderr;
     expect(withRuntimeErrors.status).not.toBe(0);
     for (const probe of runtimeProbes) {
-      expect(runtimeOutput).toMatch(new RegExp(`${probe.relPath}.*error ${probe.code}:`));
+      expect(runtimeOutput).toMatch(new RegExp(`${escapeRegExp(probe.relPath)}.*error ${probe.code}:`));
     }
-
-    for (const probe of runtimeProbes) {
-      fs.rmSync(path.join(dir, probe.relPath), { force: true });
-    }
-
-    const testProbe = "tests/__typecheck_gate_probe.ts";
-    fs.writeFileSync(
-      path.join(dir, testProbe),
-      "export const brokenTestFixture: number = \"stale-fixture\";\n",
-      "utf8",
-    );
-
-    const buildWithTestError = runTsc(dir, ["-p", "tsconfig.build.json", "--noEmit"]);
-    expect(buildWithTestError.status, buildWithTestError.stdout + buildWithTestError.stderr).toBe(0);
-
-    const fullWithTestError = runTsc(dir, ["-p", "tsconfig.json", "--noEmit"]);
-    const fullOutput = fullWithTestError.stdout + fullWithTestError.stderr;
-    expect(fullWithTestError.status).not.toBe(0);
-    expect(fullOutput).toMatch(/tests\/__typecheck_gate_probe\.ts.*error TS2322:/);
+    expect(runtimeOutput).not.toContain(testProbe);
   });
 });

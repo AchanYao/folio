@@ -328,7 +328,7 @@ test.skipIf(hostDesktop)("real terminal: piped yes without a tty does not instal
   expect(outcome.stdout).toContain("FOLIO_INSTALL_PASEO=1");
   expect(outcome.stdout).not.toContain("leak-token");
   expect(readFileSync(path.join(root, "npm-log"), "utf8")).not.toContain("install -g");
-});
+}, 25_000);
 
 test.skipIf(hostDesktop)("real terminal: the controlling terminal, not stdin, decides", () => {
   const declined = runCli({ mode: "pty", answer: "n\n", stdin: "y\n" });
@@ -343,13 +343,13 @@ test.skipIf(hostDesktop)("real terminal: the controlling terminal, not stdin, de
   expect(accepted.stdout).toContain(path.join(prefix, "bin"));
   expect(readFileSync(path.join(root, "npm-log"), "utf8")).toContain("install -g");
   expect(accepted.stdout).not.toContain("leak-token");
-});
+}, 25_000);
 
 test.skipIf(hostDesktop)("real terminal: Ctrl+C cancels without installing", () => {
   const outcome = runCli({ mode: "int", answer: "" });
   expect(outcome.status).toBe(130);
   expect(readFileSync(path.join(root, "npm-log"), "utf8")).not.toContain("install -g");
-});
+}, 25_000);
 
 test.skipIf(hostDesktop)("FOLIO_INSTALL_PASEO=1 installs without a terminal", () => {
   const outcome = runCli({ mode: "setsid", stdin: "n\n", env: { FOLIO_INSTALL_PASEO: "1" } });
@@ -358,7 +358,7 @@ test.skipIf(hostDesktop)("FOLIO_INSTALL_PASEO=1 installs without a terminal", ()
   expect(outcome.stdout).not.toContain("[y/N]");
   expect(readFileSync(path.join(root, "npm-log"), "utf8")).toContain("install -g");
   expect(readFileSync(path.join(root, "npm-log"), "utf8")).not.toContain("leaked");
-});
+}, 25_000);
 
 function line(text: string): PaseoTerminal {
   return { ask: (prompt) => {

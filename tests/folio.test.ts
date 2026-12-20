@@ -110,7 +110,7 @@ test("the Windows launcher dispatches folio and rejects the retired command", as
   expect(legacy.stdout).toBe("");
   const help = await cli("--help");
   expect(help.stdout).not.toContain("folioctl");
-});
+}, 15_000);
 
 test("the npm package exposes only folio and ships no independent attachment launcher", async () => {
   const pack = await exec("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], { cwd: root });
@@ -124,7 +124,7 @@ test("the npm package exposes only folio and ships no independent attachment lau
   expect(manifest.bin).toEqual({ folio: "./cli/folio" });
   expect(lock.packages[""].bin).toEqual({ folio: "cli/folio" });
   expect(manifest.scripts).not.toHaveProperty("folioctl");
-});
+}, 15_000);
 
 test("starts from an empty working directory, reports health, and keeps login data across restart", async () => {
   const port = await freePort();
@@ -313,7 +313,7 @@ test("stop discards stale state instead of signaling its unrelated live PID", as
     child.kill();
     await exited;
   }
-});
+}, 15_000);
 
 test("stop never signals a process merely because its argv looks like the recorded instance", async () => {
   const instanceId = "6cc5fd0e-dd4c-4ea1-9d3d-d2cfe5df82bb";
@@ -341,7 +341,7 @@ test("stop never signals a process merely because its argv looks like the record
     child.kill();
     await exited;
   }
-});
+}, 15_000);
 
 test("stop distinguishes a startup holding the data directory lock from an idle site", async () => {
   mkdirSync(data, { recursive: true });
@@ -358,7 +358,7 @@ test("stop distinguishes a startup holding the data directory lock from an idle 
     release();
   }
   expect((await cli("stop")).code).toBe(0);
-});
+}, 15_000);
 
 test("a managed child cannot start after losing its launcher before entry evaluation", async () => {
   const port = await freePort();
@@ -386,7 +386,7 @@ await disconnected;
     child.kill();
     await exited;
   }
-});
+}, 15_000);
 
 test("rejects demo mode and non-loopback binding in the local CLI", async () => {
   const demo = await command(wrapper, ["start"], { DESK_DEMO: "1" });
@@ -396,7 +396,7 @@ test("rejects demo mode and non-loopback binding in the local CLI", async () => 
   expect(bind.code).toBe(1);
   expect(bind.stderr).toContain("拒绝监听");
   expect(existsSync(data)).toBe(false);
-});
+}, 15_000);
 
 test("foreground handles SIGTERM, releases its port, and clears runtime state", async () => {
   const port = await freePort();

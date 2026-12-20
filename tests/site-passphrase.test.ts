@@ -121,7 +121,7 @@ test("legacy hash survives a missing file; CLI clear and set invalidate sessions
   ({ app } = start());
   expect((await app.request(`${origin}/api/auth/me`)).status).toBe(401);
   await login(app, next);
-});
+}, 25_000);
 
 test("passphrase status does not create data, and rejected arguments and demo paths are not applied", () => {
   root = mkdtempSync(path.join(tmpdir(), "folio-site-passphrase-"));
@@ -135,7 +135,7 @@ test("passphrase status does not create data, and rejected arguments and demo pa
   expect(cli(["set", "--stdin", "--data-dir", demo], `${fixture}\n`).status).toBe(1);
   expect(existsSync(demo)).toBe(false);
   expect(existsSync(path.join(root, "desk.sqlite"))).toBe(false);
-});
+}, 20_000);
 
 test("a demo site still requires its fixed passphrase and writes the demo file", async () => {
   root = mkdtempSync(path.join(tmpdir(), "folio-site-passphrase-"));

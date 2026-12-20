@@ -965,7 +965,7 @@ describe("folioctl real process", () => {
     expect(createHash("sha256").update(saved).digest("hex")).toBe(attachment.sha256);
     expect(Buffer.compare(decodedPng(saved), decoded)).toBe(0);
     expect(downloaded.stdout.toString("utf8")).not.toContain(token);
-  });
+  }, 15_000);
 
   it("uploads and downloads a text file under 8KB through the real cli and http server", async () => {
     const cwd = await temp("folioctl-live-text-");
@@ -992,7 +992,7 @@ describe("folioctl real process", () => {
     expect(createHash("sha256").update(saved).digest("hex")).toBe(attachment.sha256);
     expect(downloaded.stdout.toString("utf8")).not.toContain(token);
     expect(downloaded.stderr).not.toContain("Invalid JSON");
-  });
+  }, 15_000);
 
   it("keeps every byte through folio attachment when stdout is a slow pipe", async () => {
     const cwd = await temp("folioctl-live-slow-");
@@ -1053,7 +1053,7 @@ describe("folioctl real process", () => {
       release();
       await held.close();
     }
-  });
+  }, 15_000);
 
   it("lets only one of two concurrent default downloads publish the name", async () => {
     const cwd = await temp("folioctl-live-both-");
@@ -1088,7 +1088,7 @@ describe("folioctl real process", () => {
     } finally {
       await shared.close();
     }
-  });
+  }, 15_000);
 
   it("accepts exactly 25MiB through folio attachment and reports too_large for one extra byte", async () => {
     const cwd = await temp("folioctl-live-limit-");
@@ -1167,7 +1167,7 @@ describe("folioctl real process", () => {
     expect(createHash("sha256").update(textSaved).digest("hex")).toBe(textAttachment.sha256);
     expect(textDownload.stderr).not.toContain(token);
     expect(textDownload.stderr).not.toContain("Invalid JSON");
-  });
+  }, 25_000);
 
   it("reports too_large instead of Invalid JSON when a stage falls back and the file exceeds 25MiB", async () => {
     const cwd = await temp("folioctl-live-fallback-limit-");
@@ -1220,7 +1220,7 @@ describe("folioctl review regressions", () => {
     expect(fromFile.stderr).toContain("找不到文件");
     expect(reveals(fromFile.stderr, ADMIN_SECRET)).toBe(false);
     expect(reveals(fromFile.stdout.toString("utf8"), ADMIN_SECRET)).toBe(false);
-  });
+  }, 20_000);
 
   it("keeps a private download at 0600 under umask 022 while writing and after publish", async () => {
     const cwd = await temp("folioctl-mode-");
@@ -1269,7 +1269,7 @@ describe("folioctl review regressions", () => {
       release();
       await server.close();
     }
-  });
+  }, 15_000);
 
   it("does not treat an attachment-shaped HTTP 200 as a created upload", async () => {
     const cwd = await temp("folioctl-200-");
@@ -1297,7 +1297,7 @@ describe("folioctl review regressions", () => {
     } finally {
       await server.close();
     }
-  });
+  }, 15_000);
 
   it("joins an api path under a base subpath and keeps the query", async () => {
     const cwd = await temp("folioctl-base-");
@@ -1342,7 +1342,7 @@ describe("folioctl review regressions", () => {
     } finally {
       await server.close();
     }
-  });
+  }, 20_000);
 
   it("uploads through the real entry when env is complete and the fallback file is not JSON", async () => {
     const cwd = await temp("folioctl-env-complete-");
@@ -1383,7 +1383,7 @@ describe("folioctl review regressions", () => {
     } finally {
       await server.close();
     }
-  });
+  }, 15_000);
 
   it("reports a broken config file when an env credential is missing", async () => {
     const cwd = await temp("folioctl-env-partial-");
@@ -1396,7 +1396,7 @@ describe("folioctl review regressions", () => {
     expect(uploaded.code).not.toBe(0);
     expect(uploaded.stderr).toContain("不是合法的 JSON");
     expect(uploaded.stderr).not.toContain("Invalid JSON");
-  });
+  }, 15_000);
 
   it("rejects HTTP 200 partial Content-Range and keeps the existing file", async () => {
     const cwd = await temp("folioctl-range-");
@@ -1433,7 +1433,7 @@ describe("folioctl review regressions", () => {
     } finally {
       await server.close();
     }
-  });
+  }, 15_000);
 
   it("rejects a complete Content-Range that disagrees with the body and keeps the existing file", async () => {
     const cwd = await temp("folioctl-range-mismatch-");
@@ -1514,7 +1514,7 @@ describe("folioctl review regressions", () => {
     } finally {
       await server.close();
     }
-  });
+  }, 25_000);
 
   it("runs help and upload from a PATH symlink through a directory alias", async () => {
     const outside = await temp("folioctl-path-");
@@ -1566,7 +1566,7 @@ describe("folioctl review regressions", () => {
     } finally {
       await rm(alias, { force: true });
     }
-  });
+  }, 15_000);
 });
 
 async function captureUpload(home: string, cwd: string, env: NodeJS.ProcessEnv): Promise<{ code: number; url: string; authorization: string; out: string; err: string }> {

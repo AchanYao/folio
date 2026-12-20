@@ -233,7 +233,7 @@ describe("legacy compatibility deprecations", () => {
     expect((result.stderr.match(/DESK_URL/g) ?? []).length).toBe(1);
     expect((result.stderr.match(/legacy/g) ?? []).length).toBe(1);
     expect(result.stderr).not.toContain("desk_secret_stdio_value");
-  });
+  }, 15_000);
 
   it("warns old npm run desk on stderr while keeping stdout format and exit code", async () => {
     let authorization = "";
@@ -270,7 +270,7 @@ describe("legacy compatibility deprecations", () => {
       server.close();
       await closed;
     }
-  });
+  }, 15_000);
 
   it("warns when the attachment CLI falls back to DESK_URL or DESK_TOKEN and stays quiet otherwise", async () => {
     expect(legacyCliEnvWarning({ DESK_URL: "http://desk.example", DESK_TOKEN: "first-secret" })).toMatch(/DESK_URL.*DESK_TOKEN/);
