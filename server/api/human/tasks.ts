@@ -13,7 +13,7 @@ import { presentStageWait } from "../../domain/stage-waits.js";
 import { presentSetupProposal } from "../../domain/setup-proposal.js";
 import { canAcceptUnstagedTask, closedUpstreamTasks, humanAcceptanceAction, isBlockSatisfied, observedPermissions } from "../../domain/workflow/rules.js";
 import { httpError } from "../../errors.js";
-import { optionalId, requiredRunId, text } from "../../http/validate.js";
+import { artifactHref, optionalId, requiredRunId, text } from "../../http/validate.js";
 import { presentActivity, presentArtifact, presentAssociation, presentAttachSession, presentAttachment, presentCloseTaskResult, presentComment, presentDispatch, presentStageRun, presentTask, presentTaskStage } from "../present.js";
 import { resolveCurrentWorkspace } from "../../paseo/current-workspace.js";
 import { resolveLatestHistoricalAgent, resolveStageRunAgentUrl } from "../../paseo/historical-agent.js";
@@ -151,7 +151,7 @@ export function mountHumanTasksApi(app: Hono<AppEnv>, opts: FolioAppOptions, wai
     const id = c.req.param("id");
     const body = await readBody(c);
     const label = text(body.label, "产物名称", 1, 120);
-    const href = hrefOf(body.href);
+    const href = artifactHref(body.href);
     const row = opts.store.transaction(() => {
       const task = requireTask(opts.store, id);
       assertTaskNotClosed(task);
@@ -360,12 +360,12 @@ function presentListedTask(store: FolioStore, row: TaskRow, currentAgent: TaskCu
   };
 }
 
-function insertArtifact(store: FolioStore, taskId: string, body: Record<string, unknown>, createdBy: string) {
+function insertArtifact(store: FolioStore, taskId: string, artifact: { label: string; href: string }, createdBy: string) {
   const row = {
     id: newId("art"),
     task_id: taskId,
-    label: text(body.label, "产物名称", 1, 120),
-    href: hrefOf(body.href),
+    label: artifact.label,
+    href: artifact.href,
     created_by: createdBy,
     created_at: new Date().toISOString(),
   };
@@ -377,13 +377,4 @@ function optionalTemplateId(value: unknown): string | null | undefined {
   if (value === undefined) return undefined;
   if (value === null) return null;
   return text(value, "模板", 1, 80);
-}
-
-function hrefOf(value: unknown): string {
-  const href = text(value, "链接", 1, 2000);
-  if ([...href].some((char) => char.charCodeAt(0) < 32)) throw httpError(400, "bad_href", "link.bad_href_control");
-  if (/^[a-z][a-z0-9+.-]*:/i.test(href) && !/^https?:/i.test(href)) {
-    throw httpError(400, "bad_href", "link.bad_href_scheme");
-  }
-  return href;
 }

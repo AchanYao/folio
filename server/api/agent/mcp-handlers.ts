@@ -41,7 +41,7 @@ import { dispatchContext } from "../../domain/task-dispatch-context.js";
 import { readDispatchConfig, saveDispatchConfig } from "../../dispatch-settings.js";
 import { assertDispatchAdminActor, assertDispatchRunActor, dispatchConnectionStatus } from "./dispatch-access.js";
 import { httpError } from "../../errors.js";
-import { requiredText } from "../../http/validate.js";
+import { artifactHref, requiredText, text } from "../../http/validate.js";
 import {
   presentArtifact,
   presentCloseTaskResult,
@@ -314,8 +314,8 @@ function addArtifact(store: FolioStore, actor: FolioActor, taskId: string, body:
     const row = {
       id: newId("art"),
       task_id: task.id,
-      label: requiredText(body.label, "产物名称"),
-      href: hrefOf(body.href),
+      label: text(body.label, "产物名称", 1, 120),
+      href: artifactHref(body.href),
       created_by: actor.name,
       created_at: new Date().toISOString(),
     };
@@ -362,11 +362,4 @@ function optional(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
   return trimmed ? trimmed : undefined;
-}
-
-function hrefOf(value: unknown): string {
-  const href = requiredText(value, "链接");
-  if ([...href].some((char) => char.charCodeAt(0) < 32)) throw httpError(400, "bad_href", "link.bad_href_control");
-  if (/^[a-z][a-z0-9+.-]*:/i.test(href) && !/^https?:/i.test(href)) throw httpError(400, "bad_href", "link.bad_href_scheme");
-  return href;
 }

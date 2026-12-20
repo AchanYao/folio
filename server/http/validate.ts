@@ -65,6 +65,23 @@ export function optionalNextAction(value: unknown): string | undefined {
   return value === undefined ? undefined : text(value, "下一步", 0, 500);
 }
 
+/** Accepts http(s) URLs, Windows drive-letter absolute paths, and scheme-less local/UNC paths. */
+export function artifactHref(value: unknown): string {
+  const href = text(value, "链接", 1, 2000);
+  if ([...href].some((char) => {
+    const code = char.charCodeAt(0);
+    return code < 32 || code === 127;
+  })) {
+    throw httpError(400, "bad_href", "link.bad_href_control");
+  }
+  const isWindowsDrivePath = /^[a-z]:[\\/]/i.test(href);
+  const isHttpUrl = /^https?:\/\//i.test(href);
+  if (/^[a-z][a-z0-9+.-]*:/i.test(href) && !isHttpUrl && !isWindowsDrivePath) {
+    throw httpError(400, "bad_href", "link.bad_href_scheme");
+  }
+  return href;
+}
+
 /** The explicit English override the setup wizard and diagnostics keep sending. */
 function english(options: { english?: boolean } | undefined, englishMessage: string) {
   return options?.english === true ? { englishMessage } : undefined;

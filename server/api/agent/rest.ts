@@ -46,7 +46,7 @@ import {
 import { hashToken, newId } from "../../crypto.js";
 import type { FolioStore } from "../../store/index.js";
 import { HttpError, httpError } from "../../errors.js";
-import { text } from "../../http/validate.js";
+import { artifactHref, text } from "../../http/validate.js";
 import { explainedToHttpError, readExplained } from "../../paseo/explain.js";
 import { readJsonObject } from "../../http-body.js";
 import { mountEventRoutes, type EventApiOptions } from "../shared/events.js";
@@ -402,7 +402,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
         id: newId("art"),
         task_id: task.id,
         label: text(body.label, "产物名称", 1, 120),
-        href: hrefOf(body.href),
+        href: artifactHref(body.href),
         created_by: actor.name,
         created_at: new Date().toISOString(),
       };
@@ -754,13 +754,6 @@ async function readLoose(c: { req: { raw: Request } }): Promise<Record<string, u
     if (error instanceof HttpError && error.status === 413) throw error;
     return {};
   }
-}
-
-function hrefOf(value: unknown): string {
-  const href = text(value, "链接", 1, 2000);
-  if ([...href].some((char) => char.charCodeAt(0) < 32)) throw httpError(400, "bad_href", "link.bad_href_control");
-  if (/^[a-z][a-z0-9+.-]*:/i.test(href) && !/^https?:/i.test(href)) throw httpError(400, "bad_href", "link.bad_href_scheme");
-  return href;
 }
 
 function queryOf(value: string | undefined): string | undefined {
