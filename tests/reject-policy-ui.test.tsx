@@ -191,6 +191,10 @@ describe("reject policy ui", () => {
     await act(async () => { button("重置打回次数").click(); });
     expect(resets).toBe(1);
     expect(document.querySelector("form")).toBeNull();
+    const configDisclosure = document.querySelector<HTMLDetailsElement>(".stage-config-disclosure")!;
+    expect(configDisclosure.open).toBe(false);
+    await act(async () => { configDisclosure.querySelector("summary")!.click(); });
+    expect(configDisclosure.open).toBe(true);
     await act(async () => { button("编辑策略").click(); });
     expect(document.querySelectorAll("form input")).toHaveLength(2);
     expect(document.querySelector("form select")).toBeNull();

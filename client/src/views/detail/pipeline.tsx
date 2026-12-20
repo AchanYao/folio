@@ -19,7 +19,6 @@ export function Pipeline({
   currentRunId,
   featuredErrorRunId,
   autoRejectCount,
-  reuseStageAgent,
   maxRejects,
   onResetRejectCount,
   resetPending,
@@ -62,19 +61,23 @@ export function Pipeline({
   const featuredText = featured && ((featured.id !== featuredErrorRunId && featured.error) || featured.deliverySummary);
   const history = attempts.filter((run) => run.id !== featured?.id);
   const target = stages.find((stage) => stage.position === open.defaultRejectPosition);
+  const showRejectStatus = autoRejectCount > 0;
   return (
     <section className="console-frame" aria-label={t("workflowRun")}>
       <header className="console-top pipeline-top">
         <div className="chips"><strong>{t("workflowRun")}</strong><span className="tiny">{t("stageCount", stages.length)}</span>{customWorkflow ? <span className="tiny">{t("customWorkflow")}</span> : null}</div>
-        <div className="chips">
-          <span className="tiny" aria-live="polite">
-            {t("sendBacksUsed", autoRejectCount, maxRejects, rejectHardLimit(maxRejects))}
-            {autoRejectCount >= maxRejects && <span className="block">{t("sendBackGuidanceActive")}</span>}
-          </span>
-          {reuseStageAgent ? <span className="tiny">{t("stageAgentReuseStatus", t("stageAgentReuseOn"))}</span> : null}
-          {!readOnly && autoRejectCount > 0 && <Button type="button" variant="quiet" size="sm" disabled={resetPending} onClick={() => void onResetRejectCount()}>{t("resetSendBackCount")}</Button>}
-          {migrationAction}
-        </div>
+        {(showRejectStatus || migrationAction) && (
+          <div className="chips">
+            {showRejectStatus && (
+              <span className="tiny" aria-live="polite">
+                {t("sendBacksUsed", autoRejectCount, maxRejects, rejectHardLimit(maxRejects))}
+                {autoRejectCount >= maxRejects && <span className="block">{t("sendBackGuidanceActive")}</span>}
+              </span>
+            )}
+            {!readOnly && showRejectStatus && <Button type="button" variant="quiet" size="sm" disabled={resetPending} onClick={() => void onResetRejectCount()}>{t("resetSendBackCount")}</Button>}
+            {migrationAction}
+          </div>
+        )}
       </header>
       <div className="console-grid">
         <nav className="console-index" aria-label={t("workflowStages")}>
@@ -96,12 +99,22 @@ export function Pipeline({
               <Disclosure summary={t("runInformation")}><RunInfo run={featured} omit={featuredText} errorShownAbove={featured.id === featuredErrorRunId} agentLinkShownAbove={Boolean(featured.paseoAgentUrl)} /></Disclosure>
             </>}
           </div>}
-          <div className="console-block"><header><h4>{t("runHistory")}</h4><small>{t("attemptCount", history.length)}</small></header>
-            {history.length === 0 && <p className="tiny">{t("noPreviousAttemptsYet")}</p>}
-            {history.map((run) => <Disclosure className="history-run" key={run.id} summary={<><span className="mono">#{number(run.attempt)}</span>&#x3000;{runStatusLabel(run.status, language)}&#x3000;<span className="tiny">{run.provider}</span></>}><RunInfo run={run} errorShownAbove={run.id === featuredErrorRunId} /></Disclosure>)}
-          </div>
-          {open.kind === "agent" && <PolicySection stage={open} target={target?.name} onSave={onSavePolicy} readOnly={readOnly} />}
-          {open.kind === "agent" && <ConfiguredModels stage={open} />}
+          {history.length > 0 && (
+            <div className="console-block"><header><h4>{t("runHistory")}</h4><small>{t("attemptCount", history.length)}</small></header>
+              {history.map((run) => <Disclosure className="history-run" key={run.id} summary={<><span className="mono">#{number(run.attempt)}</span>&#x3000;{runStatusLabel(run.status, language)}&#x3000;<span className="tiny">{run.provider}</span></>}><RunInfo run={run} errorShownAbove={run.id === featuredErrorRunId} /></Disclosure>)}
+            </div>
+          )}
+          {open.kind === "agent" && (
+            <Disclosure
+              className="stage-config-disclosure"
+              defaultOpen={false}
+              summary={t("stageConfiguration")}
+              meta={<StageConfigurationMeta stage={open} />}
+            >
+              <PolicySection stage={open} target={target?.name} onSave={onSavePolicy} readOnly={readOnly} />
+              <ConfiguredModels stage={open} />
+            </Disclosure>
+          )}
           {onAttachStage && attachStageId === open.id ? (
             <div className="detail-actions"><Button type="button" variant="outline" size="sm" onClick={() => onAttachStage(open)}>{t("linkFreeSession")}</Button></div>
           ) : null}
@@ -227,4 +240,31 @@ function ConfiguredModels({ stage }: { stage: TaskStageDto }) {
   return <section className="console-block"><header><h4>{t("configuredModels")}</h4></header>
     {models.length === 0 ? <p className="tiny">{t("modelNotConfigured")}</p> : <dl className="read-values">{models.map((model, index) => <div key={`${model.provider}\0${model.modeId ?? ""}\0${model.thinkingOptionId ?? ""}\0${index}`}><dt>{index === 0 ? t("preferredModel") : t("fallbackModel", index)}</dt><dd className="mono break">{[model.provider, model.modeId, model.thinkingOptionId].filter(Boolean).join(" · ")}</dd></div>)}</dl>}
   </section>;
+}
+
+function StageConfigurationMeta({ stage }: { stage: TaskStageDto }) {
+  const t = useTranslator();
+  const first = stage.modelCandidates[0];
+  const modelText = first
+    ? [first.provider, first.modeId, first.thinkingOptionId].filter(Boolean).join(" · ")
+    : "";
+  const extraModels = stage.modelCandidates.length > 1 ? ` (+${stage.modelCandidates.length - 1})` : "";
+  const flags: string[] = [];
+  if (stage.allowAgentEditTask) flags.push(t("stagePolicyShortEditTask"));
+  if (stage.allowAgentSpawnTasks) flags.push(t("stagePolicyShortSpawnTasks"));
+  if (stage.allowAgentEditFutureStages) flags.push(t("stagePolicyShortEditFuture"));
+  if (stage.allowAgentSubmitSetupProposal) flags.push(t("stagePolicyShortSetupProposal"));
+  if (stage.concurrencyKey) {
+    flags.push(t("stagePolicyShortConcurrencyKey", stage.concurrencyKey, stage.maxConcurrency ?? 1));
+  } else if (stage.maxConcurrency != null) {
+    flags.push(t("stagePolicyShortConcurrency", stage.maxConcurrency));
+  }
+  if (!modelText && flags.length === 0) return <>{t("stageConfigurationDefault")}</>;
+  return (
+    <span className="stage-config-meta">
+      {modelText ? <span className="mono">{modelText}{extraModels}</span> : null}
+      {modelText && flags.length > 0 ? " · " : null}
+      {flags.length > 0 ? <span>{flags.join(" · ")}</span> : null}
+    </span>
+  );
 }

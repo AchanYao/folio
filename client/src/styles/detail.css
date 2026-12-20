@@ -58,6 +58,88 @@
   overflow-wrap: anywhere;
 }
 .activity-flow .comment-meta { text-align: left; }
+.activity-flow[data-tone="danger"] {
+  border-inline-start-color: hsl(var(--destructive));
+  background: hsl(var(--destructive-soft) / .45);
+}
+.activity-flow[data-tone="danger"] .comment-meta { color: hsl(var(--destructive)); }
+.activity-flow[data-tone="warning"] {
+  border-inline-start-color: hsl(var(--warning));
+  background: hsl(var(--warning-soft) / .45);
+}
+.activity-flow[data-tone="warning"] .comment-meta { color: hsl(var(--warning)); }
+.activity-flow-fold {
+  width: 100%;
+  min-width: 0;
+  background: hsl(var(--muted) / .35);
+}
+.activity-flow-fold > .ui-disclosure-summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 2px;
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  color: hsl(var(--muted-foreground));
+}
+.activity-flow-fold > .ui-disclosure-body {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+}
+.activity-flow-fold .ui-disclosure-meta {
+  margin-left: 0;
+  justify-self: end;
+  flex: initial;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 680px) {
+  .activity-flow-fold > .ui-disclosure-summary {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    padding-block: 8px;
+  }
+  .activity-flow-fold .ui-disclosure-chevron { margin-top: 2px; }
+  .activity-flow-fold .ui-disclosure-meta {
+    grid-column: 2;
+    justify-self: start;
+  }
+}
+@container task-detail (max-width: 680px) {
+  .activity-flow-fold > .ui-disclosure-summary {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    padding-block: 8px;
+  }
+  .activity-flow-fold .ui-disclosure-chevron { margin-top: 2px; }
+  .activity-flow-fold .ui-disclosure-meta {
+    grid-column: 2;
+    justify-self: start;
+  }
+}
+.activity-flow-fold-preview {
+  color: hsl(var(--muted-foreground));
+  font-weight: 400;
+}
+.activity-flow-headline {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.activity-flow-delivery {
+  margin-top: 4px;
+  background: hsl(var(--background));
+}
+.activity-flow-delivery > .ui-disclosure-summary {
+  min-height: 28px;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: hsl(var(--muted-foreground));
+}
 .comment-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
 .comment-head:not(:has(.comment-head-main)) { justify-content: flex-end; }
 .comment-meta { min-width: 0; overflow-wrap: anywhere; }
@@ -250,6 +332,8 @@
 .comment-intent-field .ui-select { min-width: 6.5rem; }
 @media (max-width: 960px), (any-pointer: coarse) {
   .activity-open-queue > .ui-disclosure-summary { min-height: 44px; }
+  .activity-flow-fold > .ui-disclosure-summary,
+  .activity-flow-delivery > .ui-disclosure-summary { min-height: 44px; }
   .comment-item-actions,
   .comment-footer-secondary { margin-inline-start: 0; }
   .comment-footer-actions button,

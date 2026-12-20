@@ -1926,6 +1926,15 @@
     "已完成与已关闭",
     "Done and closed"
   ],
+  "flowRoutineFoldCount": [
+    "过程记录 · {0} 条",
+    "Process logs · {0}",
+    "Process log · {0}"
+  ],
+  "flowShowDeliverySummary": [
+    "查看交付摘要",
+    "Show delivery summary"
+  ],
   "folioDidNotRespond": [
     "Folio 没有响应。",
     "Folio did not respond."
@@ -3451,10 +3460,6 @@
   "noMatchingTasks": [
     "没有匹配的任务",
     "No matching tasks"
-  ],
-  "noPreviousAttemptsYet": [
-    "暂无历史尝试。",
-    "No previous attempts yet."
   ],
   "noProjectsYet": [
     "还没有项目",
@@ -4997,6 +5002,14 @@
     "不限制",
     "No limit"
   ],
+  "stageConfiguration": [
+    "阶段配置",
+    "Stage configuration"
+  ],
+  "stageConfigurationDefault": [
+    "默认策略 · 未配置模型",
+    "Default policy · No model"
+  ],
   "stageCount": [
     "{0} 个阶段",
     "{0} stages",
@@ -5025,6 +5038,30 @@
   "stagePolicySaved": [
     "阶段策略已保存",
     "Stage policy saved"
+  ],
+  "stagePolicyShortConcurrency": [
+    "并发≤{0}",
+    "Max {0}"
+  ],
+  "stagePolicyShortConcurrencyKey": [
+    "{0}·≤{1}",
+    "{0}·≤{1}"
+  ],
+  "stagePolicyShortEditFuture": [
+    "可调后续",
+    "Edit stages"
+  ],
+  "stagePolicyShortEditTask": [
+    "可改正文",
+    "Edit task"
+  ],
+  "stagePolicyShortSetupProposal": [
+    "可提方案",
+    "Setup proposal"
+  ],
+  "stagePolicyShortSpawnTasks": [
+    "可建子任务",
+    "Spawn tasks"
   ],
   "stagePosition": [
     "阶段 {0} / {1}",

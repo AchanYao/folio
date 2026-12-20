@@ -15,6 +15,7 @@ import { Select } from "@/components/ui/select";
 import { api } from "@/lib/api";
 import { errorText } from "@/lib/labels";
 import { ActivityMarkdown } from "./activity-markdown";
+import { activityTone, classifyActivityKind, routinePreviewText, splitDeliveryBody } from "./activity-flow";
 import { CommentCard, kindLabel } from "./comment-card";
 import { buildFollowDraft, resolveFollowStage } from "./comment-outline";
 import { CommentSelectionBar } from "./comment-selection-bar";
@@ -28,6 +29,7 @@ const GROUP_WINDOW_MS = 5 * 60 * 1000;
 type Row = {
   rowKey: string;
   commentId?: string;
+  activityKind?: string;
   at: string;
   actorType: "human" | "agent" | "system";
   actorName: string;
@@ -37,8 +39,13 @@ type Row = {
   kind: "comment" | "flow";
   comment?: CommentDto;
 };
+type Slot =
+  | { key: string; kind: "comment"; row: Row }
+  | { key: string; kind: "flow"; row: Row }
+  | { key: string; kind: "flow_fold"; rows: Row[] };
 type Group = { key: string; kind: "comment"; actorType: Row["actorType"]; actorName: string; rows: Row[] }
-  | { key: string; kind: "flow"; row: Row };
+  | { key: string; kind: "flow"; row: Row }
+  | { key: string; kind: "flow_fold"; rows: Row[] };
 type RevealTarget = { id: string | null; itemId: string | null; section?: number | null; block: "nearest" | "center"; highlight: boolean };
 type OpenEntry = {
   key: string;
@@ -95,13 +102,14 @@ export function ActivityPanel({
   const allRows = useMemo(() => timeline(comments, activity), [comments, activity]);
   const rows = useMemo(() => allRows
     .filter((row) => filter === "all" || (filter === "comments" ? row.kind === "comment" : row.kind === "flow")), [allRows, filter]);
+  const slots = useMemo(() => compactTimeline(rows), [rows]);
   const [windowSize, setWindowSize] = useState(20);
-  const hiddenCount = Math.max(0, rows.length - windowSize);
-  const visibleRows = useMemo(
-    () => (hiddenCount > 0 ? rows.slice(rows.length - windowSize) : rows),
-    [rows, hiddenCount, windowSize],
+  const hiddenCount = Math.max(0, slots.length - windowSize);
+  const visibleSlots = useMemo(
+    () => (hiddenCount > 0 ? slots.slice(slots.length - windowSize) : slots),
+    [slots, hiddenCount, windowSize],
   );
-  const groups = useMemo(() => groupTimeline(visibleRows), [visibleRows]);
+  const groups = useMemo(() => groupSlots(visibleSlots), [visibleSlots]);
   const openEntries = useMemo<OpenEntry[]>(() => {
     const entries: OpenEntry[] = [];
     for (const comment of comments) {
@@ -162,7 +170,7 @@ export function ActivityPanel({
       if (highlightTimer.current !== null) window.clearTimeout(highlightTimer.current);
       highlightTimer.current = window.setTimeout(() => setHighlight(null), 2400);
     }
-  }, [rows, windowSize, filter, expanded, revealTick]);
+  }, [slots, windowSize, filter, expanded, revealTick]);
 
   function changeFilter(next: Filter) {
     revealTarget.current = null;
@@ -177,12 +185,13 @@ export function ActivityPanel({
   }
 
   function locateTarget(commentId: string, itemId: string | null = null) {
-    setFilter("all");
-    const index = allRows.findIndex((row) => row.commentId === commentId);
-    if (index >= 0) {
-      const needed = allRows.length - index;
+    const targetSlots = filter === "all" ? slots : compactTimeline(allRows);
+    const slotIndex = targetSlots.findIndex((slot) => slot.kind === "comment" && slot.row.commentId === commentId);
+    if (slotIndex >= 0) {
+      const needed = targetSlots.length - slotIndex;
       setWindowSize((size) => Math.max(size, needed));
     }
+    setFilter("all");
     setExpanded((current) => {
       if (current.has(commentId)) return current;
       const next = new Set(current);
@@ -320,12 +329,60 @@ export function ActivityPanel({
       <div ref={feed} className="activity" role="log" aria-live="polite" aria-relevant="additions">
         {hiddenCount > 0 ? <button type="button" className="linkish inbox-earlier" onClick={loadEarlier}>{t("inboxLoadEarlier", hiddenCount)}</button> : null}
         {groups.length === 0 ? <p className="tiny">{t("noEntriesHereYet")}</p> : groups.map((group) => (
-          group.kind === "flow" ? (
-            <article key={group.key} className="activity-flow" data-actor-kind={group.row.actorType}>
-              <div className="tiny comment-meta">{group.row.actorName} · {t("workflow")} · {formatWhen(group.row.at, language)}</div>
-              <ActivityMarkdown body={group.row.body} mentions={group.row.mentions} />
-            </article>
-          ) : <section key={group.key} className="activity-group" data-actor-kind={group.actorType}>
+          group.kind === "flow_fold" ? (() => {
+            const firstAt = formatWhen(group.rows[0]!.at, language);
+            const lastAt = formatWhen(group.rows.at(-1)!.at, language);
+            const foldRange = firstAt === lastAt ? firstAt : `${firstAt} – ${lastAt}`;
+            const preview = routinePreviewText(group.rows.map((item) => item.body));
+            return (
+              <Disclosure
+                key={group.key}
+                className="activity-flow-fold"
+                defaultOpen={false}
+                summary={
+                  <>
+                    <span>{t("flowRoutineFoldCount", group.rows.length)}</span>
+                    {preview ? <span className="activity-flow-fold-preview"> · {preview}</span> : null}
+                  </>
+                }
+                meta={foldRange}
+              >
+                {group.rows.map((row) => (
+                  <article key={row.rowKey} className="activity-flow" data-actor-kind={row.actorType} data-routine="true">
+                    <div className="tiny comment-meta">{row.actorName} · {t("workflow")} · {formatWhen(row.at, language)}</div>
+                    <ActivityMarkdown body={row.body} mentions={row.mentions} />
+                  </article>
+                ))}
+              </Disclosure>
+            );
+          })() : group.kind === "flow" ? (() => {
+            const tier = classifyActivityKind(group.row.activityKind ?? "");
+            const tone = activityTone(group.row.activityKind ?? "");
+            if (tier === "delivery") {
+              const { headline, summary } = splitDeliveryBody(group.row.body);
+              return (
+                <article key={group.key} className="activity-flow" data-actor-kind={group.row.actorType} data-tone={tone ?? undefined}>
+                  <div className="tiny comment-meta">{group.row.actorName} · {t("workflow")} · {formatWhen(group.row.at, language)}</div>
+                  {summary === null ? (
+                    <ActivityMarkdown body={headline} mentions={group.row.mentions} />
+                  ) : (
+                    <>
+                      <p className="activity-flow-headline">{headline}</p>
+                      <Disclosure className="activity-flow-delivery" defaultOpen={false} summary={t("flowShowDeliverySummary")}>
+                        <ActivityMarkdown body={group.row.body} mentions={group.row.mentions} />
+                      </Disclosure>
+                    </>
+                  )}
+                </article>
+              );
+            }
+            return (
+              <article key={group.key} className="activity-flow" data-actor-kind={group.row.actorType} data-tone={tone ?? undefined}>
+                <div className="tiny comment-meta">{group.row.actorName} · {t("workflow")} · {formatWhen(group.row.at, language)}</div>
+                <ActivityMarkdown body={group.row.body} mentions={group.row.mentions} />
+              </article>
+            );
+          })() : <section key={group.key} className="activity-group" data-actor-kind={group.actorType}>
             {group.rows.map((row, index) => {
               const comment = row.comment;
               if (!comment) return null;
@@ -387,21 +444,43 @@ function timeline(comments: CommentDto[], activity: ActivityDto[]): Row[] {
       body: item.body, mentions: item.mentions ?? [], notifications: item.notifications ?? [], kind: "comment" as const, comment: item,
     })),
     ...activity.map((item) => ({
-      rowKey: `a:${item.id}`, at: item.createdAt, actorType: item.actorType, actorName: item.actorName,
+      rowKey: `a:${item.id}`, activityKind: item.kind, at: item.createdAt, actorType: item.actorType, actorName: item.actorName,
       body: item.body, mentions: [], notifications: [], kind: "flow" as const,
     })),
   ];
   return rows.sort((left, right) => left.at.localeCompare(right.at));
 }
 
-function groupTimeline(rows: Row[]): Group[] {
-  const groups: Group[] = [];
+function compactTimeline(rows: Row[]): Slot[] {
+  const slots: Slot[] = [];
   for (const row of rows) {
-    const previous = groups.at(-1);
+    const previous = slots.at(-1);
     if (row.kind === "flow") {
-      groups.push({ key: `f:${row.rowKey}`, kind: "flow", row });
+      if (classifyActivityKind(row.activityKind ?? "") === "routine") {
+        if (previous?.kind === "flow_fold") {
+          previous.rows.push(row);
+        } else {
+          slots.push({ key: `ff:${row.rowKey}`, kind: "flow_fold", rows: [row] });
+        }
+        continue;
+      }
+      slots.push({ key: `f:${row.rowKey}`, kind: "flow", row });
       continue;
     }
+    slots.push({ key: `c:${row.rowKey}`, kind: "comment", row });
+  }
+  return slots;
+}
+
+function groupSlots(slots: Slot[]): Group[] {
+  const groups: Group[] = [];
+  for (const slot of slots) {
+    if (slot.kind === "flow_fold" || slot.kind === "flow") {
+      groups.push(slot);
+      continue;
+    }
+    const row = slot.row;
+    const previous = groups.at(-1);
     if (previous?.kind === "comment" && previous.actorType === row.actorType && previous.actorName === row.actorName) {
       const last = previous.rows.at(-1)!;
       if (Date.parse(row.at) - Date.parse(last.at) <= GROUP_WINDOW_MS) {

@@ -872,7 +872,7 @@ it("keeps send-back count on failure, then refreshes and records a successful re
   vi.stubGlobal("fetch", forward);
   await click(reset);
   await until(() => expect(reset()).toBeUndefined());
-  expect(document.querySelector(".console-top")?.textContent).toMatch(/打回次数：已用 0 次（提示阈值 \d+ \/ 硬上限 \d+）/);
+  expect(document.querySelector(".console-top")?.textContent).not.toContain("打回次数");
   expect(document.body.textContent).toContain("打回次数已重置");
   expect(requests).toContainEqual({ method: "POST", pathname: path, body: {}, status: 200 });
   expect(store.collaboration.listActivity(human.id)).toContainEqual(expect.objectContaining({ kind: "reject_count_reset" }));

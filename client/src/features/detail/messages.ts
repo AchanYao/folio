@@ -211,6 +211,8 @@ export const detailMessages = messageCatalog({
   commentIntent: ["评论类型", "Comment type"],
   timelineFilters: ["时间线筛选", "Timeline filters"],
   noEntriesHereYet: ["这一栏还没有记录。", "No entries here yet."],
+  flowRoutineFoldCount: ["过程记录 · {0} 条", "Process logs · {0}", "Process log · {0}"],
+  flowShowDeliverySummary: ["查看交付摘要", "Show delivery summary"],
   workflow: ["流程", "Workflow"],
   confirmCommentDeletion: ["确认删除", "Confirm deletion"],
   writeToPeopleInLater: ["记录补充说明、结论或给后续阶段的备注", "Add notes, decisions, or context for later stages"],

@@ -117,6 +117,9 @@ describe("agent edit task controls", () => {
         saved.push(body);
       },
     }));
+    const configDisclosure = document.querySelector<HTMLDetailsElement>(".stage-config-disclosure")!;
+    expect(configDisclosure.open).toBe(false);
+    await act(async () => { configDisclosure.querySelector("summary")!.click(); });
     await act(async () => { button("编辑策略").click(); });
     expect(checkbox("允许阶段 Agent 编辑任务需求正文").checked).toBe(false);
     await act(async () => {
