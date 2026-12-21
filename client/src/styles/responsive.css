@@ -74,7 +74,7 @@
   }
   .board { display: flex; flex-direction: column; }
   .column .done-history { min-height: 44px; }
-  .page-wrap:has(.chip-remove) .column:not(:has(.task-card)) { display: none; }
+  .page-wrap:has(.chip-remove) .column:not(:has(.task-card, .backlog-group-card)) { display: none; }
   .split { grid-template-columns: 1fr; }
   .stage-pair { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); }
   .inline-add > button { min-height: 44px; }

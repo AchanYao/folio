@@ -329,6 +329,8 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           onMode={board.setMode}
           onSort={board.setSort}
           onFinishedHistory={board.showFinishedHistory}
+          onOpenBacklogProject={board.openBacklogProject}
+          onBacklogHistory={board.showBacklogHistory}
           onOpen={board.openTask}
           onOpenAwaiting={boardReview.openQueue}
           onClearQuery={board.clearQuery}

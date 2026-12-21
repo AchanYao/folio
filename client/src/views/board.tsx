@@ -10,12 +10,14 @@ import { Select } from "@/components/ui/select";
 import { PriorityMark, PrioritySlot } from "@/components/priority-mark";
 import { formatWhen } from "@/lib/format";
 import { compareFinishedDesc, FINISHED_BOARD_PREVIEW_LIMIT } from "@/lib/finished-lane";
+import { partitionBacklogBoard, type BacklogBoardEntry } from "@/lib/backlog-lane";
 import { taskPriorityLabel, taskStatusHint, taskStatusLabel, workflowChip, workflowLabel } from "@/lib/labels";
 import { projectOptionText } from "@/lib/project-label";
 import { projectFreeSessions, type BoardFreeSession } from "@/features/board/free-sessions";
 import { archiveNoticeFor, noticeFor, type BoardStartResult, type StartNotice } from "@/features/board/board-notices";
 import { findVerticalScroller, TOUCH_CANCEL_PX, TOUCH_LONG_PRESS_MS, touchAutoScrollDelta } from "@/features/board/touch-autoscroll";
 import type { BoardArchiveResult } from "@/features/board/use-free-session-archive";
+import { BacklogGroupCard } from "./board-backlog-group";
 import { FreeSessionCard, FreeSessionRow } from "./board-free-session";
 
 export type { BoardStartResult } from "@/features/board/board-notices";
@@ -80,6 +82,8 @@ export function Board({
   onOpenInbox,
   onMode,
   onFinishedHistory,
+  onOpenBacklogProject = () => {},
+  onBacklogHistory = () => {},
   onOpen,
   onOpenAwaiting,
   onClearQuery,
@@ -116,6 +120,8 @@ export function Board({
   onOpenInbox: () => void;
   onMode: (mode: "board" | "list") => void;
   onFinishedHistory: () => void;
+  onOpenBacklogProject?: (projectId: string) => void;
+  onBacklogHistory?: () => void;
   onOpen: (id: string, trigger?: HTMLElement | null) => void;
   onOpenAwaiting?: (id: string, orderedAwaiting: TaskDto[], trigger?: HTMLElement | null) => void;
   onClearQuery: () => void;
@@ -532,7 +538,14 @@ export function Board({
           {ACTIVE_BOARD_STATUSES.map((column) => {
             const items = tasks.filter((task) => task.status === column);
             const ordered = sort === "priority" ? [...items].sort(compareTaskPriority) : items;
-            return lane(column, taskStatusLabel(column, language), taskStatusHint(column, language), ordered, ordered, false);
+            if (column === "backlog") {
+              const folded = partitionBacklogBoard(ordered, { singleProject: Boolean(projectId) });
+              return lane(column, taskStatusLabel(column, language), taskStatusHint(column, language), ordered, folded.entries, false, folded.hiddenCount, () => {
+                onBacklogHistory();
+                listModeButton.current?.focus({ preventScroll: true });
+              });
+            }
+            return lane(column, taskStatusLabel(column, language), taskStatusHint(column, language), ordered, ordered.map((task) => ({ kind: "task", task })), false, 0);
           })}
           {finishedColumn()}
         </div>
@@ -542,11 +555,14 @@ export function Board({
 
   function finishedColumn() {
     const finished = tasks.filter((task) => task.status === "done" || task.status === "closed").sort(compareFinishedDesc);
-    return lane("finished", t("finishedLane"), t("finishedLaneHint"), finished, finished.slice(0, FINISHED_BOARD_PREVIEW_LIMIT), true);
+    const preview = finished.slice(0, FINISHED_BOARD_PREVIEW_LIMIT);
+    return lane("finished", t("finishedLane"), t("finishedLaneHint"), finished, preview.map((task) => ({ kind: "task", task })), true, finished.length - preview.length, () => {
+      onFinishedHistory();
+      listModeButton.current?.focus({ preventScroll: true });
+    });
   }
 
-  function lane(key: string, label: string, hint: string, items: TaskDto[], preview: TaskDto[], outcome: boolean) {
-    const hiddenCount = items.length - preview.length;
+  function lane(key: string, label: string, hint: string, items: TaskDto[], entries: BacklogBoardEntry[], outcome: boolean, hiddenCount: number, onViewAll?: () => void) {
     const free = freeSessions.filter((session) => session.column === key);
     const dropTarget = dragKind === "task_start" ? key === "in_progress" : dragKind === "free_archive" ? key === "finished" : false;
     return (
@@ -566,7 +582,17 @@ export function Board({
         <div className="cards">
           {dropTarget ? <p className="drop-hint">{t(dragKind === "free_archive" ? "boardDropToArchiveFreeSession" : "boardDropToStart")}</p> : null}
           {items.length === 0 && free.length === 0 ? <p className="column-empty">{t("noTasks")}</p> : null}
-          {preview.map((task) => (
+          {entries.map((entry) => {
+            if (entry.kind === "project_group") {
+              return (
+                <BacklogGroupCard key={`group:${entry.projectId}`} entry={entry} onOpen={(targetProjectId) => {
+                  onOpenBacklogProject(targetProjectId);
+                  listModeButton.current?.focus({ preventScroll: true });
+                }} />
+              );
+            }
+            const task = entry.task;
+            return (
             <div
               key={task.id}
               className="task-card-shell"
@@ -612,7 +638,8 @@ export function Board({
               </button>
               {task.currentAgent ? <TaskAgentRow agent={task.currentAgent} listStale={listStale} /> : null}
             </div>
-          ))}
+            );
+          })}
           {free.map((session) => {
             const key = freeSessionKey(session);
             const archiving = archivingKeys.has(key);
@@ -646,12 +673,9 @@ export function Board({
               />
             );
           })}
-          {hiddenCount > 0 ? (
+          {hiddenCount > 0 && onViewAll ? (
             <Button type="button" variant="outline" className="done-history h-auto min-h-8 min-w-0 whitespace-normal px-2 py-1.5 text-xs"
-              onClick={() => {
-                onFinishedHistory();
-                listModeButton.current?.focus({ preventScroll: true });
-              }}>{t("viewAllDone", hiddenCount)}</Button>
+              onClick={onViewAll}>{t("viewAllDone", hiddenCount)}</Button>
           ) : null}
         </div>
       </section>

@@ -293,6 +293,19 @@
     "待办",
     "Backlog"
   ],
+  "backlogGroupCount": [
+    "{0} 条",
+    "{0} tasks",
+    "{0} task"
+  ],
+  "backlogGroupViewList": [
+    "查看该项目待办列表",
+    "View project backlog"
+  ],
+  "backlogGroupWaiting": [
+    "含 {0} 条等前置 · 查看全部",
+    "{0} waiting · View all"
+  ],
   "backlogHint": [
     "尚未排入当前工作",
     "Not yet scheduled for current work"

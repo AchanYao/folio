@@ -15,6 +15,52 @@
 .column header span { color: hsl(var(--muted-foreground)); font-size: 12px; }
 .column .cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .done-history { overflow-wrap: anywhere; }
+.backlog-group-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  margin-bottom: 2px;
+  padding: 10px;
+  text-align: left;
+  color: inherit;
+  background: hsl(var(--background));
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius);
+  box-shadow: 0 3px 0 -1px hsl(var(--background)), 0 3px 0 0 hsl(var(--border));
+  cursor: pointer;
+}
+.backlog-group-card:hover { border-color: hsl(var(--foreground) / 0.25); box-shadow: 0 3px 0 -1px hsl(var(--background)), 0 3px 0 0 hsl(var(--foreground) / 0.25); }
+.backlog-group-card:focus-visible { outline: 2px solid hsl(var(--primary)); outline-offset: 2px; }
+.backlog-group-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; width: 100%; }
+.backlog-group-project { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.backlog-group-count { flex: none; font-variant-numeric: tabular-nums; }
+.backlog-group-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  font-size: 13px;
+  line-height: 1.35;
+  font-weight: 600;
+  min-width: 0;
+  width: 100%;
+}
+.backlog-group-foot {
+  display: block;
+  min-width: 0;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 960px), (any-pointer: coarse) {
+  .backlog-group-card { min-height: 44px; }
+  .column .done-history { min-height: 44px; }
+}
 .column-empty { margin: 4px 2px 8px; color: hsl(var(--muted-foreground)); font-size: 12px; }
 .task-card-top { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 8px; }
 .task-card-lead { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }

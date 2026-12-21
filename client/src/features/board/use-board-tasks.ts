@@ -238,6 +238,21 @@ export function useBoardTasks({
     contentRef.current?.scrollTo({ top: 0 });
   }
 
+  function openBacklogProject(targetProjectId: string) {
+    setProjectId(targetProjectId);
+    setStatus("backlog");
+    setOnlyFinished(false);
+    setMode("list");
+    contentRef.current?.scrollTo({ top: 0 });
+  }
+
+  function showBacklogHistory() {
+    setStatus("backlog");
+    setOnlyFinished(false);
+    setMode("list");
+    contentRef.current?.scrollTo({ top: 0 });
+  }
+
   function showOnBoard() {
     leaveGuard.current(() => {
       clearBoardReview?.();
@@ -356,6 +371,8 @@ export function useBoardTasks({
     clearFilters,
     openFilteredStatus,
     showFinishedHistory,
+    openBacklogProject,
+    showBacklogHistory,
     showOnBoard,
     showSearchOnBoard,
     openSearchHit,
