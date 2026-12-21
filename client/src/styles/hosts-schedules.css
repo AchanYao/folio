@@ -58,6 +58,9 @@
 .hosts-page .token-row > button { flex: none; }
 .hosts-page summary { cursor: pointer; }
 .hosts-page summary:focus-visible { outline: 2px solid hsl(var(--primary)); outline-offset: 2px; }
+.host-system-prompt .ui-disclosure-meta { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.host-system-prompt .ui-disclosure-body { display: grid; gap: 10px; }
+.host-system-prompt textarea { width: 100%; min-width: 0; resize: vertical; }
 .audit-log { max-height: 320px; overflow: auto; }
 .disclosure { background: none; border: 0; padding: 0; font-weight: 650; text-align: left; color: inherit; }
 .login {

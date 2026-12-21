@@ -400,7 +400,7 @@ describe("batched project and task list APIs", () => {
       transport: "direct",
       relay_security: null,
       watch_enabled: 0,
-      inject_folio_mcp: 1,
+      inject_folio_mcp: 1, system_prompt: "",
       server_id: null,
       endpoint_generation: 0,
       created_at: now,

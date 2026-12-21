@@ -254,6 +254,7 @@ export function applyBaseSchema(db: Database.Database): void {
         relay_security TEXT,
         watch_enabled INTEGER NOT NULL DEFAULT 0,
         inject_folio_mcp INTEGER NOT NULL DEFAULT 1,
+        system_prompt TEXT NOT NULL DEFAULT '',
         server_id TEXT,
         endpoint_generation INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,

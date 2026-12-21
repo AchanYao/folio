@@ -70,7 +70,7 @@ function catalog(): ModelCatalogSnapshot {
 function connection(id: string, name: string, modelCatalog: ModelCatalogSnapshot | null = null): ConnectionDto {
   return {
     id, name, url: "ws://127.0.0.1:6767/ws", transport: "direct", place: "local",
-    hasPassword: false, hasRelayKey: false, watchEnabled: true, injectFolioMcp: true,
+    hasPassword: false, hasRelayKey: false, watchEnabled: true, injectFolioMcp: true, systemPrompt: "",
     connection: "connected", subscription: "healthy", freshness: "live", observedAt: date,
     retrying: false, nextRetryAt: null, retryAttempt: 0, lastError: null, compatWarning: null,
     agents: [], modelCatalog,

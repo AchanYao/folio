@@ -18,7 +18,7 @@ function relayHost(overrides: Partial<ConnectionDto> = {}): ConnectionDto {
     hasPassword: false,
     hasRelayKey: true,
     watchEnabled: false,
-    injectFolioMcp: true,
+    injectFolioMcp: true, systemPrompt: "",
     connection: "idle",
     subscription: "none",
     freshness: "none",

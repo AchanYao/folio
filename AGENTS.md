@@ -30,7 +30,7 @@ Repo constraints and pointers for **Folio（案牍）** (global rules: agent's g
    - Kinds: `agent | human_only | delay`. Stop without delivery → `awaiting_delivery` (releases slot, ignores stale receipts).
    - Trailing `agent` (`autoAdvance: true`) / `delay` → `done / completed`; `human_only` / `autoAdvance: false` pause; unstaged tasks need `POST /api/tasks/:id/accept`. UI acceptance uses `acceptanceAction` + `expectedRunId`.
    - Workspace isolation (`shared/workspace-isolation.ts`): per `(connectionId, cwd)` at most one `isolateWorkspace = true`; later stages reuse it or fail (no cwd fallback or 2nd worktree).
-   - `connections.inject_folio_mcp` off: inject only `FOLIO_TASK_ID` + `FOLIO_STAGE_RUN_ID` (no `FOLIO_BASE_URL`/`FOLIO_TOKEN`/`mcpServers`/`toolPolicy`); never read site credentials, borrow human sessions/cookies, or issue temp admin tokens.
+   - `connections.inject_folio_mcp` off: inject only `FOLIO_TASK_ID` + `FOLIO_STAGE_RUN_ID` (no `FOLIO_BASE_URL`/`FOLIO_TOKEN`/`mcpServers`/`toolPolicy`); startup/reuse prompts and `mode: "stage"` stay concise with no auth guidance sermon. Host `connections.system_prompt` (optional, trimmed ≤20,000 chars) passes through to Paseo native `config.systemPrompt` for new stage agents regardless of MCP injection (omitted when empty; never restarts running sessions).
    - `<task-history>` bounded (20 runs/comments, 200 UTF-16 units); full reads via `get_task_comments`/`get_stage_runs`.
    - Stage task-body edits require `allow_agent_edit_task`, open `folio_run_`, non-empty `reason`, and full audit comment. No in-task `blockers`; keep `task_links(blocks)`.
 

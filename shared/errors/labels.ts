@@ -41,6 +41,7 @@ const FIELD_LABEL_EN: Record<string, string> = {
   "超限引导提示词": "Send-back guidance",
   "打回阶段": "Send-back stage",
   "提示词": "Prompt",
+  "系统提示词": "System prompt",
   "来源阶段": "Source stage",
   "来源类型": "Source type",
   "标签": "Labels",

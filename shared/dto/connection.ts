@@ -225,6 +225,7 @@ export type ConnectionDto = {
   hasRelayKey: boolean;
   watchEnabled: boolean;
   injectFolioMcp: boolean;
+  systemPrompt: string;
   connection: "idle" | "connecting" | "connected" | "disconnected" | "disposed" | "error";
   subscription: "none" | "healthy" | "restoring" | "error";
   freshness: "none" | "live" | "stale";

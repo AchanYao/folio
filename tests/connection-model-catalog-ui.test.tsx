@@ -168,7 +168,7 @@ function snapshot(modelId: string, fetchedAt: string, providers?: ModelCatalogSn
 function host(id: string, name: string, modelCatalog: ModelCatalogSnapshot | null): ConnectionDto {
   return {
     id, name, url: "ws://127.0.0.1:6767/ws", transport: "direct", place: "ws://127.0.0.1:6767/ws",
-    hasPassword: false, hasRelayKey: false, watchEnabled: false, injectFolioMcp: true,
+    hasPassword: false, hasRelayKey: false, watchEnabled: false, injectFolioMcp: true, systemPrompt: "",
     connection: "idle", subscription: "none", freshness: "none", observedAt: null,
     retrying: false, nextRetryAt: null, retryAttempt: 0, lastError: null, compatWarning: null,
     agents: [], modelCatalog,

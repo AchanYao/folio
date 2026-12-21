@@ -7,6 +7,7 @@ import type { AgentViewDto, ConnectionDto } from "@shared/dto/connection";
 import { Button } from "@/components/ui/button";
 import { OnboardingHostBanner } from "@/components/onboarding-banner";
 import { Dialog } from "@/components/ui/dialog";
+import { Disclosure } from "@/components/ui/disclosure";
 import { ConstraintField, Field } from "@/components/ui/field";
 import { api } from "@/lib/api";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
@@ -438,6 +439,7 @@ function ConnectionDetail({
       </label>
       {!inject && <p className="tiny" id={injectHintId}>{t("hostInjectHint")}</p>}
       {toggleError ? <p className="note bad" role="alert">{display(toggleError, language)}</p> : null}
+      <HostSystemPromptEditor connection={connection} busy={busy} onRefresh={onRefresh} />
       {pairingError ? <p className="note bad" role="alert">{display(pairingError, language)}</p> : null}
       {connection.lastError ? <p className="note bad">{display(connectionErrorText(connection.lastError), language)}</p> : null}
       {connection.retrying && connection.nextRetryAt ? (
@@ -483,6 +485,129 @@ function ConnectionDetail({
         </div>
       </Dialog>
     </div>
+  );
+}
+
+function HostSystemPromptEditor({
+  connection,
+  busy,
+  onRefresh,
+}: {
+  connection: ConnectionDto;
+  busy: boolean;
+  onRefresh: () => void;
+}) {
+  const t = useTranslator();
+  const language = useLanguage();
+  const saved = connection.systemPrompt;
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState(saved);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<DisplayText | null>(null);
+  const lastSyncedRef = useRef(saved);
+  const ticketRef = useRef(0);
+  const mountedRef = useRef(true);
+  const dirty = draft !== saved;
+  const canSave = draft.trim() !== saved.trim();
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      ticketRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    const previousSynced = lastSyncedRef.current;
+    lastSyncedRef.current = saved;
+    setDraft((current) => (current === previousSynced ? saved : current));
+  }, [saved]);
+
+  async function submitPrompt(nextPrompt: string, successKey: "hostSystemPromptSaved" | "hostSystemPromptCleared") {
+    if (saving) return;
+    const ticket = ticketRef.current + 1;
+    ticketRef.current = ticket;
+    setSaving(true);
+    setError(null);
+    try {
+      const response = await api.request<{ connection: ConnectionDto }>(`/api/connections/${connection.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ systemPrompt: nextPrompt }),
+      });
+      if (!mountedRef.current || ticket !== ticketRef.current) return;
+      const persisted = response.connection.systemPrompt;
+      lastSyncedRef.current = persisted;
+      setDraft(persisted);
+      notify(message(successKey));
+      onRefresh();
+    } catch (err) {
+      if (!mountedRef.current || ticket !== ticketRef.current) return;
+      setError(errorText(err));
+    } finally {
+      if (mountedRef.current && ticket === ticketRef.current) setSaving(false);
+    }
+  }
+
+  function handleCancel() {
+    lastSyncedRef.current = saved;
+    setDraft(saved);
+    setError(null);
+  }
+
+  return (
+    <Disclosure
+      className="host-system-prompt"
+      open={open}
+      onOpenChange={setOpen}
+      summary={t("hostSystemPrompt")}
+      meta={saved.length > 0 ? t("hostSystemPromptConfigured", saved.length) : t("hostSystemPromptUnset")}
+    >
+      {open ? (
+        <>
+          <Field label={t("hostSystemPrompt")} hint={t("hostSystemPromptHint")}>
+            <textarea
+              rows={6}
+              maxLength={20_000}
+              value={draft}
+              disabled={saving || busy}
+              placeholder={t("hostSystemPromptPlaceholder")}
+              onChange={(event) => {
+                setDraft(event.target.value);
+                if (error) setError(null);
+              }}
+            />
+          </Field>
+          {error ? <p className="note bad" role="alert">{display(error, language)}</p> : null}
+          <div className="form-actions">
+            <Button
+              type="button"
+              disabled={saving || busy || !canSave}
+              onClick={() => {
+                void submitPrompt(draft, draft.trim() === "" ? "hostSystemPromptCleared" : "hostSystemPromptSaved");
+              }}
+            >
+              {t("save")}
+            </Button>
+            {dirty ? (
+              <Button type="button" variant="ghost" disabled={saving || busy} onClick={handleCancel}>
+                {t("cancel")}
+              </Button>
+            ) : null}
+            {saved.length > 0 ? (
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={saving || busy}
+                onClick={() => { void submitPrompt("", "hostSystemPromptCleared"); }}
+              >
+                {t("hostSystemPromptClear")}
+              </Button>
+            ) : null}
+          </div>
+        </>
+      ) : null}
+    </Disclosure>
   );
 }
 

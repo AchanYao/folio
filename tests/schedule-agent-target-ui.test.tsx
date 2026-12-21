@@ -54,7 +54,7 @@ function connection(patch: Partial<ConnectionDto> & Pick<ConnectionDto, "id" | "
     hasPassword: false,
     hasRelayKey: false,
     watchEnabled: true,
-    injectFolioMcp: false,
+    injectFolioMcp: false, systemPrompt: "",
     connection: patch.freshness === "live" ? "connected" : "disconnected",
     subscription: "healthy",
     observedAt: now,

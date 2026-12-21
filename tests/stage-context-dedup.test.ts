@@ -423,7 +423,7 @@ describe("stage prompt and context deduplication", () => {
     expect(firstBytes).toBeLessThan(8_192);
     expect(first.body.currentStage.promptTemplate).toBeUndefined();
     expect(first.body.readMore.attachments).toBeUndefined();
-    expect(first.body.rules.authGuidance).toBeTruthy();
+    expect(first.body.rules).not.toHaveProperty("authGuidance");
 
     const firstRunId = desk.store.tasks.getTask(taskId)!.current_run_id!;
     const stageId = desk.store.runs.getStageRun(firstRunId)!.task_stage_id;

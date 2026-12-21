@@ -45,7 +45,7 @@ function inboxItem(taskId: string): InboxItemDto {
 
 const hosts: ConnectionDto[] = ["本机", "远端"].map((name) => ({
   id: name, name, url: "ws://127.0.0.1:6767/ws", transport: "direct", place: name,
-  hasPassword: false, hasRelayKey: false, watchEnabled: true, injectFolioMcp: true,
+  hasPassword: false, hasRelayKey: false, watchEnabled: true, injectFolioMcp: true, systemPrompt: "",
   connection: "connected", subscription: "healthy", freshness: "live", observedAt: "2026-12-14T00:00:00.000Z",
   retrying: false, nextRetryAt: null, retryAttempt: 0, lastError: null, compatWarning: null, agents: [], modelCatalog: null,
 }));

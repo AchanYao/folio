@@ -631,7 +631,7 @@ function connection(id: string): ConnectionDto {
     hasPassword: false,
     hasRelayKey: false,
     watchEnabled: false,
-    injectFolioMcp: true,
+    injectFolioMcp: true, systemPrompt: "",
     connection: "idle",
     subscription: "none",
     freshness: "none",

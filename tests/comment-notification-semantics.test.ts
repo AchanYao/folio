@@ -88,14 +88,13 @@ it("includes parent and target item references on follow-up comments", async () 
   expect(itemFollow.targetItemId).toBe(itemId);
 });
 
-it("uses pre-authorized action wording without leaked internals when MCP injection is off", async () => {
+it("uses concise action wording without leaked internals when MCP injection is off", async () => {
   const f = await setup();
   f.store.connections.updateConnection(f.connectionId, { inject_folio_mcp: 0, updated_at: new Date().toISOString() });
-  await f.post({ body, kind: "question" });
+  const comment = await f.post({ body, kind: "question" });
   const text = f.session.sends[0]!.text;
-  expect(text).toContain("Action: Once addressed, reply and mark");
-  expect(text).toContain("via your pre-authorized Folio entry.");
-  expect(text).not.toMatch(/MCP folio|\/api\/agent\/v1\/|deliver_stage|reject_stage|update_task|get_task_comments|get_stage_runs|add_evidence|FOLIO_TOKEN|FOLIO_BASE_URL|FOLIO_STAGE_RUN_ID|stageRunId|folio_run_|desk_|mcpServers|toolPolicy|\/api\/tokens|\/api\/auth\/login|mcp-cli|add_comment|update_comment_status|\p{Script=Han}/u);
+  expect(text).toContain(`Action: Once addressed, reply and resolve #C${comment.seq} (${comment.id}) in Folio.`);
+  expect(text).not.toMatch(/MCP folio|\/api\/agent\/v1\/|deliver_stage|reject_stage|update_task|get_task_comments|get_stage_runs|add_evidence|FOLIO_TOKEN|FOLIO_BASE_URL|FOLIO_STAGE_RUN_ID|stageRunId|folio_run_|desk_|mcpServers|toolPolicy|\/api\/tokens|\/api\/auth\/login|mcp-cli|add_comment|update_comment_status|pre-authorized|\p{Script=Han}/iu);
 
   f.store.connections.updateConnection(f.connectionId, { inject_folio_mcp: 1, updated_at: new Date().toISOString() });
   await f.post({ body, kind: "question" });

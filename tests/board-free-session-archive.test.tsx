@@ -62,7 +62,7 @@ function agent(patch: Partial<NormalizedAgent> = {}, extra: Partial<AgentViewDto
 function connection(agents: AgentViewDto[], id = "con_a"): ConnectionDto {
   return {
     id, name: "开发宿主机", url: "ws://127.0.0.1:6767/ws", transport: "direct", place: "本机",
-    hasPassword: false, hasRelayKey: false, watchEnabled: true, injectFolioMcp: true,
+    hasPassword: false, hasRelayKey: false, watchEnabled: true, injectFolioMcp: true, systemPrompt: "",
     connection: "connected", subscription: "healthy", freshness: "live", observedAt: "2026-12-07T10:00:00.000Z",
     retrying: false, nextRetryAt: null, retryAttempt: 0, lastError: null, compatWarning: null, modelCatalog: null,
     agents, ...(id === "con_a" ? {} : {}),

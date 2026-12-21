@@ -9,6 +9,7 @@ export type ConnectionRow = {
   relay_security: string | null;
   watch_enabled: number;
   inject_folio_mcp: number;
+  system_prompt: string;
   server_id: string | null;
   endpoint_generation: number;
   created_at: string;
@@ -36,7 +37,7 @@ export class ConnectionsStore {
   insertConnection(row: ConnectionRow): void {
     this.db
       .prepare(
-        "INSERT INTO connections(id, name, url, transport, relay_security, watch_enabled, inject_folio_mcp, server_id, endpoint_generation, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO connections(id, name, url, transport, relay_security, watch_enabled, inject_folio_mcp, system_prompt, server_id, endpoint_generation, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
       .run(
         row.id,
@@ -46,6 +47,7 @@ export class ConnectionsStore {
         row.relay_security,
         row.watch_enabled,
         row.inject_folio_mcp,
+        row.system_prompt,
         row.server_id,
         row.endpoint_generation,
         row.created_at,
@@ -62,6 +64,7 @@ export class ConnectionsStore {
       relay_security?: string | null;
       watch_enabled?: number;
       inject_folio_mcp?: number;
+      system_prompt?: string;
       server_id?: string | null;
       endpoint_generation?: number;
       updated_at: string;
@@ -71,7 +74,7 @@ export class ConnectionsStore {
     if (!current) return;
     this.db
       .prepare(
-        "UPDATE connections SET name = ?, url = ?, transport = ?, relay_security = ?, watch_enabled = ?, inject_folio_mcp = ?, server_id = ?, endpoint_generation = ?, updated_at = ? WHERE id = ?",
+        "UPDATE connections SET name = ?, url = ?, transport = ?, relay_security = ?, watch_enabled = ?, inject_folio_mcp = ?, system_prompt = ?, server_id = ?, endpoint_generation = ?, updated_at = ? WHERE id = ?",
       )
       .run(
         patch.name ?? current.name,
@@ -80,6 +83,7 @@ export class ConnectionsStore {
         patch.relay_security === undefined ? current.relay_security : patch.relay_security,
         patch.watch_enabled ?? current.watch_enabled,
         patch.inject_folio_mcp ?? current.inject_folio_mcp,
+        patch.system_prompt ?? current.system_prompt,
         patch.server_id === undefined ? current.server_id : patch.server_id,
         patch.endpoint_generation ?? current.endpoint_generation,
         patch.updated_at,

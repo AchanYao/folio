@@ -41,6 +41,7 @@ function connection(id: string, createdAt: string): ConnectionRow {
     relay_security: "protected",
     watch_enabled: 0,
     inject_folio_mcp: 1,
+    system_prompt: "",
     server_id: "srv_old",
     endpoint_generation: 0,
     created_at: createdAt,

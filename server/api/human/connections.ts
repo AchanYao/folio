@@ -48,6 +48,14 @@ function errorCode(error: unknown): string | undefined {
   return error.code;
 }
 
+const MAX_SYSTEM_PROMPT_LENGTH = 20_000;
+
+function optionalSystemPrompt(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return "";
+  return text(value, "系统提示词", 0, MAX_SYSTEM_PROMPT_LENGTH);
+}
+
 function optionalSecret(value: unknown): string | null {
   if (value == null || value === "") return null;
   return text(value, "密码", 1, 500);
@@ -105,6 +113,7 @@ export function mountHumanConnectionsApi(
     requireHuman(c, opts.store);
     const body = await readBody(c);
     const injectFolioMcp = booleanOrUndefined(body.injectFolioMcp, "injectFolioMcp");
+    const systemPrompt = optionalSystemPrompt(body.systemPrompt);
     const target = resolveConnectionTarget(text(body.url, "端点", 1, 8000));
     if (!target.ok) throw httpError(400, "bad_url", target.errorKey, target.errorParams);
     const now = new Date().toISOString();
@@ -116,6 +125,7 @@ export function mountHumanConnectionsApi(
       relay_security: target.transport === "relay" ? target.minimumSecurityMode : null,
       watch_enabled: 0,
       inject_folio_mcp: injectFolioMcp === false ? 0 : 1,
+      system_prompt: systemPrompt ?? "",
       server_id: target.transport === "relay" ? target.serverId : null,
       endpoint_generation: 0,
       created_at: now,
@@ -134,6 +144,7 @@ export function mountHumanConnectionsApi(
     if (!opts.store.connections.getConnection(id)) throw httpError(404, "not_found", "connection.not_found");
     const body = await readBody(c);
     const injectFolioMcp = booleanOrUndefined(body.injectFolioMcp, "injectFolioMcp");
+    const systemPrompt = optionalSystemPrompt(body.systemPrompt);
     const name = body.name === undefined ? undefined : text(body.name, "连接名", 1, 40);
     let target: Exclude<ResolvedConnection, { ok: false }> | null = null;
     if (body.url !== undefined) {
@@ -168,6 +179,7 @@ export function mountHumanConnectionsApi(
         transport?: string;
         relay_security?: string | null;
         inject_folio_mcp?: number;
+        system_prompt?: string;
         server_id?: string | null;
         endpoint_generation?: number;
         updated_at: string;
@@ -184,6 +196,7 @@ export function mountHumanConnectionsApi(
         }
       }
       if (injectFolioMcp !== undefined) patch.inject_folio_mcp = injectFolioMcp ? 1 : 0;
+      if (systemPrompt !== undefined) patch.system_prompt = systemPrompt;
       opts.store.connections.updateConnection(id, patch);
     });
     const password = target ? chosenPassword(body, target) : explicitPassword(body);

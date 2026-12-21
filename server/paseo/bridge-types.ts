@@ -18,6 +18,7 @@ export type ConnectionRuntimeView = {
   hasRelayKey: boolean;
   watchEnabled: boolean;
   injectFolioMcp: boolean;
+  systemPrompt: string;
   connection: ConnectionPhase;
   subscription: SubscriptionPhase;
   freshness: SnapshotFreshness;

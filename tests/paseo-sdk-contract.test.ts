@@ -474,7 +474,27 @@ describe("locked Paseo SDK wire contract", () => {
     expect(parsed.data.env?.FOLIO_TASK_ID).toBe("tsk_contract");
     expect(parsed.data.config.mcpServers?.folio).toMatchObject({ type: "http" });
     expect(parsed.data.config.toolPolicy).toMatchObject({ preapproved: [{ tool: "deliver_stage" }] });
+    expect(parsed.data.config.systemPrompt).toBeUndefined();
     expect(parsed.data.worktree).toEqual({ mode: "branch-off", newBranch: "folio/contract-s1-a1" });
+
+    const withSystemPrompt = await modernSession.createAgent({
+      provider: "omp/viate/grok-4.7",
+      cwd: "/repo",
+      title: "system prompt contract",
+      prompt: "start",
+      modeId: null,
+      thinkingOptionId: null,
+      systemPrompt: "Always answer concisely.",
+      idempotencyKey: "run_contract_sp",
+      labels: { "folio.run_id": "run_contract_sp", "folio.task_id": "tsk_contract" },
+      env: { FOLIO_TASK_ID: "tsk_contract", FOLIO_STAGE_RUN_ID: "run_contract_sp" },
+    });
+    expect(withSystemPrompt.agentId).toBe("agt_contract");
+    const createWithSp = [...modern.inbound].reverse().find((item) => item.type === "create_agent_request");
+    const parsedSp = CreateAgentRequestMessageSchema.safeParse(createWithSp);
+    expect(parsedSp.success).toBe(true);
+    if (!parsedSp.success) return;
+    expect(parsedSp.data.config.systemPrompt).toBe("Always answer concisely.");
 
     await modernSession.switchAgentModel("agt_contract", {
       provider: "omp/viate/grok-4.7",

@@ -57,8 +57,6 @@ export function listVisibleTasks(
   return store.tasks.listTasks(query);
 }
 
-const UNINJECTED_AUTH_GUIDANCE = "This run did not inject Folio MCP or a stage token. Check for a pre-authorized Folio entry already configured on this host (such as a configured MCP CLI); if present, use it with the explicit taskId. For attachment downloads, use only the personal config credentials already configured on this host (FOLIO_CONFIG_PATH or ~/.config/folio/config.json). Never read site credentials or passwords, borrow a human browser or session cookie, sign in as a human, or issue a temporary admin token yourself. If no pre-authorized Folio entry is available on this host, stop and wait for a human to handle this stage in Folio; do not claim this stage was delivered.";
-
 export function readTaskContext(
   store: FolioStore,
   actor: FolioActor,
@@ -150,10 +148,10 @@ function buildStageContext(
     ? "Complete this dispatch stage by calling dispatch_task after inspecting get_dispatch_context; do not call deliver_stage."
     : inject
       ? "When finished, call deliver_stage with a delivery summary. Omit stageRunId or use this run's ID, never an old run ID. Only the current open run can be delivered. Human-only stages require authorization."
-      : "Writing a delivery summary in your reply does not deliver this stage or advance the workflow. Call deliver_stage explicitly with the current taskId and stageRunId via a pre-authorized entry, or stop without claiming delivery.";
+      : "Writing a delivery summary in your reply does not deliver this stage or advance the workflow. Call deliver_stage with the current taskId and stageRunId, or stop without claiming delivery.";
   const rejectGuidance = !inject
     ? canReject
-      ? "Call reject_stage with the current stageId, targetStageId, expectedRunId, and a reason via a pre-authorized entry, or leave the blocker for a human in Folio."
+      ? "Call reject_stage with the current stageId, targetStageId, expectedRunId, and a reason, or leave the blocker for a human in Folio."
       : "There is no earlier stage to send this task back to."
     : canReject
       ? `With a stage token, call reject_stage with a reason to send work back to an earlier stage only. ${defaultReject ? `Omitting targetStageId sends the task back to "${defaultReject.name}".` : "Supply targetStageId."} Once the hard limit is reached, further automatic send-backs are blocked and handed to a human. Admins must supply the current stageId and expectedRunId.`
@@ -169,7 +167,6 @@ function buildStageContext(
       + (hasLinkedAttachments ? " Linked task (stage token): GET /api/agent/v1/tasks/{taskId}/linked/{linkedTaskId}/attachments/{attachmentId}." : "")
       + " Encode each ID as a path segment."
       + (attachmentsOmitted > 0 ? " Use mode=full to list all attachments." : "")
-      + (inject ? "" : " Use only personal config credentials (FOLIO_CONFIG_PATH or ~/.config/folio/config.json); see rules.authGuidance.")
     : null;
   return {
     task: {
@@ -207,7 +204,6 @@ function buildStageContext(
     stagesSummary: stages.map(({ id, position, name, kind, status }) => ({ id, position, name, kind, status })),
     rules: {
       folioMcpInjected: inject,
-      ...(inject ? {} : { authGuidance: UNINJECTED_AUTH_GUIDANCE }),
       deliverableStatuses: Object.keys(OPEN_RUN),
       deliveryGuidance,
       canReject,

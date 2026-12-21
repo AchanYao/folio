@@ -182,7 +182,7 @@ function viewAgent(agent: ReturnType<typeof sampleAgent>, extra: Partial<AgentVi
 function host(agents: AgentViewDto[]): ConnectionDto {
   return {
     id: "con_1", name: "本机", url: "ws://127.0.0.1:6767/ws", transport: "direct", place: "本机",
-    hasPassword: false, hasRelayKey: false, watchEnabled: true, injectFolioMcp: true,
+    hasPassword: false, hasRelayKey: false, watchEnabled: true, injectFolioMcp: true, systemPrompt: "",
     connection: "connected", subscription: "healthy", freshness: "live", observedAt: "2026-12-07T00:00:00.000Z",
     retrying: false, nextRetryAt: null, retryAttempt: 0, lastError: null, compatWarning: null,
     agents, modelCatalog: { providers: [], fetchedAt: "2026-12-07T00:00:00.000Z" },

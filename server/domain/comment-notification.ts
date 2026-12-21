@@ -130,7 +130,7 @@ async function deliverCommentGroup(
     const ref = comment.seq != null ? `#C${comment.seq}` : comment.id;
     lines.push(connection?.inject_folio_mcp !== 0
       ? `Action: Once addressed, reply and resolve ${ref} (${comment.id}) in Folio (using add_comment resolves or update_comment_status).`
-      : `Action: Once addressed, reply and mark ${ref} (${comment.id}) resolved in Folio via your pre-authorized Folio entry.`);
+      : `Action: Once addressed, reply and resolve ${ref} (${comment.id}) in Folio.`);
   }
   const text = redactSensitiveText(`${lines.join("\n")}\n\n${comment.body}`, bridge.knownSecrets());
   const messageId = `comment:${comment.id}:${eligible[0]!.stage.id}`;

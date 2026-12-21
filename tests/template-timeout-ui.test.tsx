@@ -18,7 +18,7 @@ afterEach(async () => {
 
 const connection: ConnectionDto = {
   id: "con_1", name: "本机", url: "ws://127.0.0.1:6767/ws", transport: "direct", place: "local",
-  hasPassword: false, hasRelayKey: false, watchEnabled: true, injectFolioMcp: true,
+  hasPassword: false, hasRelayKey: false, watchEnabled: true, injectFolioMcp: true, systemPrompt: "",
   connection: "connected", subscription: "healthy", freshness: "live", observedAt: null,
   retrying: false, nextRetryAt: null, retryAttempt: 0, lastError: null, compatWarning: null, agents: [], modelCatalog: null,
 };

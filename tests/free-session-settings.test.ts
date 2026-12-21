@@ -210,7 +210,7 @@ describe("paseo session links on connection views", () => {
     const relayId = "con_relay_free";
     desk.store.connections.insertConnection({
       id: relayId, name: "中继宿主机", url: "wss://relay.paseo.sh:443/ws?serverId=srv_relay&role=client&v=2",
-      transport: "relay", relay_security: "protected", watch_enabled: 0, inject_folio_mcp: 1,
+      transport: "relay", relay_security: "protected", watch_enabled: 0, inject_folio_mcp: 1, system_prompt: "",
       server_id: null, endpoint_generation: 0, created_at: "2026-12-07T00:00:00.000Z", updated_at: "2026-12-07T00:00:00.000Z",
     });
     desk.secrets.setDaemonKey(relayId, "test-daemon-key");

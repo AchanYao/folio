@@ -115,7 +115,7 @@ function workspace({ count = 0, onlyDefault = false, demo = false, signedIn = tr
       return Response.json({
         connections: listedHost ? [{
           id: "con_a", name: "本机", transport: "direct", place: "ws://127.0.0.1:6767/ws",
-          watchEnabled: listedHost.freshness === "live", injectFolioMcp: true, connection: listedHost.connection,
+          watchEnabled: listedHost.freshness === "live", injectFolioMcp: true, systemPrompt: "", connection: listedHost.connection,
           freshness: listedHost.freshness, retrying: false, retryAttempt: 0, lastError: null, agents: [], modelCatalog: null,
         }] : [],
       });

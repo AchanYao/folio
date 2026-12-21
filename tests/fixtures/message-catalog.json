@@ -2532,6 +2532,40 @@
     "离线快照",
     "Offline snapshot"
   ],
+  "hostSystemPrompt": [
+    "系统提示词",
+    "System prompt"
+  ],
+  "hostSystemPromptClear": [
+    "清空",
+    "Clear"
+  ],
+  "hostSystemPromptCleared": [
+    "系统提示词已清空",
+    "System prompt cleared"
+  ],
+  "hostSystemPromptConfigured": [
+    "已配置（{0} 字）",
+    "Configured ({0} chars)",
+    "Configured ({0} char)",
+    0
+  ],
+  "hostSystemPromptHint": [
+    "通过 Paseo 原生 systemPrompt 注入该宿主机后续新建的阶段代理（无论是否开启 Folio MCP 注入）。留空不传递，不影响已运行会话。",
+    "Injected via Paseo native systemPrompt into newly created stage agents on this host, regardless of Folio MCP injection. Leave empty to omit. Running sessions are unaffected."
+  ],
+  "hostSystemPromptPlaceholder": [
+    "可选：输入要注入到新建阶段代理的通用系统提示词（最多 20,000 字）",
+    "Optional: common system prompt for new stage agents (up to 20,000 chars)"
+  ],
+  "hostSystemPromptSaved": [
+    "系统提示词已保存",
+    "System prompt saved"
+  ],
+  "hostSystemPromptUnset": [
+    "未配置",
+    "Not set"
+  ],
   "hostTest": [
     "测试连接",
     "Test connection"

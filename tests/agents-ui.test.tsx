@@ -27,8 +27,15 @@ async function mount({ connections = [], tokens = [] }: {
       ? Response.json({ secret: "fixture-one-time-secret" }, { status: 201 }) : Response.json({ tokens });
     if (url === "/api/tokens/old") return Response.json({ ok: true });
     if (url === "/api/connections/host" && init?.method === "PATCH") {
-      const { injectFolioMcp } = JSON.parse(String(init.body));
-      connections = connections.map((connection) => connection.id === "host" ? { ...connection, injectFolioMcp } : connection);
+      const patch = JSON.parse(String(init.body)) as { injectFolioMcp?: boolean; systemPrompt?: string };
+      connections = connections.map((connection) => {
+        if (connection.id !== "host") return connection;
+        return {
+          ...connection,
+          ...(patch.injectFolioMcp !== undefined ? { injectFolioMcp: patch.injectFolioMcp } : {}),
+          ...(patch.systemPrompt !== undefined ? { systemPrompt: patch.systemPrompt.trim() } : {}),
+        };
+      });
       return Response.json({ connection: connections[0] });
     }
     if (url === "/api/connections/relay/test" || (url === "/api/connections/relay" && init?.method === "PATCH")) {
@@ -179,7 +186,7 @@ it("keeps the warning localized, preserves drafts and token names, and clears th
 it("discloses the MCP injection consequence next to the switch only while it is off", async () => {
   const fetch = await mount({ connections: [{
     id: "host", name: "Fixture host", url: "ws://localhost", transport: "direct", place: "Local",
-    hasPassword: false, hasRelayKey: false, watchEnabled: false, injectFolioMcp: true,
+    hasPassword: false, hasRelayKey: false, watchEnabled: false, injectFolioMcp: true, systemPrompt: "",
     connection: "idle", subscription: "none", freshness: "stale", observedAt: timestamp,
     retrying: false, nextRetryAt: null, retryAttempt: 0, lastError: null, compatWarning: null, agents: [], modelCatalog: null,
   }] });
@@ -207,7 +214,7 @@ it("re-renders stored host statuses and errors without a language-triggered API 
   const relay: ConnectionDto = {
     id: "relay", name: "我的宿主机", url: "wss://relay.example", transport: "relay",
     place: "中继 relay.example:443", placeText: { "zh-CN": "中继 relay.example:443", en: "Relay relay.example:443" },
-    hasPassword: false, hasRelayKey: true, watchEnabled: true, injectFolioMcp: true,
+    hasPassword: false, hasRelayKey: true, watchEnabled: true, injectFolioMcp: true, systemPrompt: "",
     connection: "error", subscription: "none", freshness: "stale", observedAt: timestamp,
     retrying: false, nextRetryAt: null, retryAttempt: 0, lastError: null, compatWarning: null,
     modelCatalog: null,
@@ -234,4 +241,111 @@ it("re-renders stored host statuses and errors without a language-triggered API 
   expect(page().textContent).toContain("连接失败。 请核对端点。");
   expect(page().textContent).toContain("快照已过期，执行是否还在无法确认");
   expect(fetch.mock.calls.filter(([, init]) => init?.method)).toHaveLength(writes);
+});
+
+async function enterTextarea(input: HTMLTextAreaElement, value: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+it("keeps host system prompt collapsed by default and supports edit, cancel, save, clear, and error draft preservation", async () => {
+  let failNextPatch = false;
+  let connections: ConnectionDto[] = [{
+    id: "host", name: "Fixture host", url: "ws://localhost", transport: "direct", place: "Local",
+    hasPassword: false, hasRelayKey: false, watchEnabled: false, injectFolioMcp: false, systemPrompt: "",
+    connection: "idle", subscription: "none", freshness: "stale", observedAt: timestamp,
+    retrying: false, nextRetryAt: null, retryAttempt: 0, lastError: null, compatWarning: null, agents: [], modelCatalog: null,
+  }];
+  window.history.replaceState(null, "", "/hosts");
+  localStorage.setItem("folio.interface-language", "en");
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/meta") return Response.json({ demo: false });
+    if (url === "/api/auth/me") return Response.json({ csrf: "csrf", humanName: "Owner" });
+    if (url === "/api/inbox") return Response.json({ items: [] });
+    if (url === "/api/connections") return Response.json({ connections });
+    if (url === "/api/connections/host" && init?.method === "PATCH") {
+      if (failNextPatch) {
+        return Response.json({ error: { code: "bad_field", message: "System prompt is too long." } }, { status: 400 });
+      }
+      const patch = JSON.parse(String(init.body)) as { systemPrompt?: string };
+      connections = connections.map((item) => item.id === "host" ? { ...item, systemPrompt: (patch.systemPrompt ?? "").trim() } : item);
+      return Response.json({ connection: connections[0] });
+    }
+    return Response.json({ [url.slice(5)]: [] });
+  });
+  vi.stubGlobal("fetch", fetch);
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root!.render(<App />));
+
+  const disclosure = page().querySelector<HTMLDetailsElement>(".host-system-prompt")!;
+  expect(disclosure).not.toBeNull();
+  expect(disclosure.open).toBe(false);
+  expect(disclosure.querySelector("summary")?.textContent).toContain("System prompt");
+  expect(disclosure.querySelector("summary")?.textContent).toContain("Not set");
+
+  // Switch language while collapsed
+  await choose("zh-CN");
+  expect(disclosure.querySelector("summary")?.textContent).toContain("系统提示词");
+  expect(disclosure.querySelector("summary")?.textContent).toContain("未配置");
+  await choose("en");
+
+  // Expand disclosure
+  await act(async () => disclosure.querySelector("summary")!.click());
+  expect(disclosure.open).toBe(true);
+  const textarea = disclosure.querySelector("textarea")!;
+  expect(button("Save", disclosure)?.disabled).toBe(true);
+  expect(button("Cancel", disclosure)).toBeUndefined();
+  expect(button("Clear", disclosure)).toBeUndefined();
+
+  // Whitespace-only draft does not enable Save when already empty
+  await enterTextarea(textarea, "   ");
+  expect(button("Save", disclosure)?.disabled).toBe(true);
+  expect(button("Cancel", disclosure)).toBeDefined();
+  await click("Cancel", disclosure);
+  expect(textarea.value).toBe("");
+
+  // Edit and fail save -> keeps draft and shows alert
+  failNextPatch = true;
+  await enterTextarea(textarea, "Use concise replies.");
+  expect(button("Save", disclosure)?.disabled).toBe(false);
+  await click("Save", disclosure);
+  expect(textarea.value).toBe("Use concise replies.");
+  expect(disclosure.querySelector('[role="alert"]')?.textContent).toContain("System prompt is too long.");
+
+  // Background refresh while dirty must not overwrite user draft
+  connections = connections.map((item) => item.id === "host" ? { ...item, systemPrompt: "Remote value" } : item);
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(textarea.value).toBe("Use concise replies.");
+
+  // Save succeeds
+  failNextPatch = false;
+  await click("Save", disclosure);
+  expect(disclosure.querySelector('[role="alert"]')).toBeNull();
+  expect(disclosure.querySelector("summary")?.textContent).toContain("Configured (20 chars)");
+  expect(button("Save", disclosure)?.disabled).toBe(true);
+  expect(button("Cancel", disclosure)).toBeUndefined();
+  expect(button("Clear", disclosure)).toBeDefined();
+
+  // Chinese pluralization/status
+  await choose("zh-CN");
+  expect(disclosure.querySelector("summary")?.textContent).toContain("已配置（20 字）");
+  await choose("en");
+
+  // Clear succeeds
+  await click("Clear", disclosure);
+  expect(textarea.value).toBe("");
+  expect(disclosure.querySelector("summary")?.textContent).toContain("Not set");
+  expect(button("Clear", disclosure)).toBeUndefined();
+  expect(fetch.mock.calls.filter(([url, init]) => url === "/api/connections/host" && init?.method === "PATCH")
+    .map(([, init]) => JSON.parse(String(init?.body))))
+    .toEqual([
+      { systemPrompt: "Use concise replies." },
+      { systemPrompt: "Use concise replies." },
+      { systemPrompt: "" },
+    ]);
 });
