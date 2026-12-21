@@ -6,7 +6,7 @@ Folio is a local task desk shared by a person and several coding agents. A task 
 
 It is not a chat window and it is not a model runner. It does not approve tool permissions for you. A timeout is not a cancel and not a completion. If the daemon is disconnected, Folio does not invent an "executing" session.
 
-After signing in, use **Language** in the workspace top bar to choose English or Simplified Chinese. The sign-in page uses the choice saved in this browser, or follows the browser's language preferences if there is no saved choice, defaulting to English if neither language matches. The overview, task board, task details, creation forms, Hosts and tokens, Workflow templates, External events, Schedules, and workspace notifications follow this choice. Task content and recorded activity stay in their original language. If the front end has not been built, the 503 page follows the browser's language preferences. Labels quoted below use the Simplified Chinese interface.
+After signing in, use **Language** in the workspace top bar to choose English or Simplified Chinese. The sign-in page uses the choice saved in this browser, or follows the browser's language preferences if there is no saved choice, defaulting to English if neither language matches. The overview, task board, task details, creation forms, Hosts and tokens, Workflow templates, External events, Schedules, and workspace notifications follow this choice. Task content and recorded activity stay in their original language. If the front end has not been built, the 503 page follows the browser's language preferences.
 
 After signing in, use the moon or sun button next to **Language** to switch between dark and light mode without leaving your current view. An explicit choice is saved in this browser and also applies to the sign-in page. Until you choose a mode, Folio follows your system appearance without saving a preference.
 
@@ -96,7 +96,7 @@ The PyPI package `folio-cli` also uses `~/.folio` and `FOLIO_HOME`. Give the two
 
 Demo mode does not connect to a real Paseo and does not write the daily database. The current version is `0.1.0`. The Paseo adapter is pinned to `@getpaseo/client@0.20.3`. The license is [MIT](LICENSE). Copyright (c) 2026 Folio contributors.
 
-The seeded task is stopped on human acceptance. The buttons are 「验收完成」 and 「打回重做」. The red bar means no real daemon is connected.
+The seeded task is stopped on human acceptance. The buttons are **Accept** and **Send back**. The red bar means no real daemon is connected.
 
 ![Seeded task waiting for human acceptance, with accept and send-back](docs/screenshots/demo-task.png)
 
@@ -118,7 +118,7 @@ In a task's **Links** tab, choose **Blocked by** to select a prerequisite, or **
 **Overview → Needs your attention** shows how long each task has been waiting, which stage or session is waiting, and any elevated send-back risk or direct downstream impact. Keep the default **Priority** order, or sort by **Longest wait** or **Most blocked**. **Needs you (N)** on the Board or List toolbar jumps to this same inbox.
 
 - Data is in `data/demo`, separate from `data/desk`
-- The top bar reads: **示例数据 · 未连接真实 Paseo · 不会写入日常数据库**
+- The top bar reads: **Demo data · Not connected to Paseo · Your regular database is not used**
 - Two sample projects are seeded. One mentions X and Douyin only so the board is readable. That is not product logic
 - The agent catalog stays empty until you connect a real Paseo. An empty catalog is not a heartbeat
 
@@ -184,20 +184,20 @@ Connect your own daemon:
 
 1. Confirm it is listening. If you changed the port or set a password, use those values.
 2. Start Folio and sign in. Use the daily database, not demo mode.
-3. Open 「宿主机」 and add a connection.
+3. Open **Hosts** and add a connection.
    - Daemon on this computer: `ws://` or `wss://`. The host must be `127.0.0.1`, `localhost`, or `::1`, and the path must end in `/ws`. Do not put the password in the URL.
-   - Another device: enable relay there first (`paseo daemon pair`, or Enable relay under the desktop "配对设备" control) and paste the full pairing link. `relay://host:port/session?key=…` is also accepted. Folio uses the public key in the link for end-to-end encryption. It does not switch to a direct public address.
-4. 「测试连接」 only means that probe read the catalog. Long-lived observation has not started.
-5. After 「开始观察」, sessions come from `client.agents.list` and later `agent_update` events. Status has three layers:
+   - Another device: enable relay there first (`paseo daemon pair`, or Enable relay under the desktop "Pair device" control) and paste the full pairing link. `relay://host:port/session?key=…` is also accepted. Folio uses the public key in the link for end-to-end encryption. It does not switch to a direct public address.
+4. **Test connection** only means that probe read the catalog. Long-lived observation has not started.
+5. After clicking **Connect** to start live observation, sessions come from `client.agents.list` and later `agent_update` events. Status has three layers:
    - Transport: `idle / connecting / connected / disconnected / disposed`
    - Snapshot: live, or a stale snapshot left from the last observation
-   - Execution: `running` with an `activeTurn` is actual execution. After a disconnect, a previous running state becomes 「执行未确认」. That is not a healthy heartbeat
+   - Execution: `running` with an `activeTurn` is actual execution. After a disconnect, a previous running state becomes **Stale snapshot; execution unconfirmed**. That is not a healthy heartbeat
 
 The public `PaseoClient` does not return the daemon version. A successful connection only means the handshake with `@getpaseo/client@0.20.3` succeeded. It does not mean your installed Paseo version was checked.
 
 Connection failures on the page correspond to: refused address, authentication failure, daemon missing a capability of this SDK, and handshake timeout. If the SDK reports a missing capability or asks you to update the host, the page includes an excerpt of the original SDK error with sensitive values redacted.
 
-After a disconnect, the SDK `reconnect.enabled` path reconnects and then lists the catalog again. A waited turn that lost its result is recorded as 「结果未知」 and is not sent again. On process restart, an unconfirmed dispatch becomes unknown the same way.
+After a disconnect, the SDK `reconnect.enabled` path reconnects and then lists the catalog again. A waited turn that lost its result is recorded as **Result unknown; not resent** and is not sent again. On process restart, an unconfirmed dispatch becomes unknown the same way.
 
 You can save several named connections, one per device. Daemon passwords and relay pairing keys stay in the server secrets file, per connection. The API tells you whether one is saved. It does not return the key or the link to the browser. Changing the endpoint or the pairing key clears that connection's old snapshot. Clearing the password does not also delete the pairing key.
 
@@ -223,7 +223,7 @@ docker compose exec folio npx tsx cli/folio.ts passphrase clear
 
 Deployments that already use this compose file keep the service name `folio`, the volume `folio`, the external network `tunnel`, and the in-container values `DESK_CONTAINER=1`, `DESK_BIND=0.0.0.0`, `DESK_PORT=47321`, and `DESK_DATA_DIR=/data`. The host port stays unpublished. The tunnel hostname that used to be hardcoded in the compose file now has to be set by you in `.env` as `DESK_ALLOWED_HOSTS` and `FOLIO_AGENT_BASE_URL` (`https://` plus that same hostname). The database and passphrase in the volume do not need to be moved. Do not use the migration as a reason to set Host to `*` or to add a published host port.
 
-The data volume is `/data` (SQLite and `secrets.json`). Passphrase commands use `/data` from `DESK_DATA_DIR`; for automation use `docker compose exec -T folio npx tsx cli/folio.ts passphrase set --stdin` with one line piped from a secret source. The Paseo daemon is not in this image. `127.0.0.1` inside the container is not the host daemon. The daemon on the host either exposes relay, and you paste the pairing link on the 「宿主机」 page, or it shares a network namespace with Folio so a loopback address works.
+The data volume is `/data` (SQLite and `secrets.json`). Passphrase commands use `/data` from `DESK_DATA_DIR`; for automation use `docker compose exec -T folio npx tsx cli/folio.ts passphrase set --stdin` with one line piped from a secret source. The Paseo daemon is not in this image. `127.0.0.1` inside the container is not the host daemon. The daemon on the host either exposes relay, and you paste the pairing link on the **Hosts** page, or it shares a network namespace with Folio so a loopback address works.
 
 `FOLIO_AGENT_BASE_URL` is injected into the Paseo agent as the callback root. The webhook address shown in the interface is still the browser's current origin.
 
@@ -241,15 +241,15 @@ When the last agent stage delivers, `autoAdvance: true` closes the task and `aut
 
 When human review hands off to a final Agent with automatic completion enabled, task detail names the stage taking over. No second acceptance is needed after the Agent delivers. If the Agent stops without delivering or its host does not inject Folio MCP, open **Workflow actions** in task detail to complete the stage manually and close the task, or send it back with a reason, when those actions are available.
 
-Set 「打回提示阈值」 once per template (1–20, default 3). Every new Agent stage dispatched at or above that shared count gets guidance to review the cause of rework, even if the host does not inject Folio MCP. Use 「超限引导提示词（可选）」 to replace the built-in English guidance. The hard limit is twice the threshold: the last available automatic send-back still runs, and the next valid automatic request parks for human action. Starting a workflow snapshots these settings and each Agent stage’s optional earlier default send-back target. Manual 「打回重做」 still accepts the current or an earlier stage and counts toward the same total without being blocked. The count clears only on task completion or explicit 「重置打回次数」, which does not resume a parked run.
+Set **Send-back guidance threshold** once per template (1–20, default 3). Every new Agent stage dispatched at or above that shared count gets guidance to review the cause of rework, even if the host does not inject Folio MCP. Use **Send-back guidance** (optional) to replace the built-in English guidance. The hard limit is twice the threshold: the last available automatic send-back still runs, and the next valid automatic request parks for human action. Starting a workflow snapshots these settings and each Agent stage’s optional earlier default send-back target. Manual **Send back** still accepts the current or an earlier stage and counts toward the same total without being blocked. The count clears only on task completion or explicit **Reset send-back count**, which does not resume a parked run.
 
 Saving an existing template in the web UI leaves snapshots unchanged, then offers a one-step patch migration when any bound, unfinished task would receive a patch or cannot migrate yet. Delivered stages stay as history. The current stage and later stages take one patch, including while a run is open, without interrupting that session. A conflicting change is skipped and reported; if nothing remains to apply, the task is skipped. An unchanged task is already current, including a rename, description edit, or model-catalog host edit. MCP `update_template` does this after saving unless you pass `migrateTasks: false`. A non-boolean value is rejected and writes nothing. Human and admin REST saves do not migrate tasks. Template create and update endpoints (human REST, admin REST, and MCP `create_template` / `update_template`) also return a non-blocking read-only `promptCheck` summary flagging repeated paragraphs (within a template or across templates) and stages over 3,000 characters without rewriting prompts or blocking saves. Do not send the removed `scope` field. See the [workflow template rules](docs/workflow-templates.md).
 
-After editing a template, use 「迁移模板版本」 in a single task's workflow panel to preview the patch, stage changes, and the next stage, then confirm. Confirmation does not start a run or replay delivered stages; prior deliveries and attempts remain in history. Completed, closed, and unbound tasks cannot migrate. An open run does not block safe field updates, and Folio does not message that session. If the new stages need to reuse a worktree, changing hosts blocks that change. An explicitly configured directory must match the worktree's recorded creation directory, not the agent's execution directory. If older records cannot establish the creation directory, migration with an explicit directory is blocked. Changing or clearing only the project's default directory does not break reuse of the original worktree. Canceling a single-task preview leaves that task unchanged.
+After editing a template, use **Migrate template version** in a single task's workflow panel to preview the patch, stage changes, and the next stage, then confirm. Confirmation does not start a run or replay delivered stages; prior deliveries and attempts remain in history. Completed, closed, and unbound tasks cannot migrate. An open run does not block safe field updates, and Folio does not message that session. If the new stages need to reuse a worktree, changing hosts blocks that change. An explicitly configured directory must match the worktree's recorded creation directory, not the agent's execution directory. If older records cannot establish the creation directory, migration with an explicit directory is blocked. Changing or clearing only the project's default directory does not break reuse of the original worktree. Canceling a single-task preview leaves that task unchanged.
 
-In **Comments** (`评论`), comments display Markdown, including pipe tables. Read-only workflow and system logs live in the collapsed **Activity log** section at the bottom of **Properties** (`属性 → 活动记录`) and also render Markdown. Wide tables scroll within the comment or activity entry. Editing a comment still shows the original text. Raw HTML displays as text, images do not load, and only absolute `http`, `https`, and `mailto` links are clickable.
+In **Comments**, comments display Markdown, including pipe tables. Read-only workflow and system logs live in the collapsed **Activity log** section at the bottom of **Properties** and also render Markdown. Wide tables scroll within the comment or activity entry. Posted comments are append-only (immutable) and cannot be edited or deleted; use semantic status resolution or follow-up comments for corrections and follow-ups. Raw HTML displays as text, images do not load, and only absolute `http`, `https`, and `mailto` links are clickable.
 
-Comments appear as a conversation, with the newest messages at the bottom. Press Ctrl/Cmd+Enter to post or Enter for a new line. Type `@` to select one or more previously run Agent stages, or select all eligible stages. The selected mentions are highlighted inline at the cursor and in the posted comment. Delete an entire mention to omit that stage. Typed or pasted `@` text alone does not notify anyone. Folio saves the comment first and attempts one non-interrupting send to each distinct latest Agent. Receipts report each stage's outcome, not whether the Agent has read it. Folio does not retry, reopen archived sessions, or resume a workflow waiting for delivery just because a comment started a turn.
+Comments appear in a left-aligned timeline, with the newest entries at the bottom. Press Ctrl/Cmd+Enter to post or Enter for a new line. Type `@` to select one or more previously run Agent stages, or select all eligible stages. The selected mentions are highlighted inline at the cursor and in the posted comment. Delete an entire mention to omit that stage. Typed or pasted `@` text alone does not notify anyone. Folio saves the comment first and attempts one non-interrupting send to each distinct latest Agent. Receipts report each stage's outcome, not whether the Agent has read it. Folio does not retry, reopen archived sessions, or resume a workflow waiting for delivery just because a comment started a turn.
 
 Posting successfully scrolls to reveal the new comment and its receipts. If posting fails, Folio keeps the draft.
 
@@ -266,7 +266,7 @@ If Paseo releases an idle Agent process but keeps its session, the stage waits f
 The older attach-and-dispatch path, for a task with no workflow:
 
 1. Attach the task to a live session. Attaching does not send a prompt.
-2. Then use 「派发」. The default is `activeTurnBehavior: "steer"`. If the other side is already running, or has an unanswered permission request, this send does not happen. Only 「明确打断」 adds `interrupt`, and a pending permission request still blocks the send. Folio does not approve it.
+2. Then use **Dispatch task**. The default is `activeTurnBehavior: "steer"`. If the other side is already running, or has an unanswered permission request, this send does not happen. Only **Explicitly interrupt a running turn and send** adds `interrupt`, and a pending permission request still blocks the send. Folio does not approve it.
 3. One detail view shares one idempotency key. Clicking again does not send a second copy. The daemon also receives `messageId`.
 4. While the task is unbound, Folio updates it from `waitForFinish`:
    - `idle`: the task becomes awaiting acceptance
@@ -275,9 +275,9 @@ The older attach-and-dispatch path, for a task with no workflow:
    - `timeout`: the task stays in progress. Waiting out does not cancel the agent and does not mark the task complete
 
    If a workflow has since started, a late result goes into dispatch history without changing the task status.
-5. Only after a person uses 「验收通过」 on the detail page is the status done. Sending it back returns it to in progress. Editing the title or other properties of a completed task does not reopen it; to reopen it, explicitly select a different status in 「属性」 and save.
+5. Only after a person uses **Accept** on the detail page is the status done. Sending it back returns it to in progress. Editing the title or other properties of a completed task does not reopen it; to reopen it, explicitly select a different status in **Properties** and save.
 
-Use **Close task** in a task's detail and give a reason when you decide not to do it. Closed is not Done: the workflow cannot resume, and unmet downstream dependencies remain blocked. Existing comments, attachments, and links to artifacts remain readable but cannot be edited or deleted from the closed task. The comment feed is read-only. Folio revokes run tokens but does not stop or archive external Paseo Agents. To do the work later, create and link a new task.
+Use **Close task** in a task's detail and give a reason when you decide not to do it. Closed is not Done: the workflow cannot resume, and unmet downstream dependencies remain blocked. Existing comments, attachments, and links to artifacts remain readable, and attachments or artifact links cannot be added, edited, or deleted from the closed task. The comment feed is read-only. Folio revokes run tokens but does not stop or archive external Paseo Agents. To do the work later, create and link a new task.
 
 ## How agents report
 
@@ -292,9 +292,9 @@ export FOLIO_BASE_URL=http://127.0.0.1:47321
 export FOLIO_TOKEN=desk_...   # do not commit this
 
 npm run desk -- tasks list
-npm run desk -- tasks progress --id tsk_... --note "补了测试" --next "等人看"
+npm run desk -- tasks progress --id tsk_... --note "Added tests" --next "Ready for review"
 npm run desk -- tasks artifact --id tsk_... --label "diff" --href "https://example.invalid/diff"
-npm run desk -- tasks submit --id tsk_... --note "请验收"
+npm run desk -- tasks submit --id tsk_... --note "Ready for review"
 ```
 
 `npm run desk` is deprecated and prints a warning on stderr; it will be removed after at least one release cycle. Use HTTP MCP `POST /api/agent/v1/mcp` or the `/api/agent/v1/*` REST routes instead.
@@ -334,7 +334,7 @@ In task details, only a signed-in human can tick the acceptance checklist. Check
 
 ## External events
 
-Create an event source on 「外部事件」. The webhook address on the page is the browser origin (`window.location.origin`), not `FOLIO_AGENT_BASE_URL`. The secret is shown once:
+Create an event source on **External events**. The webhook address on the page is the browser origin (`window.location.origin`), not `FOLIO_AGENT_BASE_URL`. The secret is shown once:
 
 ```text
 POST https://folio.example.com/api/hooks/events/<sourceId>
