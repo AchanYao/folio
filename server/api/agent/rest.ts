@@ -2,6 +2,7 @@ import { rm } from "node:fs/promises";
 import type { Context, Hono } from "hono";
 import type { TaskStatus } from "@shared/vocab.js";
 import { summarizeTaskCost } from "../../domain/task-cost.js";
+import { summarizeTaskHierarchy } from "../../domain/task-links.js";
 import type { DeskAgentActor, FolioActor, FolioVariables } from "../../actors.js";
 import {
   approveTaskStage,
@@ -709,6 +710,7 @@ function taskDetail(store: FolioStore, id: string) {
   const stages = store.workflow.listTaskStages(id);
   const archivedStages = store.workflow.listArchivedTaskStages(id);
   const runs = store.runs.listStageRuns(id);
+  const linkRows = store.tasks.listTaskLinks(id);
   return {
     task: presentTask(task),
     evidences,
@@ -723,7 +725,8 @@ function taskDetail(store: FolioStore, id: string) {
     runs: runs.map(presentStageRun),
     comments: store.collaboration.listComments(id).map(presentComment),
     attachments: store.collaboration.listAttachments(id).map(presentAttachment),
-    links: store.tasks.listTaskLinks(id).map((row) => presentTaskLink(store, row, id)),
+    links: linkRows.map((row) => presentTaskLink(store, row, id)),
+    ...summarizeTaskHierarchy(store, id, linkRows),
   };
 }
 

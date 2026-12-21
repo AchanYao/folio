@@ -163,3 +163,21 @@ export type TaskLinkDto = {
 };
 
 export type LinkStageDto = Pick<TaskStageDto, "id" | "name" | "position">;
+
+export type TaskParentRefDto = {
+  id: string;
+  title: string;
+  projectId: string;
+  projectName: string;
+  status: TaskStatus;
+  workflowState: WorkflowState;
+  currentStageName: string | null;
+};
+
+export type ChildTaskProgressDto = {
+  total: number;
+  done: number;
+  open: number;
+  closed: number;
+  byStatus: Record<TaskStatus, number>;
+};

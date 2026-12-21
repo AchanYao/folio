@@ -4,7 +4,7 @@ import { notify, usePending } from "@/components/ui/feedback";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import type { LinkRelation } from "@shared/vocab";
-import type { LinkStageDto, TaskDto, TaskLinkDto } from "@shared/dto/task";
+import type { ChildTaskProgressDto, LinkStageDto, TaskDto, TaskLinkDto } from "@shared/dto/task";
 import { matchTaskIdRank, parseTaskIdQuery } from "@shared/task-search";
 import { Button } from "@/components/ui/button";
 import { ConstraintField, Field } from "@/components/ui/field";
@@ -13,13 +13,24 @@ import { api } from "@/lib/api";
 import { quoteTitle } from "@/lib/format";
 import { errorText, linkLabel, taskStatusLabel, workflowLabel } from "@/lib/labels";
 
-type NewLinkRelation = LinkRelation | "blocks_incoming";
+type NewLinkRelation = LinkRelation | "blocks_incoming" | "parent_of_incoming";
 type StageLookup = { target: string; stages: LinkStageDto[] } | { target: string; error: DisplayText };
+
+export function childProgressBreakdown(progress: ChildTaskProgressDto, t: ReturnType<typeof useTranslator>): string[] {
+  const parts: string[] = [];
+  if (progress.byStatus.in_progress > 0) parts.push(t("subtaskBreakdownInProgress", progress.byStatus.in_progress));
+  if (progress.byStatus.awaiting_review > 0) parts.push(t("subtaskBreakdownAwaitingReview", progress.byStatus.awaiting_review));
+  if (progress.byStatus.blocked > 0) parts.push(t("subtaskBreakdownBlocked", progress.byStatus.blocked));
+  if (progress.byStatus.backlog > 0) parts.push(t("subtaskBreakdownBacklog", progress.byStatus.backlog));
+  if (progress.closed > 0) parts.push(t("subtaskBreakdownClosed", progress.closed));
+  return parts;
+}
 
 export function LinksPanel({
   taskId,
   links,
   stages,
+  childProgress = null,
   onOpen,
   onChanged,
   closedUpstreamIds = [],
@@ -27,6 +38,7 @@ export function LinksPanel({
   taskId: string;
   links: TaskLinkDto[];
   stages: LinkStageDto[];
+  childProgress?: ChildTaskProgressDto | null;
   onOpen: (id: string) => void;
   onChanged: () => Promise<void>;
   closedUpstreamIds?: string[];
@@ -56,12 +68,14 @@ export function LinksPanel({
       return [{ item, rank: idRank ?? 4 }];
     });
   if (parsedQuery) candidateTasks.sort((a, b) => a.rank - b.rank);
-  const incoming = relation === "blocks_incoming";
-  const blocking = incoming || relation === "blocks";
-  const selectedLookup = incoming && lookup?.target === target ? lookup : null;
+  const blocksIncoming = relation === "blocks_incoming";
+  const parentIncoming = relation === "parent_of_incoming";
+  const incoming = blocksIncoming || parentIncoming;
+  const blocking = blocksIncoming || relation === "blocks";
+  const selectedLookup = blocksIncoming && lookup?.target === target ? lookup : null;
   const stageError = selectedLookup && "error" in selectedLookup ? selectedLookup.error : null;
-  const loadingStages = incoming && Boolean(target) && !selectedLookup;
-  const stageOptions = incoming ? (selectedLookup && "stages" in selectedLookup ? selectedLookup.stages : []) : stages;
+  const loadingStages = blocksIncoming && Boolean(target) && !selectedLookup;
+  const stageOptions = blocksIncoming ? (selectedLookup && "stages" in selectedLookup ? selectedLookup.stages : []) : stages;
   const canAdd = Boolean(target) && !loadingStages && !stageError;
 
   useEffect(() => {
@@ -75,7 +89,7 @@ export function LinksPanel({
   }, [taskId]);
 
   useEffect(() => {
-    if (!incoming || !target) return;
+    if (!blocksIncoming || !target) return;
     let active = true;
     api.request<{ stages: LinkStageDto[] }>(`/api/tasks/${encodeURIComponent(target)}/stages`).then((payload) => {
       if (active) setLookup({ target, stages: payload.stages });
@@ -83,7 +97,7 @@ export function LinksPanel({
       if (active) setLookup({ target, error: errorText(err) });
     });
     return () => { active = false; };
-  }, [incoming, target, lookupAttempt]);
+  }, [blocksIncoming, target, lookupAttempt]);
 
   function chooseTarget(next: string) {
     setTarget(next);
@@ -100,7 +114,7 @@ export function LinksPanel({
         method: "POST",
         body: JSON.stringify({
           targetTaskId: target,
-          relation: incoming ? "blocks" : relation,
+          relation: parentIncoming ? "parent_of" : blocksIncoming ? "blocks" : relation,
           ...(incoming ? { direction: "incoming" } : {}),
           unlockStageId: blocking ? unlock || null : null,
         }),
@@ -140,9 +154,19 @@ export function LinksPanel({
     } finally { op.end(); }
   }
 
+  const breakdown = childProgress && childProgress.done < childProgress.total ? childProgressBreakdown(childProgress, t) : [];
+  const progressText = childProgress
+    ? [t("subtaskProgressSummary", childProgress.done, childProgress.total), ...breakdown].join(" · ")
+    : "";
   return (
     <fieldset className="section links-panel" disabled={op.pending} aria-busy={op.pending}>
       {error ? <p className="note bad" role="alert">{display(error, language)}</p> : null}
+      {childProgress ? (
+        <div className="links-progress">
+          <span>{progressText}</span>
+          <progress value={childProgress.done} max={childProgress.total} aria-label={t("subtaskProgressSummary", childProgress.done, childProgress.total)} />
+        </div>
+      ) : null}
       {links.length === 0 ? <p className="tiny">{t("noCrossProjectLinksYet")}</p> : links.map((link) => {
         const outgoing = link.sourceTaskId === taskId;
         const sourceStages = link.sourceStages ?? (outgoing ? stages : []);
@@ -166,7 +190,7 @@ export function LinksPanel({
               <label className="tiny">{t("relationship")}<Select aria-label={t("changeRelationship", link.peer.title)} value={link.relation} onChange={(event) => void update(link, { relation: event.target.value as LinkRelation })}>
                   <option value="relates_to">{t("related")}</option>
                   <option value="blocks">{linkLabel("blocks", outgoing, language)}</option>
-                  <option value="parent_of">{t("parentChild")}</option>
+                  <option value="parent_of">{linkLabel("parent_of", outgoing, language)}</option>
                 </Select>
               </label>
               {link.relation === "blocks" && (sourceStages.length > 0 || archivedStageId) ? (
@@ -203,7 +227,8 @@ export function LinksPanel({
             <option value="relates_to">{t("related")}</option>
             <option value="blocks">{t("blocksThisTaskIsUpstream")}</option>
             <option value="blocks_incoming">{t("blockedByThisTaskWaits")}</option>
-            <option value="parent_of">{t("parentChild")}</option>
+            <option value="parent_of">{t("childTaskThisIsParent")}</option>
+            <option value="parent_of_incoming">{t("parentTaskThisIsChild")}</option>
           </Select>
         </Field>
         {loadingStages ? <p className="tiny" role="status">{t("loadingUpstreamStages")}</p> : null}

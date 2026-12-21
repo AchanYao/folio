@@ -5,6 +5,7 @@ import { newId } from "../../crypto.js";
 import { buildChecklist, buildEvidencePack, setAcceptanceCheck } from "../../domain/acceptance.js";
 import { dispatchTask } from "../../domain/dispatch.js";
 import { summarizeTaskCost } from "../../domain/task-cost.js";
+import { summarizeTaskHierarchy } from "../../domain/task-links.js";
 import { assertTaskNotClosed, isTaskClosed } from "../../domain/task-closure.js";
 import { createTask, deleteTask, updateTask } from "../../domain/tasks/service.js";
 import { presentSlotWait } from "../../domain/stage-slot.js";
@@ -317,7 +318,13 @@ function taskDetail(opts: FolioAppOptions, id: string) {
     }),
     comments: store.collaboration.listComments(id).map(presentComment),
     attachments: attachments.map(presentAttachment),
-    links: store.tasks.listTaskLinks(id).map((row) => presentHumanTaskLink(store, row, id)),
+    ...(() => {
+      const linkRows = store.tasks.listTaskLinks(id);
+      return {
+        links: linkRows.map((row) => presentHumanTaskLink(store, row, id)),
+        ...summarizeTaskHierarchy(store, id, linkRows),
+      };
+    })(),
     stageWait: (() => {
       const wait = store.workflow.activeStageWait(id);
       return wait ? presentStageWait(store, wait) : null;

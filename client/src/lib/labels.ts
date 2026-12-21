@@ -67,7 +67,10 @@ export function inboxBadge(item: Pick<InboxItemDto, "reason" | "stageKind">, lan
 }
 
 export function linkLabel(relation: LinkRelation, outgoing: boolean, language: Language): string {
-  return translate(language, relation === "relates_to" ? "related" : relation === "parent_of" ? "parentChild" : outgoing ? "blocks" : "blockedBy");
+  return translate(
+    language,
+    relation === "relates_to" ? "related" : relation === "parent_of" ? (outgoing ? "childTask" : "parentTask") : outgoing ? "blocks" : "blockedBy",
+  );
 }
 
 export function errorText(err: unknown): DisplayText {

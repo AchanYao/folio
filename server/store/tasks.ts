@@ -749,8 +749,12 @@ export class TasksStore {
     return saved;
   }
 
+  listLinksByRelation(relation: LinkRelation): TaskLinkRow[] {
+    return this.db.prepare("SELECT * FROM task_links WHERE relation = ? ORDER BY created_at ASC").all(relation) as TaskLinkRow[];
+  }
+
   listBlockLinks(): TaskLinkRow[] {
-    return this.db.prepare("SELECT * FROM task_links WHERE relation = 'blocks' ORDER BY created_at ASC").all() as TaskLinkRow[];
+    return this.listLinksByRelation("blocks");
   }
 
   private recordTaskChanges(current: TaskRow, next: TaskRow): void {

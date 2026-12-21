@@ -21,7 +21,7 @@ import { buildDetailView } from "./detail/detail-view";
 import { FilesPanel } from "./detail/files";
 import type { BoardReviewBridge } from "@/features/board/use-board-review";
 import { InboxChrome, InboxContext, InboxLeaveDialog, ReviewChrome, ReviewContext } from "./detail/inbox-chrome";
-import { LinksPanel } from "./detail/links";
+import { childProgressBreakdown, LinksPanel } from "./detail/links";
 import { TemplateMigration } from "./detail/migration";
 import { Pipeline } from "./detail/pipeline";
 import { PropertiesPanel } from "./detail/properties";
@@ -114,6 +114,13 @@ export function TaskDetail({
       reason: "",
     });
   }
+  const parents = data.parents ?? [];
+  const childProgress = data.childProgress ?? null;
+  const childSummaryText = childProgress
+    ? childProgress.done === childProgress.total
+      ? t("subtaskCountDone", childProgress.done, childProgress.total)
+      : [t("subtaskCountSummary", childProgress.done, childProgress.total), ...childProgressBreakdown(childProgress, t)].join(" · ")
+    : "";
   return (
     <div ref={embedRef} className={detailClass} data-inbox-narrow={narrowInbox ? "true" : undefined} data-task-id={task.id}>
       {inbox ? <InboxChrome inbox={inbox} onClose={onClose} backRef={backRef} /> : activeReview ? <ReviewChrome review={activeReview} onClose={onClose} backRef={backRef} /> : null}
@@ -130,6 +137,25 @@ export function TaskDetail({
           {task.priority && task.priority !== "none" ? <PriorityMark priority={task.priority} /> : null}
           <span className="tiny">{formatWhen(task.updatedAt, language)}</span>
         </div>
+        {parents.length > 0 || childProgress ? (
+          <div className="task-detail-hierarchy">
+            {parents.length > 0 ? (
+              <span className="task-detail-hierarchy-group">
+                <span>{t("parentTaskPrefix")}</span>
+                {parents.map((parent) => (
+                  <button key={parent.id} type="button" className="linkish break" onClick={() => onOpenTask(parent.id)}>
+                    {parent.title || parent.id}
+                  </button>
+                ))}
+              </span>
+            ) : null}
+            {childProgress ? (
+              <button type="button" className="linkish" onClick={() => setTab("links")}>
+                {childSummaryText}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </header>
       {templateResource ? <ResourceError label={t("workflowTemplates")} resource={templateResource} /> : null}
       <div className="task-detail-overview">
@@ -258,7 +284,7 @@ export function TaskDetail({
       <div key={tab} className="view-entry">
         {tab === "activity" ? <ActivityPanel key={task.id} taskId={task.id} comments={data.comments} stages={data.stages} runs={data.runs} currentStageId={task.currentStageId} commentStageIds={data.commentStageIds} readOnly={closed} onChanged={onChanged} /> : null}
         {tab === "files" ? <FilesPanel taskId={task.id} attachments={data.attachments} artifacts={data.artifacts} readOnly={closed} onChanged={onChanged} /> : null}
-        {tab === "links" ? <LinksPanel taskId={task.id} links={data.links} stages={stages} closedUpstreamIds={closedUpstreams.map(({ taskId: upstreamId }) => upstreamId)} onOpen={onOpenTask}
+        {tab === "links" ? <LinksPanel taskId={task.id} links={data.links} stages={stages} childProgress={childProgress} closedUpstreamIds={closedUpstreams.map(({ taskId: upstreamId }) => upstreamId)} onOpen={onOpenTask}
           onChanged={async () => { await refreshDetail(false); onChanged(); }} /> : null}
         {tab === "props" ? (
           <PropertiesPanel

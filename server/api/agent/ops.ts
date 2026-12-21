@@ -13,6 +13,7 @@ import { HttpError, httpError } from "../../errors.js";
 import { optionalNextAction, optionalRequiredText, text } from "../../http/validate.js";
 import { assertTaskNotClosed } from "../../domain/task-closure.js";
 import { summarizeTaskCost } from "../../domain/task-cost.js";
+import { summarizeTaskHierarchy } from "../../domain/task-links.js";
 import { publishComment } from "../../events/bus.js";
 import { redactSensitiveText } from "../../redact.js";
 import {
@@ -111,11 +112,13 @@ function buildStageContext(
   }));
   const attachmentsTotal = store.collaboration.countAttachments(task.id);
   const attachmentsOmitted = attachmentsTotal - attachments.length;
-  const links = store.tasks.listTaskLinks(task.id).map((row) => {
-    const { id, relation, unlockStageId, unlockStageName, peer } = presentTaskLink(store, row, task.id);
+  const linkRows = store.tasks.listTaskLinks(task.id);
+  const { parents, childProgress } = summarizeTaskHierarchy(store, task.id, linkRows);
+  const links = linkRows.map((row) => {
+    const { id, sourceTaskId, targetTaskId, relation, unlockStageId, unlockStageName, peer } = presentTaskLink(store, row, task.id);
     const { id: peerId, title, projectName, status, workflowState, currentStageName } = peer;
     return {
-      id, relation, unlockStageId, unlockStageName,
+      id, sourceTaskId, targetTaskId, relation, unlockStageId, unlockStageName,
       peer: { id: peerId, title, projectName, status, workflowState, currentStageName },
       peerAttachmentsCount: store.collaboration.countAttachments(peerId),
     };
@@ -244,6 +247,8 @@ function buildStageContext(
     attachments, attachmentsTotal, attachmentsOmitted,
     artifacts: store.collaboration.listArtifacts(task.id).map(({ id, label, href }) => ({ id, label, href })),
     links,
+    parents,
+    childProgress,
   };
 }
 
@@ -255,6 +260,8 @@ function buildTaskContext(store: FolioStore, task: TaskRow, full: boolean, actor
   const stages = store.workflow.listTaskStages(taskId);
   const comments = selectContextComments(commentRows, PROMPT_HISTORY_LIMIT).map((row) => commentView(store, row, false));
   const runs = runRows.slice(-PROMPT_HISTORY_LIMIT).map((row) => namedRun(store, row, false));
+  const linkRows = store.tasks.listTaskLinks(taskId);
+  const hierarchy = linkedFrom ? null : summarizeTaskHierarchy(store, taskId, linkRows);
   const context = {
     task: presentTask(task),
     ...(linkedFrom ? {} : { rules: { availableActions: workflowAvailableActions(store, actor, task) } }),
@@ -265,7 +272,7 @@ function buildTaskContext(store: FolioStore, task: TaskRow, full: boolean, actor
     runsMeta: historyMeta(runRows.length, runs),
     attachments: store.collaboration.listAttachments(taskId, full ? -1 : DEFAULT_CONTEXT_ATTACHMENTS).map(presentAttachment),
     artifacts: store.collaboration.listArtifacts(taskId).map(presentArtifact),
-    links: store.tasks.listTaskLinks(taskId)
+    links: linkRows
       .filter((row) => !linkedFrom || row.source_task_id === linkedFrom.taskId || row.target_task_id === linkedFrom.taskId)
       .map((row) => {
         const link = presentTaskLink(store, row, taskId);
@@ -289,6 +296,7 @@ function buildTaskContext(store: FolioStore, task: TaskRow, full: boolean, actor
       sourceType: source?.source_type ?? null,
       sourceName: source?.name ?? null,
     },
+    ...(hierarchy ? { parents: hierarchy.parents, childProgress: hierarchy.childProgress } : {}),
   };
   if (full) {
     const costSummary = summarizeTaskCost(task, runRows, [...stages, ...store.workflow.listArchivedTaskStages(taskId)], new Date());
@@ -315,6 +323,7 @@ function buildTaskContext(store: FolioStore, task: TaskRow, full: boolean, actor
     });
     const task = context.task;
     const trimmedFields: Array<{ field: string; length: number }> = [];
+    let parentsTrimmed = false;
     let compact = false;
     let pinned = currentRun && !context.runs.some(({ id }) => id === currentRun.id) ? currentRun : null;
     if (pinned) context.runs.shift(); // Keep the 20-entry cap with an out-of-window current run.
@@ -350,7 +359,7 @@ function buildTaskContext(store: FolioStore, task: TaskRow, full: boolean, actor
         external: compact ? { ref: null, url: "", sourceId: null, sourceType: null, sourceName: null } : context.external,
         contextMeta: {
           mode: "default", budgetBytes: DEFAULT_CONTEXT_BYTES,
-          truncated: compact || !!trimmedFields.length || !!pinned
+          truncated: compact || parentsTrimmed || !!trimmedFields.length || !!pinned
             || [commentsMeta, runsMeta, attachmentsMeta, artifactsMeta, linksMeta].some(({ hasMore }) => hasMore)
             || commentsMeta.truncatedCount > 0 || runsMeta.truncatedCount > 0
             || fullStages.some((stage) => stage.promptTemplateTruncated || stage.modelCandidatesOmitted)
@@ -398,6 +407,11 @@ function buildTaskContext(store: FolioStore, task: TaskRow, full: boolean, actor
     }
     if (excess > 0 && context.links.length) {
       context.links = [];
+      refresh();
+    }
+    if (excess > 0 && context.parents?.length) {
+      context.parents = [];
+      parentsTrimmed = true;
       refresh();
     }
     if (excess > 0) {

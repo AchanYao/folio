@@ -1,4 +1,4 @@
-import type { AcceptanceAction, TaskCostSummaryDto, TaskDto, TaskLinkDto } from "@shared/dto/task";
+import type { AcceptanceAction, ChildTaskProgressDto, TaskCostSummaryDto, TaskDto, TaskLinkDto, TaskParentRefDto } from "@shared/dto/task";
 import type { AcceptanceChecklistItemDto, ActivityDto, ArtifactDto, AttachmentDto, CommentDto, EvidencePackDto } from "@shared/dto/collaboration";
 import type { AssociationDto, CurrentWorkspaceDto, DispatchDto, HistoricalAgentDto } from "@shared/dto/connection";
 import type { InboxItemDto } from "@shared/dto/inbox";
@@ -23,6 +23,8 @@ export type DetailPayload = {
   commentStageIds?: string[];
   attachments: AttachmentDto[];
   links: TaskLinkDto[];
+  parents?: TaskParentRefDto[];
+  childProgress?: ChildTaskProgressDto | null;
   currentWorkspace: CurrentWorkspaceDto | null;
   latestHistoricalAgent?: HistoricalAgentDto | null;
   costSummary: TaskCostSummaryDto | null;

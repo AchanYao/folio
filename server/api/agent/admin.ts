@@ -6,10 +6,9 @@ import { type FolioStore } from "../../store/index.js";
 import { seedStandardWorkflowTemplate } from "../../store/templates.js";
 import type { TaskRow } from "../../store/tasks.js";
 import type { WorkflowEngine } from "../../domain/workflow/engine.js";
-import { blocksWouldCycle } from "../../domain/workflow/rules.js";
 import { optionalTaskTemplateId } from "../../domain/templates/preference.js";
 import { maxRejectsOf, parseCatalogConnectionId, parseStages, parseWorkflowFlag, rejectLimitPromptOf } from "../../domain/templates/stages.js";
-import { isTaskLinkDuplicate, relationOf, unlockOf } from "../../domain/task-links.js";
+import { createTaskLink, updateTaskLink } from "../../domain/task-links.js";
 import { createTask, startTask } from "../../domain/tasks/service.js";
 import { assertTaskNotClosed } from "../../domain/task-closure.js";
 import { ExternalHttpError, HttpError, httpError } from "../../errors.js";
@@ -238,59 +237,15 @@ export async function rejectTaskStage(opts: AdminOptions, actor: DeskAgentActor,
 }
 
 export async function createLink(opts: AdminOptions, actor: DeskAgentActor, taskId: string, body: Record<string, unknown>) {
-  const task = requireTask(opts.store, taskId);
-  const targetId = text(body.targetTaskId, "关联任务", 1, 80);
-  if (targetId === task.id) throw httpError(400, "self_link", "link.self");
-  if (!opts.store.tasks.getTask(targetId)) throw httpError(404, "not_found", "link.target_missing");
-  const relation = relationOf(text(body.relation, "关联类型", 1, 40));
-  const unlockStageId = unlockOf(opts.store, relation, task.id, body.unlockStageId);
-  if (relation === "blocks" && blocksWouldCycle(opts.store, task.id, targetId)) {
-    throw httpError(400, "link_cycle", "link.cycle");
-  }
-  const row = {
-    id: newId("lnk"),
-    source_task_id: task.id,
-    target_task_id: targetId,
-    relation,
-    unlock_stage_id: unlockStageId,
-    created_by: actor.name,
-    created_at: new Date().toISOString(),
-  };
-  try {
-    opts.store.tasks.insertTaskLink(row);
-  } catch (error) {
-    if (isTaskLinkDuplicate(error)) throw httpError(409, "duplicate_link", "link.duplicate");
-    throw error;
-  }
-  return row;
+  return createTaskLink(opts.store, actor.name, taskId, body, { allowIncoming: false });
 }
 
 export async function updateLink(opts: AdminOptions, taskId: string, linkId: string, body: Record<string, unknown>) {
-  const relation = relationOf(text(body.relation, "关联类型", 1, 40));
-  const task = requireTask(opts.store, taskId);
-  const current = opts.store.tasks.getTaskLink(linkId);
-  if (!current || (current.source_task_id !== task.id && current.target_task_id !== task.id)) {
-    throw httpError(404, "not_found", "link.not_found");
+  const { previous, updated } = updateTaskLink(opts.store, taskId, linkId, body, { allowUnlockOnly: false });
+  if (previous.relation === "blocks" || updated.relation === "blocks") {
+    await opts.engine.wakeTasks([updated.target_task_id]);
   }
-  const unlockStageId = unlockOf(
-    opts.store,
-    relation,
-    current.source_task_id,
-    body.unlockStageId === undefined ? current.unlock_stage_id : body.unlockStageId,
-  );
-  if (relation === "blocks" && blocksWouldCycle(opts.store, current.source_task_id, current.target_task_id, current.id)) {
-    throw httpError(400, "link_cycle", "link.cycle");
-  }
-  try {
-    const updated = opts.store.tasks.updateOwnedTaskLink(task.id, linkId, relation, unlockStageId);
-    if (!updated) throw httpError(404, "not_found", "link.not_found");
-    if (current.relation === "blocks" || updated.relation === "blocks") await opts.engine.wakeTasks([updated.target_task_id]);
-    return updated;
-  } catch (error) {
-    if (error instanceof HttpError) throw error;
-    if (isTaskLinkDuplicate(error)) throw httpError(409, "duplicate_link", "link.duplicate");
-    throw error;
-  }
+  return updated;
 }
 
 export async function deleteLink(opts: AdminOptions, taskId: string, linkId: string): Promise<void> {
