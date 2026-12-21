@@ -3,6 +3,7 @@ import { notify, usePending } from "@/components/ui/feedback";
 import { Select } from "@/components/ui/select";
 import type { ConnectionDto } from "@shared/dto/connection";
 import { DispatchSettingsSection } from "@/features/settings/dispatch-settings";
+import { PaseoWorkspaceLabelsSettingsSection } from "@/features/settings/paseo-workspace-labels-settings";
 import { ApiError, api } from "@/lib/api";
 import { isFreeSessionSettings, type FreeSessionSettings } from "@/lib/free-session-settings";
 import { useLanguage, useTranslator } from "@/lib/language";
@@ -96,7 +97,7 @@ export function Settings({ humanName, projects, connections = [], dispatchEnable
 
   useEffect(() => {
     const hash = window.location.hash;
-    if (hash !== "#settings-scheduling" && hash !== "#settings-dispatch") return;
+    if (hash !== "#settings-scheduling" && hash !== "#settings-paseo-workspace-labels" && hash !== "#settings-dispatch") return;
     document.getElementById(hash.slice(1))?.scrollIntoView?.({ block: "nearest" });
   }, []);
 
@@ -397,6 +398,7 @@ export function Settings({ humanName, projects, connections = [], dispatchEnable
           </form>
         </div>
       </section>
+      <PaseoWorkspaceLabelsSettingsSection onExpired={onExpired} />
       <DispatchSettingsSection
         connections={connections}
         dispatchEnabled={dispatchEnabled}

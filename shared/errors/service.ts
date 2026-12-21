@@ -44,4 +44,11 @@ export const serviceErrors = {
   "service.dispatch_candidate_connection": { zh: "分发模型候选指向了不存在的宿主机。", en: "A dispatch model candidate names a host that does not exist." },
   "service.dispatch_candidate_connection_mismatch": { zh: "分发模型候选的宿主机与默认宿主机不一致。", en: "A dispatch model candidate belongs to a different host than the default dispatch host." },
   "service.dispatch_conflict": { zh: "分发配置已被其他地方修改，请刷新后重试。", en: "The dispatch configuration was changed elsewhere. Refresh and try again." },
+  "service.paseo_workspace_labels_enabled_boolean": { zh: "Paseo 工作区标签开关必须是布尔值。", en: "The Paseo workspace label switch must be true or false." },
+  "service.paseo_workspace_labels_name_type": { zh: "工作区标签名称必须是文本。", en: "Workspace label name must be a string." },
+  "service.paseo_workspace_labels_name_empty": { zh: "工作区标签名称不能为空。", en: "Workspace label name cannot be empty." },
+  "service.paseo_workspace_labels_name_long": { zh: "工作区标签名称不能超过 40 个字符。", en: "Workspace label name cannot exceed 40 characters." },
+  "service.paseo_workspace_labels_name_control": { zh: "工作区标签名称不能包含换行或控制字符。", en: "Workspace label name cannot contain line breaks or control characters." },
+  "service.paseo_workspace_labels_color_invalid": { zh: "工作区标签颜色不在 Paseo 支持的 10 色范围内。", en: "Workspace label color must be one of Paseo's 10 supported colors." },
+  "service.paseo_workspace_labels_conflict": { zh: "Paseo 工作区标签配置已被其他地方修改，请刷新后重试。", en: "Paseo workspace label settings were changed elsewhere. Refresh and try again." },
 } as const satisfies ErrorCatalog;

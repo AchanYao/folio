@@ -107,8 +107,21 @@
   box-shadow: inset 2px 0 0 hsl(var(--primary));
 }
 #settings-scheduling { scroll-margin-top: 12px; }
+#settings-paseo-workspace-labels { scroll-margin-top: 12px; }
 #settings-dispatch { scroll-margin-top: 12px; }
-.settings-panel .settings-row + .settings-row { border-top: 1px solid hsl(var(--border)); }
+.settings-panel .settings-row + .settings-row,
+.settings-panel .settings-row + .settings-labels-customize,
+.settings-panel .settings-labels-customize + .settings-row { border-top: 1px solid hsl(var(--border)); }
+.settings-labels-customize { padding: 12px 14px; min-width: 0; }
+.settings-labels-customize-body { display: grid; gap: 10px; min-width: 0; }
+.settings-labels-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; min-width: 0; }
+.settings-labels-field { display: grid; gap: 4px; min-width: 0; }
+.settings-labels-field .field-label { color: hsl(var(--foreground)); font-size: 13px; font-weight: 600; }
+.settings-labels-field input,
+.settings-labels-field .ui-select { width: 100%; max-width: 100%; }
+.settings-labels-field input { height: 32px; }
+.settings-labels-field input[aria-invalid="true"] { border-color: hsl(var(--destructive)); }
+.settings-labels-field input:disabled { cursor: not-allowed; opacity: 0.45; }
 .settings-dispatch-row { grid-template-columns: minmax(0, 1fr) minmax(0, 24rem); }
 .settings-dispatch-row .settings-row-controls { width: 100%; justify-items: stretch; }
 .settings-dispatch-row.settings-dispatch-models-row { grid-template-columns: minmax(0, 1fr); }
@@ -141,6 +154,7 @@
   .settings-dispatch-row .settings-control { flex-wrap: wrap; }
   .settings-dispatch-row .settings-row-controls,
   .settings-dispatch-prompt { width: 100%; }
+  .settings-labels-grid { grid-template-columns: minmax(0, 1fr); }
   .settings-control :is(input:not([type="radio"]):not([type="checkbox"]), select) { flex: 1 1 auto; width: auto; min-width: 0; }
   .settings-limit-row .settings-control input[type="number"] { flex: 0 0 5.5rem; width: 5.5rem; }
 }
@@ -148,10 +162,13 @@
   .settings-page .settings-save,
   .settings-page .settings-choice,
   .settings-page .settings-control input:not([type="radio"]):not([type="checkbox"]),
+  .settings-page #settings-paseo-workspace-labels input,
+  .settings-page #settings-paseo-workspace-labels .ui-disclosure-summary,
   .settings-page #settings-dispatch textarea,
   .settings-page #settings-dispatch .ui-disclosure-summary,
   .settings-page #settings-dispatch .model-candidate-row button,
   .settings-page #settings-dispatch .model-candidates-actions button { min-height: 44px; }
+  .settings-page .settings-labels-field input { height: auto; }
 }
 .settings-scheduling-summary { display: grid; gap: 8px; min-width: 0; }
 

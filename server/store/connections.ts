@@ -72,28 +72,41 @@ export class ConnectionsStore {
   ): void {
     const current = this.getConnection(id);
     if (!current) return;
-    this.db
-      .prepare(
-        "UPDATE connections SET name = ?, url = ?, transport = ?, relay_security = ?, watch_enabled = ?, inject_folio_mcp = ?, system_prompt = ?, server_id = ?, endpoint_generation = ?, updated_at = ? WHERE id = ?",
-      )
-      .run(
-        patch.name ?? current.name,
-        patch.url ?? current.url,
-        patch.transport ?? current.transport,
-        patch.relay_security === undefined ? current.relay_security : patch.relay_security,
-        patch.watch_enabled ?? current.watch_enabled,
-        patch.inject_folio_mcp ?? current.inject_folio_mcp,
-        patch.system_prompt ?? current.system_prompt,
-        patch.server_id === undefined ? current.server_id : patch.server_id,
-        patch.endpoint_generation ?? current.endpoint_generation,
-        patch.updated_at,
-        id,
-      );
+    const nextGeneration = patch.endpoint_generation ?? current.endpoint_generation;
+    const runUpdate = () => {
+      this.db
+        .prepare(
+          "UPDATE connections SET name = ?, url = ?, transport = ?, relay_security = ?, watch_enabled = ?, inject_folio_mcp = ?, system_prompt = ?, server_id = ?, endpoint_generation = ?, updated_at = ? WHERE id = ?",
+        )
+        .run(
+          patch.name ?? current.name,
+          patch.url ?? current.url,
+          patch.transport ?? current.transport,
+          patch.relay_security === undefined ? current.relay_security : patch.relay_security,
+          patch.watch_enabled ?? current.watch_enabled,
+          patch.inject_folio_mcp ?? current.inject_folio_mcp,
+          patch.system_prompt ?? current.system_prompt,
+          patch.server_id === undefined ? current.server_id : patch.server_id,
+          nextGeneration,
+          patch.updated_at,
+          id,
+        );
+    };
+    if (nextGeneration !== current.endpoint_generation) {
+      const tx = this.db.transaction(() => {
+        runUpdate();
+        this.db.prepare("DELETE FROM paseo_workspace_label_state WHERE connection_id = ? AND endpoint_generation <> ?").run(id, nextGeneration);
+      });
+      tx();
+    } else {
+      runUpdate();
+    }
   }
 
   deleteConnection(id: string): void {
     const tx = this.db.transaction(() => {
       this.db.prepare("UPDATE workflow_templates SET catalog_connection_id = NULL WHERE catalog_connection_id = ?").run(id);
+      this.db.prepare("DELETE FROM paseo_workspace_label_state WHERE connection_id = ?").run(id);
       this.db.prepare("DELETE FROM connections WHERE id = ?").run(id);
     });
     tx();

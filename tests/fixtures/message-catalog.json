@@ -3944,6 +3944,46 @@
     "Paseo 宿主机",
     "Paseo hosts"
   ],
+  "paseoLabelColorAmber": [
+    "琥珀",
+    "Amber"
+  ],
+  "paseoLabelColorBlue": [
+    "蓝色",
+    "Blue"
+  ],
+  "paseoLabelColorEmerald": [
+    "翠绿",
+    "Emerald"
+  ],
+  "paseoLabelColorIndigo": [
+    "靛蓝",
+    "Indigo"
+  ],
+  "paseoLabelColorOrange": [
+    "橙色",
+    "Orange"
+  ],
+  "paseoLabelColorPink": [
+    "粉色",
+    "Pink"
+  ],
+  "paseoLabelColorRed": [
+    "红色",
+    "Red"
+  ],
+  "paseoLabelColorSky": [
+    "天蓝",
+    "Sky"
+  ],
+  "paseoLabelColorTeal": [
+    "青绿",
+    "Teal"
+  ],
+  "paseoLabelColorViolet": [
+    "紫罗兰",
+    "Violet"
+  ],
   "paseoSessionArchived": [
     "远端 Agent 已归档，原会话不可继续。",
     "The remote Agent was archived. The original session can't continue."
@@ -3963,6 +4003,66 @@
   "paseoUnreachableBanner": [
     "与 Paseo 通信中断，原运行和令牌保留。连接恢复后会自动查证，无需人工介入；期间不能通过、验收或打回。",
     "Lost contact with Paseo. The original run and token are preserved. Folio will check the run automatically on reconnect; no action is needed. You can't approve, accept, or send back in the meantime."
+  ],
+  "paseoWorkspaceLabelsCustomize": [
+    "自定义标签名称与颜色",
+    "Customize label name and color"
+  ],
+  "paseoWorkspaceLabelsCustomizeHint": [
+    "仅在宿主机尚无同名标签时按所选颜色新建；宿主机已有同名标签（不区分大小写）时始终沿用原有颜色。",
+    "Selected color applies only when the host has no label with the same name; existing host labels (case-insensitive) always keep their original color."
+  ],
+  "paseoWorkspaceLabelsDisabledNotice": [
+    "自动维护已关闭；保存后将自动清理 Folio 曾挂载的标签（不删除用户手动标签）。",
+    "Auto-maintenance is off; saving removes labels previously mounted by Folio without deleting manual labels."
+  ],
+  "paseoWorkspaceLabelsEnabled": [
+    "自动维护工作区标签",
+    "Auto-maintain workspace labels"
+  ],
+  "paseoWorkspaceLabelsEnabledHint": [
+    "默认开启，常驻挂载于未结束任务的独占工作区（当前：{0} · {1}）。关闭并保存后将自动清理 Folio 曾挂载的标签，不删除用户手动标签。",
+    "On by default; stays on exclusive workspaces of active tasks (current: {0} · {1}). Turning this off and saving removes labels previously mounted by Folio without deleting manual labels."
+  ],
+  "paseoWorkspaceLabelsNameControl": [
+    "标签名称不能包含换行或控制字符。",
+    "Label name cannot contain line breaks or control characters."
+  ],
+  "paseoWorkspaceLabelsNameEmpty": [
+    "标签名称不能为空。",
+    "Label name cannot be empty."
+  ],
+  "paseoWorkspaceLabelsNameTooLong": [
+    "标签名称不能超过 40 个字符。",
+    "Label name cannot exceed 40 characters."
+  ],
+  "paseoWorkspaceLabelsOff": [
+    "关闭",
+    "Off"
+  ],
+  "paseoWorkspaceLabelsOn": [
+    "开启",
+    "On"
+  ],
+  "paseoWorkspaceLabelsSaved": [
+    "Paseo 工作区标签设置已保存",
+    "Paseo workspace label settings saved"
+  ],
+  "paseoWorkspaceLabelsSection": [
+    "Paseo 工作区标签",
+    "Paseo workspace labels"
+  ],
+  "paseoWorkspaceLabelsSectionLead": [
+    "自动为 Folio 创建并独占的活跃 Paseo 工作区维护常驻来源标签，不覆盖用户手动标签，也不阻塞流程。",
+    "Automatically maintain a persistent source label on active Paseo workspaces created and exclusively owned by Folio, without overwriting manual labels or blocking workflows."
+  ],
+  "paseoWorkspaceLabelsSourceColor": [
+    "来源标签颜色",
+    "Source label color"
+  ],
+  "paseoWorkspaceLabelsSourceName": [
+    "来源标签名称",
+    "Source label name"
   ],
   "pending": [
     "待开始",
@@ -4962,8 +5062,8 @@
     "Settings"
   ],
   "settingsLead": [
-    "显示名、收件箱、全站调度规则、各项目并发上限、任务分发配置，以及看板上的游离会话展示。",
-    "Display name, inbox, the site scheduling rule, each project's concurrency limit, task dispatch configuration, and unmanaged sessions on the board."
+    "显示名、收件箱、全站调度规则、各项目并发上限、游离会话、Paseo 工作区标签，以及任务分发配置。",
+    "Display name, inbox, the site scheduling rule, each project's concurrency limit, unmanaged sessions, Paseo workspace labels, and task dispatch configuration."
   ],
   "setupProposalAlreadyExists": [
     "已存在",

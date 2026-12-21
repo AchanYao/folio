@@ -17,6 +17,7 @@ import { SharesStore } from "./shares.js";
 import { TasksStore } from "./tasks.js";
 import { StageRunsStore } from "./stage-runs.js";
 import { TemplatesStore } from "./templates.js";
+import { WorkspaceLabelStateStore, type DeletedTaskMountedLabel } from "./workspace-label-state.js";
 import { WorkflowStore } from "./workflow.js";
 import { runMigrations } from "./migrations/index.js";
 import { presentTaskEvent, type TaskEventDto, type TaskEventRow } from "../domain/task-events.js";
@@ -52,9 +53,12 @@ export class FolioStore {
   readonly shares: SharesStore;
   readonly setupProposals: SetupProposalsStore;
   readonly scheduleImports: ScheduleImportsStore;
+  readonly workspaceLabelState: WorkspaceLabelStateStore;
   private knownSecretSource: () => readonly string[] = () => [];
-  private commitLayers: Array<{ events: TaskEventRow[]; readyTaskIds: string[] }> = [];
+  private commitLayers: Array<{ events: TaskEventRow[]; readyTaskIds: string[]; changedTaskIds: string[]; deletedLabels: DeletedTaskMountedLabel[] }> = [];
   private commitListeners = new Set<(batch: { events: TaskEventDto[]; readyTaskIds: string[] }) => void>();
+  private taskChangeListeners = new Set<(taskIds: string[]) => void>();
+  private deletedTaskLabelListeners = new Set<(labels: DeletedTaskMountedLabel[]) => void>();
   private readonly ownsObservability: boolean;
   private readonly file: string;
   private readonly walJournalSizeLimitBytes: number;
@@ -94,10 +98,17 @@ export class FolioStore {
     this.shares = new SharesStore(this.db);
     this.setupProposals = new SetupProposalsStore(this.db);
     this.scheduleImports = new ScheduleImportsStore(this.db);
+    this.workspaceLabelState = new WorkspaceLabelStateStore(this.db);
     this.tasks = new TasksStore(this.db, this.collaboration, {
       transaction: (fn) => this.transaction(fn),
       appendTaskEvent: (event) => {
         this.workflow.appendTaskEvent(event);
+      },
+      noteTaskChange: (taskId) => {
+        this.noteTaskChange(taskId);
+      },
+      onBeforeTaskDelete: (taskId) => {
+        this.noteDeletedTaskLabels(this.workspaceLabelState.takeMountedForDeletedTask(taskId));
       },
     });
     this.templates = new TemplatesStore(this.db, this.audit);
@@ -108,7 +119,9 @@ export class FolioStore {
         this.noteCommit(event, readyTaskIds);
       },
     });
-    this.runs = new StageRunsStore(this.db, this.workflow);
+    this.runs = new StageRunsStore(this.db, this.workflow, (taskId) => {
+      this.noteTaskChange(taskId);
+    });
   }
 
   reclaimWalIfOversized(options?: { force?: boolean }): boolean {
@@ -166,7 +179,7 @@ export class FolioStore {
   }
 
   transaction<T>(fn: () => T): T {
-    this.commitLayers.push({ events: [], readyTaskIds: [] });
+    this.commitLayers.push({ events: [], readyTaskIds: [], changedTaskIds: [], deletedLabels: [] });
     try {
       const result = this.db.transaction(fn).immediate();
       const layer = this.commitLayers.pop()!;
@@ -176,6 +189,10 @@ export class FolioStore {
         for (const taskId of layer.readyTaskIds) {
           if (!parent.readyTaskIds.includes(taskId)) parent.readyTaskIds.push(taskId);
         }
+        for (const taskId of layer.changedTaskIds) {
+          if (!parent.changedTaskIds.includes(taskId)) parent.changedTaskIds.push(taskId);
+        }
+        parent.deletedLabels.push(...layer.deletedLabels);
       } else {
         this.flushCommit(layer);
       }
@@ -197,6 +214,42 @@ export class FolioStore {
     };
   }
 
+  onTaskChange(listener: (taskIds: string[]) => void): () => void {
+    this.taskChangeListeners.add(listener);
+    return () => {
+      this.taskChangeListeners.delete(listener);
+    };
+  }
+
+  onDeletedTaskLabels(listener: (labels: DeletedTaskMountedLabel[]) => void): () => void {
+    this.deletedTaskLabelListeners.add(listener);
+    return () => {
+      this.deletedTaskLabelListeners.delete(listener);
+    };
+  }
+
+  private noteTaskChange(taskId: string): void {
+    if (!taskId) return;
+    const layer = this.commitLayers.at(-1);
+    if (layer) {
+      if (!layer.changedTaskIds.includes(taskId)) layer.changedTaskIds.push(taskId);
+      return;
+    }
+    if (this.db.inTransaction) return;
+    this.flushTaskChanges([taskId]);
+  }
+
+  private noteDeletedTaskLabels(labels: DeletedTaskMountedLabel[]): void {
+    if (labels.length === 0) return;
+    const layer = this.commitLayers.at(-1);
+    if (layer) {
+      layer.deletedLabels.push(...labels);
+      return;
+    }
+    if (this.db.inTransaction) return;
+    this.flushDeletedTaskLabels(labels);
+  }
+
   private noteCommit(event: TaskEventRow | null, readyTaskIds: string[]): void {
     const layer = this.commitLayers.at(-1);
     if (layer) {
@@ -207,17 +260,42 @@ export class FolioStore {
       return;
     }
     if (this.db.inTransaction) return;
-    this.flushCommit({ events: event ? [event] : [], readyTaskIds });
+    this.flushCommit({ events: event ? [event] : [], readyTaskIds, changedTaskIds: [], deletedLabels: [] });
   }
 
-  private flushCommit(layer: { events: TaskEventRow[]; readyTaskIds: string[] }): void {
-    if (layer.events.length === 0 && layer.readyTaskIds.length === 0) return;
-    const batch = { events: layer.events.map(presentTaskEvent), readyTaskIds: layer.readyTaskIds };
-    for (const listener of this.commitListeners) {
+  private flushCommit(layer: { events: TaskEventRow[]; readyTaskIds: string[]; changedTaskIds: string[]; deletedLabels: DeletedTaskMountedLabel[] }): void {
+    if (layer.events.length > 0 || layer.readyTaskIds.length > 0) {
+      const batch = { events: layer.events.map(presentTaskEvent), readyTaskIds: layer.readyTaskIds };
+      for (const listener of this.commitListeners) {
+        try {
+          listener(batch);
+        } catch (error) {
+          console.error("[folio] commit listener", error instanceof Error ? error.name : "error");
+        }
+      }
+    }
+    if (layer.deletedLabels.length > 0) this.flushDeletedTaskLabels(layer.deletedLabels);
+    if (layer.changedTaskIds.length > 0) this.flushTaskChanges(layer.changedTaskIds);
+  }
+
+  private flushTaskChanges(taskIds: string[]): void {
+    if (taskIds.length === 0 || this.taskChangeListeners.size === 0) return;
+    for (const listener of this.taskChangeListeners) {
       try {
-        listener(batch);
+        listener(taskIds);
       } catch (error) {
-        console.error("[folio] commit listener", error instanceof Error ? error.name : "error");
+        console.error("[folio] task change listener", error instanceof Error ? error.name : "error");
+      }
+    }
+  }
+
+  private flushDeletedTaskLabels(labels: DeletedTaskMountedLabel[]): void {
+    if (labels.length === 0 || this.deletedTaskLabelListeners.size === 0) return;
+    for (const listener of this.deletedTaskLabelListeners) {
+      try {
+        listener(labels);
+      } catch (error) {
+        console.error("[folio] deleted task label listener", error instanceof Error ? error.name : "error");
       }
     }
   }

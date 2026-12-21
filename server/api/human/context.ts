@@ -34,6 +34,7 @@ export type FolioAppOptions = {
   engine: WorkflowEngine;
   paseoWebBaseUrl: string;
   beforeShareWrite?: () => void | Promise<void>;
+  onPaseoWorkspaceLabelsSaved?: () => void;
 };
 
 export type Human = { kind: "human"; name: string };

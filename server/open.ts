@@ -11,6 +11,7 @@ import { PaseoBridge } from "./paseo/bridge.js";
 import type { DeskSession, OpenConfig } from "./paseo/official.js";
 import { openLiveSession } from "./paseo/official.js";
 import { WorkflowEngine } from "./domain/workflow/engine.js";
+import { WorkspaceLabelSync } from "./domain/workspace-label-sync.js";
 import { ConnectionSecrets } from "./secrets.js";
 import { readInstalledSdkVersion } from "./sdk.js";
 import { loadMetricsConfig, loadOpenConfig, readProcessEnv } from "./config.js";
@@ -23,6 +24,7 @@ export type OpenedFolio = {
   store: FolioStore;
   bridge: PaseoBridge;
   engine: WorkflowEngine;
+  workspaceLabelSync: WorkspaceLabelSync;
   secrets: ConnectionSecrets;
   observability: Observability;
   dataDir: string;
@@ -54,6 +56,7 @@ export function openFolio(
     walTruncateThresholdBytes?: number;
     walIdleMs?: number;
     beforeShareWrite?: () => void | Promise<void>;
+    workspaceLabelSyncDebounceMs?: number;
   },
 ): OpenedFolio {
   const config = loadOpenConfig(env);
@@ -112,6 +115,10 @@ export function openFolio(
   });
   if (demo) seedDemoIfEmpty(store);
   store.tasks.ensureDefaultProject();
+  const workspaceLabelSync = new WorkspaceLabelSync(store, bridge, {
+    now: extras?.now,
+    debounceMs: extras?.workspaceLabelSyncDebounceMs,
+  });
   const storage = extras?.storage ?? createAttachmentStorage(env, dataDir);
   rememberAttachmentBackend(store.settings, storage.backend);
   void drainPendingAttachmentDeletes(store.collaboration, storage).catch((error: unknown) => {
@@ -134,6 +141,7 @@ export function openFolio(
     engine,
     paseoWebBaseUrl: config.paseoWebBaseUrl,
     beforeShareWrite: extras?.beforeShareWrite,
+    onPaseoWorkspaceLabelsSaved: () => workspaceLabelSync.reconcileAll(),
   };
   const app = createApp(options);
   store.collaboration.settleInterruptedCommentNotifications();
@@ -150,15 +158,17 @@ export function openFolio(
     store,
     bridge,
     engine,
+    workspaceLabelSync,
     secrets,
     observability,
     dataDir,
     demo,
-    start: () => startFolio(bridge, engine),
+    start: () => startFolio(bridge, engine, workspaceLabelSync),
     close: async () => {
       if (walMaintenanceTimer) clearInterval(walMaintenanceTimer);
       stopPassphraseObserver?.();
       await engine.close();
+      await workspaceLabelSync.close();
       stopPendingAttachmentDeleteDrain(storage);
       await bridge.shutdown();
       observability.close();
@@ -167,13 +177,14 @@ export function openFolio(
   };
 }
 
-async function startFolio(bridge: PaseoBridge, engine: WorkflowEngine): Promise<void> {
+async function startFolio(bridge: PaseoBridge, engine: WorkflowEngine, workspaceLabelSync: WorkspaceLabelSync): Promise<void> {
   try {
     await withTimeout(bridge.restoreWatches(), 15_000);
   } catch (error) {
     console.warn("[folio] 恢复 Paseo 连接未完成", error instanceof Error ? error.name : "error");
   }
   await engine.start();
+  workspaceLabelSync.start();
 }
 
 function withTimeout(work: Promise<void>, ms: number): Promise<void> {

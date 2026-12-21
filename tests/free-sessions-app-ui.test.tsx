@@ -80,6 +80,7 @@ async function mountApp(initialPath: string, options: {
     if (url === "/api/inbox") return Response.json({ items: [] });
     if (url === "/api/connections") return Response.json({ connections: [connection()] });
     if (url === "/api/settings/scheduling") return Response.json({ schedulingPolicy: "continue_current", version: 0, updatedAt: null });
+    if (url === "/api/settings/paseo-workspace-labels") return Response.json({ enabled: true, sourceLabelName: "Folio", sourceLabelColor: "indigo", version: 0, updatedAt: null });
     if (url === "/api/settings/dispatch") return Response.json({ enabled: true, connectionId: null, cwd: "", modelCandidates: [], promptTemplate: "", version: 0, updatedAt: null });
     if (url === "/api/settings/free-sessions" && method === "GET") return Response.json(stored);
     if (url === "/api/settings/free-sessions" && method === "PATCH") {
@@ -144,7 +145,7 @@ it("keeps the setting off by default, saves showOnBoard, syncs the board, and re
   const host = await mountApp("/settings", { showOnBoard: false, calls });
   await waitForPage("#settings-free-sessions");
   const sections = [...host.querySelectorAll(".settings-page section")];
-  expect(sections).toHaveLength(5);
+  expect(sections).toHaveLength(6);
   expect(sections.at(-1)?.id).toBe("settings-dispatch");
   const section = host.querySelector<HTMLElement>("#settings-free-sessions")!;
   expect(section.textContent).toContain("游离会话");

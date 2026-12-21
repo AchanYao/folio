@@ -174,6 +174,8 @@ export type TaskChangeEvent = {
 export type TasksStoreHooks = {
   transaction<T>(fn: () => T): T;
   appendTaskEvent(event: TaskChangeEvent): void;
+  noteTaskChange?(taskId: string): void;
+  onBeforeTaskDelete?(taskId: string): void;
 };
 
 export class TasksStore {
@@ -275,12 +277,15 @@ export class TasksStore {
   }
 
   deleteProject(id: string): void {
-    const tx = this.db.transaction(() => {
+    this.hooks.transaction(() => {
       const tasks = this.listTasks({ projectId: id });
-      for (const task of tasks) this.collaboration.enqueuePendingAttachmentDeletes(this.collaboration.listAttachments(task.id));
+      for (const task of tasks) {
+        this.collaboration.enqueuePendingAttachmentDeletes(this.collaboration.listAttachments(task.id));
+        this.hooks.onBeforeTaskDelete?.(task.id);
+      }
       this.db.prepare("DELETE FROM projects WHERE id = ?").run(id);
+      for (const task of tasks) this.hooks.noteTaskChange?.(task.id);
     });
-    tx();
   }
 
   clearProjectDefaultTemplate(templateId: string): void {
@@ -535,6 +540,7 @@ export class TasksStore {
         id,
       );
     this.recordTaskChanges(current, next);
+    this.hooks.noteTaskChange?.(id);
     if (current.status === "blocked" && next.status !== "blocked" && this.collaboration.humanBlockMarked(id)) {
       this.collaboration.insertActivity({
         id: newId("act"),
@@ -576,12 +582,13 @@ export class TasksStore {
   }
 
   deleteTask(id: string): void {
-    const tx = this.db.transaction(() => {
+    this.hooks.transaction(() => {
       this.collaboration.enqueuePendingAttachmentDeletes(this.collaboration.listAttachments(id));
       this.db.prepare("DELETE FROM stage_prompt_confirmations WHERE task_id = ?").run(id);
+      this.hooks.onBeforeTaskDelete?.(id);
       this.db.prepare("DELETE FROM tasks WHERE id = ?").run(id);
+      this.hooks.noteTaskChange?.(id);
     });
-    tx();
   }
 
   isCurrentWorkflowCompletion(taskId: string, completionId: string): boolean {

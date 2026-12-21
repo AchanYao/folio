@@ -1,4 +1,21 @@
 import type { AgentUsageDto, NormalizedAgent, PaseoAgentProfileSummary, RunStatus } from "@shared/dto/connection.js";
+import type { PaseoWorkspaceLabelColor } from "@shared/paseo-workspace-labels.js";
+
+export type WorkspaceLabelSpec = {
+  name: string;
+  color: PaseoWorkspaceLabelColor;
+};
+
+export type WorkspaceLabelsInspection = {
+  found: boolean;
+  labels: string[];
+};
+
+export type SetWorkspaceLabelResult = {
+  found: boolean;
+  label: WorkspaceLabelSpec | null;
+  workspaceLabels: string[];
+};
 
 export type HistoryProject = { projectName: string | null; rootPath: string | null };
 
@@ -264,5 +281,25 @@ export type WorkflowPaseoPort = SetupTaskPaseoPort & WorkflowArchivePaseoPort & 
   switchAgentProvider(connectionId: string, agentId: string, options: SwitchAgentProviderOptions, expectedEndpointGeneration: number): Promise<ProviderSwitchCall>;
 };
 
+/** Methods workspace-label-sync actually calls. */
+export type WorkspaceLabelSyncPaseoPort = {
+  isLive(connectionId: string): boolean;
+  knownSecrets(): string[];
+  track(work: Promise<void>): void;
+  cachedAgents(connectionId: string): NormalizedAgent[];
+  onWorkflowConnectionState(listener: (connectionId: string, state: WorkflowConnectionState) => void): () => void;
+  onAgentsUpdate(listener: (connectionId: string, agents: NormalizedAgent[]) => void): () => void;
+  workflowConnectionState(connectionId: string): WorkflowConnectionState;
+  supportsWorkspaceLabels(connectionId: string): boolean | null;
+  inspectWorkspaceLabels(connectionId: string, workspaceId: string, expectedEndpointGeneration: number): Promise<WorkspaceLabelsInspection>;
+  setWorkspaceLabel(
+    connectionId: string,
+    workspaceId: string,
+    label: WorkspaceLabelSpec,
+    assigned: boolean,
+    expectedEndpointGeneration: number,
+  ): Promise<SetWorkspaceLabelResult>;
+};
+
 /** Full port implemented by the Paseo bridge and injected at the composition root. */
-export type PaseoPort = WorkflowPaseoPort & SetupHistoryPaseoPort;
+export type PaseoPort = WorkflowPaseoPort & SetupHistoryPaseoPort & WorkspaceLabelSyncPaseoPort;

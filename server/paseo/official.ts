@@ -11,18 +11,16 @@ import {
   type FinalActivity,
   type HistoryAgentRecord,
   type PaseoCatalog,
-  type PromptTurn,
-  type ProviderSwitchCall,
-  type SwitchAgentModelOptions,
-  type SwitchAgentProviderOptions,
-  type TimelineExcerpt,
-  type TimelineMessage,
-  type WaitReceipt,
+  type PromptTurn, type ProviderSwitchCall, type SetWorkspaceLabelResult,
+  type SwitchAgentModelOptions, type SwitchAgentProviderOptions,
+  type TimelineExcerpt, type TimelineMessage, type WaitReceipt,
+  type WorkspaceLabelsInspection, type WorkspaceLabelSpec,
 } from "../domain/ports/paseo.js";
 import { commandFailureKind, isTempWorktreePath } from "../domain/ports/paseo-helpers.js";
 import { explainConnectError, isCapabilityError, type ExplainedError } from "./explain.js";
 import { buildCatalogProviders } from "./catalog-profiles.js";
 import { ensureDefaultTaskDirectory } from "./default-task-dir.js";
+import { daemonSupportsWorkspaceLabels, inspectDaemonWorkspaceLabels, setDaemonWorkspaceLabel } from "./workspace-labels.js";
 import { normalizeAgent, type RawAgentSnapshot } from "./normalize.js";
 import { conversationMessages, inspectClosedTurnTail, takeConversationExcerpt, type TimelineExcerptLimits } from "./history-excerpt.js";
 import {
@@ -97,6 +95,9 @@ export type DeskSession = {
   /** `true` when the connected host advertises it, `false` when it does not, `null` before the handshake. */
   providerSwitching(): boolean | null;
   switchAgentProvider(agentId: string, options: SwitchAgentProviderOptions): Promise<ProviderSwitchCall>;
+  supportsWorkspaceLabels(): boolean | null;
+  inspectWorkspaceLabels(workspaceId: string): Promise<WorkspaceLabelsInspection>;
+  setWorkspaceLabel(workspaceId: string, label: WorkspaceLabelSpec, assigned: boolean): Promise<SetWorkspaceLabelResult>;
   listCatalog(): Promise<PaseoCatalog>;
   ensureDefaultTaskDirectory?(): Promise<string | null>;
   getBranchSuggestions(options: { cwd: string; limit: number }): Promise<BranchSuggestions>;
@@ -641,6 +642,9 @@ export class OfficialSession implements DeskSession {
     if (!info) return null;
     return info.features?.providerSwitching === true;
   }
+  supportsWorkspaceLabels(): boolean | null { return daemonSupportsWorkspaceLabels(this.getConnectionState().status === "connected", this.daemon); }
+  inspectWorkspaceLabels(workspaceId: string): Promise<WorkspaceLabelsInspection> { return inspectDaemonWorkspaceLabels(this.getConnectionState().status === "connected", this.daemon, workspaceId); }
+  setWorkspaceLabel(workspaceId: string, label: WorkspaceLabelSpec, assigned: boolean): Promise<SetWorkspaceLabelResult> { return setDaemonWorkspaceLabel(this.getConnectionState().status === "connected", this.daemon, workspaceId, label, assigned); }
 
   async switchAgentProvider(agentId: string, options: SwitchAgentProviderOptions): Promise<ProviderSwitchCall> {
     const daemon = this.daemon;

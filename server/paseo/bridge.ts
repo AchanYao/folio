@@ -9,14 +9,13 @@ import type { ConnectionSecrets } from "../secrets.js";
 import { redactSensitiveText } from "../redact.js";
 import { adoptExplainedHint, explainConnectError, explainScheduleError, explainedError, explainedToHttpError, isScheduleCapabilityFailure, isScheduleProtocolMismatch, isScheduleTimeout, readExplained, rewriteExplained, scrubExplained, setCompatWarningError, type ExplainedError } from "./explain.js";
 import { AGENT_LANGUAGE, explainedErrorBody } from "../i18n.js";
-import { completeCatalogProjects, type DeskConnectionState, type DeskSession, type OpenConfig, openLiveSession } from "./official.js";
+import { completeCatalogProjects, type BranchSuggestions, type DeskConnectionState, type DeskSession, type OpenConfig, openLiveSession } from "./official.js";
 import { liveSessionDefaultTaskDirectory } from "./default-task-dir.js";
-import type { BranchSuggestions } from "./official.js";
 import type { ScheduleCreateInput, ScheduleRecordRaw, ScheduleUpdateInput } from "./schedule-session.js";
 import { presentRun, presentSchedule, presentSummary } from "./schedule-view.js";
 import { relayPlace } from "./target.js";
 import { DEFAULT_OBSERVATION_FLUSH_MS, latestObservedAt, ObservationSync, redactAgentSnapshot } from "./observation-sync.js";
-import type { CreateAgentOptions, CreatedAgent, CreationInspectResult, PaseoCatalog, PaseoPort, PromptTurn, ProviderSwitchCall, SetupHistoryListing, SwitchAgentModelOptions, SwitchAgentProviderOptions, TimelineExcerpt, WaitReceipt, WorkflowConnectionState } from "../domain/ports/paseo.js";
+import type { CreateAgentOptions, CreatedAgent, CreationInspectResult, PaseoCatalog, PaseoPort, PromptTurn, ProviderSwitchCall, SetupHistoryListing, SetWorkspaceLabelResult, SwitchAgentModelOptions, SwitchAgentProviderOptions, TimelineExcerpt, WaitReceipt, WorkflowConnectionState, WorkspaceLabelsInspection, WorkspaceLabelSpec } from "../domain/ports/paseo.js";
 import type { ConnectionRuntimeView } from "./bridge-types.js";
 
 type Runtime = {
@@ -849,11 +848,11 @@ export class PaseoBridge implements PaseoPort {
     await this.sync(connectionId);
   }
 
-  isLive(connectionId: string): boolean {
-    const runtime = this.runtimes.get(connectionId);
-    return Boolean(runtime?.session && runtime.connection === "connected");
-  }
+  isLive(connectionId: string): boolean { const runtime = this.runtimes.get(connectionId); return Boolean(runtime?.session && runtime.connection === "connected"); }
   ensureDefaultTaskDirectory(connectionId: string): Promise<string | null> { return liveSessionDefaultTaskDirectory(this.isLive(connectionId) ? this.runtimes.get(connectionId) : undefined); }
+  supportsWorkspaceLabels(connectionId: string): boolean | null { return this.liveHistorySession(connectionId)?.supportsWorkspaceLabels() ?? null; }
+  inspectWorkspaceLabels(connectionId: string, workspaceId: string, expectedEndpointGeneration: number): Promise<WorkspaceLabelsInspection> { return this.requireLiveEndpoint(connectionId, expectedEndpointGeneration).inspectWorkspaceLabels(workspaceId); }
+  setWorkspaceLabel(connectionId: string, workspaceId: string, label: WorkspaceLabelSpec, assigned: boolean, expectedEndpointGeneration: number): Promise<SetWorkspaceLabelResult> { return this.requireLiveEndpoint(connectionId, expectedEndpointGeneration).setWorkspaceLabel(workspaceId, label, assigned); }
 
   private requireLive(connectionId: string): DeskSession {
     const runtime = this.runtimes.get(connectionId);

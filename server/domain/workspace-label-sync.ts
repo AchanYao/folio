@@ -1,0 +1,661 @@
+import type { NormalizedAgent } from "@shared/dto/connection.js";
+import { workspaceLabelKey } from "@shared/paseo-workspace-labels.js";
+import { onFolioEvent } from "../events/bus.js";
+import { readPaseoWorkspaceLabelSettings } from "../paseo-workspace-label-settings.js";
+import { redactSensitiveText } from "../redact.js";
+import type { FolioStore } from "../store/index.js";
+import type { DeletedTaskMountedLabel } from "../store/workspace-label-state.js";
+import type { WorkspaceLabelSyncPaseoPort } from "./ports/paseo.js";
+import {
+  buildSlotPlans,
+  diffAgentSnapshots,
+  hasFolioCreatedWorkspace,
+  slotNeedsInspection,
+  workspaceQueueKey,
+  type AgentTrackedState,
+  type SlotPlan,
+  type WorkspaceRef,
+  type WorkspaceTarget,
+} from "./workspace-label-plan.js";
+
+const DEFAULT_DEBOUNCE_MS = 30;
+const REMOTE_TIMEOUT_MS = 10_000;
+
+export type WorkspaceLabelSyncOptions = {
+  now?: () => Date;
+  debounceMs?: number;
+  remoteTimeoutMs?: number;
+};
+
+/**
+ * Independent async collaborator that maintains Folio's persistent source label
+ * on exclusively Folio-owned active Paseo workspaces, and safely retires any
+ * legacy `slot = "attention"` rows left over from earlier trial databases.
+ */
+export class WorkspaceLabelSync {
+  private readonly now: () => Date;
+  private readonly debounceMs: number;
+  private readonly remoteTimeoutMs: number;
+  private readonly unsubs: Array<() => void> = [];
+  private readonly workspaceChains = new Map<string, Promise<void>>();
+  private readonly workspaceTargets = new Map<string, WorkspaceTarget>();
+  private readonly deletedCleanups = new Map<string, DeletedTaskMountedLabel[]>();
+  private readonly pendingRerun = new Set<string>();
+  private readonly agentSnapshots = new Map<string, Map<string, AgentTrackedState>>();
+  private readonly dirtyTasks = new Set<string>();
+  private readonly dirtyConnections = new Set<string>();
+  private readonly dirtyWorkspaces = new Map<string, Set<string>>();
+  private readonly disappearedWorkspaces = new Map<string, Set<string>>();
+  private readonly closeAborters = new Set<() => void>();
+  private dirtyAll = false;
+  private debounceTimer: ReturnType<typeof setTimeout> | undefined;
+  private started = false;
+  private closed = false;
+
+  constructor(
+    private readonly store: FolioStore,
+    private readonly bridge: WorkspaceLabelSyncPaseoPort,
+    options: WorkspaceLabelSyncOptions = {},
+  ) {
+    this.now = options.now ?? (() => new Date());
+    this.debounceMs = Math.max(0, options.debounceMs ?? DEFAULT_DEBOUNCE_MS);
+    this.remoteTimeoutMs = Math.max(50, options.remoteTimeoutMs ?? REMOTE_TIMEOUT_MS);
+    this.bindListeners();
+  }
+
+  start(): void {
+    if (this.closed || this.started) return;
+    this.started = true;
+    this.reconcileAll();
+  }
+
+  reconcileAll(): void {
+    if (this.closed) return;
+    this.dirtyAll = true;
+    this.scheduleDebounce();
+  }
+
+  reconcileTask(taskId: string): void {
+    if (this.closed || !taskId) return;
+    this.dirtyTasks.add(taskId);
+    this.scheduleDebounce();
+  }
+
+  reconcileConnection(connectionId: string): void {
+    if (this.closed || !connectionId) return;
+    this.dirtyConnections.add(connectionId);
+    this.scheduleDebounce();
+  }
+
+  async flush(): Promise<void> {
+    if (this.closed) return;
+    if (this.debounceTimer) {
+      clearTimeout(this.debounceTimer);
+      this.debounceTimer = undefined;
+    }
+    this.dispatchDirty();
+    while (this.workspaceChains.size > 0) {
+      await Promise.all([...this.workspaceChains.values()]);
+    }
+  }
+
+  async close(): Promise<void> {
+    this.closed = true;
+    if (this.debounceTimer) {
+      clearTimeout(this.debounceTimer);
+      this.debounceTimer = undefined;
+    }
+    while (this.unsubs.length > 0) {
+      this.unsubs.pop()?.();
+    }
+    this.dirtyTasks.clear();
+    this.dirtyConnections.clear();
+    this.dirtyWorkspaces.clear();
+    this.disappearedWorkspaces.clear();
+    this.deletedCleanups.clear();
+    this.dirtyAll = false;
+    this.pendingRerun.clear();
+    this.workspaceTargets.clear();
+    for (const abort of this.closeAborters) abort();
+    this.closeAborters.clear();
+    while (this.workspaceChains.size > 0) {
+      await Promise.allSettled([...this.workspaceChains.values()]);
+    }
+  }
+
+  private bindListeners(): void {
+    this.unsubs.push(this.store.onCommit((batch) => {
+      for (const event of batch.events) {
+        if (event.taskId) this.reconcileTask(event.taskId);
+      }
+      for (const taskId of batch.readyTaskIds) this.reconcileTask(taskId);
+    }));
+    this.unsubs.push(this.store.onTaskChange((taskIds) => {
+      for (const taskId of taskIds) this.reconcileTask(taskId);
+    }));
+    this.unsubs.push(this.store.onDeletedTaskLabels((labels) => {
+      this.enqueueDeletedLabels(labels);
+    }));
+    this.unsubs.push(onFolioEvent((event) => {
+      if (event.taskId) this.reconcileTask(event.taskId);
+    }));
+    this.unsubs.push(this.bridge.onWorkflowConnectionState((connectionId, state) => {
+      if (state.ready) this.reconcileConnection(connectionId);
+    }));
+    this.unsubs.push(this.bridge.onAgentsUpdate((connectionId, agents) => {
+      this.handleAgentsUpdate(connectionId, agents);
+    }));
+  }
+
+  private handleAgentsUpdate(connectionId: string, agents: readonly NormalizedAgent[]): void {
+    if (this.closed) return;
+    const prevMap = this.agentSnapshots.get(connectionId) ?? new Map<string, AgentTrackedState>();
+    const diff = diffAgentSnapshots(prevMap, agents);
+    this.agentSnapshots.set(connectionId, diff.nextMap);
+    if (diff.affectedWorkspaces.size === 0 && diff.affectedTasks.size === 0) return;
+
+    if (diff.affectedWorkspaces.size > 0) {
+      const wsBucket = this.dirtyWorkspaces.get(connectionId) ?? new Set<string>();
+      for (const wsId of diff.affectedWorkspaces) wsBucket.add(wsId);
+      this.dirtyWorkspaces.set(connectionId, wsBucket);
+    }
+    if (diff.disappearedWorkspaces.size > 0) {
+      const disappearedBucket = this.disappearedWorkspaces.get(connectionId) ?? new Set<string>();
+      for (const wsId of diff.disappearedWorkspaces) disappearedBucket.add(wsId);
+      this.disappearedWorkspaces.set(connectionId, disappearedBucket);
+    }
+    for (const taskId of diff.affectedTasks) this.dirtyTasks.add(taskId);
+    this.scheduleDebounce();
+  }
+
+  private enqueueDeletedLabels(labels: readonly DeletedTaskMountedLabel[]): void {
+    if (this.closed || labels.length === 0) return;
+    for (const item of labels) {
+      const key = workspaceQueueKey(item.connectionId, item.workspaceId);
+      const bucket = this.deletedCleanups.get(key) ?? [];
+      bucket.push(item);
+      this.deletedCleanups.set(key, bucket);
+      if (this.workspaceChains.has(key)) {
+        this.pendingRerun.add(key);
+      } else {
+        const work = this.runWorkspaceLoop(key);
+        this.workspaceChains.set(key, work);
+        this.bridge.track(work);
+      }
+    }
+  }
+
+  private scheduleDebounce(): void {
+    if (this.closed || this.debounceTimer) return;
+    this.debounceTimer = setTimeout(() => {
+      this.debounceTimer = undefined;
+      this.dispatchDirty();
+    }, this.debounceMs);
+    this.debounceTimer.unref?.();
+  }
+
+  private dispatchDirty(): void {
+    if (this.closed || !this.store.db.open) return;
+    const all = this.dirtyAll;
+    const tasks = [...this.dirtyTasks];
+    const connections = [...this.dirtyConnections];
+    const scopedWorkspaces = new Map(this.dirtyWorkspaces);
+    const disappearedByConn = new Map(this.disappearedWorkspaces);
+    this.dirtyAll = false;
+    this.dirtyTasks.clear();
+    this.dirtyConnections.clear();
+    this.dirtyWorkspaces.clear();
+    this.disappearedWorkspaces.clear();
+    if (!all && tasks.length === 0 && connections.length === 0 && scopedWorkspaces.size === 0) return;
+
+    const taskIds = new Set<string>();
+    const probeInactiveTasks = new Set<string>();
+    const probeInactiveConnections = new Set<string>(connections);
+
+    if (all) {
+      for (const task of this.store.tasks.listTasks({})) {
+        taskIds.add(task.id);
+        probeInactiveTasks.add(task.id);
+      }
+      for (const row of this.store.workspaceLabelState.listAll()) {
+        taskIds.add(row.task_id);
+        probeInactiveTasks.add(row.task_id);
+      }
+    } else {
+      for (const id of tasks) {
+        taskIds.add(id);
+        probeInactiveTasks.add(id);
+      }
+      for (const connectionId of connections) {
+        for (const id of this.store.runs.listTaskIdsWithWorkspaceOnConnection(connectionId)) taskIds.add(id);
+        for (const row of this.store.workspaceLabelState.listByConnection(connectionId)) taskIds.add(row.task_id);
+      }
+    }
+
+    const targets = new Map<string, WorkspaceTarget>();
+    const addTarget = (raw: WorkspaceRef, probeInactive: boolean) => {
+      const key = workspaceQueueKey(raw.connectionId, raw.workspaceId);
+      const existing = targets.get(key);
+      const currentGen = this.store.connections.getConnection(raw.connectionId)?.endpoint_generation;
+      if (!existing || raw.endpointGeneration === currentGen) {
+        targets.set(key, {
+          ...raw,
+          probeInactive: probeInactive || existing?.probeInactive === true,
+        });
+      } else if (probeInactive) {
+        existing.probeInactive = true;
+      }
+    };
+
+    for (const taskId of taskIds) {
+      for (const raw of this.collectTaskWorkspaces(taskId)) {
+        const disappeared = disappearedByConn.get(raw.connectionId);
+        const probeInactive = all
+          || probeInactiveTasks.has(taskId)
+          || probeInactiveConnections.has(raw.connectionId)
+          || Boolean(disappeared?.has(raw.workspaceId));
+        addTarget(raw, probeInactive);
+      }
+    }
+
+    for (const [connectionId, wsIds] of scopedWorkspaces) {
+      const disappeared = disappearedByConn.get(connectionId);
+      for (const wsId of wsIds) {
+        const wsTaskIds = new Set<string>([
+          ...this.store.runs.listTaskIdsForWorkspace(connectionId, wsId),
+          ...this.store.workspaceLabelState.listTaskIdsForWorkspace(connectionId, wsId),
+        ]);
+        for (const taskId of wsTaskIds) {
+          for (const raw of this.collectTaskWorkspaces(taskId)) {
+            if (raw.connectionId !== connectionId || raw.workspaceId !== wsId) continue;
+            addTarget(raw, Boolean(disappeared?.has(wsId)));
+          }
+        }
+      }
+    }
+
+    for (const [key, target] of targets) {
+      this.enqueueWorkspace(key, target);
+    }
+  }
+
+  private collectTaskWorkspaces(taskId: string): WorkspaceRef[] {
+    const map = new Map<string, WorkspaceRef>();
+    const add = (connectionId: string, endpointGeneration: number, workspaceId: string) => {
+      const k = `${connectionId}\u0000${endpointGeneration}\u0000${workspaceId}`;
+      if (!map.has(k)) map.set(k, { taskId, connectionId, endpointGeneration, workspaceId });
+    };
+    for (const run of this.store.runs.listStageRuns(taskId)) {
+      if (!run.connection_id || !run.paseo_workspace_id) continue;
+      if (run.workspace_created_by_folio === 1 && run.external_session !== 1) {
+        add(run.connection_id, run.paseo_endpoint_generation ?? 0, run.paseo_workspace_id);
+      }
+    }
+    for (const row of this.store.workspaceLabelState.listByTask(taskId)) {
+      add(row.connection_id, row.endpoint_generation, row.workspace_id);
+    }
+    return [...map.values()];
+  }
+
+  private enqueueWorkspace(queueKey: string, target: WorkspaceTarget): void {
+    if (this.closed) return;
+    const prev = this.workspaceTargets.get(queueKey);
+    this.workspaceTargets.set(queueKey, {
+      ...target,
+      probeInactive: target.probeInactive || prev?.probeInactive === true,
+    });
+    if (this.workspaceChains.has(queueKey)) {
+      this.pendingRerun.add(queueKey);
+      return;
+    }
+    const work = this.runWorkspaceLoop(queueKey);
+    this.workspaceChains.set(queueKey, work);
+    this.bridge.track(work);
+  }
+
+  private async runWorkspaceLoop(queueKey: string): Promise<void> {
+    try {
+      while (!this.closed) {
+        this.pendingRerun.delete(queueKey);
+        const deleted = this.deletedCleanups.get(queueKey);
+        if (deleted && deleted.length > 0) {
+          this.deletedCleanups.delete(queueKey);
+          try {
+            await this.reconcileDeletedLabels(deleted);
+          } catch (error) {
+            this.warnSkip(error);
+          }
+        }
+        const target = this.workspaceTargets.get(queueKey);
+        if (target && !this.closed) {
+          this.workspaceTargets.delete(queueKey);
+          try {
+            await this.reconcileWorkspace(target);
+          } catch (error) {
+            this.warnSkip(error);
+          }
+        }
+        if (!this.pendingRerun.has(queueKey) && !this.deletedCleanups.has(queueKey) && !this.workspaceTargets.has(queueKey)) {
+          return;
+        }
+      }
+    } finally {
+      this.workspaceChains.delete(queueKey);
+      this.workspaceTargets.delete(queueKey);
+      this.deletedCleanups.delete(queueKey);
+      this.pendingRerun.delete(queueKey);
+    }
+  }
+
+  private warnSkip(error: unknown): void {
+    if (this.closed) return;
+    const text = error instanceof Error ? error.message : "unknown_error";
+    console.warn("[folio] Paseo 工作区标签同步跳过", redactSensitiveText(text, this.bridge.knownSecrets()));
+  }
+
+  private async reconcileDeletedLabels(items: readonly DeletedTaskMountedLabel[]): Promise<void> {
+    if (this.closed || !this.store.db.open || items.length === 0) return;
+    const settings = readPaseoWorkspaceLabelSettings(this.store);
+    const byKey = new Map<string, DeletedTaskMountedLabel[]>();
+    for (const item of items) {
+      const k = `${item.connectionId}\u0000${item.endpointGeneration}\u0000${item.workspaceId}\u0000${item.taskId}`;
+      const list = byKey.get(k) ?? [];
+      list.push(item);
+      byKey.set(k, list);
+    }
+
+    for (const group of byKey.values()) {
+      const first = group[0]!;
+      const ref: WorkspaceRef = {
+        taskId: first.taskId,
+        connectionId: first.connectionId,
+        endpointGeneration: first.endpointGeneration,
+        workspaceId: first.workspaceId,
+      };
+      if (!this.passesDeletedWorkspaceGuard(ref)) continue;
+      const inspected = await this.withTimeout(
+        this.bridge.inspectWorkspaceLabels(ref.connectionId, ref.workspaceId, ref.endpointGeneration),
+      );
+      if (this.closed || !this.store.db.open || !inspected.found) continue;
+      let labels = inspected.labels;
+      for (const item of group) {
+        const key = workspaceLabelKey(item.labelName);
+        const present = labels.find((entry) => workspaceLabelKey(entry) === key);
+        if (!present) continue;
+        if (!this.passesDeletedWorkspaceGuard(ref)) break;
+        const result = await this.withTimeout(
+          this.bridge.setWorkspaceLabel(
+            ref.connectionId,
+            ref.workspaceId,
+            { name: present, color: settings.sourceLabelColor },
+            false,
+            ref.endpointGeneration,
+          ),
+        );
+        if (this.closed || !this.store.db.open || !result.found) break;
+        labels = result.workspaceLabels;
+      }
+    }
+  }
+
+  private async reconcileWorkspace(target: WorkspaceTarget): Promise<void> {
+    if (this.closed || !this.store.db.open) return;
+
+    // Legacy `slot = "attention"` rows with mounted_by_folio = 0 never touch remote; retire them locally right away.
+    const legacyAttention = this.store.workspaceLabelState.get(
+      target.connectionId,
+      target.endpointGeneration,
+      target.workspaceId,
+      "attention",
+    );
+    if (legacyAttention && legacyAttention.mounted_by_folio === 0) {
+      this.store.workspaceLabelState.deleteSlot(
+        target.connectionId,
+        target.endpointGeneration,
+        target.workspaceId,
+        "attention",
+      );
+    }
+
+    if (!this.passesOwnershipGuard(target)) return;
+
+    const settings = readPaseoWorkspaceLabelSettings(this.store);
+    const task = this.store.tasks.getTask(target.taskId);
+    const plans = buildSlotPlans(this.store, target, settings, task);
+
+    const needsWork = plans.some((plan) => slotNeedsInspection(plan, target.probeInactive));
+    if (!needsWork) return;
+
+    const inspected = await this.withTimeout(
+      this.bridge.inspectWorkspaceLabels(target.connectionId, target.workspaceId, target.endpointGeneration),
+    );
+    if (this.closed || !this.store.db.open) return;
+    if (!inspected.found) {
+      this.store.workspaceLabelState.deleteWorkspace(target.connectionId, target.endpointGeneration, target.workspaceId);
+      return;
+    }
+
+    let remoteLabels = inspected.labels;
+    const now = this.now().toISOString();
+
+    for (const plan of plans) {
+      const outcome = await this.applyRemovalPhase(target, plan, remoteLabels);
+      if (outcome.missing) {
+        this.store.workspaceLabelState.deleteWorkspace(target.connectionId, target.endpointGeneration, target.workspaceId);
+        return;
+      }
+      remoteLabels = outcome.labels;
+      if (outcome.aborted) return;
+    }
+
+    for (const plan of plans) {
+      const outcome = await this.applyMountPhase(target, plan, remoteLabels, now);
+      if (outcome.missing) {
+        this.store.workspaceLabelState.deleteWorkspace(target.connectionId, target.endpointGeneration, target.workspaceId);
+        return;
+      }
+      remoteLabels = outcome.labels;
+      if (outcome.aborted) return;
+    }
+  }
+
+  private async applyRemovalPhase(
+    target: WorkspaceRef,
+    plan: SlotPlan,
+    remoteLabels: string[],
+  ): Promise<{ labels: string[]; missing?: boolean; aborted?: boolean }> {
+    const { row, shouldMount, preserveExistingOnInactive, labelName, labelColor, slot } = plan;
+    if (preserveExistingOnInactive || !row) return { labels: remoteLabels };
+
+    const desiredKey = workspaceLabelKey(labelName);
+    const oldKey = workspaceLabelKey(row.label_name);
+    if (shouldMount && oldKey === desiredKey) return { labels: remoteLabels };
+
+    let labels = remoteLabels;
+    if (row.mounted_by_folio === 1) {
+      const present = labels.find((item) => workspaceLabelKey(item) === oldKey);
+      if (present) {
+        if (!this.passesOwnershipGuard(target)) return { labels, aborted: true };
+        const result = await this.withTimeout(
+          this.bridge.setWorkspaceLabel(
+            target.connectionId,
+            target.workspaceId,
+            { name: present, color: labelColor },
+            false,
+            target.endpointGeneration,
+          ),
+        );
+        if (this.closed || !this.store.db.open) return { labels, aborted: true };
+        if (!result.found) return { labels, missing: true };
+        labels = result.workspaceLabels;
+      }
+    }
+
+    this.store.workspaceLabelState.deleteSlot(target.connectionId, target.endpointGeneration, target.workspaceId, slot);
+    plan.row = null;
+    return { labels };
+  }
+
+  private async applyMountPhase(
+    target: WorkspaceRef,
+    plan: SlotPlan,
+    remoteLabels: string[],
+    now: string,
+  ): Promise<{ labels: string[]; missing?: boolean; aborted?: boolean }> {
+    const { row, shouldMount, labelName, labelColor, cycleKey, slot } = plan;
+    if (!shouldMount || !cycleKey || slot !== "source") return { labels: remoteLabels };
+
+    const desiredKey = workspaceLabelKey(labelName);
+    if (row && row.suppressed_cycle_key === cycleKey) return { labels: remoteLabels };
+
+    const matched = remoteLabels.find((item) => workspaceLabelKey(item) === desiredKey);
+    const sameCycle = row !== null && workspaceLabelKey(row.label_name) === desiredKey;
+
+    if (row && row.mounted_by_folio === 1) {
+      if (matched) {
+        if (row.label_name !== matched || row.attention_cycle_key !== null || row.suppressed_cycle_key !== null) {
+          if (!this.persistSourceSlot(target, matched, 1, null, now)) return { labels: remoteLabels, aborted: true };
+        }
+        return { labels: remoteLabels };
+      }
+      if (sameCycle) {
+        if (!this.persistSourceSlot(target, labelName, 0, cycleKey, now)) return { labels: remoteLabels, aborted: true };
+        return { labels: remoteLabels };
+      }
+    } else if (matched) {
+      if (!row || row.mounted_by_folio !== 0 || row.label_name !== matched || row.attention_cycle_key !== null || row.suppressed_cycle_key !== null) {
+        if (!this.persistSourceSlot(target, matched, 0, null, now)) return { labels: remoteLabels, aborted: true };
+      }
+      return { labels: remoteLabels };
+    } else if (row && sameCycle) {
+      if (!this.persistSourceSlot(target, labelName, 0, cycleKey, now)) return { labels: remoteLabels, aborted: true };
+      return { labels: remoteLabels };
+    }
+
+    if (!this.passesOwnershipGuard(target)) return { labels: remoteLabels, aborted: true };
+    const result = await this.withTimeout(
+      this.bridge.setWorkspaceLabel(
+        target.connectionId,
+        target.workspaceId,
+        { name: labelName, color: labelColor },
+        true,
+        target.endpointGeneration,
+      ),
+    );
+    if (this.closed || !this.store.db.open) return { labels: remoteLabels, aborted: true };
+    if (!result.found) return { labels: remoteLabels, missing: true };
+
+    const mountedName = result.label?.name ?? labelName;
+    if (!this.persistSourceSlot(target, mountedName, 1, null, now)) {
+      if (!this.store.tasks.getTask(target.taskId) && this.passesDeletedWorkspaceGuard(target)) {
+        await this.withTimeout(
+          this.bridge.setWorkspaceLabel(
+            target.connectionId,
+            target.workspaceId,
+            { name: mountedName, color: labelColor },
+            false,
+            target.endpointGeneration,
+          ),
+        ).catch(() => undefined);
+      }
+      return { labels: result.workspaceLabels, aborted: true };
+    }
+
+    return { labels: result.workspaceLabels };
+  }
+
+  private persistSourceSlot(
+    target: WorkspaceRef,
+    labelName: string,
+    mountedByFolio: 0 | 1,
+    suppressedCycleKey: string | null,
+    updatedAt: string,
+  ): boolean {
+    if (!this.canPersistLedger(target)) return false;
+    this.store.workspaceLabelState.upsert({
+      connection_id: target.connectionId,
+      endpoint_generation: target.endpointGeneration,
+      workspace_id: target.workspaceId,
+      slot: "source",
+      task_id: target.taskId,
+      label_name: labelName,
+      mounted_by_folio: mountedByFolio,
+      attention_cycle_key: null,
+      suppressed_cycle_key: suppressedCycleKey,
+      updated_at: updatedAt,
+    });
+    return true;
+  }
+
+  private canPersistLedger(target: WorkspaceRef): boolean {
+    if (this.closed || !this.store.db.open) return false;
+    if (!this.store.tasks.getTask(target.taskId)) return false;
+    const connection = this.store.connections.getConnection(target.connectionId);
+    return Boolean(connection && connection.endpoint_generation === target.endpointGeneration);
+  }
+
+  private passesDeletedWorkspaceGuard(target: WorkspaceRef): boolean {
+    const connection = this.store.connections.getConnection(target.connectionId);
+    if (!connection || connection.endpoint_generation !== target.endpointGeneration) return false;
+    if (!this.bridge.isLive(target.connectionId)) return false;
+    if (!this.bridge.workflowConnectionState(target.connectionId).ready) return false;
+    if (this.bridge.supportsWorkspaceLabels(target.connectionId) !== true) return false;
+    if (this.store.runs.workspaceUsedByOtherTask(
+      target.taskId,
+      target.connectionId,
+      target.endpointGeneration,
+      target.workspaceId,
+    )) {
+      return false;
+    }
+    return this.hasExclusiveLiveAgents(target);
+  }
+
+  private passesOwnershipGuard(target: WorkspaceRef): boolean {
+    if (!this.canPersistLedger(target)) return false;
+    if (!this.bridge.isLive(target.connectionId)) return false;
+    if (!this.bridge.workflowConnectionState(target.connectionId).ready) return false;
+    if (this.bridge.supportsWorkspaceLabels(target.connectionId) !== true) return false;
+
+    const runs = this.store.runs.listStageRuns(target.taskId);
+    if (!hasFolioCreatedWorkspace(runs, target)) return false;
+    if (this.store.runs.workspaceUsedByOtherTask(
+      target.taskId,
+      target.connectionId,
+      target.endpointGeneration,
+      target.workspaceId,
+    )) {
+      return false;
+    }
+
+    return this.hasExclusiveLiveAgents(target);
+  }
+
+  private hasExclusiveLiveAgents(target: WorkspaceRef): boolean {
+    for (const agent of this.bridge.cachedAgents(target.connectionId)) {
+      if (agent.archivedAt) continue;
+      if (agent.workspaceId !== target.workspaceId) continue;
+      if (agent.labels?.["folio.task_id"] !== target.taskId) return false;
+    }
+    return true;
+  }
+
+  private async withTimeout<T>(work: Promise<T>): Promise<T> {
+    if (this.closed) throw new Error("paseo_workspace_label_closed");
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let onClose: (() => void) | undefined;
+    const deadline = new Promise<never>((_resolve, reject) => {
+      onClose = () => reject(new Error("paseo_workspace_label_closed"));
+      this.closeAborters.add(onClose);
+      timer = setTimeout(() => reject(new Error("paseo_workspace_label_timeout")), this.remoteTimeoutMs);
+      timer.unref?.();
+    });
+    void work.catch(() => undefined);
+    try {
+      return await Promise.race([work, deadline]);
+    } finally {
+      clearTimeout(timer);
+      if (onClose) this.closeAborters.delete(onClose);
+    }
+  }
+}

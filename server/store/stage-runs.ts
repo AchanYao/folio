@@ -99,6 +99,7 @@ export class StageRunsStore {
   constructor(
     private readonly db: Database.Database,
     private readonly workflow: WorkflowStore,
+    private readonly noteTaskChange?: (taskId: string) => void,
   ) {}
 
   listStageRuns(taskId: string): StageRunRow[] {
@@ -213,12 +214,26 @@ export class StageRunsStore {
       AND COALESCE(paseo_endpoint_generation, 0) = ? AND task_id <> ? LIMIT 1`).get(connectionId, workspaceId, endpointGeneration, taskId));
   }
 
+  listTaskIdsWithWorkspaceOnConnection(connectionId: string): string[] {
+    const rows = this.db.prepare(`SELECT DISTINCT task_id FROM stage_runs
+      WHERE connection_id = ? AND paseo_workspace_id IS NOT NULL AND paseo_workspace_id <> ''`).all(connectionId) as Array<{ task_id: string }>;
+    return rows.map((row) => row.task_id);
+  }
+
+  listTaskIdsForWorkspace(connectionId: string, workspaceId: string): string[] {
+    const rows = this.db.prepare(`SELECT DISTINCT task_id FROM stage_runs
+      WHERE connection_id = ? AND paseo_workspace_id = ?`).all(connectionId, workspaceId) as Array<{ task_id: string }>;
+    return rows.map((row) => row.task_id);
+  }
+
   getStageRun(id: string): StageRunRow | null {
     return (this.db.prepare("SELECT * FROM stage_runs WHERE id = ?").get(id) as StageRunRow | undefined) ?? null;
   }
 
   markExternalSession(id: string): void {
+    const run = this.getStageRun(id);
     this.db.prepare("UPDATE stage_runs SET external_session = 1 WHERE id = ?").run(id);
+    if (run) this.noteTaskChange?.(run.task_id);
   }
 
   openStageBindings(connectionId: string, endpointGeneration: number): Array<{
@@ -307,6 +322,7 @@ export class StageRunsStore {
         row.updated_at,
         row.auto_reject_parked,
       );
+    this.noteTaskChange?.(row.task_id);
   }
 
   updateStageRun(
@@ -438,6 +454,7 @@ export class StageRunsStore {
         next.timeout_escalation_count ?? 0,
         id,
       );
+    this.noteTaskChange?.(current.task_id);
   }
 
   listStageRunsByStatus(statuses: StageRunRow["status"][]): StageRunRow[] {

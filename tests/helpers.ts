@@ -3,12 +3,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import type { NormalizedAgent } from "@shared/dto/connection.js";
+import { normalizeWorkspaceLabelName, workspaceLabelKey, type PaseoWorkspaceLabelColor } from "@shared/paseo-workspace-labels.js";
 import type { OpenedFolio } from "../server/open.js";
 import { openFolio } from "../server/open.js";
 import { FolioStore } from "../server/store/index.js";
 import { hashSecret, hashToken, newId } from "../server/crypto.js";
 import type { DeskSession, BranchSuggestions, CreateAgentOptions, CreatedAgent, HistoryAgentListing, HistoryAgentRecord, ProviderSwitchCall, TimelineExcerptLimits, WaitReceipt } from "../server/paseo/official.js";
-import { IncompleteArchiveDirectory, type ClosedTurnInspection, type CreationInspectResult, type PaseoCatalog, type PromptTurn, type SwitchAgentModelOptions, type SwitchAgentProviderOptions, type TimelineExcerpt } from "../server/domain/ports/paseo.js";
+import { IncompleteArchiveDirectory, type ClosedTurnInspection, type CreationInspectResult, type PaseoCatalog, type PromptTurn, type SetWorkspaceLabelResult, type SwitchAgentModelOptions, type SwitchAgentProviderOptions, type TimelineExcerpt, type WorkspaceLabelsInspection, type WorkspaceLabelSpec } from "../server/domain/ports/paseo.js";
 import { conversationMessages, takeConversationExcerpt } from "../server/paseo/history-excerpt.js";
 import type { ScheduleCreateInput, ScheduleRecordRaw, ScheduleRunRaw, ScheduleUpdateInput } from "../server/paseo/schedule-session.js";
 import { normalizeNewAgentConfig, splitProviderModel } from "../server/paseo/schedule-session.js";
@@ -43,6 +44,16 @@ export class FakeSession implements DeskSession {
   switches: Array<{ agentId: string; options: SwitchAgentModelOptions }> = [];
   /** `false` is a connected host that does not advertise provider switching. `null` means the handshake is unknown. */
   providerSwitchSupported: boolean | null = false;
+  /** `false` is a connected host without `features.workspaceLabels`. Enable in workspace-label tests. */
+  workspaceLabelsSupported: boolean | null = false;
+  workspaceLabels = new Map<string, string[]>();
+  workspaceLabelCatalog: Array<{ name: string; color: PaseoWorkspaceLabelColor }> = [];
+  missingWorkspaces = new Set<string>();
+  workspaceLabelCalls: Array<{ op: "inspect" | "set"; workspaceId: string; label?: WorkspaceLabelSpec; assigned?: boolean }> = [];
+  failWorkspaceLabelInspect: unknown = null;
+  failWorkspaceLabelSet: unknown = null;
+  workspaceLabelInspectGate: Promise<void> | null = null;
+  workspaceLabelSetGate: Promise<void> | null = null;
   providerSwitchScript: Array<"accept" | "accepted-idle" | "accept-detached" | "reject" | "busy" | "permission" | "unknown" | "unknown-landed" | "unknown-finished" | "unknown-idle" | "unknown-human" | "unknown-permission" | "not_sent"> = [];
   providerSwitches: Array<{ agentId: string; provider: string; text: string; messageId: string }> = [];
   providerSwitchGate: Promise<void> | null = null;
@@ -290,6 +301,46 @@ export class FakeSession implements DeskSession {
   providerSwitching(): boolean | null {
     if (this.state.status !== "connected") return null;
     return this.providerSwitchSupported;
+  }
+
+  supportsWorkspaceLabels(): boolean | null {
+    if (this.state.status !== "connected") return null;
+    return this.workspaceLabelsSupported;
+  }
+
+  async inspectWorkspaceLabels(workspaceId: string): Promise<WorkspaceLabelsInspection> {
+    this.workspaceLabelCalls.push({ op: "inspect", workspaceId });
+    if (this.workspaceLabelInspectGate) await this.workspaceLabelInspectGate;
+    if (this.state.status !== "connected") throw Object.assign(new Error("not connected"), { code: "not_live" });
+    if (this.workspaceLabelsSupported !== true) throw Object.assign(new Error("unsupported"), { code: "unsupported" });
+    if (this.failWorkspaceLabelInspect) throw this.failWorkspaceLabelInspect;
+    if (this.missingWorkspaces.has(workspaceId) || this.archivedWorkspaces.includes(workspaceId)) {
+      return { found: false, labels: [] };
+    }
+    return { found: true, labels: [...(this.workspaceLabels.get(workspaceId) ?? [])] };
+  }
+
+  async setWorkspaceLabel(workspaceId: string, label: WorkspaceLabelSpec, assigned: boolean): Promise<SetWorkspaceLabelResult> {
+    this.workspaceLabelCalls.push({ op: "set", workspaceId, label: { ...label }, assigned });
+    if (this.workspaceLabelSetGate) await this.workspaceLabelSetGate;
+    if (this.state.status !== "connected") throw Object.assign(new Error("not connected"), { code: "not_live" });
+    if (this.workspaceLabelsSupported !== true) throw Object.assign(new Error("unsupported"), { code: "unsupported" });
+    if (this.failWorkspaceLabelSet) throw this.failWorkspaceLabelSet;
+    if (this.missingWorkspaces.has(workspaceId) || this.archivedWorkspaces.includes(workspaceId)) {
+      return { found: false, label: null, workspaceLabels: [] };
+    }
+    const normalized = normalizeWorkspaceLabelName(label.name);
+    const key = workspaceLabelKey(normalized);
+    let definition = this.workspaceLabelCatalog.find((item) => workspaceLabelKey(item.name) === key);
+    if (!definition) {
+      definition = { name: normalized, color: label.color };
+      this.workspaceLabelCatalog.push(definition);
+    }
+    const current = [...(this.workspaceLabels.get(workspaceId) ?? [])];
+    const filtered = current.filter((item) => workspaceLabelKey(item) !== key);
+    const next = assigned ? [...filtered, definition.name] : filtered;
+    this.workspaceLabels.set(workspaceId, next);
+    return { found: true, label: { ...definition }, workspaceLabels: [...next] };
   }
 
   async switchAgentProvider(agentId: string, options: SwitchAgentProviderOptions): Promise<ProviderSwitchCall> {

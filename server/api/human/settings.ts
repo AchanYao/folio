@@ -5,6 +5,7 @@ import { httpError } from "../../errors.js";
 import { humanName } from "../../human-name.js";
 import { LEGACY_LANGUAGE } from "../../i18n.js";
 import { readFreeSessionSettings, saveFreeSessionSettings } from "../../free-session-settings.js";
+import { readPaseoWorkspaceLabelSettings, savePaseoWorkspaceLabelSettings } from "../../paseo-workspace-label-settings.js";
 import { readSchedulingSettings, saveSchedulingSettings } from "../../scheduling-settings.js";
 import { readDispatchConfig, saveDispatchConfig } from "../../dispatch-settings.js";
 import type { FolioStore } from "../../store/index.js";
@@ -23,7 +24,10 @@ function profileName(value: unknown): string {
   return value.trim();
 }
 
-export function mountHumanSettingsApi(app: Hono<AppEnv>, opts: { store: FolioStore }): void {
+export function mountHumanSettingsApi(
+  app: Hono<AppEnv>,
+  opts: { store: FolioStore; onPaseoWorkspaceLabelsSaved?: () => void },
+): void {
   app.get("/api/profile", (c) => {
     requireHuman(c, opts.store);
     return c.json({ humanName: humanName(opts.store) });
@@ -57,6 +61,19 @@ export function mountHumanSettingsApi(app: Hono<AppEnv>, opts: { store: FolioSto
     requireHuman(c, opts.store);
     const body = await readBody(c);
     return c.json(saveFreeSessionSettings(opts.store, body, new Date().toISOString()));
+  });
+
+  app.get("/api/settings/paseo-workspace-labels", (c) => {
+    requireHuman(c, opts.store);
+    return c.json(readPaseoWorkspaceLabelSettings(opts.store));
+  });
+
+  app.patch("/api/settings/paseo-workspace-labels", async (c) => {
+    requireHuman(c, opts.store);
+    const body = await readBody(c);
+    const saved = savePaseoWorkspaceLabelSettings(opts.store, body, new Date().toISOString());
+    opts.onPaseoWorkspaceLabelsSaved?.();
+    return c.json(saved);
   });
 
   app.get("/api/settings/dispatch", (c) => {
