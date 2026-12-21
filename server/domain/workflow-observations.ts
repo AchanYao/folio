@@ -86,7 +86,7 @@ export class WorkflowObservations {
   }
 
   ready(connectionId: string): boolean {
-    return this.bridge.sampleWorkflowConnection(connectionId).ready;
+    return !this.closed && this.bridge.sampleWorkflowConnection(connectionId).ready;
   }
 
   connectionGeneration(connectionId: string): number {
@@ -179,9 +179,11 @@ export class WorkflowObservations {
   }
 
   private async readCurrent<T>(connectionId: string, call: () => Promise<T>): Promise<ObservationAnswer<T>> {
+    if (this.closed) return { ok: false, reason: "连接尚未就绪。", unreachable: true };
     const { generation } = this.link(connectionId);
     if (!this.currentConnection(connectionId, generation)) return { ok: false, reason: "连接尚未就绪。", unreachable: true };
     const answer = await this.read(call);
+    if (this.closed) return { ok: false, reason: "查证期间连接已变化。", unreachable: true };
     return this.currentConnection(connectionId, generation) ? answer
       : { ok: false, reason: "查证期间连接已变化。", unreachable: !this.ready(connectionId) };
   }

@@ -48,7 +48,10 @@ async function setup(reuseStageAgent = true, stages?: object[], policy = {}, inj
     expect(response.body.result?.content).toHaveLength(1);
     return JSON.parse(response.body.result.content[0].text);
   };
-  const reject = (reason = "请补最新回归") => engine.rejectStage(id, first.task_stage_id, human, { reason, expectedRunId: current().id });
+  const reject = async (reason = "请补最新回归") => {
+    await engine.rejectStage(id, first.task_stage_id, human, { reason, expectedRunId: current().id });
+    await desk.bridge.drain();
+  };
   const remote = (patch: Partial<NormalizedAgent>) => { session.agents = session.agents.map((agent) => agent.id === agentId ? { ...agent, ...patch } : agent); };
   return { ...desk, request, connectionId, id, first, agentId, token, mcp, call, current, reject, remote, template, project };
 }
@@ -95,6 +98,7 @@ it.each([true, false])("omits an unchanged stage prompt on reuse and keeps it on
   }
   const reason = "补测 <最新> & Verify";
   await f.engine.rejectStage(id, original.task_stage_id, human, { reason, expectedRunId: f.current().id });
+  await f.bridge.drain();
   const resumed = f.current();
   expect(resumed).toMatchObject({ attempt: 2, status: "running", paseo_agent_id: original.paseo_agent_id });
   expect(f.session.creates).toHaveLength(2);
@@ -497,6 +501,7 @@ it.each(["can still receive messages", "waiting for permission"])("reconciles an
       });
     await f.reject();
     await f.engine.rejectStage(task.id, initialB.task_stage_id, human, { reason: "请重做 B", expectedRunId: initialB.id });
+    await f.bridge.drain();
     expect(f.current().spawn_nonce).toBeNull();
     expect(currentB().spawn_nonce).toBeNull();
 
@@ -550,8 +555,10 @@ it("keeps stage identities isolated, and a reused token can send back to an earl
   expect(review.paseo_agent_id).not.toBe(f.agentId);
   const human = { kind: "human", name: "Owner" } as const;
   await f.engine.rejectStage(f.id, review.task_stage_id, human, { reason: "再审", expectedRunId: review.id });
+  await f.bridge.drain();
   expect(f.current().paseo_agent_id).toBe(review.paseo_agent_id);
   await f.call("reject_stage", { reason: "发现回归", targetStageId: f.first.task_stage_id }, reviewToken);
+  await f.bridge.drain();
   expect(f.current().paseo_agent_id).toBe(f.agentId);
   expect((await f.mcp("get_task_context", {}, reviewToken)).status).toBe(401);
   expect(f.session.sends.map(({ id }) => id)).toEqual([review.paseo_agent_id, f.agentId]);
@@ -597,6 +604,7 @@ it("updates a paused stage when the template removes its explicit mode and does 
   expect(f.store.workflow.listTaskStages(f.id)[0]?.mode_id).toBeNull();
   const task = f.store.tasks.getTask(f.id)!;
   await f.engine.rejectStage(f.id, task.current_stage_id!, { kind: "human", name: "Owner" }, { reason: "用新配置重做", expectedRunId: task.current_run_id });
+  await f.bridge.drain();
   expect(f.current().paseo_agent_id).not.toBe(f.agentId);
   expect(f.store.collaboration.listActivity(f.id).some((item) => item.kind === "stage_agent_reuse_skipped" && item.body.includes("无法确认原代理已恢复模型默认设置"))).toBe(true);
 });
@@ -610,6 +618,7 @@ it("links only a migrated stage with a one-to-one prior identity", async () => {
   const task = f.store.tasks.getTask(f.id)!;
   expect(task.current_stage_id).toBe(f.first.task_stage_id);
   await f.engine.rejectStage(f.id, task.current_stage_id!, { kind: "human", name: "Owner" }, { reason: "迁移后重做", expectedRunId: task.current_run_id });
+  await f.bridge.drain();
   expect(f.current().paseo_agent_id).toBe(f.agentId);
   expect(f.session.creates).toHaveLength(1);
   expect((await f.mcp("get_task_context")).status).toBe(200);
@@ -641,7 +650,10 @@ it("does not resume an Agent while Folio is archiving that same delivery", async
   await f.call("deliver_stage", { summary: "首轮完成" });
   await started.promise;
   const settled = vi.fn();
-  const launch = f.reject().then(settled);
+  const launch = f.engine.rejectStage(f.id, f.first.task_stage_id, { kind: "human", name: "Owner" }, {
+    reason: "请补最新回归",
+    expectedRunId: f.current().id,
+  }).then(settled);
   try {
     await setImmediate();
     expect(f.session.sends).toHaveLength(0);
@@ -815,6 +827,7 @@ it("recovers a leftover reuse baseline after a later human turn and then allows 
   await f.engine.rejectStage(f.id, resumed.task_stage_id, { kind: "human", name: "Owner" }, {
     reason: "恢复后可以打回", expectedRunId: resumed.id,
   });
+  await f.bridge.drain();
 });
 
 it("attributes a leftover baseline 429 to the later admitted turn and still records the continuation", async () => {

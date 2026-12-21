@@ -360,6 +360,10 @@ export class WorkflowEngine {
       }
       return stage ? this.flows.scheduling.prepareStageInTx(taskId, stage.id, actor) : null;
     });
+    if (options?.deferRemote) {
+      await this.flows.scheduling.settleStageEntry(taskId, prepared, true, { flushWaits: true });
+      return;
+    }
     await this.flows.scheduling.settleStageEntry(taskId, prepared, options?.deferRemote);
     await this.flushReadyWaits();
   }

@@ -33,7 +33,7 @@ import {
 // run row and parks the task in waiting_slot when admission says no. The engine
 // owns the transaction it is called inside; this module never opens its own.
 
-type StageEnterOptions = { fromQueue?: boolean; deferRemote?: boolean; rejectionJson?: string; nextAction?: string };
+type StageEnterOptions = { fromQueue?: boolean; deferRemote?: boolean; flushWaits?: boolean; rejectionJson?: string; nextAction?: string };
 
 export type SchedulingHost = {
   stopped(): boolean;
@@ -326,45 +326,92 @@ export class Scheduling {
 
   async settleStageEntry(taskId: string, prepared: StageMaterial | null, deferRemote?: boolean, options?: StageEnterOptions): Promise<void> {
     if (this.host.stopped()) return;
+    const flushWaits = options?.flushWaits === true;
+    const settleBackground = (work: () => Promise<void>) => {
+      this.host.track((async () => {
+        await work();
+        if (this.host.stopped()) return;
+        if (flushWaits) await this.host.flushReadyWaits();
+      })());
+    };
     if (!prepared || prepared.kind === "queued") {
-      if (!options?.fromQueue) {
-        if (deferRemote) this.host.track(this.drainIfYielded(taskId));
-        else await this.drainIfYielded(taskId);
+      if (deferRemote) {
+        if (!options?.fromQueue || flushWaits) {
+          settleBackground(async () => {
+            if (!options?.fromQueue) await this.drainIfYielded(taskId);
+          });
+        }
+        return;
       }
+      if (!options?.fromQueue) await this.drainIfYielded(taskId);
+      if (flushWaits && !this.host.stopped()) await this.host.flushReadyWaits();
       return;
     }
     if (prepared.kind === "delay") {
       this.host.settleLaunchingExternalEvents(taskId, "started");
       if (prepared.run.wake_at && prepared.run.wake_at <= this.host.now().toISOString()) {
-        if (deferRemote) this.host.track(this.host.deliverDueDelay(taskId, prepared.run.id));
-        else await this.host.deliverDueDelay(taskId, prepared.run.id);
+        if (deferRemote) {
+          settleBackground(async () => {
+            try {
+              await this.host.deliverDueDelay(taskId, prepared.run.id);
+            } catch (error: unknown) {
+              if (!(error instanceof HttpError) || error.status !== 409) throw error;
+              console.error("[folio] timer", `${error.status} ${error.code}`);
+            }
+          });
+          return;
+        }
+        await this.host.deliverDueDelay(taskId, prepared.run.id);
+        if (flushWaits && !this.host.stopped()) await this.host.flushReadyWaits();
         return;
       }
       const task = this.store.tasks.getTask(taskId);
-      if (task) {
-        if (deferRemote) this.host.track(this.drainWaitingSlots(task.project_id));
-        else await this.drainWaitingSlots(task.project_id);
+      if (deferRemote) {
+        if (task || flushWaits) {
+          settleBackground(async () => {
+            if (task) await this.drainWaitingSlots(task.project_id);
+          });
+        }
+        return;
       }
+      if (task) await this.drainWaitingSlots(task.project_id);
+      if (flushWaits && !this.host.stopped()) await this.host.flushReadyWaits();
       return;
     }
     if (prepared.kind === "human") {
       this.host.settleLaunchingExternalEvents(taskId, "started");
       const task = this.store.tasks.getTask(taskId);
-      if (task) {
-        if (deferRemote) this.host.track(this.drainWaitingSlots(task.project_id));
-        else await this.drainWaitingSlots(task.project_id);
+      if (deferRemote) {
+        if (task || flushWaits) {
+          settleBackground(async () => {
+            if (task) await this.drainWaitingSlots(task.project_id);
+          });
+        }
+        return;
       }
+      if (task) await this.drainWaitingSlots(task.project_id);
+      if (flushWaits && !this.host.stopped()) await this.host.flushReadyWaits();
       return;
     }
-    await this.startPreparedAgent(prepared.run, prepared.token, deferRemote);
+    await this.startPreparedAgent(prepared.run, prepared.token, deferRemote, flushWaits);
   }
 
-  private async startPreparedAgent(run: StageRunRow, token: string, deferRemote?: boolean): Promise<void> {
+  private async startPreparedAgent(run: StageRunRow, token: string, deferRemote?: boolean, flushWaits = false): Promise<void> {
     if (deferRemote) {
-      this.host.track(this.host.spawnAgent(run, token));
+      const launch = this.host.spawnAgent(run, token);
+      this.host.track((async () => {
+        try {
+          await launch;
+        } catch (error: unknown) {
+          console.error("[folio] launch", error instanceof Error ? error.name : "error");
+        }
+        if (this.host.stopped()) return;
+        if (flushWaits) await this.host.flushReadyWaits();
+      })());
       return;
     }
     await this.host.spawnAgent(run, token);
+    if (flushWaits && !this.host.stopped()) await this.host.flushReadyWaits();
   }
 
   prepareStageInTx(

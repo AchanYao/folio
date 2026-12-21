@@ -139,6 +139,7 @@ describe("task template migration", () => {
       await reentry;
     }
     expect((await reentry).status).toBe(200);
+    await f.bridge.drain();
     expect(f.session.creates).toHaveLength(1);
     const resumed = f.runs().at(-1)!;
     expect(f.session.sends[0]!.text).toBe(expectedReusePrompt("Current", resumed.attempt, resumed.id, true, "NEW-ROLE-MARKER"));
@@ -316,6 +317,7 @@ describe("task template migration", () => {
     expect((await f.request(`${f.taskPath}/stages/${pending!.id}/reject`, "POST", {
       targetStageId: delivered!.id, reason: "Recheck delivery", expectedRunId: review.id,
     })).status).toBe(200);
+    await f.bridge.drain();
     const reentry = f.runs().at(-1)!;
     expect(reentry).toMatchObject({ task_stage_id: delivered!.id, status: "running" });
     if (reuseStageAgent) {

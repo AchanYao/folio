@@ -1083,6 +1083,7 @@ describe("workflow recovery and failover", () => {
           reason: "核实候选代理未启动，打回重做",
           expectedRunId: runId,
         });
+        await desk.bridge.drain();
         const replacement = desk.store.tasks.getTask(taskId)!.current_run_id!;
         expect(replacement).not.toBe(runId);
         expect(desk.store.runs.getStageRun(runId)?.status).toBe("rejected");

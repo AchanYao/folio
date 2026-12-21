@@ -175,6 +175,7 @@ describe("uninjected stage guidance", () => {
     await desk.startTask(taskId);
     const run = desk.store.runs.getStageRun(desk.store.tasks.getTask(taskId)!.current_run_id!)!;
     await desk.engine.rejectStage(taskId, run.task_stage_id, { kind: "human", name: "Owner" }, { reason: "Try again", expectedRunId: run.id });
+    await desk.bridge.drain();
     const resumed = desk.store.runs.getStageRun(desk.store.tasks.getTask(taskId)!.current_run_id!)!;
     expect(resumed.attempt).toBe(2);
     expect(desk.session.sends).toHaveLength(1);

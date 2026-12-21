@@ -133,6 +133,7 @@ it("notifies only the newest bound Agent at a past stage, preserves workflow and
   const f = await setup();
   const first = f.run();
   await f.engine.rejectStage(f.id, first.task_stage_id, owner, { reason: "Retry review", expectedRunId: first.id });
+  await f.bridge.drain();
   const latest = f.run();
   expect(latest.attempt).toBe(2);
   expect(latest.paseo_agent_id).not.toBe(first.paseo_agent_id);
@@ -156,6 +157,7 @@ it.each([false, true])("delivers to the latest selected bindings, coalescing sha
   const f = await setup();
   const first = f.run();
   await f.engine.rejectStage(f.id, first.task_stage_id, owner, { reason: "Retry review", expectedRunId: first.id });
+  await f.bridge.drain();
   const latest = f.run();
   await f.engine.deliverStage(f.id, latest.id, owner, { summary: "Done" });
   await f.bridge.drain();
@@ -613,6 +615,7 @@ it("never falls back to an earlier Agent when the newest bound Agent is unavaila
   const f = await setup();
   const first = f.run();
   await f.engine.rejectStage(f.id, first.task_stage_id, owner, { reason: "Retry review", expectedRunId: first.id });
+  await f.bridge.drain();
   const latest = f.run();
   f.patchAgent(latest.paseo_agent_id!, { archivedAt: "2026-12-01T10:00:00Z" });
   expect(f.session.agents.some((agent) => agent.id === first.paseo_agent_id && agent.archivedAt === null)).toBe(true);

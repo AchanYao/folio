@@ -337,6 +337,7 @@ describe("current paseo workspace", () => {
     expect((await load(desk, auth, taskId)).currentWorkspace).toBeNull();
     release();
     expect((await rejecting).status).toBe(200);
+    await desk.bridge.drain();
     const after = await load(desk, auth, taskId);
     expect(session.creates[1]?.options.workspaceId).toBe("ws_1");
     expect(session.creates[1]?.options.worktree).toBeUndefined();

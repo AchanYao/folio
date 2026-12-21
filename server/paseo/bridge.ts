@@ -58,6 +58,7 @@ const TERMINAL_CONNECT_CODES: Record<string, true> = {
 };
 const RETRY_BASE_MS = 2_000;
 const RETRY_MAX_MS = 60_000;
+const IDLE_WORKFLOW_STATE: WorkflowConnectionState = { phase: "idle", ready: false, reason: null, retryAttempt: 0 };
 
 function isTerminalConnectError(error: ExplainedError): boolean {
   return Boolean(TERMINAL_CONNECT_CODES[error.code]);
@@ -415,6 +416,7 @@ export class PaseoBridge implements PaseoPort {
    * returned as-is and deliberately does not update the bridge cache.
    */
   async inspectLive(connectionId: string, agentId: string): Promise<NormalizedAgent | null> {
+    if (this.closed) throw liveReadError("not_live", "Paseo 连接尚未就绪，没有查证代理。");
     const runtime = this.runtimes.get(connectionId);
     const connection = this.store.connections.getConnection(connectionId);
     if (!runtime?.session || !connection) throw liveReadError("not_live", "Paseo 连接尚未就绪，没有查证代理。");
@@ -428,6 +430,7 @@ export class PaseoBridge implements PaseoPort {
       throw liveReadError("not_live", "Paseo 连接尚未就绪，没有查证代理。");
     }
     const fresh = await session.refreshAgent(agentId);
+    if (this.closed) throw liveReadError("unknown", "查证期间连接已关闭，代理状态未知。");
     const still = this.runtimes.get(connectionId);
     const current = this.store.connections.getConnection(connectionId);
     if (!still || still.watchGen !== watchGen || !current || current.endpoint_generation !== endpointGeneration) {
@@ -779,18 +782,12 @@ export class PaseoBridge implements PaseoPort {
   }
 
   workflowConnectionState(connectionId: string): WorkflowConnectionState {
+    if (this.closed) return IDLE_WORKFLOW_STATE;
     const runtime = this.runtimes.get(connectionId);
+    if (!runtime) return IDLE_WORKFLOW_STATE;
     const connection = this.store.connections.getConnection(connectionId);
-    if (!runtime) {
-      return { phase: "idle", ready: false, reason: null, retryAttempt: 0 };
-    }
     const endpointMatches = Boolean(connection && connection.endpoint_generation === runtime.endpointGeneration);
-    const ready = Boolean(
-      endpointMatches
-      && runtime.session
-      && runtime.connection === "connected"
-      && runtime.snapshotReady,
-    );
+    const ready = Boolean(endpointMatches && runtime.session && runtime.connection === "connected" && runtime.snapshotReady);
     return {
       phase: runtime.connection,
       ready,
@@ -807,6 +804,7 @@ export class PaseoBridge implements PaseoPort {
   }
 
   sampleWorkflowConnection(connectionId: string): WorkflowConnectionState {
+    if (this.closed) return IDLE_WORKFLOW_STATE;
     const session = this.runtimes.get(connectionId)?.session;
     if (session) this.applyConnectionState(connectionId, session.getConnectionState());
     return this.workflowConnectionState(connectionId);
@@ -828,6 +826,7 @@ export class PaseoBridge implements PaseoPort {
     const endpointGeneration = runtime?.endpointGeneration ?? -1;
     const watchGen = runtime?.watchGen;
     const agents = await session.listAgents();
+    if (this.closed) return [];
     const still = this.runtimes.get(connectionId);
     const current = this.store.connections.getConnection(connectionId);
     if (!still || still.watchGen !== watchGen || !current || current.endpoint_generation !== endpointGeneration) return [];

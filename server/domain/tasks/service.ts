@@ -212,6 +212,7 @@ export async function startTask(
   const task = requireTask(deps.store, taskId);
   await deps.engine.startWorkflow(task.id, actor, {
     templateId: optionalTaskTemplateId(body.templateId),
+    deferRemote: true,
     worktree: startWorktreeFromBody(body),
     ...(options?.allowCustom ? { custom: parseStartCustomization(body) } : {}),
   });

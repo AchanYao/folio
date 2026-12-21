@@ -254,6 +254,8 @@ export function buildHosts(deps: HostDeps): Hosts {
     },
 
     rejections: {
+      stopped: () => core.stopped(),
+      track: (work) => core.track(work),
       stamp: () => core.stamp(),
       isLaunching: (runId) => core.isLaunching(runId),
       candidates: (stage) => candidates(stage),

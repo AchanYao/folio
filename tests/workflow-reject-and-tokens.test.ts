@@ -447,19 +447,33 @@ describe("workflow reject and tokens", () => {
       })).status).toBe(200);
       const current = desk.store.tasks.getTask(taskId);
       let calls = 0;
+      let secondError: Error | null = null;
+      let backgroundError: unknown = null;
+      const origError = console.error;
+      console.error = (...args: unknown[]) => {
+        if (args[0] === "[folio] background") backgroundError = args[1];
+        else origError(...args);
+      };
       const original = desk.store.transaction.bind(desk.store);
       desk.store.transaction = (<T>(fn: () => T): T => {
         calls += 1;
-        if (calls > 1) throw new Error("second transaction");
+        if (calls > 1) {
+          secondError = new Error("second transaction");
+          throw secondError;
+        }
         return original(fn);
       }) as typeof desk.store.transaction;
       try {
-        await expect(desk.engine.rejectStage(taskId, first?.id ?? "", { kind: "human", name: "负责人" }, {
+        await desk.engine.rejectStage(taskId, first?.id ?? "", { kind: "human", name: "负责人" }, {
           reason: "重来",
           expectedRunId: current?.current_run_id ?? undefined,
-        })).rejects.toThrow("second transaction");
+        });
+        await desk.bridge.drain();
+        expect(secondError).toMatchObject({ message: "second transaction" });
+        expect(backgroundError).toBe("Error");
       } finally {
         desk.store.transaction = original;
+        console.error = origError;
       }
       const saved = desk.store.tasks.getTask(taskId);
       const reopened = saved?.current_run_id ? desk.store.runs.getStageRun(saved.current_run_id) : null;

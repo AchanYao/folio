@@ -58,7 +58,10 @@ async function setup(prompt: string, extra: { reuse?: boolean; stages?: object[]
   const id = task.id as string;
   await engine.startWorkflow(id, human);
   const current = () => store.runs.getStageRun(store.tasks.getTask(id)!.current_run_id!)!;
-  const reject = (reason = "重做") => engine.rejectStage(id, current().task_stage_id, human, { reason, expectedRunId: current().id, ...(current().unreconciled_nonce ? { expectedUnreconciled: true } : {}) });
+  const reject = async (reason = "重做") => {
+    await engine.rejectStage(id, current().task_stage_id, human, { reason, expectedRunId: current().id, ...(current().unreconciled_nonce ? { expectedUnreconciled: true } : {}) });
+    await desk.bridge.drain();
+  };
   return { ...desk, request, connectionId, id, template, current, reject, auth };
 }
 
@@ -203,6 +206,7 @@ it("omits an unchanged prompt after a full stage remap and still sends the same 
   expect(f.session.creates.at(-1)!.options.prompt).toBe(expectedStartupPrompt(f.id, "原任务", same));
   const review = f.current();
   await f.engine.rejectStage(f.id, mapped[0]!.id, human, { reason: "回到先", expectedRunId: review.id });
+  await f.bridge.drain();
   const back = f.current();
   expect(back.paseo_agent_id).toBe(firstAgent);
   expect(f.session.sends.at(-1)!.text).toBe(expectedReusePrompt("先", back.attempt, back.id, true, ""));
@@ -390,6 +394,7 @@ it("confirms the prompt frozen at create, not a migration that landed while crea
   }).toMatchObject({ status: "running", confirmed: "OLD", agent: true, unreachable: null });
   const run = f.store.runs.getStageRun(f.store.tasks.getTask(other.task.id)!.current_run_id!)!;
   await f.engine.rejectStage(other.task.id, run.task_stage_id, human, { reason: "重做", expectedRunId: run.id });
+  await f.bridge.drain();
   expect(f.session.sends.at(-1)!.text).toBe(expectedReusePrompt("执行", f.store.runs.getStageRun(f.store.tasks.getTask(other.task.id)!.current_run_id!)!.attempt, f.store.tasks.getTask(other.task.id)!.current_run_id!, true, "NEW"));
 });
 
@@ -425,8 +430,10 @@ it("does not backfill an upgraded run, then omits only after the conservative re
   expect((await request(`/connections/${store.runs.listStageRuns(id)[0]!.connection_id}/watch`, "POST", {})).status).toBe(200);
   const current = () => store.runs.getStageRun(store.tasks.getTask(id)!.current_run_id!)!;
   await desk.engine.rejectStage(id, current().task_stage_id, human, { reason: "升级后", expectedRunId: current().id });
+  await desk.bridge.drain();
   expect(session.sends.at(-1)!.text).toBe(expectedReusePrompt("执行", current().attempt, current().id, true, ROLE));
   await desk.engine.rejectStage(id, current().task_stage_id, human, { reason: "第二次", expectedRunId: current().id });
+  await desk.bridge.drain();
   expect(session.sends.at(-1)!.text).toBe(expectedReusePrompt("执行", current().attempt, current().id, true, ""));
   expect(session.sends.at(-1)!.text).not.toContain(ROLE);
 });

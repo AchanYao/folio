@@ -196,6 +196,7 @@ export class CreationLedgerFlow {
       }
       host.adoptMatchedStart(fresh, found);
     } catch (error) {
+      if (host.stopped()) return;
       const fresh = store.runs.getStageRun(run.id) ?? run;
       if (error instanceof IncompleteArchiveDirectory) {
         this.markSpawnUnreconciled(fresh, UNRECONCILED_UNSUPPORTED_BODY);
@@ -235,6 +236,7 @@ export class CreationLedgerFlow {
         paseo_endpoint_generation: connection?.endpoint_generation ?? bound.paseo_endpoint_generation,
       }, agent);
     } catch (error) {
+      if (host.stopped()) return;
       const fresh = store.runs.getStageRun(run.id) ?? run;
       const message = error instanceof Error ? error.message : "";
       if (/no longer exists/i.test(message)) {

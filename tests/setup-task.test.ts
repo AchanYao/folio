@@ -147,6 +147,7 @@ describe("setup task", () => {
       reason: "流程太泛", expectedRunId: waiting.current_run_id, targetStageId: desk.store.workflow.listTaskStages(taskId)[0]?.id,
     });
     expect(rejected.status).toBe(200);
+    await desk.bridge.drain();
     expect(desk.store.tasks.getTask(taskId)?.workflow_state).toBe("running");
     const revised = await agent(desk, session.creates.at(-1)?.options.env?.FOLIO_TOKEN ?? token, "POST", `/api/agent/v1/tasks/${taskId}/setup-proposal`, {
       summary: "收窄流程",

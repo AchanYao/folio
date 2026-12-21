@@ -273,6 +273,7 @@ describe("stage prompt and context deduplication", () => {
 
     // Re-enter same session with unchanged body.
     await desk.engine.rejectStage(taskId, firstRun.task_stage_id, human, { reason: "Fix edge case", expectedRunId: firstRun.id });
+    await desk.bridge.drain();
     const reusedRun = desk.store.runs.getStageRun(desk.store.tasks.getTask(taskId)!.current_run_id!)!;
     expect(reusedRun.paseo_agent_id).toBe(firstRun.paseo_agent_id);
     const reusedCtx = await readContext(desk, admin, taskId, "REST", { mode: "stage" });
@@ -304,6 +305,7 @@ describe("stage prompt and context deduplication", () => {
     const agent = desk.session.agents.find((item) => item.id === reusedRun.paseo_agent_id);
     if (agent) agent.archivedAt = new Date().toISOString();
     await desk.engine.rejectStage(taskId, reusedRun.task_stage_id, human, { reason: "Fresh session", expectedRunId: reusedRun.id });
+    await desk.bridge.drain();
     const freshRun = desk.store.runs.getStageRun(desk.store.tasks.getTask(taskId)!.current_run_id!)!;
     expect(freshRun.paseo_agent_id).not.toBe(reusedRun.paseo_agent_id);
     expect(freshRun.reused_body_hash ?? null).toBeNull();
@@ -426,6 +428,7 @@ describe("stage prompt and context deduplication", () => {
     const firstRunId = desk.store.tasks.getTask(taskId)!.current_run_id!;
     const stageId = desk.store.runs.getStageRun(firstRunId)!.task_stage_id;
     await desk.engine.rejectStage(taskId, stageId, { kind: "human", name: "Owner" }, { reason: "Retry", expectedRunId: firstRunId });
+    await desk.bridge.drain();
     const reused = await readContext(desk, admin, taskId, "REST", { mode: "stage" });
     expect(reused.status).toBe(200);
     const reusedBytes = Buffer.byteLength(JSON.stringify(reused.body), "utf8");

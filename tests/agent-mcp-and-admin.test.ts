@@ -1239,7 +1239,7 @@ describe("agent mcp and admin", () => {
     expect(offlineRun?.paseo_unreachable_at ?? null).toBeTruthy();
     expect(desk.store.auth.activeRunTokens(offlineRun?.id ?? "")).toHaveLength(1);
 
-    // A definitive remote rejection still reports an autoStart failure and keeps the created task.
+    // A definitive remote rejection lands after the accepted autoStart returns and keeps the created task.
     session.failCreate = new Error("远端拒绝创建代理");
     const failed = await agentJson(desk, admin, "POST", "/api/agent/v1/tasks", {
       projectId: project,
@@ -1247,14 +1247,18 @@ describe("agent mcp and admin", () => {
       templateId,
       autoStart: true,
     });
-    session.failCreate = null;
     expect(failed.status).toBe(201);
     const failedBody = await failed.json() as { started: boolean; startError?: string; task: { id: string; workflowState: string } };
     expect(failedBody.task.id).toMatch(/^tsk_/);
-    expect(failedBody.started).toBe(false);
-    expect(failedBody.task.workflowState).toBe("failed");
-    expect(failedBody.startError ?? "").toContain("远端拒绝创建代理");
-    expect(desk.store.tasks.getTask(failedBody.task.id)?.workflow_state).toBe("failed");
+    expect(failedBody.started).toBe(true);
+    expect(failedBody.task.workflowState).toBe("running");
+    expect(failedBody.startError ?? "").toBe("");
+    await desk.bridge.drain();
+    session.failCreate = null;
+    const failedTask = desk.store.tasks.getTask(failedBody.task.id);
+    expect(failedTask?.workflow_state).toBe("failed");
+    const failedRun = desk.store.runs.getStageRun(failedTask?.current_run_id ?? "");
+    expect(failedRun?.error ?? "").toContain("远端拒绝创建代理");
   });
 
   it("counts a full slot as an accepted autoStart", async () => {

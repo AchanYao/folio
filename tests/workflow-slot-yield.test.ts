@@ -301,6 +301,7 @@ describe("unreconciled starting slot release", () => {
       : a);
     vi.spyOn(session, "send").mockRejectedValueOnce(Object.assign(new Error("timeout"), { outcome: "unknown" }));
     await desk.engine.rejectStage(taskA, stageId, { kind: "human", name: "Owner" }, { reason: "返工", expectedRunId: firstRun.id });
+    await desk.bridge.drain();
     const retryRun = desk.store.runs.getStageRun(desk.store.tasks.getTask(taskA)!.current_run_id!)!;
     expect(retryRun.status).toBe("starting");
 
@@ -551,6 +552,7 @@ describe("unreconciled starting slot release", () => {
       : a);
     const sendSpy = vi.spyOn(session, "send").mockRejectedValueOnce(Object.assign(new Error("timeout"), { outcome: "unknown" }));
     await desk.engine.rejectStage(taskA, firstRun.task_stage_id, { kind: "human", name: "Owner" }, { reason: "返工", expectedRunId: firstRun.id });
+    await desk.bridge.drain();
     const retryRun = desk.store.runs.getStageRun(desk.store.tasks.getTask(taskA)!.current_run_id!)!;
     const msgId = sendSpy.mock.calls[0]![2].messageId;
     expect(desk.store.auth.activeRunTokens(retryRun.id)).toHaveLength(0);

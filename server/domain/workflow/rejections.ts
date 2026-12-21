@@ -1,7 +1,7 @@
 import { rejectHardLimit } from "@shared/reject-policy.js";
 import type { ModelCandidate } from "@shared/dto/connection.js";
 import { newId } from "../../crypto.js";
-import { httpError } from "../../errors.js";
+import { HttpError, httpError } from "../../errors.js";
 import { publishComment } from "../../events/bus.js";
 import type { CommentRow } from "../../store/collaboration.js";
 import type { FolioStore } from "../../store/index.js";
@@ -28,6 +28,8 @@ import {
 // differs. Re-materialization is delegated because admission lives in scheduling.
 
 export type RejectionsHost = {
+  stopped(): boolean;
+  track(work: Promise<void>): void;
   stamp(): string;
   isLaunching(runId: string): boolean;
   candidates(stage: TaskStageRow): ModelCandidate[];
@@ -160,12 +162,7 @@ export class Rejections {
     });
     publishComment(comment);
     if (run) this.host.forgetRun(run.id);
-    if (prepared?.kind === "agent") await this.host.spawnAgent(prepared.run, prepared.token);
-    if (prepared?.kind === "delay" && prepared.run.wake_at && prepared.run.wake_at <= this.host.stamp()) {
-      await this.host.deliverDueDelay(prepared.run.task_id, prepared.run.id);
-    }
-    await this.host.flushReadyWaits();
-    await this.host.drainWaitingSlots(task.project_id);
+    this.settleBackground(task.project_id, prepared);
   }
 
   async rejectByRunToken(
@@ -292,13 +289,38 @@ export class Rejections {
     });
     publishComment(outcome.comment);
     this.host.forgetRun(run.id);
-    if (outcome.kind === "rejected" && outcome.prepared?.kind === "agent") await this.host.spawnAgent(outcome.prepared.run, outcome.prepared.token);
-    if (outcome.kind === "rejected" && outcome.prepared?.kind === "delay" && outcome.prepared.run.wake_at && outcome.prepared.run.wake_at <= this.host.stamp()) {
-      await this.host.deliverDueDelay(outcome.prepared.run.task_id, outcome.prepared.run.id);
-    }
-    await this.host.flushReadyWaits();
-    await this.host.drainWaitingSlots(task.project_id);
+    this.settleBackground(task.project_id, outcome.kind === "rejected" ? outcome.prepared : null);
     if (outcome.kind === "parked") throw httpError(409, "auto_reject_limit", "workflow.auto_reject_limit");
+  }
+
+  private settleBackground(projectId: string, prepared: StageMaterial | null): void {
+    if (this.host.stopped()) return;
+    const launch = prepared?.kind === "agent" ? this.host.spawnAgent(prepared.run, prepared.token) : undefined;
+    const dueDelay = prepared?.kind === "delay" && prepared.run.wake_at && prepared.run.wake_at <= this.host.stamp()
+      ? prepared.run
+      : null;
+    this.host.track((async () => {
+      if (launch) {
+        try {
+          await launch;
+        } catch (error: unknown) {
+          console.error("[folio] launch", error instanceof Error ? error.name : "error");
+        }
+      }
+      if (this.host.stopped()) return;
+      if (dueDelay) {
+        try {
+          await this.host.deliverDueDelay(dueDelay.task_id, dueDelay.id);
+        } catch (error: unknown) {
+          if (!(error instanceof HttpError) || error.status !== 409) throw error;
+          console.error("[folio] timer", `${error.status} ${error.code}`);
+        }
+      }
+      if (this.host.stopped()) return;
+      await this.host.flushReadyWaits();
+      if (this.host.stopped()) return;
+      await this.host.drainWaitingSlots(projectId);
+    })());
   }
 
   resetRejectCount(taskId: string, actor: WorkflowActor, inputReason?: unknown): TaskRow {
