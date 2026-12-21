@@ -142,7 +142,9 @@ describe("template batch migration", () => {
     const stages = publishedStages(fixture.template);
     const humanSave = await humanJson(fixture.desk, "PATCH", `/api/templates/${fixture.template.id}`, { stages, maxRejects: 9 });
     expect(humanSave.status).toBe(200);
-    expect(Object.keys(await responseJson<Record<string, unknown>>(humanSave))).toEqual(["template"]);
+    const humanBody = await responseJson<Record<string, unknown>>(humanSave);
+    expect(humanBody).not.toHaveProperty("migration");
+    expect(Object.keys(humanBody).sort()).toEqual(["promptCheck", "template"]);
     expect(view(fixture, "unstarted").prompt).toBe("OLD");
     const adminSave = await agentJson(fixture.desk, admin, "PATCH", `/api/agent/v1/templates/${fixture.template.id}`, { name: "只改模板" });
     expect(adminSave.status).toBe(200);

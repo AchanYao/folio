@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, MouseEvent } from "react";
 import { GripVertical } from "lucide-react";
 import type { ConnectionDto } from "@shared/dto/connection";
+import type { WorkflowTemplateDto } from "@shared/dto/workflow";
 import { MAX_REJECT_LIMIT_PROMPT, rejectHardLimit } from "@shared/reject-policy";
+import { analyzeTemplatePrompts } from "@shared/template-prompt-lint";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Select } from "@/components/ui/select";
@@ -14,15 +16,18 @@ import { dropEdge, reorderList, useListReorder } from "@/lib/reorder";
 import { knownCatalogConnectionId, stageCatalogConnectionId } from "../template-catalog";
 import { blankStage, catalogMismatches, draftRoles, fillMessage, isDraftIssue, serialize, stagePayload, withIsolation } from "./draft";
 import { PolicyOption, TemplateDocsLink } from "./shared";
+import { PromptCheckPanel } from "./prompt-check-panel";
 import { StageEditor } from "./stage-editor";
 import { ARCHIVE_OPTIONS, type Catalog, type EditorState, type StageDraft } from "./types";
 
 export function TemplateForm({
   editor,
+  templates,
   connections,
   busy,
   duplicateName,
   reviewHeading,
+  initialStagePosition,
   onChange,
   onChanged,
   onSave,
@@ -31,10 +36,12 @@ export function TemplateForm({
   onDelete,
 }: {
   editor: EditorState;
+  templates: WorkflowTemplateDto[];
   connections: ConnectionDto[];
   busy: boolean;
   duplicateName: boolean;
   reviewHeading: React.RefObject<HTMLHeadingElement | null>;
+  initialStagePosition?: number | null;
   onChange: (next: EditorState | null | ((current: EditorState | null) => EditorState | null)) => void;
   onChanged?: () => void;
   onSave: (body: ReturnType<typeof serialize>) => void;
@@ -43,13 +50,53 @@ export function TemplateForm({
   onDelete: (event: MouseEvent<HTMLButtonElement>) => void;
 }) {
   const language = useLanguage(), t = useTranslator();
-  const [stageKey, setStageKey] = useState(editor.stages[0]?.key);
+  const initialIndex = initialStagePosition != null
+    ? Math.min(Math.max(0, initialStagePosition), Math.max(0, editor.stages.length - 1))
+    : 0;
+  const [stageKey, setStageKey] = useState(editor.stages[initialIndex]?.key ?? editor.stages[0]?.key);
   const [invalidKey, setInvalidKey] = useState<string>();
   const [validationError, setValidationError] = useState<DisplayText | { key: "sendBackInvalidThreshold" | "sendBackGuidanceTooLong" } | null>(null);
   const [liveCatalogs, setLiveCatalogs] = useState<Record<string, Catalog>>({});
   const [catalogError, setCatalogError] = useState<{ id: string; message: DisplayText } | null>(null);
   const [catalogBusy, setCatalogBusy] = useState(false);
   const catalogTicket = useRef(0);
+  const consoleFrameRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (initialStagePosition == null) return;
+    const frame = consoleFrameRef.current;
+    if (frame && typeof frame.scrollIntoView === "function") {
+      frame.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [initialStagePosition]);
+  const otherLintTemplates = useMemo(
+    () => templates
+      .filter((item) => editor.id === null || item.id !== editor.id)
+      .map((item) => ({
+        id: item.id,
+        name: item.name,
+        stages: item.stages.map((s) => ({
+          position: s.position,
+          name: s.name,
+          promptTemplate: s.promptTemplate,
+        })),
+      })),
+    [templates, editor.id],
+  );
+  const promptCheck = useMemo(
+    () => analyzeTemplatePrompts(
+      {
+        id: editor.id,
+        name: editor.name,
+        stages: editor.stages.map((s, position) => ({
+          position,
+          name: s.name,
+          promptTemplate: s.promptTemplate,
+        })),
+      },
+      otherLintTemplates,
+    ),
+    [editor.id, editor.name, editor.stages, otherLintTemplates],
+  );
   const connectionIds = connections.map((item) => item.id);
   const catalogSelectedId = knownCatalogConnectionId(editor.catalogConnectionId, connectionIds);
   const needsCatalog = editor.stages.some((stage) => stage.kind === "agent");
@@ -227,7 +274,7 @@ export function TemplateForm({
         </label>
       ) : null}
       {validationError ? <p className="note bad" role="alert">{typeof validationError === "object" && "key" in validationError ? t(validationError.key, MAX_REJECT_LIMIT_PROMPT) : display(validationError, language)}</p> : null}
-      <section className="console-frame" aria-label={t("templateStagesLabel")}>
+      <section className="console-frame" ref={consoleFrameRef} aria-label={t("templateStagesLabel")}>
         <div className="console-grid">
           <nav className="console-index template-stage-index" aria-label={t("templateStageIndex")} ref={stageReorder.listRef}>
             {editor.stages.map((item, position) => {
@@ -278,6 +325,18 @@ export function TemplateForm({
           )}
         </div>
       </section>
+      <PromptCheckPanel
+        check={promptCheck}
+        onJumpToStage={(position) => {
+          const target = editor.stages[position];
+          if (!target) return;
+          setStageKey(target.key);
+          const frame = consoleFrameRef.current;
+          if (frame && typeof frame.scrollIntoView === "function") {
+            frame.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          }
+        }}
+      />
       <Button type="button" variant="outline" disabled={editor.stages.length >= 30} onClick={() => {
         const next = blankStage("agent");
         setStageKey(next.key);

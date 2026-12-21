@@ -1,4 +1,5 @@
 import type { ConnectionDto } from "@shared/dto/connection";
+import { MAX_STAGE_PROMPT_CHARS } from "@shared/template-prompt-lint";
 import type { StageKind } from "@shared/vocab";
 import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
@@ -55,6 +56,10 @@ export function StageEditor({
 }) {
   const language = useLanguage(), t = useTranslator();
   const agent = stage.kind === "agent";
+  const promptCharCount = stage.promptTemplate.trim().length;
+  const promptLengthHint = promptCharCount > MAX_STAGE_PROMPT_CHARS
+    ? t("promptCheckStageHint", promptCharCount, MAX_STAGE_PROMPT_CHARS)
+    : undefined;
   const candidateReorder = useListReorder<HTMLDivElement>((from, to) => {
     onChange({ candidates: reorderList(stage.candidates, from, to) });
   });
@@ -88,7 +93,7 @@ export function StageEditor({
         </Field>
       </div>
       {stage.kind === "human_only" ? (
-        <Field label={t("templateReviewNotes")}>
+        <Field label={t("templateReviewNotes")} hint={promptLengthHint}>
           <textarea className="prompt-compact" rows={3} value={stage.promptTemplate} onChange={(event) => onChange({ promptTemplate: event.target.value })} />
         </Field>
       ) : null}
@@ -144,7 +149,7 @@ export function StageEditor({
             </div>
             <Button type="button" size="sm" variant="outline" onClick={() => onChange({ candidates: [...stage.candidates, { key: nextKey(), provider: "", modeId: "", thinkingOptionId: "" }] })}>{t("templateAddModel")}</Button>
           </div>
-          <Field label={t("templateRolePrompt")}>
+          <Field label={t("templateRolePrompt")} hint={promptLengthHint}>
             <textarea className="prompt-compact" rows={3} value={stage.promptTemplate} onChange={(event) => onChange({ promptTemplate: event.target.value })} />
           </Field>
           <Disclosure className="stage-advanced" summary={advancedSummary(stage, followerName, connections, projects, earlier, language)}>
@@ -225,7 +230,7 @@ export function StageEditor({
       {stage.kind === "delay" ? (
         <DelayFields stage={stage} onChange={onChange} />
       ) : null}
-      {importing && stage.kind === "delay" ? <Field label={t("templateStageNotes")}>
+      {importing && stage.kind === "delay" ? <Field label={t("templateStageNotes")} hint={promptLengthHint}>
         <textarea className="prompt-compact" rows={3} value={stage.promptTemplate} onChange={(event) => onChange({ promptTemplate: event.target.value })} />
       </Field> : null}
       {(importing || stage.defaultRejectKey) && !agent && earlier.length > 0 ? rejectTarget : null}

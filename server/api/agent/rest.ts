@@ -32,6 +32,7 @@ import { responseFinished } from "../../response-finished.js";
 import { assertStageRunCurrent } from "../../domain/stage-run-guard.js";
 import { listTemplateAudits, templateAuditLimit } from "../../admin-audit.js";
 import { agentTemplateAudit, auditOriginOf } from "../../template-change.js";
+import { checkTemplatePrompts } from "../../domain/templates/prompt-check.js";
 import {
   addEvidenceForActor,
   addTaskComment,
@@ -506,7 +507,8 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   app.post("/api/agent/v1/templates", async (c) => {
     const actor = requireAdmin(c);
     const body = await readJson(c);
-    return c.json({ template: presentTemplate(opts.store, createTemplate(opts.store, body, agentTemplateAudit(actor, "admin_rest", "admin_rest"))) }, 201);
+    const created = createTemplate(opts.store, body, agentTemplateAudit(actor, "admin_rest", "admin_rest"));
+    return c.json({ template: presentTemplate(opts.store, created), promptCheck: checkTemplatePrompts(opts.store, created) }, 201);
   });
 
   app.get("/api/agent/v1/templates/:id", (c) => {
@@ -526,7 +528,8 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   app.patch("/api/agent/v1/templates/:id", async (c) => {
     const actor = requireAdmin(c);
     const body = await readJson(c);
-    return c.json({ template: presentTemplate(opts.store, updateTemplate(opts.store, c.req.param("id"), body, agentTemplateAudit(actor, "admin_rest", auditOriginOf(body, "admin_rest")))) });
+    const updated = updateTemplate(opts.store, c.req.param("id"), body, agentTemplateAudit(actor, "admin_rest", auditOriginOf(body, "admin_rest")));
+    return c.json({ template: presentTemplate(opts.store, updated), promptCheck: checkTemplatePrompts(opts.store, updated) });
   });
 
   app.get("/api/agent/v1/templates/:id/audits", (c) => {

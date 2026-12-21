@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { TemplateImportPreview, TemplateShare, PortableTemplate } from "@shared/template-share";
 import { MAX_JSON_BYTES } from "@shared/dto/common";
 import type { WorkflowTemplateDto } from "@shared/dto/workflow";
+import type { TemplatePromptCheck } from "@shared/template-prompt-lint";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
@@ -25,7 +26,7 @@ type UpdatePreview = {
   target?: { id: string; name: string };
 };
 
-export function ImportTemplateDialog({ onClose, onCloseAutoFocus, onPreview, onImported }: ShareDialogProps & { onPreview: (preview: TemplateImportPreview) => void; onImported?: (template: WorkflowTemplateDto) => void }) {
+export function ImportTemplateDialog({ onClose, onCloseAutoFocus, onPreview, onImported }: ShareDialogProps & { onPreview: (preview: TemplateImportPreview) => void; onImported?: (template: WorkflowTemplateDto, promptCheck?: TemplatePromptCheck) => void }) {
   const language = useLanguage();
   const t = useTranslator();
   const [text, setText] = useState("");
@@ -139,11 +140,11 @@ export function ImportTemplateDialog({ onClose, onCloseAutoFocus, onPreview, onI
     if (!review?.target || !review.template || preview.pending || !preview.begin()) return;
     setError(null);
     try {
-      const saved = await api.request<{ template: WorkflowTemplateDto }>(`/api/templates/${encodeURIComponent(review.target.id)}`, {
+      const saved = await api.request<{ template: WorkflowTemplateDto; promptCheck?: TemplatePromptCheck }>(`/api/templates/${encodeURIComponent(review.target.id)}`, {
         method: "PATCH",
         body: JSON.stringify({ ...review.template, auditOrigin: "import" }),
       });
-      onImported?.(saved.template);
+      onImported?.(saved.template, saved.promptCheck);
       onClose();
     } catch (issue) {
       setError(errorText(issue));

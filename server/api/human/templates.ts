@@ -7,6 +7,7 @@ import { newId } from "../../crypto.js";
 import { drainTaskProjects } from "../../domain/stage-slot.js";
 import type { WorkflowEngine } from "../../domain/workflow/engine.js";
 import { applyTemplateTaskMigration, planTemplateTaskMigration } from "../../domain/template-batch-migration.js";
+import { checkTemplatePrompts } from "../../domain/templates/prompt-check.js";
 import {
   maxRejectsOf,
   parseCatalogConnectionId,
@@ -112,7 +113,7 @@ export function mountHumanTemplatesApi(app: Hono<AppEnv>, opts: { store: FolioSt
     }, "human_rest"));
     const row = opts.store.templates.getWorkflowTemplate(id);
     if (!row) throw httpError(500, "internal", "template.row_missing");
-    return c.json({ template: presentTemplate(opts.store, row) }, 201);
+    return c.json({ template: presentTemplate(opts.store, row), promptCheck: checkTemplatePrompts(opts.store, row) }, 201);
   });
 
   app.get("/api/templates/:id", (c) => {
@@ -157,7 +158,7 @@ export function mountHumanTemplatesApi(app: Hono<AppEnv>, opts: { store: FolioSt
       actorType: "human", actorName: actor.name, actorTokenId: null, entry: "human_rest",
     }, auditOriginOf(body, "human_rest")));
     if (!updated) throw httpError(404, "not_found", "template.not_found");
-    return c.json({ template: presentTemplate(opts.store, updated) });
+    return c.json({ template: presentTemplate(opts.store, updated), promptCheck: checkTemplatePrompts(opts.store, updated) });
   });
 
   app.get("/api/templates/:id/audits", (c) => {

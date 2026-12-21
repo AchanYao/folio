@@ -7008,5 +7008,101 @@
   "writeToPeopleInLater": [
     "记录补充说明、结论或给后续阶段的备注",
     "Add notes, decisions, or context for later stages"
+  ],
+  "promptCheckCrossMeta": [
+    "共涉及 {0} 个模板（含当前） · 共 {1} 处 · {2} 字",
+    "Across {0} templates · {1} total · {2} chars"
+  ],
+  "promptCheckExternalLabel": [
+    "其他模板：",
+    "Other templates: "
+  ],
+  "promptCheckGroupCross": [
+    "跨模板复用",
+    "Reused across templates"
+  ],
+  "promptCheckGroupIntra": [
+    "同模板内重复",
+    "Repeated in this template"
+  ],
+  "promptCheckGroupLong": [
+    "超长阶段提示词",
+    "Long stage prompts"
+  ],
+  "promptCheckJumpLabel": [
+    "{0}. {1}",
+    "{0}. {1}"
+  ],
+  "promptCheckLineRange": [
+    "L{0}–L{1}",
+    "L{0}–L{1}"
+  ],
+  "promptCheckLineSingle": [
+    "L{0}",
+    "L{0}"
+  ],
+  "promptCheckLocalLabel": [
+    "本模板：",
+    "This template: "
+  ],
+  "promptCheckLongMeta": [
+    "{0} 字（建议 ≤ {1} 字）",
+    "{0} chars (recommended ≤ {1})"
+  ],
+  "promptCheckOmittedItems": [
+    "另有 {0} 项已省略",
+    "{0} more omitted"
+  ],
+  "promptCheckOmittedLocations": [
+    "另有 {0} 处位置已省略",
+    "{0} more locations omitted",
+    "{0} more location omitted",
+    0
+  ],
+  "promptCheckOmittedMatches": [
+    "另有 {0} 处外部匹配已省略",
+    "{0} more external matches omitted",
+    "{0} more external match omitted",
+    0
+  ],
+  "promptCheckRepeatMeta": [
+    "重复 {0} 次 · {1} 字",
+    "Repeated {0} times · {1} chars"
+  ],
+  "promptCheckStageHint": [
+    "当前 {0} 字，超过建议上限 {1} 字（非阻断提醒，可继续保存）",
+    "{0} chars, above the recommended {1}-character limit (non-blocking warning; you can still save)"
+  ],
+  "promptCheckSummaryMeta": [
+    "同模板 {0} · 跨模板 {1} · 超长 {2}",
+    "Intra {0} · Cross {1} · Long {2}"
+  ],
+  "promptCheckTitle": [
+    "提示词检查提醒",
+    "Prompt check warnings"
+  ],
+  "templateCreatedWithWarnings": [
+    "模板已创建（含 {0} 条提示词检查提醒，未阻断保存）",
+    "Template created ({0} prompt check warnings; save was not blocked)",
+    "Template created ({0} prompt check warning; save was not blocked)",
+    0
+  ],
+  "templateImportedWithWarnings": [
+    "已导入为新模板（含 {0} 条提示词检查提醒，未阻断保存）",
+    "Imported as a new template ({0} prompt check warnings; save was not blocked)",
+    "Imported as a new template ({0} prompt check warning; save was not blocked)",
+    0
+  ],
+  "templateSavedMigrationUncheckedWithWarnings": [
+    "模板已保存（含 {0} 条提示词提醒）；未能检查可迁移任务，未迁移任何任务。",
+    "Template saved ({0} prompt warnings); tasks could not be checked for migration, so none were migrated.",
+    "Template saved ({0} prompt warning); tasks could not be checked for migration, so none were migrated.",
+    0
+  ],
+  "templateSavedWithWarnings": [
+    "模板已保存（含 {0} 条提示词检查提醒，未阻断保存）",
+    "Template saved ({0} prompt check warnings; save was not blocked)",
+    "Template saved ({0} prompt check warning; save was not blocked)",
+    0
   ]
 }

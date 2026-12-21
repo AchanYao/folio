@@ -33,6 +33,7 @@ import { buildInbox } from "../../domain/inbox.js";
 import { assertTaskNotClosed } from "../../domain/task-closure.js";
 import { migrateTaskTemplate, previewTaskTemplateMigration } from "../../domain/template-migration.js";
 import { migrateTemplateTasks } from "../../domain/template-batch-migration.js";
+import { checkTemplatePrompts } from "../../domain/templates/prompt-check.js";
 import { drainTaskProjects } from "../../domain/stage-slot.js";
 import { presentSetupProposal, setupContext, submitSetupProposal } from "../../domain/setup-proposal.js";
 import { listSetupHistory, readSetupHistorySession } from "../../domain/setup-history.js";
@@ -186,16 +187,21 @@ export async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets
     return { ...outcome, task: presentTask(outcome.task) };
   }
   if (name === "list_templates") return { templates: opts.store.templates.listWorkflowTemplates().map((row) => presentTemplate(opts.store, row)) };
-  if (name === "create_template") return { template: presentTemplate(opts.store, createTemplate(opts.store, args, agentTemplateAudit(actor, "mcp", "mcp"))) };
+  if (name === "create_template") {
+    const created = createTemplate(opts.store, args, agentTemplateAudit(actor, "mcp", "mcp"));
+    return { template: presentTemplate(opts.store, created), promptCheck: checkTemplatePrompts(opts.store, created) };
+  }
   if (name === "update_template") {
     if ("migrateTasks" in args && typeof args.migrateTasks !== "boolean") {
       throw httpError(400, "bad_field", "agent.migrate_tasks_boolean");
     }
-    const template = presentTemplate(opts.store, updateTemplate(opts.store, requiredText(args.id ?? args.templateId, "模板"), args, agentTemplateAudit(actor, "mcp", auditOriginOf(args, "mcp"))));
-    if (args.migrateTasks === false) return { template };
+    const updated = updateTemplate(opts.store, requiredText(args.id ?? args.templateId, "模板"), args, agentTemplateAudit(actor, "mcp", auditOriginOf(args, "mcp")));
+    const template = presentTemplate(opts.store, updated);
+    const promptCheck = checkTemplatePrompts(opts.store, updated);
+    if (args.migrateTasks === false) return { template, promptCheck };
     const migration = migrateTemplateTasks(opts.store, template.id, actor);
     await drainTaskProjects(opts.engine, opts.store, migration.results.filter((item) => item.outcome === "migrated").map((item) => item.taskId));
-    return { template, migration };
+    return { template, migration, promptCheck };
   }
   if (name === "delete_template") {
     const deleted = deleteTemplate(opts.store, templateDeleteId(args), {

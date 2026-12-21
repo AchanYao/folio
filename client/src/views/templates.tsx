@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { TemplateTaskMigrationPlan, WorkflowTemplateDto } from "@shared/dto/workflow";
+import { analyzeTemplatePrompts, type TemplatePromptCheck } from "@shared/template-prompt-lint";
 import type { TemplateImportPreview } from "@shared/template-share";
 import { rejectHardLimit } from "@shared/reject-policy";
 import { Button } from "@/components/ui/button";
@@ -15,6 +16,7 @@ import { clearRejectedCatalog, templateSaveDecision, upsertTemplate } from "./te
 import { ExportTemplateDialog, ImportTemplateDialog } from "./template-share-dialogs";
 import { DeleteTemplateDialog } from "./templates/delete-dialog";
 import { blankEditor, fromImport, fromTemplate } from "./templates/draft";
+import { PromptCheckPanel } from "./templates/prompt-check-panel";
 import { TemplateForm } from "./templates/template-form";
 import { ARCHIVE_OPTIONS, type EditorState } from "./templates/types";
 
@@ -33,6 +35,9 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
   const [deleting, setDeleting] = useState<{ id: string; name: string; fromEditor: boolean } | null>(null);
   const deleteTrigger = useRef<HTMLElement | null>(null);
   const [migrationPlan, setMigrationPlan] = useState<TemplateTaskMigrationPlan | null>(null);
+  const [savedCheck, setSavedCheck] = useState<{ templateId: string; updatedAt: string; check: TemplatePromptCheck; seq: number; autoOpen: boolean } | null>(null);
+  const [initialStagePosition, setInitialStagePosition] = useState<number | null>(null);
+  const savedCheckSeq = useRef(0);
   const importButton = useRef<HTMLButtonElement>(null);
   const exportButton = useRef<HTMLButtonElement>(null);
   const reviewHeading = useRef<HTMLHeadingElement>(null);
@@ -44,10 +49,11 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
     setEditor(next);
   }
 
-  function selectEditor(next: EditorState | null) {
+  function selectEditor(next: EditorState | null, stagePosition: number | null = null) {
     beforeImport.current = null;
     sessionRef.current += 1;
     draftRef.current += 1;
+    setInitialStagePosition(stagePosition);
     setEditor(next);
   }
 
@@ -70,6 +76,7 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
     const payload = await api.request<{ templates: WorkflowTemplateDto[] }>("/api/templates");
     if (ticket !== listTicket.current) return payload.templates;
     setTemplates(payload.templates);
+    setSavedCheck(null);
     if (selectId) {
       const found = payload.templates.find((item) => item.id === selectId);
       if (found) { setSelectedId(found.id); selectEditor(null); }
@@ -102,23 +109,82 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
     }
   }
 
-  async function offerMigration(templateId: string) {
+  async function offerMigration(templateId: string, updatedAt: string, promptCheck?: TemplatePromptCheck) {
+    const warnings = promptCheck?.summary.hasIssues ? promptCheck.summary.totalIssues : 0;
+    const recordSavedCheck = (autoOpen: boolean) => {
+      if (promptCheck) {
+        setSavedCheck({ templateId, updatedAt, check: promptCheck, seq: ++savedCheckSeq.current, autoOpen });
+      } else {
+        setSavedCheck((current) => current?.templateId === templateId ? null : current);
+      }
+    };
     try {
       const plan = await api.request<{ migration?: TemplateTaskMigrationPlan }>(`/api/templates/${templateId}/task-migration/preview`, { method: "POST", body: "{}" });
       const results = plan.migration?.results;
       if (!Array.isArray(results)) {
-        notify(message("templateSavedMigrationUnchecked"));
+        if (warnings > 0 && promptCheck) {
+          recordSavedCheck(true);
+          notify(message("templateSavedMigrationUncheckedWithWarnings", warnings));
+        } else {
+          recordSavedCheck(false);
+          notify(message("templateSavedMigrationUnchecked"));
+        }
         return;
       }
       if (results.some((item) => item.outcome === "migrated" || item.outcome === "skipped")) {
+        recordSavedCheck(false);
         setMigrationPlan(plan.migration ?? null);
         return;
       }
-      notify(message("templateSaved"));
+      if (warnings > 0 && promptCheck) {
+        recordSavedCheck(true);
+        notify(message("templateSavedWithWarnings", warnings));
+      } else {
+        recordSavedCheck(false);
+        notify(message("templateSaved"));
+      }
     } catch {
-      notify(message("templateSavedMigrationUnchecked"));
+      if (warnings > 0 && promptCheck) {
+        recordSavedCheck(true);
+        notify(message("templateSavedMigrationUncheckedWithWarnings", warnings));
+      } else {
+        recordSavedCheck(false);
+        notify(message("templateSavedMigrationUnchecked"));
+      }
     }
   }
+
+  const savedCheckForSelected =
+    selected && savedCheck?.templateId === selected.id && savedCheck.updatedAt === selected.updatedAt
+      ? savedCheck
+      : null;
+
+  const selectedPromptCheck = useMemo(() => {
+    if (!selected) return null;
+    if (savedCheckForSelected) return savedCheckForSelected.check;
+    return analyzeTemplatePrompts(
+      {
+        id: selected.id,
+        name: selected.name,
+        stages: selected.stages.map((s) => ({
+          position: s.position,
+          name: s.name,
+          promptTemplate: s.promptTemplate,
+        })),
+      },
+      templates
+        .filter((item) => item.id !== selected.id)
+        .map((item) => ({
+          id: item.id,
+          name: item.name,
+          stages: item.stages.map((s) => ({
+            position: s.position,
+            name: s.name,
+            promptTemplate: s.promptTemplate,
+          })),
+        })),
+    );
+  }, [selected, savedCheckForSelected, templates]);
 
   return (
     <div className="stack page-wrap wide">
@@ -142,7 +208,7 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
         <section className="panel">
           <h3 id="template-list-heading" tabIndex={-1}>{t("templateListHeading")}</h3>
           {templates.length === 0 ? <p className="tiny">{editor ? t("templateEmptyEditing") : t("templateEmptyIdle")}</p> : templates.map((item) => (
-            <button key={item.id} type="button" className="row-link" data-active={(editor ? editor.id : selected?.id) === item.id} onClick={() => { setSelectedId(item.id); selectEditor(null); setError(null); }}>
+            <button key={item.id} type="button" className="row-link" data-active={(editor ? editor.id : selected?.id) === item.id} onClick={() => { setSavedCheck(null); setSelectedId(item.id); selectEditor(null); setError(null); }}>
               <div className="row-title">{item.name}</div>
               <div className="tiny">{t("stageCount", item.stages.length)}</div>
             </button>
@@ -153,10 +219,12 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
             <TemplateForm
               key={`${editor.id ?? "draft"}:${sessionRef.current}`}
               editor={editor}
+              templates={templates}
               connections={connections}
               busy={busy}
               duplicateName={templates.some((item) => item.name === editor.name.trim())}
               reviewHeading={reviewHeading}
+              initialStagePosition={initialStagePosition}
               onChange={updateEditor}
               onChanged={onChanged}
               onSave={(body) => void run(async () => {
@@ -164,8 +232,8 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
                 const request = { session: sessionRef.current, draft: draftRef.current, templateId: snapshot.id };
                 try {
                   const saved = snapshot.id
-                    ? await api.request<{ template: WorkflowTemplateDto }>(`/api/templates/${snapshot.id}`, { method: "PATCH", body: JSON.stringify(body) })
-                    : await api.request<{ template: WorkflowTemplateDto }>("/api/templates", { method: "POST", body: JSON.stringify(body) });
+                    ? await api.request<{ template: WorkflowTemplateDto; promptCheck?: TemplatePromptCheck }>(`/api/templates/${snapshot.id}`, { method: "PATCH", body: JSON.stringify(body) })
+                    : await api.request<{ template: WorkflowTemplateDto; promptCheck?: TemplatePromptCheck }>("/api/templates", { method: "POST", body: JSON.stringify(body) });
                   setTemplates((current) => upsertTemplate(current, saved.template));
                   onChanged?.();
                   if (sessionRef.current === request.session) {
@@ -178,8 +246,40 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
                     if (decision === "adopt-created-id" && current) return { ...current, id: saved.template.id, importReview: undefined };
                     return current;
                   });
-                  if (!snapshot.id || snapshot.importReview) notify(snapshot.importReview ? message("templateImported") : message("templateCreated"));
-                  else await offerMigration(saved.template.id);
+                  if (!snapshot.id || snapshot.importReview) {
+                    const warnings = saved.promptCheck?.summary.hasIssues ? saved.promptCheck.summary.totalIssues : 0;
+                    if (saved.promptCheck) {
+                      setSavedCheck({
+                        templateId: saved.template.id,
+                        updatedAt: saved.template.updatedAt,
+                        check: saved.promptCheck,
+                        seq: ++savedCheckSeq.current,
+                        autoOpen: warnings > 0,
+                      });
+                    } else {
+                      setSavedCheck((current) => current?.templateId === saved.template.id ? null : current);
+                    }
+                    if (warnings > 0) {
+                      notify(snapshot.importReview
+                        ? message("templateImportedWithWarnings", warnings)
+                        : message("templateCreatedWithWarnings", warnings));
+                    } else {
+                      notify(snapshot.importReview ? message("templateImported") : message("templateCreated"));
+                    }
+                  } else {
+                    if (saved.promptCheck) {
+                      setSavedCheck({
+                        templateId: saved.template.id,
+                        updatedAt: saved.template.updatedAt,
+                        check: saved.promptCheck,
+                        seq: ++savedCheckSeq.current,
+                        autoOpen: false,
+                      });
+                    } else {
+                      setSavedCheck((current) => current?.templateId === saved.template.id ? null : current);
+                    }
+                    await offerMigration(saved.template.id, saved.template.updatedAt, saved.promptCheck);
+                  }
                 } catch (err) {
                   if (snapshot.importReview && sessionRef.current !== request.session) {
                     notify(errorText(err));
@@ -225,11 +325,38 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
             <p className="tiny">{t("stageAgentReuseStatus", t(selected.reuseStageAgent ? "stageAgentReuseOn" : "stageAgentReuseOff"))}</p>
             <h3>{t("templateStagesHeading", selected.stages.length)}</h3>
             {selected.stages.map((stage) => <div className="plain-row" key={stage.id}><strong>{stage.position + 1}. {stage.name}</strong><span className="tiny">{stageKindLabel(stage.kind, language)}</span></div>)}
+            {selectedPromptCheck ? (
+              <PromptCheckPanel
+                key={savedCheckForSelected ? `saved:${selected.id}:${savedCheckForSelected.seq}` : `browse:${selected.id}`}
+                check={selectedPromptCheck}
+                defaultOpen={savedCheckForSelected ? savedCheckForSelected.autoOpen : false}
+                onJumpToStage={(position) => {
+                  setSavedCheck(null);
+                  selectEditor(fromTemplate(selected), position);
+                }}
+              />
+            ) : null}
             <TemplateAuditPanel templateId={selected.id} language={language} />
           </div> : <div className="empty"><h2>{t("templateChooseOrCreate")}</h2></div>}
         </section>
       </div>
-      {dialog === "import" ? <ImportTemplateDialog onClose={() => setDialog(null)} onPreview={reviewImport} onImported={(template) => { setTemplates((current) => upsertTemplate(current, template)); onChanged?.(); setSelectedId(template.id); void offerMigration(template.id); }} onCloseAutoFocus={(event) => {
+      {dialog === "import" ? <ImportTemplateDialog onClose={() => setDialog(null)} onPreview={reviewImport} onImported={(template, promptCheck) => {
+        setTemplates((current) => upsertTemplate(current, template));
+        onChanged?.();
+        setSelectedId(template.id);
+        if (promptCheck) {
+          setSavedCheck({
+            templateId: template.id,
+            updatedAt: template.updatedAt,
+            check: promptCheck,
+            seq: ++savedCheckSeq.current,
+            autoOpen: false,
+          });
+        } else {
+          setSavedCheck((current) => current?.templateId === template.id ? null : current);
+        }
+        void offerMigration(template.id, template.updatedAt, promptCheck);
+      }} onCloseAutoFocus={(event) => {
         event.preventDefault();
         (reviewHeading.current ?? importButton.current)?.focus();
       }} /> : dialog ? <ExportTemplateDialog id={dialog.exportId} onClose={() => setDialog(null)} onCloseAutoFocus={(event) => {
@@ -246,6 +373,7 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
           listTicket.current += 1;
           setDeleting(null);
           setTemplates((current) => current.filter((item) => item.id !== target.id));
+          setSavedCheck(null);
           setSelectedId((current) => current === target.id ? null : current);
           if (target.fromEditor) selectEditor(null);
           onChanged?.(target.id);
