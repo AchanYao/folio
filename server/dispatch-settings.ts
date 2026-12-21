@@ -1,4 +1,4 @@
-import type { ModelCandidate } from "@shared/dto/connection.js";
+import type { DispatchModelCandidate } from "@shared/dto/connection.js";
 import { httpError } from "./errors.js";
 
 export const DISPATCH_CONFIG_KEY = "dispatch.config";
@@ -8,7 +8,7 @@ export type DispatchConfig = {
   enabled: boolean;
   connectionId: string | null;
   cwd: string;
-  modelCandidates: ModelCandidate[];
+  modelCandidates: DispatchModelCandidate[];
   promptTemplate: string;
   version: number;
   updatedAt: string | null;
@@ -43,11 +43,18 @@ export function saveDispatchConfig(store: FullStore, body: Record<string, unknow
     if (current.version !== version) {
       throw httpError(409, "conflict", "service.dispatch_conflict");
     }
+    const connectionId = body.connectionId === undefined ? current.connectionId : parseConnection(store, body.connectionId);
+    const modelCandidates = body.modelCandidates === undefined
+      ? current.modelCandidates
+      : parseModelCandidates(store, body.modelCandidates, connectionId);
+    if (body.connectionId !== undefined && body.modelCandidates === undefined) {
+      assertCandidateHosts(connectionId, modelCandidates);
+    }
     const next: DispatchConfig = {
       enabled: body.enabled === undefined ? current.enabled : parseEnabled(body.enabled),
-      connectionId: body.connectionId === undefined ? current.connectionId : parseConnection(store, body.connectionId),
+      connectionId,
       cwd: body.cwd === undefined ? current.cwd : parseCwd(body.cwd),
-      modelCandidates: body.modelCandidates === undefined ? current.modelCandidates : parseModelCandidates(body.modelCandidates),
+      modelCandidates,
       promptTemplate: body.promptTemplate === undefined ? current.promptTemplate : parsePromptTemplate(body.promptTemplate),
       version: version + 1,
       updatedAt: now,
@@ -96,7 +103,7 @@ function parsePromptTemplate(value: unknown): string {
   return value;
 }
 
-function parseModelCandidates(value: unknown): ModelCandidate[] {
+function parseModelCandidates(store: FullStore, value: unknown, topConnectionId: string | null): DispatchModelCandidate[] {
   if (!Array.isArray(value)) throw httpError(400, "bad_field", "service.dispatch_models_list");
   if (value.length > MAX_MODELS) throw httpError(400, "bad_field", "service.dispatch_models_too_many");
   const seen = new Set<string>();
@@ -104,7 +111,7 @@ function parseModelCandidates(value: unknown): ModelCandidate[] {
     if (!item || typeof item !== "object" || Array.isArray(item)) {
       throw httpError(400, "bad_field", "service.dispatch_candidate_invalid");
     }
-    const record = item as { provider?: unknown; modeId?: unknown; thinkingOptionId?: unknown };
+    const record = item as { provider?: unknown; modeId?: unknown; thinkingOptionId?: unknown; connectionId?: unknown };
     if (typeof record.provider !== "string" || !record.provider.trim()) {
       throw httpError(400, "bad_field", "service.dispatch_candidate_provider");
     }
@@ -113,16 +120,33 @@ function parseModelCandidates(value: unknown): ModelCandidate[] {
     if (slash <= 0 || !provider.slice(0, slash).trim() || !provider.slice(slash + 1).trim()) {
       throw httpError(400, "bad_field", "service.dispatch_candidate_provider");
     }
-    const candidate: ModelCandidate = {
+    const candidateConnectionId = nullableText(record.connectionId);
+    if (candidateConnectionId) {
+      if (!store.connections.getConnection(candidateConnectionId)) {
+        throw httpError(400, "bad_field", "service.dispatch_candidate_connection");
+      }
+      if (topConnectionId && candidateConnectionId !== topConnectionId) {
+        throw httpError(400, "bad_field", "service.dispatch_candidate_connection_mismatch");
+      }
+    }
+    const candidate: DispatchModelCandidate = {
       provider,
       modeId: nullableText(record.modeId),
       thinkingOptionId: nullableText(record.thinkingOptionId),
+      ...(candidateConnectionId ? { connectionId: candidateConnectionId } : {}),
     };
-    const key = `${candidate.provider}\0${candidate.modeId ?? ""}\0${candidate.thinkingOptionId ?? ""}`;
+    const key = `${candidate.provider}\0${candidate.modeId ?? ""}\0${candidate.thinkingOptionId ?? ""}\0${candidate.connectionId ?? ""}`;
     if (seen.has(key)) throw httpError(400, "bad_field", "service.dispatch_candidate_duplicate");
     seen.add(key);
     return candidate;
   });
+}
+
+function assertCandidateHosts(topConnectionId: string | null, candidates: readonly DispatchModelCandidate[]): void {
+  if (!topConnectionId) return;
+  if (candidates.some((candidate) => candidate.connectionId && candidate.connectionId !== topConnectionId)) {
+    throw httpError(400, "bad_field", "service.dispatch_candidate_connection_mismatch");
+  }
 }
 
 function nullableText(value: unknown): string | null {
@@ -145,13 +169,16 @@ function normalizeDispatchConfig(value: unknown): DispatchConfig {
     modelCandidates: Array.isArray(record.modelCandidates)
       ? record.modelCandidates.flatMap((item) => {
           if (!item || typeof item !== "object") return [];
-          const row = item as { provider?: unknown; modeId?: unknown; thinkingOptionId?: unknown };
+          const row = item as { provider?: unknown; modeId?: unknown; thinkingOptionId?: unknown; connectionId?: unknown };
           if (typeof row.provider !== "string" || !row.provider.trim()) return [];
-          return [{
+          const connectionId = typeof row.connectionId === "string" && row.connectionId.trim() ? row.connectionId.trim() : undefined;
+          const candidate: DispatchModelCandidate = {
             provider: row.provider.trim(),
             modeId: typeof row.modeId === "string" ? row.modeId : null,
             thinkingOptionId: typeof row.thinkingOptionId === "string" ? row.thinkingOptionId : null,
-          }];
+          };
+          if (connectionId) candidate.connectionId = connectionId;
+          return [candidate];
         })
       : [],
     promptTemplate: typeof record.promptTemplate === "string" ? record.promptTemplate : "",

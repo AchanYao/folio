@@ -38,7 +38,8 @@ function mount(node: ReactElement) {
 
 function project(partial: Partial<ProjectDto> & { id: string; name: string }): ProjectDto {
   return {
-    summary: "", defaultTemplateId: null, defaultConnectionId: "con_a", defaultCwd: "/repo", maxConcurrency: 0,
+    summary: "", defaultTemplateId: null, defaultConnectionId: "con_a", defaultCwd: "/repo",
+    defaultModelCandidates: [], defaultPromptTemplate: "", maxConcurrency: 0,
     worktreeEnabled: false, worktreeBase: null, isDefault: false,
     createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z",
     counts: Object.fromEntries(TASK_STATUSES.map((status) => [status, 0])) as ProjectDto["counts"],

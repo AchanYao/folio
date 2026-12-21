@@ -4,19 +4,23 @@ import { ResourceError } from "@/components/ui/feedback";
 import { useEffect, useId, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { TASK_PRIORITIES, type TaskPriority } from "@shared/vocab";
-import type { ConnectionDto } from "@shared/dto/connection";
+import type { ConnectionDto, ModelCandidate } from "@shared/dto/connection";
 import type { ProjectDto, TaskDto } from "@shared/dto/task";
 import type { WorkflowTemplateDto } from "@shared/dto/workflow";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Disclosure } from "@/components/ui/disclosure";
 import { ConstraintField, Field } from "@/components/ui/field";
 import { Select } from "@/components/ui/select";
+import { cleanProjectModelCandidates, ModelCandidatesEditor } from "@/components/model-candidates-editor";
 import { WorktreeBaseField } from "@/components/worktree-base-field";
 import { api } from "@/lib/api";
+import { resolveProjectExecutionMode } from "@/lib/dispatch-settings";
 import { projectOptionText } from "@/lib/project-label";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
 import { errorText, taskPriorityLabel } from "@/lib/labels";
+import type { ModelCatalog, ModelCatalogPayload } from "@/lib/model-catalog";
 
 export type CreateResult = { project: ProjectDto } | { taskId: string };
 
@@ -27,6 +31,7 @@ export function CreateDialog({
   templates,
   templateResource,
   connections,
+  dispatchEnabled = true,
   onClose,
   onRefresh,
   onCreated,
@@ -37,6 +42,7 @@ export function CreateDialog({
   templates: WorkflowTemplateDto[];
   templateResource: { loaded: boolean; error: DisplayText | null; retry: () => void };
   connections: ConnectionDto[];
+  dispatchEnabled?: boolean;
   onClose: () => void;
   onRefresh: () => void;
   onCreated: (created: CreateResult) => void;
@@ -53,10 +59,18 @@ export function CreateDialog({
   const [submitting, setSubmitting] = useState(false);
   const [projectConnection, setProjectConnection] = useState("");
   const [defaultCwd, setDefaultCwd] = useState("");
+  const [projectModelCandidates, setProjectModelCandidates] = useState<ModelCandidate[]>([]);
+  const [templateOpen, setTemplateOpen] = useState(false);
   const [worktreeBase, setWorktreeBase] = useState("");
   const [worktreeEnabled, setWorktreeEnabled] = useState(true);
   const [taskWorktreeBase, setTaskWorktreeBase] = useState("");
-  const [cwdCatalog, setCwdCatalog] = useState<{ connectionId: string; projects: CatalogProject[]; error?: DisplayText; loading?: boolean }>({ connectionId: "", projects: [] });
+  const [cwdCatalog, setCwdCatalog] = useState<{
+    connectionId: string;
+    projects: CatalogProject[];
+    catalog: ModelCatalog | null;
+    error?: DisplayText;
+    loading?: boolean;
+  }>({ connectionId: "", projects: [], catalog: null });
   const catalogSeq = useRef(0);
   const catalogConnection = useRef("");
   const [catalogAttempt, setCatalogAttempt] = useState(0);
@@ -70,6 +84,8 @@ export function CreateDialog({
     if (kind !== "project") return;
     setWorktreeBase("");
     setWorktreeEnabled(true);
+    setProjectModelCandidates([]);
+    setTemplateOpen(false);
   }, [kind]);
 
   useEffect(() => {
@@ -81,16 +97,33 @@ export function CreateDialog({
     setSelectedCatalogId("");
     if (switched) setDefaultCwd("");
     if (!requested) {
-      setCwdCatalog({ connectionId: "", projects: [] });
+      setCwdCatalog({ connectionId: "", projects: [], catalog: null });
       return;
     }
-    setCwdCatalog({ connectionId: requested, projects: [], loading: true });
-    api.request<{ projects?: CatalogProject[]; workspaces?: Array<{ id?: string; cwd: string; title?: string | null }> }>(`/api/connections/${requested}/catalog`).then((payload) => {
+    const connection = connections.find((item) => item.id === requested) ?? null;
+    const snapshot = connection?.modelCatalog ?? null;
+    const cachedCatalog: ModelCatalog | null = snapshot
+      ? { providers: snapshot.providers, ...(snapshot.profiles ? { profiles: snapshot.profiles } : {}) }
+      : null;
+    setCwdCatalog((current) => ({
+      connectionId: requested,
+      projects: current.connectionId === requested ? current.projects : [],
+      catalog: current.connectionId === requested && current.catalog ? current.catalog : cachedCatalog,
+      loading: true,
+    }));
+    api.request<ModelCatalogPayload>(`/api/connections/${requested}/catalog`).then((payload) => {
       if (ticket !== catalogSeq.current) return;
-      setCwdCatalog({ connectionId: requested, projects: catalogProjects(payload) });
+      setCwdCatalog({
+        connectionId: requested,
+        projects: catalogProjects(payload),
+        catalog: { providers: payload.providers ?? [], ...(payload.profiles ? { profiles: payload.profiles } : {}) },
+        loading: false,
+      });
     }).catch((err: unknown) => {
       if (ticket !== catalogSeq.current) return;
-      setCwdCatalog({ connectionId: requested, projects: [], error: errorText(err) });
+      setCwdCatalog((current) => current.connectionId === requested
+        ? { ...current, loading: false, error: errorText(err) }
+        : current);
     });
   }, [projectConnection, catalogAttempt]);
   const catalogLoading = Boolean(projectConnection && cwdCatalog.connectionId === projectConnection && cwdCatalog.loading);
@@ -110,6 +143,7 @@ export function CreateDialog({
       : projects.find((item) => item.isDefault)?.id ?? projects[0]?.id ?? "";
     setProjectChoice(preferred);
     setTemplateId("");
+    setTemplateOpen(false);
     setPriorityChoice("none");
     setStartNow(true);
     setCreatedTask(null);
@@ -123,14 +157,50 @@ export function CreateDialog({
   }, [kind, projectChoice]);
 
   const chosen = projects.find((item) => item.id === projectChoice);
+  const projectCatalogConnection = connections.find((item) => item.id === projectConnection) ?? null;
+  const projectCatalogSnapshot = projectCatalogConnection?.modelCatalog ?? null;
+  const liveProjectCatalog = cwdCatalog.connectionId === projectConnection ? cwdCatalog.catalog : null;
+  const projectCatalog: ModelCatalog | null = liveProjectCatalog ?? (projectCatalogSnapshot
+    ? { providers: projectCatalogSnapshot.providers, ...(projectCatalogSnapshot.profiles ? { profiles: projectCatalogSnapshot.profiles } : {}) }
+    : null);
+  const projectCatalogSources = projectConnection
+    ? [{ connectionId: projectConnection, hostName: projectCatalogConnection?.name ?? projectConnection, catalog: projectCatalog }]
+    : [];
   const templateList = templates ?? [];
   const defaultTemplate = templateList.find((item) => item.id === chosen?.defaultTemplateId);
-  const canStartNow = Boolean(templateId || chosen?.defaultTemplateId);
+  const executionMode = resolveProjectExecutionMode(chosen, dispatchEnabled, templateId || null);
+  const canStartNow = executionMode.kind !== "unset";
   const willStartNow = startNow && canStartNow;
   const projectWorktree = chosen?.worktreeEnabled !== false;
   const taskTemplateId = templateId || chosen?.defaultTemplateId || "";
   const taskTemplate = templateList.find((item) => item.id === taskTemplateId);
   const noStartStage = projectWorktree && Boolean(taskTemplate && taskTemplate.stages.length > 0 && taskTemplate.stages.every((stage) => !stage.isolateWorkspace));
+  const dispatchMode = executionMode.kind === "dispatch";
+  let modeBadge: string | null = null;
+  let modeHint: string | null = null;
+  if (executionMode.kind === "template") {
+    const template = templateList.find((item) => item.id === executionMode.templateId);
+    modeBadge = template ? t("executionModeTemplateBadge", template.name, template.stages.length) : t("workflowTemplate");
+    modeHint = template ? t("executionModeTemplateHint") : null;
+  } else if (executionMode.kind === "dispatch") {
+    modeBadge = t("executionModeAutoDispatch");
+    modeHint = t("executionModeAutoDispatchHint");
+  } else if (executionMode.kind === "direct") {
+    modeBadge = t("executionModeDirect");
+    modeHint = executionMode.model
+      ? t("executionModeDirectModelHint", executionMode.model)
+      : t("executionModeDirectHint");
+  }
+  const templateSelect = (
+    <Field label={t("workflowTemplate")}>
+      <Select name="templateId" aria-label={t("workflowTemplate")} value={templateId} onChange={(event) => setTemplateId(event.target.value)}>
+        <option value="">{chosen?.defaultTemplateId
+          ? defaultTemplate ? t("followProjectDefaultNow", defaultTemplate.name) : t("followProjectDefault")
+          : t("noTemplatePreference")}</option>
+        {templateList.map((item) => <option key={item.id} value={item.id}>{item.name}{chosen?.defaultTemplateId === item.id ? t("projectDefault") : ""}</option>)}
+      </Select>
+    </Field>
+  );
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -151,6 +221,8 @@ export function CreateDialog({
             defaultTemplateId: template || null,
             defaultConnectionId: connection || null,
             defaultCwd: form.get("defaultCwd") ?? "",
+            defaultModelCandidates: cleanProjectModelCandidates(projectModelCandidates),
+            defaultPromptTemplate: String(form.get("defaultPromptTemplate") ?? ""),
             worktreeBase: worktreeBase || null,
             worktreeEnabled,
             maxConcurrency: Number(form.get("maxConcurrency") ?? 0),
@@ -269,12 +341,6 @@ export function CreateDialog({
           <>
             <ConstraintField label={t("name")}><input name="name" required /></ConstraintField>
             <Field label={t("summary")}><input name="summary" /></Field>
-            <Field label={t("defaultTemplate")}>
-              <Select name="defaultTemplateId" defaultValue="">
-                <option value="">{t("none")}</option>
-                {templateList.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-              </Select>
-            </Field>
             <Field label={t("defaultPaseoConnection")}>
               <Select name="defaultConnectionId" value={projectConnection} onChange={(event) => setProjectConnection(event.target.value)}>
                 <option value="">{t("none")}</option>
@@ -315,10 +381,36 @@ export function CreateDialog({
             <Field label={t("defaultWorkingDirectory")} hint={t("canBeEditedManually")}>
               <input name="defaultCwd" value={defaultCwd} onChange={(event) => setDefaultCwd(event.target.value)} />
             </Field>
+            <div className="field">
+              <span className="field-label">{t("modelCandidates")}</span>
+              <span className="field-hint">{t("modelCandidatesHint")}</span>
+              <ModelCandidatesEditor
+                value={projectModelCandidates}
+                onChange={setProjectModelCandidates}
+                sources={projectCatalogSources}
+                onRefresh={projectConnection ? () => setCatalogAttempt((value) => value + 1) : undefined}
+                refreshing={catalogLoading}
+                disabled={submitting}
+              />
+            </div>
             <label className="tiny"><input type="checkbox" checked={worktreeEnabled} onChange={(event) => setWorktreeEnabled(event.target.checked)} />{t("worktreeEnabledLabel")}</label>
             <WorktreeBaseField connectionId={projectConnection} cwd={defaultCwd} value={worktreeBase} onChange={setWorktreeBase} />
             <ConstraintField label={t("concurrencyLimit")} hint={t("concurrencyLimitHint")}><input name="maxConcurrency" type="number" min={0} max={100} defaultValue={0} /></ConstraintField>
             <p className="field-hint">{t("schedulingGlobalHint")}</p>
+            <Disclosure className="stage-advanced" summary={t("projectWorkflowDefaults")}>
+              <div className="form-grid">
+                <p className="field-hint">{t("projectWorkflowDefaultsHint")}</p>
+                <Field label={t("defaultTemplate")}>
+                  <Select name="defaultTemplateId" defaultValue="">
+                    <option value="">{t("none")}</option>
+                    {templateList.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                  </Select>
+                </Field>
+                <Field label={t("defaultExecutionPrompt")} hint={t("defaultExecutionPromptHint")}>
+                  <textarea name="defaultPromptTemplate" rows={3} />
+                </Field>
+              </div>
+            </Disclosure>
           </>
         ) : (
           <>
@@ -328,18 +420,30 @@ export function CreateDialog({
                 const next = event.target.value;
                 setProjectChoice(next);
                 setTemplateId("");
+                setTemplateOpen(false);
               }}>
                 {projects.map((project) => <option key={project.id} value={project.id}>{projectOptionText(project.name, project.isDefault, t("defaultProjectMark"))}</option>)}
               </Select>
             </Field>
-            <Field label={t("workflowTemplate")}>
-              <Select aria-label={t("workflowTemplate")} value={templateId} onChange={(event) => setTemplateId(event.target.value)}>
-                <option value="">{chosen?.defaultTemplateId
-                  ? defaultTemplate ? t("followProjectDefaultNow", defaultTemplate.name) : t("followProjectDefault")
-                  : t("noTemplatePreference")}</option>
-                {templateList.map((item) => <option key={item.id} value={item.id}>{item.name}{chosen?.defaultTemplateId === item.id ? t("projectDefault") : ""}</option>)}
-              </Select>
-            </Field>
+            {chosen?.defaultTemplateId ? templateSelect : (
+              <Disclosure
+                className="stage-advanced"
+                summary={t("workflowTemplateOptional")}
+                open={templateOpen || Boolean(templateId)}
+                onOpenChange={setTemplateOpen}
+              >
+                <div className="form-grid">
+                  {templateSelect}
+                  <p className="field-hint">{t("workflowTemplateOptionalHint")}</p>
+                </div>
+              </Disclosure>
+            )}
+            {modeBadge ? (
+              <div className="execution-mode-line">
+                <Badge tone="primary">{modeBadge}</Badge>
+                {modeHint ? <span className="execution-mode-hint">{modeHint}</span> : null}
+              </div>
+            ) : null}
             <label className="tiny"><input type="checkbox" checked={willStartNow} disabled={!canStartNow} aria-describedby={templateId ? startHintId : undefined} onChange={(event) => setStartNow(event.target.checked)} />{t("startAfterCreating")}</label>
             {templateId ? <p className="tiny" id={startHintId}>{t("createTaskHelp")}</p> : null}
             {!willStartNow ? <p className="tiny">{t("createTaskDeferredHelp")}</p> : null}
@@ -353,7 +457,7 @@ export function CreateDialog({
               </Select>
             </Field>
             <Field label={t("description")}><textarea name="description" /></Field>
-            {projectWorktree ? (
+            {projectWorktree && !dispatchMode ? (
               <>
                 <WorktreeBaseField
                   connectionId={chosen?.defaultConnectionId ?? ""}

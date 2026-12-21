@@ -27,12 +27,14 @@ describe("setup task", () => {
     expect(first.started).toBe(false);
     expect(first.task.projectId).toBe(DEFAULT_PROJECT_ID);
     expect(first.task.description).toContain("允许读取历史会话：是");
+    expect(first.task.description).toContain("不提议也不创建项目");
     expect(first.task.description).toContain("读取会话正文：否");
     const stages = desk.store.workflow.listTaskStages(first.task.id);
-    expect(stages.map((stage) => stage.name)).toEqual(["分析历史并拟定初始化方案", "确认初始化方案"]);
+    expect(stages.map((stage) => stage.name)).toEqual(["分析历史并拟定流程模板", "确认流程模板方案"]);
     expect(stages[0]).toMatchObject({ kind: "agent", auto_advance: 1, allow_agent_submit_setup_proposal: 1, allow_agent_edit_task: 0, isolate_workspace: 0 });
     expect(stages[1]).toMatchObject({ kind: "human_only", auto_advance: 0, default_reject_position: 0 });
     expect(stages[0]?.prompt_template).toContain("不要调用 submit_setup_proposal 或 deliver_stage");
+    expect(stages[0]?.prompt_template).toContain("只提交 templates");
     expect(desk.store.tasks.getTask(first.task.id)).toMatchObject({ worktree_enabled: 0, template_id: null, reuse_stage_agent: 1 });
     expect(desk.store.templates.listWorkflowTemplates()).toHaveLength(before);
 
@@ -57,8 +59,9 @@ describe("setup task", () => {
     const second = await again.json() as SetupBody;
     expect(second.task.id).not.toBe(first.task.id);
     expect(second.task.description).toContain("Allow reading history: yes");
+    expect(second.task.description).toContain("does not propose or create projects");
     expect(second.task.description).toContain("Read session bodies: no");
-    expect(desk.store.workflow.listTaskStages(second.task.id)[0]?.name).toBe("Analyze history and draft setup plan");
+    expect(desk.store.workflow.listTaskStages(second.task.id)[0]?.name).toBe("Analyze history and draft workflow templates");
     expect(desk.store.templates.listWorkflowTemplates()).toHaveLength(before);
   });
 
@@ -74,7 +77,7 @@ describe("setup task", () => {
     session.catalog = {
       providers: [{ id: "omp", label: "Omp", enabled: true, status: "ok", modes: [], models: [{ id: "test-model", label: "Test" }] }],
       workspaces: [],
-      projects: [{ id: "app", name: "App", rootPath: "/work/app" }],
+      projects: [{ id: "app", name: "App", rootPath: "/work/app", kind: "directory" }],
     };
     expect((await send(desk, auth, "POST", `/api/tasks/${body.task.id}/start`, {})).status).toBe(200);
     const stage = desk.store.workflow.listTaskStages(body.task.id)[0];
@@ -87,7 +90,7 @@ describe("setup task", () => {
     expect(await inbox.json()).toMatchObject({ items: [expect.objectContaining({ taskId: body.task.id, reason: "awaiting_delivery" })] });
   });
 
-  it("lets an admin create the same task and walks a proposal through confirmation without creating projects early", async () => {
+  it("rejects projects on a preset setup task and confirms a template-only proposal to completion", async () => {
     const session = new FakeSession();
     session.holdWaits = true;
     const desk = await boot({ session });
@@ -108,8 +111,8 @@ describe("setup task", () => {
     const taskId = ((await created.json()) as SetupBody).task.id;
     const token = session.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
     expect(token).toMatch(/^folio_run_/);
-    const submitted = await agent(desk, token, "POST", `/api/agent/v1/tasks/${taskId}/setup-proposal`, {
-      summary: "导入常用目录",
+    const withProject = await agent(desk, token, "POST", `/api/agent/v1/tasks/${taskId}/setup-proposal`, {
+      summary: "试图导入项目",
       templates: [{
         key: "flow", name: "建议流程", description: "", rationale: "常用",
         catalogConnectionId: host,
@@ -117,10 +120,23 @@ describe("setup task", () => {
       }],
       projects: [{ key: "app", connectionId: host, name: "新项目", defaultCwd: "/work/app", summary: "", templateKey: "flow" }],
     });
+    expect(withProject.status).toBe(400);
+    expect((await withProject.json() as { error: { code: string } }).error.code).toBe("bad_field");
+    expect(desk.store.setupProposals.latestSetupProposal(taskId)).toBeNull();
+
+    const submitted = await agent(desk, token, "POST", `/api/agent/v1/tasks/${taskId}/setup-proposal`, {
+      summary: "只沉淀流程模板",
+      templates: [{
+        key: "flow", name: "建议流程", description: "", rationale: "常用",
+        catalogConnectionId: host,
+        stages: [{ name: "开发", kind: "agent", position: 0, promptTemplate: "按习惯做", modelCandidates: [{ provider: "omp/test-model" }] }],
+      }],
+    });
     expect(submitted.status).toBe(201);
     expect(desk.store.tasks.listProjects()).toHaveLength(beforeProjects);
     expect(desk.store.templates.listWorkflowTemplates()).toHaveLength(beforeTemplates);
-    const draft = (await submitted.json() as { setupProposal: { id: string; revision: number } }).setupProposal;
+    const draft = (await submitted.json() as { setupProposal: { id: string; revision: number; projects: unknown[] } }).setupProposal;
+    expect(draft.projects).toEqual([]);
     const task = desk.store.tasks.getTask(taskId)!;
     expect((await agent(desk, token, "POST", `/api/agent/v1/tasks/${taskId}/deliver`, {
       stageRunId: task.current_run_id, summary: "方案好了",
@@ -133,13 +149,13 @@ describe("setup task", () => {
     expect(rejected.status).toBe(200);
     expect(desk.store.tasks.getTask(taskId)?.workflow_state).toBe("running");
     const revised = await agent(desk, session.creates.at(-1)?.options.env?.FOLIO_TOKEN ?? token, "POST", `/api/agent/v1/tasks/${taskId}/setup-proposal`, {
-      summary: "收窄到这个目录",
+      summary: "收窄流程",
       templates: [{
         key: "flow", name: "建议流程", description: "", rationale: "按打回收窄",
         catalogConnectionId: host,
         stages: [{ name: "开发", kind: "agent", position: 0, promptTemplate: "只做这个目录", modelCandidates: [{ provider: "omp/test-model" }] }],
       }],
-      projects: [{ key: "app", connectionId: host, name: "新项目", defaultCwd: "/work/app", summary: "", templateKey: "flow" }],
+      projects: [],
     });
     expect(revised.status).toBe(201);
     const revision = (await revised.json() as { setupProposal: { id: string; revision: number } }).setupProposal;
@@ -150,10 +166,11 @@ describe("setup task", () => {
     })).status).toBe(200);
     const human = desk.store.tasks.getTask(taskId)!;
     const applied = await send(desk, auth, "POST", `/api/tasks/${taskId}/setup-proposal/apply`, {
-      proposalId: revision.id, revision: revision.revision, selectedTemplateKeys: ["flow"], selectedProjectKeys: ["app"], expectedRunId: human.current_run_id,
+      proposalId: revision.id, revision: revision.revision, selectedTemplateKeys: ["flow"], selectedProjectKeys: [], expectedRunId: human.current_run_id,
     });
     expect(applied.status).toBe(200);
-    expect(desk.store.tasks.listProjects().some((project) => project.name === "新项目")).toBe(true);
+    expect(desk.store.tasks.listProjects()).toHaveLength(beforeProjects);
+    expect(desk.store.templates.listWorkflowTemplates()).toHaveLength(beforeTemplates + 1);
     expect(desk.store.tasks.getTask(taskId)?.status).toBe("done");
   });
 });

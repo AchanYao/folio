@@ -72,7 +72,7 @@ export function workflowAvailableActions(store: FolioStore, actor: FolioActor, t
       required: { taskId: task.id },
       note: bound
         ? "Bound stages are already frozen; starting keeps the current stages and does not change the project or template."
-        : "Pass templateId or custom stages to choose the workflow; otherwise the task or project default is used.",
+        : "Pass templateId or custom stages to choose the workflow; otherwise the task template, project default template, default-project dispatch, or the project's default direct-run environment is used.",
     }];
     if (!bound) {
       actions.push({

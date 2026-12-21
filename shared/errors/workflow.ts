@@ -48,8 +48,8 @@ export const workflowErrors = {
     zh: "阶段运行缺少必要的环境配置。",
     en: "The stage is missing required environment configuration.",
     hint: {
-      zh: "缺少：{fields}。请用 update_project 补齐项目默认宿主机连接或工作目录，或在流程模板/启动时的自定义 stages 中为该阶段设置连接、目录与模型。",
-      en: "Missing: {fields}. Use update_project to fill the project's default host connection or working directory, or set the connection, directory, and model for this stage in the workflow template or custom stages at start.",
+      zh: "缺少：{fields}。请用 update_project 补齐项目默认宿主机连接、工作目录或默认模型候选，或在流程模板/启动时的自定义 stages 中为该阶段设置连接、目录与模型。",
+      en: "Missing: {fields}. Use update_project to fill the project's default host connection, working directory, or default model candidates, or set the connection, directory, and model for this stage in the workflow template or custom stages at start.",
     },
   },
   "workflow.start_failed": { zh: "流程启动失败。", en: "Failed to start the workflow." },

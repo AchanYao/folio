@@ -7,7 +7,7 @@ import { assertProjectDeletable } from "../../default-project.js";
 import { httpError } from "../../errors.js";
 import { text } from "../../http/validate.js";
 import { presentProject } from "../present.js";
-import { parseProjectWorktreeEnabled, parseWorktreeBase, rejectRetiredSchedulingPolicy } from "../../project-fields.js";
+import { parseProjectModelCandidates, parseProjectPromptTemplate, parseProjectWorktreeEnabled, parseWorktreeBase, rejectRetiredSchedulingPolicy } from "../../project-fields.js";
 import { schedulePendingAttachmentDeleteDrain } from "../../storage/attachments.js";
 import type { FolioStore } from "../../store/index.js";
 import { readBody, requireHuman, type AppEnv } from "./context.js";
@@ -72,6 +72,8 @@ export function mountHumanProjectsApi(app: Hono<AppEnv>, opts: AdminOptions): vo
           max_concurrency: 0,
           worktree_base: null,
           worktree_enabled: 1,
+          default_model_candidates_json: "[]",
+          default_prompt_template: "",
           created_at: now,
           updated_at: now,
         };
@@ -90,6 +92,8 @@ export function mountHumanProjectsApi(app: Hono<AppEnv>, opts: AdminOptions): vo
       max_concurrency: concurrencyOf(body.maxConcurrency),
       worktree_base: parseWorktreeBase(body.worktreeBase) ?? null,
       worktree_enabled: parseProjectWorktreeEnabled(body.worktreeEnabled) ?? 1,
+      default_model_candidates_json: JSON.stringify(parseProjectModelCandidates(body.defaultModelCandidates) ?? []),
+      default_prompt_template: parseProjectPromptTemplate(body.defaultPromptTemplate) ?? "",
       created_at: now,
       updated_at: now,
     };

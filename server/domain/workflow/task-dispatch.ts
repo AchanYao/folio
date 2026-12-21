@@ -8,6 +8,7 @@ import type { FolioStore } from "../../store/index.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
 import type { ProjectRow, TaskRow } from "../../store/tasks.js";
 import type { WorkflowStageInput, WorkflowStageRow } from "../../store/templates.js";
+import type { ModelCandidate } from "@shared/dto/connection.js";
 import type { TaskStageRow } from "../../store/workflow.js";
 import type { StageEnvGap } from "../../stage-env.js";
 import { stageEnvMissingFields, stageEnvMissingText } from "../../stage-env.js";
@@ -15,6 +16,7 @@ import type { StartWorktree } from "../../project-fields.js";
 import { assertTaskNotClosed } from "../task-closure.js";
 import { parseDispatchRequest, type DispatchRequest, type SplitChildSpec } from "../task-dispatch-parse.js";
 import { buildTaskRow } from "../tasks/factory.js";
+import { buildDirectRunStageInput, directRunIsolateWorkspace, hasProjectDirectRunEnv, projectDefaultModelCandidates } from "../project-direct-run.js";
 import {
   assertExpectedRun,
   assertPaseoAction,
@@ -47,6 +49,7 @@ export type TaskDispatchHost = {
   enqueueArchive(taskId: string, deliveredRunId: string | null, completionId: string | null): void;
   enqueueClose(taskId: string): void;
   activity(taskId: string, actor: WorkflowActor, kind: string, body: string, at?: string): void;
+  resolveProjectModels(project: ProjectRow, connectionId?: string | null): Promise<ModelCandidate[]>;
 };
 
 export type TaskDispatchDeps = { store: FolioStore; host: TaskDispatchHost };
@@ -98,12 +101,50 @@ export class TaskDispatchFlow {
     }
     const expectedRunId = typeof body.expectedRunId === "string" && body.expectedRunId.trim() ? body.expectedRunId.trim() : body.expectedRunId === null ? null : undefined;
     const now = this.host.stamp();
-    const prepared = this.store.transaction(() => this.prepare(taskId, actor, request, expectedRunId, now));
+    const autoModels = await this.resolveDirectModels(preTask, request);
+    const prepared = this.store.transaction(() => this.prepare(taskId, actor, request, expectedRunId, now, autoModels));
     const outcome = await this.settle(prepared);
     return outcome;
   }
 
-  private prepare(taskId: string, actor: WorkflowActor, request: DispatchRequest, expectedRunId: string | null | undefined, now: string): Prepared {
+  private async resolveDirectModels(preTask: TaskRow, request: DispatchRequest): Promise<Map<string, ModelCandidate[]>> {
+    const resolved = new Map<string, ModelCandidate[]>();
+    const collect = async (project: ProjectRow, connectionId?: string | null) => {
+      if (projectDefaultModelCandidates(project).length > 0) return;
+      const hostId = connectionId?.trim() || "";
+      const key = `${project.id}\0${hostId}`;
+      if (resolved.has(key)) return;
+      resolved.set(key, await this.host.resolveProjectModels(project, hostId || null));
+    };
+    if (request.action === "run_direct") {
+      const target = request.projectId ? this.store.tasks.getProject(request.projectId) : this.store.tasks.getProject(preTask.project_id);
+      if (!target || projectDefaultModelCandidates(target).length > 0) return resolved;
+      const hosts = new Set<string>();
+      for (const stage of request.stages) {
+        if (stage.kind !== "agent" || stage.provider?.trim()) continue;
+        hosts.add(stage.connection_id?.trim() || target.default_connection_id?.trim() || "");
+      }
+      if (hosts.size === 0) hosts.add(target.default_connection_id?.trim() || "");
+      for (const hostId of hosts) await collect(target, hostId || null);
+    } else if (request.action === "split") {
+      for (const spec of request.tasks) {
+        if (spec.stages || spec.templateId) continue;
+        const project = spec.projectId ? this.store.tasks.getProject(spec.projectId) : this.store.tasks.getProject(preTask.project_id);
+        if (!project || project.default_template_id || !hasProjectDirectRunEnv(this.store, project)) continue;
+        await collect(project, project.default_connection_id);
+      }
+    }
+    return resolved;
+  }
+
+  private prepare(
+    taskId: string,
+    actor: WorkflowActor,
+    request: DispatchRequest,
+    expectedRunId: string | null | undefined,
+    now: string,
+    autoModels: ReadonlyMap<string, ModelCandidate[]>,
+  ): Prepared {
     const { store } = this;
     const task = requireTask(store, taskId);
     assertTaskNotClosed(task);
@@ -129,9 +170,9 @@ export class TaskDispatchFlow {
       throw httpError(409, "dispatch_not_last", "workflow.dispatch_not_last");
     }
     if (request.action === "route_project_template") return this.prepareRoute(task, stage, run, actor, request, now);
-    if (request.action === "run_direct") return this.prepareDirect(task, stage, run, actor, request, now);
+    if (request.action === "run_direct") return this.prepareDirect(task, stage, run, actor, request, now, autoModels);
     if (request.action === "complete") return this.prepareComplete(task, stage, run, actor, request, now);
-    return this.prepareSplit(task, stage, run, actor, request, now);
+    return this.prepareSplit(task, stage, run, actor, request, now, autoModels);
   }
 
   private prepareRoute(
@@ -197,13 +238,31 @@ export class TaskDispatchFlow {
     actor: WorkflowActor,
     request: Extract<DispatchRequest, { action: "run_direct" }>,
     now: string,
+    autoModels: ReadonlyMap<string, ModelCandidate[]>,
   ): Prepared {
     const { store } = this;
     const target = request.projectId ? store.tasks.getProject(request.projectId) : store.tasks.getProject(task.project_id);
     if (!target) throw httpError(400, "bad_project", "project.not_found");
     if (target.id !== task.project_id) this.assertExternalIdentityFree(task, target.id);
     const offset = stage.position + 1;
-    request.stages.forEach((item, index) => {
+    const projectModels = projectDefaultModelCandidates(target);
+    const stages = request.stages.map((item) => {
+      if (item.kind !== "agent" || item.provider?.trim()) return item;
+      const hostId = item.connection_id?.trim() || target.default_connection_id?.trim() || "";
+      const models = projectModels.length > 0
+        ? projectModels
+        : autoModels.get(`${target.id}\0${hostId}`) ?? autoModels.get(`${target.id}\0${target.default_connection_id?.trim() ?? ""}`) ?? [];
+      if (models.length === 0) return item;
+      const first = models[0]!;
+      return {
+        ...item,
+        provider: first.provider,
+        mode_id: first.modeId ?? null,
+        thinking_option_id: first.thinkingOptionId ?? null,
+        model_candidates_json: JSON.stringify(models),
+      };
+    });
+    stages.forEach((item, index) => {
       if (item.kind !== "agent") return;
       if (item.connection_id && !store.connections.getConnection(item.connection_id)) {
         throw httpError(400, "bad_connection", "connection.not_found");
@@ -219,7 +278,7 @@ export class TaskDispatchFlow {
       ...(request.nextAction === undefined ? {} : { next_action: request.nextAction }),
       updated_at: now,
     });
-    store.workflow.appendTaskStages(task.id, offset, request.stages.map((item) => ({ source_stage_id: null, stage: item })), now);
+    store.workflow.appendTaskStages(task.id, offset, stages.map((item) => ({ source_stage_id: null, stage: item })), now);
     const nextStage = store.workflow.listTaskStages(task.id).find((item) => item.position === offset)!;
     const moved = target.id !== task.project_id;
     const commentBody = redact(`【任务分发】${moved ? `归入项目「${target.name}」并` : ""}直接执行 ${request.stages.length} 个轻量阶段。\n原因：${request.reason}`, this.host.knownSecrets());
@@ -301,14 +360,16 @@ export class TaskDispatchFlow {
     actor: WorkflowActor,
     request: Extract<DispatchRequest, { action: "split" }>,
     now: string,
+    autoModels: ReadonlyMap<string, ModelCandidate[]>,
   ): Prepared {
     const { store } = this;
-    const prepared = request.tasks.map((spec) => this.prepareChild(task, spec));
+    const prepared = request.tasks.map((spec) => this.prepareChild(task, spec, autoModels));
     const created: Array<{ id: string; project: ProjectRow; title: string; autoStart: boolean }> = [];
     for (let index = 0; index < prepared.length; index += 1) {
       const child = prepared[index]!;
       const spec = request.tasks[index]!;
       const id = newId("tsk");
+      const worktree = frozenChildWorktree(spec.worktree, child.project);
       store.tasks.insertTask(buildTaskRow({
         id,
         project_id: child.project.id,
@@ -321,7 +382,7 @@ export class TaskDispatchFlow {
         owner_agent_key: task.owner_agent_key,
         reviewer_name: task.reviewer_name,
         template_id: child.templateId,
-        ...frozenChildWorktree(spec.worktree, child.project),
+        ...worktree,
         worktree_frozen: 1,
         created_at: now,
         updated_at: now,
@@ -330,6 +391,11 @@ export class TaskDispatchFlow {
         store.workflow.bindTaskTemplate(id, child.templateId, now, { noDispatch: true });
       } else if (spec.stages) {
         store.workflow.insertCustomTaskStages(id, spec.stages.map((item) => ({ ...item, allow_agent_dispatch: 0 })), now);
+      } else if (child.directRun) {
+        if (child.directCandidates.length > 0) {
+          const isolate = directRunIsolateWorkspace({ worktree_enabled: worktree.worktree_enabled }, child.project);
+          store.workflow.insertCustomTaskStages(id, [buildDirectRunStageInput(child.project, isolate, child.directCandidates)], now);
+        }
       }
       store.tasks.insertTaskLink({
         id: newId("lnk"),
@@ -402,17 +468,31 @@ export class TaskDispatchFlow {
     };
   }
 
-  private prepareChild(task: TaskRow, spec: SplitChildSpec): { project: ProjectRow; templateId: string | null } {
+  private prepareChild(task: TaskRow, spec: SplitChildSpec, autoModels: ReadonlyMap<string, ModelCandidate[]>): {
+    project: ProjectRow;
+    templateId: string | null;
+    directRun: boolean;
+    directCandidates: ModelCandidate[];
+  } {
     const { store } = this;
     const project = spec.projectId ? store.tasks.getProject(spec.projectId) : store.tasks.getProject(task.project_id);
     if (!project) throw httpError(400, "bad_project", "project.not_found");
     let templateId = spec.templateId;
     let templateStages: WorkflowStageRow[] | null = null;
+    let directRun = false;
+    let directCandidates: ModelCandidate[] = [];
     if (!spec.stages) {
       templateId = templateId ?? project.default_template_id;
       if (templateId) templateStages = store.workflow.requireTaskTemplate(templateId).stages;
       else if (project.id === DEFAULT_PROJECT_ID) throw httpError(400, "dispatch_recursive", "workflow.dispatch_recursive");
+      else if (hasProjectDirectRunEnv(store, project)) directRun = true;
       else throw httpError(400, "no_template", "template.none_available");
+      if (directRun) {
+        directCandidates = projectDefaultModelCandidates(project).length > 0
+          ? projectDefaultModelCandidates(project)
+          : autoModels.get(`${project.id}\0${project.default_connection_id?.trim() ?? ""}`) ?? [];
+        if (spec.autoStart && directCandidates.length === 0) throw stageEnvError(["model"]);
+      }
     }
     if (spec.stages) {
       for (const [index, item] of spec.stages.entries()) {
@@ -429,7 +509,7 @@ export class TaskDispatchFlow {
       const gaps = stageEnvGaps(projectedStage(templateStages[0], 0), project);
       if (gaps.length > 0) throw stageEnvError(gaps);
     }
-    return { project, templateId };
+    return { project, templateId, directRun, directCandidates };
   }
 
   private materializeNext(task: TaskRow, nextStage: TaskStageRow, target: ProjectRow, actor: WorkflowActor, now: string, unmet: boolean) {

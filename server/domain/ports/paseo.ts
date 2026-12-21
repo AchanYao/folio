@@ -1,4 +1,4 @@
-import type { AgentUsageDto, NormalizedAgent, RunStatus } from "@shared/dto/connection.js";
+import type { AgentUsageDto, NormalizedAgent, PaseoAgentProfileSummary, RunStatus } from "@shared/dto/connection.js";
 
 export type HistoryProject = { projectName: string | null; rootPath: string | null };
 
@@ -167,9 +167,10 @@ export type PaseoCatalog = {
     status: string;
     error?: string | null;
     message?: string | null;
-    modes: Array<{ id: string; label: string }>;
-    models: Array<{ id: string; label: string; thinkingOptions?: Array<{ id: string; label: string }> }>;
+    modes: Array<{ id: string; label: string; isUnattended?: boolean }>;
+    models: Array<{ id: string; label: string; thinkingOptions?: Array<{ id: string; label: string }>; isDefault?: boolean }>;
   }>;
+  profiles?: PaseoAgentProfileSummary[];
   workspaces: Array<{ id: string; cwd: string; title: string | null }>;
   /** Real Paseo projects. Absent only on older in-process fakes; redactCatalog fills it. */
   projects?: CatalogProject[];
@@ -219,6 +220,7 @@ export type SetupHistoryPaseoPort = {
 export type SetupTaskPaseoPort = {
   isLive(connectionId: string): boolean;
   listCatalog(connectionId: string): Promise<PaseoCatalog>;
+  ensureDefaultTaskDirectory?(connectionId: string): Promise<string | null>;
 };
 
 /** Methods workflow archive actually calls. */

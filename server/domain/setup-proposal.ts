@@ -10,18 +10,12 @@ import { HttpError, httpError } from "../errors.js";
 import { text } from "../http/validate.js";
 import { redactSensitiveText } from "../redact.js";
 import { assertTaskNotClosed } from "./task-closure.js";
-import { humanAcceptanceAction, type WorkflowActor } from "./workflow/rules.js";
+import type { WorkflowActor } from "./workflow/rules.js";
 import { maxRejectsOf, parseCatalogConnectionId, parseStages, parseWorkflowFlag, rejectLimitPromptOf, templateNeedsCatalogConnection } from "./templates/stages.js";
+import { completeSetupConfirmation, type SetupProposalAdvanceEngine as AdvanceEngine } from "./setup-proposal-complete.js";
 
 const KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/;
 const OPEN_AGENT: Record<string, true> = { starting: true, running: true };
-const OPEN_RUN: Record<string, true> = {
-  starting: true,
-  running: true,
-  waiting_human: true,
-  waiting_timer: true,
-  awaiting_delivery: true,
-};
 
 type StoredSetupStage = Record<string, unknown>;
 
@@ -87,11 +81,6 @@ type SubmitActor = {
   type: "agent";
   name: string;
   stageRunId: string | null;
-};
-
-type AdvanceEngine = {
-  approveStage(taskId: string, stageId: string, actor: WorkflowActor, input: { summary: string; expectedRunId?: string | null }): Promise<void>;
-  acceptTask(taskId: string, actor: WorkflowActor, expectedRunId: string | null): Promise<void>;
 };
 
 type ConnectionStatus = (connectionId: string) => string;
@@ -181,6 +170,10 @@ export function submitSetupProposal(
     throw httpError(409, "already_done", "setup.proposal_task_done");
   }
   const payload = normalizePayload(store, body, knownSecrets);
+  if (payload.projects.length > 0 && task.project_id === DEFAULT_PROJECT_ID && task.template_id === null
+    && store.workflow.listTaskStages(task.id).some((stage) => stage.position === 0 && stage.allow_agent_submit_setup_proposal === 1)) {
+    throw httpError(400, "bad_field", "setup.preset_projects_forbidden");
+  }
   const now = new Date().toISOString();
   return store.transaction(() => {
     const fresh = store.tasks.getTask(taskId);
@@ -219,7 +212,9 @@ export function submitSetupProposal(
       actor_type: "agent",
       actor_name: actor.name,
       kind: "setup_proposal_submitted",
-      body: `提交了初始化方案（第 ${revision} 版）：${payload.templates.length} 个流程，${payload.projects.length} 个项目。`,
+      body: payload.projects.length === 0
+        ? `提交了初始化方案（第 ${revision} 版）：${payload.templates.length} 个流程。`
+        : `提交了初始化方案（第 ${revision} 版）：${payload.templates.length} 个流程，${payload.projects.length} 个项目。`,
       created_at: now,
     });
     return row;
@@ -310,14 +305,16 @@ async function finishClaimed(
       kind: failed ? "setup_proposal_partial_failed" : "setup_proposal_applied",
       body: failed
         ? `初始化方案有失败项：${failedCount(results)} 项未完成。`
-        : `已按确认创建初始化方案：新建 ${countStatus(results.templates, "created")} 个流程、${countStatus(results.projects, "created")} 个项目。`,
+        : payload.projects.length === 0
+          ? `已按确认创建初始化方案：新建 ${countStatus(results.templates, "created")} 个流程。`
+          : `已按确认创建初始化方案：新建 ${countStatus(results.templates, "created")} 个流程、${countStatus(results.projects, "created")} 个项目。`,
       created_at: now,
     });
   });
   let advanced = false;
   let warning: { "zh-CN": string; en: string } | null = null;
   if (!failed) {
-    const follow = await completeConfirmation(store, engine, taskId, actor, expectedRunId);
+    const follow = await completeSetupConfirmation(store, engine, taskId, actor, expectedRunId, payload.projects.length > 0);
     advanced = follow.advanced;
     warning = follow.warning;
   }
@@ -474,44 +471,6 @@ function writeDefaultTemplate(store: FolioStore, projectId: string, templateId: 
   });
 }
 
-async function completeConfirmation(
-  store: FolioStore,
-  engine: AdvanceEngine,
-  taskId: string,
-  actor: WorkflowActor,
-  expectedRunId: string | null,
-): Promise<{ advanced: boolean; warning: { "zh-CN": string; en: string } | null }> {
-  try {
-    const task = store.tasks.getTask(taskId);
-    if (!task) return { advanced: false, warning: null };
-    const stages = store.workflow.listTaskStages(taskId);
-    const run = task.current_run_id ? store.runs.getStageRun(task.current_run_id) : null;
-    if (run && run.kind === "human_only" && OPEN_RUN[run.status] && run.task_stage_id === task.current_stage_id) {
-      await engine.approveStage(taskId, run.task_stage_id, actor, { summary: "确认并创建所选项", expectedRunId });
-      return { advanced: true, warning: null };
-    }
-    const action = humanAcceptanceAction(store, task, stages, run);
-    if (action?.kind === "accept_task") {
-      await engine.acceptTask(taskId, actor, action.expectedRunId);
-      return { advanced: true, warning: null };
-    }
-    if (action?.kind === "approve_final_stage" && action.stageId) {
-      await engine.approveStage(taskId, action.stageId, actor, { summary: "确认并创建所选项", expectedRunId: action.expectedRunId });
-      return { advanced: true, warning: null };
-    }
-    return { advanced: false, warning: null };
-  } catch (error) {
-    const message = error instanceof HttpError ? error.message : "阶段没有自动完成。";
-    return {
-      advanced: false,
-      warning: {
-        "zh-CN": `项目和流程已保留，但确认阶段没有自动完成：${message}`,
-        en: "The projects and workflows were kept, but the confirmation stage did not finish automatically.",
-      },
-    };
-  }
-}
-
 function loadForHuman(store: FolioStore, taskId: string, body: Record<string, unknown>, action: "apply" | "retry") {
   const task = store.tasks.getTask(taskId);
   if (!task) throw httpError(404, "not_found", "task.not_found");
@@ -552,17 +511,18 @@ function claimConflict(store: FolioStore, proposalId: string, taskId: string, re
 }
 
 function normalizePayload(store: FolioStore, body: Record<string, unknown>, knownSecrets: readonly string[]): StoredSetupPayload {
-  if (!Array.isArray(body.templates) || !Array.isArray(body.projects)) {
+  const rawProjects = body.projects === undefined ? [] : body.projects;
+  if (!Array.isArray(body.templates) || !Array.isArray(rawProjects)) {
     throw httpError(400, "bad_field", "setup.payload_lists_required");
   }
-  if (body.templates.length > 30 || body.projects.length > 50) {
+  if (body.templates.length > 30 || rawProjects.length > 50) {
     throw httpError(400, "bad_field", "setup.payload_too_large");
   }
-  if (body.templates.length + body.projects.length < 1) {
+  if (body.templates.length + rawProjects.length < 1) {
     throw httpError(400, "bad_field", "setup.payload_empty");
   }
   const templates = body.templates.map((item) => normalizeTemplate(store, item, knownSecrets));
-  const projects = body.projects.map((item) => normalizeProject(store, item, new Set(templates.map((template) => template.key)), knownSecrets));
+  const projects = rawProjects.map((item) => normalizeProject(store, item, new Set(templates.map((template) => template.key)), knownSecrets));
   assertUnique(templates.map((item) => item.key), "流程");
   assertUnique(projects.map((item) => item.key), "项目");
   const roots = new Set<string>();

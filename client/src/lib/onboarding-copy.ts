@@ -4,7 +4,7 @@ const copy = {
   "zh-CN": {
     stepConnect: "第 1 步，共 2 步 · 连接 Paseo",
     stepStart: "第 2 步，共 2 步 · 开始初始化",
-    transparency: "初始化会分析历史会话，并拟定建议导入的项目与专属流程。默认只读已连接 Paseo 宿主机的会话概览，不读会话正文；范围可以在任务里修改。在你勾选确认前，不会创建或修改任何项目与流程。",
+    transparency: "初始化会只读分析历史会话习惯，并沉淀工作流模板供你勾选确认；不创建或修改项目。默认只读已连接 Paseo 宿主机的会话概览，不读会话正文；范围可以在任务里修改。在你勾选确认前，不会创建或修改任何流程。",
     connect: "去连接 Paseo",
     start: "开始初始化",
     starting: "正在开始…",
@@ -17,7 +17,7 @@ const copy = {
   en: {
     stepConnect: "Step 1 of 2 · Connect Paseo",
     stepStart: "Step 2 of 2 · Start setup",
-    transparency: "Setup analyzes session history and drafts projects and workflows to import. By default it only reads session overviews on the connected Paseo host, not the message text; you can change that scope in the task. Nothing is created or changed until you confirm.",
+    transparency: "Setup analyzes session habits from history and drafts workflow templates for your confirmation; it does not create or modify projects. By default it only reads session overviews on the connected Paseo host, not the message text; you can change that scope in the task. Nothing is created or changed until you confirm.",
     connect: "Connect Paseo",
     start: "Start setup",
     starting: "Starting…",

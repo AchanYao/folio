@@ -41,5 +41,7 @@ export const serviceErrors = {
   "service.dispatch_candidate_invalid": { zh: "分发模型候选格式不对。", en: "A dispatch model candidate is malformed." },
   "service.dispatch_candidate_provider": { zh: "分发模型候选需要合法的 provider/model。", en: "A dispatch model candidate needs a valid provider/model." },
   "service.dispatch_candidate_duplicate": { zh: "分发模型候选不能重复。", en: "Dispatch model candidates must not repeat." },
+  "service.dispatch_candidate_connection": { zh: "分发模型候选指向了不存在的宿主机。", en: "A dispatch model candidate names a host that does not exist." },
+  "service.dispatch_candidate_connection_mismatch": { zh: "分发模型候选的宿主机与默认宿主机不一致。", en: "A dispatch model candidate belongs to a different host than the default dispatch host." },
   "service.dispatch_conflict": { zh: "分发配置已被其他地方修改，请刷新后重试。", en: "The dispatch configuration was changed elsewhere. Refresh and try again." },
 } as const satisfies ErrorCatalog;

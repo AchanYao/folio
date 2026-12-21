@@ -304,9 +304,9 @@ describe("task row persistence", () => {
     expectStored(desk.store, id, fresh({
       id,
       project_id: "prj_folio_task",
-      title: "分析历史会话并拟定初始化方案",
+      title: "分析历史会话并拟定流程模板",
       description: [
-        "这张任务按下面的范围只读分析你在 Paseo 上的历史会话，归纳正在做的项目、常交给 Agent 的工作，以及审查和验收习惯，并提交一份可勾选的初始化方案。确认前不会创建或修改任何项目和流程。",
+        "这张任务按下面的范围只读分析你在 Paseo 上的历史会话，归纳常交给 Agent 的工作以及审查和验收习惯，并提交一份可勾选的流程模板方案。本次不提议也不创建项目，确认前不会创建或修改任何流程。",
         "",
         "读取范围（可直接改正文；分析阶段不能改这段）：",
         "- 允许读取历史会话：是",
@@ -317,8 +317,8 @@ describe("task row persistence", () => {
       ].join("\n"),
       owner_name: HUMAN_ACTOR_NAME,
       reviewer_name: HUMAN_ACTOR_NAME,
-      next_action: "确认读取范围后开始流程。",
-      acceptance_criteria: "评论写清实际读取范围、主要项目与习惯，以及每个建议项目的专属流程。只有你在页面上确认后才会创建。",
+      next_action: "确认读取范围后开始分析流程模板。",
+      acceptance_criteria: "评论写清实际读取范围、主要工作习惯，以及每个建议流程模板的理由。只有你在页面上确认后才会创建流程，不会创建项目。",
       reuse_stage_agent: 1,
       worktree_enabled: 0,
     }));

@@ -264,11 +264,12 @@ describe("prompt and adapter source", () => {
 
   it("does not call permission approval or internal SDK paths", () => {
     const source = readFileSync(new URL("../server/paseo/official.ts", import.meta.url), "utf8");
+    const catalogSource = readFileSync(new URL("../server/paseo/catalog-profiles.ts", import.meta.url), "utf8");
     expect(source).not.toContain(".respondToPermission");
     expect(source).not.toContain("respondToPermission(");
     expect(source).toContain("activeTurnBehavior");
     expect(source).toContain("agents.create");
-    expect(source).toContain("listAvailable");
+    expect(`${source}\n${catalogSource}`).toContain("listAvailable");
     expect(source).toContain("applyAgentConfig");
     expect(source).toContain("setAgentModel");
   });

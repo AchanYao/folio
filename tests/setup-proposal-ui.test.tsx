@@ -110,6 +110,38 @@ it("can finish a partial result that has nothing left to retry, and locks the bu
   expect(posts).toHaveLength(0);
 });
 
+it("mentions only workflows when a proposal has no projects", async () => {
+  localStorage.setItem(LANGUAGE_STORAGE_KEY, "zh-CN");
+  detailBody = taskDetail();
+  const proposal = detailBody.setupProposal as SetupProposalDto;
+  proposal.projects = [];
+  proposal.summary = "";
+  installFetch();
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => {
+    root?.render(<LanguageProvider><TaskDetail taskId="tsk_setup" projects={[]} connections={[]} revision={1} onChanged={() => {}} onClose={() => {}} onOpenTask={() => {}} /></LanguageProvider>);
+  });
+  const panel = () => document.querySelector<HTMLElement>(".setup-proposal")!;
+  expect(panel().textContent).toContain("确认前不会新建或修改任何流程。");
+  expect(panel().textContent).toContain("确认并创建所选流程");
+  expect(panel().textContent).not.toContain("项目");
+  expect(panel().textContent).not.toContain("建议导入");
+  await act(async () => {
+    [...panel().querySelectorAll("button")].find((button) => button.textContent?.includes("确认并创建所选流程"))?.click();
+  });
+  expect(posts.at(-1)?.body).toMatchObject({ selectedTemplateKeys: ["flow"], selectedProjectKeys: [] });
+
+  detailBody = {
+    ...detailBody,
+    setupProposal: { ...proposal, revision: 2, status: "applying" },
+  };
+  await act(async () => {
+    root?.render(<LanguageProvider><TaskDetail taskId="tsk_setup" projects={[]} connections={[]} revision={2} onChanged={() => {}} onClose={() => {}} onOpenTask={() => {}} /></LanguageProvider>);
+  });
+  await vi.waitFor(() => expect(document.querySelector(".setup-proposal")?.textContent).toContain("正在创建所选流程"));
+  expect(document.querySelector(".setup-proposal")?.textContent).not.toContain("项目");
+});
+
 function lockedInbox(): InboxDetailBridge {
   return {
     wide: true, item: null, handled: false, departed: false, index: null, total: 0, canPrevious: false, canNext: false, decisionsLocked: true,

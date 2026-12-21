@@ -24,6 +24,8 @@ export function OverviewWorkspace({
   onOpenStatus,
   onOpenAgents,
   onOpenScheduling,
+  onOpenDispatchSettings,
+  dispatchEnabled = true,
   onNewProject,
   onProjectDeleted,
   onChanged,
@@ -45,6 +47,8 @@ export function OverviewWorkspace({
   onOpenStatus: (status: string) => void;
   onOpenAgents: () => void;
   onOpenScheduling: () => void;
+  onOpenDispatchSettings?: () => void;
+  dispatchEnabled?: boolean;
   onNewProject: () => void;
   onProjectDeleted: (id: string) => void;
   onChanged: () => void;
@@ -61,6 +65,7 @@ export function OverviewWorkspace({
           projects={projects}
           templates={templates}
           templatesLoaded={templatesLoaded}
+          dispatchEnabled={dispatchEnabled}
           onEditingChange={onEditingChange}
           inbox={inbox}
           connections={connections}
@@ -79,6 +84,7 @@ export function OverviewWorkspace({
           onOpenStatus={onOpenStatus}
           onOpenAgents={onOpenAgents}
           onOpenScheduling={onOpenScheduling}
+          onOpenDispatchSettings={onOpenDispatchSettings}
           onNewProject={onNewProject}
           onProjectDeleted={onProjectDeleted}
           onChanged={onChanged}
@@ -100,6 +106,7 @@ export function OverviewWorkspace({
               connections={connections}
               templates={templates}
               templateResource={templateResource}
+              dispatchEnabled={dispatchEnabled}
               revision={revision}
               onChanged={onChanged}
               onClose={model.closeInbox}

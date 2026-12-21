@@ -8,6 +8,7 @@ import { HttpError, httpError } from "../errors.js";
 import { readRoutingRules, ruleMatches } from "../events/rules.js";
 import { taskTemplatePreference } from "./templates/preference.js";
 import { dispatchEnabled } from "../dispatch-settings.js";
+import { hasProjectDirectRunEnv } from "./project-direct-run.js";
 
 export type InboundEventInput = {
   sourceId: string | null;
@@ -41,6 +42,7 @@ export type InboundPlan = {
   projectDefaultTemplateId: string | null;
   targetTaskId: string | null;
   predictedStart: "pending" | "skipped_no_template" | "not_requested";
+  startMode: "template" | "dispatch" | "direct" | "none";
   error: string | null;
   errorKey: ErrorKey | null;
   errorCode: "bad_project" | "bad_template" | null;
@@ -73,6 +75,7 @@ export function planInboundEvent(
     projectDefaultTemplateId: null as string | null,
     targetTaskId: null as string | null,
     predictedStart: "not_requested" as const,
+    startMode: "none" as "template" | "dispatch" | "direct" | "none",
     error: null as string | null,
     errorKey: null as ErrorKey | null,
     errorCode: null as InboundPlan["errorCode"],
@@ -135,8 +138,10 @@ export function planInboundEvent(
     throw error;
   }
   const dispatchPending = projectId === DEFAULT_PROJECT_ID && dispatchOn && preference === null && !project.default_template_id;
-  const predictedStart = !autoStart ? "not_requested" : preference !== null || Boolean(project.default_template_id) || dispatchPending ? "pending" : "skipped_no_template";
-  return { ...matched, kind: "create", preference, projectDefaultTemplateId: project.default_template_id, predictedStart };
+  const directRun = hasProjectDirectRunEnv(store, project);
+  const predictedStart = !autoStart ? "not_requested" : preference !== null || Boolean(project.default_template_id) || dispatchPending || directRun ? "pending" : "skipped_no_template";
+  const startMode = preference !== null || Boolean(project.default_template_id) ? "template" : dispatchPending ? "dispatch" : directRun ? "direct" : "none";
+  return { ...matched, kind: "create", preference, projectDefaultTemplateId: project.default_template_id, predictedStart, startMode };
 }
 
 function projectMissing(matched: Omit<InboundPlan, "kind">): InboundPlan {
@@ -179,5 +184,7 @@ function drySummary(plan: InboundPlan, outcome: EventRunOutcome, autoStart: Even
   if (outcome === "ignored") return `会忽略：${rule}。不会创建任务或评论。`;
   if (outcome === "appended_comment") return `会向已有任务 ${plan.targetTaskId} 追加评论，不新建任务。${rule}。`;
   const start = autoStart === "start" ? "会自动启动流程" : autoStart === "skip_no_template" ? "不会启动流程（没有可用模板）" : "不会自动启动流程";
-  return `会新建任务。项目 ${plan.projectId}，模板 ${plan.preference ?? plan.projectDefaultTemplateId ?? "未指定"}。${start}。${rule}。`;
+  const template = plan.preference ?? plan.projectDefaultTemplateId;
+  const mode = plan.startMode === "template" ? `模板 ${template}` : plan.startMode === "dispatch" ? "自动分发" : plan.startMode === "direct" ? "无模板直接执行（按项目默认执行环境）" : "模板 未指定";
+  return `会新建任务。项目 ${plan.projectId}，${mode}。${start}。${rule}。`;
 }

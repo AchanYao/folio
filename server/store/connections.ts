@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import type { ModelCatalogProvider, ModelCatalogSnapshot } from "@shared/dto/connection.js";
+import type { ModelCatalogProvider, ModelCatalogSnapshot, PaseoAgentProfileSummary } from "@shared/dto/connection.js";
 
 export type ConnectionRow = {
   id: string;
@@ -164,7 +164,7 @@ export class ConnectionsStore {
       } else if (existing.endpoint_generation !== endpointGeneration) {
         this.db.prepare(
           `UPDATE connection_model_catalogs
-           SET endpoint_generation = ?, providers_json = NULL, fetched_at = NULL, source_seq = 0, issued_seq = 0
+           SET endpoint_generation = ?, providers_json = NULL, profiles_json = NULL, fetched_at = NULL, source_seq = 0, issued_seq = 0
            WHERE connection_id = ?`,
         ).run(endpointGeneration, connectionId);
       }
@@ -183,6 +183,7 @@ export class ConnectionsStore {
     endpointGeneration: number;
     seq: number;
     providers: ModelCatalogProvider[];
+    profiles?: PaseoAgentProfileSummary[];
     fetchedAt: string;
   }): boolean {
     return this.db.transaction(() => {
@@ -190,10 +191,11 @@ export class ConnectionsStore {
       if (!connection || connection.endpoint_generation !== input.endpointGeneration) return false;
       const info = this.db.prepare(
         `UPDATE connection_model_catalogs
-         SET providers_json = ?, fetched_at = ?, source_seq = ?
+         SET providers_json = ?, profiles_json = ?, fetched_at = ?, source_seq = ?
          WHERE connection_id = ? AND endpoint_generation = ? AND source_seq <= ?`,
       ).run(
         JSON.stringify(input.providers),
+        input.profiles === undefined ? null : JSON.stringify(input.profiles),
         input.fetchedAt,
         input.seq,
         input.connectionId,
@@ -208,8 +210,8 @@ export class ConnectionsStore {
     const connection = this.getConnection(connectionId);
     if (!connection) return null;
     const row = this.db.prepare(
-      "SELECT endpoint_generation, providers_json, fetched_at FROM connection_model_catalogs WHERE connection_id = ?",
-    ).get(connectionId) as { endpoint_generation: number; providers_json: string | null; fetched_at: string | null } | undefined;
+      "SELECT endpoint_generation, providers_json, profiles_json, fetched_at FROM connection_model_catalogs WHERE connection_id = ?",
+    ).get(connectionId) as { endpoint_generation: number; providers_json: string | null; profiles_json: string | null; fetched_at: string | null } | undefined;
     if (!row || row.providers_json == null || row.fetched_at == null) return null;
     if (row.endpoint_generation !== connection.endpoint_generation) return null;
     let providers: unknown;
@@ -219,7 +221,16 @@ export class ConnectionsStore {
       return null;
     }
     if (!Array.isArray(providers)) return null;
-    return { providers: providers as ModelCatalogProvider[], fetchedAt: row.fetched_at };
+    const snapshot: ModelCatalogSnapshot = { providers: providers as ModelCatalogProvider[], fetchedAt: row.fetched_at };
+    if (row.profiles_json != null) {
+      try {
+        const profiles: unknown = JSON.parse(row.profiles_json);
+        if (Array.isArray(profiles)) snapshot.profiles = profiles as PaseoAgentProfileSummary[];
+      } catch {
+        // Keep the provider catalog usable when only the profile sidecar is malformed.
+      }
+    }
+    return snapshot;
   }
 
   clearModelCatalog(connectionId: string): void {

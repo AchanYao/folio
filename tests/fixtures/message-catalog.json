@@ -82,6 +82,10 @@
     "添加关联",
     "Add link"
   ],
+  "addModelCandidate": [
+    "添加模型候选",
+    "Add model candidate"
+  ],
   "advanceToNextStage": [
     "进入下一阶段",
     "Advance to next stage"
@@ -937,6 +941,18 @@
     "自定义流程",
     "Custom workflow"
   ],
+  "defaultExecutionMode": [
+    "默认执行方式",
+    "Default execution mode"
+  ],
+  "defaultExecutionPrompt": [
+    "默认执行提示词",
+    "Default execution prompt"
+  ],
+  "defaultExecutionPromptHint": [
+    "直接执行时作为阶段提示词；留空不额外注入。",
+    "Used as the stage prompt for direct runs; leave empty to inject nothing."
+  ],
   "defaultPaseoConnection": [
     "默认 Paseo 连接",
     "Default Paseo connection"
@@ -1151,6 +1167,14 @@
     "未连接",
     "Disconnected"
   ],
+  "dispatchAutoDetect": [
+    "自动探测",
+    "Auto-detect"
+  ],
+  "dispatchBuiltinPreview": [
+    "查看内置分发提示词",
+    "View built-in dispatch prompt"
+  ],
   "dispatchBusy": [
     "对方正忙，未发送",
     "Session busy; not sent"
@@ -1158,6 +1182,50 @@
   "dispatchClosed": [
     "会话已关闭，未发送",
     "Session closed; not sent"
+  ],
+  "dispatchCwd": [
+    "默认工作目录",
+    "Default working directory"
+  ],
+  "dispatchCwdFallbackHint": [
+    "留空时优先沿用预制默认项目「{0}」的默认目录（当前：{1}）；未配置时自动在宿主机创建并使用 ~/.folio/tasks（创建受阻时仅回退非 Git 目录，不落入业务代码仓）。",
+    "When empty, prefers the preset default project “{0}” default directory (currently {1}); when unset, Folio creates and uses ~/.folio/tasks on the host automatically (if creation is blocked it only falls back to non-Git directories, never a business code repository)."
+  ],
+  "dispatchCwdFallbackNoProjectHint": [
+    "留空时自动在宿主机创建并使用 ~/.folio/tasks（创建受阻时仅回退非 Git 目录，不落入业务代码仓）。",
+    "When empty, Folio creates and uses ~/.folio/tasks on the host automatically (if creation is blocked it only falls back to non-Git directories, never a business code repository)."
+  ],
+  "dispatchCwdHint": [
+    "仅用于默认项目任务分发代理的工作目录，可留空；项目直接执行请在对应项目配置默认目录。",
+    "Working directory for the default-project task dispatcher only; may be left empty. Configure a project's default directory for that project's direct runs."
+  ],
+  "dispatchCwdNotConfigured": [
+    "未配置",
+    "not configured"
+  ],
+  "dispatchCwdProjectNone": [
+    "不绑定，手动填写",
+    "Do not link; enter manually"
+  ],
+  "dispatchCwdProjectSelect": [
+    "从 Paseo 项目选择目录",
+    "Choose a Paseo project directory"
+  ],
+  "dispatchDefaultHost": [
+    "默认宿主机",
+    "Default host"
+  ],
+  "dispatchDefaultHostHint": [
+    "不指定时自动探测可用宿主机。",
+    "When unset, an available host is detected automatically."
+  ],
+  "dispatchEnabled": [
+    "启用任务分发",
+    "Enable task dispatch"
+  ],
+  "dispatchEnabledHint": [
+    "关闭后默认项目不再自动分发；已配置直接执行环境的项目仍可直接执行。",
+    "When off, the default project no longer dispatches tasks; projects with direct-run environments still run directly."
   ],
   "dispatchError": [
     "回合错误",
@@ -1171,9 +1239,33 @@
     "派发记录",
     "Dispatch history"
   ],
+  "dispatchModels": [
+    "分发模型候选",
+    "Dispatch model candidates"
+  ],
+  "dispatchModelsHint": [
+    "仅用于默认项目任务分发代理，按顺序尝试，最多 16 项；项目直接执行使用各自项目的默认模型候选。",
+    "Tried in order by the default-project dispatcher only, up to 16 entries; each project's direct runs use its own default model candidates."
+  ],
+  "dispatchOff": [
+    "关闭",
+    "Off"
+  ],
+  "dispatchOn": [
+    "开启",
+    "On"
+  ],
   "dispatchPermission": [
     "停在权限请求",
     "Paused at a permission request"
+  ],
+  "dispatchPrompt": [
+    "自定义分发提示词",
+    "Custom dispatch prompt"
+  ],
+  "dispatchPromptHint": [
+    "留空时使用内置分发提示词。",
+    "Leave empty to use the built-in dispatch prompt."
   ],
   "dispatchRejectedPermission": [
     "有权限请求，未发送",
@@ -1190,6 +1282,18 @@
   "dispatchRunning": [
     "回合进行中",
     "Turn in progress"
+  ],
+  "dispatchSaved": [
+    "任务分发设置已保存",
+    "Task dispatch settings saved"
+  ],
+  "dispatchSection": [
+    "任务分发",
+    "Task dispatch"
+  ],
+  "dispatchSectionLead": [
+    "默认项目没有流程模板时，任务先由分发代理判断去向。这里配置分发代理使用的宿主机、目录、模型候选和提示词。",
+    "When the default project has no workflow template, a dispatcher agent routes each task first. Configure the host, directory, model candidates, and prompt used by the dispatcher here."
   ],
   "dispatchSendFailed": [
     "没有送达",
@@ -1286,6 +1390,10 @@
   "editTaskContent": [
     "编辑任务正文",
     "Edit task content"
+  ],
+  "engineeringWorkflowTemplateOptional": [
+    "工程流程模板（可选）",
+    "Engineering workflow template (optional)"
   ],
   "enterFolio": [
     "进入 Folio",
@@ -1851,6 +1959,44 @@
   "evidenceWarn": [
     "有风险",
     "Warning"
+  ],
+  "executionMode": [
+    "执行方式",
+    "Execution mode"
+  ],
+  "executionModeAutoDispatch": [
+    "自动分发",
+    "Auto-dispatch"
+  ],
+  "executionModeAutoDispatchHint": [
+    "任务会先由默认分发代理判断去向，再决定是否拆分或直接执行。",
+    "A default dispatcher agent routes this task before running or splitting it."
+  ],
+  "executionModeDirect": [
+    "直接执行",
+    "Direct run"
+  ],
+  "executionModeDirectHint": [
+    "使用项目默认宿主机与工作目录直接执行；未配置模型时自动沿用宿主机 Paseo Profile 或默认模型。",
+    "Runs directly with the project's default host and directory; without configured models it uses the host's Paseo agent profile or default model."
+  ],
+  "executionModeDirectModelHint": [
+    "使用项目默认宿主机、工作目录和主模型 {0} 直接执行。",
+    "Runs directly with the project's default host, directory, and primary model {0}."
+  ],
+  "executionModeDirectWithModel": [
+    "直接执行（{0}）",
+    "Direct run ({0})"
+  ],
+  "executionModeTemplateBadge": [
+    "{0} · {1} 个阶段",
+    "{0} · {1} stages",
+    "{0} · {1} stage",
+    1
+  ],
+  "executionModeTemplateHint": [
+    "启动时按所选模板绑定阶段快照。",
+    "Starting binds the selected template's stage snapshot."
   ],
   "expandSidebar": [
     "展开侧栏",
@@ -3027,6 +3173,58 @@
     "请填写此项。",
     "Enter a value."
   ],
+  "modelCandidateChooseModel": [
+    "选择模型",
+    "Choose a model"
+  ],
+  "modelCandidateDefaultOption": [
+    "默认",
+    "Default"
+  ],
+  "modelCandidateModeN": [
+    "模型候选 {0} 模式",
+    "Model candidate {0} mode"
+  ],
+  "modelCandidateMoveDown": [
+    "下移模型候选 {0}",
+    "Move model candidate {0} down"
+  ],
+  "modelCandidateMoveUp": [
+    "上移模型候选 {0}",
+    "Move model candidate {0} up"
+  ],
+  "modelCandidateN": [
+    "模型候选 {0}",
+    "Model candidate {0}"
+  ],
+  "modelCandidateNoThinking": [
+    "该模型无思考等级",
+    "This model has no thinking levels"
+  ],
+  "modelCandidateThinkingN": [
+    "模型候选 {0} 思考等级",
+    "Model candidate {0} thinking level"
+  ],
+  "modelCandidates": [
+    "模型候选池",
+    "Model candidates"
+  ],
+  "modelCandidatesEmpty": [
+    "留空时启动会自动沿用宿主机 Paseo Profile，其次使用宿主机默认模型。",
+    "Leave empty to use a Paseo agent profile on the host at startup, falling back to the host's default model."
+  ],
+  "modelCandidatesHint": [
+    "可选，按顺序尝试，最多 16 项；选项联动所选宿主机，留空时自动沿用宿主机 Paseo Profile 或默认模型。",
+    "Optional, tried in order, up to 16 entries. Options follow the selected host; leave empty to use the host's Paseo agent profile or default model."
+  ],
+  "modelCandidatesRefresh": [
+    "刷新目录",
+    "Refresh catalog"
+  ],
+  "modelCandidatesRefreshing": [
+    "正在刷新目录…",
+    "Refreshing catalog…"
+  ],
   "modelNotConfigured": [
     "未配置",
     "Not configured"
@@ -3599,6 +3797,10 @@
     "需要我处理 ({0})",
     "Needs you ({0})"
   ],
+  "openDispatchSettings": [
+    "前往设置页调整任务分发",
+    "Adjust task dispatch on the Settings page"
+  ],
   "openExternalLink": [
     "打开外部链接",
     "Open external link"
@@ -3747,6 +3949,14 @@
     "项目已保存",
     "Project saved"
   ],
+  "projectWorkflowDefaults": [
+    "流程模板与默认执行提示词（可选）",
+    "Workflow template and default execution prompt (optional)"
+  ],
+  "projectWorkflowDefaultsHint": [
+    "仅多阶段工程流程需要；单阶段直接执行可留空。",
+    "Only multi-stage engineering pipelines need these; leave empty for single-stage direct execution."
+  ],
   "properties": [
     "属性",
     "Properties"
@@ -3798,6 +4008,10 @@
   "removeFilter": [
     "移除筛选 {0}",
     "Remove filter: {0}"
+  ],
+  "removeModelCandidate": [
+    "移除模型候选 {0}",
+    "Remove model candidate {0}"
   ],
   "requestFailed": [
     "请求失败",
@@ -4661,8 +4875,8 @@
     "Settings"
   ],
   "settingsLead": [
-    "显示名、收件箱、全站调度规则、各项目并发上限，以及看板上的游离会话展示。",
-    "Display name, inbox, the site scheduling rule, each project's concurrency limit, and unmanaged sessions on the board."
+    "显示名、收件箱、全站调度规则、各项目并发上限、任务分发配置，以及看板上的游离会话展示。",
+    "Display name, inbox, the site scheduling rule, each project's concurrency limit, task dispatch configuration, and unmanaged sessions on the board."
   ],
   "setupProposalAlreadyExists": [
     "已存在",
@@ -4672,9 +4886,17 @@
     "已按确认结果处理。",
     "The confirmed selection has been processed."
   ],
+  "setupProposalAppliedWorkflow": [
+    "已按确认结果处理所选流程。",
+    "The confirmed workflows have been processed."
+  ],
   "setupProposalApplying": [
     "正在创建所选项。",
     "Creating the selected items."
+  ],
+  "setupProposalApplyingWorkflow": [
+    "正在创建所选流程。",
+    "Creating the selected workflows."
   ],
   "setupProposalBindingSkipped": [
     "未绑定默认流程",
@@ -4695,6 +4917,10 @@
   "setupProposalConfirm": [
     "确认并创建所选项",
     "Create the selected items"
+  ],
+  "setupProposalConfirmWorkflow": [
+    "确认并创建所选流程",
+    "Create the selected workflows"
   ],
   "setupProposalConnectionMissing": [
     "宿主机已不存在",
@@ -4748,9 +4974,21 @@
     "创建过程被中断，但没有未完成的项。可以完成确认。",
     "Creation was interrupted, but nothing is unfinished. You can finish confirmation."
   ],
+  "setupProposalPartialClearWorkflow": [
+    "创建流程的过程被中断，但没有未完成的项。可以完成确认。",
+    "Workflow creation was interrupted, but nothing is unfinished. You can finish confirmation."
+  ],
+  "setupProposalPartialWorkflow": [
+    "有流程没有创建成功。可以只重试失败项。",
+    "Some workflows were not created. You can retry only the failed ones."
+  ],
   "setupProposalPending": [
     "确认前不会新建或修改任何项目和流程。",
     "Nothing is created or changed until you confirm."
+  ],
+  "setupProposalPendingWorkflow": [
+    "确认前不会新建或修改任何流程。",
+    "No workflow is created or changed until you confirm."
   ],
   "setupProposalProjects": [
     "建议导入的项目",
@@ -6637,6 +6875,14 @@
   "workflowTemplate": [
     "流程模板",
     "Workflow template"
+  ],
+  "workflowTemplateOptional": [
+    "流程模板（可选）",
+    "Workflow template (optional)"
+  ],
+  "workflowTemplateOptionalHint": [
+    "仅多阶段工程流程需要；留空则按项目默认直接执行。",
+    "Only multi-stage engineering pipelines need this; leave empty to run directly with the project defaults."
   ],
   "workflowTemplates": [
     "流程模板",

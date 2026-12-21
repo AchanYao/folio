@@ -26,6 +26,7 @@ afterEach(async () => {
 function project(partial: Partial<ProjectDto> & { id: string; name: string }): ProjectDto {
   return {
     summary: "", defaultTemplateId: null, defaultConnectionId: "con_a", defaultCwd: "/repo", maxConcurrency: 0,
+    defaultModelCandidates: [], defaultPromptTemplate: "",
     worktreeEnabled: false, worktreeBase: null, isDefault: false,
     createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z",
     counts: Object.fromEntries(TASK_STATUSES.map((status) => [status, 0])) as ProjectDto["counts"],
@@ -79,6 +80,7 @@ async function mountApp(initialPath: string, options: {
     if (url === "/api/inbox") return Response.json({ items: [] });
     if (url === "/api/connections") return Response.json({ connections: [connection()] });
     if (url === "/api/settings/scheduling") return Response.json({ schedulingPolicy: "continue_current", version: 0, updatedAt: null });
+    if (url === "/api/settings/dispatch") return Response.json({ enabled: true, connectionId: null, cwd: "", modelCandidates: [], promptTemplate: "", version: 0, updatedAt: null });
     if (url === "/api/settings/free-sessions" && method === "GET") return Response.json(stored);
     if (url === "/api/settings/free-sessions" && method === "PATCH") {
       if (options.conflictPatch) {
@@ -142,8 +144,8 @@ it("keeps the setting off by default, saves showOnBoard, syncs the board, and re
   const host = await mountApp("/settings", { showOnBoard: false, calls });
   await waitForPage("#settings-free-sessions");
   const sections = [...host.querySelectorAll(".settings-page section")];
-  expect(sections).toHaveLength(4);
-  expect(sections.at(-1)?.id).toBe("settings-free-sessions");
+  expect(sections).toHaveLength(5);
+  expect(sections.at(-1)?.id).toBe("settings-dispatch");
   const section = host.querySelector<HTMLElement>("#settings-free-sessions")!;
   expect(section.textContent).toContain("游离会话");
   expect(section.textContent).toContain("在任务看板展示在线游离会话");

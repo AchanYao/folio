@@ -241,7 +241,7 @@ it("hides the guide after a project is created, and saving a task does not finis
   expect(localStorage.getItem(storageKey)).toBeNull();
   await click("新建任务", document.querySelector(".topbar"));
   await save("title", title);
-  expect(desk.writes()).toEqual(["/api/projects", "/api/tasks"]);
+  expect(desk.writes()).toEqual(["/api/projects", "/api/tasks", "/api/tasks/tsk_new/start"]);
   expect(location.pathname).toBe("/tasks/tsk_new");
   await click("总览");
   expect(guide()).toBeNull();
@@ -278,7 +278,7 @@ it.each([
   expect(form.querySelector('[name="ownerName"], [name="reviewerName"]')).toBeNull();
   const labels = [...form.querySelectorAll("label")].map((label) => label.textContent?.trim());
   for (const label of removed) expect(labels).not.toContain(label);
-  if (templateId) await select('[role="dialog"] .form-grid .field:nth-of-type(2) select', templateId);
+  if (templateId) await select('[role="dialog"] select[name="templateId"]', templateId);
   const checkbox = form.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
   expect(checkbox.disabled).toBe(!templateId);
   expect(checkbox.checked).toBe(Boolean(templateId));
@@ -306,7 +306,7 @@ it.each(["打开任务", "重试启动流程"])("keeps the created task after a 
   const desk = workspace({ count: 1, startFailures: 1 });
   await mount();
   await click("新建任务", document.querySelector(".topbar"));
-  await select('[role="dialog"] .form-grid .field:nth-of-type(2) select', "tpl_a");
+  await select('[role="dialog"] select[name="templateId"]', "tpl_a");
   const checkbox = dialog().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
   expect(checkbox.checked).toBe(true);
   expect(checkbox.disabled).toBe(false);
@@ -389,9 +389,12 @@ it("ignores an unknown storage value and switches the guide and accessible actio
   await mount();
   expect(guide()?.textContent).toContain("去连接 Paseo");
   expect(guide()?.textContent).toContain("会话概览");
+  expect(guide()?.textContent).toContain("工作流模板");
+  expect(guide()?.textContent).toContain("不创建或修改项目");
   await select(".rail-footer .language-select", "en");
   expect(guide()).toBeNull();
-  expect(guide("Getting started")?.textContent).toContain("drafts projects and workflows");
+  expect(guide("Getting started")?.textContent).toContain("drafts workflow templates");
+  expect(guide("Getting started")?.textContent).toContain("does not create or modify projects");
   expect(guide("Getting started")?.textContent).toContain("session overviews");
   expect(guide("Getting started")?.textContent).toContain("not the message text");
   expect(guide("Getting started")?.textContent).toContain("until you confirm");

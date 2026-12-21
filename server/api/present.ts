@@ -124,6 +124,8 @@ export function presentProject(store: FolioStore, row: ProjectRow): ProjectDto {
     defaultTemplateId: row.default_template_id,
     defaultConnectionId: row.default_connection_id,
     defaultCwd: row.default_cwd,
+    defaultModelCandidates: parseModelCandidates(row.default_model_candidates_json ?? "[]"),
+    defaultPromptTemplate: row.default_prompt_template ?? "",
     maxConcurrency: row.max_concurrency,
     worktreeBase: row.worktree_base == null || row.worktree_base === "" ? null : row.worktree_base,
     worktreeEnabled: row.worktree_enabled !== 0,

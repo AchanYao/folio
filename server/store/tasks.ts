@@ -19,6 +19,8 @@ export type ProjectRow = {
   max_concurrency: number;
   worktree_base: string | null;
   worktree_enabled: number;
+  default_model_candidates_json: string;
+  default_prompt_template: string;
   created_at: string;
   updated_at: string;
 };
@@ -115,6 +117,8 @@ export type ProjectInsert = {
   max_concurrency?: number;
   worktree_base?: string | null;
   worktree_enabled?: number;
+  default_model_candidates_json?: string;
+  default_prompt_template?: string;
 };
 
 export type TaskInsert = {
@@ -192,8 +196,8 @@ export class TasksStore {
     this.db.prepare(
       `INSERT OR IGNORE INTO projects(
         id, name, summary, default_template_id, default_connection_id, default_cwd,
-        max_concurrency, worktree_base, worktree_enabled, created_at, updated_at
-      ) VALUES (?, ?, '', NULL, NULL, '', 0, NULL, 1, ?, ?)`,
+        max_concurrency, worktree_base, worktree_enabled, default_model_candidates_json, default_prompt_template, created_at, updated_at
+      ) VALUES (?, ?, '', NULL, NULL, '', 0, NULL, 1, '[]', '', ?, ?)`,
     ).run(DEFAULT_PROJECT_ID, DEFAULT_PROJECT_NAME, now, now);
     const row = this.getProject(DEFAULT_PROJECT_ID);
     if (!row) throw new Error("default project missing");
@@ -207,8 +211,8 @@ export class TasksStore {
   insertProject(row: ProjectInsert): void {
     this.db
       .prepare(
-        `INSERT INTO projects(id, name, summary, default_template_id, default_connection_id, default_cwd, max_concurrency, worktree_base, worktree_enabled, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO projects(id, name, summary, default_template_id, default_connection_id, default_cwd, max_concurrency, worktree_base, worktree_enabled, default_model_candidates_json, default_prompt_template, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id,
@@ -220,6 +224,8 @@ export class TasksStore {
         row.max_concurrency ?? 0,
         row.worktree_base ?? null,
         row.worktree_enabled ?? 1,
+        row.default_model_candidates_json ?? "[]",
+        row.default_prompt_template ?? "",
         row.created_at,
         row.updated_at,
       );
@@ -237,13 +243,15 @@ export class TasksStore {
       max_concurrency?: number;
       worktree_base?: string | null;
       worktree_enabled?: number;
+      default_model_candidates_json?: string;
+      default_prompt_template?: string;
     },
   ): void {
     const current = this.getProject(id);
     if (!current) return;
     this.db
       .prepare(
-        `UPDATE projects SET name = ?, summary = ?, default_template_id = ?, default_connection_id = ?, default_cwd = ?, max_concurrency = ?, worktree_base = ?, worktree_enabled = ?, updated_at = ? WHERE id = ?`,
+        `UPDATE projects SET name = ?, summary = ?, default_template_id = ?, default_connection_id = ?, default_cwd = ?, max_concurrency = ?, worktree_base = ?, worktree_enabled = ?, default_model_candidates_json = ?, default_prompt_template = ?, updated_at = ? WHERE id = ?`,
       )
       .run(
         patch.name,
@@ -254,6 +262,8 @@ export class TasksStore {
         patch.max_concurrency === undefined ? current.max_concurrency : patch.max_concurrency,
         patch.worktree_base === undefined ? current.worktree_base : patch.worktree_base,
         patch.worktree_enabled === undefined ? current.worktree_enabled : patch.worktree_enabled,
+        patch.default_model_candidates_json === undefined ? current.default_model_candidates_json : patch.default_model_candidates_json,
+        patch.default_prompt_template === undefined ? current.default_prompt_template : patch.default_prompt_template,
         patch.updated_at,
         id,
       );

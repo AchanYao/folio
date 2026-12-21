@@ -1,4 +1,6 @@
 import type { FolioStore } from "../../store/index.js";
+import type { ProjectRow } from "../../store/tasks.js";
+import type { ModelCandidate } from "@shared/dto/connection.js";
 import type { WorkflowArchive } from "../workflow-archive.js";
 import type { AgentReuseHost } from "./agent-reuse.js";
 import type { ClosureHost } from "./closure.js";
@@ -56,10 +58,11 @@ export type HostDeps = {
   flows: () => WorkflowFlows;
   knownSecrets: () => string[];
   archive: WorkflowArchive;
+  resolveProjectModels: (project: ProjectRow, connectionId?: string | null) => Promise<ModelCandidate[]>;
 };
 
 export function buildHosts(deps: HostDeps): Hosts {
-  const { store, core, flows, knownSecrets, archive } = deps;
+  const { store, core, flows, knownSecrets, archive, resolveProjectModels } = deps;
   const activity = (taskId: string, actor: WorkflowActor, kind: string, body: string, at?: string): void => {
     recordActivity(store, taskId, actor, kind, body, at ?? core.stamp());
   };
@@ -279,6 +282,7 @@ export function buildHosts(deps: HostDeps): Hosts {
       spawnAgent: (run, token) => flows().creation.spawnAgent(run, token),
       deliverDueDelay: (taskId, runId) => core.deliverDueDelay(taskId, runId),
       startWorkflow: (taskId, actor) => core.startWorkflow(taskId, actor),
+      resolveProjectModels: (project, connectionId) => resolveProjectModels(project, connectionId),
     },
 
     content: { stamp: () => core.stamp() },
@@ -301,6 +305,7 @@ export function buildHosts(deps: HostDeps): Hosts {
       enqueueArchive: (taskId, deliveredRunId, completionId) => archive.enqueue(taskId, deliveredRunId, completionId),
       enqueueClose: (taskId) => archive.enqueueClose(taskId),
       activity: (taskId, actor, kind, body, at) => activity(taskId, actor, kind, body, at),
+      resolveProjectModels: (project, connectionId) => resolveProjectModels(project, connectionId),
     },
 
     closure: {

@@ -1,5 +1,5 @@
 import type { HumanAgentActorType, LinkRelation, StageKind, TaskPriority, TaskStatus, WorkflowState } from "../vocab.js";
-import type { AgentUsageDto } from "./connection.js";
+import type { AgentUsageDto, ModelCandidate } from "./connection.js";
 import type { TaskStageDto } from "./workflow.js";
 
 /** Higher rank is more important. Ties fall through to updatedAt, then id. */
@@ -128,6 +128,8 @@ export type ProjectDto = {
   defaultTemplateId: string | null;
   defaultConnectionId: string | null;
   defaultCwd: string;
+  defaultModelCandidates: ModelCandidate[];
+  defaultPromptTemplate: string;
   maxConcurrency: number;
   worktreeBase: string | null;
   worktreeEnabled: boolean;

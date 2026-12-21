@@ -43,6 +43,7 @@ export function TaskDetail({
   onOpenTask,
   authRequired = false,
   inbox = null,
+  dispatchEnabled = true,
 }: {
   taskId: string;
   projects: ProjectDto[];
@@ -55,6 +56,7 @@ export function TaskDetail({
   onOpenTask: (id: string) => void;
   authRequired?: boolean;
   inbox?: InboxDetailBridge | null;
+  dispatchEnabled?: boolean;
 }) {
   const language = useLanguage();
   const t = useTranslator();
@@ -149,6 +151,7 @@ export function TaskDetail({
             error={error}
             templates={templates}
             templateResource={templateResource}
+            dispatchEnabled={dispatchEnabled}
             onAct={act}
             openRejectDraft={openRejectDraft}
             onOpenTask={onOpenTask}

@@ -60,6 +60,9 @@ export class FakeSession implements DeskSession {
   nextUsageScope: string | null = null;
   catalog: PaseoCatalog = { providers: [], workspaces: [] };
   catalogCalls = 0;
+  defaultTaskDirectoryPath: string | null = null;
+  defaultTaskDirectoryResults: Array<string | null> = [];
+  defaultTaskDirectoryCalls = 0;
   /** Shifted once per listCatalog call, before the host result is returned. */
   catalogGates: Array<Promise<void>> = [];
   /** Shifted once per listCatalog call. An Error fails that call after its gate. */
@@ -364,6 +367,12 @@ export class FakeSession implements DeskSession {
     if (result instanceof Error) throw result;
     if (this.failCatalog) throw this.failCatalog;
     return structuredClone(result);
+  }
+
+  async ensureDefaultTaskDirectory(): Promise<string | null> {
+    this.defaultTaskDirectoryCalls += 1;
+    if (this.defaultTaskDirectoryResults.length > 0) return this.defaultTaskDirectoryResults.shift() ?? null;
+    return this.defaultTaskDirectoryPath;
   }
 
   async getBranchSuggestions(options: { cwd: string; limit: number; query?: string; refMode?: string }): Promise<BranchSuggestions> {

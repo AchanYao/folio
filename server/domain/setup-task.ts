@@ -296,9 +296,9 @@ function taskCopy(language: FolioLanguage): {
 } {
   if (language === "en") {
     return {
-      title: "Analyze history and draft a setup plan",
+      title: "Analyze history and draft workflow templates",
       description: [
-        "This task reads your Paseo history in the scope below, summarizes the projects you work on, the work you give agents, and how you review it, then submits a setup plan you can confirm. Nothing is created or changed before you confirm.",
+        "This task reads your Paseo history in the scope below, summarizes the work you give agents and how you review it, then submits a selectable workflow-template plan. It does not propose or create projects, and nothing is created or changed before you confirm.",
         "",
         "Reading scope (edit this block; the analysis stage cannot change it):",
         "- Allow reading history: yes",
@@ -307,18 +307,18 @@ function taskCopy(language: FolioLanguage): {
         "- Read session bodies: no",
         "- Exclude projects or paths: none",
       ].join("\n"),
-      acceptance: "The comment states what was read and skipped, the main projects and habits, and a per-project workflow. Confirming on the page is what creates anything.",
-      nextAction: "Review the reading scope, then start the workflow.",
-      analysisName: "Analyze history and draft setup plan",
-      confirmName: "Confirm setup proposal",
+      acceptance: "The comment states what was read and skipped, the main work habits, and why each workflow template fits. Confirming on the page is what creates workflows; no projects are created.",
+      nextAction: "Review the reading scope, then start analyzing workflow templates.",
+      analysisName: "Analyze history and draft workflow templates",
+      confirmName: "Confirm workflow templates",
       analysisPrompt: ANALYSIS_EN,
-      confirmPrompt: "Confirm the selected projects and workflows on this page. Nothing is written until you confirm. Sending the plan back returns it to analysis.",
+      confirmPrompt: "Confirm the selected workflow templates on this page. No projects are created. Nothing is written until you confirm. Sending the plan back returns it to analysis.",
     };
   }
   return {
-    title: "分析历史会话并拟定初始化方案",
+    title: "分析历史会话并拟定流程模板",
     description: [
-      "这张任务按下面的范围只读分析你在 Paseo 上的历史会话，归纳正在做的项目、常交给 Agent 的工作，以及审查和验收习惯，并提交一份可勾选的初始化方案。确认前不会创建或修改任何项目和流程。",
+      "这张任务按下面的范围只读分析你在 Paseo 上的历史会话，归纳常交给 Agent 的工作以及审查和验收习惯，并提交一份可勾选的流程模板方案。本次不提议也不创建项目，确认前不会创建或修改任何流程。",
       "",
       "读取范围（可直接改正文；分析阶段不能改这段）：",
       "- 允许读取历史会话：是",
@@ -327,30 +327,30 @@ function taskCopy(language: FolioLanguage): {
       "- 读取会话正文：否",
       "- 排除项目或目录：无",
     ].join("\n"),
-    acceptance: "评论写清实际读取范围、主要项目与习惯，以及每个建议项目的专属流程。只有你在页面上确认后才会创建。",
-    nextAction: "确认读取范围后开始流程。",
-    analysisName: "分析历史并拟定初始化方案",
-    confirmName: "确认初始化方案",
+    acceptance: "评论写清实际读取范围、主要工作习惯，以及每个建议流程模板的理由。只有你在页面上确认后才会创建流程，不会创建项目。",
+    nextAction: "确认读取范围后开始分析流程模板。",
+    analysisName: "分析历史并拟定流程模板",
+    confirmName: "确认流程模板方案",
     analysisPrompt: ANALYSIS_ZH,
-    confirmPrompt: "在页面上勾选要创建的项目和流程。确认前不会写入。打回会回到分析阶段。",
+    confirmPrompt: "在页面上勾选要创建的流程模板。本次不会创建项目；确认前不会写入。打回会回到分析阶段。",
   };
 }
 
 const ANALYSIS_ZH = [
-  "你正在做首次初始化。先用 get_task_context（mode=stage）读取任务正文里的读取范围和打回意见，再用 get_setup_context 看已有项目、流程和可用宿主机。",
+  "你正在做首次初始化。先用 get_task_context（mode=stage）读取任务正文里的读取范围和打回意见，再用 get_setup_context 看已有流程和可用宿主机。",
   "只能用 list_setup_history 读取历史。只有正文明确允许「读取会话正文」时，才对少量代表会话调用 read_setup_history_session。不要扫描本机 CLI 会话文件。会话很多时先看 summary，再按活跃项目抽样。",
   "如果历史读取被关闭、范围内没有可用会话，或只有 Folio 自己的阶段会话，并且评论和打回里还没有负责人的补充：不要套用通用模板，不要调用 submit_setup_proposal 或 deliver_stage。用 add_comment 提出 3 到 5 个具体问题后结束本轮。",
-  "有历史证据或负责人回复后：先 add_comment 写报告。报告必须写明实际读取和跳过的宿主机、时间范围、是否读了正文、总会话数和抽样数、排除项；主要项目、各类工作大致占比、审查、验收和模型习惯；每个建议导入的项目和专属流程的理由。报告里不能出现密码、令牌或密钥原文。",
-  "然后调用 submit_setup_proposal。流程要贴合真实习惯，不要用通用模板。connectionId 和模型只能用 get_setup_context 里有效的值。不要开启 allowAgentSubmitSetupProposal。最后调用 deliver_stage，进入人工确认。",
+  "有历史证据或负责人回复后：先 add_comment 写报告。报告必须写明实际读取和跳过的宿主机、时间范围、是否读了正文、总会话数和抽样数、排除项；主要工作类型与大致占比、审查、验收和模型习惯；每个建议流程模板的理由。本次只分析并拟定流程模板，不提议也不创建项目。报告里不能出现密码、令牌或密钥原文。",
+  "然后调用 submit_setup_proposal。只提交 templates（省略 projects 或传空列表），不要提交非空 projects。流程要贴合真实习惯，不要用通用模板。connectionId 和模型只能用 get_setup_context 里有效的值。不要开启 allowAgentSubmitSetupProposal。最后调用 deliver_stage，进入人工确认。",
   "被打回时，按打回意见和上一版方案更新报告，提交新版本后再 deliver_stage。",
 ].join("\n\n");
 
 const ANALYSIS_EN = [
-  "You are running first-time setup. Read get_task_context with mode=stage first, including the reading scope and any send-back notes, then get_setup_context for existing projects, workflows, and usable hosts.",
+  "You are running first-time setup. Read get_task_context with mode=stage first, including the reading scope and any send-back notes, then get_setup_context for existing workflows and usable hosts.",
   "Read history only with list_setup_history. Call read_setup_history_session for a few representative sessions only when the task body explicitly allows session bodies. Do not scan local CLI session files. When there are many sessions, read summary first, then sample a few sessions per active project.",
   "If history reading is off, the scope has no usable sessions, or the only sessions belong to Folio stages, and the comments and send-back notes do not yet answer that: do not use a generic template, and do not call submit_setup_proposal or deliver_stage. Ask 3 to 5 specific questions with add_comment and end the turn.",
-  "When you have history or a reply, write the report with add_comment first. State which hosts were read or skipped, the time range, whether bodies were read, the session count and sample size, and the exclusions. Include the main projects, rough share of work types, and review, acceptance, and model habits, plus why each suggested project and workflow fits. Never include passwords, tokens, or keys.",
-  "Then call submit_setup_proposal. Workflows must follow the observed habits, not a generic template. Use only connectionId and model values from get_setup_context. Do not enable allowAgentSubmitSetupProposal. Then call deliver_stage so a person can confirm.",
+  "When you have history or a reply, write the report with add_comment first. State which hosts were read or skipped, the time range, whether bodies were read, the session count and sample size, and the exclusions. Include the main work types and rough shares, review, acceptance, and model habits, plus why each suggested workflow template fits. Only analyze and draft workflow templates; do not propose or create projects. Never include passwords, tokens, or keys.",
+  "Then call submit_setup_proposal. Submit only templates (omit projects or pass an empty list); do not submit non-empty projects. Workflows must follow the observed habits, not a generic template. Use only connectionId and model values from get_setup_context. Do not enable allowAgentSubmitSetupProposal. Then call deliver_stage so a person can confirm.",
   "If the plan is sent back, update the report from the reason and the previous draft, submit a new revision, and call deliver_stage again.",
 ].join("\n\n");
 

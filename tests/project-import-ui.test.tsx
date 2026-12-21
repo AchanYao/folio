@@ -186,6 +186,8 @@ it("keeps the manual form when the catalog name or root cannot be imported", asy
     defaultTemplateId: null,
     defaultConnectionId: "con_a",
     defaultCwd: "/hosts/a/folio",
+    defaultModelCandidates: [],
+    defaultPromptTemplate: "",
     worktreeBase: null,
     worktreeEnabled: true,
     maxConcurrency: 0,
@@ -203,7 +205,57 @@ it("offers the same import action in English", async () => {
   expect(button("Import", dialog())).toBeTruthy();
 });
 
-type Catalog = { projects: Array<{ id: string; name: string; rootPath: string }> };
+it("uses live catalog providers in the new-project model candidates editor", async () => {
+  const desk = workspace({
+    catalogs: {
+      con_a: {
+        projects: [{ id: "a", name: "Folio", rootPath: "/hosts/a/folio" }],
+        providers: [{
+          id: "omp",
+          modes: [{ id: "unattended", label: "Unattended", isUnattended: true }],
+          models: [{
+            id: "live-model",
+            thinkingOptions: [{ id: "low", label: "Low" }, { id: "max", label: "Max" }],
+          }],
+        }],
+      },
+    },
+  });
+  await mount();
+  await click("新建项目", document.querySelector("#overview-projects"));
+  await chooseHost("con_a");
+  await click("添加模型候选", dialog());
+  const model = () => dialog().querySelector<HTMLSelectElement>('select[aria-label="模型候选 1"]')!;
+  await vi.waitFor(() => expect([...model().options].map((item) => item.textContent)).toEqual([
+    "选择模型", "甲: omp/live-model",
+  ]));
+  const option = [...model().options].find((item) => item.textContent === "甲: omp/live-model")!;
+  await act(async () => {
+    model().value = option.value;
+    model().dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(dialog().querySelector<HTMLSelectElement>('select[aria-label="模型候选 1 模式"]')?.value).toBe("unattended");
+  expect(dialog().querySelector<HTMLSelectElement>('select[aria-label="模型候选 1 思考等级"]')?.value).toBe("max");
+  nameInput().value = "Live model project";
+  cwdInput().value = "/hosts/a/folio";
+  await click("保存", dialog());
+  expect(desk.projectPosts()).toEqual([expect.objectContaining({
+    name: "Live model project",
+    defaultConnectionId: "con_a",
+    defaultCwd: "/hosts/a/folio",
+    defaultModelCandidates: [{ provider: "omp/live-model", modeId: "unattended", thinkingOptionId: "max" }],
+  })]);
+});
+
+type Catalog = {
+  projects: Array<{ id: string; name: string; rootPath: string }>;
+  providers?: Array<{
+    id: string;
+    modes: Array<{ id: string; label?: string; isUnattended?: boolean }>;
+    models: Array<{ id: string; thinkingOptions?: Array<{ id: string; label: string }> }>;
+  }>;
+  workspaces?: Array<{ id?: string; cwd: string; title?: string | null }>;
+};
 type ProjectBody = Record<string, unknown>;
 
 type ListedProject = {

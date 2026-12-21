@@ -10,6 +10,7 @@ import { humanName } from "../human-name.js";
 import { redactSensitiveText } from "../redact.js";
 import { taskTemplatePreference } from "./templates/preference.js";
 import { dispatchEnabled } from "../dispatch-settings.js";
+import { hasProjectDirectRunEnv } from "./project-direct-run.js";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import { buildTaskRow } from "./tasks/factory.js";
 import { dryRunFromPlan, planInboundEvent, sourceNamespace, type InboundEventInput, type InboundPlan } from "./event-plan.js";
@@ -400,7 +401,8 @@ function claimInbound(
       if (plan.autoStart) {
         const project = store.tasks.getProject(plan.projectId);
         const dispatchPending = plan.projectId === DEFAULT_PROJECT_ID && dispatchEnabled(store) && preference === null && !project?.default_template_id;
-        startStatus = preference !== null || Boolean(project?.default_template_id) || dispatchPending ? "pending" : "skipped_no_template";
+        const directRun = hasProjectDirectRunEnv(store, project);
+        startStatus = preference !== null || Boolean(project?.default_template_id) || dispatchPending || directRun ? "pending" : "skipped_no_template";
       }
       const summary = buildEventRunSummary({
         outcome: "created_task",

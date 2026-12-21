@@ -833,7 +833,7 @@ async function setupDesk(): Promise<Desk> {
   session.catalog = {
     providers: [{ id: "omp", label: "Omp", enabled: true, status: "ok", modes: [], models: [{ id: "test-model", label: "Test" }] }],
     workspaces: [],
-    projects: [{ id: "app", name: "App", rootPath: "/work/app" }],
+    projects: [{ id: "app", name: "App", rootPath: "/work/app", kind: "directory" }],
   };
   const desk = await boot({ session });
   const auth = await login(desk.app, desk.passphrase);

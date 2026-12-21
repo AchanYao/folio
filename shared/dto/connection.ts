@@ -6,6 +6,21 @@ export type ModelCandidate = {
   thinkingOptionId?: string | null;
 };
 
+/** Dispatch candidates may pin the host that owns the model. */
+export type DispatchModelCandidate = ModelCandidate & {
+  connectionId?: string | null;
+};
+
+/** Whitelisted Paseo profile summary; never carries prompts, options, or provider secrets. */
+export type PaseoAgentProfileSummary = {
+  id: string;
+  name: string;
+  provider: string;
+  model: string | null;
+  modeId: string | null;
+  thinkingOptionId: string | null;
+};
+
 export type ModelSwitchMode = "in_place" | "respawn" | "continue";
 
 export type ModelSwitchEvent = {
@@ -189,13 +204,14 @@ export type ModelCatalogProvider = {
   status: string;
   error?: string | null;
   message?: string | null;
-  modes: Array<{ id: string; label: string }>;
-  models: Array<{ id: string; label: string; thinkingOptions?: Array<{ id: string; label: string }> }>;
+  modes: Array<{ id: string; label: string; isUnattended?: boolean }>;
+  models: Array<{ id: string; label: string; thinkingOptions?: Array<{ id: string; label: string }>; isDefault?: boolean }>;
 };
 
 /** Saved model list for one connection. Not host liveness, and not projects or workspaces. */
 export type ModelCatalogSnapshot = {
   providers: ModelCatalogProvider[];
+  profiles?: PaseoAgentProfileSummary[];
   fetchedAt: string;
 };
 

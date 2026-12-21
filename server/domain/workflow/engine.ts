@@ -2,6 +2,7 @@ import { selectPendingStage } from "@shared/pending-stage.js";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import { renderErrorHint } from "@shared/errors.js";
 import type { CloseTaskResult } from "@shared/dto/task.js";
+import type { ModelCandidate } from "@shared/dto/connection.js";
 import { newId } from "../../crypto.js";
 import { HttpError, httpError } from "../../errors.js";
 import type { FolioStore } from "../../store/index.js";
@@ -15,6 +16,7 @@ import { performArchiveUnmanagedAgent, type ArchiveUnmanagedAgentResult } from "
 import { ensureSetupTaskEnvironment } from "../setup-task.js";
 import { readDispatchConfig } from "../../dispatch-settings.js";
 import { dispatchPromptOf, resolveDispatchEnv, type ResolvedDispatch } from "../dispatch-env.js";
+import { resolveDirectStart, resolveProjectDirectRunCandidates, startDirectRunWorkflow } from "../project-direct-run.js";
 import { assertTaskNotClosed, isTaskClosed } from "../task-closure.js";
 import { customStartActivity, remapTemplatePatchOps, type StartCustomization } from "../task-workflow.js";
 import { WorkflowArchive } from "../workflow-archive.js";
@@ -101,6 +103,7 @@ export class WorkflowEngine {
       flows: () => this.flows,
       knownSecrets: () => bridge.knownSecrets(),
       archive: this.archive,
+      resolveProjectModels: (project, connectionId) => resolveProjectDirectRunCandidates(this.store, this.bridge, project, connectionId),
     });
 
     this.flows.modelSwitch = new ModelSwitchFlow({
@@ -283,10 +286,14 @@ export class WorkflowEngine {
     await ensureSetupTaskEnvironment(this.store, this.bridge, taskId);
     const preTask = this.store.tasks.getTask(taskId);
     const preCustom = options?.custom ?? null;
-    const needsDispatchEnv = !this.store.workflow.taskHasStages(taskId)
-      && this.dispatchSelected(preTask, false, options?.templateId, preCustom)
+    const preHasSnapshot = this.store.workflow.taskHasStages(taskId);
+    const needsDispatchEnv = !preHasSnapshot
+      && this.dispatchSelected(preTask, preHasSnapshot, options?.templateId, preCustom)
       && preTask?.workflow_state === "idle";
     const resolvedDispatch = needsDispatchEnv ? await resolveDispatchEnv(this.store, this.bridge) : null;
+    const resolvedDirect = await resolveDirectStart(this.store, this.bridge, preTask, {
+      hasSnapshot: preHasSnapshot, hasCustom: Boolean(preCustom), hasTemplateOverride: Boolean(options?.templateId), dispatchPending: needsDispatchEnv,
+    });
     const prepared = this.store.transaction(() => {
       const task = requireTask(this.store, taskId);
       assertTaskNotClosed(task);
@@ -328,7 +335,7 @@ export class WorkflowEngine {
       } else {
         if (task.worktree_frozen === 0) this.freezeWorktree(task, options?.worktree);
         if (!hasSnapshot) {
-          this.bindStartingWorkflow(task, actor, override, custom);
+          this.bindStartingWorkflow(task, actor, override, custom, resolvedDirect);
         }
       }
       const unmet = unmetBlocks(this.store, taskId);
@@ -385,7 +392,13 @@ export class WorkflowEngine {
     }], timestamp);
   }
 
-  private bindStartingWorkflow(task: TaskRow, actor: WorkflowActor, override: string | null | undefined, custom: StartCustomization | null): void {
+  private bindStartingWorkflow(
+    task: TaskRow,
+    actor: WorkflowActor,
+    override: string | null | undefined,
+    custom: StartCustomization | null,
+    resolvedDirect: { connectionId: string | null; candidates: ModelCandidate[] } | null,
+  ): void {
     const stamp = this.stamp();
     const actorType = actor.kind === "human" ? "human" : actor.kind === "system" ? "system" : "agent";
     if (custom?.mode === "stages") {
@@ -398,24 +411,28 @@ export class WorkflowEngine {
       return;
     }
     const templateId = override || task.template_id || this.store.tasks.getProject(task.project_id)?.default_template_id;
-    if (!templateId) {
+    if (templateId) {
+      this.store.workflow.bindTaskTemplate(task.id, templateId, stamp);
+      if (custom?.mode !== "patches") return;
+      const template = this.store.templates.getWorkflowTemplate(templateId);
+      const map = new Map(this.store.workflow.listTaskStages(task.id).flatMap((item) => item.source_stage_id ? [[item.source_stage_id, item.id] as const] : []));
+      const ops = remapTemplatePatchOps(custom.ops, map);
+      const compiled = tryCompileWorkflowPatch(this.store, task.id, ops);
+      if (!compiled.ok) throw new HttpError(409, compiled.issue.code, compiled.issue.zh, undefined, compiled.issue.en);
+      const body = customStartActivity({ mode: "patches", stageCount: compiled.stages.length, reason: custom.reason, templateName: template?.name });
+      const applied = applyWorkflowPatch(this.store, task.id, ops, { kind: actorType, name: actor.name }, { activityBody: body, activityKind: "workflow_customized" });
+      this.store.tasks.updateTask(task.id, { template_id: null, updated_at: stamp });
+      if (!applied.changed) {
+        this.store.collaboration.insertActivity({
+          id: newId("act"), task_id: task.id, actor_type: actorType, actor_name: actor.name, kind: "workflow_customized", created_at: stamp, body,
+        });
+      }
+      return;
+    }
+    if (custom?.mode === "patches") {
       throw httpError(400, "no_template", "template.none_available");
     }
-    this.store.workflow.bindTaskTemplate(task.id, templateId, stamp);
-    if (custom?.mode !== "patches") return;
-    const template = this.store.templates.getWorkflowTemplate(templateId);
-    const map = new Map(this.store.workflow.listTaskStages(task.id).flatMap((stage) => stage.source_stage_id ? [[stage.source_stage_id, stage.id] as const] : []));
-    const ops = remapTemplatePatchOps(custom.ops, map);
-    const compiled = tryCompileWorkflowPatch(this.store, task.id, ops);
-    if (!compiled.ok) throw new HttpError(409, compiled.issue.code, compiled.issue.zh, undefined, compiled.issue.en);
-    const body = customStartActivity({ mode: "patches", stageCount: compiled.stages.length, reason: custom.reason, templateName: template?.name });
-    const applied = applyWorkflowPatch(this.store, task.id, ops, { kind: actorType, name: actor.name }, { activityBody: body, activityKind: "workflow_customized" });
-    this.store.tasks.updateTask(task.id, { template_id: null, updated_at: stamp });
-    if (!applied.changed) {
-      this.store.collaboration.insertActivity({
-        id: newId("act"), task_id: task.id, actor_type: actorType, actor_name: actor.name, kind: "workflow_customized", created_at: stamp, body,
-      });
-    }
+    startDirectRunWorkflow(this.store, task, resolvedDirect, stamp);
   }
 
   async attachExternalSession(taskId: string, actor: WorkflowActor, input: AttachSessionInput): Promise<AttachSessionResult> {

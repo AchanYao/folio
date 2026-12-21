@@ -9,6 +9,7 @@ import type { ConnectionSecrets } from "../secrets.js";
 import { redactSensitiveText } from "../redact.js";
 import { adoptExplainedHint, explainConnectError, explainScheduleError, explainedError, explainedToHttpError, isScheduleCapabilityFailure, isScheduleProtocolMismatch, isScheduleTimeout, readExplained, rewriteExplained, scrubExplained, type ExplainedError } from "./explain.js";
 import { completeCatalogProjects, type DeskConnectionState, type DeskSession, type OpenConfig, openLiveSession } from "./official.js";
+import { liveSessionDefaultTaskDirectory } from "./default-task-dir.js";
 import type { BranchSuggestions } from "./official.js";
 import type { ScheduleCreateInput, ScheduleRecordRaw, ScheduleUpdateInput } from "./schedule-session.js";
 import { presentRun, presentSchedule, presentSummary } from "./schedule-view.js";
@@ -601,6 +602,7 @@ export class PaseoBridge implements PaseoPort {
         endpointGeneration: generation,
         seq,
         providers: catalog.providers,
+        profiles: catalog.profiles ?? [],
         fetchedAt: new Date().toISOString(),
       });
       if (!saved) {
@@ -880,6 +882,7 @@ export class PaseoBridge implements PaseoPort {
     const runtime = this.runtimes.get(connectionId);
     return Boolean(runtime?.session && runtime.connection === "connected");
   }
+  ensureDefaultTaskDirectory(connectionId: string): Promise<string | null> { return liveSessionDefaultTaskDirectory(this.isLive(connectionId) ? this.runtimes.get(connectionId) : undefined); }
 
   private requireLive(connectionId: string): DeskSession {
     const runtime = this.runtimes.get(connectionId);
@@ -1391,6 +1394,12 @@ export class PaseoBridge implements PaseoPort {
         ...(item.error !== undefined ? { error: item.error == null ? null : redactSensitiveText(item.error, secrets) } : {}),
         ...(item.message !== undefined ? { message: item.message == null ? null : redactSensitiveText(item.message, secrets) } : {}),
       })),
+      ...(catalog.profiles !== undefined ? {
+        profiles: catalog.profiles.map((profile) => ({
+          ...profile,
+          name: redactSensitiveText(profile.name, secrets),
+        })),
+      } : {}),
     };
   }
 }

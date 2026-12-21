@@ -15,6 +15,7 @@ import { CreateDialog } from "@/features/create/create-dialog";
 import { OverviewWorkspace } from "@/features/overview/overview-workspace";
 import { useInboxWorkspace } from "@/features/overview/use-inbox-workspace";
 import { ApiError, api } from "@/lib/api";
+import { isDispatchConfig } from "@/lib/dispatch-settings";
 import { isFreeSessionSettings } from "@/lib/free-session-settings";
 import { message } from "@/lib/messages";
 import { LanguageProvider, useTranslator } from "@/lib/language";
@@ -59,6 +60,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
   const { view, taskId, locationSearch, navigate, writeInboxUrl } = route;
   const [revision, setRevision] = useState(0);
   const [showFreeSessions, setShowFreeSessions] = useState(false);
+  const [dispatchEnabled, setDispatchEnabled] = useState(true);
   const [creating, setCreating] = useState<"project" | "task" | null>(null);
   const [editingProject, setEditingProject] = useState(false);
   const signedIn = humanName.length > 0;
@@ -78,6 +80,19 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
     let stop = false;
     api.request<unknown>("/api/settings/free-sessions").then((next) => {
       if (!stop && isFreeSessionSettings(next)) setShowFreeSessions(next.showOnBoard);
+    }).catch((err: unknown) => {
+      if (!stop && err instanceof ApiError && err.status === 401) onExpired();
+    });
+    return () => { stop = true; };
+  }, [signedIn, onExpired]);
+  useEffect(() => {
+    if (!signedIn) {
+      setDispatchEnabled(true);
+      return;
+    }
+    let stop = false;
+    api.request<unknown>("/api/settings/dispatch").then((next) => {
+      if (!stop && isDispatchConfig(next)) setDispatchEnabled(next.enabled);
     }).catch((err: unknown) => {
       if (!stop && err instanceof ApiError && err.status === 401) onExpired();
     });
@@ -190,6 +205,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           templates={templates}
           templateResource={templateResource}
           connections={connections}
+          dispatchEnabled={dispatchEnabled}
           onClose={() => setCreating(null)}
           onRefresh={() => setRevision((value) => value + 1)}
           onCreated={(created) => {
@@ -221,6 +237,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           templatesLoaded={templateResource.loaded}
           templateResource={templateResource}
           connections={connections}
+          dispatchEnabled={dispatchEnabled}
           onboarding={guide.overview}
           onEditingChange={setEditingProject}
           onOpenTask={board.openTask}
@@ -228,6 +245,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           onOpenStatus={board.openFilteredStatus}
           onOpenAgents={() => go("agents")}
           onOpenScheduling={() => navigate("settings", null, "#settings-scheduling")}
+          onOpenDispatchSettings={() => navigate("settings", null, "#settings-dispatch")}
           onNewProject={() => setCreating("project")}
           onProjectDeleted={(id) => { if (board.projectId === id) board.setProjectId(""); }}
           onChanged={() => setRevision((value) => value + 1)}
@@ -242,6 +260,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           taskId={taskId}
           projects={projects}
           connections={connections}
+          dispatchEnabled={dispatchEnabled}
           templates={templates}
           templateResource={templateResource}
           revision={revision}
@@ -294,7 +313,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
       : null}
       {view === "events" ? <Events projects={projects} onOpenTask={board.openTask} /> : null}
       {view === "schedules" ? <Schedules connections={connections} projects={projects} onOpenTask={board.openTask} /> : null}
-      {view === "settings" ? <Settings humanName={humanName} projects={projects} onSaved={onHumanName} onProjectsChanged={() => setRevision((value) => value + 1)} onExpired={onExpired} onFreeSessionSaved={setShowFreeSessions} /> : null}
+      {view === "settings" ? <Settings humanName={humanName} projects={projects} connections={connections} dispatchEnabled={dispatchEnabled} onSaved={onHumanName} onProjectsChanged={() => setRevision((value) => value + 1)} onExpired={onExpired} onFreeSessionSaved={setShowFreeSessions} onDispatchSaved={setDispatchEnabled} /> : null}
     </AppShell>
   );
 }

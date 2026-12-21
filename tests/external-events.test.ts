@@ -899,6 +899,7 @@ describe("external events", () => {
     const auth = await login(desk.app, desk.passphrase);
     const connectionId = await connect(desk, auth);
     const project = await makeProject(desk, auth, "竞态", connectionId);
+    expect((await human(desk, auth, "PATCH", `/api/projects/${project}`, { defaultConnectionId: null, defaultCwd: "" })).status).toBe(200);
     const templateId = await makeTemplate(desk, auth);
     expect((await human(desk, auth, "PATCH", `/api/projects/${project}`, { defaultTemplateId: templateId })).status).toBe(200);
 

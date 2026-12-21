@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Select } from "@/components/ui/select";
 import { useLanguage, useTranslator } from "@/lib/language";
-import { locateModel } from "@/lib/model-catalog";
+import { locateModel, sortThinkingOptionsHighToLow } from "@/lib/model-catalog";
 import { catalogMismatches } from "./draft";
 import type { CandidateDraft, Catalog } from "./types";
 
@@ -42,7 +42,7 @@ export function CandidateRow({
   const language = useLanguage(), t = useTranslator();
   const located = locateModel(catalog, candidate.provider);
   const modeKnown = located.provider?.modes.some((mode) => mode.id === candidate.modeId) ?? false;
-  const thinkingOptions = located.model?.thinkingOptions ?? [];
+  const thinkingOptions = sortThinkingOptionsHighToLow(located.model?.thinkingOptions ?? []);
   const thinkingKnown = thinkingOptions.some((option) => option.id === candidate.thinkingOptionId);
   const mismatches = importing ? catalogMismatches(catalog, candidate, language) : [];
   return (

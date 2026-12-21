@@ -382,6 +382,7 @@ describe("board start request", () => {
   function project(): ProjectDto {
     return {
       id: "prj_1", name: "北窗", summary: "", defaultTemplateId: null, defaultConnectionId: null, defaultCwd: "",
+      defaultModelCandidates: [], defaultPromptTemplate: "",
       maxConcurrency: 1, worktreeBase: null, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
       isDefault: false,
       worktreeEnabled: true,

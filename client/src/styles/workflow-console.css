@@ -43,6 +43,7 @@
 }
 .workflow-controls .start-workflow > .note { grid-column:1 / -1; }
 .workflow-controls .start-workflow > .bound-start { grid-column:1 / -1; justify-content:flex-start; }
+.workflow-controls .start-workflow > :is(.execution-mode-line, .ui-disclosure, .detail-actions) { grid-column:1 / -1; }
 .workflow-controls button { max-width:100%; height:auto; min-height:32px; padding-block:5px; white-space:normal; }
 .workflow-controls .workflow-summary { min-height:0; }
 .workflow-intervention { width:min(100%, 560px); border-inline-start:1px solid hsl(var(--border)); padding-inline-start:10px; }

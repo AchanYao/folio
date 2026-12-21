@@ -2,9 +2,11 @@ import { newId } from "../crypto.js";
 import type { FolioStore } from "../store/index.js";
 import type { TaskStageRow } from "../store/workflow.js";
 import type { TaskRow } from "../store/tasks.js";
+import type { ModelCandidate } from "@shared/dto/connection.js";
 import { httpError } from "../errors.js";
 import { redactSensitiveText } from "../redact.js";
 import { buildTaskRow } from "./tasks/factory.js";
+import { buildDirectRunStageInput, directRunStageEnvError, hasProjectDirectRunEnv, projectDefaultModelCandidates } from "./project-direct-run.js";
 
 const MAX_CHILDREN = 20;
 
@@ -39,16 +41,22 @@ export function insertSpawnedChildren(
   tasks: ChildTaskSpec[],
   secrets: readonly string[],
   at: string,
+  autoModels: readonly ModelCandidate[] = [],
 ): { ids: string[]; commentId: string } {
   const project = store.tasks.getProject(parent.project_id);
   if (!project) throw httpError(404, "not_found", "project.not_found");
   const ids: string[] = [];
   for (const spec of tasks) {
     const templateId = spec.templateId ?? project.default_template_id;
-    if (!templateId) {
+    const directRun = !templateId && hasProjectDirectRunEnv(store, project);
+    if (!templateId && !directRun) {
       throw httpError(400, "no_template", "task_event.child_template_missing");
     }
-    store.workflow.requireTaskTemplate(templateId);
+    const directCandidates = directRun
+      ? (projectDefaultModelCandidates(project).length > 0 ? projectDefaultModelCandidates(project) : autoModels)
+      : [];
+    if (directRun && directCandidates.length === 0) throw directRunStageEnvError(["model"]);
+    if (templateId) store.workflow.requireTaskTemplate(templateId);
     const id = newId("tsk");
     store.tasks.insertTask(buildTaskRow({
       id,
@@ -59,11 +67,15 @@ export function insertSpawnedChildren(
       owner_name: parent.owner_name,
       owner_agent_key: parent.owner_agent_key,
       reviewer_name: parent.reviewer_name,
-      template_id: templateId,
+      template_id: templateId ?? null,
       created_at: at,
       updated_at: at,
     }));
-    store.workflow.bindTaskTemplate(id, templateId, at);
+    if (templateId) {
+      store.workflow.bindTaskTemplate(id, templateId, at);
+    } else {
+      store.workflow.insertCustomTaskStages(id, [buildDirectRunStageInput(project, project.worktree_enabled === 1, directCandidates)], at);
+    }
     store.tasks.insertTaskLink({
       id: newId("lnk"),
       source_task_id: parent.id,

@@ -87,6 +87,8 @@ function project(): ProjectDto {
     defaultTemplateId: null,
     defaultConnectionId: null,
     defaultCwd: "",
+    defaultModelCandidates: [],
+    defaultPromptTemplate: "",
     maxConcurrency: 0,
     isDefault: false,
     worktreeBase: null,

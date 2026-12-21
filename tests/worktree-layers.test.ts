@@ -259,7 +259,7 @@ describe("worktree three-layer settings", () => {
     const unbound = await makeTask(desk, auth, projectId, "失败启动", { worktreeEnabled: true, worktreeBase: "origin/keep" });
     const failed = await json(desk, auth, "POST", `/api/tasks/${unbound}/start`, { worktreeEnabled: false, worktreeBase: "origin/other" });
     expect(failed.status).toBe(400);
-    expect((await errorOf(failed)).code).toBe("no_template");
+    expect((await errorOf(failed)).code).toBe("stage_env_missing");
     expect(await taskOf(desk, auth, unbound)).toMatchObject({ worktreeEnabled: true, worktreeBase: "origin/keep", workflowState: "idle" });
 
     const stageToken = session.creates[0]?.options.env?.FOLIO_TOKEN;

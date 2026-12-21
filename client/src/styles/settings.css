@@ -107,19 +107,51 @@
   box-shadow: inset 2px 0 0 hsl(var(--primary));
 }
 #settings-scheduling { scroll-margin-top: 12px; }
+#settings-dispatch { scroll-margin-top: 12px; }
+.settings-panel .settings-row + .settings-row { border-top: 1px solid hsl(var(--border)); }
+.settings-dispatch-row { grid-template-columns: minmax(0, 1fr) minmax(0, 24rem); }
+.settings-dispatch-row .settings-row-controls { width: 100%; justify-items: stretch; }
+.settings-dispatch-row.settings-dispatch-models-row { grid-template-columns: minmax(0, 1fr); }
+.settings-dispatch-row .settings-control { width: 100%; justify-content: flex-end; }
+.settings-dispatch-row .settings-control input:not([type="radio"]):not([type="checkbox"]) { width: 100%; }
+.settings-dispatch-row .settings-control > .ui-select { width: 100%; max-width: 100%; }
+.settings-dispatch-row .model-candidate-row .ui-select { width: 100%; max-width: 100%; }
+.settings-dispatch-row .model-candidates { width: 100%; }
+.settings-dispatch-row .model-candidates > .tiny { text-align: left; }
+.settings-dispatch-prompt-row { grid-template-columns: minmax(0, 1fr) minmax(0, 24rem); }
+.settings-dispatch-prompt { justify-items: stretch; width: 100%; }
+.settings-dispatch-prompt textarea { width: 100%; }
+.settings-dispatch-actions .settings-row-copy { min-height: 1px; }
+.dispatch-prompt-preview {
+  margin: 0;
+  min-width: 0;
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 12px/1.5 var(--mono);
+  color: hsl(var(--foreground));
+}
 @media (max-width: 640px) {
   .settings-row,
   .settings-limit-row { grid-template-columns: minmax(0, 1fr); }
+  .settings-dispatch-prompt-row { grid-template-columns: minmax(0, 1fr); }
   .settings-row-controls,
   .settings-row-controls .field-error { justify-items: stretch; justify-self: stretch; max-width: none; }
   .settings-control { flex-wrap: nowrap; justify-content: flex-start; width: 100%; }
+  .settings-dispatch-row .settings-control { flex-wrap: wrap; }
+  .settings-dispatch-row .settings-row-controls,
+  .settings-dispatch-prompt { width: 100%; }
   .settings-control :is(input:not([type="radio"]):not([type="checkbox"]), select) { flex: 1 1 auto; width: auto; min-width: 0; }
   .settings-limit-row .settings-control input[type="number"] { flex: 0 0 5.5rem; width: 5.5rem; }
 }
 @media (max-width: 960px), (any-pointer: coarse) {
   .settings-page .settings-save,
   .settings-page .settings-choice,
-  .settings-page .settings-control input:not([type="radio"]):not([type="checkbox"]) { min-height: 44px; }
+  .settings-page .settings-control input:not([type="radio"]):not([type="checkbox"]),
+  .settings-page #settings-dispatch textarea,
+  .settings-page #settings-dispatch .ui-disclosure-summary,
+  .settings-page #settings-dispatch .model-candidate-row button,
+  .settings-page #settings-dispatch .model-candidates-actions button { min-height: 44px; }
 }
 .settings-scheduling-summary { display: grid; gap: 8px; min-width: 0; }
 

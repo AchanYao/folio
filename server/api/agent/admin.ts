@@ -19,7 +19,7 @@ import type { PaseoBridge } from "../../paseo/bridge.js";
 import { redactSensitiveText } from "../../redact.js";
 import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "../../storage/attachments.js";
 import { bindPortableStages } from "../../template-stage-bind.js";
-import { parseExpectedMaxConcurrency, parseProjectWorktreeEnabled, parseWorktreeBase, rejectRetiredSchedulingPolicy } from "../../project-fields.js";
+import { parseExpectedMaxConcurrency, parseProjectModelCandidates, parseProjectPromptTemplate, parseProjectWorktreeEnabled, parseWorktreeBase, rejectRetiredSchedulingPolicy } from "../../project-fields.js";
 import { deletedTemplateOrThrow, type TemplateDeleteAudit, type TemplateDeleteResult } from "../../template-deletion.js";
 import type { TemplateChangeAudit } from "../../admin-audit.js";
 import { parsePriorityFilter } from "../../priority.js";
@@ -49,6 +49,8 @@ export function createProject(store: FolioStore, body: Record<string, unknown>) 
     max_concurrency: concurrencyOf(body.maxConcurrency),
     worktree_base: parseWorktreeBase(body.worktreeBase) ?? null,
     worktree_enabled: parseProjectWorktreeEnabled(body.worktreeEnabled) ?? 1,
+    default_model_candidates_json: JSON.stringify(parseProjectModelCandidates(body.defaultModelCandidates) ?? []),
+    default_prompt_template: parseProjectPromptTemplate(body.defaultPromptTemplate) ?? "",
     created_at: now,
     updated_at: now,
   };
@@ -66,6 +68,8 @@ export async function updateProject(opts: AdminOptions, id: string, body: Record
   const defaultCwd = body.defaultCwd === undefined ? undefined : text(body.defaultCwd, "默认目录", 0, 2000);
   const worktreeBase = parseWorktreeBase(body.worktreeBase);
   const worktreeEnabled = parseProjectWorktreeEnabled(body.worktreeEnabled);
+  const defaultModelCandidates = parseProjectModelCandidates(body.defaultModelCandidates);
+  const defaultPromptTemplate = parseProjectPromptTemplate(body.defaultPromptTemplate);
   const expectedMaxConcurrency = parseExpectedMaxConcurrency(body.expectedMaxConcurrency);
   const requestedMaxConcurrency = body.maxConcurrency === undefined ? undefined : concurrencyOf(body.maxConcurrency);
   const current = store.tasks.getProject(id);
@@ -86,6 +90,8 @@ export async function updateProject(opts: AdminOptions, id: string, body: Record
       max_concurrency: requestedMaxConcurrency === undefined ? fresh.max_concurrency : requestedMaxConcurrency,
       worktree_base: worktreeBase,
       worktree_enabled: worktreeEnabled,
+      default_model_candidates_json: defaultModelCandidates === undefined ? fresh.default_model_candidates_json : JSON.stringify(defaultModelCandidates),
+      default_prompt_template: defaultPromptTemplate === undefined ? fresh.default_prompt_template : defaultPromptTemplate,
       updated_at: now,
     });
     const row = store.tasks.getProject(fresh.id);

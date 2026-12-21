@@ -1,4 +1,5 @@
 import { httpError } from "./errors.js";
+import type { ModelCandidate } from "@shared/dto/connection.js";
 
 /** Project bodies no longer carry a scheduling rule. An explicit value is a mistake, not a default. */
 export function rejectRetiredSchedulingPolicy(body: Record<string, unknown>): void {
@@ -84,4 +85,54 @@ export function effectiveWorktreeBase(
   project: { worktree_base: string | null } | null | undefined,
 ): string | null {
   return task.worktree_base || project?.worktree_base || null;
+}
+
+const MAX_PROJECT_MODELS = 16;
+
+/** `undefined` keeps the stored pool; `[]` clears it. */
+export function parseProjectModelCandidates(value: unknown): ModelCandidate[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throw httpError(400, "bad_field", "project.model_candidates_list");
+  if (value.length > MAX_PROJECT_MODELS) throw httpError(400, "bad_field", "project.model_candidates_too_many");
+  const seen = new Set<string>();
+  return value.map((item) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      throw httpError(400, "bad_field", "project.model_candidate_invalid");
+    }
+    const record = item as { provider?: unknown; modeId?: unknown; thinkingOptionId?: unknown };
+    if (typeof record.provider !== "string" || !record.provider.trim()) {
+      throw httpError(400, "bad_field", "project.model_candidate_provider");
+    }
+    const provider = record.provider.trim();
+    const slash = provider.indexOf("/");
+    if (slash <= 0 || !provider.slice(0, slash).trim() || !provider.slice(slash + 1).trim()) {
+      throw httpError(400, "bad_field", "project.model_candidate_provider");
+    }
+    const candidate: ModelCandidate = {
+      provider,
+      modeId: nullableCandidateText(record.modeId),
+      thinkingOptionId: nullableCandidateText(record.thinkingOptionId),
+    };
+    const key = `${candidate.provider}\0${candidate.modeId ?? ""}\0${candidate.thinkingOptionId ?? ""}`;
+    if (seen.has(key)) throw httpError(400, "bad_field", "project.model_candidate_duplicate");
+    seen.add(key);
+    return candidate;
+  });
+}
+
+/** `undefined` keeps the stored prompt; `""` or `null` clears it. */
+export function parseProjectPromptTemplate(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return "";
+  if (typeof value !== "string") throw httpError(400, "bad_field", "project.prompt_template_text");
+  if (value.length > 20000) throw httpError(400, "bad_field", "project.prompt_template_long");
+  return value;
+}
+
+function nullableCandidateText(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") throw httpError(400, "bad_field", "project.model_candidate_invalid");
+  const trimmed = value.trim();
+  if (trimmed.length > 2000) throw httpError(400, "bad_field", "project.model_candidate_invalid");
+  return trimmed || null;
 }

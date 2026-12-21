@@ -29,6 +29,7 @@ const createdAt = "2026-11-30T00:00:00.000Z";
 function project(id: string, name: string, defaultTemplateId: string | null): ProjectDto {
   return {
     id, name, summary: "", defaultTemplateId, defaultConnectionId: null, defaultCwd: "",
+    defaultModelCandidates: [], defaultPromptTemplate: "",
     maxConcurrency: 0, worktreeBase: null, createdAt, updatedAt: createdAt,
     isDefault: false,
     worktreeEnabled: true,
@@ -663,8 +664,11 @@ describe("default immediate start when creating a task", () => {
     await openTaskDialog("新建任务");
     expect(dialog()!.querySelector('select[aria-label="worktree 基线分支"]')).toBeNull();
     await save("待启动新任务");
-    await expectOpened(false);
+    await expectOpened(true);
     expect(requests.find((item) => item.method === "POST" && item.url === "/api/tasks")?.body).toMatchObject({
+      worktreeEnabled: null, worktreeBase: null,
+    });
+    expect(requests.find((item) => item.url === "/api/tasks/tsk_new/start")?.body).toEqual({
       worktreeEnabled: null, worktreeBase: null,
     });
     expect(requests.some((item) => item.url.includes("/branches"))).toBe(false);

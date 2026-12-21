@@ -159,6 +159,8 @@ export function applyBaseSchema(db: Database.Database): void {
         max_concurrency INTEGER NOT NULL DEFAULT 0,
         worktree_base TEXT,
         worktree_enabled INTEGER NOT NULL DEFAULT 1,
+        default_model_candidates_json TEXT NOT NULL DEFAULT '[]',
+        default_prompt_template TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -271,6 +273,7 @@ export function applyBaseSchema(db: Database.Database): void {
         connection_id TEXT PRIMARY KEY REFERENCES connections(id) ON DELETE CASCADE,
         endpoint_generation INTEGER NOT NULL,
         providers_json TEXT,
+        profiles_json TEXT,
         fetched_at TEXT,
         source_seq INTEGER NOT NULL DEFAULT 0,
         issued_seq INTEGER NOT NULL DEFAULT 0

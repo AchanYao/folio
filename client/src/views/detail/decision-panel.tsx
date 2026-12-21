@@ -138,6 +138,7 @@ export function DecisionPanel({
   error,
   templates,
   templateResource,
+  dispatchEnabled = true,
   onAct,
   openRejectDraft,
   onOpenTask,
@@ -165,6 +166,7 @@ export function DecisionPanel({
   error: DisplayText | null;
   templates: WorkflowTemplateDto[];
   templateResource?: { loaded: boolean; error: DisplayText | null };
+  dispatchEnabled?: boolean;
   onAct: (path: string, body?: unknown, handoffTarget?: string) => Promise<void>;
   openRejectDraft: (preferCurrent: boolean) => void;
   onOpenTask: (id: string) => void;
@@ -276,6 +278,7 @@ export function DecisionPanel({
             templates={templates}
             templatesReady={templateResource ? templateResource.loaded && !templateResource.error : true}
             projectDefaultTemplateId={projectDefaultTemplateId}
+            dispatchEnabled={dispatchEnabled}
             project={project}
             stages={stages}
             primary={visiblePrimary}

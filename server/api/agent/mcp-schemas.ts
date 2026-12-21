@@ -74,11 +74,11 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
   get_setup_context: schema("读取初始化方案所需的宿主机、已有项目、已有流程和当前方案。不含密码、配对密钥或凭据地址。阶段令牌仅在开启提交权限时可用，可以省略 taskId。", {
     taskId: field("string", "任务 id。阶段令牌可省略，传入则必须是本任务"),
   }),
-  submit_setup_proposal: schema("提交初始化方案草稿，供负责人在网页上确认后创建。不会创建项目或流程。templateKey 与 existingTemplateId 不能同时传入，运行时校验。阶段令牌仅在开启提交权限时可用。", {
+  submit_setup_proposal: schema("提交初始化方案草稿，供负责人在网页上确认后创建。不会立即创建项目或流程。预制初始化任务只提交 templates，不可提交非空 projects；projects 可省略。templateKey 与 existingTemplateId 不能同时传入，运行时校验。阶段令牌仅在开启提交权限时可用。", {
     taskId: field("string", "任务 id。阶段令牌可省略，传入则必须是本任务"),
     summary: field("string", "方案说明，0 到 2000 字"),
     templates: field("array", "建议新建的流程，0 到 30 项。与 projects 合计至少 1 项", { items: field("object", "流程项") }),
-    projects: field("array", "建议导入的项目，0 到 50 项。与 templates 合计至少 1 项", { items: field("object", "项目项") }),
+    projects: field("array", "建议导入的项目，0 到 50 项，可省略；预制初始化任务必须省略或传空列表。与 templates 合计至少 1 项", { items: field("object", "项目项") }),
   }),
   get_task_comments: schema("按 id 读取评论原文，或分页读取更早的评论；可按语义类型、状态、作用域与未闭环筛选。阶段令牌可以省略 taskId。", {
     taskId: field("string", "任务 id"),
@@ -209,7 +209,29 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     schedulingPolicy: { type: "string", enum: ["continue_current", "earlier_first"], description: "continue_current 为当前任务优先续跑；earlier_first 为先提交的任务优先。" },
     version: field("number", "当前版本，非负整数"),
   }, ["schedulingPolicy", "version"]),
-  create_project: schema("创建项目。仅 admin。", { name: field("string", "项目名"), summary: field("string", "简介"), defaultTemplateId: field("string", "默认模板"), defaultConnectionId: field("string", "默认连接"), defaultCwd: field("string", "默认工作目录"), worktreeBase: field(["string", "null"], "worktree 基线分支。省略表示不指定；空字符串或 null 表示不指定。原样保存，不校验 ref 是否存在"), worktreeEnabled: field("boolean", "是否默认启用 worktree。省略为 true。关闭不清空已保存的基线"), maxConcurrency: field("number", "并发上限") }, ["name"]),
+  create_project: schema("创建项目。仅 admin。非默认项目可只配默认宿主机、目录与默认模型实现无模板单阶段执行。", {
+    name: field("string", "项目名"),
+    summary: field("string", "简介"),
+    defaultTemplateId: field("string", "默认模板"),
+    defaultConnectionId: field("string", "默认连接"),
+    defaultCwd: field("string", "默认工作目录"),
+    defaultModelCandidates: field("array", "项目默认模型候选池，0 到 16 项。省略创建时为空", {
+      items: {
+        type: "object",
+        description: "候选模型",
+        properties: {
+          provider: { type: "string", description: "provider/model" },
+          modeId: { type: "string", description: "模式，可省略" },
+          thinkingOptionId: { type: "string", description: "思考档，可省略" },
+        },
+        required: ["provider"],
+      },
+    }),
+    defaultPromptTemplate: field(["string", "null"], "可选项目默认执行指令，0 到 20000 字符；省略或 null 为空。留空时不额外注入默认提示词"),
+    worktreeBase: field(["string", "null"], "worktree 基线分支。省略表示不指定；空字符串或 null 表示不指定。原样保存，不校验 ref 是否存在"),
+    worktreeEnabled: field("boolean", "是否默认启用 worktree。省略为 true。关闭不清空已保存的基线"),
+    maxConcurrency: field("number", "并发上限"),
+  }, ["name"]),
   update_project: schema("更新项目。仅 admin。id 与 projectId 至少填一个，运行时校验。", {
     id: field("string", "项目 id"),
     projectId: field("string", "项目 id，与 id 同义"),
@@ -218,6 +240,19 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     defaultTemplateId: field("string", "默认模板，空字符串表示清除"),
     defaultConnectionId: field("string", "默认连接，空字符串表示清除"),
     defaultCwd: field("string", "默认工作目录"),
+    defaultModelCandidates: field("array", "项目默认模型候选池，0 到 16 项。省略保留，传空列表清空", {
+      items: {
+        type: "object",
+        description: "候选模型",
+        properties: {
+          provider: { type: "string", description: "provider/model" },
+          modeId: { type: "string", description: "模式，可省略" },
+          thinkingOptionId: { type: "string", description: "思考档，可省略" },
+        },
+        required: ["provider"],
+      },
+    }),
+    defaultPromptTemplate: field(["string", "null"], "项目默认执行指令，0 到 20000 字符；省略保留，空字符串或 null 清空"),
     worktreeBase: field(["string", "null"], "worktree 基线分支。省略表示不改；空字符串或 null 表示不指定。原样保存，不校验 ref 是否存在"),
     worktreeEnabled: field("boolean", "是否默认启用 worktree。省略表示不改。关闭不清空已保存的基线"),
     maxConcurrency: field("number", "并发上限，0 表示不限制"),
@@ -254,7 +289,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     templateId: field(["string", "null"], "拟用模板 id。省略或留空时，启动时跟随项目默认"),
     acceptanceCriteria: field("string", `验收标准，0 到 4000 字。${TASK_CARD_FIELD}`),
     nextAction: field("string", "下一步，0 到 500 字"),
-    autoStart: field("boolean", "为 true 时立即尝试绑定和启动流程；没有模板则 started 为 false"),
+    autoStart: field("boolean", "为 true 时立即尝试启动：显式模板或项目默认模板走多阶段；默认项目开启自动分发时进入任务分发；配置了有效默认宿主机与工作目录的项目按单阶段直接执行（未配置默认模型时自动选模）；都没有则 started 为 false"),
     stages: field("array", "启动时的自定义阶段。与非空 templateId、stagePatches 互斥。仅 autoStart 为 true 时有效", { items: STAGE_ITEM }),
     stagePatches: field("array", "启动时按模板阶段 id 打的补丁。与 stages 互斥；空列表等于不传", { items: field("object", "流程补丁") }),
     reason: field("string", "定制原因，1 到 4000 字，可省略"),
@@ -283,7 +318,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     worktreeBase: field(["string", "null"], "仅未绑定且未启动的任务可改。空字符串或 null 跟随项目当前基线"),
     priority: field("string", "任务优先级：urgent、high、medium、low 或 none"),
   }, ["taskId"]),
-  start_workflow: schema("绑定并启动任务流程。仅 admin。可传自定义 stages，或 templateId 加 stagePatches。", {
+  start_workflow: schema("绑定并启动任务流程。仅 admin。可传自定义 stages，或 templateId 加 stagePatches；无模板时按项目默认执行环境单阶段直接执行，默认项目开启自动分发时进入任务分发。", {
     taskId: field("string", "任务 id"),
     templateId: field("string", "可覆盖未绑定任务的模板偏好与项目默认"),
     stages: field("array", "自定义阶段。与非空 templateId、stagePatches 互斥", { items: STAGE_ITEM }),
@@ -435,7 +470,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     enabled: field("boolean", "是否对缺省入口任务启用自动分发"),
     connectionId: field(["string", "null"], "分发阶段默认宿主机连接，null 表示自动探测"),
     cwd: field("string", "分发阶段工作目录，0 到 2000 字符"),
-    modelCandidates: field("array", "分发阶段模型候选池，最多 16 项", {
+    modelCandidates: field("array", "分发阶段模型候选池，最多 16 项；每项可带 connectionId 绑定宿主机", {
       items: {
         type: "object",
         description: "候选模型",
@@ -443,6 +478,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
           provider: { type: "string", description: "provider/model" },
           modeId: { type: "string", description: "模式，可省略" },
           thinkingOptionId: { type: "string", description: "思考档，可省略" },
+          connectionId: { type: "string", description: "归属宿主机 id，可省略" },
         },
         required: ["provider"],
       },

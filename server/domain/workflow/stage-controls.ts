@@ -2,7 +2,10 @@ import { httpError } from "../../errors.js";
 import { publishComment } from "../../events/bus.js";
 import type { FolioStore } from "../../store/index.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
+import type { ProjectRow } from "../../store/tasks.js";
+import type { ModelCandidate } from "@shared/dto/connection.js";
 import { insertSpawnedChildren, parseChildTaskBody } from "../child-tasks.js";
+import { hasProjectDirectRunEnv, projectDefaultModelCandidates } from "../project-direct-run.js";
 import { buildWaitRows, parseStageWaitBody } from "../stage-waits.js";
 import { assertTaskNotClosed } from "../task-closure.js";
 import {
@@ -36,6 +39,7 @@ export type StageControlsHost = {
   spawnAgent(run: StageRunRow, token: string): Promise<void>;
   deliverDueDelay(taskId: string, runId: string): Promise<void>;
   startWorkflow(taskId: string, actor: WorkflowActor): Promise<void>;
+  resolveProjectModels(project: ProjectRow, connectionId?: string | null): Promise<ModelCandidate[]>;
 };
 
 export type StageControlsDeps = { store: FolioStore; host: StageControlsHost };
@@ -156,6 +160,14 @@ export class StageControls {
     const parent = requireTask(store, taskId);
     const parsed = parseChildTaskBody(body, parent.project_id);
     const now = this.deps.host.stamp();
+    const project = store.tasks.getProject(parent.project_id);
+    const needsDirectModels = Boolean(project && !project.default_template_id
+      && hasProjectDirectRunEnv(store, project)
+      && projectDefaultModelCandidates(project).length === 0
+      && parsed.tasks.some((item) => !item.templateId));
+    const autoModels = needsDirectModels && project
+      ? await this.deps.host.resolveProjectModels(project, project.default_connection_id)
+      : [];
     const created = store.transaction(() => {
       const task = requireTask(store, taskId);
       assertTaskNotClosed(task);
@@ -181,7 +193,7 @@ export class StageControls {
       if (last && stage.id === last.id && parsed.tasks.some((item) => item.waitForCompletion)) {
         throw httpError(400, "last_stage", "workflow.child_last_stage");
       }
-      const spawned = insertSpawnedChildren(store, task, stage, run.id, actor.name, parsed.tasks, this.deps.host.knownSecrets(), now);
+      const spawned = insertSpawnedChildren(store, task, stage, run.id, actor.name, parsed.tasks, this.deps.host.knownSecrets(), now, autoModels);
       recordActivity(store, task.id, actor, "child_tasks_spawned", `创建了 ${spawned.ids.length} 个子任务。`, now);
       return spawned;
     });

@@ -2,26 +2,22 @@ import { display, message, type DisplayText } from "@/lib/messages";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { notify, usePending } from "@/components/ui/feedback";
 import { Fragment, useEffect, useRef, useState } from "react";
-import type { FormEvent, ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { InboxItemDto } from "@shared/dto/inbox";
 import type { ProjectDto } from "@shared/dto/task";
-import type { SchedulingPolicy } from "@shared/vocab";
 import type { WorkflowTemplateDto } from "@shared/dto/workflow";
 import { TASK_STATUSES } from "@shared/vocab";
 import { Button } from "@/components/ui/button";
 import { OnboardingBanner } from "@/components/onboarding-banner";
 import { Dialog } from "@/components/ui/dialog";
-import { ConstraintField, Field } from "@/components/ui/field";
-import { Select } from "@/components/ui/select";
-import { WorktreeBaseField } from "@/components/worktree-base-field";
 import { ApiError, api } from "@/lib/api";
-import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
 import { formatWaitDuration, formatWhen } from "@/lib/format";
 import { errorText, inboxBadge } from "@/lib/labels";
+import { resolveProjectExecutionMode } from "@/lib/dispatch-settings";
 import { enableNotifications, notificationPermission, notificationsEnabled, type NotificationPermissionState } from "@/lib/notifications";
-import { worktreeBasePatch } from "@/lib/worktree-base-patch";
 import { sortInbox, type InboxSort } from "@/lib/inbox-session";
+import { ProjectEditor } from "@/features/overview/project-editor";
 
 const inboxSorts = { priority: "inboxPriority", waiting: "inboxLongestWait", impact: "inboxMostBlocked" } as const;
 type InboxListEntry = { item: InboxItemDto; handled: boolean; departed: boolean };
@@ -38,6 +34,7 @@ export function Overview({
   projects,
   templates,
   templatesLoaded = true,
+  dispatchEnabled = true,
   onEditingChange,
   inbox,
   connections,
@@ -47,6 +44,7 @@ export function Overview({
   onOpenStatus,
   onOpenAgents,
   onOpenScheduling,
+  onOpenDispatchSettings,
   onNewProject,
   onProjectDeleted,
   onChanged,
@@ -56,6 +54,7 @@ export function Overview({
   projects: ProjectDto[];
   templates: WorkflowTemplateDto[];
   templatesLoaded?: boolean;
+  dispatchEnabled?: boolean;
   onEditingChange?: (editing: boolean) => void;
   inbox: InboxItemDto[];
   connections: ConnectionDto[];
@@ -65,6 +64,7 @@ export function Overview({
   onOpenStatus: (status: string) => void;
   onOpenAgents: () => void;
   onOpenScheduling: () => void;
+  onOpenDispatchSettings?: () => void;
   onNewProject: () => void;
   onProjectDeleted?: (id: string) => void;
   onChanged: () => void;
@@ -237,7 +237,7 @@ export function Overview({
               <thead>
                 <tr>
                   <th>{t("project")}</th>
-                  <th>{t("defaultTemplate")}</th>
+                  <th>{t("defaultExecutionMode")}</th>
                   <th>{t("concurrency")}</th>
                   <th>{t("inProgress")}</th>
                   <th>{t("awaitingAcceptance")}</th>
@@ -245,7 +245,12 @@ export function Overview({
                 </tr>
               </thead>
               <tbody>
-                {projects.map((project) => (
+                {projects.map((project) => {
+                  const mode = resolveProjectExecutionMode(project, dispatchEnabled);
+                  const templateName = project.defaultTemplateId
+                    ? names.get(project.defaultTemplateId) ?? (templatesLoaded ? t("templateWasDeleted") : t("templateNotLoaded"))
+                    : null;
+                  return (
                   <tr key={project.id}>
                     <td>
                       <div className="chips">
@@ -254,7 +259,7 @@ export function Overview({
                       </div>
                       <div className="tiny">{project.summary || t("noSummary")}</div>
                     </td>
-                    <td><span className="project-cell-label">{t("template")} </span>{project.defaultTemplateId ? names.get(project.defaultTemplateId) ?? (templatesLoaded ? t("templateWasDeleted") : t("templateNotLoaded")) : t("notSet")}</td>
+                    <td><span className="project-cell-label">{t("executionMode")} </span>{templateName ?? (mode.kind === "dispatch" ? t("executionModeAutoDispatch") : mode.kind === "direct" ? (mode.model ? t("executionModeDirectWithModel", mode.model) : t("executionModeDirect")) : t("notSet"))}</td>
                     <td><span className="project-cell-label">{t("concurrency")} </span>{project.maxConcurrency === 0 ? t("unlimited") : project.maxConcurrency}</td>
                     <td><span className="project-cell-label">{t("inProgress")} </span>{project.counts.in_progress}</td>
                     <td><span className="project-cell-label">{t("awaitingAcceptance")} </span>{project.counts.awaiting_review}</td>
@@ -265,7 +270,8 @@ export function Overview({
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -305,6 +311,7 @@ export function Overview({
         onClose={() => setEditing(null)}
         onSaved={() => { setEditing(null); onChanged(); }}
         onOpenScheduling={onOpenScheduling}
+        onOpenDispatchSettings={onOpenDispatchSettings}
         onRequestDelete={(project, trigger) => {
           deleteTriggerRef.current = trigger;
           setRestoreEditor(project);
@@ -390,196 +397,6 @@ function InboxRow({ item, now, onOpenTask, handled = false, departed = false, se
         </span>
       ) : null}
     </button>
-  );
-}
-
-function ProjectEditor({
-  project,
-  templates,
-  templatesLoaded,
-  connections,
-  focusDeleteButton,
-  deleteButtonRef,
-  onFocusedDelete,
-  onClose,
-  onSaved,
-  onOpenScheduling,
-  onRequestDelete,
-}: {
-  project: ProjectDto | null;
-  templates: WorkflowTemplateDto[];
-  templatesLoaded: boolean;
-  connections: ConnectionDto[];
-  focusDeleteButton: boolean;
-  deleteButtonRef: { current: HTMLButtonElement | null };
-  onFocusedDelete: () => void;
-  onClose: () => void;
-  onSaved: () => void;
-  onOpenScheduling: () => void;
-  onRequestDelete: (project: ProjectDto, trigger: HTMLElement) => void;
-}) {
-  const language = useLanguage();
-  const t = useTranslator();
-  const [error, setError] = useState<DisplayText | null>(null);
-  const [templateId, setTemplateId] = useState(project?.defaultTemplateId ?? "");
-  const [connectionId, setConnectionId] = useState(project?.defaultConnectionId ?? "");
-  const [defaultCwd, setDefaultCwd] = useState(project?.defaultCwd ?? "");
-  const [worktreeBase, setWorktreeBase] = useState(project?.worktreeBase ?? "");
-  const [worktreeEnabled, setWorktreeEnabled] = useState(project?.worktreeEnabled !== false);
-  const [globalRule, setGlobalRule] = useState<SchedulingPolicy | "loading" | "unavailable">("loading");
-  const op = usePending();
-  const worktreeBaseTouched = useRef(false);
-  const worktreeEnabledTouched = useRef(false);
-  const [cwdCatalog, setCwdCatalog] = useState<{ connectionId: string; projects: CatalogProject[]; error?: DisplayText }>({ connectionId: "", projects: [] });
-  const catalogSeq = useRef(0);
-  const keepCwd = useRef(true);
-  useEffect(() => {
-    setTemplateId(project?.defaultTemplateId ?? "");
-  }, [project?.id, project?.defaultTemplateId]);
-  useEffect(() => {
-    setConnectionId(project?.defaultConnectionId ?? "");
-    setDefaultCwd(project?.defaultCwd ?? "");
-    setWorktreeBase(project?.worktreeBase ?? "");
-    setWorktreeEnabled(project?.worktreeEnabled !== false);
-    worktreeBaseTouched.current = false;
-    worktreeEnabledTouched.current = false;
-    keepCwd.current = true;
-  }, [project?.id, project?.defaultConnectionId, project?.defaultCwd, project?.worktreeBase, project?.worktreeEnabled]);
-  useEffect(() => {
-    if (!project) return;
-    let stop = false;
-    setGlobalRule("loading");
-    api.request<{ schedulingPolicy?: unknown }>("/api/settings/scheduling").then((payload) => {
-      if (stop) return;
-      setGlobalRule(payload.schedulingPolicy === "earlier_first" ? "earlier_first" : payload.schedulingPolicy === "continue_current" ? "continue_current" : "unavailable");
-    }).catch(() => {
-      if (!stop) setGlobalRule("unavailable");
-    });
-    return () => { stop = true; };
-  }, [project?.id]);
-  useEffect(() => {
-    const requested = connectionId;
-    const ticket = catalogSeq.current + 1;
-    catalogSeq.current = ticket;
-    if (keepCwd.current) keepCwd.current = false;
-    else setDefaultCwd("");
-    if (!requested) {
-      setCwdCatalog({ connectionId: "", projects: [] });
-      return;
-    }
-    setCwdCatalog({ connectionId: requested, projects: [] });
-    api.request<{ projects?: CatalogProject[]; workspaces?: Array<{ id?: string; cwd: string; title?: string | null }> }>(`/api/connections/${requested}/catalog`).then((payload) => {
-      if (ticket !== catalogSeq.current) return;
-      setCwdCatalog({ connectionId: requested, projects: catalogProjects(payload) });
-    }).catch((err: unknown) => {
-      if (ticket !== catalogSeq.current) return;
-      setCwdCatalog({ connectionId: requested, projects: [], error: errorText(err) });
-    });
-  }, [connectionId]);
-  const cwdProjects = cwdCatalog.connectionId === connectionId ? cwdCatalog.projects : [];
-  const catalogError = cwdCatalog.connectionId === connectionId ? cwdCatalog.error : undefined;
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!project || !op.begin()) return;
-    setError(null);
-    const form = new FormData(event.currentTarget);
-    const templateId = String(form.get("defaultTemplateId") ?? "");
-    const connectionId = String(form.get("defaultConnectionId") ?? "");
-    try {
-      await api.request(`/api/projects/${project.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({
-          name: form.get("name"),
-          summary: form.get("summary"),
-          defaultTemplateId: templateId || null,
-          defaultConnectionId: connectionId || null,
-          defaultCwd: form.get("defaultCwd"),
-          ...worktreeBasePatch(worktreeBaseTouched.current, worktreeBase),
-          ...(worktreeEnabledTouched.current ? { worktreeEnabled } : {}),
-        }),
-      });
-      notify(message("projectSaved"));
-      onSaved();
-    } catch (err) {
-      setError(errorText(err));
-    } finally { op.end(); }
-  }
-  return (
-    <Dialog
-      open={project !== null}
-      onOpenChange={(open) => { if (!open) onClose(); }}
-      title={t("editProject")}
-      onOpenAutoFocus={(event) => {
-        if (!focusDeleteButton) return;
-        event.preventDefault();
-        deleteButtonRef.current?.focus();
-        onFocusedDelete();
-      }}
-    >
-      {project ? (
-        <form className="form-grid" onSubmit={submit}>
-          <ConstraintField label={t("name")}><input name="name" required defaultValue={project.name} /></ConstraintField>
-          <Field label={t("summary")}><input name="summary" defaultValue={project.summary} /></Field>
-          <Field label={t("defaultTemplate")}>
-            <Select name="defaultTemplateId" value={templateId} onChange={(event) => setTemplateId(event.target.value)}>
-              <option value="">{t("noDefaultTemplate")}</option>
-              {templateId && !templates.some((item) => item.id === templateId) ? (
-                <option value={templateId}>{templatesLoaded ? t("currentTemplateIsUnavailable") : t("currentTemplateIsNotLoaded")}</option>
-              ) : null}
-              {templates.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </Select>
-          </Field>
-          <Field label={t("defaultPaseoConnection")}>
-            <Select name="defaultConnectionId" value={connectionId} onChange={(event) => setConnectionId(event.target.value)}>
-              <option value="">{t("noDefaultConnection")}</option>
-              {connections.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </Select>
-          </Field>
-          <Field label={t("linkAPaseoProject")} hint={t("optional")}>
-            <Select aria-label={t("linkAPaseoProject")} value={cwdProjects.find((item) => item.rootPath === defaultCwd)?.id ?? ""} onChange={(event) => {
-              const id = event.target.value;
-              if (!id) {
-                if (cwdProjects.some((item) => item.rootPath === defaultCwd)) setDefaultCwd("");
-                return;
-              }
-              const found = cwdProjects.find((item) => item.id === id);
-              if (found) setDefaultCwd(found.rootPath);
-            }}>
-              <option value="">{t("doNotLink")}</option>
-              {cwdProjects.map((item) => <option key={item.id} value={item.id}>{item.name} — {item.rootPath}</option>)}
-            </Select>
-          </Field>
-          <Field label={t("defaultWorkingDirectory")} hint={t("canBeEditedManually")}>
-            <input name="defaultCwd" value={defaultCwd} placeholder={t("optionalEachStageCanOverride")} onChange={(event) => setDefaultCwd(event.target.value)} />
-          </Field>
-          {catalogError ? <p className="note bad">{display(catalogError, language)}</p> : null}
-          <label className="tiny"><input type="checkbox" checked={worktreeEnabled} onChange={(event) => {
-            worktreeEnabledTouched.current = true;
-            setWorktreeEnabled(event.target.checked);
-          }} />{t("worktreeEnabledLabel")}</label>
-          <WorktreeBaseField connectionId={connectionId} cwd={defaultCwd} value={worktreeBase} onChange={(value) => {
-            worktreeBaseTouched.current = true;
-            setWorktreeBase(value);
-          }} />
-          <div className="settings-scheduling-summary">
-            <span className="field-label">{t("schedulingSummary")}</span>
-            <p className="field-hint">{globalRule === "loading"
-              ? t("schedulingSummaryLoading")
-              : globalRule === "unavailable"
-                ? t("schedulingSummaryUnavailable")
-                : t("schedulingSummaryBody", project.maxConcurrency === 0 ? t("unlimited") : project.maxConcurrency, globalRule === "earlier_first" ? t("schedulingEarlierFirst") : t("schedulingContinueCurrent"))}</p>
-            <Button type="button" variant="outline" onClick={() => { onClose(); onOpenScheduling(); }}>{t("openSchedulingSettings")}</Button>
-          </div>
-          {error ? <p className="note bad">{display(error, language)}</p> : null}
-          <div className="detail-actions">
-            <Button type="submit" disabled={op.pending}>{op.pending ? t("saving") : t("saveProject")}</Button>
-            {project.isDefault ? <p className="tiny ml-auto">{t("defaultProjectProtected")}</p> : (
-              <Button disabled={op.pending} ref={deleteButtonRef} type="button" variant="quiet-danger" size="sm" className="ml-auto" onClick={(event) => onRequestDelete(project, event.currentTarget)}>{t("deleteProject")}</Button>
-            )}
-          </div>
-        </form>
-      ) : null}
-    </Dialog>
   );
 }
 

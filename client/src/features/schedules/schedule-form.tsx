@@ -11,7 +11,7 @@ import { api } from "@/lib/api";
 import { catalogProjects } from "@/lib/catalog-projects";
 import { errorText } from "@/lib/labels";
 import { useLanguage, useTranslator } from "@/lib/language";
-import { locateModel, modelChoices } from "@/lib/model-catalog";
+import { locateModel, modelChoices, sortThinkingOptionsHighToLow } from "@/lib/model-catalog";
 import { display, message, type DisplayText } from "@/lib/messages";
 import {
   agentMatches,
@@ -256,7 +256,7 @@ export function ScheduleForm({
               {located.model ? (
                 <Select aria-label={t("scheduleThinking")} value={draft.thinkingOptionId} onChange={(event) => setDraft({ ...draft, thinkingOptionId: event.target.value })}>
                   <option value="">{t("defaultProjectBadge")}</option>
-                  {(located.model.thinkingOptions ?? []).map((item) => <option key={item.id} value={item.id}>{item.label || item.id}</option>)}
+                  {sortThinkingOptionsHighToLow(located.model.thinkingOptions ?? []).map((item) => <option key={item.id} value={item.id}>{item.label || item.id}</option>)}
                 </Select>
               ) : <input aria-label={t("scheduleThinking")} value={draft.thinkingOptionId} onChange={(event) => setDraft({ ...draft, thinkingOptionId: event.target.value })} />}
             </Field>

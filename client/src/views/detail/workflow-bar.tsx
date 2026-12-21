@@ -2,9 +2,12 @@ import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import type { AcceptanceAction, ProjectDto, TaskDto } from "@shared/dto/task";
 import type { TaskStageDto, WorkflowTemplateDto } from "@shared/dto/workflow";
 import { TaskWorktreeFields, taskWorktreeMode, taskWorktreePayload } from "@/components/task-worktree-fields";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Disclosure } from "@/components/ui/disclosure";
 import { ConstraintField, Field } from "@/components/ui/field";
 import { Select } from "@/components/ui/select";
+import { resolveProjectExecutionMode } from "@/lib/dispatch-settings";
 import { useTranslator } from "@/lib/language";
 import type { MessageKey } from "@/lib/messages";
 import type { RejectDraft } from "./types";
@@ -17,6 +20,7 @@ export function WorkflowBar({
   templates,
   templatesReady,
   projectDefaultTemplateId,
+  dispatchEnabled = true,
   project,
   stages,
   primary,
@@ -52,6 +56,7 @@ export function WorkflowBar({
   templates: WorkflowTemplateDto[];
   templatesReady: boolean;
   projectDefaultTemplateId: string | null;
+  dispatchEnabled?: boolean;
   project: ProjectDto | undefined;
   stages: TaskStageDto[];
   primary: MessageKey | null;
@@ -86,6 +91,7 @@ export function WorkflowBar({
   const [manualOpen, setManualOpen] = useState(false);
   const [manualSummary, setManualSummary] = useState("");
   const [templateChoice, setTemplateChoice] = useState<string | null>(null);
+  const [templateOpen, setTemplateOpen] = useState(false);
   const [worktreeMode, setWorktreeMode] = useState(taskWorktreeMode(task.worktreeEnabled));
   const [worktreeBase, setWorktreeBase] = useState(task.worktreeBase ?? "");
   const interventionId = useId();
@@ -98,6 +104,33 @@ export function WorkflowBar({
     : "";
   const selectedTemplateId = templateChoice ?? preferredTemplateId;
   const deletedPreference = templatesReady && Boolean(task.templateId) && !templateIds.has(task.templateId!);
+  const projectBaseMode = resolveProjectExecutionMode(project, dispatchEnabled);
+  const templatePreferred = Boolean(task.templateId || projectDefaultTemplateId);
+  const executionMode = selectedTemplateId
+    ? { kind: "template" as const, templateId: selectedTemplateId }
+    : templatePreferred ? null : projectBaseMode;
+  const dispatchMode = executionMode?.kind === "dispatch";
+  const noTemplateStart = !templatePreferred && !selectedTemplateId
+    && (projectBaseMode.kind === "dispatch" || projectBaseMode.kind === "direct");
+  const canStartUnbound = (templatesReady && templateIds.has(selectedTemplateId)) || (noTemplateStart && !deletedPreference);
+  const collapseTemplate = !projectDefaultTemplateId && !task.templateId;
+  const activeTemplate = templates.find((item) => item.id === selectedTemplateId);
+  let modeBadge: string | null = null;
+  let modeHint: string | null = null;
+  if (activeTemplate) {
+    modeBadge = t("executionModeTemplateBadge", activeTemplate.name, activeTemplate.stages.length);
+    modeHint = t("executionModeTemplateHint");
+  } else if (selectedTemplateId || templatePreferred) {
+    modeBadge = t("workflowTemplate");
+  } else if (executionMode?.kind === "dispatch") {
+    modeBadge = t("executionModeAutoDispatch");
+    modeHint = t("executionModeAutoDispatchHint");
+  } else if (executionMode?.kind === "direct") {
+    modeBadge = t("executionModeDirect");
+    modeHint = executionMode.model
+      ? t("executionModeDirectModelHint", executionMode.model)
+      : t("executionModeDirectHint");
+  }
   const [candidateIndex, setCandidateIndex] = useState<number | null>(null);
   const candidateStage = prior.find((stage) => stage.id === targetStageId);
   const candidateChoices = candidateStage && candidateStage.id === task.currentStageId && candidateStage.kind === "agent"
@@ -106,6 +139,15 @@ export function WorkflowBar({
   const draftOpen = Boolean(rejectDraft);
   const draftRunId = rejectDraft?.expectedRunId;
   const worktreeBody = taskWorktreePayload(worktreeMode, worktreeBase);
+  const templateField = (
+    <Field label={t("workflowTemplate")}>
+      <Select name="templateId" aria-label={t("workflowTemplate")} value={selectedTemplateId} onChange={(event) => setTemplateChoice(event.target.value)}>
+        <option value="">{t("selectWorkflowTemplate")}</option>
+        {deletedPreference && task.templateId ? <option value={task.templateId} disabled>{t("deletedTemplateOption")}</option> : null}
+        {templates.map((item) => <option key={item.id} value={item.id}>{item.name}{item.id === projectDefaultTemplateId ? t("projectDefault") : ""}</option>)}
+      </Select>
+    </Field>
+  );
   const worktreeFields = (
     <TaskWorktreeFields
       project={project}
@@ -148,19 +190,31 @@ export function WorkflowBar({
       {unbound ? (
         <div className="form-grid start-workflow">
           {deletedPreference && !templateIds.has(selectedTemplateId) ? <p className="note bad" role="status">{t("templatePreferenceDeleted")}</p> : null}
-          <Field label={t("workflowTemplate")}>
-            <Select name="templateId" aria-label={t("workflowTemplate")} value={selectedTemplateId} onChange={(event) => setTemplateChoice(event.target.value)}>
-              <option value="">{t("selectWorkflowTemplate")}</option>
-              {deletedPreference && task.templateId ? <option value={task.templateId} disabled>{t("deletedTemplateOption")}</option> : null}
-              {templates.map((item) => <option key={item.id} value={item.id}>{item.name}{item.id === projectDefaultTemplateId ? t("projectDefault") : ""}</option>)}
-            </Select>
-          </Field>
+          {modeBadge ? (
+            <div className="execution-mode-line">
+              <Badge tone="primary">{modeBadge}</Badge>
+              {modeHint ? <span className="execution-mode-hint">{modeHint}</span> : null}
+            </div>
+          ) : null}
+          {collapseTemplate ? (
+            <Disclosure
+              className="stage-advanced"
+              summary={t("engineeringWorkflowTemplateOptional")}
+              open={templateOpen || Boolean(templateChoice)}
+              onOpenChange={setTemplateOpen}
+            >
+              <div className="form-grid">
+                {templateField}
+                <p className="field-hint">{t("workflowTemplateOptionalHint")}</p>
+              </div>
+            </Disclosure>
+          ) : templateField}
           <div className="detail-actions">
-            <Button type="button" disabled={!templatesReady || !templateIds.has(selectedTemplateId)}
-              onClick={() => void onAct(`/api/tasks/${task.id}/start`, { templateId: selectedTemplateId, ...worktreeBody })}>{t("startWorkflow")}</Button>
+            <Button type="button" disabled={!canStartUnbound}
+              onClick={() => void onAct(`/api/tasks/${task.id}/start`, { ...(selectedTemplateId ? { templateId: selectedTemplateId } : {}), ...worktreeBody })}>{t("startWorkflow")}</Button>
             {onIdleAttach && firstTemplateStage(templates, selectedTemplateId)?.kind === "agent" ? <Button type="button" variant="outline" disabled={!templatesReady || !templateIds.has(selectedTemplateId)} onClick={() => onIdleAttach(selectedTemplateId, worktreeBody)}>{t("linkFreeSessionToStage")}</Button> : null}
           </div>
-          {worktreeFields}
+          {!dispatchMode ? worktreeFields : null}
         </div>
       ) : state === "idle" && stageCount > 0 ? (
         <div className="form-grid start-workflow">

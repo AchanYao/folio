@@ -55,4 +55,5 @@ export const setupErrors = {
   "setup.history_excluded": { zh: "该会话在排除范围内。", en: "That session is excluded." },
   "setup.session_not_found": { zh: "会话不存在。", en: "The session does not exist." },
   "setup.workflow_dispatch_forbidden": { zh: "初始化方案里的流程不能开启任务分发权限。", en: "A workflow in a setup proposal cannot enable task dispatch." },
+  "setup.preset_projects_forbidden": { zh: "预制初始化任务只分析并创建流程模板，不能提交项目。", en: "The preset setup task only analyzes and creates workflow templates; it cannot submit projects." },
 } as const satisfies ErrorCatalog;

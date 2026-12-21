@@ -36,7 +36,10 @@ export function SetupProposalPanel({
   const selecting = proposal.status === "pending_confirmation";
   const failed = failedItems(proposal);
   const noneSelected = templates.size + projects.size === 0;
-  const partialLead = proposal.status === "partial_failed" && failed === 0 ? t("setupProposalPartialClear") : null;
+  const workflowOnly = proposal.projects.length === 0;
+  const partialLead = proposal.status === "partial_failed" && failed === 0
+    ? t(workflowOnly ? "setupProposalPartialClearWorkflow" : "setupProposalPartialClear")
+    : null;
 
   function toggle(kind: "template" | "project", key: string, checked: boolean) {
     const update = kind === "template" ? setTemplates : setProjects;
@@ -80,10 +83,10 @@ export function SetupProposalPanel({
     <section className="setup-proposal" data-setup-proposal={proposal.status} aria-label={t("setupProposalTitle")}>
       <header>
         <h3>{t("setupProposalTitle")}</h3>
-        <p>{partialLead ?? (proposal.status === "partial_failed" ? t("setupProposalPartial")
-          : proposal.status === "applied" ? t("setupProposalApplied")
-            : proposal.status === "applying" ? t("setupProposalApplying")
-              : t("setupProposalPending"))}</p>
+        <p>{partialLead ?? (proposal.status === "partial_failed" ? t(workflowOnly ? "setupProposalPartialWorkflow" : "setupProposalPartial")
+          : proposal.status === "applied" ? t(workflowOnly ? "setupProposalAppliedWorkflow" : "setupProposalApplied")
+            : proposal.status === "applying" ? t(workflowOnly ? "setupProposalApplyingWorkflow" : "setupProposalApplying")
+              : t(workflowOnly ? "setupProposalPendingWorkflow" : "setupProposalPending"))}</p>
         {proposal.summary ? <p className="break">{proposal.summary}</p> : null}
       </header>
       {proposal.templates.length > 0 && <div>
@@ -140,7 +143,7 @@ export function SetupProposalPanel({
       {selecting && noneSelected ? <p className="tiny">{t("setupProposalNoneSelected")}</p> : null}
       <div className="detail-actions">
         {selecting ? <Button type="button" disabled={disabled || pending || noneSelected} onClick={() => void submit("apply")}>
-          {pending ? t("submitting") : t("setupProposalConfirm")}
+          {pending ? t("submitting") : t(workflowOnly ? "setupProposalConfirmWorkflow" : "setupProposalConfirm")}
         </Button> : null}
         {proposal.status === "partial_failed" ? <Button type="button" disabled={disabled || pending} onClick={() => void submit("retry")}>
           {pending ? t("submitting") : failed === 0 ? t("setupProposalFinish") : t("setupProposalRetry", failed)}

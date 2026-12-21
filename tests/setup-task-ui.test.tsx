@@ -35,6 +35,9 @@ it("creates a setup task from the project panel without auto-start or finishing 
   const host = await render("zh-CN", opened, { connected: true, onComplete: () => finished.completed++ });
   expect(host.querySelector(".onboarding")?.textContent).toContain("开始初始化");
   expect(host.querySelector(".onboarding")?.textContent).toContain("不会创建或修改");
+  expect(host.querySelector(".onboarding")?.textContent).toContain("不创建或修改项目");
+  expect(host.querySelector(".onboarding")?.textContent).toContain("工作流模板");
+  expect(host.querySelector(".onboarding")?.textContent).not.toContain("导入的项目");
   const button = [...host.querySelectorAll("#overview-projects button")].find((item) => item.textContent === "生成初始化任务");
   expect(button).toBeTruthy();
   expect(host.querySelector(".onboarding")?.textContent).not.toContain("生成初始化任务");
@@ -78,6 +81,8 @@ it("switches the setup button and the guide with the interface language", async 
   expect(host.querySelector("#overview-projects")?.textContent).toContain("Create setup task");
   expect(host.querySelector(".onboarding")?.textContent).toContain("Connect Paseo");
   expect(host.querySelector(".onboarding")?.textContent).toContain("until you confirm");
+  expect(host.querySelector(".onboarding")?.textContent).toContain("does not create or modify projects");
+  expect(host.querySelector(".onboarding")?.textContent).not.toContain("projects and workflows to import");
   expect(api.language).toBe("en");
 });
 
@@ -92,6 +97,7 @@ async function render(
   const project = {
     id: "prj_folio", name: "folio-task", summary: "", isDefault: true, defaultTemplateId: null,
     defaultConnectionId: null, defaultCwd: "", maxConcurrency: 0, schedulingPolicy: "continue_current" as const,
+    defaultModelCandidates: [], defaultPromptTemplate: "",
     worktreeBase: null, worktreeEnabled: true, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", counts,
   };
   const host = document.createElement("div");

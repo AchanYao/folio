@@ -41,6 +41,7 @@ export const detailMessages = messageCatalog({
   unboundWorkflow: ["未绑定流程", "No workflow bound"],
   unboundWorkflowHint: ["这项任务还没有流程阶段快照。", "This task has no workflow stage snapshot yet."],
   selectWorkflowTemplate: ["选择流程模板", "Select a workflow template"],
+  engineeringWorkflowTemplateOptional: ["工程流程模板（可选）", "Engineering workflow template (optional)"],
   closeTask: ["关闭任务", "Close task"],
   closeTaskDescription: ["关闭表示决定不做，不是已完成。历史会保留，任务不能重开。若以后要做，请新建并关联任务。", "Close this task without marking it done. History is kept and the task cannot be reopened. If you decide to do it later, create and link a new task."],
   closeTaskReason: ["关闭原因", "Close reason"],

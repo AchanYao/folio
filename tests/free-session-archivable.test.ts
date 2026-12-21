@@ -27,7 +27,7 @@ function agent(patch: Partial<NormalizedAgent> = {}, extra: Partial<AgentViewDto
 
 const projects: ProjectDto[] = [{
   id: "prj_default", name: "默认项目", summary: "", defaultTemplateId: null, defaultConnectionId: null,
-  defaultCwd: "", maxConcurrency: 0, worktreeEnabled: false, worktreeBase: null, isDefault: true,
+  defaultCwd: "", defaultModelCandidates: [], defaultPromptTemplate: "", maxConcurrency: 0, worktreeEnabled: false, worktreeBase: null, isDefault: true,
   createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z",
   counts: Object.fromEntries(TASK_STATUSES.map((status) => [status, 0])) as ProjectDto["counts"],
 }];

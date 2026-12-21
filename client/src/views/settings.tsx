@@ -1,11 +1,14 @@
 import { Button } from "@/components/ui/button";
 import { notify, usePending } from "@/components/ui/feedback";
 import { Select } from "@/components/ui/select";
+import type { ConnectionDto } from "@shared/dto/connection";
+import { DispatchSettingsSection } from "@/features/settings/dispatch-settings";
 import { ApiError, api } from "@/lib/api";
 import { isFreeSessionSettings, type FreeSessionSettings } from "@/lib/free-session-settings";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { display, message, type MessageKey } from "@/lib/messages";
 import { displayNameIssue as classifyDisplayName } from "@shared/human-identity";
+import { DEFAULT_PROJECT_ID } from "@shared/default-project";
 import type { ProjectDto } from "@shared/dto/task";
 import type { SchedulingPolicy } from "@shared/vocab";
 import { type FormEvent, useEffect, useId, useState } from "react";
@@ -40,13 +43,16 @@ function displayNameIssue(value: string): MessageKey | null {
   return null;
 }
 
-export function Settings({ humanName, projects, onSaved, onProjectsChanged, onExpired, onFreeSessionSaved }: {
+export function Settings({ humanName, projects, connections = [], dispatchEnabled = true, onSaved, onProjectsChanged, onExpired, onFreeSessionSaved, onDispatchSaved }: {
   humanName: string;
   projects: ProjectDto[];
+  connections?: ConnectionDto[];
+  dispatchEnabled?: boolean;
   onSaved: (name: string) => void;
   onProjectsChanged: () => void;
   onExpired: () => void;
   onFreeSessionSaved?: (showOnBoard: boolean) => void;
+  onDispatchSaved?: (enabled: boolean) => void;
 }) {
   const t = useTranslator();
   const language = useLanguage();
@@ -89,8 +95,9 @@ export function Settings({ humanName, projects, onSaved, onProjectsChanged, onEx
   }, []);
 
   useEffect(() => {
-    if (window.location.hash !== "#settings-scheduling") return;
-    document.getElementById("settings-scheduling")?.scrollIntoView?.({ block: "nearest" });
+    const hash = window.location.hash;
+    if (hash !== "#settings-scheduling" && hash !== "#settings-dispatch") return;
+    document.getElementById(hash.slice(1))?.scrollIntoView?.({ block: "nearest" });
   }, []);
 
   useEffect(() => {
@@ -390,6 +397,13 @@ export function Settings({ humanName, projects, onSaved, onProjectsChanged, onEx
           </form>
         </div>
       </section>
+      <DispatchSettingsSection
+        connections={connections}
+        dispatchEnabled={dispatchEnabled}
+        defaultProject={projects.find((item) => item.isDefault) ?? projects.find((item) => item.id === DEFAULT_PROJECT_ID) ?? null}
+        onSaved={onDispatchSaved}
+        onExpired={onExpired}
+      />
     </div>
   );
 }

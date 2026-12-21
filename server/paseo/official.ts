@@ -21,6 +21,8 @@ import {
 } from "../domain/ports/paseo.js";
 import { commandFailureKind, isTempWorktreePath } from "../domain/ports/paseo-helpers.js";
 import { explainConnectError, isCapabilityError } from "./explain.js";
+import { buildCatalogProviders } from "./catalog-profiles.js";
+import { ensureDefaultTaskDirectory } from "./default-task-dir.js";
 import { normalizeAgent, type RawAgentSnapshot } from "./normalize.js";
 import { conversationMessages, inspectClosedTurnTail, takeConversationExcerpt, type TimelineExcerptLimits } from "./history-excerpt.js";
 import {
@@ -96,6 +98,7 @@ export type DeskSession = {
   providerSwitching(): boolean | null;
   switchAgentProvider(agentId: string, options: SwitchAgentProviderOptions): Promise<ProviderSwitchCall>;
   listCatalog(): Promise<PaseoCatalog>;
+  ensureDefaultTaskDirectory?(): Promise<string | null>;
   getBranchSuggestions(options: { cwd: string; limit: number }): Promise<BranchSuggestions>;
   compatWarning: string | null;
   listSchedules(): Promise<ScheduleRecordRaw[]>;
@@ -673,36 +676,18 @@ export class OfficialSession implements DeskSession {
   }
 
   async listCatalog(): Promise<PaseoCatalog> {
-    const available = await this.client.providers.listAvailable();
-    const providers = [];
-    for (const item of available.providers) {
-      const [models, modes] = await Promise.all([
-        this.client.providers.listModels(item.provider).catch(() => null),
-        this.client.providers.listModes(item.provider).catch(() => null),
-      ]);
-      providers.push({
-        id: item.provider,
-        label: item.provider,
-        enabled: item.available,
-        status: item.available ? "ready" : (item.error ?? "unavailable"),
-        ...(item.error ? { error: item.error } : {}),
-        ...("message" in item && typeof item.message === "string" ? { message: item.message } : {}),
-        modes: (modes?.modes ?? []).map((mode) => ({ id: mode.id, label: mode.label })),
-        models: (models?.models ?? []).map((model) => ({
-          id: model.id,
-          label: model.label,
-          ...(model.thinkingOptions
-            ? { thinkingOptions: model.thinkingOptions.map((option) => ({ id: option.id, label: option.label })) }
-            : {}),
-        })),
-      });
-    }
+    const { providers, profiles } = await buildCatalogProviders(this.client);
     const projects = await this.catalogProjects();
     return {
       providers,
+      ...(profiles !== undefined ? { profiles } : {}),
       projects,
       workspaces: workspacesFromProjects(projects),
     };
+  }
+
+  async ensureDefaultTaskDirectory(): Promise<string | null> {
+    return this.getConnectionState().status === "connected" && this.daemon ? ensureDefaultTaskDirectory(this.daemon) : null;
   }
 
   async getBranchSuggestions(options: { cwd: string; limit: number }): Promise<BranchSuggestions> {
@@ -918,13 +903,18 @@ export function projectsFromWorkspaceEntries(entries: WorkspaceCatalogEntry[]): 
   for (const entry of entries) {
     const root = (entry.projectRootPath ?? "").trim();
     const dir = (entry.workspaceDirectory ?? "").trim();
+    const kind = entry.projectKind ?? (entry.workspaceKind === "directory"
+      ? "directory"
+      : entry.workspaceKind === "local_checkout" || entry.workspaceKind === "checkout" || entry.workspaceKind === "worktree"
+        ? "git"
+        : undefined);
     if (!root) {
       if (!dir || isTempWorktree(entry, dir)) continue;
       projects.push({
         id: entry.id,
         name: baseName(dir),
         rootPath: dir,
-        ...(entry.projectKind ? { kind: entry.projectKind } : {}),
+        ...(kind ? { kind } : {}),
       });
       continue;
     }
@@ -932,7 +922,7 @@ export function projectsFromWorkspaceEntries(entries: WorkspaceCatalogEntry[]): 
       id: (entry.projectId ?? "").trim() || entry.id,
       name: baseName(root),
       rootPath: root,
-      ...(entry.projectKind ? { kind: entry.projectKind } : {}),
+      ...(kind ? { kind } : {}),
     });
   }
   return dedupeCatalogProjects(projects);

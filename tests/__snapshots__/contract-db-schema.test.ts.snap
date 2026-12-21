@@ -134,7 +134,7 @@ CREATE TABLE comment_turn_dispatches (run_id TEXT NOT NULL REFERENCES stage_runs
 CREATE TABLE comments (id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE, stage_run_id TEXT REFERENCES stage_runs(id) ON DELETE SET NULL, actor_type TEXT NOT NULL CHECK(actor_type IN ('human', 'agent', 'system')), actor_name TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL, notification_json TEXT, mentions_json TEXT, notify_submission_id TEXT, seq INTEGER, kind TEXT NOT NULL DEFAULT 'note', status TEXT, scope TEXT NOT NULL DEFAULT 'task', scope_stage_id TEXT, summary TEXT, parent_comment_id TEXT, target_item_id TEXT, items_json TEXT, resolved_by TEXT, resolved_at TEXT, resolved_by_comment_id TEXT, superseded_by_comment_id TEXT, idempotency_key TEXT)
 
 [table] connection_model_catalogs (on connection_model_catalogs):
-CREATE TABLE connection_model_catalogs (connection_id TEXT PRIMARY KEY REFERENCES connections(id) ON DELETE CASCADE, endpoint_generation INTEGER NOT NULL, providers_json TEXT, fetched_at TEXT, source_seq INTEGER NOT NULL DEFAULT 0, issued_seq INTEGER NOT NULL DEFAULT 0)
+CREATE TABLE connection_model_catalogs (connection_id TEXT PRIMARY KEY REFERENCES connections(id) ON DELETE CASCADE, endpoint_generation INTEGER NOT NULL, providers_json TEXT, profiles_json TEXT, fetched_at TEXT, source_seq INTEGER NOT NULL DEFAULT 0, issued_seq INTEGER NOT NULL DEFAULT 0)
 
 [table] connections (on connections):
 CREATE TABLE connections (id TEXT PRIMARY KEY, name TEXT NOT NULL, url TEXT NOT NULL, transport TEXT NOT NULL DEFAULT 'direct', relay_security TEXT, watch_enabled INTEGER NOT NULL DEFAULT 0, inject_folio_mcp INTEGER NOT NULL DEFAULT 1, server_id TEXT, endpoint_generation INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)
@@ -158,7 +158,7 @@ CREATE TABLE model_switch_events (id TEXT PRIMARY KEY, created_at TEXT NOT NULL,
 CREATE TABLE pending_attachment_deletes (id TEXT PRIMARY KEY, storage_backend TEXT NOT NULL, storage_key TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(storage_backend, storage_key))
 
 [table] projects (on projects):
-CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '', default_template_id TEXT, default_connection_id TEXT, default_cwd TEXT NOT NULL DEFAULT '', max_concurrency INTEGER NOT NULL DEFAULT 0, worktree_base TEXT, worktree_enabled INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)
+CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '', default_template_id TEXT, default_connection_id TEXT, default_cwd TEXT NOT NULL DEFAULT '', max_concurrency INTEGER NOT NULL DEFAULT 0, worktree_base TEXT, worktree_enabled INTEGER NOT NULL DEFAULT 1, default_model_candidates_json TEXT NOT NULL DEFAULT '[]', default_prompt_template TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)
 
 [table] run_tokens (on run_tokens):
 CREATE TABLE run_tokens (id TEXT PRIMARY KEY, stage_run_id TEXT NOT NULL REFERENCES stage_runs(id) ON DELETE CASCADE, task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE, token_hash TEXT NOT NULL UNIQUE, actor_name TEXT NOT NULL, created_at TEXT NOT NULL, revoked_at TEXT)

@@ -1,5 +1,6 @@
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import type { FolioStore } from "../store/index.js";
+import { hasProjectDirectRunEnv, projectDefaultModelCandidates } from "./project-direct-run.js";
 
 export type DispatchConnectionStatus = "online" | "offline" | "unknown";
 
@@ -24,6 +25,9 @@ export function dispatchContext(store: FolioStore, connectionStatus: (connection
       defaultCwd: project.default_cwd,
       defaultTemplateId: project.default_template_id,
       defaultTemplateName: project.default_template_id ? templateNames.get(project.default_template_id) ?? null : null,
+      defaultModelCandidates: projectDefaultModelCandidates(project),
+      hasDefaultPrompt: (project.default_prompt_template ?? "").trim().length > 0,
+      hasDirectRunEnv: hasProjectDirectRunEnv(store, project),
       maxConcurrency: project.max_concurrency,
       worktreeEnabled: project.worktree_enabled === 1,
       worktreeBase: project.worktree_base,
