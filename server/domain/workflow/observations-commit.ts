@@ -571,10 +571,15 @@ export class ObservationsCommit {
   private onAgents(connectionId: string, generation: number, agents: NormalizedAgent[], first: boolean): void {
     const { store, observations, creation } = this.deps;
     creation.claimDirectoryStarts(connectionId, agents);
-    const connection = store.connections.getConnection(connectionId);
+    const openRuns = store.runs.listOpenCurrentRunsForConnection(connectionId);
+    if (openRuns.length === 0) return;
     const byId = new Map(agents.map((agent) => [agent.id, agent]));
-    for (const candidate of store.runs.listStageRunsByStatus(["starting", "running", "awaiting_delivery", "waiting_human"])) {
-      if (candidate.connection_id !== connectionId || !candidate.paseo_agent_id) continue;
+    const runByAgentId = new Map<string, StageRunRow>();
+    for (const candidate of openRuns) {
+      if (candidate.paseo_agent_id && !runByAgentId.has(candidate.paseo_agent_id)) {
+        runByAgentId.set(candidate.paseo_agent_id, candidate);
+      }
+      if (candidate.status === "waiting_timer" || !candidate.paseo_agent_id) continue;
       const run = this.observedRun(candidate.id);
       if (!run || !this.deps.host.runOnCurrentEndpoint(run)) continue;
       const target = this.observationTarget(run);
@@ -592,8 +597,10 @@ export class ObservationsCommit {
         void this.requestLiveCheck(target, true);
       }
     }
+    if (runByAgentId.size === 0) return;
+    const connection = store.connections.getConnection(connectionId);
     for (const agent of agents) {
-      const run = store.runs.currentRunForAgent(connectionId, agent.id);
+      const run = runByAgentId.get(agent.id);
       if (!run || !sameEndpoint(run, connection)) continue;
       if (agent.lastUsage && this.observedRun(run.id)) this.captureUsage(run, agent.lastUsage, agent.updatedAt, agent.usageScopeKey ?? null);
       if (agent.archivedAt || agent.status === "closed") continue;

@@ -40,8 +40,14 @@ CREATE INDEX idx_stage_prompt_confirmations_lookup ON stage_prompt_confirmations
 [index] idx_stage_prompt_confirmations_run (on stage_prompt_confirmations):
 CREATE INDEX idx_stage_prompt_confirmations_run ON stage_prompt_confirmations(stage_run_id, agent_id, id)
 
+[index] idx_stage_runs_delivered_backfill (on stage_runs):
+CREATE INDEX idx_stage_runs_delivered_backfill ON stage_runs(connection_id, spawn_nonce) WHERE status = 'delivered' AND spawn_nonce IS NOT NULL AND spawn_nonce <> '' AND (paseo_agent_id IS NULL OR paseo_agent_id = '' OR paseo_workspace_id IS NULL OR paseo_workspace_id = '')
+
 [index] idx_stage_runs_open_agent (on stage_runs):
 CREATE INDEX idx_stage_runs_open_agent ON stage_runs(connection_id, paseo_endpoint_generation, paseo_agent_id)
+
+[index] idx_stage_runs_open_connection (on stage_runs):
+CREATE INDEX idx_stage_runs_open_connection ON stage_runs(connection_id, status) WHERE status IN ('starting', 'running', 'waiting_human', 'waiting_timer', 'awaiting_delivery')
 
 [index] idx_stage_runs_stage (on stage_runs):
 CREATE INDEX idx_stage_runs_stage ON stage_runs(task_stage_id, attempt)

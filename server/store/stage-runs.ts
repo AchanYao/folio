@@ -441,6 +441,50 @@ export class StageRunsStore {
     return this.db.prepare(`SELECT * FROM stage_runs WHERE status IN (${marks})`).all(...statuses) as StageRunRow[];
   }
 
+  listDeliveredRunsPendingBackfill(connectionId: string, spawnNonces?: readonly string[]): StageRunRow[] {
+    const baseSql = `SELECT * FROM stage_runs
+      WHERE connection_id = ?
+        AND status = 'delivered'
+        AND spawn_nonce IS NOT NULL AND spawn_nonce <> ''
+        AND (paseo_agent_id IS NULL OR paseo_agent_id = '' OR paseo_workspace_id IS NULL OR paseo_workspace_id = '')`;
+    if (spawnNonces === undefined) {
+      return this.db.prepare(baseSql).all(connectionId) as StageRunRow[];
+    }
+    const unique = [...new Set(spawnNonces.filter((nonce) => nonce.length > 0))];
+    if (unique.length === 0) return [];
+    const chunkSize = 500;
+    const rows: StageRunRow[] = [];
+    for (let i = 0; i < unique.length; i += chunkSize) {
+      const batch = unique.slice(i, i + chunkSize);
+      const marks = batch.map(() => "?").join(", ");
+      rows.push(...(this.db.prepare(`${baseSql} AND spawn_nonce IN (${marks})`).all(connectionId, ...batch) as StageRunRow[]));
+    }
+    return rows;
+  }
+
+  listUnboundStartingRunsForConnection(connectionId: string): StageRunRow[] {
+    // Repeat the IN predicate so SQLite proves implication for idx_stage_runs_open_connection.
+    return this.db.prepare(
+      `SELECT r.* FROM stage_runs r
+       JOIN tasks t ON t.id = r.task_id AND t.current_run_id = r.id
+       WHERE r.connection_id = ?
+         AND r.status = 'starting'
+         AND r.status IN ('starting', 'running', 'waiting_human', 'waiting_timer', 'awaiting_delivery')
+         AND (r.paseo_agent_id IS NULL OR r.paseo_agent_id = '')
+         AND (r.reuse_dispatch_json IS NULL OR r.reuse_dispatch_json = '')`,
+    ).all(connectionId) as StageRunRow[];
+  }
+
+  listOpenCurrentRunsForConnection(connectionId: string): StageRunRow[] {
+    return this.db.prepare(
+      `SELECT r.* FROM stage_runs r
+       JOIN tasks t ON t.id = r.task_id AND t.current_run_id = r.id
+       WHERE r.connection_id = ?
+         AND r.status IN ('starting', 'running', 'waiting_human', 'waiting_timer', 'awaiting_delivery')
+       ORDER BY r.started_at DESC, r.id DESC`,
+    ).all(connectionId) as StageRunRow[];
+  }
+
   listDueTimerStageRuns(nowIso: string): StageRunRow[] {
     return this.db
       .prepare(
@@ -453,7 +497,7 @@ export class StageRunsStore {
 
   listStageTimeoutCandidates(nowIso: string): StageRunRow[] {
     return this.db.prepare(`SELECT r.* FROM stage_runs r
-      JOIN tasks t ON t.current_run_id = r.id AND t.current_stage_id = r.task_stage_id
+      JOIN tasks t ON t.id = r.task_id AND t.current_run_id = r.id AND t.current_stage_id = r.task_stage_id
       JOIN task_stages s ON s.id = r.task_stage_id AND s.kind = 'agent' AND s.archived_at IS NULL
       WHERE r.kind = 'agent' AND r.status = 'running' AND t.workflow_state = 'running'
         AND s.timeout_seconds IS NOT NULL AND r.paseo_unreachable_at IS NULL

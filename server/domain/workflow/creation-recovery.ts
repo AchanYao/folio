@@ -207,20 +207,23 @@ export class CreationRecoveryFlow {
   }
 
   claimDirectoryStarts(connectionId: string, agents: NormalizedAgent[]): void {
+    if (agents.length === 0) return;
     const { store, host } = this.deps;
-    for (const run of store.runs.listStageRunsByStatus(["starting"])) {
+    for (const run of store.runs.listUnboundStartingRunsForConnection(connectionId)) {
       if (host.isLaunching(run.id)) continue;
-      if (run.connection_id !== connectionId || run.paseo_agent_id || run.reuse_dispatch_json) continue;
-      const task = store.tasks.getTask(run.task_id);
-      if (!task || task.current_run_id !== run.id) continue;
       const pending = parsePendingSwitch(run.pending_switch_json);
       const remote = matchSpawn(agents, run, pending);
       if (!remote) continue;
       this.adoptMatchedStart(run, remote);
     }
-    for (const run of store.runs.listStageRunsByStatus(["delivered"])) {
-      if (run.connection_id !== connectionId || !run.spawn_nonce || (run.paseo_agent_id && run.paseo_workspace_id)) continue;
-      const remote = matchSpawn(agents, run, parsePendingSwitch(run.pending_switch_json));
+    const agentBySpawnNonce = new Map<string, NormalizedAgent>();
+    for (const agent of agents) {
+      const nonce = agent.labels?.["folio.spawn_nonce"];
+      if (nonce && !agentBySpawnNonce.has(nonce)) agentBySpawnNonce.set(nonce, agent);
+    }
+    if (agentBySpawnNonce.size === 0) return;
+    for (const run of store.runs.listDeliveredRunsPendingBackfill(connectionId, [...agentBySpawnNonce.keys()])) {
+      const remote = run.spawn_nonce ? agentBySpawnNonce.get(run.spawn_nonce) : undefined;
       if (!remote) continue;
       host.backfillDeliveredSpawn(run, remote);
     }

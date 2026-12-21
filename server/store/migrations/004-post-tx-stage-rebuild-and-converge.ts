@@ -47,6 +47,18 @@ export function ensurePostRebuildStageRunIndexes(db: Database.Database): void {
   db.exec("CREATE INDEX IF NOT EXISTS idx_stage_runs_timer ON stage_runs(status, wake_at)");
   db.exec("CREATE INDEX IF NOT EXISTS idx_stage_runs_workspace ON stage_runs(connection_id, paseo_workspace_id)");
   db.exec("CREATE INDEX IF NOT EXISTS idx_stage_runs_open_agent ON stage_runs(connection_id, paseo_endpoint_generation, paseo_agent_id)");
+  db.exec(
+    `CREATE INDEX IF NOT EXISTS idx_stage_runs_delivered_backfill
+       ON stage_runs(connection_id, spawn_nonce)
+       WHERE status = 'delivered'
+         AND spawn_nonce IS NOT NULL AND spawn_nonce <> ''
+         AND (paseo_agent_id IS NULL OR paseo_agent_id = '' OR paseo_workspace_id IS NULL OR paseo_workspace_id = '')`,
+  );
+  db.exec(
+    `CREATE INDEX IF NOT EXISTS idx_stage_runs_open_connection
+       ON stage_runs(connection_id, status)
+       WHERE status IN ('starting', 'running', 'waiting_human', 'waiting_timer', 'awaiting_delivery')`,
+  );
 }
 
 export function convergeOpenStageRuns(db: Database.Database): void {
