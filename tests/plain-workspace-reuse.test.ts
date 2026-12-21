@@ -177,7 +177,7 @@ it("reuses one ordinary workspace for later stages and keeps each stage's agent"
   expect(session.creates[0]?.options.workspaceId).toBeUndefined();
   expect(session.creates[0]?.options.worktree).toBeUndefined();
   const first = desk.store.runs.listStageRuns(taskId)[0];
-  expect(first).toMatchObject({ paseo_workspace_id: "ws_mint_1", workspace_created_by_folio: 0 });
+  expect(first).toMatchObject({ paseo_workspace_id: "ws_mint_1", workspace_created_by_folio: 1 });
 
   await deliver(desk, taskId);
   await until(() => session.creates.length === 2);
@@ -291,7 +291,7 @@ it("does not reuse across tasks, directories, connections, or a retargeted endpo
   expect(desk.store.runs.listStageRuns(otherTask).at(-1)?.paseo_workspace_id).toBe("ws_mint_6");
 });
 
-it("does not adopt a manually linked workspace or archive an ordinary directory", async () => {
+it("does not adopt a manually linked workspace, and archives only the exclusive ordinary workspace created by Folio", async () => {
   const session = new FakeSession();
   session.holdWaits = true;
   trackCreates(session);
@@ -312,11 +312,11 @@ it("does not adopt a manually linked workspace or archive an ordinary directory"
   await until(() => session.creates.length === 1);
   expect(session.creates[0]?.options.workspaceId).toBeUndefined();
   expect(session.creates[0]?.options.worktree).toBeUndefined();
-  expect(desk.store.runs.listStageRuns(taskId).at(-1)).toMatchObject({ paseo_workspace_id: "ws_mint_1", workspace_created_by_folio: 0 });
+  expect(desk.store.runs.listStageRuns(taskId).at(-1)).toMatchObject({ paseo_workspace_id: "ws_mint_1", workspace_created_by_folio: 1 });
   await deliver(desk, taskId);
   await desk.bridge.drain();
   expect(session.archivedWorkspaces).not.toContain("ws_private");
-  expect(session.archivedWorkspaces).not.toContain("ws_mint_1");
+  expect(session.archivedWorkspaces).toEqual(["ws_mint_1"]);
 });
 
 it("does not retarget an older dispatch when the project directory changes", async () => {
@@ -362,7 +362,7 @@ it("starts in the directory when the ordinary workspace is gone, and does not do
   expect(tracked.attempts).toEqual([undefined, "ws_mint_1", undefined]);
   expect(session.creates[1]?.options.workspaceId).toBeUndefined();
   expect(session.creates[1]?.options.worktree).toBeUndefined();
-  expect(desk.store.runs.listStageRuns(gone).at(-1)).toMatchObject({ paseo_workspace_id: "ws_mint_2", workspace_created_by_folio: 0, paseo_agent_id: session.creates[1]?.agentId });
+  expect(desk.store.runs.listStageRuns(gone).at(-1)).toMatchObject({ paseo_workspace_id: "ws_mint_2", workspace_created_by_folio: 1, paseo_agent_id: session.creates[1]?.agentId });
   expect(desk.store.collaboration.listActivity(gone).some((row) => row.kind === "plain_workspace_unavailable" && row.body.includes("ws_mint_1"))).toBe(true);
 
   tracked.reject.mode = "generic";

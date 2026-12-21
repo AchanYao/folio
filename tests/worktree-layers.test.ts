@@ -419,25 +419,50 @@ describe("worktree three-layer settings", () => {
     expect(snapshot(desk, waiterOff).enabled).toBe(0);
   });
 
-  it("does not archive the local workspace id returned for a disabled worktree", async () => {
+  it("archives an exclusive local workspace created for a disabled worktree on direct close and normal completion", async () => {
     const session = new FakeSession();
     session.holdWaits = true;
-    session.createdWorkspaceId = "ws_local";
+    let minted = 0;
+    const create = session.createAgent.bind(session);
+    session.createAgent = async (options: CreateAgentOptions) => {
+      if (!options.workspaceId) {
+        minted += 1;
+        session.createdWorkspaceId = `ws_local_${minted}`;
+      }
+      return create(options);
+    };
     const desk = await boot(session);
     const auth = await login(desk.app, desk.passphrase);
     const connectionId = await connect(desk, auth);
     const projectId = await makeProject(desk, auth, "本地目录", false, "origin/dev", connectionId);
     const templateId = await makeTemplate(desk, auth, [agent("开发", 0, true)]);
     expect((await json(desk, auth, "PATCH", `/api/templates/${templateId}`, { archiveAgentOnStageDeliver: true, archiveWorkspaceOnWorkflowComplete: true })).status).toBe(200);
-    const taskId = await makeTask(desk, auth, projectId, "关闭归档", { templateId, worktreeEnabled: false });
-    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-    const run = desk.store.tasks.getTask(taskId);
-    const stageRun = desk.store.runs.getStageRun(run!.current_run_id!);
-    expect(stageRun).toMatchObject({ paseo_workspace_id: "ws_local", workspace_created_by_folio: 0 });
-    expect(session.creates[0]?.options.worktree).toBeUndefined();
-    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/close`, { reason: "停掉", expectedRunId: run!.current_run_id })).status).toBe(200);
+
+    const closedTaskId = await makeTask(desk, auth, projectId, "关闭归档", { templateId, worktreeEnabled: false });
+    expect((await json(desk, auth, "POST", `/api/tasks/${closedTaskId}/start`, {})).status).toBe(200);
     await desk.bridge.drain();
-    expect(session.archivedWorkspaces).toEqual([]);
+    await until(() => Boolean(desk.store.runs.getStageRun(desk.store.tasks.getTask(closedTaskId)?.current_run_id ?? "")?.paseo_workspace_id));
+    const closedTask = desk.store.tasks.getTask(closedTaskId);
+    const closedRun = desk.store.runs.getStageRun(closedTask!.current_run_id!);
+    expect(closedRun).toMatchObject({ paseo_workspace_id: "ws_local_1", workspace_created_by_folio: 1 });
+    expect(session.creates[0]?.options.worktree).toBeUndefined();
+    expect((await json(desk, auth, "POST", `/api/tasks/${closedTaskId}/close`, { reason: "停掉", expectedRunId: closedTask!.current_run_id })).status).toBe(200);
+    await desk.bridge.drain();
+    expect(session.archivedWorkspaces).toEqual(["ws_local_1"]);
+    expect(desk.store.collaboration.listActivity(closedTaskId).some((row) => row.kind === "paseo_workspace_archived")).toBe(true);
+
+    const doneTaskId = await makeTask(desk, auth, projectId, "完成归档", { templateId, worktreeEnabled: false });
+    expect((await json(desk, auth, "POST", `/api/tasks/${doneTaskId}/start`, {})).status).toBe(200);
+    await desk.bridge.drain();
+    await until(() => Boolean(desk.store.runs.getStageRun(desk.store.tasks.getTask(doneTaskId)?.current_run_id ?? "")?.paseo_workspace_id));
+    const doneRun = desk.store.runs.getStageRun(desk.store.tasks.getTask(doneTaskId)!.current_run_id!);
+    expect(doneRun).toMatchObject({ paseo_workspace_id: "ws_local_2", workspace_created_by_folio: 1 });
+    expect(session.creates[1]?.options.worktree).toBeUndefined();
+    await desk.engine.deliverStage(doneTaskId, doneRun!.id, { kind: "agent", name: "阶段", stageRunId: doneRun!.id }, { summary: "交付" });
+    await desk.bridge.drain();
+    expect(session.archivedAgents).toContain(doneRun!.paseo_agent_id);
+    expect(session.archivedWorkspaces).toEqual(["ws_local_1", "ws_local_2"]);
+    expect(desk.store.collaboration.listActivity(doneTaskId).some((row) => row.kind === "paseo_workspace_archived")).toBe(true);
   });
 
   it("reads and starts the same task preference through admin and MCP", async () => {
@@ -493,6 +518,7 @@ describe("worktree three-layer settings", () => {
     const template = await readTemplate(created);
     const taskId = await makeTask(desk, auth, projectId, "禁用", { templateId: template.id });
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+    await desk.bridge.drain();
     expect(session.creates[0]?.options.worktree).toBeUndefined();
     expect(session.creates[0]?.options.workspaceId).toBeUndefined();
     const owner = desk.store.runs.listStageRuns(taskId)[0];
@@ -518,6 +544,31 @@ describe("worktree three-layer settings", () => {
     const body = await preview.json() as { canMigrate: boolean; blockingReasons: Array<{ code: string; message?: string }> };
     expect(body.blockingReasons.map((reason) => reason.code), JSON.stringify(body.blockingReasons)).not.toContain("migration_workspace_broken");
     expect(body.canMigrate, JSON.stringify(body.blockingReasons)).toBe(true);
+
+    // Same check when the owner stage DID bind an owned plain workspace id.
+    session.createdWorkspaceId = "ws_plain_owned";
+    const boundTaskId = await makeTask(desk, auth, projectId, "禁用且绑定", { templateId: template.id });
+    expect((await json(desk, auth, "POST", `/api/tasks/${boundTaskId}/start`, {})).status).toBe(200);
+    await desk.bridge.drain();
+    await until(() => Boolean(desk.store.runs.listStageRuns(boundTaskId)[0]?.paseo_workspace_id));
+    const boundOwner = desk.store.runs.listStageRuns(boundTaskId)[0];
+    expect(boundOwner).toMatchObject({ paseo_workspace_id: "ws_plain_owned", workspace_created_by_folio: 1 });
+    await desk.engine.deliverStage(boundTaskId, boundOwner!.id, { kind: "agent", name: "阶段", stageRunId: boundOwner!.id }, { summary: "交付" });
+    await desk.bridge.drain();
+    expect(session.archivedAgents).toContain(boundOwner?.paseo_agent_id);
+    const tailStages = template.stages.map((stage, index) => ({
+      id: stage.id,
+      ...agent(String(stage.name), index, index === 1),
+      autoAdvance: index !== 0,
+      promptTemplate: index === 2 ? "发布再改" : `${String(stage.name)}角色`,
+    }));
+    const savedTail = await json(desk, auth, "PATCH", `/api/templates/${template.id}`, { stages: tailStages });
+    expect(savedTail.status, JSON.stringify(await savedTail.clone().json())).toBe(200);
+    const boundPreview = await json(desk, auth, "POST", `/api/tasks/${boundTaskId}/template-migration/preview`, {});
+    expect(boundPreview.status).toBe(200);
+    const boundBody = await boundPreview.json() as { canMigrate: boolean; blockingReasons: Array<{ code: string; message?: string }> };
+    expect(boundBody.blockingReasons.map((reason) => reason.code), JSON.stringify(boundBody.blockingReasons)).not.toContain("migration_workspace_broken");
+    expect(boundBody.canMigrate, JSON.stringify(boundBody.blockingReasons)).toBe(true);
   });
 });
 

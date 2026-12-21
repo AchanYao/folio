@@ -1,6 +1,5 @@
 import { randomBytes } from "node:crypto";
 import type { ModelCandidate, NormalizedAgent } from "@shared/dto/connection.js";
-import { effectiveWorktreeEnabled } from "../../project-fields.js";
 import { stageEnvMissingText, type StageEnvGap } from "../../stage-env.js";
 import type { FolioStore } from "../../store/index.js";
 import { taskBodyHash, type StageRunRow } from "../../store/stage-runs.js";
@@ -405,7 +404,7 @@ export class CreationFlow {
         const promptTemplate = store.workflow.getTaskStage(fresh.task_stage_id)?.prompt_template ?? stage.prompt_template;
         store.runs.updateStageRun(fresh.id, {
           spawn_nonce: nonce,
-          ...workspaceSpawnFields(current, placement, nonce, cwd, effectiveWorktreeEnabled(task, store.tasks.getProject(task.project_id))),
+          ...workspaceSpawnFields(current, placement, nonce, cwd),
           connection_id: connectionId,
           paseo_endpoint_generation: endpointGeneration,
           ...(countRetry ? {

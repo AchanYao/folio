@@ -8,7 +8,6 @@ import type { FolioStore } from "../../store/index.js";
 import type { TaskStageRow } from "../../store/workflow.js";
 import { taskBodyHash, type ModelRespawnHandoff, type StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
-import { effectiveWorktreeEnabled } from "../../project-fields.js";
 import type { WorkflowObservations } from "../workflow-observations.js";
 import type { CommandOutcome, CreateAgentOptions, CreatedAgent, ObservationTicket, WorkflowPaseoPort } from "../ports/paseo.js";
 import { MAX_CREATE_RETRIES, RETARGETED_RUN, stagePromptRecord } from "./rules.js";
@@ -298,7 +297,7 @@ export class ModelSwitchFlow {
         frozenPrompt = this.deps.store.workflow.getTaskStage(current.task_stage_id)?.prompt_template ?? stage.prompt_template;
         this.deps.store.runs.updateStageRun(current.id, {
           spawn_nonce: nonce,
-          ...workspaceSpawnFields(current, placement, nonce, cwd, effectiveWorktreeEnabled(task, this.deps.store.tasks.getProject(task.project_id))),
+          ...workspaceSpawnFields(current, placement, nonce, cwd),
           ...(placement.mode === "reuse" && connectionId !== current.connection_id
             ? { connection_id: connectionId, paseo_workspace_id: placement.workspaceId, paseo_endpoint_generation: endpointGeneration, workspace_created_by_folio: 0 }
             : {}),
@@ -527,7 +526,7 @@ export class ModelSwitchFlow {
           // The old workspace stays. The detail link hides while this run is starting
           // without an agent, and a failed replacement still has a worktree to reuse.
           spawn_nonce: nonce,
-          ...workspaceSpawnFields(this.deps.store.runs.getStageRun(run.id) ?? run, placement, nonce, cwd, effectiveWorktreeEnabled(task, this.deps.store.tasks.getProject(task.project_id))),
+          ...workspaceSpawnFields(this.deps.store.runs.getStageRun(run.id) ?? run, placement, nonce, cwd),
           ...(placement.mode === "reuse" && connectionId !== run.connection_id
             ? { connection_id: connectionId, paseo_workspace_id: placement.workspaceId, paseo_endpoint_generation: endpointGeneration, workspace_created_by_folio: 0 }
             : {}),
