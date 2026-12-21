@@ -9,17 +9,20 @@ import { INBOX_LEAVING_ACTIONS } from "@/lib/inbox-session";
 import { display, message, type DisplayText } from "@/lib/messages";
 import { errorText } from "@/lib/labels";
 import { isAutoClosingFinalAgent, workflowNotices } from "./workflow-rules";
+import type { BoardReviewBridge } from "@/features/board/use-board-review";
 import type { ClosePreview } from "./close-task";
 import type { DetailPayload, InboxDetailBridge, RejectDraft, Tab } from "./types";
 export function useTaskDetail({
   taskId,
   revision,
   inbox,
+  reviewQueue = null,
   onChanged,
 }: {
   taskId: string;
   revision: number;
   inbox: InboxDetailBridge | null;
+  reviewQueue?: BoardReviewBridge | null;
   onChanged: () => void;
 }) {
   const [data, setData] = useState<DetailPayload | null>(null);
@@ -36,6 +39,9 @@ export function useTaskDetail({
   const refreshAbort = useRef<AbortController | null>(null);
   const inboxRef = useRef(inbox);
   inboxRef.current = inbox;
+  const reviewRef = useRef(reviewQueue);
+  reviewRef.current = inbox ? null : reviewQueue;
+  const queue = inbox ?? reviewQueue;
   const loadedFor = useRef<string | null>(null);
   const embedRef = useRef<HTMLDivElement>(null);
   const dockRef = useRef<HTMLDivElement>(null);
@@ -50,7 +56,7 @@ export function useTaskDetail({
   const [attachTarget, setAttachTarget] = useState<TaskStageDto | { templateId: string; worktreeEnabled: boolean | null; worktreeBase: string | null } | null>(null);
   const focusedOnce = useRef(false);
 
-  const refreshDetail = useCallback(async (showError: boolean): Promise<boolean> => {
+  const refreshDetail = useCallback(async (showError: boolean, options?: { fromAction?: boolean }): Promise<DetailPayload | null> => {
     refreshAbort.current?.abort();
     const controller = new AbortController();
     refreshAbort.current = controller;
@@ -59,7 +65,7 @@ export function useTaskDetail({
     const held = suppressWorkspace.current;
     try {
       const payload = await api.request<DetailPayload>(`/api/tasks/${encodeURIComponent(requestedId)}`, { signal: controller.signal });
-      if (fetchSeq.current !== seq) return false;
+      if (fetchSeq.current !== seq) return null;
       const task = payload.task;
       const run = payload.runs.find((item) => item.id === task.currentRunId);
       setRejectDraft((draft) => draft && draft !== "stale" && (
@@ -81,18 +87,24 @@ export function useTaskDetail({
         }
       } else setHandoffStageId((stageId) => stageId === task.currentStageId ? stageId : null);
       setData(payload);
-      inboxRef.current?.writeCache(requestedId, payload);
-      inboxRef.current?.onFresh(requestedId);
+      if (inboxRef.current) {
+        inboxRef.current.writeCache(requestedId, payload);
+        inboxRef.current.onFresh(requestedId);
+      } else if (reviewRef.current) {
+        reviewRef.current.writeCache(requestedId, payload);
+        reviewRef.current.onFresh(requestedId, payload, options);
+      }
       if (!held) setWorkspaceHold(false);
-      return true;
+      return payload;
     } catch (err: unknown) {
-      if (controller.signal.aborted) return false;
+      if (controller.signal.aborted) return null;
       if (fetchSeq.current === seq) {
         inboxRef.current?.onFreshFailed?.(requestedId);
+        reviewRef.current?.onFreshFailed?.(requestedId);
         if (pendingHandoff.current) setError(message("stateReloadFailed"));
         else if (showError) setError(errorText(err));
       }
-      return false;
+      return null;
     }
   }, [taskId]);
 
@@ -143,21 +155,22 @@ export function useTaskDetail({
       setAttachTarget(null);
       setPosting(false);
       inboxRef.current?.resetScroll();
+      reviewRef.current?.resetScroll();
     }
-    const cached = inboxRef.current?.readCache(taskId) ?? null;
+    const cached = inboxRef.current?.readCache(taskId) ?? reviewRef.current?.readCache(taskId) ?? null;
     if (cached?.task.id === taskId) setData(cached);
     else if (switching) setData(null);
   }, [taskId]);
 
   useEffect(() => {
-    if (!inbox) return;
-    inbox.onBindLeaveGuard((action) => {
+    if (!queue) return;
+    queue.onBindLeaveGuard((action) => {
       const draft = draftRef.current;
       if (draft && draft !== "stale" && draft.reason.trim()) setPendingLeave(() => action);
       else action();
     });
-    return () => inbox.onBindLeaveGuard((action) => action());
-  }, [rejectDraft, inbox]);
+    return () => queue.onBindLeaveGuard((action) => action());
+  }, [rejectDraft, queue]);
 
   const currentRunStatus = data?.runs.find((item) => item.id === data.task.currentRunId)?.status ?? "";
   const dynamic = currentRunStatus === "starting" || currentRunStatus === "running" || currentRunStatus === "waiting_timer"
@@ -204,6 +217,7 @@ export function useTaskDetail({
   }
   async function submitClose(reason: string) {
     if (!closeDraft || !closeOperation.begin()) return;
+    const prevStageId = closeDraft.task.currentStageId ?? null;
     pendingHandoff.current = null;
     setError(null);
     try {
@@ -217,19 +231,20 @@ export function useTaskDetail({
       } : payload);
       setCloseDraft(null);
       notify(message("taskClosedNotice"));
-      await refreshDetail(false);
+      const refreshed = await refreshDetail(false, { fromAction: true });
       onChanged();
-      await settleInboxAction("close", true, result.task.id, result.task.title);
+      await settleQueueAction("close", true, false, result.task.id, result.task.title, prevStageId, refreshed);
     } catch (err) {
       const closed = closeDraft.task;
       setCloseDraft(null);
       const previous = errorText(err);
       const conflict = err instanceof ApiError && err.status === 409;
-      if (err instanceof ApiError && err.status === 409) {
-        const next = message(await refreshDetail(false) ? "stateReloaded" : "stateReloadFailed");
+      if (conflict) {
+        const refreshed = await refreshDetail(false, { fromAction: true });
+        const next = message(refreshed ? "stateReloaded" : "stateReloadFailed");
         setError({ "zh-CN": `${display(previous, "zh-CN")} ${next["zh-CN"]}`, en: `${display(previous, "en")} ${next.en}` });
+        await settleQueueAction("close", false, true, closed.id, closed.title, prevStageId, refreshed);
       } else setError(previous);
-      if (conflict) await settleInboxAction("close", false, closed.id, closed.title);
     } finally { closeOperation.end(); }
   }
   async function resetRejectCount() {
@@ -255,7 +270,9 @@ export function useTaskDetail({
     setHandoffStageId(null);
     pendingHandoff.current = null;
     let conflict: ApiError | null = null;
+    let failed = false;
     const action = path.split("/").pop() ?? "";
+    const prevStageId = data?.task.currentStageId ?? null;
     const stages = data?.stages ?? [];
     const current = data ? stages.find((stage) => stage.id === data.task.currentStageId) ?? null : null;
     const autoClosing = data ? isAutoClosingFinalAgent(data.task, current, stages.at(-1)) : false;
@@ -266,6 +283,7 @@ export function useTaskDetail({
         ? "manualStageCompletionSubmitted" : workflowNotices[action] ?? "actionSubmitted"));
       setRejectDraft(null);
     } catch (err) {
+      failed = true;
       if (err instanceof ApiError && err.status === 409) {
         conflict = err;
         if (action === "reject" && (err.code === "stale_reject_context" || err.code === "stale_run" || err.code === "not_current")) {
@@ -274,7 +292,7 @@ export function useTaskDetail({
       } else setError(errorText(err));
     } finally { setPosting(false); }
     suppressWorkspace.current = false;
-    const refreshed = await refreshDetail(false);
+    const refreshed = await refreshDetail(false, { fromAction: true });
     if (conflict) {
       const previous = conflict.displayText;
       const next = message(refreshed ? "stateReloaded" : "stateReloadFailed");
@@ -284,20 +302,43 @@ export function useTaskDetail({
     if (!conflict) onChanged();
     const actedId = data?.task.id;
     const actedTitle = data?.task.title ?? "";
-    if (actedId) await settleInboxAction(action, !conflict, actedId, actedTitle);
+    if (actedId) await settleQueueAction(action, !failed, conflict !== null, actedId, actedTitle, prevStageId, refreshed);
   }
 
-  async function settleInboxAction(action: string, ok: boolean, actedId: string, actedTitle: string) {
-    const bridge = inboxRef.current;
-    if (!bridge || !INBOX_LEAVING_ACTIONS[action]) return;
-    let leftInbox: boolean;
-    try {
-      const body = await api.request<{ items: InboxItemDto[] }>("/api/inbox");
-      leftInbox = !body.items.some((item) => item.taskId === actedId);
-    } catch {
-      leftInbox = false;
+  async function settleQueueAction(
+    action: string,
+    ok: boolean,
+    conflict: boolean,
+    actedId: string,
+    actedTitle: string,
+    prevStageId: string | null,
+    refreshed: DetailPayload | null,
+  ) {
+    if (!INBOX_LEAVING_ACTIONS[action]) return;
+    const inboxBridge = inboxRef.current;
+    if (inboxBridge) {
+      if (!ok && !conflict) return;
+      let leftInbox: boolean;
+      try {
+        const body = await api.request<{ items: InboxItemDto[] }>("/api/inbox");
+        leftInbox = !body.items.some((item) => item.taskId === actedId);
+      } catch {
+        leftInbox = false;
+      }
+      inboxBridge.onInboxAction({ taskId: actedId, title: actedTitle, action, ok, leftInbox });
+      return;
     }
-    bridge.onInboxAction({ taskId: actedId, title: actedTitle, action, ok, leftInbox });
+    const reviewBridge = reviewRef.current;
+    if (!reviewBridge) return;
+    if (!ok && !conflict) return;
+    const departed = Boolean(refreshed && refreshed.task.status !== "awaiting_review");
+    const leftQueue = ok && Boolean(
+      refreshed && (
+        refreshed.task.status !== "awaiting_review"
+        || (refreshed.task.workflowState === "waiting_timer" && prevStageId !== null && refreshed.task.currentStageId !== prevStageId)
+      ),
+    );
+    reviewBridge.onReviewAction({ taskId: actedId, title: actedTitle, action, ok, conflict, leftQueue, departed });
   }
 
   return {
@@ -333,6 +374,6 @@ export function useTaskDetail({
     submitClose,
     resetRejectCount,
     act,
-    settleInboxAction,
+    settleQueueAction,
   };
 }

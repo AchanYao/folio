@@ -67,6 +67,8 @@ export function Board({
   inboxCount,
   query,
   mode,
+  sort: controlledSort,
+  onSort: controlledOnSort,
   activeId,
   phase,
   error,
@@ -79,6 +81,7 @@ export function Board({
   onMode,
   onFinishedHistory,
   onOpen,
+  onOpenAwaiting,
   onClearQuery,
   onClearFilters,
   onRetry,
@@ -100,6 +103,8 @@ export function Board({
   inboxCount: number;
   query: string;
   mode: "board" | "list";
+  sort?: "updated" | "priority";
+  onSort?: (sort: "updated" | "priority") => void;
   activeId: string | null;
   phase: "loading" | "ready" | "error";
   error: DisplayText | null;
@@ -112,6 +117,7 @@ export function Board({
   onMode: (mode: "board" | "list") => void;
   onFinishedHistory: () => void;
   onOpen: (id: string, trigger?: HTMLElement | null) => void;
+  onOpenAwaiting?: (id: string, orderedAwaiting: TaskDto[], trigger?: HTMLElement | null) => void;
   onClearQuery: () => void;
   onClearFilters: () => void;
   onRetry: () => void;
@@ -136,7 +142,18 @@ export function Board({
   const [dragKind, setDragKind] = useState<DragSubject["kind"] | null>(null);
   const [dropStatus, setDropStatus] = useState<string | null>(null);
   const [notice, setNotice] = useState<StartNotice | null>(null);
-  const [sort, setSort] = useState<"updated" | "priority">("updated");
+  const [localSort, setLocalSort] = useState<"updated" | "priority">("updated");
+  const sort = controlledSort ?? localSort;
+  const setSort = controlledOnSort ?? setLocalSort;
+  function openBoardItem(task: TaskDto, trigger?: HTMLElement | null) {
+    if (task.status === "awaiting_review" && onOpenAwaiting) {
+      const awaiting = tasks.filter((item) => item.status === "awaiting_review");
+      const ordered = sort === "priority" ? [...awaiting].sort(compareTaskPriority) : awaiting;
+      onOpenAwaiting(task.id, ordered, trigger);
+      return;
+    }
+    onOpen(task.id, trigger);
+  }
   startRef.current = onStartTask;
   archiveRef.current = onArchiveFreeSession;
   const projectName = projects.find((project) => project.id === projectId)?.name;
@@ -484,13 +501,13 @@ export function Board({
                   aria-label={task.title}
                   onClick={(event) => {
                     if (triggeredFromLink(event)) return;
-                    onOpen(task.id, event.currentTarget);
+                    openBoardItem(task, event.currentTarget);
                   }}
                   onKeyDown={(event) => {
                     if (triggeredFromLink(event)) return;
                     if (event.key !== "Enter" && event.key !== " ") return;
                     event.preventDefault();
-                    onOpen(task.id, event.currentTarget);
+                    openBoardItem(task, event.currentTarget);
                   }}
                 >
                   <td><span className="chip" data-kind={task.status}>{taskStatusLabel(task.status, language)}</span></td>
@@ -579,7 +596,7 @@ export function Board({
                     event.stopPropagation();
                     return;
                   }
-                  onOpen(task.id, event.currentTarget);
+                  openBoardItem(task, event.currentTarget);
                 }}
               >
                 <div className="task-card-top">

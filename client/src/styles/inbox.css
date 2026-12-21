@@ -86,3 +86,31 @@
   font-weight: 650;
   min-height: 44px;
 }
+.review-page .inbox-chrome {
+  padding: 8px 12px;
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius);
+  background: hsl(var(--background));
+  z-index: 10;
+}
+.review-auto-next {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font-size: 13px;
+  color: hsl(var(--foreground));
+  cursor: pointer;
+  user-select: none;
+}
+.review-auto-next input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: hsl(var(--primary));
+  cursor: pointer;
+}
+@media (max-width: 960px), (any-pointer: coarse) {
+  .review-page .inbox-chrome :is(button, .review-auto-next) { min-height: 44px; }
+  .review-auto-next { margin-left: 0; }
+}

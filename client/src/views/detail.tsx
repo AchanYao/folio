@@ -19,7 +19,8 @@ import { CostCard } from "./detail/cost-card";
 import { DecisionPanel } from "./detail/decision-panel";
 import { buildDetailView } from "./detail/detail-view";
 import { FilesPanel } from "./detail/files";
-import { InboxChrome, InboxContext, InboxLeaveDialog } from "./detail/inbox-chrome";
+import type { BoardReviewBridge } from "@/features/board/use-board-review";
+import { InboxChrome, InboxContext, InboxLeaveDialog, ReviewChrome, ReviewContext } from "./detail/inbox-chrome";
 import { LinksPanel } from "./detail/links";
 import { TemplateMigration } from "./detail/migration";
 import { Pipeline } from "./detail/pipeline";
@@ -43,6 +44,7 @@ export function TaskDetail({
   onOpenTask,
   authRequired = false,
   inbox = null,
+  reviewQueue = null,
   dispatchEnabled = true,
 }: {
   taskId: string;
@@ -56,11 +58,13 @@ export function TaskDetail({
   onOpenTask: (id: string) => void;
   authRequired?: boolean;
   inbox?: InboxDetailBridge | null;
+  reviewQueue?: BoardReviewBridge | null;
   dispatchEnabled?: boolean;
 }) {
   const language = useLanguage();
   const t = useTranslator();
-  const detail = useTaskDetail({ taskId, revision, inbox, onChanged });
+  const activeReview = inbox ? null : reviewQueue;
+  const detail = useTaskDetail({ taskId, revision, inbox, reviewQueue: activeReview, onChanged });
   const outageDescription = useId();
   const diagnosticLabel = useId();
   const {
@@ -68,11 +72,12 @@ export function TaskDetail({
     targetStageId, setTargetStageId, idempotencyKey, embedRef, dockRef, pendingLeave, setPendingLeave,
     workspaceHold, backRef, closeRef, closeDraft, setCloseDraft, attachTarget, setAttachTarget,
     workflow, closeOperation, checkOperation, refreshDetail, checkItem, submitClose, resetRejectCount,
-    act, settleInboxAction,
+    act, settleQueueAction,
   } = detail;
-  const decisionsLocked = Boolean(inbox?.decisionsLocked);
+  const decisionsLocked = Boolean(inbox?.decisionsLocked || activeReview?.decisionsLocked);
   const narrowInbox = Boolean(inbox && !inbox.wide);
-  const detailClass = inbox ? "detail detail-page inbox-embed" : "detail detail-page page-wrap";
+  const hasChrome = Boolean(inbox || activeReview);
+  const detailClass = inbox ? "detail detail-page inbox-embed" : activeReview ? "detail detail-page review-page page-wrap" : "detail detail-page page-wrap";
   const leaveDialog = (
     <InboxLeaveDialog
       pendingLeave={pendingLeave}
@@ -85,12 +90,12 @@ export function TaskDetail({
     />
   );
   if (!data) return <div ref={embedRef} className={detailClass} data-inbox-narrow={narrowInbox ? "true" : undefined} data-task-id={taskId}>
-    {inbox ? <InboxChrome inbox={inbox} onClose={onClose} backRef={backRef} /> : (
+    {inbox ? <InboxChrome inbox={inbox} onClose={onClose} backRef={backRef} /> : activeReview ? <ReviewChrome review={activeReview} onClose={onClose} backRef={backRef} /> : (
       <div className="chips">
         <Button ref={backRef} type="button" variant="ghost" size="sm" onClick={onClose}><ArrowLeft size={14} aria-hidden="true" />{t("backToTasks")}</Button>
       </div>
     )}
-    {inbox ? <InboxContext inbox={inbox} /> : null}
+    {inbox ? <InboxContext inbox={inbox} /> : activeReview ? <ReviewContext review={activeReview} /> : null}
     <p className="muted">{error ? display(error, language) : t("loadingTasks")}</p>
     {leaveDialog}
   </div>;
@@ -111,11 +116,11 @@ export function TaskDetail({
   }
   return (
     <div ref={embedRef} className={detailClass} data-inbox-narrow={narrowInbox ? "true" : undefined} data-task-id={task.id}>
-      {inbox ? <InboxChrome inbox={inbox} onClose={onClose} backRef={backRef} /> : null}
-      {inbox ? <InboxContext inbox={inbox} /> : null}
+      {inbox ? <InboxChrome inbox={inbox} onClose={onClose} backRef={backRef} /> : activeReview ? <ReviewChrome review={activeReview} onClose={onClose} backRef={backRef} /> : null}
+      {inbox ? <InboxContext inbox={inbox} /> : activeReview ? <ReviewContext review={activeReview} /> : null}
       <header className="task-detail-heading">
         <div className="chips">
-          {inbox ? null : <Button ref={backRef} type="button" variant="ghost" size="sm" onClick={onClose}><ArrowLeft size={14} aria-hidden="true" />{t("backToTasks")}</Button>}
+          {hasChrome ? null : <Button ref={backRef} type="button" variant="ghost" size="sm" onClick={onClose}><ArrowLeft size={14} aria-hidden="true" />{t("backToTasks")}</Button>}
           {authRequired ? <ShareLinks taskId={task.id} /> : null}
         </div>
         <h2 className="break">{task.title}</h2>
@@ -179,9 +184,10 @@ export function TaskDetail({
           {data.setupProposal ? <SetupProposalPanel key={`${data.setupProposal.id}:${data.setupProposal.revision}`} taskId={task.id} expectedRunId={task.currentRunId} proposal={data.setupProposal}
             disabled={decisionsLocked || workflow.pending || posting || closeOperation.pending}
             onDone={async (advanced) => {
-              await refreshDetail(false);
+              const prevStageId = task.currentStageId ?? null;
+              const refreshed = await refreshDetail(false, { fromAction: advanced });
               onChanged();
-              if (advanced) await settleInboxAction("approve", true, task.id, task.title);
+              if (advanced) await settleQueueAction("approve", true, false, task.id, task.title, prevStageId, refreshed);
             }} /> : null}
         </div>
         {(task.description.trim() || items.length > 0) && <div className="task-detail-body">

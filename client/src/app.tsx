@@ -4,11 +4,13 @@ import type { InboxItemDto } from "@shared/dto/inbox";
 import type { ProjectDto } from "@shared/dto/task";
 import type { TokenDto } from "@shared/dto/common";
 import type { WorkflowTemplateDto } from "@shared/dto/workflow";
+import { Button } from "@/components/ui/button";
 import { notify, ResourceError } from "@/components/ui/feedback";
 import { AppShell } from "@/features/shell/app-shell";
 import { GlobalSearch, useGlobalSearch } from "@/features/shell/global-search";
 import { SessionGate, type DeskSession } from "@/features/shell/session-gate";
 import { usePageRoute } from "@/features/shell/use-page-route";
+import { useBoardReview } from "@/features/board/use-board-review";
 import { useBoardTasks } from "@/features/board/use-board-tasks";
 import { useFreeSessionArchive } from "@/features/board/use-free-session-archive";
 import { CreateDialog } from "@/features/create/create-dialog";
@@ -55,9 +57,9 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
   const searchRef = useRef<HTMLInputElement | null>(null);
   const leaveGuard = useRef<(action: () => void) => void>((action) => action());
   const closeSearchRef = useRef<() => void>(() => {});
-  const finishOpenTaskRef = useRef<(id: string, trigger?: HTMLElement | null) => void>(() => {});
+  const finishOpenTaskRef = useRef<(id: string, trigger?: HTMLElement | null, options?: { keepReview?: boolean; pushState?: "board-review" }) => void>(() => {});
   const route = usePageRoute(contentRef);
-  const { view, taskId, locationSearch, navigate, writeInboxUrl } = route;
+  const { view, taskId, locationSearch, navigate, writeInboxUrl, writeBoardTaskUrl } = route;
   const [revision, setRevision] = useState(0);
   const [showFreeSessions, setShowFreeSessions] = useState(false);
   const [dispatchEnabled, setDispatchEnabled] = useState(true);
@@ -112,6 +114,15 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
     writeInboxUrl,
     finishOpenTask: (id) => finishOpenTaskRef.current(id),
   });
+  const boardReview = useBoardReview({
+    view,
+    taskId,
+    contentRef,
+    leaveGuard,
+    replaceTaskUrl: (nextId) => writeBoardTaskUrl(nextId, "replace"),
+    openFirstTask: (nextId, trigger) => finishOpenTaskRef.current(nextId, trigger, { keepReview: true, pushState: "board-review" }),
+    returnToBoardUrl: () => writeBoardTaskUrl(null, "replace"),
+  });
   const needsTemplates = creating !== null || (view === "board" && Boolean(taskId)) || inboxWorkspace.inboxDetailOpen
     || (view === "overview" && (editingProject || projects.some((project) => project.defaultTemplateId)));
   const templateResource = useResource<WorkflowTemplateDto>("/api/templates", "templates", revision, onExpired, needsTemplates, false);
@@ -124,6 +135,15 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
         inboxWorkspace.clearForTaskOpen();
         writeInboxUrl(null, "replace");
         closeSearchRef.current();
+      });
+      return;
+    }
+    if (boardReview.sessionRef.current || boardReview.caughtUp) {
+      leaveGuard.current(() => {
+        boardReview.clearForNavigation();
+        navigate(next);
+        closeSearchRef.current();
+        contentRef.current?.scrollTo({ top: 0 });
       });
       return;
     }
@@ -160,6 +180,8 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
     leaveGuard,
     closeSearch: () => closeSearchRef.current(),
     clearInbox: inboxWorkspace.clearForTaskOpen,
+    clearBoardReview: boardReview.clearForNavigation,
+    writeBoardTaskUrl,
   });
   const archiveFreeSession = useFreeSessionArchive({
     applyMutation: connectionResource.applyMutation,
@@ -254,9 +276,18 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           onBindLeaveGuard={(guard) => { leaveGuard.current = guard; }}
         />
       ) : null}
-      {view === "board" && taskId ? (
+      {view === "board" && boardReview.caughtUp ? (
+        <section className="inbox-done page-wrap" role="status">
+          <h2>{t("boardReviewDoneTitle")}</h2>
+          <p className="muted">{t("boardReviewDoneBody")}</p>
+          <div className="detail-actions">
+            <Button type="button" onClick={boardReview.returnToBoard}>{t("boardReviewReturnToBoard")}</Button>
+          </div>
+        </section>
+      ) : null}
+      {view === "board" && taskId && !boardReview.caughtUp ? (
         <TaskDetail
-          key={taskId}
+          key={boardReview.active ? "board-review" : taskId}
           taskId={taskId}
           projects={projects}
           connections={connections}
@@ -265,12 +296,13 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           templateResource={templateResource}
           revision={revision}
           onChanged={() => setRevision((value) => value + 1)}
-          onClose={board.closeTask}
+          onClose={boardReview.active ? boardReview.closeQueue : board.closeTask}
           onOpenTask={board.openTask}
           authRequired={authRequired}
+          reviewQueue={boardReview.bridge}
         />
       ) : null}
-      {view === "board" && !taskId ? (
+      {view === "board" && !taskId && !boardReview.caughtUp ? (
         <Board
           tasks={board.visibleTasks}
           projects={projects}
@@ -284,6 +316,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           inboxCount={inbox.length}
           query={board.query}
           mode={board.mode}
+          sort={board.sort}
           activeId={taskId}
           phase={board.boardPhase}
           error={board.boardError}
@@ -294,8 +327,10 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           onOnlyFinished={board.setOnlyFinished}
           onOpenInbox={board.openAttentionInbox}
           onMode={board.setMode}
+          onSort={board.setSort}
           onFinishedHistory={board.showFinishedHistory}
           onOpen={board.openTask}
+          onOpenAwaiting={boardReview.openQueue}
           onClearQuery={board.clearQuery}
           onClearFilters={board.clearFilters}
           onRetry={() => board.setTaskReload((value) => value + 1)}

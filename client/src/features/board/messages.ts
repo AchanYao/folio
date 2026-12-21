@@ -69,4 +69,10 @@ export const boardMessages = messageCatalog({
   freeSessionArchiving: ["归档中…", "Archiving…"],
   freeSessionArchived: ["已在 Paseo 归档游离会话「{0}」，需要时可在 Paseo 恢复。", "Archived unmanaged session \"{0}\" in Paseo. You can restore it in Paseo if needed."],
   freeSessionArchivedAlready: ["游离会话「{0}」此前已在 Paseo 归档，已同步移除。", "Unmanaged session \"{0}\" was already archived in Paseo and has been removed."],
+  boardReviewPosition: ["待验收 {0} / {1}", "Review {0} / {1}"],
+  boardReviewAutoNext: ["处理后自动下一条", "Auto-next after action"],
+  boardReviewDeparted: ["已不在待验收", "No longer awaiting acceptance"],
+  boardReviewDoneTitle: ["当前待验收已处理完", "All awaiting acceptance handled"],
+  boardReviewDoneBody: ["本批待验收任务都已处理完毕。", "Everything in this awaiting-acceptance queue is handled."],
+  boardReviewReturnToBoard: ["返回任务看板", "Back to task board"],
 });

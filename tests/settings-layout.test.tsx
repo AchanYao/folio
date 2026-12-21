@@ -49,7 +49,7 @@ it.each([
   ["zh-CN", {
     lead: "显示名、收件箱、全站调度规则、各项目并发上限、任务分发配置，以及看板上的游离会话展示。",
     profile: "这台 Folio 上你的显示名。之后的人工操作会用它，已有记录不变。",
-    inbox: "处理完一条待办后，停在当前任务或自动打开下一条。",
+    inbox: "在收件箱或看板待验收连续处理完一条后，停在当前任务或自动打开下一条。",
     unlimited: "0 表示不限制",
     empty: "还没有项目。",
     stay: "停在当前任务",
@@ -59,7 +59,7 @@ it.each([
   ["en", {
     lead: "Display name, inbox, the site scheduling rule, each project's concurrency limit, task dispatch configuration, and unmanaged sessions on the board.",
     profile: "Your display name on this Folio. Later human actions use it. Existing records stay unchanged.",
-    inbox: "After you finish an item, stay on it or open the next one.",
+    inbox: "After you finish an item in the inbox or board review queue, stay on it or open the next one.",
     unlimited: "0 means unlimited",
     empty: "No projects yet.",
     stay: "Stay on this task",

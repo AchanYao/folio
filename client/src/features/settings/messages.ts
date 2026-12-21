@@ -54,7 +54,7 @@ export const settingsMessages = messageCatalog({
   displayNameControl: ["显示名不能包含换行或控制字符。", "Display name cannot contain line breaks or control characters."],
   displayNameSaved: ["已保存显示名", "Display name saved"],
   inboxSection: ["收件箱", "Inbox"],
-  inboxSectionLead: ["处理完一条待办后，停在当前任务或自动打开下一条。", "After you finish an item, stay on it or open the next one."],
+  inboxSectionLead: ["在收件箱或看板待验收连续处理完一条后，停在当前任务或自动打开下一条。", "After you finish an item in the inbox or board review queue, stay on it or open the next one."],
   inboxAfterAction: ["处理完之后", "After you finish an item"],
   inboxStay: ["停在当前任务", "Stay on this task"],
   inboxStayHint: ["显示处理结果。列表先标「已处理」，离开这条或关闭后再移出。", "Show the result. Mark the row handled, then remove it when you leave or close."],

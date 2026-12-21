@@ -1,6 +1,7 @@
 import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import type { BoardReviewBridge } from "@/features/board/use-board-review";
 import { inboxNext } from "@/lib/inbox-copy";
 import { useLanguage, useTranslator } from "@/lib/language";
 import type { InboxDetailBridge } from "./types";
@@ -16,6 +17,33 @@ export function InboxChrome({ inbox, onClose, backRef }: { inbox: InboxDetailBri
       {inbox.wide ? <Button type="button" size="sm" variant="outline" onClick={inbox.onExpand}>{t("inboxExpand")}</Button> : null}
     </div>
   );
+}
+
+export function ReviewChrome({ review, onClose, backRef }: { review: BoardReviewBridge; onClose: () => void; backRef: { current: HTMLButtonElement | null } }) {
+  const t = useTranslator();
+  return (
+    <div className="inbox-chrome" role="navigation" aria-label={t("tasks")}>
+      <Button ref={backRef} type="button" variant="ghost" size="sm" onClick={onClose}><ArrowLeft size={14} aria-hidden="true" />{t("backToTasks")}</Button>
+      {review.index ? <span className="inbox-position">{t("boardReviewPosition", review.index, review.total)}</span> : null}
+      <Button type="button" size="sm" variant="outline" disabled={!review.canPrevious} onClick={review.onPrevious}>{t("inboxPrevious")}</Button>
+      <Button type="button" size="sm" variant="outline" disabled={!review.canNext} onClick={review.onNext}>{t("inboxNextItem")}</Button>
+      <label className="review-auto-next">
+        <input
+          type="checkbox"
+          checked={review.autoNext}
+          onChange={(event) => review.onAutoNextChange(event.target.checked)}
+        />
+        <span>{t("boardReviewAutoNext")}</span>
+      </label>
+    </div>
+  );
+}
+
+export function ReviewContext({ review }: { review: BoardReviewBridge }) {
+  const t = useTranslator();
+  if (review.handled) return <p className="inbox-context" role="status">{t("inboxHandled")}{review.title ? ` · ${review.title}` : ""}</p>;
+  if (review.departed) return <p className="inbox-context" role="status">{t("boardReviewDeparted")}</p>;
+  return null;
 }
 
 export function InboxContext({ inbox }: { inbox: InboxDetailBridge }) {

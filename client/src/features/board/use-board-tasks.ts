@@ -65,6 +65,8 @@ export function useBoardTasks({
   leaveGuard,
   closeSearch,
   clearInbox,
+  clearBoardReview,
+  writeBoardTaskUrl,
 }: {
   signedIn: boolean;
   onExpired: () => void;
@@ -78,6 +80,8 @@ export function useBoardTasks({
   leaveGuard: MutableRefObject<(action: () => void) => void>;
   closeSearch: () => void;
   clearInbox: () => void;
+  clearBoardReview?: () => void;
+  writeBoardTaskUrl?: (nextTaskId: string | null, mode: "push" | "replace") => void;
 }) {
   const [query, setQuery] = useState("");
   const [projectId, setProjectId] = useState("");
@@ -86,6 +90,7 @@ export function useBoardTasks({
   const [onlyWaiting, setOnlyWaiting] = useState(false);
   const [onlyFinished, setOnlyFinished] = useState(false);
   const [mode, setMode] = useState<"board" | "list">("board");
+  const [sort, setSort] = useState<"updated" | "priority">("updated");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [tasksPhase, setTasksPhase] = useState<"loading" | "ready" | "error">("loading");
   const [tasksError, setTasksError] = useState<DisplayText | null>(null);
@@ -208,11 +213,13 @@ export function useBoardTasks({
     contentRef.current?.scrollTo({ top: 0 });
   }
 
-  function finishOpenTask(id: string, trigger?: HTMLElement | null) {
+  function finishOpenTask(id: string, trigger?: HTMLElement | null, options?: { keepReview?: boolean; pushState?: "board-review" }) {
     clearInbox();
+    if (!options?.keepReview) clearBoardReview?.();
     const focusTarget = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     if (focusTarget) taskTriggerRef.current = focusTarget;
-    navigate("board", id);
+    if (options?.pushState === "board-review" && writeBoardTaskUrl) writeBoardTaskUrl(id, "push");
+    else navigate("board", id);
     closeSearch();
     contentRef.current?.scrollTo({ top: 0 });
   }
@@ -232,9 +239,12 @@ export function useBoardTasks({
   }
 
   function showOnBoard() {
-    navigate("board");
-    closeSearch();
-    contentRef.current?.scrollTo({ top: 0 });
+    leaveGuard.current(() => {
+      clearBoardReview?.();
+      navigate("board");
+      closeSearch();
+      contentRef.current?.scrollTo({ top: 0 });
+    });
   }
 
   function showSearchOnBoard() {
@@ -333,6 +343,8 @@ export function useBoardTasks({
     setOnlyFinished,
     mode,
     setMode,
+    sort,
+    setSort,
     setPriority,
     visibleTasks,
     boardPhase,

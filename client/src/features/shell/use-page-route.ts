@@ -48,5 +48,14 @@ export function usePageRoute(contentRef: RefObject<HTMLDivElement | null>) {
     setRoute(parsePagePath(window.location.pathname));
   }
 
-  return { view, taskId, locationSearch, navigate, writeInboxUrl };
+  function writeBoardTaskUrl(nextTaskId: string | null, mode: "push" | "replace") {
+    const url = pagePath("board", nextTaskId);
+    const state = nextTaskId ? { folio: "board-review" } : null;
+    if (mode === "push") window.history.pushState(state, "", url);
+    else window.history.replaceState(state, "", url);
+    setLocationSearch(window.location.search);
+    setRoute(parsePagePath(window.location.pathname));
+  }
+
+  return { view, taskId, locationSearch, navigate, writeInboxUrl, writeBoardTaskUrl };
 }

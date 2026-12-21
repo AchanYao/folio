@@ -333,6 +333,30 @@
     "松开以启动流程",
     "Drop to start workflow"
   ],
+  "boardReviewAutoNext": [
+    "处理后自动下一条",
+    "Auto-next after action"
+  ],
+  "boardReviewDeparted": [
+    "已不在待验收",
+    "No longer awaiting acceptance"
+  ],
+  "boardReviewDoneBody": [
+    "本批待验收任务都已处理完毕。",
+    "Everything in this awaiting-acceptance queue is handled."
+  ],
+  "boardReviewDoneTitle": [
+    "当前待验收已处理完",
+    "All awaiting acceptance handled"
+  ],
+  "boardReviewPosition": [
+    "待验收 {0} / {1}",
+    "Review {0} / {1}"
+  ],
+  "boardReviewReturnToBoard": [
+    "返回任务看板",
+    "Back to task board"
+  ],
   "boardSearchResultCount": [
     " {0} 条",
     " ({0})"
@@ -2727,8 +2751,8 @@
     "Inbox"
   ],
   "inboxSectionLead": [
-    "处理完一条待办后，停在当前任务或自动打开下一条。",
-    "After you finish an item, stay on it or open the next one."
+    "在收件箱或看板待验收连续处理完一条后，停在当前任务或自动打开下一条。",
+    "After you finish an item in the inbox or board review queue, stay on it or open the next one."
   ],
   "inboxSendBackLimit": [
     "自动打回达上限（{0}/{1}）",
