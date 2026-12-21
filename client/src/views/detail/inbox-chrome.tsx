@@ -61,10 +61,11 @@ export function InboxContext({ inbox }: { inbox: InboxDetailBridge }) {
   );
 }
 
-export function InboxLeaveDialog({ pendingLeave, onDismiss, onConfirm }: {
+export function InboxLeaveDialog({ pendingLeave, onDismiss, onConfirm, onCloseAutoFocus }: {
   pendingLeave: (() => void) | null;
   onDismiss: () => void;
   onConfirm: () => void;
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   const t = useTranslator();
   return (
@@ -73,6 +74,7 @@ export function InboxLeaveDialog({ pendingLeave, onDismiss, onConfirm }: {
       onOpenChange={(open) => { if (!open) onDismiss(); }}
       title={t("inboxDiscardDraftTitle")}
       description={t("inboxDiscardDraftBody")}
+      onCloseAutoFocus={onCloseAutoFocus}
     >
       <div className="detail-actions">
         <Button type="button" variant="outline" onClick={onDismiss}>{t("inboxDiscardDraftStay")}</Button>

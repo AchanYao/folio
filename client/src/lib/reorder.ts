@@ -194,7 +194,7 @@ export function useListReorder<T extends HTMLElement = HTMLElement>(onReorder: (
       handle.removeEventListener("pointerup", onUp);
       handle.removeEventListener("pointercancel", onCancel);
       handle.removeEventListener("lostpointercapture", onLost);
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
       if (session.current?.end === end) session.current = null;
       setDrag(null);
     };
@@ -225,6 +225,7 @@ export function useListReorder<T extends HTMLElement = HTMLElement>(onReorder: (
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key !== "Escape") return;
       ev.preventDefault();
+      ev.stopImmediatePropagation();
       end();
     };
     session.current = { active: false, handle, end };
@@ -233,7 +234,7 @@ export function useListReorder<T extends HTMLElement = HTMLElement>(onReorder: (
     handle.addEventListener("pointerup", onUp);
     handle.addEventListener("pointercancel", onCancel);
     handle.addEventListener("lostpointercapture", onLost);
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
   }
 
   return { listRef, sourceId: drag?.id ?? null, target: drag ? drag.to : null, onHandlePointerDown };

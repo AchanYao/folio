@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Dispatch, KeyboardEvent as ReactKeyboardEvent, RefObject, SetStateAction } from "react";
 import { Search, X } from "lucide-react";
 import type { TaskDto } from "@shared/dto/task";
@@ -7,6 +7,7 @@ import { errorText } from "@/lib/labels";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { display, type DisplayText } from "@/lib/messages";
 import type { View } from "@/lib/page-route";
+import { detectPlatform, searchAriaKeyShortcuts, type ShortcutPlatform } from "@/lib/shortcuts";
 
 export type GlobalSearchController = {
   setSearchOpen: Dispatch<SetStateAction<boolean>>;
@@ -27,6 +28,8 @@ export type GlobalSearchController = {
   setSearchReload: Dispatch<SetStateAction<number>>;
   openSearchHit: (id: string, trigger?: HTMLElement | null) => void;
   showSearchOnBoard: () => void;
+  handleEscape: () => boolean;
+  consumeFocusOpenSuppression: () => boolean;
   onSearchKey: (event: ReactKeyboardEvent<HTMLInputElement>) => void;
   composing: RefObject<boolean>;
 };
@@ -67,6 +70,7 @@ export function useGlobalSearch({
   const [searchIndex, setSearchIndex] = useState(0);
   const searchSeq = useRef(0);
   const composing = useRef(false);
+  const suppressFocusOpenRef = useRef(false);
 
   useEffect(() => {
     setSearchIndex(0);
@@ -111,22 +115,6 @@ export function useGlobalSearch({
   }, [signedIn, onExpired, debouncedQuery, view, taskId, searchReload]);
 
   useEffect(() => {
-    if (!signedIn) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
-      const target = event.target;
-      if (!(target instanceof HTMLElement)) return;
-      const tag = target.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable) return;
-      event.preventDefault();
-      setSearchOpen(true);
-      searchRef.current?.focus();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [signedIn, searchRef]);
-
-  useEffect(() => {
     if (!searchOpen) return;
     const onPointer = (event: PointerEvent) => {
       const wrap = searchRef.current?.closest(".search-wrap");
@@ -143,15 +131,54 @@ export function useGlobalSearch({
   const searchPanel = searchOpen && query.trim().length > 0 && (view !== "board" || taskId !== null);
   const searchActive = Math.min(searchIndex, Math.max(searchShown.length - 1, 0));
 
+  const searchPanelRef = useRef(searchPanel);
+  searchPanelRef.current = searchPanel;
+  const queryRef = useRef(query);
+  queryRef.current = query;
+  const clearQueryRef = useRef(clearQuery);
+  clearQueryRef.current = clearQuery;
+
+  const consumeFocusOpenSuppression = useCallback((): boolean => {
+    if (!suppressFocusOpenRef.current) return false;
+    suppressFocusOpenRef.current = false;
+    return true;
+  }, []);
+
+  const handleEscape = useCallback((): boolean => {
+    if (composing.current) return false;
+    const input = searchRef.current;
+    const wrap = input?.closest(".search-wrap") ?? null;
+    const active = document.activeElement;
+    const focusInWrap = Boolean(wrap && active instanceof Node && wrap.contains(active));
+    if (searchPanelRef.current) {
+      setSearchOpen(false);
+      if (focusInWrap && active !== input) {
+        suppressFocusOpenRef.current = true;
+        input?.focus();
+      }
+      return true;
+    }
+    if (!focusInWrap) return false;
+    if (queryRef.current) {
+      clearQueryRef.current();
+      if (active !== input) {
+        suppressFocusOpenRef.current = true;
+        input?.focus();
+      }
+      return true;
+    }
+    if (active instanceof HTMLElement) active.blur();
+    return true;
+  }, [searchRef]);
+
   function onSearchKey(event: ReactKeyboardEvent<HTMLInputElement>) {
     if (event.nativeEvent.isComposing || composing.current || event.keyCode === 229) return;
     if (event.key === "Escape") {
-      event.preventDefault();
-      if (searchPanel) {
-        setSearchOpen(false);
-        return;
+      if (handleEscape()) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.nativeEvent.stopPropagation();
       }
-      if (query) clearQuery();
       return;
     }
     if (event.key === "ArrowDown") {
@@ -198,17 +225,35 @@ export function useGlobalSearch({
     setSearchReload,
     openSearchHit,
     showSearchOnBoard,
+    handleEscape,
+    consumeFocusOpenSuppression,
     onSearchKey,
     composing,
   };
 }
 
-export function GlobalSearch({ search }: { search: GlobalSearchController }) {
+export function GlobalSearch({
+  search,
+  platform,
+  singleKeyEnabled = true,
+}: {
+  search: GlobalSearchController;
+  platform?: ShortcutPlatform;
+  singleKeyEnabled?: boolean;
+}) {
   const language = useLanguage();
   const t = useTranslator();
   const active = search.searchShown[search.searchActive];
+  const resolvedPlatform = platform ?? detectPlatform();
   return (
-    <div className="search-wrap">
+    <div
+      className="search-wrap"
+      onBlurCapture={(event) => {
+        const next = event.relatedTarget;
+        if (next instanceof Node && event.currentTarget.contains(next)) return;
+        search.setSearchOpen(false);
+      }}
+    >
       <div className="search-field">
         <Search className="search-icon" size={14} aria-hidden="true" />
         <input
@@ -216,6 +261,7 @@ export function GlobalSearch({ search }: { search: GlobalSearchController }) {
           className="search"
           role="combobox"
           aria-label={t("searchTasks")}
+          aria-keyshortcuts={searchAriaKeyShortcuts(resolvedPlatform)}
           aria-expanded={search.searchPanel}
           aria-controls="global-search-results"
           aria-autocomplete="list"
@@ -224,7 +270,10 @@ export function GlobalSearch({ search }: { search: GlobalSearchController }) {
           autoComplete="off"
           value={search.query}
           onChange={(event) => { search.setQuery(event.target.value); search.setSearchOpen(true); }}
-          onFocus={() => search.setSearchOpen(true)}
+          onFocus={() => {
+            if (search.consumeFocusOpenSuppression()) return;
+            search.setSearchOpen(true);
+          }}
           onCompositionStart={() => { search.composing.current = true; }}
           onCompositionEnd={() => { requestAnimationFrame(() => { search.composing.current = false; }); }}
           onKeyDown={search.onSearchKey}
@@ -233,7 +282,7 @@ export function GlobalSearch({ search }: { search: GlobalSearchController }) {
           <button type="button" className="search-clear" aria-label={t("clearSearch")} onClick={() => { search.clearQuery(); search.searchRef.current?.focus(); }}>
             <X size={14} aria-hidden="true" />
           </button>
-        ) : <kbd className="search-kbd">/</kbd>}
+        ) : singleKeyEnabled ? <kbd className="search-kbd">/</kbd> : null}
       </div>
       {search.searchPanel ? (
         <div id="global-search-results" role="listbox" aria-label={t("searchResults")} className="search-panel" onMouseDown={(event) => event.preventDefault()}>

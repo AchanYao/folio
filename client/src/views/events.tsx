@@ -624,6 +624,7 @@ function TokenList({ label, values, onChange }: { label: string; values: string[
         ) : null}
         <div className="inline-add">
         <input aria-label={t("eventNewValue", label)} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
           if (event.key !== "Enter") return;
           event.preventDefault();
           const next = draft.trim();

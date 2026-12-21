@@ -32,6 +32,7 @@ export function OverviewWorkspace({
   revision,
   authRequired,
   onBindLeaveGuard,
+  onBindFocusComment,
 }: {
   model: InboxWorkspaceModel;
   inbox: InboxItemDto[];
@@ -55,6 +56,7 @@ export function OverviewWorkspace({
   revision: number;
   authRequired: boolean;
   onBindLeaveGuard: (guard: (action: () => void) => void) => void;
+  onBindFocusComment?: (fn: (() => void) | null) => void;
 }) {
   const t = useTranslator();
   const session = model.inboxSession;
@@ -112,6 +114,7 @@ export function OverviewWorkspace({
               onClose={model.closeInbox}
               onOpenTask={onOpenTask}
               authRequired={authRequired}
+              onBindFocusComment={onBindFocusComment}
               inbox={{
                 wide: model.wideInbox,
                 item: model.selectedRow?.item ?? null,

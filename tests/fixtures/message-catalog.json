@@ -2724,20 +2724,20 @@
     "Opening the next item. Wait before acting."
   ],
   "inboxDiscardDraftBody": [
-    "离开后会丢掉正在写的打回理由。",
-    "Leaving discards the send-back note you are writing."
+    "离开或切换后，尚未保存或正在提交的评论、属性修改、备注或打回理由将会丢失。",
+    "Leaving or switching now will discard any unsaved or in-progress comment, property edits, note, or send-back reason."
   ],
   "inboxDiscardDraftConfirm": [
-    "放弃草稿并切换",
-    "Discard and switch"
+    "放弃并离开",
+    "Discard and leave"
   ],
   "inboxDiscardDraftStay": [
     "继续编辑",
     "Keep editing"
   ],
   "inboxDiscardDraftTitle": [
-    "打回理由还没提交",
-    "Send-back note is not submitted"
+    "有尚未保存的内容",
+    "Unsaved changes"
   ],
   "inboxDoneBody": [
     "当前列表里的待办都处理完了。",
@@ -4144,6 +4144,78 @@
     "仅多阶段工程流程需要；单阶段直接执行可留空。",
     "Only multi-stage engineering pipelines need these; leave empty for single-stage direct execution."
   ],
+  "promptCheckCrossMeta": [
+    "共涉及 {0} 个模板（含当前） · 共 {1} 处 · {2} 字",
+    "Across {0} templates · {1} total · {2} chars"
+  ],
+  "promptCheckExternalLabel": [
+    "其他模板：",
+    "Other templates: "
+  ],
+  "promptCheckGroupCross": [
+    "跨模板复用",
+    "Reused across templates"
+  ],
+  "promptCheckGroupIntra": [
+    "同模板内重复",
+    "Repeated in this template"
+  ],
+  "promptCheckGroupLong": [
+    "超长阶段提示词",
+    "Long stage prompts"
+  ],
+  "promptCheckJumpLabel": [
+    "{0}. {1}",
+    "{0}. {1}"
+  ],
+  "promptCheckLineRange": [
+    "L{0}–L{1}",
+    "L{0}–L{1}"
+  ],
+  "promptCheckLineSingle": [
+    "L{0}",
+    "L{0}"
+  ],
+  "promptCheckLocalLabel": [
+    "本模板：",
+    "This template: "
+  ],
+  "promptCheckLongMeta": [
+    "{0} 字（建议 ≤ {1} 字）",
+    "{0} chars (recommended ≤ {1})"
+  ],
+  "promptCheckOmittedItems": [
+    "另有 {0} 项已省略",
+    "{0} more omitted"
+  ],
+  "promptCheckOmittedLocations": [
+    "另有 {0} 处位置已省略",
+    "{0} more locations omitted",
+    "{0} more location omitted",
+    0
+  ],
+  "promptCheckOmittedMatches": [
+    "另有 {0} 处外部匹配已省略",
+    "{0} more external matches omitted",
+    "{0} more external match omitted",
+    0
+  ],
+  "promptCheckRepeatMeta": [
+    "重复 {0} 次 · {1} 字",
+    "Repeated {0} times · {1} chars"
+  ],
+  "promptCheckStageHint": [
+    "当前 {0} 字，超过建议上限 {1} 字（非阻断提醒，可继续保存）",
+    "{0} chars, above the recommended {1}-character limit (non-blocking warning; you can still save)"
+  ],
+  "promptCheckSummaryMeta": [
+    "同模板 {0} · 跨模板 {1} · 超长 {2}",
+    "Intra {0} · Cross {1} · Long {2}"
+  ],
+  "promptCheckTitle": [
+    "提示词检查提醒",
+    "Prompt check warnings"
+  ],
   "properties": [
     "属性",
     "Properties"
@@ -5373,6 +5445,114 @@
     "这条分享链接不可用。",
     "This share link is unavailable."
   ],
+  "shortcutsCloseLayer": [
+    "逐层关闭浮层、搜索或收件箱面板",
+    "Close top overlay, search, or inbox"
+  ],
+  "shortcutsDialogDescOff": [
+    "单键快捷键已停用；可随时点击侧栏底部键盘按钮重新打开此说明。",
+    "Single-key shortcuts are off. Reopen this dialog anytime from the sidebar keyboard button."
+  ],
+  "shortcutsDialogDescOn": [
+    "按 ? 随时开关；在输入框编辑或弹窗打开时自动暂停单键触发。",
+    "Press ? anytime to toggle. Single-key shortcuts pause while typing or inside dialogs."
+  ],
+  "shortcutsDialogTitle": [
+    "键盘快捷键",
+    "Keyboard shortcuts"
+  ],
+  "shortcutsFocusComment": [
+    "聚焦评论输入框（详情页）",
+    "Focus comment input (Detail)"
+  ],
+  "shortcutsFocusSearch": [
+    "聚焦全局搜索",
+    "Focus global search"
+  ],
+  "shortcutsGoOverview": [
+    "前往总览",
+    "Go to Overview"
+  ],
+  "shortcutsGoSettings": [
+    "前往设置",
+    "Go to Settings"
+  ],
+  "shortcutsGoTasks": [
+    "前往任务",
+    "Go to Tasks"
+  ],
+  "shortcutsGroupBoardQueues": [
+    "任务板与队列",
+    "Board & queues"
+  ],
+  "shortcutsGroupEditing": [
+    "编辑与关闭",
+    "Editing & overlays"
+  ],
+  "shortcutsGroupGlobal": [
+    "全局",
+    "Global"
+  ],
+  "shortcutsGroupNavigation": [
+    "页面跳转",
+    "Navigation"
+  ],
+  "shortcutsKeyOr": [
+    "或",
+    "or"
+  ],
+  "shortcutsNewTask": [
+    "新建任务",
+    "New task"
+  ],
+  "shortcutsPostComment": [
+    "发送评论（Enter 换行）",
+    "Post comment (Enter = newline)"
+  ],
+  "shortcutsQueueStep": [
+    "下一条 / 上一条（收件箱 / 待验收）",
+    "Next / previous item (queues)"
+  ],
+  "shortcutsSafetyNote": [
+    "通过、验收、打回、关闭与删除不设快捷键，防止误操作。",
+    "Approve, accept, send back, close, and delete have no shortcuts."
+  ],
+  "shortcutsSearchNav": [
+    "搜索结果上下选择与打开",
+    "Navigate & open search results"
+  ],
+  "shortcutsSingleKeyHintApple": [
+    "关闭后停用单键与 G 组合键，仍保留 ⌘K 搜索、⌘Enter 发评论与 Esc 逐层关闭。",
+    "Turn off to disable single-key and G shortcuts while keeping ⌘K, ⌘Enter, and Esc."
+  ],
+  "shortcutsSingleKeyHintOther": [
+    "关闭后停用单键与 G 组合键，仍保留 Ctrl+K 搜索、Ctrl+Enter 发评论与 Esc 逐层关闭。",
+    "Turn off to disable single-key and G shortcuts while keeping Ctrl+K, Ctrl+Enter, and Esc."
+  ],
+  "shortcutsSingleKeyLabel": [
+    "启用单键快捷键",
+    "Enable single-key shortcuts"
+  ],
+  "shortcutsSingleKeyOffBadge": [
+    "单键已停用",
+    "Single-key off"
+  ],
+  "shortcutsToggleBoardView": [
+    "切换看板 / 列表（任务页）",
+    "Switch Board / List view (Tasks)"
+  ],
+  "shortcutsToggleDialog": [
+    "打开 / 关闭此说明",
+    "Open or close this dialog"
+  ],
+  "shortcutsToggleSidebar": [
+    "收起 / 展开侧栏（桌面端）",
+    "Toggle sidebar (desktop)"
+  ],
+  "shortcutsTrigger": [
+    "键盘快捷键",
+    "Keyboard shortcuts"
+  ],
   "signOut": [
     "退出",
     "Sign out"
@@ -6031,6 +6211,12 @@
     "模板已创建",
     "Template created"
   ],
+  "templateCreatedWithWarnings": [
+    "模板已创建（含 {0} 条提示词检查提醒，未阻断保存）",
+    "Template created ({0} prompt check warnings; save was not blocked)",
+    "Template created ({0} prompt check warning; save was not blocked)",
+    0
+  ],
   "templateCustomDirectory": [
     "或自定义目录路径",
     "Or a custom directory path"
@@ -6351,6 +6537,12 @@
     "已导入为新模板",
     "Imported as a new template"
   ],
+  "templateImportedWithWarnings": [
+    "已导入为新模板（含 {0} 条提示词检查提醒，未阻断保存）",
+    "Imported as a new template ({0} prompt check warnings; save was not blocked)",
+    "Imported as a new template ({0} prompt check warning; save was not blocked)",
+    0
+  ],
   "templateInvalidLocalTime": [
     "无法解析本地时间。",
     "Invalid local time."
@@ -6572,6 +6764,18 @@
   "templateSavedMigrationUnchecked": [
     "模板已保存，但未能检查可迁移任务，未迁移任何任务。",
     "Template saved, but tasks could not be checked for migration. No tasks were migrated."
+  ],
+  "templateSavedMigrationUncheckedWithWarnings": [
+    "模板已保存（含 {0} 条提示词提醒）；未能检查可迁移任务，未迁移任何任务。",
+    "Template saved ({0} prompt warnings); tasks could not be checked for migration, so none were migrated.",
+    "Template saved ({0} prompt warning); tasks could not be checked for migration, so none were migrated.",
+    0
+  ],
+  "templateSavedWithWarnings": [
+    "模板已保存（含 {0} 条提示词检查提醒，未阻断保存）",
+    "Template saved ({0} prompt check warnings; save was not blocked)",
+    "Template saved ({0} prompt check warning; save was not blocked)",
+    0
   ],
   "templateSaving": [
     "正在保存…",
@@ -7142,101 +7346,5 @@
   "writeToPeopleInLater": [
     "记录补充说明、结论或给后续阶段的备注",
     "Add notes, decisions, or context for later stages"
-  ],
-  "promptCheckCrossMeta": [
-    "共涉及 {0} 个模板（含当前） · 共 {1} 处 · {2} 字",
-    "Across {0} templates · {1} total · {2} chars"
-  ],
-  "promptCheckExternalLabel": [
-    "其他模板：",
-    "Other templates: "
-  ],
-  "promptCheckGroupCross": [
-    "跨模板复用",
-    "Reused across templates"
-  ],
-  "promptCheckGroupIntra": [
-    "同模板内重复",
-    "Repeated in this template"
-  ],
-  "promptCheckGroupLong": [
-    "超长阶段提示词",
-    "Long stage prompts"
-  ],
-  "promptCheckJumpLabel": [
-    "{0}. {1}",
-    "{0}. {1}"
-  ],
-  "promptCheckLineRange": [
-    "L{0}–L{1}",
-    "L{0}–L{1}"
-  ],
-  "promptCheckLineSingle": [
-    "L{0}",
-    "L{0}"
-  ],
-  "promptCheckLocalLabel": [
-    "本模板：",
-    "This template: "
-  ],
-  "promptCheckLongMeta": [
-    "{0} 字（建议 ≤ {1} 字）",
-    "{0} chars (recommended ≤ {1})"
-  ],
-  "promptCheckOmittedItems": [
-    "另有 {0} 项已省略",
-    "{0} more omitted"
-  ],
-  "promptCheckOmittedLocations": [
-    "另有 {0} 处位置已省略",
-    "{0} more locations omitted",
-    "{0} more location omitted",
-    0
-  ],
-  "promptCheckOmittedMatches": [
-    "另有 {0} 处外部匹配已省略",
-    "{0} more external matches omitted",
-    "{0} more external match omitted",
-    0
-  ],
-  "promptCheckRepeatMeta": [
-    "重复 {0} 次 · {1} 字",
-    "Repeated {0} times · {1} chars"
-  ],
-  "promptCheckStageHint": [
-    "当前 {0} 字，超过建议上限 {1} 字（非阻断提醒，可继续保存）",
-    "{0} chars, above the recommended {1}-character limit (non-blocking warning; you can still save)"
-  ],
-  "promptCheckSummaryMeta": [
-    "同模板 {0} · 跨模板 {1} · 超长 {2}",
-    "Intra {0} · Cross {1} · Long {2}"
-  ],
-  "promptCheckTitle": [
-    "提示词检查提醒",
-    "Prompt check warnings"
-  ],
-  "templateCreatedWithWarnings": [
-    "模板已创建（含 {0} 条提示词检查提醒，未阻断保存）",
-    "Template created ({0} prompt check warnings; save was not blocked)",
-    "Template created ({0} prompt check warning; save was not blocked)",
-    0
-  ],
-  "templateImportedWithWarnings": [
-    "已导入为新模板（含 {0} 条提示词检查提醒，未阻断保存）",
-    "Imported as a new template ({0} prompt check warnings; save was not blocked)",
-    "Imported as a new template ({0} prompt check warning; save was not blocked)",
-    0
-  ],
-  "templateSavedMigrationUncheckedWithWarnings": [
-    "模板已保存（含 {0} 条提示词提醒）；未能检查可迁移任务，未迁移任何任务。",
-    "Template saved ({0} prompt warnings); tasks could not be checked for migration, so none were migrated.",
-    "Template saved ({0} prompt warning); tasks could not be checked for migration, so none were migrated.",
-    0
-  ],
-  "templateSavedWithWarnings": [
-    "模板已保存（含 {0} 条提示词检查提醒，未阻断保存）",
-    "Template saved ({0} prompt check warnings; save was not blocked)",
-    "Template saved ({0} prompt check warning; save was not blocked)",
-    0
   ]
 }

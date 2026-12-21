@@ -89,6 +89,7 @@ export function CommentStageField({ body, mentions, options, onChange, focusTick
   const focusEnd = useEffectEvent(() => {
     const textarea = input.current;
     if (!textarea) return;
+    textarea.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     textarea.focus({ preventScroll: true });
     textarea.setSelectionRange(textarea.value.length, textarea.value.length);
   });

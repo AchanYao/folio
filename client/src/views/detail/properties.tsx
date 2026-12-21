@@ -1,7 +1,7 @@
 import { display, message, type DisplayText } from "@/lib/messages";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { notify, usePending } from "@/components/ui/feedback";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { TASK_STATUSES, TASK_PRIORITIES } from "@shared/vocab";
 import type { ActivityDto } from "@shared/dto/collaboration";
@@ -29,6 +29,7 @@ export function PropertiesPanel({
   dispatches,
   activity = [],
   idempotencyKey,
+  onDirtyChange,
   onChanged,
 }: {
   task: TaskDto;
@@ -41,6 +42,7 @@ export function PropertiesPanel({
   dispatches: DispatchDto[];
   activity?: ActivityDto[];
   idempotencyKey: string;
+  onDirtyChange?: (dirty: boolean) => void;
   onChanged: () => void;
 }) {
   const language = useLanguage();
@@ -56,6 +58,13 @@ export function PropertiesPanel({
   const [worktreeBase, setWorktreeBase] = useState(task.worktreeBase ?? "");
   const worktreeModeTouched = useRef(false);
   const worktreeBaseTouched = useRef(false);
+  const dirty = (editing && task.status !== "closed" && task.workflowState !== "closed") || op.pending;
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+  useEffect(() => () => {
+    onDirtyChange?.(false);
+  }, [onDirtyChange]);
   const closed = task.status === "closed" || task.workflowState === "closed";
   const locked = stages.length > 0 && (task.status === "done" || task.workflowState === "completed");
   const unboundEditable = !closed && task.status !== "done" && task.workflowState === "idle" && stages.length === 0;

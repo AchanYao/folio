@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { InboxItemDto } from "@shared/dto/inbox";
 import type { ProjectDto } from "@shared/dto/task";
@@ -9,7 +9,9 @@ import { notify, ResourceError } from "@/components/ui/feedback";
 import { AppShell } from "@/features/shell/app-shell";
 import { GlobalSearch, useGlobalSearch } from "@/features/shell/global-search";
 import { SessionGate, type DeskSession } from "@/features/shell/session-gate";
+import { ShortcutsDialog } from "@/features/shell/shortcuts-dialog";
 import { usePageRoute } from "@/features/shell/use-page-route";
+import { useShortcuts } from "@/features/shell/use-shortcuts";
 import { useBoardReview } from "@/features/board/use-board-review";
 import { useBoardTasks } from "@/features/board/use-board-tasks";
 import { useFreeSessionArchive } from "@/features/board/use-free-session-archive";
@@ -56,6 +58,14 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
   const contentRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const leaveGuard = useRef<(action: () => void) => void>((action) => action());
+  const focusCommentRef = useRef<(() => void) | null>(null);
+  const bindLeaveGuard = useCallback((guard: (action: () => void) => void) => {
+    leaveGuard.current = guard;
+  }, []);
+  const bindFocusComment = useCallback((fn: (() => void) | null) => {
+    focusCommentRef.current = fn;
+  }, []);
+  const shortcutsRestoreFocusRef = useRef<HTMLElement | null>(null);
   const closeSearchRef = useRef<() => void>(() => {});
   const finishOpenTaskRef = useRef<(id: string, trigger?: HTMLElement | null, options?: { keepReview?: boolean; pushState?: "board-review" }) => void>(() => {});
   const route = usePageRoute(contentRef);
@@ -64,6 +74,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
   const [showFreeSessions, setShowFreeSessions] = useState(false);
   const [dispatchEnabled, setDispatchEnabled] = useState(true);
   const [creating, setCreating] = useState<"project" | "task" | null>(null);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [editingProject, setEditingProject] = useState(false);
   const signedIn = humanName.length > 0;
   const projectResource = useResource<ProjectDto>("/api/projects", "projects", revision, onExpired);
@@ -128,8 +139,8 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
   const templateResource = useResource<WorkflowTemplateDto>("/api/templates", "templates", revision, onExpired, needsTemplates, false);
   const { data: templates } = templateResource;
 
-  function go(next: View) {
-    if (next === "overview" && (inboxWorkspace.sessionRef.current || inboxWorkspace.caughtUp)) {
+  function go(next: View, hash?: string) {
+    if (next === "overview" && !hash && (inboxWorkspace.sessionRef.current || inboxWorkspace.caughtUp)) {
       inboxWorkspace.captureInboxScroll();
       leaveGuard.current(() => {
         inboxWorkspace.clearForTaskOpen();
@@ -138,18 +149,13 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
       });
       return;
     }
-    if (boardReview.sessionRef.current || boardReview.caughtUp) {
-      leaveGuard.current(() => {
-        boardReview.clearForNavigation();
-        navigate(next);
-        closeSearchRef.current();
-        contentRef.current?.scrollTo({ top: 0 });
-      });
-      return;
-    }
-    navigate(next);
-    closeSearchRef.current();
-    contentRef.current?.scrollTo({ top: 0 });
+    leaveGuard.current(() => {
+      inboxWorkspace.clearForTaskOpen();
+      boardReview.clearForNavigation();
+      navigate(next, null, hash);
+      closeSearchRef.current();
+      contentRef.current?.scrollTo({ top: 0 });
+    });
   }
 
   const guide = useFirstRunGuide({
@@ -204,6 +210,62 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
   closeSearchRef.current = () => search.setSearchOpen(false);
   finishOpenTaskRef.current = board.finishOpenTask;
 
+  const toggleShortcutsDialog = (trigger?: HTMLElement | null) => {
+    setShortcutsOpen((open) => {
+      if (!open) {
+        const candidate = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+        shortcutsRestoreFocusRef.current = candidate;
+      }
+      return !open;
+    });
+  };
+  const inboxQueueActive = view === "overview" && inboxWorkspace.inboxPanelOpen && Boolean(inboxWorkspace.inboxSession?.selectedId);
+  const inboxCanNext = inboxQueueActive && inboxWorkspace.selectedIndex >= 0 && inboxWorkspace.selectedIndex < (inboxWorkspace.inboxSession?.rows.length ?? 0) - 1;
+  const inboxCanPrevious = inboxQueueActive && inboxWorkspace.selectedIndex > 0;
+  const reviewCanNext = Boolean(boardReview.bridge?.canNext);
+  const reviewCanPrevious = Boolean(boardReview.bridge?.canPrevious);
+
+  const shortcuts = useShortcuts({
+    pathname: `${view}:${taskId ?? ""}:${locationSearch}`,
+    shortcutsOpen,
+    onToggleShortcutsDialog: toggleShortcutsDialog,
+    onFocusSearch: (selectAll) => {
+      search.setSearchOpen(true);
+      const input = searchRef.current;
+      if (!input) return;
+      input.focus();
+      if (selectAll && input.value.length > 0) input.select();
+    },
+    onHandleSearchEscape: search.handleEscape,
+    canCreateTask: projects.length > 0,
+    onNewTask: () => setCreating("task"),
+    onToggleSidebar,
+    onGoOverview: () => go("overview"),
+    onGoTasks: board.showOnBoard,
+    onGoSettings: () => go("settings"),
+    canToggleBoardMode: view === "board" && !taskId && !boardReview.caughtUp,
+    onToggleBoardMode: () => board.setMode((current) => current === "board" ? "list" : "board"),
+    canQueueNext: inboxQueueActive ? inboxCanNext : reviewCanNext,
+    canQueuePrevious: inboxQueueActive ? inboxCanPrevious : reviewCanPrevious,
+    onQueueNext: () => {
+      if (inboxQueueActive) inboxWorkspace.stepInbox(1);
+      else boardReview.bridge?.onNext();
+    },
+    onQueuePrevious: () => {
+      if (inboxQueueActive) inboxWorkspace.stepInbox(-1);
+      else boardReview.bridge?.onPrevious();
+    },
+    canFocusComment: inboxQueueActive || (view === "board" && Boolean(taskId) && !boardReview.caughtUp),
+    onFocusComment: () => {
+      const focus = focusCommentRef.current;
+      if (!focus) return false;
+      focus();
+      return true;
+    },
+    canCloseInbox: view === "overview" && inboxWorkspace.inboxPanelOpen,
+    onCloseInbox: inboxWorkspace.closeInbox,
+  });
+
   return (
     <AppShell
       demo={meta.demo}
@@ -217,32 +279,48 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
       onExpired={onExpired}
       onNewTask={() => setCreating("task")}
       canCreateTask={projects.length > 0}
-      search={<GlobalSearch search={search} />}
+      shortcutsOpen={shortcutsOpen}
+      onOpenShortcuts={toggleShortcutsDialog}
+      search={<GlobalSearch search={search} platform={shortcuts.platform} singleKeyEnabled={shortcuts.singleKeyEnabled} />}
       contentRef={contentRef}
       extra={
-        <CreateDialog
-          kind={creating}
-          projects={projects}
-          defaultProjectId={view === "board" && board.projectId ? board.projectId : projects.find((item) => item.isDefault)?.id ?? projects[0]?.id ?? ""}
-          templates={templates}
-          templateResource={templateResource}
-          connections={connections}
-          dispatchEnabled={dispatchEnabled}
-          onClose={() => setCreating(null)}
-          onRefresh={() => setRevision((value) => value + 1)}
-          onCreated={(created) => {
-            if ("project" in created) {
-              const { project } = created;
-              projectResource.applyMutation((current) => [project, ...current.filter((item) => item.id !== project.id)]);
-              notify(message("projectCreated"));
-            } else {
-              notify(message("taskCreated"));
-              board.openTask(created.taskId);
-            }
-            setCreating(null);
-            setRevision((value) => value + 1);
-          }}
-        />
+        <>
+          <CreateDialog
+            kind={creating}
+            projects={projects}
+            defaultProjectId={view === "board" && board.projectId ? board.projectId : projects.find((item) => item.isDefault)?.id ?? projects[0]?.id ?? ""}
+            templates={templates}
+            templateResource={templateResource}
+            connections={connections}
+            dispatchEnabled={dispatchEnabled}
+            onClose={() => setCreating(null)}
+            onRefresh={() => setRevision((value) => value + 1)}
+            onCreated={(created) => {
+              if ("project" in created) {
+                const { project } = created;
+                projectResource.applyMutation((current) => [project, ...current.filter((item) => item.id !== project.id)]);
+                notify(message("projectCreated"));
+              } else {
+                notify(message("taskCreated"));
+                board.openTask(created.taskId);
+              }
+              setCreating(null);
+              setRevision((value) => value + 1);
+            }}
+          />
+          <ShortcutsDialog
+            open={shortcutsOpen}
+            onOpenChange={setShortcutsOpen}
+            platform={shortcuts.platform}
+            singleKeyEnabled={shortcuts.singleKeyEnabled}
+            onSingleKeyChange={shortcuts.setSingleKeyEnabled}
+            onRestoreFocus={() => {
+              const target = shortcutsRestoreFocusRef.current;
+              shortcutsRestoreFocusRef.current = null;
+              return target;
+            }}
+          />
+        </>
       }
     >
       <ResourceError label={t("project")} resource={projectResource} />
@@ -263,17 +341,18 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           onboarding={guide.overview}
           onEditingChange={setEditingProject}
           onOpenTask={board.openTask}
-          onOpenProject={(id) => { board.setProjectId(id); board.showOnBoard(); }}
+          onOpenProject={board.openProjectOnBoard}
           onOpenStatus={board.openFilteredStatus}
           onOpenAgents={() => go("agents")}
-          onOpenScheduling={() => navigate("settings", null, "#settings-scheduling")}
-          onOpenDispatchSettings={() => navigate("settings", null, "#settings-dispatch")}
+          onOpenScheduling={() => go("settings", "#settings-scheduling")}
+          onOpenDispatchSettings={() => go("settings", "#settings-dispatch")}
           onNewProject={() => setCreating("project")}
           onProjectDeleted={(id) => { if (board.projectId === id) board.setProjectId(""); }}
           onChanged={() => setRevision((value) => value + 1)}
           revision={revision}
           authRequired={authRequired}
-          onBindLeaveGuard={(guard) => { leaveGuard.current = guard; }}
+          onBindLeaveGuard={bindLeaveGuard}
+          onBindFocusComment={bindFocusComment}
         />
       ) : null}
       {view === "board" && boardReview.caughtUp ? (
@@ -300,6 +379,8 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           onOpenTask={board.openTask}
           authRequired={authRequired}
           reviewQueue={boardReview.bridge}
+          onBindLeaveGuard={bindLeaveGuard}
+          onBindFocusComment={bindFocusComment}
         />
       ) : null}
       {view === "board" && !taskId && !boardReview.caughtUp ? (

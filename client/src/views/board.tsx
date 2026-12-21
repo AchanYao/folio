@@ -192,7 +192,7 @@ export function Board({
     window.removeEventListener("pointermove", session.move);
     window.removeEventListener("pointerup", session.end);
     window.removeEventListener("pointercancel", session.end);
-    window.removeEventListener("keydown", session.key);
+    window.removeEventListener("keydown", session.key, true);
     window.removeEventListener("touchmove", session.touchMove);
     session.target.style.pointerEvents = "";
   }
@@ -357,6 +357,7 @@ export function Board({
     session.key = (ev) => {
       if (ev.key !== "Escape" || drag.current !== session) return;
       ev.preventDefault();
+      ev.stopImmediatePropagation();
       session.cancelled = true;
       finish(session);
     };
@@ -364,7 +365,7 @@ export function Board({
     window.addEventListener("pointermove", session.move);
     window.addEventListener("pointerup", session.end);
     window.addEventListener("pointercancel", session.end);
-    window.addEventListener("keydown", session.key);
+    window.addEventListener("keydown", session.key, true);
     if (touch) {
       // Keep native scrolling until the long-press lifts the card, then suppress it for the rest of the drag.
       window.addEventListener("touchmove", session.touchMove, { passive: false });

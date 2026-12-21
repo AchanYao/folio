@@ -52,6 +52,8 @@ export function ActivityPanel({
   currentStageId = null,
   commentStageIds,
   readOnly = false,
+  externalFocusTick = 0,
+  onDirtyChange,
   onChanged,
 }: {
   taskId: string;
@@ -61,6 +63,8 @@ export function ActivityPanel({
   currentStageId?: string | null;
   commentStageIds?: string[];
   readOnly?: boolean;
+  externalFocusTick?: number;
+  onDirtyChange?: (dirty: boolean) => void;
   onChanged: () => void;
 }) {
   const language = useLanguage();
@@ -122,6 +126,21 @@ export function ActivityPanel({
   useEffect(() => () => {
     if (highlightTimer.current !== null) window.clearTimeout(highlightTimer.current);
   }, []);
+
+  const dirty = (!readOnly && (body.trim().length > 0 || followTarget !== null)) || op.pending;
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+  useEffect(() => () => {
+    onDirtyChange?.(false);
+  }, [onDirtyChange]);
+
+  const appliedExternalFocus = useRef(0);
+  useEffect(() => {
+    if (!externalFocusTick || externalFocusTick === appliedExternalFocus.current) return;
+    appliedExternalFocus.current = externalFocusTick;
+    setFocusTick((value) => value + 1);
+  }, [externalFocusTick]);
 
   useLayoutEffect(() => {
     const box = feed.current;

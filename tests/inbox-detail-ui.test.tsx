@@ -444,7 +444,7 @@ it("asks before leaving a send-back draft and uses a full-screen detail below 11
   expect(document.querySelector<HTMLTextAreaElement>(".reject-form textarea")?.value).toBe("还不行");
   await clickRow("b");
   expect(document.querySelector(".inbox-embed")?.getAttribute("data-task-id")).toBe("a");
-  expect(document.body.textContent).toContain("打回理由还没提交");
+  expect(document.body.textContent).toContain("有尚未保存的内容");
   const stay = [...document.querySelectorAll("button")].find((button) => button.textContent === "继续编辑");
   await act(async () => stay?.click());
   expect(document.querySelector<HTMLTextAreaElement>(".reject-form textarea")?.value).toBe("还不行");

@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ArrowLeft, ExternalLink } from "lucide-react";
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { ProjectDto } from "@shared/dto/task";
@@ -46,6 +46,8 @@ export function TaskDetail({
   inbox = null,
   reviewQueue = null,
   dispatchEnabled = true,
+  onBindLeaveGuard,
+  onBindFocusComment,
 }: {
   taskId: string;
   projects: ProjectDto[];
@@ -60,20 +62,44 @@ export function TaskDetail({
   inbox?: InboxDetailBridge | null;
   reviewQueue?: BoardReviewBridge | null;
   dispatchEnabled?: boolean;
+  onBindLeaveGuard?: (guard: (action: () => void) => void) => void;
+  onBindFocusComment?: (fn: (() => void) | null) => void;
 }) {
   const language = useLanguage();
   const t = useTranslator();
   const activeReview = inbox ? null : reviewQueue;
-  const detail = useTaskDetail({ taskId, revision, inbox, reviewQueue: activeReview, onChanged });
+  const detail = useTaskDetail({ taskId, revision, inbox, reviewQueue: activeReview, onBindLeaveGuard, onChanged });
+  const [commentFocusTick, setCommentFocusTick] = useState(0);
+  const confirmedLeaveRef = useRef(false);
   const outageDescription = useId();
   const diagnosticLabel = useId();
   const {
     data, error, tab, setTab, posting, summary, setSummary, handoffStageId, rejectDraft, setRejectDraft,
     targetStageId, setTargetStageId, idempotencyKey, embedRef, dockRef, pendingLeave, setPendingLeave,
+    leaveReturnFocusRef, guardAction, setActivityDirty, setPropertiesDirty,
     workspaceHold, backRef, closeRef, closeDraft, setCloseDraft, attachTarget, setAttachTarget,
     workflow, closeOperation, checkOperation, refreshDetail, checkItem, submitClose, resetRejectCount,
     act, settleQueueAction,
   } = detail;
+  const isClosed = Boolean(data && (data.task.status === "closed" || data.task.workflowState === "closed"));
+  useEffect(() => {
+    if (!onBindFocusComment) return;
+    if (!data || isClosed) {
+      onBindFocusComment(null);
+      return;
+    }
+    onBindFocusComment(() => {
+      if (tab === "activity") {
+        setCommentFocusTick((value) => value + 1);
+      } else {
+        guardAction(() => {
+          setTab("activity");
+          setCommentFocusTick((value) => value + 1);
+        });
+      }
+    });
+    return () => onBindFocusComment(null);
+  }, [onBindFocusComment, data, isClosed, tab, guardAction, setTab]);
   const decisionsLocked = Boolean(inbox?.decisionsLocked || activeReview?.decisionsLocked);
   const narrowInbox = Boolean(inbox && !inbox.wide);
   const hasChrome = Boolean(inbox || activeReview);
@@ -81,14 +107,37 @@ export function TaskDetail({
   const leaveDialog = (
     <InboxLeaveDialog
       pendingLeave={pendingLeave}
-      onDismiss={() => setPendingLeave(null)}
+      onDismiss={() => {
+        confirmedLeaveRef.current = false;
+        setPendingLeave(null);
+      }}
       onConfirm={() => {
         const action = pendingLeave;
+        confirmedLeaveRef.current = true;
+        leaveReturnFocusRef.current = null;
         setPendingLeave(null);
         action?.();
       }}
+      onCloseAutoFocus={(event) => {
+        if (confirmedLeaveRef.current) {
+          confirmedLeaveRef.current = false;
+          leaveReturnFocusRef.current = null;
+          event.preventDefault();
+          return;
+        }
+        const target = leaveReturnFocusRef.current;
+        leaveReturnFocusRef.current = null;
+        if (target?.isConnected) {
+          event.preventDefault();
+          target.focus();
+        }
+      }}
     />
   );
+  function switchTab(next: typeof tab) {
+    if (next === tab) return;
+    guardAction(() => setTab(next));
+  }
   if (!data) return <div ref={embedRef} className={detailClass} data-inbox-narrow={narrowInbox ? "true" : undefined} data-task-id={taskId}>
     {inbox ? <InboxChrome inbox={inbox} onClose={onClose} backRef={backRef} /> : activeReview ? <ReviewChrome review={activeReview} onClose={onClose} backRef={backRef} /> : (
       <div className="chips">
@@ -150,7 +199,7 @@ export function TaskDetail({
               </span>
             ) : null}
             {childProgress ? (
-              <button type="button" className="linkish" onClick={() => setTab("links")}>
+              <button type="button" className="linkish" onClick={() => switchTab("links")}>
                 {childSummaryText}
               </button>
             ) : null}
@@ -276,18 +325,19 @@ export function TaskDetail({
         currentLabel={action.label}
       />
       <div className="tabs task-detail-tabs" role="tablist" aria-label={t("taskSections")}>
-        <button type="button" role="tab" aria-selected={tab === "activity"} onClick={() => setTab("activity")}>{t("activityComments")}</button>
-        <button type="button" role="tab" aria-selected={tab === "files"} onClick={() => setTab("files")}>{t("attachmentsArtifacts")}</button>
-        <button type="button" role="tab" aria-selected={tab === "links"} onClick={() => setTab("links")}>{data.links.length ? t("linksWithCount", data.links.length) : t("links")}</button>
-        <button type="button" role="tab" aria-selected={tab === "props"} onClick={() => setTab("props")}>{t("properties")}</button>
+        <button type="button" role="tab" aria-selected={tab === "activity"} onClick={() => switchTab("activity")}>{t("activityComments")}</button>
+        <button type="button" role="tab" aria-selected={tab === "files"} onClick={() => switchTab("files")}>{t("attachmentsArtifacts")}</button>
+        <button type="button" role="tab" aria-selected={tab === "links"} onClick={() => switchTab("links")}>{data.links.length ? t("linksWithCount", data.links.length) : t("links")}</button>
+        <button type="button" role="tab" aria-selected={tab === "props"} onClick={() => switchTab("props")}>{t("properties")}</button>
       </div>
       <div key={tab} className="view-entry">
-        {tab === "activity" ? <ActivityPanel key={task.id} taskId={task.id} comments={data.comments} stages={data.stages} runs={data.runs} currentStageId={task.currentStageId} commentStageIds={data.commentStageIds} readOnly={closed} onChanged={onChanged} /> : null}
+        {tab === "activity" ? <ActivityPanel key={task.id} taskId={task.id} comments={data.comments} stages={data.stages} runs={data.runs} currentStageId={task.currentStageId} commentStageIds={data.commentStageIds} readOnly={closed} externalFocusTick={commentFocusTick} onDirtyChange={setActivityDirty} onChanged={onChanged} /> : null}
         {tab === "files" ? <FilesPanel taskId={task.id} attachments={data.attachments} artifacts={data.artifacts} readOnly={closed} onChanged={onChanged} /> : null}
         {tab === "links" ? <LinksPanel taskId={task.id} links={data.links} stages={stages} childProgress={childProgress} closedUpstreamIds={closedUpstreams.map(({ taskId: upstreamId }) => upstreamId)} onOpen={onOpenTask}
           onChanged={async () => { await refreshDetail(false); onChanged(); }} /> : null}
         {tab === "props" ? (
           <PropertiesPanel
+            key={task.id}
             task={task}
             stages={stages}
             projects={projects}
@@ -298,6 +348,7 @@ export function TaskDetail({
             dispatches={data.dispatches}
             activity={data.activity}
             idempotencyKey={idempotencyKey}
+            onDirtyChange={setPropertiesDirty}
             onChanged={onChanged}
           />
         ) : null}

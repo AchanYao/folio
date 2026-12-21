@@ -203,14 +203,30 @@ export function useBoardTasks({
   }
 
   function openFilteredStatus(next: string) {
-    clearQuery();
-    setProjectId("");
-    setPriority("");
-    setOnlyWaiting(false);
-    setOnlyFinished(false);
-    setStatus(next);
-    navigate("board");
-    contentRef.current?.scrollTo({ top: 0 });
+    leaveGuard.current(() => {
+      clearInbox();
+      clearBoardReview?.();
+      clearQuery();
+      setProjectId("");
+      setPriority("");
+      setOnlyWaiting(false);
+      setOnlyFinished(false);
+      setStatus(next);
+      navigate("board");
+      closeSearch();
+      contentRef.current?.scrollTo({ top: 0 });
+    });
+  }
+
+  function openProjectOnBoard(id: string) {
+    leaveGuard.current(() => {
+      clearInbox();
+      clearBoardReview?.();
+      setProjectId(id);
+      navigate("board");
+      closeSearch();
+      contentRef.current?.scrollTo({ top: 0 });
+    });
   }
 
   function finishOpenTask(id: string, trigger?: HTMLElement | null, options?: { keepReview?: boolean; pushState?: "board-review" }) {
@@ -229,7 +245,7 @@ export function useBoardTasks({
   }
 
   function closeTask() {
-    navigate("board");
+    leaveGuard.current(() => navigate("board"));
   }
 
   function showFinishedHistory() {
@@ -263,21 +279,28 @@ export function useBoardTasks({
   }
 
   function showSearchOnBoard() {
-    setProjectId("");
-    setStatus("");
-    setPriority("");
-    setOnlyWaiting(false);
-    setOnlyFinished(false);
-    showOnBoard();
+    leaveGuard.current(() => {
+      setProjectId("");
+      setStatus("");
+      setPriority("");
+      setOnlyWaiting(false);
+      setOnlyFinished(false);
+      clearBoardReview?.();
+      navigate("board");
+      closeSearch();
+      contentRef.current?.scrollTo({ top: 0 });
+    });
   }
 
   function openSearchHit(id: string, trigger?: HTMLElement | null) {
-    setProjectId("");
-    setStatus("");
-    setPriority("");
-    setOnlyWaiting(false);
-    setOnlyFinished(false);
-    openTask(id, trigger);
+    leaveGuard.current(() => {
+      setProjectId("");
+      setStatus("");
+      setPriority("");
+      setOnlyWaiting(false);
+      setOnlyFinished(false);
+      finishOpenTask(id, trigger);
+    });
   }
 
   function openAttentionInbox() {
@@ -370,6 +393,7 @@ export function useBoardTasks({
     clearQuery,
     clearFilters,
     openFilteredStatus,
+    openProjectOnBoard,
     showFinishedHistory,
     openBacklogProject,
     showBacklogHistory,

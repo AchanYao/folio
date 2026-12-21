@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
-import { Clock, GitBranch, Inbox, ListTodo, LogOut, PanelLeftClose, PanelLeftOpen, Radio, Repeat, Server, Settings as SettingsIcon, Settings2 } from "lucide-react";
+import { Clock, GitBranch, Inbox, Keyboard, ListTodo, LogOut, PanelLeftClose, PanelLeftOpen, Radio, Repeat, Server, Settings as SettingsIcon, Settings2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Feedback } from "@/components/ui/feedback";
@@ -20,12 +20,41 @@ function NavButton({ current, icon, label, short = label, count, onClick }: { cu
   );
 }
 
-function SystemUtilities({ scope, authRequired, t, onSignOut }: { scope: "rail" | "manage"; authRequired: boolean; t: Translator; onSignOut: () => void }) {
+function SystemUtilities({
+  scope,
+  authRequired,
+  t,
+  onSignOut,
+  shortcutsOpen,
+  onOpenShortcuts,
+}: {
+  scope: "rail" | "manage";
+  authRequired: boolean;
+  t: Translator;
+  onSignOut: () => void;
+  shortcutsOpen?: boolean;
+  onOpenShortcuts?: (trigger?: HTMLElement | null) => void;
+}) {
   return (
     <div className={scope === "rail" ? "rail-utilities" : "manage-utilities"}>
       <LanguageSelect />
       <div className={scope === "rail" ? "rail-utility-actions" : "manage-utility-actions"}>
         <ThemeToggle />
+        {scope === "rail" && onOpenShortcuts ? (
+          <Button
+            type="button"
+            variant="outline"
+            className="shortcuts-trigger"
+            aria-label={t("shortcutsTrigger")}
+            title={t("shortcutsTrigger")}
+            aria-keyshortcuts="?"
+            aria-haspopup="dialog"
+            aria-expanded={shortcutsOpen}
+            onClick={(event) => onOpenShortcuts(event.currentTarget)}
+          >
+            <Keyboard size={16} aria-hidden="true" />
+          </Button>
+        ) : null}
         <Button asChild variant="outline" className="github-link">
           <a href={FOLIO_REPOSITORY_URL} target="_blank" rel="noopener noreferrer" aria-label={t("starOnGitHub")} title={t("starOnGitHub")}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -51,6 +80,8 @@ export function AppShell({
   onExpired,
   onNewTask,
   canCreateTask,
+  shortcutsOpen,
+  onOpenShortcuts,
   search,
   contentRef,
   children,
@@ -67,6 +98,8 @@ export function AppShell({
   onExpired: () => void;
   onNewTask: () => void;
   canCreateTask: boolean;
+  shortcutsOpen?: boolean;
+  onOpenShortcuts?: (trigger?: HTMLElement | null) => void;
   search: ReactNode;
   contentRef: RefObject<HTMLDivElement | null>;
   children: ReactNode;
@@ -104,7 +137,7 @@ export function AppShell({
           </nav>
           <div className="rail-footer">
             <NavButton current={view === "settings"} icon={<SettingsIcon size={16} aria-hidden="true" />} label={t("settings")} onClick={() => onGo("settings")} />
-            <SystemUtilities scope="rail" authRequired={authRequired} t={t} onSignOut={signOut} />
+            <SystemUtilities scope="rail" authRequired={authRequired} t={t} onSignOut={signOut} shortcutsOpen={shortcutsOpen} onOpenShortcuts={onOpenShortcuts} />
           </div>
         </aside>
         <section className="main">

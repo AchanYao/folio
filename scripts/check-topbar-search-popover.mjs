@@ -18,7 +18,7 @@ const taskTitle = "核对空状态是否会假装有代理在线";
 const noMatch = { en: "No matching tasks", "zh-CN": "没有匹配的任务" };
 const language = /^(Language|界面语言)$/;
 const topbarControls = ".topbar .search-wrap input.search, .topbar-actions > button";
-const utilityControls = ".language-select, .theme-toggle, .github-link, .sign-out";
+const collapsedUtilityControls = ".theme-toggle, .shortcuts-trigger, .github-link, .sign-out";
 
 async function assertTopbar(page, state) {
   const hits = await page.locator(topbarControls).evaluateAll((controls) => controls.map((control) => {
@@ -46,10 +46,12 @@ async function chooseLanguage(page, lang, touch) {
   }
 }
 
-async function assertUtilitiesReachable(page, touch, state) {
+const utilityControls = ".language-select, .theme-toggle, .github-link, .sign-out";
+
+async function assertUtilitiesReachable(page, touch, state, collapsed = false) {
   if (touch) await page.locator(".manage-toggle").tap();
   const scope = touch ? page.getByRole("dialog") : page.locator(".rail-footer");
-  const controls = scope.locator(utilityControls);
+  const controls = scope.locator(collapsed ? collapsedUtilityControls : utilityControls);
   await controls.first().waitFor({ state: "visible" });
   const hits = await controls.evaluateAll((nodes) => nodes.map((control) => {
     const rect = control.getBoundingClientRect();
@@ -61,8 +63,17 @@ async function assertUtilitiesReachable(page, touch, state) {
       height: rect.height,
     };
   }));
-  assert.equal(hits.length, 4, `${state}: language, theme, GitHub, and sign out must be reachable`);
+  assert.equal(hits.length, 4, `${state}: expected 4 reachable utility controls`);
   assert.deepEqual(hits.filter(({ reachable }) => !reachable), [], `${state}: utilities must stay tappable`);
+  if (!touch) {
+    const shortcuts = await scope.locator(".shortcuts-trigger").evaluateAll((nodes) => nodes.map((control) => {
+      const rect = control.getBoundingClientRect();
+      const target = control.ownerDocument.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      return { reachable: control.contains(target), width: rect.width, height: rect.height };
+    }));
+    assert.equal(shortcuts.length, 1, `${state}: desktop rail footer keeps one shortcuts trigger`);
+    assert.equal(shortcuts[0].reachable, true, `${state}: shortcuts trigger must stay clickable`);
+  }
   if (touch) {
     for (const hit of hits) assert.ok(hit.width >= 44 && hit.height >= 44, `${state}: ${hit.label} target ${hit.width}×${hit.height} must be at least 44px`);
     await page.getByRole("dialog").getByRole("button", { name: /^(Cancel|取消)$/ }).tap();
@@ -102,6 +113,13 @@ for (const [engine, browserType] of Object.entries({ chromium, webkit })) {
                 await chooseLanguage(page, lang, touch);
                 assert.equal(await page.locator("html").getAttribute("data-theme"), mode);
                 await assertUtilitiesReachable(page, touch, "management controls");
+                if (!touch) {
+                  await page.locator(".sidebar-toggle").click();
+                  assert.equal(await page.locator(".shell").getAttribute("data-sidebar-collapsed"), "true", "collapsed sidebar state");
+                  await assertUtilitiesReachable(page, false, "collapsed rail controls", true);
+                  await page.locator(".sidebar-toggle").click();
+                  assert.equal(await page.locator(".shell").getAttribute("data-sidebar-collapsed"), "false", "expanded sidebar restored");
+                }
                 await input.fill("Folio missing search fixture 019ed23");
                 await results.getByText(noMatch[lang], { exact: true }).waitFor();
                 await assertTopbar(page, "no results");

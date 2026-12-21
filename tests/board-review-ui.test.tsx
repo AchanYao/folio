@@ -463,7 +463,7 @@ it("marks departed on 409 conflict without auto-advancing and guards unsaved rej
   expect(textarea!.value).toBe("需要补充说明");
 
   await act(async () => chromeButton("下一条")!.click());
-  expect(document.querySelector("[role='dialog']")?.textContent).toContain("打回理由还没提交");
+  expect(document.querySelector("[role='dialog']")?.textContent).toContain("有尚未保存的内容");
   const stayBtn = [...document.querySelectorAll<HTMLButtonElement>("[role='dialog'] button")]
     .find((b) => b.textContent?.includes("继续编辑"));
   await act(async () => stayBtn!.click());
@@ -471,7 +471,7 @@ it("marks departed on 409 conflict without auto-advancing and guards unsaved rej
 
   // Back button also guards unsaved draft.
   await act(async () => chromeButton("返回任务")!.click());
-  expect(document.querySelector("[role='dialog']")?.textContent).toContain("打回理由还没提交");
+  expect(document.querySelector("[role='dialog']")?.textContent).toContain("有尚未保存的内容");
   const stayBtn2 = [...document.querySelectorAll<HTMLButtonElement>("[role='dialog'] button")]
     .find((b) => b.textContent?.includes("继续编辑"));
   await act(async () => stayBtn2!.click());

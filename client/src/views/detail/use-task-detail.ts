@@ -17,12 +17,14 @@ export function useTaskDetail({
   revision,
   inbox,
   reviewQueue = null,
+  onBindLeaveGuard,
   onChanged,
 }: {
   taskId: string;
   revision: number;
   inbox: InboxDetailBridge | null;
   reviewQueue?: BoardReviewBridge | null;
+  onBindLeaveGuard?: (guard: (action: () => void) => void) => void;
   onChanged: () => void;
 }) {
   const [data, setData] = useState<DetailPayload | null>(null);
@@ -46,8 +48,17 @@ export function useTaskDetail({
   const embedRef = useRef<HTMLDivElement>(null);
   const dockRef = useRef<HTMLDivElement>(null);
   const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
+  const leaveReturnFocusRef = useRef<HTMLElement | null>(null);
   const draftRef = useRef(rejectDraft);
   draftRef.current = rejectDraft;
+  const summaryRef = useRef(summary);
+  summaryRef.current = summary;
+  const activityDirtyRef = useRef(false);
+  const propertiesDirtyRef = useRef(false);
+  const postingRef = useRef(posting);
+  postingRef.current = posting;
+  const setActivityDirty = useCallback((dirty: boolean) => { activityDirtyRef.current = dirty; }, []);
+  const setPropertiesDirty = useCallback((dirty: boolean) => { propertiesDirtyRef.current = dirty; }, []);
   const suppressWorkspace = useRef(false);
   const [workspaceHold, setWorkspaceHold] = useState(false);
   const backRef = useRef<HTMLButtonElement | null>(null);
@@ -144,6 +155,8 @@ export function useTaskDetail({
     const switching = loadedFor.current !== null;
     loadedFor.current = taskId;
     if (switching) {
+      activityDirtyRef.current = false;
+      propertiesDirtyRef.current = false;
       setError(null);
       setTab("activity");
       setSummary("");
@@ -161,16 +174,6 @@ export function useTaskDetail({
     if (cached?.task.id === taskId) setData(cached);
     else if (switching) setData(null);
   }, [taskId]);
-
-  useEffect(() => {
-    if (!queue) return;
-    queue.onBindLeaveGuard((action) => {
-      const draft = draftRef.current;
-      if (draft && draft !== "stale" && draft.reason.trim()) setPendingLeave(() => action);
-      else action();
-    });
-    return () => queue.onBindLeaveGuard((action) => action());
-  }, [rejectDraft, queue]);
 
   const currentRunStatus = data?.runs.find((item) => item.id === data.task.currentRunId)?.status ?? "";
   const dynamic = currentRunStatus === "starting" || currentRunStatus === "running" || currentRunStatus === "waiting_timer"
@@ -201,6 +204,30 @@ export function useTaskDetail({
   const workflow = usePending();
   const closeOperation = usePending();
   const checkOperation = usePending();
+  const inFlightRef = useRef(false);
+  inFlightRef.current = posting || workflow.pending || closeOperation.pending || checkOperation.pending;
+
+  const guardAction = useCallback((action: () => void) => {
+    const draft = draftRef.current;
+    const rejectDirty = Boolean(draft && draft !== "stale" && draft.reason.trim().length > 0);
+    const summaryDirty = summaryRef.current.trim().length > 0;
+    const dirty = rejectDirty || summaryDirty || activityDirtyRef.current || propertiesDirtyRef.current || inFlightRef.current;
+    if (dirty) {
+      leaveReturnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setPendingLeave(() => action);
+    } else {
+      action();
+    }
+  }, []);
+
+  const bindLeaveGuardRef = useRef(onBindLeaveGuard);
+  bindLeaveGuardRef.current = onBindLeaveGuard;
+  useEffect(() => {
+    const binder = bindLeaveGuardRef.current ?? queue?.onBindLeaveGuard;
+    if (!binder) return;
+    binder(guardAction);
+    return () => binder((action) => action());
+  }, [queue, guardAction, onBindLeaveGuard]);
   async function checkItem(itemKey: string, checked: boolean, expectedRevision: number) {
     if (!checkOperation.begin()) return;
     try {
@@ -359,6 +386,10 @@ export function useTaskDetail({
     dockRef,
     pendingLeave,
     setPendingLeave,
+    leaveReturnFocusRef,
+    guardAction,
+    setActivityDirty,
+    setPropertiesDirty,
     workspaceHold,
     backRef,
     closeRef,
