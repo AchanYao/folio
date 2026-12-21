@@ -152,7 +152,7 @@ describe("template promptCheck API and MCP integration", () => {
     const updateTool = listed.body.result?.tools.find((tool) => tool.name === "update_template");
     expect(createTool?.description).toContain("promptCheck");
     expect(updateTool?.description).toContain("promptCheck");
-    expect(updateTool?.description).toMatch(/migrateTasks: false|传 false/);
+    expect(updateTool?.description).toMatch(/pass false to update only the template/);
 
     const mcpCreate = await mcpRpc<{ content: { type: string; text: string }[] }>(desk, adminToken, "tools/call", {
       name: "create_template",

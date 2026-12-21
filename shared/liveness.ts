@@ -1,3 +1,4 @@
+import type { FolioLanguage } from "./dto/common.js";
 import type { NormalizedAgent } from "./dto/connection.js";
 
 export type ConnectionPhase =
@@ -44,13 +45,17 @@ export function deriveLiveness(input: {
   subscription: SubscriptionPhase;
   everObserved: boolean;
   agent?: NormalizedAgent | null;
+  language?: FolioLanguage;
 }): { snapshot: SnapshotFreshness; execution: ExecutionKind; label: string } {
+  const en = input.language === "en";
   const live = input.connection === "connected" && input.subscription === "healthy";
   if (!input.everObserved || !input.agent) {
     return {
       snapshot: "none",
       execution: "none",
-      label: live ? "已连接，目录里还没有会话" : "还没有快照",
+      label: live
+        ? (en ? "Connected; no sessions in directory yet" : "已连接，目录里还没有会话")
+        : (en ? "No snapshot yet" : "还没有快照"),
     };
   }
   const raw = classifyExecution(input.agent);
@@ -61,34 +66,37 @@ export function deriveLiveness(input: {
       execution,
       label:
         execution === "unconfirmed"
-          ? "快照已过期，执行是否还在无法确认"
-          : `上次快照：${executionLabel(raw)}。连接不是实时心跳`,
+          ? (en ? "Snapshot is stale; execution status cannot be confirmed" : "快照已过期，执行是否还在无法确认")
+          : (en
+            ? `Last snapshot: ${executionLabel(raw, "en")}. Connection is not a live heartbeat`
+            : `上次快照：${executionLabel(raw, "zh-CN")}。连接不是实时心跳`),
     };
   }
-  return { snapshot: "live", execution: raw, label: executionLabel(raw) };
+  return { snapshot: "live", execution: raw, label: executionLabel(raw, input.language) };
 }
 
-function executionLabel(kind: ExecutionKind): string {
+function executionLabel(kind: ExecutionKind, language?: FolioLanguage): string {
+  const en = language === "en";
   switch (kind) {
     case "none":
-      return "没有快照";
+      return en ? "No snapshot" : "没有快照";
     case "running":
-      return "正在执行";
+      return en ? "Running" : "正在执行";
     case "idle":
-      return "空闲";
+      return en ? "Idle" : "空闲";
     case "finished_turn":
-      return "回合已结束，等人处理";
+      return en ? "Turn finished; waiting for review" : "回合已结束，等人处理";
     case "permission":
-      return "等待在 Paseo 里处理权限";
+      return en ? "Waiting for permission handling in Paseo" : "等待在 Paseo 里处理权限";
     case "error":
-      return "执行错误";
+      return en ? "Execution error" : "执行错误";
     case "closed":
-      return "会话已关闭";
+      return en ? "Session closed" : "会话已关闭";
     case "initializing":
-      return "正在启动";
+      return en ? "Starting" : "正在启动";
     case "unconfirmed":
-      return "执行未确认";
+      return en ? "Execution unconfirmed" : "执行未确认";
     case "unknown":
-      return "状态无法识别";
+      return en ? "Unknown status" : "状态无法识别";
   }
 }

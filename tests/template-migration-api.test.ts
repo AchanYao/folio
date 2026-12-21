@@ -36,13 +36,17 @@ describe("task template migration API", () => {
     const rest = await responseJson<PreviewBody>(await agentJson(desk, admin, "GET", `/api/agent/v1/tasks/${task.id}/template-migration/preview`));
     const mcp = await rpc(desk, admin, 1, "tools/call", { name: "preview_task_template_migration", arguments: { taskId: task.id } });
     expect(toolFailed(mcp.body)).toBe(false);
-    for (const result of [human, rest, toolJson<PreviewBody>(mcp.body)]) {
+    for (const [result, expectedWarning] of [
+      [human, "迁移后保持未启动，请手动启动流程。"],
+      [rest, "The workflow will stay unstarted after migration. Start it manually."],
+      [toolJson<PreviewBody>(mcp.body), "The workflow will stay unstarted after migration. Start it manually."],
+    ] as const) {
       expect(result).toMatchObject({ canMigrate: true, hasChanges: true, planToken: expect.any(String), stageDiff: [{
         action: "updated", configurationChanged: true, otherConfigurationChanged: false,
         previous: { id: desk.store.workflow.listTaskStages(task.id)[0]!.id, name: stage.name },
         next: { id: desk.store.workflow.listTaskStages(task.id)[0]!.id, name: stage.name }, promptDiff: { before, after },
       }] });
-      expect(result.warnings).toContain("迁移后保持未启动，请手动启动流程。");
+      expect(result.warnings).toContain(expectedWarning);
     }
     expect(snapshot(desk, task.id)).toEqual(original);
   });

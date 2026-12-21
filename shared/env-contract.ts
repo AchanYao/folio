@@ -112,7 +112,7 @@ export function legacyAttachmentEnvWarning(env: EnvSource): string | null {
 
 function legacyEnvWarningMessage(base: boolean, token: boolean): string | null {
   if (!base && !token) return null;
-  const legacy = [base ? "DESK_URL" : "", token ? "DESK_TOKEN" : ""].filter(Boolean).join("、");
-  const modern = [base ? "FOLIO_BASE_URL" : "", token ? "FOLIO_TOKEN" : ""].filter(Boolean).join("、");
-  return `弃用警告（deprecated）：读取了旧环境变量 ${legacy}，请改用 ${modern}（或 ~/.config/folio/config.json）。旧别名至少保留一个版本周期后移除。`;
+  const legacy = [base ? "DESK_URL" : "", token ? "DESK_TOKEN" : ""].filter(Boolean).join(", ");
+  const modern = [base ? "FOLIO_BASE_URL" : "", token ? "FOLIO_TOKEN" : ""].filter(Boolean).join(", ");
+  return `Deprecation warning (deprecated): reading deprecated environment variable(s) ${legacy}. Use ${modern} (or ~/.config/folio/config.json) instead. Aliases will be removed after at least one release cycle.`;
 }

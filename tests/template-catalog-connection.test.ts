@@ -283,7 +283,7 @@ describe("template catalog connection", () => {
       const schema = tools.find((tool) => tool.name === name)?.inputSchema?.properties as Record<string, { type?: string; description?: string }> | undefined;
       expect(schema?.catalogConnectionId).toEqual({
         type: "string",
-        description: "模型目录宿主机连接 id，只决定模板编辑页从哪台宿主机拉模型目录，不影响运行时连接；不接受 null",
+        description: "Host connection ID used by the template editor to fetch the model catalog. Does not affect runtime connections; null is rejected.",
       });
     }
     const viaTool = await rpc(desk, admin, 2, "tools/call", {

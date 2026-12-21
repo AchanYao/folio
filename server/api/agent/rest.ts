@@ -24,6 +24,7 @@ import {
 } from "./admin.js";
 import { deleteTask, startTask, updateTask } from "../../domain/tasks/service.js";
 import { mountAgentMcp } from "./mcp.js";
+import { presentAgentConnections } from "./connections.js";
 import { mountAgentDispatchRoutes } from "./dispatch-routes.js";
 import { mountModelSwitchRoutes } from "../shared/model-switch.js";
 import { readSchedulingSettings, saveSchedulingSettings } from "../../scheduling-settings.js";
@@ -456,7 +457,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
 
   app.get("/api/agent/v1/inbox", (c) => {
     requireAdmin(c);
-    return c.json({ items: buildInbox(opts.store) });
+    return c.json({ items: buildInbox(opts.store, "en", { includeTranslations: false }) });
   });
 
   app.get("/api/agent/v1/projects", (c) => {
@@ -599,7 +600,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
 
   app.get("/api/agent/v1/tasks/:id/template-migration/preview", (c) => {
     requireAdmin(c, "forbidden");
-    return c.json(previewTaskTemplateMigration(opts.store, c.req.param("id"), c.req.query("scope")));
+    return c.json(previewTaskTemplateMigration(opts.store, c.req.param("id"), c.req.query("scope"), "en", { includeTranslations: false }));
   });
 
   app.post("/api/agent/v1/tasks/:id/template-migration", async (c) => {
@@ -650,7 +651,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
 
   app.get("/api/agent/v1/connections", (c) => {
     requireAdmin(c);
-    return c.json({ connections: opts.bridge.view(), suggestedUrl: SUGGESTED_DAEMON_URL });
+    return c.json({ connections: presentAgentConnections(opts.bridge, opts.store), suggestedUrl: SUGGESTED_DAEMON_URL });
   });
 
   app.get("/api/agent/v1/connections/:id/catalog", async (c) => {
@@ -670,7 +671,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     requireAdmin(c);
     const connectionId = queryOf(c.req.query("connectionId"));
     if (connectionId && !opts.store.connections.getConnection(connectionId)) throw httpError(404, "not_found", "connection.not_found");
-    return c.json({ hosts: await opts.bridge.listAllSchedules(connectionId) });
+    return c.json({ hosts: await opts.bridge.listAllSchedules(connectionId, "en") });
   });
 
   mountEventRoutes(app, "/api/agent/v1", opts, (c) => {

@@ -15,13 +15,13 @@ const warnedEnv = new WeakMap<ToolEnv, Set<string>>();
 const MODERN_ENTRY = "HTTP MCP POST /api/agent/v1/mcp";
 
 const LEGACY_TOOL_WARNINGS: Record<string, string> = {
-  list_my_tasks: `弃用警告（deprecated）：stdio MCP 旧工具 list_my_tasks 已弃用，将在至少一个版本周期后移除。请改用 ${MODERN_ENTRY} 的 list_tasks（或 GET /api/agent/v1/tasks）。`,
-  post_progress: `弃用警告（deprecated）：stdio MCP 旧工具 post_progress 已弃用，将在至少一个版本周期后移除。请改用 ${MODERN_ENTRY} 的 add_comment（或 POST /api/agent/v1/tasks/:id/comments 与 PATCH /api/agent/v1/tasks/:id）。`,
-  submit_for_review: `弃用警告（deprecated）：stdio MCP 旧工具 submit_for_review 已弃用，将在至少一个版本周期后移除。请改用 ${MODERN_ENTRY} 的工作流 deliver_stage（或 POST /api/agent/v1/tasks/:id/deliver）。`,
-  add_artifact: `弃用警告（deprecated）：stdio MCP 通过旧 REST 回退调用 add_artifact 已弃用，将在至少一个版本周期后移除。请改用 ${MODERN_ENTRY} 的 add_artifact。`,
+  list_my_tasks: `Deprecation warning (deprecated): the stdio MCP legacy tool list_my_tasks is deprecated and will be removed after at least one release cycle. Use list_tasks on ${MODERN_ENTRY} (or GET /api/agent/v1/tasks) instead.`,
+  post_progress: `Deprecation warning (deprecated): the stdio MCP legacy tool post_progress is deprecated and will be removed after at least one release cycle. Use add_comment on ${MODERN_ENTRY} (or POST /api/agent/v1/tasks/:id/comments and PATCH /api/agent/v1/tasks/:id) instead.`,
+  submit_for_review: `Deprecation warning (deprecated): the stdio MCP legacy tool submit_for_review is deprecated and will be removed after at least one release cycle. Use deliver_stage on ${MODERN_ENTRY} (or POST /api/agent/v1/tasks/:id/deliver) instead.`,
+  add_artifact: `Deprecation warning (deprecated): calling add_artifact via the legacy REST fallback in stdio MCP is deprecated and will be removed after at least one release cycle. Use add_artifact on ${MODERN_ENTRY} instead.`,
 };
 
-const LEGACY_DISCOVERY_WARNING = `弃用警告（deprecated）：stdio MCP 的 legacy 工具发现回退已弃用，将在至少一个版本周期后移除。请改用 ${MODERN_ENTRY}。`;
+const LEGACY_DISCOVERY_WARNING = `Deprecation warning (deprecated): the legacy tool discovery fallback in stdio MCP is deprecated and will be removed after at least one release cycle. Use ${MODERN_ENTRY} instead.`;
 
 function warnDeprecated(env: ToolEnv, key: string, message: string): void {
   if (env.warn) {
@@ -56,13 +56,13 @@ export async function discoverTools(env: ToolEnv): Promise<Array<{ name: string;
     }
   } catch {
     discoveredServerTools.delete(env.token);
-    if (runToken) throw new Error("阶段工具目录暂时不可用。");
+    if (runToken) throw new Error("The stage tool catalog is temporarily unavailable.");
     warnDeprecated(env, "discover:legacy", LEGACY_DISCOVERY_WARNING);
     toolDiscovery.set(env.token, "legacy");
     return legacy;
   }
   discoveredServerTools.delete(env.token);
-  if (runToken) throw new Error("阶段工具目录暂时不可用。");
+  if (runToken) throw new Error("The stage tool catalog is temporarily unavailable.");
   warnDeprecated(env, "discover:legacy", LEGACY_DISCOVERY_WARNING);
   toolDiscovery.set(env.token, "legacy");
   return legacy;
@@ -80,12 +80,12 @@ export function toolEnvFromProcess(source: EnvSource = process.env): ToolEnv {
 export const tools = [
   {
     name: "list_my_tasks",
-    description: "从旧版 REST 接口列出当前令牌可见的任务。",
+    description: "List tasks visible to the current token via the legacy REST endpoint.",
     inputSchema: { type: "object", properties: {} },
   },
   {
     name: "post_progress",
-    description: "为任务记下进度和下一步。不会把任务标成完成。",
+    description: "Record progress and next action for a task. Does not mark the task done.",
     inputSchema: {
       type: "object",
       properties: {
@@ -98,7 +98,7 @@ export const tools = [
   },
   {
     name: "add_artifact",
-    description: "为任务加上产物链接。",
+    description: "Add an external artifact link to a task.",
     inputSchema: {
       type: "object",
       properties: { taskId: { type: "string" }, label: { type: "string" }, href: { type: "string" } },
@@ -107,7 +107,7 @@ export const tools = [
   },
   {
     name: "submit_for_review",
-    description: "把无流程任务提交给人验收。这不是完成。",
+    description: "Submit an unstaged task for human acceptance. This does not mark the task done.",
     inputSchema: {
       type: "object",
       properties: { taskId: { type: "string" }, note: { type: "string" } },
@@ -117,9 +117,9 @@ export const tools = [
 ] as const;
 
 export async function callTool(name: string, args: Record<string, unknown>, env: ToolEnv): Promise<string> {
-  if (!env.token) throw new Error("缺少 FOLIO_TOKEN 或 DESK_TOKEN。");
+  if (!env.token) throw new Error("Missing FOLIO_TOKEN or DESK_TOKEN.");
   if (name === "mark_done" || name === "accept_task") {
-    throw new Error("代理不能把任务标成完成。");
+    throw new Error("Agents cannot mark a task as done.");
   }
   if (env.token.startsWith("folio_run_")) return forwardMcpTool(name, args, env);
   if (name === "list_my_tasks") {
@@ -140,7 +140,7 @@ export async function callTool(name: string, args: Record<string, unknown>, env:
   if (name === "submit_for_review") {
     warnDeprecated(env, `tool:${name}`, LEGACY_TOOL_WARNINGS[name]);
     return JSON.stringify(
-      await api(env, "POST", `/api/agent/v1/tasks/${need(args.taskId)}/submit`, { note: args.note ?? "提交验收。" }),
+      await api(env, "POST", `/api/agent/v1/tasks/${need(args.taskId)}/submit`, { note: args.note ?? "Submitted for review." }),
       null,
       2,
     );
@@ -159,7 +159,7 @@ async function callDeskRecord(args: Record<string, unknown>, env: ToolEnv): Prom
       if (!taskId || !mcpNotExecuted(error)) throw error;
     }
   } else if (!taskId) {
-    throw new Error("参数不完整。");
+    throw new Error("Incomplete arguments.");
   }
   warnDeprecated(env, "tool:add_artifact", LEGACY_TOOL_WARNINGS.add_artifact);
   return JSON.stringify(await api(env, "POST", `/api/agent/v1/tasks/${taskId}/artifacts`, {
@@ -175,9 +175,9 @@ async function forwardMcpTool(name: string, args: Record<string, unknown>, env: 
     method: "tools/call",
     params: { name, arguments: args },
   }) as { result?: { content?: Array<{ text?: string }>; isError?: boolean }; error?: { message?: string } };
-  if (body.error) throw new Error(body.error.message ?? "调用失败");
+  if (body.error) throw new Error(body.error.message ?? "Tool call failed.");
   const text = body.result?.content?.[0]?.text ?? "";
-  if (body.result?.isError) throw new Error(text || "调用失败");
+  if (body.result?.isError) throw new Error(text || "Tool call failed.");
   return text;
 }
 
@@ -193,7 +193,7 @@ async function api(env: ToolEnv, method: string, pathname: string, body?: unknow
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch (error) {
-    throw httpFailure(error instanceof Error ? error.message : "网络错误", 0);
+    throw httpFailure(error instanceof Error ? error.message : "Network error.", 0);
   }
   const data = (await response.json().catch(() => ({}))) as { error?: { message?: string } };
   if (!response.ok) throw httpFailure(data.error?.message ?? `HTTP ${response.status}`, response.status);
@@ -213,7 +213,7 @@ function mcpNotExecuted(error: unknown): boolean {
 }
 
 function need(value: unknown): string {
-  if (typeof value !== "string" || !value.trim()) throw new Error("参数不完整。");
+  if (typeof value !== "string" || !value.trim()) throw new Error("Incomplete arguments.");
   return value.trim();
 }
 

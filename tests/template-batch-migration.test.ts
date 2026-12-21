@@ -159,10 +159,10 @@ describe("template batch migration", () => {
     const listed = await rpc(migrated.desk, admin, "tools/list", {});
     const schema = listed.body.result?.tools?.find((tool) => tool.name === "update_template");
     expect(schema?.inputSchema.properties?.migrateTasks).toMatchObject({ type: "boolean" });
-    expect(schema?.inputSchema.properties?.migrateTasks?.description).toMatch(/省略默认 true/);
+    expect(schema?.inputSchema.properties?.migrateTasks?.description).toMatch(/Defaults to true/);
     expect(JSON.stringify(schema?.inputSchema)).not.toMatch(/anyOf|oneOf/);
-    expect(schema?.description).toMatch(/migrateTasks: false|传 false/);
-    expect(schema?.inputSchema.properties?.maxRejects?.description).toMatch(/false 时仅影响新任务/);
+    expect(schema?.description).toMatch(/pass false to update only the template/);
+    expect(schema?.inputSchema.properties?.maxRejects?.description).toMatch(/migrateTasks is false, applies only to new tasks/);
     const kept = await build();
     const keptAdmin = await issueToken(kept.desk, "只保存");
     const keptBefore = captures(kept);

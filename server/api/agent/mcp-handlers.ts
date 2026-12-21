@@ -28,6 +28,7 @@ import {
   requireTaskAccess,
 } from "./ops.js";
 import { assertToolArgs } from "./mcp-schemas.js";
+import { presentAgentConnections } from "./connections.js";
 import { ingestFromBody } from "../../domain/events.js";
 import { buildInbox } from "../../domain/inbox.js";
 import { assertTaskNotClosed } from "../../domain/task-closure.js";
@@ -168,7 +169,7 @@ export async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets
   if (actor.kind !== "agent") {
     throw httpError(403, "forbidden", "agent.tool_forbidden");
   }
-  if (name === "get_inbox") return { items: buildInbox(opts.store) };
+  if (name === "get_inbox") return { items: buildInbox(opts.store, "en", { includeTranslations: false }) };
   if (name === "list_projects") return { projects: presentProjects(opts.store, opts.store.tasks.listProjects()) };
   if (name === "create_project") return { project: presentProject(opts.store, createProject(opts.store, args)) };
   if (name === "update_project") {
@@ -199,7 +200,7 @@ export async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets
     const template = presentTemplate(opts.store, updated);
     const promptCheck = checkTemplatePrompts(opts.store, updated);
     if (args.migrateTasks === false) return { template, promptCheck };
-    const migration = migrateTemplateTasks(opts.store, template.id, actor);
+    const migration = migrateTemplateTasks(opts.store, template.id, actor, "en", { includeTranslations: false });
     await drainTaskProjects(opts.engine, opts.store, migration.results.filter((item) => item.outcome === "migrated").map((item) => item.taskId));
     return { template, migration, promptCheck };
   }
@@ -230,7 +231,7 @@ export async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets
       ...(created.startError ? { startError: created.startError } : {}),
     };
   }
-  if (name === "list_schedules") return { hosts: await opts.bridge.listAllSchedules(optional(args.connectionId)) };
+  if (name === "list_schedules") return { hosts: await opts.bridge.listAllSchedules(optional(args.connectionId), "en") };
   if (name === "get_model_switch_config") return { config: readModelSwitchConfig(opts.store) };
   if (name === "update_model_switch_config") {
     return {
@@ -250,7 +251,7 @@ export async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets
     };
   }
   if (name === "preview_task_template_migration") {
-    return previewTaskTemplateMigration(opts.store, taskIdOf(actor, args), args.scope);
+    return previewTaskTemplateMigration(opts.store, taskIdOf(actor, args), args.scope, "en", { includeTranslations: false });
   }
   if (name === "migrate_task_template") {
     const result = migrateTaskTemplate(opts.store, taskIdOf(actor, args), args.planToken, actor, args.scope);
@@ -278,7 +279,7 @@ export async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets
     const row = await createLink(opts, actor, taskIdOf(actor, args), args);
     return { link: presentTaskLink(opts.store, row, row.source_task_id) };
   }
-  if (name === "list_connections") return { connections: opts.bridge.view() };
+  if (name === "list_connections") return { connections: presentAgentConnections(opts.bridge, opts.store) };
   if (name === "ingest_external_event") return presentExternalEventIngest(await ingestFromBody(opts.store, opts.engine, args));
   if (name === "list_external_events") {
     const status = optional(args.status);

@@ -288,7 +288,7 @@ describe("comment kind/status validation across human REST, agent REST and MCP",
     expect(add.inputSchema.properties?.status?.description).toMatch(/decision/);
     expect(add.inputSchema.properties?.status?.description).toMatch(/note\/review\/handoff/);
     expect(add.inputSchema.properties?.kind?.description).toMatch(/items/);
-    expect(add.inputSchema.properties?.items?.description).toMatch(/非待办/);
+    expect(add.inputSchema.properties?.items?.description).toMatch(/non-actionable/);
 
     expect(update.inputSchema.properties?.status?.type).toEqual(["string", "null"]);
     expect(update.inputSchema.properties?.status?.enum).toBeUndefined();

@@ -2,12 +2,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { OpenedFolio } from "../server/open.js";
 import { authed, boot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
 
-const FIELD_GUIDE = "面向人类阅读，用简洁人话写清背景、目标、边界与可见验收结果；代码路径、行号、内部 ID、原始日志和测试夹具细节写入 add_comment。";
-const DESCRIPTION_FIELD = `说明，0 到 20000 字。${FIELD_GUIDE}`;
-const ACCEPTANCE_FIELD = `验收标准，0 到 4000 字。${FIELD_GUIDE}`;
-const TOOL_GUIDE = "任务说明与验收标准面向人类阅读，用简洁人话写清背景、目标、边界与可见验收结果；代码定位、日志证据、技术方案与实现细节写入 add_comment。";
-const COMMENT_GUIDE = "用于记录代码定位、日志证据、技术方案与实现细节。";
-const RUN_EDIT_LIMIT = "仅可更新当前任务的需求正文（title、description、acceptanceCriteria）。必须提供 reason，且至少修改其中一个字段。不可改状态或流转字段。taskId 可省略，传入必须等于本任务。";
+const FIELD_GUIDE = "Write for human readers in plain language covering background, goal, scope, and visible acceptance outcomes. Put code paths, line numbers, internal IDs, raw logs, and test fixture details in add_comment.";
+const DESCRIPTION_FIELD = `Description, 0 to 20000 characters. ${FIELD_GUIDE}`;
+const ACCEPTANCE_FIELD = `Acceptance criteria, 0 to 4000 characters. ${FIELD_GUIDE}`;
+const TOOL_GUIDE = "Keep task descriptions and acceptance criteria readable for humans in plain language covering background, goal, scope, and visible acceptance outcomes. Put code references, log evidence, technical designs, and implementation details in add_comment.";
+const COMMENT_GUIDE = "Use this for code references, log evidence, technical designs, and implementation details.";
+const RUN_EDIT_LIMIT = "Update only the current task's requirement fields (title, description, acceptanceCriteria). reason is required, and at least one field must change. Status and workflow fields cannot be modified. taskId is optional; if provided, it must match this task.";
 
 type Field = { type?: string | string[]; description?: string };
 type Tool = {
@@ -52,7 +52,7 @@ describe("MCP task card copy", () => {
     const update = requireTool(listed, "update_task");
     const comment = requireTool(listed, "add_comment");
 
-    expect(create.description).toContain("创建任务。仅 admin。流程快照在启动时绑定。");
+    expect(create.description).toContain("Create a task. Admin only. The workflow snapshot is bound when the task starts.");
     expect(create.description).toContain(TOOL_GUIDE);
     expect(create.inputSchema.required).toEqual(["title"]);
     expect(create.inputSchema.properties?.description).toEqual({ type: "string", description: DESCRIPTION_FIELD });
@@ -61,7 +61,7 @@ describe("MCP task card copy", () => {
     expect(create.inputSchema.properties?.autoStart?.type).toBe("boolean");
     expect(create.inputSchema.properties?.worktreeEnabled?.type).toEqual(["boolean", "null"]);
 
-    expect(update.description).toContain("更新任务。仅 admin。");
+    expect(update.description).toContain("Update a task. Admin only.");
     expect(update.description).toContain(TOOL_GUIDE);
     expect(update.inputSchema.required).toEqual(["taskId"]);
     expect(update.inputSchema.properties?.description).toEqual({ type: "string", description: DESCRIPTION_FIELD });
@@ -70,9 +70,9 @@ describe("MCP task card copy", () => {
     expect(update.inputSchema.properties?.projectId?.type).toBe("string");
     expect(update.inputSchema.properties?.worktreeBase?.type).toEqual(["string", "null"]);
 
-    expect(comment.description).toBe(`给任务追加评论。${COMMENT_GUIDE}`);
+    expect(comment.description).toBe(`Append a comment to a task. ${COMMENT_GUIDE}`);
     expect(comment.inputSchema.required).toEqual(["body", "taskId"]);
-    expect(comment.inputSchema.properties?.body).toEqual({ type: "string", description: `评论正文。${COMMENT_GUIDE}` });
+    expect(comment.inputSchema.properties?.body).toEqual({ type: "string", description: `Comment body. ${COMMENT_GUIDE}` });
     expect(comment.inputSchema.properties?.taskId?.type).toBe("string");
 
     for (const tool of [create, update, comment]) assertFlat(tool.inputSchema);
@@ -89,8 +89,8 @@ describe("MCP task card copy", () => {
     expect(update.inputSchema.required).toEqual(["reason"]);
     expect(update.inputSchema.properties?.description).toEqual({ type: "string", description: DESCRIPTION_FIELD });
     expect(update.inputSchema.properties?.acceptanceCriteria).toEqual({ type: "string", description: ACCEPTANCE_FIELD });
-    expect(update.inputSchema.properties?.title?.description).toBe("标题，1 到 160 字");
-    expect(update.inputSchema.properties?.reason?.description).toBe("变更原因，1 到 2000 字");
+    expect(update.inputSchema.properties?.title?.description).toBe("Title, 1 to 160 characters");
+    expect(update.inputSchema.properties?.reason?.description).toBe("Reason for change, 1 to 2000 characters");
     assertFlat(update.inputSchema);
 
     const context = await callTool(runToken, "get_task_context", { mode: "stage" });

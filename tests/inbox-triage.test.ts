@@ -112,8 +112,16 @@ describe("attention inbox triage", () => {
     expect(mcp.status).toBe(200);
     const rpc = await mcp.json() as { result: { isError?: boolean; content: [{ text: string }] } };
     expect(rpc.result.isError).not.toBe(true);
-    expect(JSON.parse(rpc.result.content[0].text)).toEqual({ items: plain });
-    expect(agent).toEqual(plain);
+    expect(JSON.parse(rpc.result.content[0].text)).toEqual({
+      items: english.map(({ detailByLanguage: _detailByLanguage, ...item }) => {
+        void _detailByLanguage;
+        return item;
+      }),
+    });
+    expect(agent).toEqual(english.map(({ detailByLanguage: _detailByLanguage, ...item }) => {
+      void _detailByLanguage;
+      return item;
+    }));
     expect(plain.map(({ taskId, reason, waitingSince }) => [taskId, reason, waitingSince])).toEqual([
       ["dependent", "upstream_closed", old], ["outage", "paseo_unreachable", start], ["permission", "permission", long],
       ["failed", "workflow_failed", start], ["blocked", "blocked", long], ["error", "execution_error", recent],
@@ -266,9 +274,10 @@ describe("attention inbox triage", () => {
     const restItems = (await agentRest.json() as { items: InboxItemDto[] }).items;
     const mcpPayload = await mcpRes.json() as { result: { content: [{ text: string }] } };
     const mcpItems = (JSON.parse(mcpPayload.result.content[0].text) as { items: InboxItemDto[] }).items;
+    const englishPlain = buildInbox(store, "en", { includeTranslations: false });
     expect(plainItems).toEqual(built);
-    expect(restItems).toEqual(built);
-    expect(mcpItems).toEqual(built);
+    expect(restItems).toEqual(englishPlain);
+    expect(mcpItems).toEqual(englishPlain);
     expect(zhItems.map(({ taskId, priority }) => [taskId, priority])).toEqual(built.map(({ taskId, priority }) => [taskId, priority]));
     expect(enItems.map(({ taskId, priority }) => [taskId, priority])).toEqual(built.map(({ taskId, priority }) => [taskId, priority]));
   });

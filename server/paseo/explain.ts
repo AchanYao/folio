@@ -16,9 +16,19 @@ type ExplainedMeta = {
 };
 
 const META = new WeakMap<ExplainedError, ExplainedMeta>();
+const COMPAT_WARNINGS = new WeakMap<object, ExplainedError>();
 
 export function explainedMeta(error: ExplainedError): ExplainedMeta | undefined {
   return META.get(error);
+}
+
+/** Attaches the catalog-backed compatibility warning to a view object without adding a serialized field. */
+export function setCompatWarningError(view: object, error: ExplainedError): void {
+  COMPAT_WARNINGS.set(view, error);
+}
+
+export function compatWarningErrorOf(view: object): ExplainedError | undefined {
+  return COMPAT_WARNINGS.get(view);
 }
 
 /** Builds an explained error from one catalog entry, its optional hint included. */

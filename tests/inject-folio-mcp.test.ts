@@ -1011,7 +1011,7 @@ describe("inject folio mcp", () => {
 
     const admin = await issue(desk, auth, "管家");
     const adminTools = (await rpc(desk, admin, "tools/list", {})).body.result?.tools ?? [];
-    expect(adminTools.find((tool) => tool.name === "reject_stage")?.description).toContain("仅 admin");
+    expect(adminTools.find((tool) => tool.name === "reject_stage")?.description).toContain("Admin only");
     expect(adminTools.find((tool) => tool.name === "reset_reject_count")?.inputSchema?.required).toEqual(["taskId"]);
   });
 

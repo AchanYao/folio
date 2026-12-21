@@ -1,7 +1,8 @@
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import { renderError, renderErrorHint } from "@shared/errors.js";
 import { newId } from "../../crypto.js";
-import { HttpError, httpError } from "../../errors.js";
+import { ExternalHttpError, HttpError, httpError } from "../../errors.js";
+import { AGENT_LANGUAGE, errorBody } from "../../i18n.js";
 import { emitFolioEvent, publishComment } from "../../events/bus.js";
 import { redactSensitiveText } from "../../redact.js";
 import type { FolioStore } from "../../store/index.js";
@@ -645,7 +646,11 @@ export class TaskDispatchFlow {
           await host.startWorkflow(child.id, { kind: "system", name: "Folio" });
           childResults.push({ id: child.id, projectId: child.projectId, started: true });
         } catch (error) {
-          const message = error instanceof HttpError ? error.message : renderError("workflow.start_failed", "en");
+          let message = error instanceof Error ? error.message : renderError("workflow.start_failed", "en");
+          if (error instanceof HttpError) {
+            const body = errorBody(error, AGENT_LANGUAGE, error instanceof ExternalHttpError);
+            message = body.hint ? `${body.message} ${body.hint}` : body.message;
+          }
           childResults.push({ id: child.id, projectId: child.projectId, started: false, startError: redactSensitiveText(message, host.knownSecrets()) });
         }
       }

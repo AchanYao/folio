@@ -25,9 +25,15 @@ const DELAY = ["delay_seconds", "wait_until", "wait_until_time", "wait_timezone"
 type Skip = { code: string; text: Copy };
 type Slot = { id: string; origin: TaskStageRow | null; template: WorkflowStageRow | null };
 
-export function previewTaskTemplateMigration(store: FolioStore, taskId: string, rawScope?: unknown, language?: FolioLanguage): Preview {
+export function previewTaskTemplateMigration(
+  store: FolioStore,
+  taskId: string,
+  rawScope?: unknown,
+  language?: FolioLanguage,
+  options?: { includeTranslations?: boolean },
+): Preview {
   rejectMigrationScope(rawScope);
-  return store.db.transaction(() => planMigration(store, taskId, language).preview)();
+  return store.db.transaction(() => planMigration(store, taskId, language, options?.includeTranslations !== false).preview)();
 }
 
 export function migrateTaskTemplate(store: FolioStore, taskId: string, planToken: unknown, actor: PatchActor, rawScope?: unknown): { task: TaskRow; stages: TaskStageRow[] } {
@@ -38,7 +44,7 @@ export function migrateTaskTemplate(store: FolioStore, taskId: string, planToken
   return store.transaction(() => {
     const task = store.tasks.getTask(taskId);
     if (!task) throw httpError(404, "not_found", "task.not_found");
-    const plan = planMigration(store, taskId);
+    const plan = planMigration(store, taskId, "zh-CN");
     const hard = plan.preview.blockingReasons.find((reason) => reason.code === "migration_task_closed" || reason.code === "migration_task_completed" || reason.code === "migration_not_bound" || reason.code === "migration_template_unavailable");
     if (hard) throw new HttpError(409, hard.code, hard.message, undefined, hard.messageByLanguage?.en ?? hard.message);
     if (plan.token !== planToken) throw stalePlan();
@@ -62,7 +68,7 @@ function stalePlan(): HttpError {
   return httpError(409, "migration_stale_plan", "template.stale_plan");
 }
 
-function planMigration(store: FolioStore, taskId: string, language?: FolioLanguage): { preview: Preview; token: string | null; ops: WorkflowPatchOp[] } {
+function planMigration(store: FolioStore, taskId: string, language?: FolioLanguage, includeTranslations = true): { preview: Preview; token: string | null; ops: WorkflowPatchOp[] } {
   const task = store.tasks.getTask(taskId);
   if (!task) throw httpError(404, "not_found", "task.not_found");
   const previous = store.workflow.listTaskStages(taskId);
@@ -84,7 +90,7 @@ function planMigration(store: FolioStore, taskId: string, language?: FolioLangua
         : copy("原流程模板没有可用阶段。", "The original workflow template has no stages.") });
   }
   if (blocking.length || !template) {
-    return { ops: [], token: null, preview: previewOf(task, null, false, taskCategory, false, false, null, blocking, [], [], EMPTY_PATCH_SUMMARY, [], null, [], language) };
+    return { ops: [], token: null, preview: previewOf(task, null, false, taskCategory, false, false, null, blocking, [], [], EMPTY_PATCH_SUMMARY, [], null, [], language, includeTranslations) };
   }
 
   const hasDispatchStage = previous.some((stage) => stage.allow_agent_dispatch === 1);
@@ -139,7 +145,7 @@ function planMigration(store: FolioStore, taskId: string, language?: FolioLangua
       archive_agent_on_stage_deliver: template.archive_agent_on_stage_deliver,
       archive_workspace_on_workflow_complete: template.archive_workspace_on_workflow_complete,
       reuse_stage_agent: template.reuse_stage_agent,
-    }, built.ops.some((op) => op.op === "update_policy"), taskCategory, hasChanges, hasChanges, token, blocked, hasChanges ? skips : [], built.warnings, hasChanges ? built.summary : EMPTY_PATCH_SUMMARY, built.stageDiff, built.nextStage, built.links, language),
+    }, built.ops.some((op) => op.op === "update_policy"), taskCategory, hasChanges, hasChanges, token, blocked, hasChanges ? skips : [], built.warnings, hasChanges ? built.summary : EMPTY_PATCH_SUMMARY, built.stageDiff, built.nextStage, built.links, language, includeTranslations),
   };
 }
 
@@ -525,13 +531,13 @@ function previewOf(
   applyPolicy: boolean,
   taskCategory: Preview["taskCategory"], canMigrate: boolean, hasChanges: boolean, planToken: string | null,
   blocking: Skip[], skips: Skip[], warnings: Copy[], patchSummary: WorkflowPatchSummary, stageDiff: Preview["stageDiff"],
-  nextStage: MigrationStage | null, affectedUnlockLinks: Preview["affectedUnlockLinks"], language?: FolioLanguage,
+  nextStage: MigrationStage | null, affectedUnlockLinks: Preview["affectedUnlockLinks"], language?: FolioLanguage, includeTranslations = true,
 ): Preview {
   const after = applyPolicy && template ? template : task;
   return {
     taskCategory, canMigrate, hasChanges, planToken, patchSummary, stageDiff, nextStage, affectedUnlockLinks,
-    blockingReasons: localize(blocking, language),
-    skippedItems: localize(skips, language),
+    blockingReasons: localize(blocking, language, includeTranslations),
+    skippedItems: localize(skips, language, includeTranslations),
     policyDiff: {
       maxRejects: { before: task.max_rejects, after: after.max_rejects },
       rejectLimitPrompt: { before: task.reject_limit_prompt, after: after.reject_limit_prompt },
@@ -541,12 +547,12 @@ function previewOf(
       autoRejectCount: { before: task.auto_reject_count, after: task.auto_reject_count },
     },
     warnings: warnings.map((text) => text[language ?? "zh-CN"]),
-    ...(language ? { warningsByLanguage: { "zh-CN": warnings.map((text) => text["zh-CN"]), en: warnings.map((text) => text.en) } } : {}),
+    ...(language && includeTranslations ? { warningsByLanguage: { "zh-CN": warnings.map((text) => text["zh-CN"]), en: warnings.map((text) => text.en) } } : {}),
   };
 }
 
-function localize(items: Skip[], language?: FolioLanguage) {
-  return items.map(({ code, text }) => ({ code, message: text[language ?? "zh-CN"], ...(language ? { messageByLanguage: text } : {}) }));
+function localize(items: Skip[], language?: FolioLanguage, includeTranslations = true) {
+  return items.map(({ code, text }) => ({ code, message: text[language ?? "zh-CN"], ...(language && includeTranslations ? { messageByLanguage: text } : {}) }));
 }
 
 function dedupeSkips(items: Skip[]): Skip[] {

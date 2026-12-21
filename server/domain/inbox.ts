@@ -105,7 +105,11 @@ type InboxCore = {
   timeout?: InboxItemDto["timeout"];
 };
 
-export function buildInbox(store: FolioStore, language?: FolioLanguage): InboxItemDto[] {
+export function buildInbox(
+  store: FolioStore,
+  language?: FolioLanguage,
+  options?: { includeTranslations?: boolean },
+): InboxItemDto[] {
   const items: InboxItemDto[] = [];
   for (const task of store.tasks.listTasks({})) {
     if (task.status === "done" || isTaskClosed(task)) continue;
@@ -267,7 +271,7 @@ export function buildInbox(store: FolioStore, language?: FolioLanguage): InboxIt
     }
     candidates.sort((a, b) => RANK[a.reason] - RANK[b.reason]);
     const chosen = candidates[0];
-    if (chosen) items.push(enrich(store, task, chosen, currentRun, dispatches, upstreams, rejectRisk, language));
+    if (chosen) items.push(enrich(store, task, chosen, currentRun, dispatches, upstreams, rejectRisk, language, options?.includeTranslations !== false));
   }
   return items.sort((a, b) => RANK[a.reason] - RANK[b.reason]
     || TASK_PRIORITY_RANK[b.priority] - TASK_PRIORITY_RANK[a.priority]
@@ -288,6 +292,7 @@ function enrich(
   upstreams: TaskRow[],
   rejectRisk: InboxRejectRiskDto,
   language: FolioLanguage | undefined,
+  includeTranslations: boolean,
 ): InboxItemDto {
   const stages = store.workflow.listTaskStages(task.id);
   const current = stages.find((stage) => stage.id === task.current_stage_id) ?? null;
@@ -309,7 +314,7 @@ function enrich(
     ...(chosen.timeout ? { timeout: chosen.timeout } : {}),
     updatedAt: chosen.updatedAt,
     detail: language === undefined ? detail["zh-CN"] : detail[language],
-    ...(language === undefined ? {} : { detailByLanguage: detail }),
+    ...(language === undefined || !includeTranslations ? {} : { detailByLanguage: detail }),
     stageKind: current?.kind ?? null,
     stageName: current?.name ?? null,
     workflowState: task.workflow_state,

@@ -7,7 +7,8 @@ import { renderError } from "@shared/errors.js";
 import { HttpError, httpError } from "../errors.js";
 import type { ConnectionSecrets } from "../secrets.js";
 import { redactSensitiveText } from "../redact.js";
-import { adoptExplainedHint, explainConnectError, explainScheduleError, explainedError, explainedToHttpError, isScheduleCapabilityFailure, isScheduleProtocolMismatch, isScheduleTimeout, readExplained, rewriteExplained, scrubExplained, type ExplainedError } from "./explain.js";
+import { adoptExplainedHint, explainConnectError, explainScheduleError, explainedError, explainedToHttpError, isScheduleCapabilityFailure, isScheduleProtocolMismatch, isScheduleTimeout, readExplained, rewriteExplained, scrubExplained, setCompatWarningError, type ExplainedError } from "./explain.js";
+import { AGENT_LANGUAGE, explainedErrorBody } from "../i18n.js";
 import { completeCatalogProjects, type DeskConnectionState, type DeskSession, type OpenConfig, openLiveSession } from "./official.js";
 import { liveSessionDefaultTaskDirectory } from "./default-task-dir.js";
 import type { BranchSuggestions } from "./official.js";
@@ -30,6 +31,7 @@ type Runtime = {
   agents: Map<string, NormalizedAgent>;
   lastError: ExplainedError | null;
   compatWarning: string | null;
+  compatWarningError?: ExplainedError | null;
   poll?: NodeJS.Timeout;
   retryTimer?: NodeJS.Timeout;
   retryAttempt: number;
@@ -176,37 +178,25 @@ export class PaseoBridge implements PaseoPort {
     const transport = connection.transport === "relay" ? "relay" : "direct";
     const place = transport === "relay" ? relayPlace(connection.url) : connection.url;
     const known = this.secrets.allValues();
-    return {
-      id: connection.id,
-      name: connection.name,
-      url: place,
-      transport,
-      place,
+    const view: ConnectionRuntimeView = {
+      id: connection.id, name: connection.name, url: place, transport, place,
       hasPassword: this.secrets.has(connection.id),
       hasRelayKey: Boolean(this.secrets.getDaemonKey(connection.id)),
       watchEnabled: connection.watch_enabled === 1,
       injectFolioMcp: connection.inject_folio_mcp === 1,
       systemPrompt: connection.system_prompt,
-      connection: connectionPhase,
-      subscription,
-      freshness,
-      observedAt,
+      connection: connectionPhase, subscription, freshness, observedAt,
       retrying: Boolean(runtime?.retryTimer || runtime?.nextRetryAt),
-      nextRetryAt: runtime?.nextRetryAt ?? null,
-      retryAttempt: runtime?.retryAttempt ?? 0,
-      lastError: runtime?.lastError ?? null,
-      compatWarning: runtime?.compatWarning ?? null,
+      nextRetryAt: runtime?.nextRetryAt ?? null, retryAttempt: runtime?.retryAttempt ?? 0,
+      lastError: runtime?.lastError ?? null, compatWarning: runtime?.compatWarning ?? null,
       agents: agents.map((agent) => {
         const safe = redactAgentSnapshot(agent, known);
-        const liveness = deriveLiveness({
-          connection: connectionPhase,
-          subscription,
-          everObserved: true,
-          agent: safe,
-        });
+        const liveness = deriveLiveness({ connection: connectionPhase, subscription, everObserved: true, agent: safe });
         return { ...safe, snapshot: liveness.snapshot, execution: liveness.execution, label: liveness.label };
       }),
     };
+    if (runtime?.compatWarningError) setCompatWarningError(view, runtime.compatWarningError);
+    return view;
   }
 
   async test(id: string): Promise<{ ok: true; agentCount: number; compatWarning: string | null } | { ok: false; error: ExplainedError }> {
@@ -269,7 +259,7 @@ export class PaseoBridge implements PaseoPort {
           const current = this.runtimes.get(id);
           if (!current || current.watchGen !== gen) return;
           current.subscription = phase;
-          if (warning) current.compatWarning = warning;
+          if (warning) { current.compatWarning = warning; current.compatWarningError = session?.compatWarningError ?? null; }
         },
       );
       if (this.closed || runtime.watchGen !== gen) {
@@ -285,6 +275,7 @@ export class PaseoBridge implements PaseoPort {
       }
       runtime.release = release;
       runtime.compatWarning = session.compatWarning;
+      runtime.compatWarningError = session.compatWarningError ?? null;
       runtime.lastError = null;
       runtime.disconnectReason = undefined;
       runtime.retryAttempt = 0;
@@ -646,39 +637,19 @@ export class PaseoBridge implements PaseoPort {
     return Object.assign(new Error(explained.message), { explained, code: explained.code });
   }
 
-  async listAllSchedules(connectionId?: string): Promise<HostSchedulesDto[]> {
+  async listAllSchedules(connectionId?: string, language: "zh" | "en" = "zh"): Promise<HostSchedulesDto[]> {
     const connections = this.store.connections.listConnections().filter((item) => !connectionId || item.id === connectionId);
     return Promise.all(connections.map(async (connection) => {
       if (!this.isLive(connection.id)) {
-        return { connectionId: connection.id, connectionName: connection.name, online: false, error: renderError("connection.not_live", "zh"), schedules: [] };
+        return { connectionId: connection.id, connectionName: connection.name, online: false, error: renderError("connection.not_live", language), schedules: [] };
       }
       try {
         const schedules = await this.listSchedulesBounded(this.requireLive(connection.id));
-        return {
-          connectionId: connection.id,
-          connectionName: connection.name,
-          online: true,
-          error: null,
-          schedules: schedules.map((item) => this.scheduleSummary(connection.id, connection.name, item)),
-        };
+        return { connectionId: connection.id, connectionName: connection.name, online: true, error: null, schedules: schedules.map((item) => this.scheduleSummary(connection.id, connection.name, item)) };
       } catch (error) {
-        if (isListTimeout(error)) {
-          return {
-            connectionId: connection.id,
-            connectionName: connection.name,
-            online: false,
-            error: renderError("host.schedules_timeout", "zh"),
-            schedules: [],
-          };
-        }
+        if (isListTimeout(error)) return { connectionId: connection.id, connectionName: connection.name, online: false, error: renderError("host.schedules_timeout", language), schedules: [] };
         const code = this.readCode(error);
-        return {
-          connectionId: connection.id,
-          connectionName: connection.name,
-          online: false,
-          error: code === "not_live" ? renderError("connection.not_live", "zh") : this.scheduleFailureText(error),
-          schedules: [],
-        };
+        return { connectionId: connection.id, connectionName: connection.name, online: false, error: code === "not_live" ? renderError("connection.not_live", language) : this.scheduleFailureText(error, language), schedules: [] };
       }
     }));
   }
@@ -898,14 +869,14 @@ export class PaseoBridge implements PaseoPort {
     const live = this.liveHistorySession(connectionId);
     if (live) return run(live);
     const connection = this.store.connections.getConnection(connectionId);
-    if (!connection) throw Object.assign(new Error("连接不存在。"), { code: "not_found" });
+    if (!connection) throw Object.assign(new Error("Connection not found."), { code: "not_found" });
     const session = this.opener(this.openConfig(connectionId, connection, `folio-history-${connectionId}`, false));
     const owned = ![...this.runtimes.values()].some((runtime) => runtime.session === session);
     try {
       await session.connect();
     } catch (error) {
       if (owned) await session.close().catch(() => undefined);
-      const failure = error instanceof Error ? error : new Error("连接失败。");
+      const failure = error instanceof Error ? error : new Error("Connection failed.");
       throw Object.assign(failure, { code: "not_live" });
     }
     try {
@@ -925,7 +896,7 @@ export class PaseoBridge implements PaseoPort {
   }
 
   private historyError(error: unknown): string {
-    const raw = error instanceof Error ? error.message : "读取历史失败。";
+    const raw = error instanceof Error ? error.message : "Failed to read history.";
     return redactSensitiveText(raw, this.knownSecrets()).replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi, "[redacted-url]");
   }
 
@@ -997,12 +968,13 @@ export class PaseoBridge implements PaseoPort {
     return new HttpError(502, "paseo_unavailable", safe);
   }
 
-  private scheduleFailureText(error: unknown): string {
+  private scheduleFailureText(error: unknown, language: "zh" | "en" = "zh"): string {
     const attached = readExplained(error);
     if (attached || isScheduleCapabilityFailure(error) || isScheduleProtocolMismatch(error)) {
-      return this.cleanScheduleError(attached ?? explainScheduleError(error)).message;
+      const cleaned = this.cleanScheduleError(attached ?? explainScheduleError(error));
+      return language === "en" ? explainedErrorBody(cleaned, AGENT_LANGUAGE).message : cleaned.message;
     }
-    return redactSensitiveText(error instanceof Error ? error.message : renderError("host.schedule_read_failed", "zh"), this.knownSecrets());
+    return redactSensitiveText(error instanceof Error ? error.message : renderError("host.schedule_read_failed", language), this.knownSecrets());
   }
 
   private cleanScheduleError(error: ExplainedError): ExplainedError {
@@ -1163,7 +1135,7 @@ export class PaseoBridge implements PaseoPort {
           const current = this.runtimes.get(id);
           if (!current || current.watchGen !== expectedGen) return;
           current.subscription = phase;
-          if (warning) current.compatWarning = warning;
+          if (warning) { current.compatWarning = warning; current.compatWarningError = session?.compatWarningError ?? null; }
         },
       );
       if (this.closed || runtime.watchGen !== expectedGen) {
@@ -1179,6 +1151,7 @@ export class PaseoBridge implements PaseoPort {
       }
       runtime.release = release;
       runtime.compatWarning = session.compatWarning;
+      runtime.compatWarningError = session.compatWarningError ?? null;
       runtime.lastError = null;
       runtime.disconnectReason = undefined;
       runtime.retryAttempt = 0;

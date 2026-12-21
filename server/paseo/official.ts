@@ -20,7 +20,7 @@ import {
   type WaitReceipt,
 } from "../domain/ports/paseo.js";
 import { commandFailureKind, isTempWorktreePath } from "../domain/ports/paseo-helpers.js";
-import { explainConnectError, isCapabilityError } from "./explain.js";
+import { explainConnectError, isCapabilityError, type ExplainedError } from "./explain.js";
 import { buildCatalogProviders } from "./catalog-profiles.js";
 import { ensureDefaultTaskDirectory } from "./default-task-dir.js";
 import { normalizeAgent, type RawAgentSnapshot } from "./normalize.js";
@@ -101,6 +101,7 @@ export type DeskSession = {
   ensureDefaultTaskDirectory?(): Promise<string | null>;
   getBranchSuggestions(options: { cwd: string; limit: number }): Promise<BranchSuggestions>;
   compatWarning: string | null;
+  compatWarningError?: ExplainedError | null;
   listSchedules(): Promise<ScheduleRecordRaw[]>;
   inspectSchedule(scheduleId: string): Promise<ScheduleRecordRaw>;
   scheduleLogs(scheduleId: string): Promise<ScheduleRunRaw[]>;
@@ -234,6 +235,7 @@ type DirectoryPage = {
 
 export class OfficialSession implements DeskSession {
   compatWarning: string | null = null;
+  compatWarningError: ExplainedError | null = null;
   private includeBackground = true;
   private connectionSample: ConnectionState | undefined;
   private connectionEpoch = 0;
@@ -391,6 +393,7 @@ export class OfficialSession implements DeskSession {
     } catch (error) {
       if (!isCapabilityError(error)) throw error;
       const explained = explainConnectError(error);
+      this.compatWarningError = explained;
       this.compatWarning = explained.hint;
       this.includeBackground = false;
       page = await this.readSubscribed(false);

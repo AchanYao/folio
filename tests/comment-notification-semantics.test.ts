@@ -130,10 +130,10 @@ it("keeps the locked add_comment description and guides summary, kind, and items
   };
   const tool = body.result?.tools?.find((item) => item.name === "add_comment");
   if (!tool) throw new Error("missing add_comment tool");
-  expect(tool.description).toBe("给任务追加评论。用于记录代码定位、日志证据、技术方案与实现细节。");
-  expect(tool.inputSchema.properties?.summary?.description).toEqual(expect.stringContaining("取舍"));
-  expect(tool.inputSchema.properties?.summary?.description).toEqual(expect.stringContaining("风险"));
-  expect(tool.inputSchema.properties?.summary?.description).toEqual(expect.stringContaining("首行标题"));
-  expect(tool.inputSchema.properties?.kind?.description).toEqual(expect.stringContaining("真实语义"));
-  expect(tool.inputSchema.properties?.items?.description).toEqual(expect.stringContaining("逐条"));
+  expect(tool.description).toBe("Append a comment to a task. Use this for code references, log evidence, technical designs, and implementation details.");
+  expect(tool.inputSchema.properties?.summary?.description).toEqual(expect.stringContaining("trade-off"));
+  expect(tool.inputSchema.properties?.summary?.description).toEqual(expect.stringContaining("risk"));
+  expect(tool.inputSchema.properties?.summary?.description).toEqual(expect.stringContaining("heading"));
+  expect(tool.inputSchema.properties?.kind?.description).toEqual(expect.stringContaining("meaning"));
+  expect(tool.inputSchema.properties?.items?.description).toEqual(expect.stringContaining("individual points"));
 });

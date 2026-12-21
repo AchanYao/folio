@@ -17,23 +17,23 @@ const STALE_EN = "The preview expired because the template, task state, or unloc
 
 type Actor = { kind: "human" | "agent" | "system"; name: string };
 
-export function planTemplateTaskMigration(store: FolioStore, templateId: string, language?: FolioLanguage): TemplateTaskMigrationPlan {
+export function planTemplateTaskMigration(store: FolioStore, templateId: string, language?: FolioLanguage, options?: { includeTranslations?: boolean }): TemplateTaskMigrationPlan {
   if (!store.templates.getWorkflowTemplate(templateId)) throw httpError(404, "not_found", "template.not_found");
   const results: TemplateTaskMigrationPlanItem[] = [];
   for (const task of store.tasks.listTasksByTemplate(templateId)) {
-    const item = classifyTask(store, task.id, task.title, language);
+    const item = classifyTask(store, task.id, task.title, language, options);
     if (item) results.push(item);
   }
   return { templateId, counts: countsOf(results), results };
 }
 
-export function migrateTemplateTasks(store: FolioStore, templateId: string, actor: Actor, language?: FolioLanguage): TemplateTaskMigrationReport {
-  const plan = planTemplateTaskMigration(store, templateId, language);
+export function migrateTemplateTasks(store: FolioStore, templateId: string, actor: Actor, language?: FolioLanguage, options?: { includeTranslations?: boolean }): TemplateTaskMigrationReport {
+  const plan = planTemplateTaskMigration(store, templateId, language, options);
   const executable = plan.results.filter((item) => item.outcome === "migrated" && item.planToken);
   const executed = new Map<string, TemplateTaskMigrationResult>();
   for (const taskId of migrationOrder(store, executable.map((item) => item.taskId))) {
     const item = executable.find((candidate) => candidate.taskId === taskId);
-    if (item) executed.set(taskId, executePlanned(store, item, actor, language));
+    if (item) executed.set(taskId, executePlanned(store, item, actor, language, options));
   }
   const results = plan.results.map((item) => executed.get(item.taskId) ?? {
     taskId: item.taskId, title: item.title, outcome: item.outcome, patchSummary: item.patchSummary,
@@ -83,10 +83,10 @@ export function applyTemplateTaskMigration(store: FolioStore, templateId: string
   return { templateId, counts: countsOf(entries.map((entry) => results.get(entry.taskId)!)), results: entries.map((entry) => results.get(entry.taskId)!) };
 }
 
-function classifyTask(store: FolioStore, taskId: string, title: string, language?: FolioLanguage): TemplateTaskMigrationPlanItem | null {
+function classifyTask(store: FolioStore, taskId: string, title: string, language?: FolioLanguage, options?: { includeTranslations?: boolean }): TemplateTaskMigrationPlanItem | null {
   let preview;
   try {
-    preview = previewTaskTemplateMigration(store, taskId, undefined, language);
+    preview = previewTaskTemplateMigration(store, taskId, undefined, language, options);
   } catch (error) {
     if (error instanceof HttpError && error.status === 404) return null;
     throw error;
@@ -135,7 +135,7 @@ function migrationOrder(store: FolioStore, taskIds: string[]): string[] {
   return order;
 }
 
-function executePlanned(store: FolioStore, item: TemplateTaskMigrationPlanItem, actor: Actor, language?: FolioLanguage): TemplateTaskMigrationResult {
+function executePlanned(store: FolioStore, item: TemplateTaskMigrationPlanItem, actor: Actor, language?: FolioLanguage, options?: { includeTranslations?: boolean }): TemplateTaskMigrationResult {
   if (item.outcome !== "migrated" || !item.planToken) {
     return { taskId: item.taskId, title: item.title, outcome: item.outcome, patchSummary: item.patchSummary, skippedItems: item.skippedItems, reasons: item.reasons };
   }
@@ -143,7 +143,7 @@ function executePlanned(store: FolioStore, item: TemplateTaskMigrationPlanItem, 
     migrateTaskTemplate(store, item.taskId, item.planToken, actor);
     return { taskId: item.taskId, title: item.title, outcome: "migrated", patchSummary: item.patchSummary, skippedItems: item.skippedItems, reasons: item.skippedItems };
   } catch (error) {
-    if (error instanceof HttpError && error.status === 409) return skipped(item.taskId, item.title, reasonFromError(error, language));
+    if (error instanceof HttpError && error.status === 409) return skipped(item.taskId, item.title, reasonFromError(error, language, options));
     throw error;
   }
 }
@@ -200,19 +200,21 @@ function reasonsOf(reasons: { code: string; message: string; messageByLanguage?:
   return reasons.map(({ code, message, messageByLanguage }) => ({ code, message, ...(messageByLanguage ? { messageByLanguage } : {}) }));
 }
 
-function staleReason(language?: FolioLanguage): TemplateTaskMigrationReason {
+function staleReason(language?: FolioLanguage, options?: { includeTranslations?: boolean }): TemplateTaskMigrationReason {
+  const includeTranslations = options?.includeTranslations !== false;
   return {
     code: "migration_stale_plan",
     message: language === "en" ? STALE_EN : STALE_ZH,
-    ...(language ? { messageByLanguage: { "zh-CN": STALE_ZH, en: STALE_EN } } : {}),
+    ...(language && includeTranslations ? { messageByLanguage: { "zh-CN": STALE_ZH, en: STALE_EN } } : {}),
   };
 }
 
-function reasonFromError(error: HttpError, language?: FolioLanguage): TemplateTaskMigrationReason {
+function reasonFromError(error: HttpError, language?: FolioLanguage, options?: { includeTranslations?: boolean }): TemplateTaskMigrationReason {
   const english = errorBody(error, ENGLISH_REQUEST).message;
+  const includeTranslations = options?.includeTranslations !== false;
   return {
     code: error.code,
     message: language === "en" ? english : error.message,
-    ...(language ? { messageByLanguage: { "zh-CN": error.message, en: english } } : {}),
+    ...(language && includeTranslations ? { messageByLanguage: { "zh-CN": error.message, en: english } } : {}),
   };
 }

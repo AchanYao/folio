@@ -69,7 +69,7 @@ export async function handleStdioMessage(body: string, reply: (payload: string) 
       reply(JSON.stringify({
         jsonrpc: "2.0",
         id: message.id,
-        error: { code: -32000, message: error instanceof Error ? error.message : "阶段工具目录暂时不可用。" },
+        error: { code: -32000, message: error instanceof Error ? error.message : "The stage tool catalog is temporarily unavailable." },
       }));
     }
     return;
@@ -82,12 +82,12 @@ export async function handleStdioMessage(body: string, reply: (payload: string) 
       reply(JSON.stringify({
         jsonrpc: "2.0",
         id: message.id,
-        result: { content: [{ type: "text", text: error instanceof Error ? error.message : "调用失败" }], isError: true },
+        result: { content: [{ type: "text", text: error instanceof Error ? error.message : "Tool call failed." }], isError: true },
       }));
     }
     return;
   }
-  reply(JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "方法不存在" } }));
+  reply(JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "Method not found." } }));
 }
 
 function drainFrames(state: StdioBuffer, onBody: (body: string) => void): void {

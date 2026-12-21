@@ -628,7 +628,7 @@ describe("workflow security and mcp cli", () => {
           failList = true;
           const failed = await call("tools/list");
           expect(JSON.stringify(failed)).not.toContain("submit_for_review");
-          expect(failed?.error?.message ?? failed?.result?.content?.[0]?.text ?? "").toContain("暂时不可用");
+          expect(failed?.error?.message ?? failed?.result?.content?.[0]?.text ?? "").toContain("temporarily unavailable");
           expect(failed?.result?.tools).toBeUndefined();
         } finally {
           lines.close();
@@ -713,7 +713,7 @@ describe("workflow security and mcp cli", () => {
           { method: "tools/call", params: { name: "add_artifact", arguments: { label: "不该降级", href: "https://example.test/run" } } },
         ]);
         expect(JSON.stringify(runCalls[1])).not.toContain("submit_for_review");
-        expect(runCalls[1]?.error?.message ?? "").toContain("暂时不可用");
+        expect(runCalls[1]?.error?.message ?? "").toContain("temporarily unavailable");
         expect(runCalls[1]?.result?.tools).toBeUndefined();
         expect(runCalls[2]?.result?.isError).toBe(true);
         expect(desk.store.collaboration.listArtifacts(taskId).some((row) => row.label === "不该降级")).toBe(false);
