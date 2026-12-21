@@ -152,7 +152,7 @@ describe("task priority", () => {
     expect(desk.store.tasks.getTask(first.id)?.priority).toBe("low");
   });
 
-  it("filters by priority without changing inbox order", async () => {
+  it("orders inbox items by task priority and filters tasks by priority", async () => {
     const desk = await start();
     const auth = await login(desk.app, desk.passphrase);
     const projectId = await createProject(desk, auth);
@@ -163,10 +163,16 @@ describe("task priority", () => {
     const urgent = taskOf(await json(await human(desk, auth, "POST", "/api/tasks", { projectId, title: "急", priority: "urgent" })));
     desk.store.tasks.updateTask(low.id, { status: "awaiting_review", priority: "low", updated_at: early });
     desk.store.tasks.updateTask(urgent.id, { status: "awaiting_review", priority: "urgent", updated_at: late });
-    expect(buildInbox(desk.store).map((item) => item.taskId)).toEqual([low.id, urgent.id]);
+    expect(buildInbox(desk.store).map((item) => [item.taskId, item.priority])).toEqual([
+      [urgent.id, "urgent"],
+      [low.id, "low"],
+    ]);
     desk.store.db.prepare("UPDATE tasks SET priority = ? WHERE id = ?").run("urgent", low.id);
     desk.store.db.prepare("UPDATE tasks SET priority = ? WHERE id = ?").run("none", urgent.id);
-    expect(buildInbox(desk.store).map((item) => item.taskId)).toEqual([low.id, urgent.id]);
+    expect(buildInbox(desk.store).map((item) => [item.taskId, item.priority])).toEqual([
+      [low.id, "urgent"],
+      [urgent.id, "none"],
+    ]);
 
     const humanHigh = await human(desk, auth, "GET", "/api/tasks?priority=low");
     expect(humanHigh.status).toBe(200);

@@ -127,7 +127,7 @@ describe("attention inbox triage", () => {
     expect(english.at(-1)?.detail).toBe("Waiting for human acceptance. A finished turn is not an approval.");
     for (const [index, item] of plain.entries()) {
       expect(item).not.toHaveProperty("detailByLanguage");
-      expect(item).toMatchObject({ blockedDependentsCount: 0, blockedDependents: [], rejectRisk: { count: 0, softLimit: 3, hardLimit: 6, parked: item.taskId === "parked" }, waitingActor: { kind: expect.any(String) } });
+      expect(item).toMatchObject({ priority: "none", blockedDependentsCount: 0, blockedDependents: [], rejectRisk: { count: 0, softLimit: 3, hardLimit: 6, parked: item.taskId === "parked" }, waitingActor: { kind: expect.any(String) } });
       const { detail, detailByLanguage, ...fields } = english[index]!;
       expect({ ...fields, detail: item.detail }).toEqual(item);
       expect(detail).toBe(detailByLanguage?.en);
@@ -175,6 +175,102 @@ describe("attention inbox triage", () => {
     expect(items.slice(3, 6).map(({ rejectRisk: { level } }) => level)).toEqual(["hard_limit", "soft_limit", "soft_limit"]);
     expect(items[6]?.waitingSince).toBe(long);
     expect(items[8]?.waitingSince).toBe(recent);
+  });
+
+  it("orders by task priority inside a reason rank without overriding higher urgency or secondary triage keys", async () => {
+    task("rank0-none", "blocked", "blocked");
+    run("rank0-none", "running", { paseo_agent_title: "Permission session" });
+    event("rank0-none", "permission", recent);
+
+    task("rev-urgent", "awaiting_review", "waiting_human");
+    run("rev-urgent", "waiting_human", {}, "human_only");
+    store.tasks.updateTask("rev-urgent", { priority: "urgent", updated_at: edited });
+
+    task("rev-high-parked", "awaiting_review", "waiting_human", 0);
+    run("rev-high-parked", "waiting_human", { auto_reject_parked: 1 });
+    store.tasks.updateTask("rev-high-parked", { priority: "high", updated_at: edited });
+
+    task("rev-high-impact", "awaiting_review", "idle", 3);
+    dispatch("rev-high-impact", "turn_finished", recent, "Impact worker");
+    store.tasks.updateTask("rev-high-impact", { priority: "high", updated_at: edited });
+
+    task("rev-high-hard", "awaiting_review", "idle", 3);
+    dispatch("rev-high-hard", "turn_finished", recent, "Hard worker");
+    store.tasks.updateTask("rev-high-hard", { priority: "high", auto_reject_count: 6, updated_at: edited });
+
+    task("rev-high-old", "awaiting_review", "idle", 3);
+    dispatch("rev-high-old", "turn_finished", old, "Older worker");
+    store.tasks.updateTask("rev-high-old", { priority: "high", updated_at: edited });
+
+    task("rev-high-new", "awaiting_review", "idle", 3);
+    dispatch("rev-high-new", "turn_finished", recent, "Newer worker");
+    store.tasks.updateTask("rev-high-new", { priority: "high", updated_at: old });
+
+    task("rev-medium", "awaiting_review", "idle", 3);
+    dispatch("rev-medium", "turn_finished", old, "Medium worker");
+    store.tasks.updateTask("rev-medium", { priority: "medium", updated_at: edited });
+
+    task("rev-low", "awaiting_review", "idle", 3);
+    dispatch("rev-low", "turn_finished", old, "Low worker");
+    store.tasks.updateTask("rev-low", { priority: "low", updated_at: edited });
+
+    task("rev-none-parked", "awaiting_review", "waiting_human", 0);
+    run("rev-none-parked", "waiting_human", { auto_reject_parked: 1 });
+
+    task("rev-none-impact", "awaiting_review", "idle", 3);
+    dispatch("rev-none-impact", "turn_finished", old, "None impact worker");
+
+    task("rev-none-hard", "awaiting_review", "idle", 3);
+    dispatch("rev-none-hard", "turn_finished", old, "None hard worker");
+    store.tasks.updateTask("rev-none-hard", { auto_reject_count: 6, updated_at: edited });
+
+    for (const id of ["dep-1", "dep-2", "dep-3", "dep-4"]) task(id, "backlog");
+    link("rev-high-impact", "dep-1");
+    link("rev-high-impact", "dep-2");
+    link("rev-none-impact", "dep-3");
+    link("rev-none-impact", "dep-4");
+
+    const built = buildInbox(store);
+    expect(built.map(({ taskId, priority }) => [taskId, priority])).toEqual([
+      ["rank0-none", "none"],
+      ["rev-urgent", "urgent"],
+      ["rev-high-parked", "high"],
+      ["rev-high-impact", "high"],
+      ["rev-high-hard", "high"],
+      ["rev-high-old", "high"],
+      ["rev-high-new", "high"],
+      ["rev-medium", "medium"],
+      ["rev-low", "low"],
+      ["rev-none-parked", "none"],
+      ["rev-none-impact", "none"],
+      ["rev-none-hard", "none"],
+    ]);
+
+    const auth = await login(desk.app, desk.passphrase);
+    const token = await desk.app.request("http://localhost/api/tokens", authed(auth, { method: "POST", body: '{"name":"Priority contract"}' }));
+    expect(token.status).toBe(201);
+    const headers = { authorization: `Bearer ${((await token.json()) as { secret: string }).secret}`, "content-type": "application/json", [FOLIO_LANGUAGE_HEADER]: "en" };
+    const [humanPlain, humanZh, humanEn, agentRest, mcpRes] = await Promise.all([
+      desk.app.request("http://localhost/api/inbox", authed(auth)),
+      desk.app.request("http://localhost/api/inbox", authed(auth, { headers: { [FOLIO_LANGUAGE_HEADER]: "zh-CN" } })),
+      desk.app.request("http://localhost/api/inbox", authed(auth, { headers: { [FOLIO_LANGUAGE_HEADER]: "en" } })),
+      desk.app.request("http://localhost/api/agent/v1/inbox", { headers }),
+      desk.app.request("http://localhost/api/agent/v1/mcp", { method: "POST", headers, body: JSON.stringify({
+        jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_inbox", arguments: {} },
+      }) }),
+    ]);
+    for (const res of [humanPlain, humanZh, humanEn, agentRest, mcpRes]) expect(res.status).toBe(200);
+    const plainItems = (await humanPlain.json() as { items: InboxItemDto[] }).items;
+    const zhItems = (await humanZh.json() as { items: InboxItemDto[] }).items;
+    const enItems = (await humanEn.json() as { items: InboxItemDto[] }).items;
+    const restItems = (await agentRest.json() as { items: InboxItemDto[] }).items;
+    const mcpPayload = await mcpRes.json() as { result: { content: [{ text: string }] } };
+    const mcpItems = (JSON.parse(mcpPayload.result.content[0].text) as { items: InboxItemDto[] }).items;
+    expect(plainItems).toEqual(built);
+    expect(restItems).toEqual(built);
+    expect(mcpItems).toEqual(built);
+    expect(zhItems.map(({ taskId, priority }) => [taskId, priority])).toEqual(built.map(({ taskId, priority }) => [taskId, priority]));
+    expect(enItems.map(({ taskId, priority }) => [taskId, priority])).toEqual(built.map(({ taskId, priority }) => [taskId, priority]));
   });
 
   it("uses the oldest matching dispatch and the earliest closure that still blocks", () => {

@@ -21,6 +21,7 @@ function item(taskId: string, extra: Partial<InboxItemDto> = {}): InboxItemDto {
     title: taskId,
     projectName: "Folio",
     status: "in_progress",
+    priority: "none",
     reason: "awaiting_review",
     detail: "waiting",
     updatedAt: "2026-12-14T00:00:00.000Z",
@@ -85,6 +86,35 @@ it("reorders only the frozen rows and can reopen a handled task", () => {
   const reopened = reopenInboxTask(completeInboxItem(session, "a", "auto_next").session, item("a", { title: "Back" }));
   expect(reopened.selectedId).toBe("a");
   expect(reopened.rows.at(-1)).toMatchObject({ handled: true, departed: true, item: { title: "Back" } });
+});
+
+it("refreshes priority in place without jumping, then re-sorts only frozen rows on explicit priority sort", () => {
+  const initial = [item("a", { priority: "medium" }), item("b", { priority: "low" }), item("c", { priority: "none" })];
+  const session = freezeInbox(initial, initial, "a");
+  // Mark "b" as handled so it stays frozen even though it left live.
+  const handled = completeInboxItem(session, "b", "stay").session;
+  // Live reorders "c" ahead of "a" after priority edits, drops "b", and adds pending "d".
+  const live = [item("c", { priority: "urgent" }), item("a", { priority: "low" }), item("d", { priority: "urgent" })];
+  const refreshed = applyLiveInbox(handled, live);
+  // Background refresh keeps frozen order and updates priority in place.
+  expect(refreshed.session.rows.map((row) => [row.item.taskId, row.item.priority])).toEqual([
+    ["a", "low"],
+    ["b", "low"],
+    ["c", "urgent"],
+  ]);
+  expect(refreshed.session.pending.map((row) => row.taskId)).toEqual(["d"]);
+
+  // Explicit switch back to "priority" re-sorts frozen rows using latest live order,
+  // appends departed/handled "b" at the end, does not pull in pending "d", and preserves flags & selectedId.
+  const resorted = resortInbox(refreshed.session, "priority", live);
+  expect(resorted.rows.map((row) => [row.item.taskId, row.item.priority, row.handled, row.departed])).toEqual([
+    ["c", "urgent", false, false],
+    ["a", "low", false, false],
+    ["b", "low", true, true],
+  ]);
+  expect(resorted.priorityOrder).toEqual(["c", "a", "b"]);
+  expect(resorted.pending.map((row) => row.taskId)).toEqual(["d"]);
+  expect(resorted.selectedId).toBe("b");
 });
 
 it("stores the inbox preference per device and round-trips the inbox address", () => {

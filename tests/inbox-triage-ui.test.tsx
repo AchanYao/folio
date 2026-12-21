@@ -11,7 +11,7 @@ import type { InboxItemDto } from "../shared/dto/inbox.js";
 const now = Date.parse("2026-10-12T12:00:00.000Z");
 const before = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
 const base: InboxItemDto = {
-  taskId: "permission", title: "Permission case", projectName: "Folio", status: "blocked", reason: "permission", detail: "Legacy detail",
+  taskId: "permission", title: "Permission case", projectName: "Folio", status: "blocked", priority: "none", reason: "permission", detail: "Legacy detail",
   detailByLanguage: { "zh-CN": "等待处理权限", en: "Waiting for permission" }, updatedAt: before(0), workflowState: "blocked",
   stageKind: "agent", stageName: "Implementation", waitingSince: before(25), blockedDependentsCount: 0, blockedDependents: [],
   rejectRisk: { level: "none", count: 0, softLimit: 3, hardLimit: 6, parked: false }, waitingActor: { kind: "stage_agent", label: "Paseo session" },
@@ -79,6 +79,22 @@ it("keeps priority as the default and switches to waiting/impact without mutatin
   await click("Priority");
   expect(order()).toEqual(["Permission case", "Paused case", "Impact case", "Hard-limit case"]);
   expect(document.querySelector('#overview-inbox [aria-pressed="true"]')?.textContent).toBe("Priority");
+});
+
+it("keeps server priority order for ties when switching between waiting and impact", async () => {
+  const tied: InboxItemDto[] = [
+    { ...base, taskId: "urgent", title: "Urgent review", reason: "awaiting_review", priority: "urgent", waitingSince: before(60), blockedDependentsCount: 1 },
+    { ...base, taskId: "high", title: "High review", reason: "awaiting_review", priority: "high", waitingSince: before(60), blockedDependentsCount: 1 },
+    { ...base, taskId: "low", title: "Low review", reason: "awaiting_review", priority: "low", waitingSince: before(60), blockedDependentsCount: 1 },
+  ];
+  await mount("/", "en", tied);
+  expect(order()).toEqual(["Urgent review", "High review", "Low review"]);
+  await click("Longest wait");
+  expect(order()).toEqual(["Urgent review", "High review", "Low review"]);
+  await click("Most blocked");
+  expect(order()).toEqual(["Urgent review", "High review", "Low review"]);
+  await click("Priority");
+  expect(order()).toEqual(["Urgent review", "High review", "Low review"]);
 });
 
 it.each([

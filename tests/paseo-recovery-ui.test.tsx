@@ -567,12 +567,13 @@ describe("paseo recovery ui", () => {
 
   it("labels inbox rows for an interrupted Paseo connection and an execution error", async () => {
     const triage = {
+      priority: "none",
       waitingSince: "2026-11-30T06:00:00.000Z",
       blockedDependentsCount: 0,
       blockedDependents: [],
       rejectRisk: { level: "none", count: 0, softLimit: 3, hardLimit: 6, parked: false },
       waitingActor: { kind: "stage_agent", label: "开发" },
-    } satisfies Pick<InboxItemDto, "waitingSince" | "blockedDependentsCount" | "blockedDependents" | "rejectRisk" | "waitingActor">;
+    } satisfies Pick<InboxItemDto, "priority" | "waitingSince" | "blockedDependentsCount" | "blockedDependents" | "rejectRisk" | "waitingActor">;
     const inbox: InboxItemDto[] = [
       {
         ...triage,

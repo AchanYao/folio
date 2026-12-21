@@ -1,8 +1,9 @@
 import { rejectHardLimit } from "@shared/reject-policy.js";
 import type { FolioLanguage } from "@shared/dto/common.js";
 import type { InboxItemDto, InboxRejectRiskDto, InboxWaitingActorDto } from "@shared/dto/inbox.js";
+import { TASK_PRIORITY_RANK } from "@shared/dto/task.js";
 import type { PaseoSessionFailure } from "@shared/dto/workflow.js";
-import type { TaskStatus } from "@shared/vocab.js";
+import { isTaskPriority, type TaskStatus } from "@shared/vocab.js";
 import type { FolioStore } from "../store/index.js";
 import type { TaskStageRow } from "../store/workflow.js";
 import type { StageRunRow } from "../store/stage-runs.js";
@@ -269,6 +270,7 @@ export function buildInbox(store: FolioStore, language?: FolioLanguage): InboxIt
     if (chosen) items.push(enrich(store, task, chosen, currentRun, dispatches, upstreams, rejectRisk, language));
   }
   return items.sort((a, b) => RANK[a.reason] - RANK[b.reason]
+    || TASK_PRIORITY_RANK[b.priority] - TASK_PRIORITY_RANK[a.priority]
     || Number(b.rejectRisk.parked) - Number(a.rejectRisk.parked)
     || b.blockedDependentsCount - a.blockedDependentsCount
     || RISK_RANK[b.rejectRisk.level] - RISK_RANK[a.rejectRisk.level]
@@ -302,6 +304,7 @@ function enrich(
     title: chosen.title,
     projectName: chosen.projectName,
     status: chosen.status,
+    priority: isTaskPriority(task.priority) ? task.priority : "none",
     reason: chosen.reason,
     ...(chosen.timeout ? { timeout: chosen.timeout } : {}),
     updatedAt: chosen.updatedAt,

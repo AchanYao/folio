@@ -31,6 +31,7 @@ function timeoutItem(overrides: Partial<InboxItemDto> = {}): InboxItemDto {
     title: "长时任务",
     projectName: "Folio",
     status: "in_progress",
+    priority: "none",
     reason: "stage_timeout",
     detail: "阶段运行已超过设定阈值。",
     detailByLanguage: {

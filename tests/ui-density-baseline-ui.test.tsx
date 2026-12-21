@@ -34,6 +34,7 @@ function inboxItem(partial: Partial<InboxItemDto>): InboxItemDto {
     title: "修栏杆",
     projectName: "北窗",
     status: "in_progress",
+    priority: "none",
     reason: "permission",
     detail: "等待处理权限",
     updatedAt: "2026-01-02T00:00:00.000Z",

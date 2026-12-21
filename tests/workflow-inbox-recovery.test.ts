@@ -10,6 +10,7 @@ describe("inbox recovery reasons", () => {
     const items = inbox({ status: "blocked", workflow_state: "blocked" }, { status: "running", paseo_unreachable_at: "2026-11-30T06:00:00.000Z", paseo_unreachable_reason: "transport closed (code 1006)" });
     expect(items).toHaveLength(1);
     expect(items[0]?.reason).toBe("paseo_unreachable");
+    expect(items[0]?.priority).toBe("none");
     expect(items[0]?.detail).toContain("与 Paseo 通信中断");
     expect(items[0]?.detail).toContain("transport closed (code 1006)");
     expect(items.some((item) => item.reason === "permission")).toBe(false);

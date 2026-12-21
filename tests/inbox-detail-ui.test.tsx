@@ -18,7 +18,7 @@ const createdAt = "2026-12-14T00:00:00.000Z";
 
 function inboxItem(taskId: string, title: string, extra: Partial<InboxItemDto> = {}): InboxItemDto {
   return {
-    taskId, title, projectName: "Folio", status: "in_progress", reason: "awaiting_review",
+    taskId, title, projectName: "Folio", status: "in_progress", priority: "none", reason: "awaiting_review",
     detail: "等你验收", detailByLanguage: { "zh-CN": "等你验收", en: "Waiting for you to accept" },
     updatedAt: createdAt, stageKind: "agent", stageName: "开发", workflowState: "awaiting_delivery",
     waitingSince: createdAt, blockedDependentsCount: 0, blockedDependents: [],

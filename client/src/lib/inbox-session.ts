@@ -69,12 +69,26 @@ export function resortInbox(session: InboxSession, sort: InboxSort, live: InboxI
   const byId = new Map(session.rows.map((row) => [row.item.taskId, row]));
   const liveById = new Map(live.map((item) => [item.taskId, item]));
   const currentItems = [...byId.values()].map((row) => liveById.get(row.item.taskId) ?? row.item);
-  const orderedIds = sort === "priority"
-    ? session.priorityOrder.filter((id) => byId.has(id))
-    : sortInbox(currentItems, sort).map((item) => item.taskId);
-  for (const id of byId.keys()) if (!orderedIds.includes(id)) orderedIds.push(id);
+  const orderedIds: string[] = [];
+  const seen = new Set<string>();
+  const push = (id: string) => {
+    if (!byId.has(id) || seen.has(id)) return;
+    seen.add(id);
+    orderedIds.push(id);
+  };
+  let priorityOrder = session.priorityOrder;
+  if (sort === "priority") {
+    for (const item of live) push(item.taskId);
+    for (const id of session.priorityOrder) push(id);
+    for (const id of byId.keys()) push(id);
+    priorityOrder = orderedIds;
+  } else {
+    for (const item of sortInbox(currentItems, sort)) push(item.taskId);
+    for (const id of byId.keys()) push(id);
+  }
   return {
     ...session,
+    priorityOrder,
     rows: orderedIds.map((id) => {
       const row = byId.get(id)!;
       return { ...row, item: liveById.get(id) ?? row.item };

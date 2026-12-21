@@ -3,7 +3,7 @@ import type { AgentUsageDto, ModelCandidate } from "./connection.js";
 import type { TaskStageDto } from "./workflow.js";
 
 /** Higher rank is more important. Ties fall through to updatedAt, then id. */
-const TASK_PRIORITY_RANK: Record<TaskPriority, number> = {
+export const TASK_PRIORITY_RANK: Record<TaskPriority, number> = {
   urgent: 4,
   high: 3,
   medium: 2,

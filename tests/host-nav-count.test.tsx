@@ -35,7 +35,7 @@ const copy = {
 
 function inboxItem(taskId: string): InboxItemDto {
   return {
-    taskId, title: taskId, projectName: "Folio", status: "blocked", reason: "permission", detail: "waiting",
+    taskId, title: taskId, projectName: "Folio", status: "blocked", priority: "none", reason: "permission", detail: "waiting",
     updatedAt: "2026-12-14T00:00:00.000Z", stageKind: "agent", stageName: "实现", workflowState: "blocked",
     waitingSince: "2026-12-14T00:00:00.000Z", blockedDependentsCount: 0, blockedDependents: [],
     rejectRisk: { level: "none", count: 0, softLimit: 3, hardLimit: 6, parked: false },
