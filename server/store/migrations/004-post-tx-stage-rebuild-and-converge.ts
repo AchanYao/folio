@@ -59,6 +59,12 @@ export function ensurePostRebuildStageRunIndexes(db: Database.Database): void {
        ON stage_runs(connection_id, status)
        WHERE status IN ('starting', 'running', 'waiting_human', 'waiting_timer', 'awaiting_delivery')`,
   );
+  db.exec("CREATE INDEX IF NOT EXISTS idx_tasks_project_status ON tasks(project_id, status)");
+  db.exec(
+    `CREATE INDEX IF NOT EXISTS idx_task_stages_active_summary
+       ON task_stages(task_id, position, id, name, kind, archived_at)
+       WHERE archived_at IS NULL`,
+  );
 }
 
 export function convergeOpenStageRuns(db: Database.Database): void {

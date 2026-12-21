@@ -5,9 +5,9 @@ import type { StageRunDto, TaskStageDto, WorkflowStageDto, WorkflowTemplateDto }
 import type { TaskStatus } from "@shared/vocab.js";
 import type { EventSourceDto, ExternalEventDto, RoutingRule } from "@shared/dto/events.js";
 import type { TokenDto } from "@shared/dto/common.js";
-import { TASK_STATUSES } from "@shared/vocab.js";
 import type { EventRunSummary } from "@shared/event-run-summary.js";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
+import { emptyTaskStatusCounts } from "../store/task-list-queries.js";
 import type { FolioStore } from "../store/index.js";
 import type { EventSourceRow, ExternalEventRow } from "../store/events.js";
 import type { TaskStageRow } from "../store/workflow.js";
@@ -113,9 +113,18 @@ export function presentDispatch(row: DispatchRow): DispatchDto {
   };
 }
 
-export function presentProject(store: FolioStore, row: ProjectRow): ProjectDto {
-  const counts = Object.fromEntries(TASK_STATUSES.map((status) => [status, 0])) as Record<TaskStatus, number>;
-  for (const task of store.tasks.listTasks({ projectId: row.id })) counts[task.status] += 1;
+export function presentProjects(store: FolioStore, rows: ProjectRow[]): ProjectDto[] {
+  if (rows.length === 0) return [];
+  const countsByProject = store.tasks.countTaskStatusesByProject();
+  return rows.map((row) => presentProject(store, row, countsByProject.get(row.id) ?? emptyTaskStatusCounts()));
+}
+
+export function presentProject(
+  store: FolioStore,
+  row: ProjectRow,
+  precomputedCounts?: Record<TaskStatus, number>,
+): ProjectDto {
+  const counts = precomputedCounts ?? store.tasks.countTaskStatusesForProject(row.id);
   return {
     id: row.id,
     name: row.name,

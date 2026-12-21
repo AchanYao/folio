@@ -8,6 +8,7 @@ import type * as vocab from "@shared/vocab.js";
 import { newId } from "../crypto.js";
 import { httpError } from "../errors.js";
 import type { CollaborationStore } from "./collaboration.js";
+import * as listQ from "./task-list-queries.js";
 
 export type ProjectRow = {
   id: string;
@@ -290,6 +291,11 @@ export class TasksStore {
     const row = this.db.prepare("SELECT COUNT(*) AS n FROM tasks").get() as { n: number };
     return row.n;
   }
+
+  countTaskStatusesByProject(): Map<string, Record<TaskStatus, number>> { return listQ.countTaskStatusesByProject(this.db); }
+  countTaskStatusesForProject(projectId: string): Record<TaskStatus, number> { return listQ.countTaskStatusesForProject(this.db, projectId); }
+  listTaskWaitingSummaries(taskIds: readonly string[]): listQ.TaskWaitingSummary[] { return listQ.listTaskWaitingSummaries(this.db, taskIds); }
+  listTaskLinksForTasks(taskIds: readonly string[]): listQ.TaskLinkListRow[] { return listQ.listTaskLinksForTasks(this.db, taskIds); }
 
   listTasks(filter: {
     projectId?: string;

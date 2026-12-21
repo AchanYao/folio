@@ -16,6 +16,12 @@ import {
 } from "../domain/task-events.js";
 import { STAGE_CONFIG_COLUMNS, type TemplatesStore, type WorkflowStageInput, type WorkflowStageRow, type WorkflowTemplateRow } from "./templates.js";
 import type { TaskInsert, TasksStore } from "./tasks.js";
+import {
+  listActiveTaskStageSummaries,
+  listTaskStageUnlockSummaries,
+  type TaskStageListSummary,
+  type TaskStageUnlockSummary,
+} from "./task-list-queries.js";
 
 export type StageWaitRow = {
   id: string;
@@ -103,6 +109,14 @@ export class WorkflowStore {
 
   listTaskStages(taskId: string): TaskStageRow[] {
     return this.db.prepare("SELECT * FROM task_stages WHERE task_id = ? AND archived_at IS NULL ORDER BY position ASC").all(taskId) as TaskStageRow[];
+  }
+
+  listActiveTaskStageSummaries(taskIds: readonly string[]): TaskStageListSummary[] {
+    return listActiveTaskStageSummaries(this.db, taskIds);
+  }
+
+  listTaskStageUnlockSummaries(stageIds: readonly string[]): TaskStageUnlockSummary[] {
+    return listTaskStageUnlockSummaries(this.db, stageIds);
   }
 
   listArchivedTaskStages(taskId: string): TaskStageRow[] {

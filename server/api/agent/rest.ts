@@ -66,6 +66,7 @@ import {
   presentComment,
   presentDispatch,
   presentProject,
+  presentProjects,
   presentRunTaskContentUpdate,
   presentStageRun,
   presentTask,
@@ -458,7 +459,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
 
   app.get("/api/agent/v1/projects", (c) => {
     requireAdmin(c);
-    return c.json({ projects: opts.store.tasks.listProjects().map((row) => presentProject(opts.store, row)) });
+    return c.json({ projects: presentProjects(opts.store, opts.store.tasks.listProjects()) });
   });
 
   app.post("/api/agent/v1/projects", async (c) => {

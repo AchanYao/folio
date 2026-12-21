@@ -85,6 +85,9 @@ CREATE INDEX idx_task_setup_proposals_task ON task_setup_proposals(task_id, revi
 [index] idx_task_share_links_task (on task_share_links):
 CREATE INDEX idx_task_share_links_task ON task_share_links(task_id, created_at)
 
+[index] idx_task_stages_active_summary (on task_stages):
+CREATE INDEX idx_task_stages_active_summary ON task_stages(task_id, position, id, name, kind, archived_at) WHERE archived_at IS NULL
+
 [index] idx_task_stages_task (on task_stages):
 CREATE INDEX idx_task_stages_task ON task_stages(task_id, position)
 
@@ -96,6 +99,9 @@ CREATE INDEX idx_tasks_project ON tasks(project_id)
 
 [index] idx_tasks_project_ext (on tasks):
 CREATE INDEX idx_tasks_project_ext ON tasks(project_id, external_namespace, external_ref)
+
+[index] idx_tasks_project_status (on tasks):
+CREATE INDEX idx_tasks_project_status ON tasks(project_id, status)
 
 [index] idx_tasks_status (on tasks):
 CREATE INDEX idx_tasks_status ON tasks(status)

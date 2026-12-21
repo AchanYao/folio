@@ -4,7 +4,7 @@ import { classifyExecution } from "@shared/liveness.js";
 import type { NormalizedAgent } from "@shared/dto/connection.js";
 import type { TaskCurrentAgentDto, TaskCurrentAgentState } from "@shared/dto/task.js";
 import type { FolioStore } from "../store/index.js";
-import type { StageRunRow } from "../store/stage-runs.js";
+import type { StageRunListSummary } from "../store/task-list-queries.js";
 import type { TaskRow } from "../store/tasks.js";
 import type { ConnectionRow } from "../store/connections.js";
 
@@ -36,7 +36,13 @@ export function resolveListedCurrentAgents(
     webBaseUrl: string;
     secrets: readonly string[];
   },
+  currentRuns?: ReadonlyMap<string, StageRunListSummary>,
 ): Map<string, TaskCurrentAgentDto | null> {
+  const runs = currentRuns ?? store.runs.listStageRunListSummaries(
+    tasks
+      .filter((task) => !HIDDEN_TASK_STATUS[task.status] && !HIDDEN_WORKFLOW[task.workflow_state] && task.current_run_id != null)
+      .map((task) => task.current_run_id!),
+  );
   const connections = new Map<string, ConnectionRow | null>();
   const loadConnection = (id: string): ConnectionRow | null => {
     const cached = connections.get(id);
@@ -45,13 +51,13 @@ export function resolveListedCurrentAgents(
     connections.set(id, row);
     return row;
   };
-  const drafts = tasks.map((task) => projectTask(store, task, loadConnection, input));
+  const drafts = tasks.map((task) => projectTask(task, runs, loadConnection, input));
   return disambiguateHosts(drafts);
 }
 
 function projectTask(
-  store: FolioStore,
   task: TaskRow,
+  currentRuns: ReadonlyMap<string, StageRunListSummary>,
   loadConnection: (id: string) => ConnectionRow | null,
   input: {
     observe: (connectionId: string, agentId: string, endpointGeneration: number) => BoundAgentObservation;
@@ -61,7 +67,7 @@ function projectTask(
 ): { taskId: string; agent: TaskCurrentAgentDto | null } {
   if (HIDDEN_TASK_STATUS[task.status] || HIDDEN_WORKFLOW[task.workflow_state]) return { taskId: task.id, agent: null };
   if (!task.current_run_id) return { taskId: task.id, agent: null };
-  const run = store.runs.getStageRun(task.current_run_id);
+  const run = currentRuns.get(task.current_run_id) ?? null;
   if (!run || run.task_id !== task.id || run.task_stage_id !== task.current_stage_id || run.kind !== "agent") {
     return { taskId: task.id, agent: null };
   }
@@ -95,7 +101,7 @@ function projectTask(
 }
 
 function projected(
-  run: StageRunRow,
+  run: StageRunListSummary,
   connection: ConnectionRow,
   live: NormalizedAgent | null,
   state: TaskCurrentAgentState,
@@ -115,13 +121,13 @@ function projected(
   };
 }
 
-function externalLabel(run: StageRunRow, live: NormalizedAgent | null): string {
+function externalLabel(run: StageRunListSummary, live: NormalizedAgent | null): string {
   const title = live?.title?.trim() || run.paseo_agent_title?.trim() || "";
   if (title) return title;
   return modelLabel(run, live) ?? (run.paseo_agent_id ?? "").slice(0, 8);
 }
 
-function modelLabel(run: StageRunRow, live: NormalizedAgent | null): string | null {
+function modelLabel(run: StageRunListSummary, live: NormalizedAgent | null): string | null {
   const segment = modelSegment(run.provider);
   if (segment) return segment;
   const liveModel = live?.model?.trim() ?? "";

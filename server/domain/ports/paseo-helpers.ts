@@ -1,7 +1,10 @@
 import type { StageRunRow } from "../../store/stage-runs.js";
 import type { ConnectionRow } from "../../store/connections.js";
 
-export function sameEndpoint(run: StageRunRow, connection: ConnectionRow | null): connection is ConnectionRow {
+export function sameEndpoint(
+  run: Pick<StageRunRow, "connection_id" | "paseo_endpoint_generation">,
+  connection: ConnectionRow | null,
+): connection is ConnectionRow {
   // Legacy bindings predate endpoint generations and only belong to unretargeted connections.
   return connection !== null
     && run.connection_id === connection.id

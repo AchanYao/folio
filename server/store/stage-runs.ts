@@ -4,6 +4,7 @@ import type { PaseoSessionFailure } from "@shared/dto/workflow.js";
 import type { StageKind, StageRunStatus } from "@shared/vocab.js";
 import type * as vocab from "@shared/vocab.js";
 import type { WorkflowStore } from "./workflow.js";
+import { listStageRunListSummaries, type StageRunListSummary } from "./task-list-queries.js";
 
 export type StageRunRow = {
   id: string;
@@ -65,7 +66,7 @@ export function taskBodyHash(task: { description: string; acceptance_criteria: s
   return createHash("sha256").update(task.description).update("\0").update(task.acceptance_criteria).digest("hex");
 }
 
-export function isUnreconciledRun(run: StageRunRow | null): boolean {
+export function isUnreconciledRun(run: Pick<StageRunRow, "status" | "unreconciled_nonce" | "spawn_nonce"> | null): boolean {
   return run?.status === "starting" && run.unreconciled_nonce != null && run.unreconciled_nonce === run.spawn_nonce;
 }
 
@@ -102,6 +103,10 @@ export class StageRunsStore {
 
   listStageRuns(taskId: string): StageRunRow[] {
     return this.db.prepare("SELECT * FROM stage_runs WHERE task_id = ? ORDER BY started_at ASC, rowid ASC").all(taskId) as StageRunRow[];
+  }
+
+  listStageRunListSummaries(runIds: readonly string[]): Map<string, StageRunListSummary> {
+    return listStageRunListSummaries(this.db, runIds);
   }
 
   countByStatus(): Array<{ status: string; count: number }> {

@@ -49,6 +49,7 @@ import {
   presentExternalEvent,
   presentExternalEventIngest,
   presentProject,
+  presentProjects,
   presentRunTaskContentUpdate,
   presentTask,
   presentTaskLink,
@@ -167,7 +168,7 @@ export async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets
     throw httpError(403, "forbidden", "agent.tool_forbidden");
   }
   if (name === "get_inbox") return { items: buildInbox(opts.store) };
-  if (name === "list_projects") return { projects: opts.store.tasks.listProjects().map((row) => presentProject(opts.store, row)) };
+  if (name === "list_projects") return { projects: presentProjects(opts.store, opts.store.tasks.listProjects()) };
   if (name === "create_project") return { project: presentProject(opts.store, createProject(opts.store, args)) };
   if (name === "update_project") {
     const projectKey = typeof args.id === "string" && args.id.trim() ? args.id : args.projectId;

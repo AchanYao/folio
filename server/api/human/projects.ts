@@ -6,7 +6,7 @@ import { newId } from "../../crypto.js";
 import { assertProjectDeletable } from "../../default-project.js";
 import { httpError } from "../../errors.js";
 import { text } from "../../http/validate.js";
-import { presentProject } from "../present.js";
+import { presentProject, presentProjects } from "../present.js";
 import { parseProjectModelCandidates, parseProjectPromptTemplate, parseProjectWorktreeEnabled, parseWorktreeBase, rejectRetiredSchedulingPolicy } from "../../project-fields.js";
 import { schedulePendingAttachmentDeleteDrain } from "../../storage/attachments.js";
 import type { FolioStore } from "../../store/index.js";
@@ -36,7 +36,7 @@ function concurrencyOf(value: unknown): number {
 export function mountHumanProjectsApi(app: Hono<AppEnv>, opts: AdminOptions): void {
   app.get("/api/projects", (c) => {
     requireHuman(c, opts.store);
-    return c.json({ projects: opts.store.tasks.listProjects().map((row) => presentProject(opts.store, row)) });
+    return c.json({ projects: presentProjects(opts.store, opts.store.tasks.listProjects()) });
   });
 
   app.post("/api/projects", async (c) => {

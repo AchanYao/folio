@@ -11,7 +11,7 @@ import { presentSlotWait } from "../../domain/stage-slot.js";
 import { readStageStopReason } from "../../domain/stage-stop.js";
 import { presentStageWait } from "../../domain/stage-waits.js";
 import { presentSetupProposal } from "../../domain/setup-proposal.js";
-import { canAcceptUnstagedTask, closedUpstreamTasks, humanAcceptanceAction, isBlockSatisfied, observedPermissions } from "../../domain/workflow/rules.js";
+import { canAcceptUnstagedTask, closedUpstreamTasks, humanAcceptanceAction, observedPermissions } from "../../domain/workflow/rules.js";
 import { httpError } from "../../errors.js";
 import { artifactHref, optionalId, requiredRunId, text } from "../../http/validate.js";
 import { presentActivity, presentArtifact, presentAssociation, presentAttachSession, presentAttachment, presentCloseTaskResult, presentComment, presentDispatch, presentStageRun, presentTask, presentTaskStage } from "../present.js";
@@ -25,6 +25,7 @@ import { isUnreconciledRun } from "../../store/stage-runs.js";
 import type { FolioStore } from "../../store/index.js";
 import type { ConnectionRow } from "../../store/connections.js";
 import type { TaskRow } from "../../store/tasks.js";
+import type { StageRunListSummary, TaskLinkListRow, TaskStageListSummary, TaskStageUnlockSummary, TaskWaitingSummary } from "../../store/task-list-queries.js";
 import { eventStreamResponse, listEvents, readEventFilter } from "../../task-event-http.js";
 import { booleanOrUndefined, empty, readBody, record, requireHuman, requireTask, type AppEnv, type FolioAppOptions } from "./context.js";
 import { presentHumanTaskLink } from "./links.js";
@@ -45,13 +46,16 @@ export function mountHumanTasksApi(app: Hono<AppEnv>, opts: FolioAppOptions, wai
       q: empty(c.req.query("q")),
       priority: parsePriorityFilter(c.req.query("priority")),
     });
+    if (tasks.length === 0) return c.json({ tasks: [] });
+    const runIds = tasks.map((row) => row.current_run_id).filter((id): id is string => id != null);
+    const currentRuns = opts.store.runs.listStageRunListSummaries(runIds);
     const secrets = opts.secrets.allValues();
     const currentAgents = resolveListedCurrentAgents(opts.store, tasks, {
       observe: (connectionId, agentId, endpointGeneration) => opts.bridge.observeBoundAgent(connectionId, agentId, endpointGeneration),
       webBaseUrl: opts.paseoWebBaseUrl,
       secrets,
-    });
-    return c.json({ tasks: tasks.map((row) => presentListedTask(opts.store, row, currentAgents.get(row.id) ?? null)) });
+    }, currentRuns);
+    return c.json({ tasks: presentListedTasks(opts.store, tasks, currentRuns, currentAgents) });
   });
 
   app.post("/api/tasks", async (c) => {
@@ -336,28 +340,95 @@ function taskDetail(opts: FolioAppOptions, id: string) {
   };
 }
 
-function presentListedTask(store: FolioStore, row: TaskRow, currentAgent: TaskCurrentAgentDto | null) {
-  const stages = store.workflow.listTaskStages(row.id);
-  const current = stages.find((stage) => stage.id === row.current_stage_id) ?? null;
-  const links = store.tasks.listTaskLinks(row.id);
-  const waitingOn = row.workflow_state === "waiting_dependencies" ? links
-    .filter((link) => link.target_task_id === row.id && !isBlockSatisfied(store, link))
-    .map((link) => ({
-      taskId: link.source_task_id,
-      title: store.tasks.getTask(link.source_task_id)?.title ?? link.source_task_id,
-      unlockStageName: link.unlock_stage_id ? store.workflow.getTaskStage(link.unlock_stage_id)?.name ?? null : null,
-    })) : undefined;
-  return {
-    ...presentTask(row),
-    currentStageName: current?.name ?? null,
-    currentStageKind: current?.kind ?? null,
-    currentStagePosition: current ? current.position + 1 : null,
-    stageCount: stages.length,
-    linkCount: links.length,
-    currentRunUnreconciled: isUnreconciledRun(row.current_run_id ? store.runs.getStageRun(row.current_run_id) : null),
-    waitingOn,
-    currentAgent,
-  };
+function presentListedTasks(
+  store: FolioStore,
+  tasks: TaskRow[],
+  currentRuns: ReadonlyMap<string, StageRunListSummary>,
+  currentAgents: ReadonlyMap<string, TaskCurrentAgentDto | null>,
+) {
+  const taskIds = tasks.map((row) => row.id);
+  const taskById = new Map(tasks.map((row) => [row.id, row]));
+  const waitingTaskIds = new Set(tasks.filter((row) => row.workflow_state === "waiting_dependencies").map((row) => row.id));
+
+  const stageCountByTask = new Map<string, number>();
+  const currentStageByTask = new Map<string, TaskStageListSummary>();
+  for (const stage of store.workflow.listActiveTaskStageSummaries(taskIds)) {
+    stageCountByTask.set(stage.task_id, (stageCountByTask.get(stage.task_id) ?? 0) + 1);
+    const owner = taskById.get(stage.task_id);
+    if (owner && owner.current_stage_id === stage.id) currentStageByTask.set(stage.task_id, stage);
+  }
+
+  const linkCountByTask = new Map<string, number>();
+  const incomingBlocksByTarget = new Map<string, TaskLinkListRow[]>();
+  const missingSourceIds: string[] = [];
+  for (const link of store.tasks.listTaskLinksForTasks(taskIds)) {
+    if (taskById.has(link.source_task_id)) {
+      linkCountByTask.set(link.source_task_id, (linkCountByTask.get(link.source_task_id) ?? 0) + 1);
+    }
+    if (link.target_task_id !== link.source_task_id && taskById.has(link.target_task_id)) {
+      linkCountByTask.set(link.target_task_id, (linkCountByTask.get(link.target_task_id) ?? 0) + 1);
+    }
+    if (link.relation === "blocks" && waitingTaskIds.has(link.target_task_id)) {
+      const list = incomingBlocksByTarget.get(link.target_task_id);
+      if (list) list.push(link);
+      else incomingBlocksByTarget.set(link.target_task_id, [link]);
+      if (!taskById.has(link.source_task_id)) missingSourceIds.push(link.source_task_id);
+    }
+  }
+
+  const upstreamById = new Map<string, TaskWaitingSummary>();
+  if (incomingBlocksByTarget.size > 0) {
+    for (const row of tasks) upstreamById.set(row.id, { id: row.id, title: row.title, status: row.status });
+    if (missingSourceIds.length > 0) {
+      for (const summary of store.tasks.listTaskWaitingSummaries(missingSourceIds)) {
+        upstreamById.set(summary.id, summary);
+      }
+    }
+  }
+
+  const unlockStageIds: string[] = [];
+  for (const links of incomingBlocksByTarget.values()) {
+    for (const link of links) {
+      const source = upstreamById.get(link.source_task_id);
+      if (source && source.status !== "done" && link.unlock_stage_id) {
+        unlockStageIds.push(link.unlock_stage_id);
+      }
+    }
+  }
+  const unlockStageById = new Map<string, TaskStageUnlockSummary>();
+  if (unlockStageIds.length > 0) {
+    for (const stage of store.workflow.listTaskStageUnlockSummaries(unlockStageIds)) {
+      unlockStageById.set(stage.id, stage);
+    }
+  }
+
+  return tasks.map((row) => {
+    const current = currentStageByTask.get(row.id) ?? null;
+    const waitingOn = waitingTaskIds.has(row.id)
+      ? (incomingBlocksByTarget.get(row.id) ?? []).flatMap((link) => {
+          const source = upstreamById.get(link.source_task_id);
+          if (!source || source.status === "done") return [];
+          const stage = link.unlock_stage_id ? unlockStageById.get(link.unlock_stage_id) ?? null : null;
+          if (stage && stage.archived_at === null && stage.task_id === source.id && stage.status === "delivered") return [];
+          return [{
+            taskId: link.source_task_id,
+            title: source.title,
+            unlockStageName: link.unlock_stage_id ? stage?.name ?? null : null,
+          }];
+        })
+      : undefined;
+    return {
+      ...presentTask(row),
+      currentStageName: current?.name ?? null,
+      currentStageKind: current?.kind ?? null,
+      currentStagePosition: current ? current.position + 1 : null,
+      stageCount: stageCountByTask.get(row.id) ?? 0,
+      linkCount: linkCountByTask.get(row.id) ?? 0,
+      currentRunUnreconciled: isUnreconciledRun(row.current_run_id ? currentRuns.get(row.current_run_id) ?? null : null),
+      waitingOn,
+      currentAgent: currentAgents.get(row.id) ?? null,
+    };
+  });
 }
 
 function insertArtifact(store: FolioStore, taskId: string, artifact: { label: string; href: string }, createdBy: string) {
