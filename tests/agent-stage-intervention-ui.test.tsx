@@ -59,7 +59,7 @@ function basePayload(id = "tsk_1", title = "Agent 阶段干预"): DetailPayload 
   const createdAt = "2026-12-17T00:00:00.000Z";
   const task: TaskDto = {
     id, projectId: "prj_1", projectName: "Folio", title, description: "",
-    status: "in_progress", priority: "none", ownerType: "human", ownerName: "负责人", ownerAgentKey: null,
+    status: "in_progress", priority: "none", taskTypeId: null, taskType: null, ownerType: "human", ownerName: "负责人", ownerAgentKey: null,
     reviewerName: "", nextAction: "", acceptanceCriteria: "", createdAt, updatedAt: createdAt, templateId: "tpl_1",
     archiveAgentOnStageDeliver: false, archiveWorkspaceOnWorkflowComplete: false, reuseStageAgent: false,
     currentStageId: "stg_1", currentRunId: "run_1", workflowState: "awaiting_delivery",

@@ -77,8 +77,10 @@ import {
   presentTask,
   presentTaskLink,
   presentTaskStage,
+  presentTaskType,
   presentTemplate,
 } from "../present.js";
+import { createTaskType, updateTaskType } from "../../task-types.js";
 import type { ConnectionSecrets } from "../../secrets.js";
 import { MAX_JSON_BYTES, SUGGESTED_DAEMON_URL } from "@shared/dto/common.js";
 import { parseStreamingUpload } from "../../storage/multipart.js";
@@ -126,6 +128,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
           status: queryOf(c.req.query("status")),
           q: queryOf(c.req.query("q")),
           priority: queryOf(c.req.query("priority")),
+          taskTypeId: queryOf(c.req.query("taskTypeId")),
         })
       : listVisibleTasks(opts.store, actor, {});
     return c.json({ tasks: tasks.map(presentTask) });
@@ -468,6 +471,21 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   app.get("/api/agent/v1/projects", (c) => {
     requireAdmin(c);
     return c.json({ projects: presentProjects(opts.store, opts.store.tasks.listProjects()) });
+  });
+
+  app.get("/api/agent/v1/task-types", (c) => {
+    actorOf(c);
+    return c.json({ taskTypes: opts.store.taskTypes.list().map(presentTaskType) });
+  });
+
+  app.post("/api/agent/v1/task-types", async (c) => {
+    requireAdmin(c);
+    return c.json({ taskType: presentTaskType(createTaskType(opts.store, await readJson(c))) }, 201);
+  });
+
+  app.patch("/api/agent/v1/task-types/:id", async (c) => {
+    requireAdmin(c);
+    return c.json({ taskType: presentTaskType(updateTaskType(opts.store, c.req.param("id"), await readJson(c))) });
   });
 
   app.post("/api/agent/v1/projects", async (c) => {

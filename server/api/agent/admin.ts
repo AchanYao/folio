@@ -24,6 +24,7 @@ import { parseExpectedMaxConcurrency, parseProjectModelCandidates, parseProjectP
 import { deletedTemplateOrThrow, type TemplateDeleteAudit, type TemplateDeleteResult } from "../../template-deletion.js";
 import type { TemplateChangeAudit } from "../../admin-audit.js";
 import { parsePriorityFilter } from "../../priority.js";
+import { parseTaskTypeFilter } from "../../task-types.js";
 import { parseStartCustomization, parseWorkflowPatchBody } from "../../workflow-patch-parse.js";
 import { patchTaskWorkflow } from "../../domain/task-workflow.js";
 import { assertProjectDeletable, resolveTaskProject } from "../../default-project.js";
@@ -263,13 +264,14 @@ export async function deleteLink(opts: AdminOptions, taskId: string, linkId: str
   if (downstream) await opts.engine.wakeTasks([downstream]);
 }
 
-export function filteredTasks(store: FolioStore, query: { projectId?: string; status?: string; q?: string; priority?: string }): TaskRow[] {
+export function filteredTasks(store: FolioStore, query: { projectId?: string; status?: string; q?: string; priority?: string; taskTypeId?: string }): TaskRow[] {
   if (query.status && !isTaskStatus(query.status)) throw httpError(400, "bad_status", "task.unknown_status");
   return store.tasks.listTasks({
     projectId: query.projectId,
     status: query.status,
     q: query.q,
     priority: parsePriorityFilter(query.priority),
+    taskTypeId: parseTaskTypeFilter(store, query.taskTypeId),
   });
 }
 

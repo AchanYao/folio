@@ -64,6 +64,9 @@
 .column-empty { margin: 4px 2px 8px; color: hsl(var(--muted-foreground)); font-size: 12px; }
 .task-card-top { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 8px; }
 .task-card-lead { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
+.task-card-project { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-card-sep { flex: none; color: hsl(var(--muted-foreground)); }
+.task-card-type { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: hsl(var(--muted-foreground)); }
 .task-card-top .tiny { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-card-top .chip { flex: none; max-width: 100%; }
 .task-card-shell {
@@ -90,6 +93,7 @@
 .priority-quiet { flex: none; color: hsl(var(--muted-foreground)); }
 .task-row-title { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .task-row-title .row-title { min-width: 0; overflow-wrap: anywhere; }
+.task-row-meta { min-width: 0; overflow-wrap: anywhere; }
 .toolbar .task-sort { max-width: 100%; }
 .task-card {
   display: block;

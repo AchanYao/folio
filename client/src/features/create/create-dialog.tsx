@@ -5,7 +5,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { TASK_PRIORITIES, type TaskPriority } from "@shared/vocab";
 import type { ConnectionDto, ModelCandidate } from "@shared/dto/connection";
-import type { ProjectDto, TaskDto } from "@shared/dto/task";
+import type { ProjectDto, TaskDto, TaskTypeDto } from "@shared/dto/task";
 import type { WorkflowTemplateDto } from "@shared/dto/workflow";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,7 +19,7 @@ import { api } from "@/lib/api";
 import { resolveProjectExecutionMode } from "@/lib/dispatch-settings";
 import { projectOptionText } from "@/lib/project-label";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
-import { errorText, taskPriorityLabel } from "@/lib/labels";
+import { errorText, taskPriorityLabel, taskTypeOptionLabel } from "@/lib/labels";
 import type { ModelCatalog, ModelCatalogPayload } from "@/lib/model-catalog";
 
 export type CreateResult = { project: ProjectDto } | { taskId: string };
@@ -27,6 +27,7 @@ export type CreateResult = { project: ProjectDto } | { taskId: string };
 export function CreateDialog({
   kind,
   projects,
+  taskTypes = [],
   defaultProjectId,
   templates,
   templateResource,
@@ -38,6 +39,7 @@ export function CreateDialog({
 }: {
   kind: "project" | "task" | null;
   projects: ProjectDto[];
+  taskTypes?: TaskTypeDto[];
   defaultProjectId: string;
   templates: WorkflowTemplateDto[];
   templateResource: { loaded: boolean; error: DisplayText | null; retry: () => void };
@@ -53,6 +55,7 @@ export function CreateDialog({
   const [projectChoice, setProjectChoice] = useState(defaultProjectId || projects.find((item) => item.isDefault)?.id || projects[0]?.id || "");
   const [templateId, setTemplateId] = useState("");
   const [priorityChoice, setPriorityChoice] = useState<TaskPriority>("none");
+  const [taskTypeChoice, setTaskTypeChoice] = useState("");
   const [startNow, setStartNow] = useState(true);
   const startHintId = useId();
   const [createdTask, setCreatedTask] = useState<Pick<TaskDto, "id" | "templateId"> | null>(null);
@@ -148,6 +151,7 @@ export function CreateDialog({
     setTemplateId("");
     setTemplateOpen(false);
     setPriorityChoice("none");
+    setTaskTypeChoice("");
     setStartNow(true);
     setCreatedTask(null);
     setError(null);
@@ -259,6 +263,7 @@ export function CreateDialog({
           acceptanceCriteria: form.get("acceptanceCriteria"),
           nextAction: form.get("nextAction"),
           priority: priorityChoice,
+          taskTypeId: taskTypeChoice || null,
           ...worktree,
         }),
       });
@@ -474,6 +479,14 @@ export function CreateDialog({
               </>
             ) : null}
             <Disclosure className="stage-advanced" summary={t("advancedSettings")}>
+              <Field label={t("taskType")}>
+                <Select aria-label={t("taskType")} value={taskTypeChoice} onChange={(event) => setTaskTypeChoice(event.target.value)}>
+                  <option value="">{t("taskTypeNone")}</option>
+                  {taskTypes.filter((item) => item.enabled).map((item) => (
+                    <option key={item.id} value={item.id}>{taskTypeOptionLabel(item, language)}</option>
+                  ))}
+                </Select>
+              </Field>
               <Field label={t("nextStep")}><input name="nextAction" /></Field>
               <Field label={t("acceptanceCriteria")}><textarea name="acceptanceCriteria" /></Field>
             </Disclosure>

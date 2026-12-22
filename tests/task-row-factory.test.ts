@@ -20,6 +20,7 @@ const TASK_COLUMNS = [
   "description",
   "status",
   "priority",
+  "task_type_id",
   "owner_type",
   "owner_name",
   "owner_agent_key",
@@ -495,6 +496,7 @@ describe("buildTaskRow", () => {
       worktree_enabled: null,
       worktree_base: null,
       worktree_frozen: 0,
+      task_type_id: null,
     });
   });
 
@@ -606,6 +608,7 @@ function fresh(overrides: Record<string, unknown>): Record<string, unknown> {
     auto_reject_count: 0,
     auto_reject_source_stage_id: null,
     next_comment_seq: 1,
+    task_type_id: null,
     ...overrides,
   };
 }

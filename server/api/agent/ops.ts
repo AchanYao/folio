@@ -24,6 +24,7 @@ import {
   presentTask,
   presentTaskLink,
   presentTaskStage,
+  presentTaskTypeRefFromTask,
 } from "../present.js";
 import { assertStageRunCurrent } from "../../domain/stage-run-guard.js";
 import { OPEN_RUN, workflowAvailableActions } from "./available-actions.js";
@@ -115,10 +116,10 @@ function buildStageContext(
   const { parents, childProgress } = summarizeTaskHierarchy(store, task.id, linkRows);
   const links = linkRows.map((row) => {
     const { id, sourceTaskId, targetTaskId, relation, unlockStageId, unlockStageName, peer } = presentTaskLink(store, row, task.id);
-    const { id: peerId, title, projectName, status, workflowState, currentStageName } = peer;
+    const { id: peerId, title, projectName, status, workflowState, currentStageName, taskTypeId, taskType } = peer;
     return {
       id, sourceTaskId, targetTaskId, relation, unlockStageId, unlockStageName,
-      peer: { id: peerId, title, projectName, status, workflowState, currentStageName },
+      peer: { id: peerId, title, projectName, status, workflowState, currentStageName, taskTypeId, taskType },
       peerAttachmentsCount: store.collaboration.countAttachments(peerId),
     };
   });
@@ -180,6 +181,8 @@ function buildStageContext(
         ? { acceptanceCriteriaInSession: true, acceptanceCriteriaLength: task.acceptance_criteria.length }
         : { acceptanceCriteria: task.acceptance_criteria }),
       priority: task.priority,
+      taskTypeId: task.task_type_id ?? null,
+      taskType: presentTaskTypeRefFromTask(task),
       status: task.status, workflowState: task.workflow_state,
       currentStageId: task.current_stage_id, currentRunId: task.current_run_id,
       maxRejects: task.max_rejects, autoRejectCount: task.auto_reject_count, nextAction: task.next_action,
@@ -348,10 +351,10 @@ function buildTaskContext(store: FolioStore, task: TaskRow, full: boolean, actor
           ? { promptTemplate, promptTemplateTruncated, promptTemplateLength }
           : { promptTemplateTruncated: true, promptTemplateLength: promptTemplateLength ?? promptTemplate.length }),
       })) : fullStages;
-      const { id, projectId, projectName, title, description, acceptanceCriteria, priority, status, workflowState, currentStageId, currentRunId } = task;
+      const { id, projectId, projectName, title, description, acceptanceCriteria, priority, taskTypeId, taskType, status, workflowState, currentStageId, currentRunId } = task;
       return {
         ...context,
-        task: compact ? { id, projectId, projectName, title, description, acceptanceCriteria, priority, status, workflowState, currentStageId, currentRunId } : task,
+        task: compact ? { id, projectId, projectName, title, description, acceptanceCriteria, priority, taskTypeId, taskType, status, workflowState, currentStageId, currentRunId } : task,
         stages, runs, currentRun, commentsMeta, runsMeta, attachmentsMeta,
         external: compact ? { ref: null, url: "", sourceId: null, sourceType: null, sourceName: null } : context.external,
         contextMeta: {

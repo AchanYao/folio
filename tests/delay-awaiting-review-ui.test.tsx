@@ -109,6 +109,8 @@ function task(partial: Partial<TaskDto>): TaskDto {
     title: "任务",
     description: "",
     status: "backlog",
+    taskTypeId: null,
+    taskType: null,
     ownerType: "human",
     ownerName: "阿婵",
     ownerAgentKey: null,

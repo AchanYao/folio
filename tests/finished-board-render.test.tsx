@@ -30,6 +30,8 @@ function task(partial: Partial<TaskDto> & Pick<TaskDto, "id" | "status">): TaskD
     projectName: "北窗",
     title: partial.id,
     description: "",
+    taskTypeId: null,
+    taskType: null,
     ownerType: "human",
     ownerName: "阿婵",
     ownerAgentKey: null,

@@ -277,6 +277,8 @@ function makeTask(partial: Partial<TaskDto> = {}): TaskDto {
     description: "",
     status: "awaiting_review",
     priority: "none",
+    taskTypeId: null,
+    taskType: null,
     ownerType: "human",
     ownerName: "负责人",
     ownerAgentKey: null,

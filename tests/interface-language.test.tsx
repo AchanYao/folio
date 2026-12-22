@@ -229,7 +229,7 @@ it.each([[0, "attachments", "tasks"], [1, "attachment", "task"], [2, "attachment
 it("sorts the project filter and quotes the closed upstream title in the current locale", async () => {
   localStorage.setItem("folio.interface-language", "en");
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const peer = { id: "upstream", title: "原文 Upstream", projectId: "zh", projectName: "北京", status: "closed", currentStageName: null, workflowState: "idle" } as const;
+  const peer = { id: "upstream", title: "原文 Upstream", projectId: "zh", projectName: "北京", status: "closed", currentStageName: null, workflowState: "idle" , taskTypeId: null, taskType: null } as const;
   const link: TaskLinkDto = {
     id: "link", sourceTaskId: peer.id, targetTaskId: "current", relation: "blocks", peer, unlockStageId: null,
     unlockStageName: null, createdBy: "Owner", createdAt: "2026-01-01",

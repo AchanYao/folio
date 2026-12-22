@@ -96,6 +96,8 @@ function body(): {
     status: "in_progress",
     priority: "none",
     completedAt: null,
+    taskTypeId: null,
+    taskType: null,
     ownerType: "human",
     ownerName: "负责人",
     ownerAgentKey: null,

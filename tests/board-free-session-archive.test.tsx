@@ -72,7 +72,7 @@ function connection(agents: AgentViewDto[], id = "con_a"): ConnectionDto {
 function task(partial: Partial<TaskDto> = {}): TaskDto {
   return {
     id: "tsk_1", projectId: "prj_pkg", projectName: "子包", title: "修栏杆", description: "", status: "backlog",
-    priority: "none", ownerType: "human", ownerName: "阿婵", ownerAgentKey: null, reviewerName: "", nextAction: "先量尺寸",
+    priority: "none", taskTypeId: null, taskType: null, ownerType: "human", ownerName: "阿婵", ownerAgentKey: null, reviewerName: "", nextAction: "先量尺寸",
     acceptanceCriteria: "", createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-07T00:00:00.000Z",
     completedAt: null, closedAt: null, closedBy: null, closeReason: null, templateId: null,
     archiveAgentOnStageDeliver: false, reuseStageAgent: false, archiveWorkspaceOnWorkflowComplete: false,

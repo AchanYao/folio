@@ -46,6 +46,8 @@ function makeTask(partial: Partial<TaskDto> & { id: string; title: string }): Ta
     description: "",
     status: "in_progress",
     priority: "none",
+    taskTypeId: null,
+    taskType: null,
     ownerType: "human",
     ownerName: "",
     ownerAgentKey: null,
@@ -96,6 +98,8 @@ function makeParentLink(id: string, sourceTaskId: string, targetTaskId: string, 
       status: "in_progress",
       workflowState: "running",
       currentStageName: null,
+      taskTypeId: null,
+      taskType: null,
     },
   };
 }

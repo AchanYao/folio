@@ -59,6 +59,8 @@ function task(partial: Partial<TaskDto> = {}): TaskDto {
     description: "",
     status: "in_progress",
     priority: "none",
+    taskTypeId: null,
+    taskType: null,
     ownerType: "human",
     ownerName: "阿婵",
     ownerAgentKey: null,
@@ -288,14 +290,16 @@ describe("board density baseline", () => {
     expect(waitingCard.textContent).not.toContain("等待依赖下一步");
   });
 
-  it("uses the shared Select primitive for every toolbar filter and a plain outline inbox button", () => {
+  it("uses the shared Select primitive for every toolbar filter and sort control and a plain outline inbox button", () => {
     const onProject = vi.fn();
     const onStatus = vi.fn();
+    const onTaskType = vi.fn();
     const onPriority = vi.fn();
-    mount(board({ inboxCount: 2, onProject, onStatus, onPriority }));
+    const onSort = vi.fn();
+    mount(board({ inboxCount: 2, onProject, onStatus, onTaskType, onPriority, onSort }));
     const selects = [...document.querySelectorAll<HTMLSelectElement>(".toolbar select")];
-    expect(selects).toHaveLength(3);
-    expect(selects.map((item) => item.getAttribute("aria-label"))).toEqual(["项目", "状态", "优先级"]);
+    expect(selects).toHaveLength(5);
+    expect(selects.map((item) => item.getAttribute("aria-label"))).toEqual(["项目", "状态", "类型", "优先级", "排序"]);
     expect(selects.every((item) => item.classList.contains("ui-select"))).toBe(true);
     expect(document.querySelector(".toolbar select:not(.ui-select)")).toBeNull();
 
@@ -305,18 +309,24 @@ describe("board density baseline", () => {
     expect(inboxButton?.classList.contains("quiet-action")).toBe(false);
     expect([...document.querySelectorAll(".toolbar .quiet-action")]).toHaveLength(0);
 
-    const [projectSelect, statusSelect, prioritySelect] = selects;
+    const [projectSelect, statusSelect, taskTypeSelect, prioritySelect, sortSelect] = selects;
     act(() => {
       projectSelect!.value = "prj_1";
       projectSelect!.dispatchEvent(new Event("change", { bubbles: true }));
       statusSelect!.value = "in_progress";
       statusSelect!.dispatchEvent(new Event("change", { bubbles: true }));
+      taskTypeSelect!.value = "none";
+      taskTypeSelect!.dispatchEvent(new Event("change", { bubbles: true }));
       prioritySelect!.value = "high";
       prioritySelect!.dispatchEvent(new Event("change", { bubbles: true }));
+      sortSelect!.value = "priority";
+      sortSelect!.dispatchEvent(new Event("change", { bubbles: true }));
     });
     expect(onProject).toHaveBeenCalledWith("prj_1");
     expect(onStatus).toHaveBeenCalledWith("in_progress");
+    expect(onTaskType).toHaveBeenCalledWith("none");
     expect(onPriority).toHaveBeenCalledWith("high");
+    expect(onSort).toHaveBeenCalledWith("priority");
   });
 });
 

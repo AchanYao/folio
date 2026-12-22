@@ -88,9 +88,7 @@
   .search-wrap input.search:placeholder-shown { padding-right: 10px; }
   .search-kbd { display: none; }
   .search-clear { width: 44px; height: 44px; }
-  .toolbar select { flex: 1 1 100%; width: 100%; }
-  .toolbar .task-sort { display: flex; width: 100%; }
-  .toolbar .task-sort button { flex: 1 1 0; }
+  .toolbar select { flex: 1 1 calc(50% - 4px); width: auto; min-width: 0; }
   .waiting-filter, .toolbar button, .links-panel :is(select, .row-title, button), .waiting-dependencies button { min-height: 44px; }
   .task-detail-tabs { flex-wrap: wrap; }
   .detail-page .tabs button { min-height: 44px; }

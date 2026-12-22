@@ -6,6 +6,7 @@ import type { ConnectionDto } from "@shared/dto/connection";
 import { AboutSection } from "@/features/settings/about-section";
 import { DispatchSettingsSection } from "@/features/settings/dispatch-settings";
 import { PaseoWorkspaceLabelsSettingsSection } from "@/features/settings/paseo-workspace-labels-settings";
+import { TaskTypesSettingsSection } from "@/features/settings/task-types-settings";
 import { ApiError, api } from "@/lib/api";
 import { isFreeSessionSettings, type FreeSessionSettings } from "@/lib/free-session-settings";
 import { useLanguage, useTranslator } from "@/lib/language";
@@ -46,7 +47,7 @@ function displayNameIssue(value: string): MessageKey | null {
   return null;
 }
 
-export function Settings({ meta, humanName, projects, connections = [], dispatchEnabled = true, onSaved, onProjectsChanged, onExpired, onFreeSessionSaved, onDispatchSaved }: {
+export function Settings({ meta, humanName, projects, connections = [], dispatchEnabled = true, onSaved, onProjectsChanged, onTaskTypesChanged, onExpired, onFreeSessionSaved, onDispatchSaved }: {
   meta?: MetaDto;
   humanName: string;
   projects: ProjectDto[];
@@ -54,6 +55,7 @@ export function Settings({ meta, humanName, projects, connections = [], dispatch
   dispatchEnabled?: boolean;
   onSaved: (name: string) => void;
   onProjectsChanged: () => void;
+  onTaskTypesChanged?: () => void;
   onExpired: () => void;
   onFreeSessionSaved?: (showOnBoard: boolean) => void;
   onDispatchSaved?: (enabled: boolean) => void;
@@ -100,7 +102,7 @@ export function Settings({ meta, humanName, projects, connections = [], dispatch
 
   useEffect(() => {
     const hash = window.location.hash;
-    if (hash !== "#settings-scheduling" && hash !== "#settings-paseo-workspace-labels" && hash !== "#settings-dispatch") return;
+    if (hash !== "#settings-scheduling" && hash !== "#settings-task-types" && hash !== "#settings-paseo-workspace-labels" && hash !== "#settings-dispatch") return;
     document.getElementById(hash.slice(1))?.scrollIntoView?.({ block: "nearest" });
   }, []);
 
@@ -401,6 +403,7 @@ export function Settings({ meta, humanName, projects, connections = [], dispatch
           </form>
         </div>
       </section>
+      <TaskTypesSettingsSection onExpired={onExpired} onChanged={onTaskTypesChanged} />
       <PaseoWorkspaceLabelsSettingsSection onExpired={onExpired} />
       <DispatchSettingsSection
         connections={connections}

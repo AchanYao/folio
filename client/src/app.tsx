@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { InboxItemDto } from "@shared/dto/inbox";
-import type { ProjectDto } from "@shared/dto/task";
+import type { ProjectDto, TaskTypeDto } from "@shared/dto/task";
 import type { TokenDto } from "@shared/dto/common";
 import type { WorkflowTemplateDto } from "@shared/dto/workflow";
 import { Button } from "@/components/ui/button";
@@ -78,10 +78,12 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
   const [editingProject, setEditingProject] = useState(false);
   const signedIn = humanName.length > 0;
   const projectResource = useResource<ProjectDto>("/api/projects", "projects", revision, onExpired);
+  const taskTypeResource = useResource<TaskTypeDto>("/api/task-types", "taskTypes", revision, onExpired);
   const inboxResource = useResource<InboxItemDto>("/api/inbox", "items", revision, onExpired);
   const connectionResource = useResource<ConnectionDto>("/api/connections", "connections", revision, onExpired);
   const tokenResource = useResource<TokenDto>("/api/tokens", "tokens", revision, onExpired, view === "agents", false);
   const { data: projects } = projectResource;
+  const { data: taskTypes } = taskTypeResource;
   const { data: inbox } = inboxResource;
   const { data: connections } = connectionResource;
   const { data: tokens } = tokenResource;
@@ -288,6 +290,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           <CreateDialog
             kind={creating}
             projects={projects}
+            taskTypes={taskTypes}
             defaultProjectId={view === "board" && board.projectId ? board.projectId : projects.find((item) => item.isDefault)?.id ?? projects[0]?.id ?? ""}
             templates={templates}
             templateResource={templateResource}
@@ -333,6 +336,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           model={inboxWorkspace}
           inbox={inbox}
           projects={projects}
+          taskTypes={taskTypes}
           templates={templates}
           templatesLoaded={templateResource.loaded}
           templateResource={templateResource}
@@ -369,6 +373,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           key={boardReview.active ? "board-review" : taskId}
           taskId={taskId}
           projects={projects}
+          taskTypes={taskTypes}
           connections={connections}
           dispatchEnabled={dispatchEnabled}
           templates={templates}
@@ -387,10 +392,12 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
         <Board
           tasks={board.visibleTasks}
           projects={projects}
+          taskTypes={taskTypes}
           connections={connections}
           showFreeSessions={showFreeSessions}
           projectId={board.projectId}
           status={board.status}
+          taskTypeId={board.taskTypeId}
           priority={board.priority}
           onlyWaiting={board.onlyWaiting}
           onlyFinished={board.onlyFinished}
@@ -403,6 +410,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           error={board.boardError}
           onProject={board.setProjectId}
           onStatus={board.onStatus}
+          onTaskType={board.setTaskTypeId}
           onPriority={board.setPriority}
           onOnlyWaiting={board.setOnlyWaiting}
           onOnlyFinished={board.setOnlyFinished}
@@ -431,7 +439,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
       : null}
       {view === "events" ? <Events projects={projects} onOpenTask={board.openTask} authRequired={authRequired} locationSearch={locationSearch} onSelectTab={(tab) => writeEventsTabUrl(tab, "push")} /> : null}
       {view === "schedules" ? <Schedules connections={connections} projects={projects} onOpenTask={board.openTask} /> : null}
-      {view === "settings" ? <Settings meta={meta} humanName={humanName} projects={projects} connections={connections} dispatchEnabled={dispatchEnabled} onSaved={onHumanName} onProjectsChanged={() => setRevision((value) => value + 1)} onExpired={onExpired} onFreeSessionSaved={setShowFreeSessions} onDispatchSaved={setDispatchEnabled} /> : null}
+      {view === "settings" ? <Settings meta={meta} humanName={humanName} projects={projects} connections={connections} dispatchEnabled={dispatchEnabled} onSaved={onHumanName} onProjectsChanged={() => setRevision((value) => value + 1)} onTaskTypesChanged={() => setRevision((value) => value + 1)} onExpired={onExpired} onFreeSessionSaved={setShowFreeSessions} onDispatchSaved={setDispatchEnabled} /> : null}
     </AppShell>
   );
 }

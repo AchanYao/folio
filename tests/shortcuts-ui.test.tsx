@@ -47,6 +47,8 @@ function makeTask(id: string, status: TaskDto["status"] = "awaiting_review"): Ta
     acceptanceCriteria: "Done",
     priority: "none",
     status,
+    taskTypeId: null,
+    taskType: null,
     ownerType: "human",
     ownerName: "Owner",
     ownerAgentKey: null,

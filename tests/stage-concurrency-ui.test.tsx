@@ -33,7 +33,7 @@ function t(language: "zh-CN" | "en") {
 function task(): TaskDto {
   return {
     id: "tsk_1", projectId: "prj_1", projectName: "Folio", title: "排队", description: "", status: "in_progress",
-    priority: "none", ownerType: "human", ownerName: "人", ownerAgentKey: null, reviewerName: "", nextAction: "",
+    priority: "none", taskTypeId: null, taskType: null, ownerType: "human", ownerName: "人", ownerAgentKey: null, reviewerName: "", nextAction: "",
     acceptanceCriteria: "", createdAt: "2026-12-14T00:00:00.000Z", updatedAt: "2026-12-14T00:00:00.000Z",
     templateId: "tpl_1", archiveAgentOnStageDeliver: false, archiveWorkspaceOnWorkflowComplete: false, reuseStageAgent: false,
     currentStageId: "stg_1", currentRunId: null, workflowState: "waiting_slot", completedAt: null, closedAt: null,

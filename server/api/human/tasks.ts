@@ -21,6 +21,7 @@ import { resolveCurrentWorkspace } from "../../paseo/current-workspace.js";
 import { resolveLatestHistoricalAgent, resolveStageRunAgentUrl } from "../../paseo/historical-agent.js";
 import { resolveListedCurrentAgents } from "../../paseo/current-agent.js";
 import { parsePriorityFilter } from "../../priority.js";
+import { parseTaskTypeFilter } from "../../task-types.js";
 import { redactSensitiveText } from "../../redact.js";
 import { startWorktreeFromBody } from "../../project-fields.js";
 import { isUnreconciledRun } from "../../store/stage-runs.js";
@@ -47,6 +48,7 @@ export function mountHumanTasksApi(app: Hono<AppEnv>, opts: FolioAppOptions, wai
       workflowState,
       q: empty(c.req.query("q")),
       priority: parsePriorityFilter(c.req.query("priority")),
+      taskTypeId: parseTaskTypeFilter(opts.store, empty(c.req.query("taskTypeId"))),
     });
     if (tasks.length === 0) return c.json({ tasks: [] });
     const runIds = tasks.map((row) => row.current_run_id).filter((id): id is string => id != null);

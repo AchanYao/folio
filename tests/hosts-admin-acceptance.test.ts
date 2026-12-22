@@ -108,6 +108,7 @@ describe("hosts account acceptance", () => {
       "link_tasks", "list_connections", "ingest_external_event", "list_external_events", "list_schedules", "preview_task_template_migration", "migrate_task_template", "create_setup_task",
       "get_model_switch_config", "update_model_switch_config", "test_model_switch", "list_model_switch_events", "list_task_events", "cancel_stage_wait",
       "get_dispatch_config", "update_dispatch_config",
+      "list_task_types", "create_task_type", "update_task_type",
     ].sort());
     const call = async <T>(tool: string, args: Record<string, unknown> = {}) => {
       const { status, body } = await rpc(desk, secret, ++id, "tools/call", { name: tool, arguments: args });

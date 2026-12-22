@@ -31,7 +31,7 @@ function inboxItem(taskId: string, title: string, extra: Partial<InboxItemDto> =
 function taskOf(id: string, title: string, marker = title): TaskDto {
   return {
     id, projectId: "prj_1", projectName: "Folio", title, description: marker,
-    status: "in_progress", priority: "none", ownerType: "human", ownerName: "Owner", ownerAgentKey: null,
+    status: "in_progress", priority: "none", taskTypeId: null, taskType: null, ownerType: "human", ownerName: "Owner", ownerAgentKey: null,
     reviewerName: "", nextAction: "", acceptanceCriteria: "", createdAt, updatedAt: createdAt,
     templateId: null, archiveAgentOnStageDeliver: false, archiveWorkspaceOnWorkflowComplete: false,
     reuseStageAgent: false, currentStageId: `stg_${id}`, currentRunId: `run_${id}`, workflowState: "awaiting_delivery",

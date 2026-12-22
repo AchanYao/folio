@@ -8,8 +8,8 @@ import type { View } from "@/lib/page-route";
 import type { BoardStartResult } from "@/views/board";
 import { inboxHeadingHash } from "@/features/shell/use-page-route";
 
-function taskListKey(query: string, projectId: string, status: string, onlyWaiting: boolean, priority: string): string {
-  return `${query.trim()}\n${projectId}\n${status}\n${onlyWaiting}\n${priority}`;
+function taskListKey(query: string, projectId: string, status: string, onlyWaiting: boolean, priority: string, taskTypeId: string): string {
+  return `${query.trim()}\n${projectId}\n${status}\n${onlyWaiting}\n${priority}\n${taskTypeId}`;
 }
 
 type StartHold = { task: TaskDto; minSeq: number };
@@ -86,6 +86,7 @@ export function useBoardTasks({
   const [query, setQuery] = useState("");
   const [projectId, setProjectId] = useState("");
   const [status, setStatus] = useState("");
+  const [taskTypeId, setTaskTypeId] = useState("");
   const [priority, setPriority] = useState("");
   const [onlyWaiting, setOnlyWaiting] = useState(false);
   const [onlyFinished, setOnlyFinished] = useState(false);
@@ -116,12 +117,13 @@ export function useBoardTasks({
     let stop = false;
     const load = (announce: boolean) => {
       const seq = ++taskSeq.current;
-      const key = taskListKey(debouncedQuery, projectId, status, onlyWaiting, priority);
+      const key = taskListKey(debouncedQuery, projectId, status, onlyWaiting, priority, taskTypeId);
       if (announce) setTasksPhase("loading");
       const params = new URLSearchParams();
       if (debouncedQuery.trim()) params.set("q", debouncedQuery.trim());
       if (projectId) params.set("projectId", projectId);
       if (status) params.set("status", status);
+      if (taskTypeId) params.set("taskTypeId", taskTypeId);
       if (priority) params.set("priority", priority);
       if (onlyWaiting) params.set("workflowState", "waiting_dependencies");
       api.request<{ tasks: TaskDto[] }>(`/api/tasks?${params.toString()}`).then((taskData) => {
@@ -156,14 +158,14 @@ export function useBoardTasks({
       stop = true;
       window.clearInterval(timer);
     };
-  }, [signedIn, onExpired, revision, debouncedQuery, projectId, status, priority, onlyWaiting, taskReload, view, taskId]);
+  }, [signedIn, onExpired, revision, debouncedQuery, projectId, status, taskTypeId, priority, onlyWaiting, taskReload, view, taskId]);
 
   useEffect(() => {
     if (startHoldDrops.current.length === 0) return;
     for (const id of startHoldDrops.current.splice(0)) startHolds.current.delete(id);
   }, [tasks]);
 
-  const taskListAligned = tasksFor === taskListKey(query, projectId, status, onlyWaiting, priority);
+  const taskListAligned = tasksFor === taskListKey(query, projectId, status, onlyWaiting, priority, taskTypeId);
   const boardTasks = taskListAligned ? tasks : [];
   const visibleTasks = onlyFinished ? boardTasks.filter((item) => item.status === "done" || item.status === "closed") : boardTasks;
   const boardPhase = taskListAligned ? tasksPhase : "loading";
@@ -197,6 +199,7 @@ export function useBoardTasks({
     clearQuery();
     setProjectId("");
     setStatus("");
+    setTaskTypeId("");
     setPriority("");
     setOnlyWaiting(false);
     setOnlyFinished(false);
@@ -208,6 +211,7 @@ export function useBoardTasks({
       clearBoardReview?.();
       clearQuery();
       setProjectId("");
+      setTaskTypeId("");
       setPriority("");
       setOnlyWaiting(false);
       setOnlyFinished(false);
@@ -282,6 +286,7 @@ export function useBoardTasks({
     leaveGuard.current(() => {
       setProjectId("");
       setStatus("");
+      setTaskTypeId("");
       setPriority("");
       setOnlyWaiting(false);
       setOnlyFinished(false);
@@ -296,6 +301,7 @@ export function useBoardTasks({
     leaveGuard.current(() => {
       setProjectId("");
       setStatus("");
+      setTaskTypeId("");
       setPriority("");
       setOnlyWaiting(false);
       setOnlyFinished(false);
@@ -315,11 +321,12 @@ export function useBoardTasks({
 
   async function reloadBoardTasks() {
     const seq = ++taskSeq.current;
-    const key = taskListKey(debouncedQuery, projectId, status, onlyWaiting, priority);
+    const key = taskListKey(debouncedQuery, projectId, status, onlyWaiting, priority, taskTypeId);
     const params = new URLSearchParams();
     if (debouncedQuery.trim()) params.set("q", debouncedQuery.trim());
     if (projectId) params.set("projectId", projectId);
     if (status) params.set("status", status);
+    if (taskTypeId) params.set("taskTypeId", taskTypeId);
     if (priority) params.set("priority", priority);
     if (onlyWaiting) params.set("workflowState", "waiting_dependencies");
     const taskData = await api.request<{ tasks: TaskDto[] }>(`/api/tasks?${params.toString()}`);
@@ -374,6 +381,8 @@ export function useBoardTasks({
     projectId,
     setProjectId,
     status,
+    taskTypeId,
+    setTaskTypeId,
     priority,
     onlyWaiting,
     setOnlyWaiting,

@@ -73,7 +73,8 @@ it.each(["zh-CN", "en"] as const)("shows one profile group in %s and keeps langu
   const { host } = await mount(language);
   const page = host.querySelector(".settings-page");
   expect(page).not.toBeNull();
-  expect(page?.querySelectorAll("section")).toHaveLength(7);
+  expect(page?.querySelectorAll("section")).toHaveLength(8);
+  expect(page?.querySelector("#settings-task-types")).not.toBeNull();
   expect(page?.querySelector(".language-select")).toBeNull();
   expect(page?.textContent).toContain(language === "zh-CN" ? "个人资料" : "Profile");
   expect(page?.textContent).toContain(language === "zh-CN" ? "收件箱" : "Inbox");

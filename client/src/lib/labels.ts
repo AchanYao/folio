@@ -1,6 +1,8 @@
 import type { DispatchState } from "@shared/dto/connection";
 import type { InboxItemDto } from "@shared/dto/inbox";
 import type { LinkRelation, StageKind, StageRunStatus, TaskPriority, TaskStageStatus, TaskStatus, WorkflowState } from "@shared/vocab";
+import type { TaskTypeRefDto } from "@shared/dto/task";
+import { displayTaskTypeName } from "@shared/task-types";
 import { ApiError } from "@/lib/api";
 import { message, translate, type DisplayText, type Language, type MessageKey } from "@/lib/messages";
 
@@ -53,6 +55,19 @@ const inbox: Record<InboxItemDto["reason"], MessageKey> = {
 
 export const taskStatusLabel = (status: TaskStatus, language: Language) => translate(language, task[status]);
 export const taskPriorityLabel = (value: TaskPriority, language: Language) => translate(language, priority[value]);
+export function taskTypeLabel(
+  type: Pick<TaskTypeRefDto, "builtinKey" | "name" | "isCustomName">,
+  language: Language,
+): string {
+  return displayTaskTypeName(type, language);
+}
+export function taskTypeOptionLabel(
+  type: Pick<TaskTypeRefDto, "builtinKey" | "name" | "isCustomName" | "enabled">,
+  language: Language,
+): string {
+  const name = displayTaskTypeName(type, language);
+  return type.enabled ? name : translate(language, "taskTypeDisabledMark", name);
+}
 export const taskStatusHint = (status: TaskStatus, language: Language) => translate(language, hints[status]);
 export const workflowLabel = (state: WorkflowState, language: Language) => translate(language, workflow[state]);
 export const stageKindLabel = (kind: StageKind, language: Language) => translate(language, stageKind[kind]);

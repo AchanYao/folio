@@ -48,6 +48,8 @@ function makeTask(partial: Partial<TaskDto> & { id: string }): TaskDto {
     title: partial.id,
     description: "",
     status: "backlog",
+    taskTypeId: null,
+    taskType: null,
     ownerType: "human",
     ownerName: "HiddenLegacyOwner",
     ownerAgentKey: null,

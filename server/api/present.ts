@@ -1,6 +1,6 @@
 import type { ActivityDto, ArtifactDto, AttachmentDto, CommentDto } from "@shared/dto/collaboration.js";
 import type { AssociationDto, DispatchDto, ModelCandidate, ModelSwitchEvent } from "@shared/dto/connection.js";
-import type { ProjectDto, TaskDto, TaskLinkDto, CloseTaskResult } from "@shared/dto/task.js";
+import type { ProjectDto, TaskDto, TaskLinkDto, TaskTypeDto, TaskTypeRefDto, CloseTaskResult } from "@shared/dto/task.js";
 import type { StageRunDto, TaskStageDto, WorkflowStageDto, WorkflowTemplateDto } from "@shared/dto/workflow.js";
 import type { TaskStatus } from "@shared/vocab.js";
 import type { EventSourceDto, ExternalEventDto, RoutingRule } from "@shared/dto/events.js";
@@ -14,12 +14,39 @@ import type { TaskStageRow } from "../store/workflow.js";
 import { isUnreconciledRun, type StageRunRow } from "../store/stage-runs.js";
 import type { WorkflowStageRow, WorkflowTemplateRow } from "../store/templates.js";
 import type { AssociationRow, DispatchRow, ProjectRow, TaskLinkRow, TaskRow } from "../store/tasks.js";
+import type { TaskTypeRow } from "../store/task-types.js";
 import type { ActivityRow, ArtifactRow, AttachmentRow, CommentRow } from "../store/collaboration.js";
 import type { TokenRow } from "../store/auth.js";
 
 import { stageRunUsage } from "../domain/task-cost.js";
 import { commentItems } from "../domain/comments.js";
 import { commentRef, effectiveCommentSummary } from "@shared/comment-semantics.js";
+
+export function presentTaskType(row: TaskTypeRow): TaskTypeDto {
+  return {
+    id: row.id,
+    builtinKey: row.builtin_key,
+    name: row.name,
+    isCustomName: row.is_custom_name === 1,
+    enabled: row.disabled_at === null,
+    disabledAt: row.disabled_at,
+    sortOrder: row.sort_order,
+    ...(row.task_count === undefined ? {} : { taskCount: row.task_count }),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function presentTaskTypeRefFromTask(row: TaskRow | null): TaskTypeRefDto | null {
+  if (!row || !row.task_type_id || row.task_type_name == null) return null;
+  return {
+    id: row.task_type_id,
+    builtinKey: row.task_type_builtin_key ?? null,
+    name: row.task_type_name,
+    isCustomName: row.task_type_is_custom_name === 1,
+    enabled: row.task_type_disabled_at == null,
+  };
+}
 
 export function presentTask(row: TaskRow): TaskDto {
   return {
@@ -30,6 +57,8 @@ export function presentTask(row: TaskRow): TaskDto {
     description: row.description,
     status: row.status,
     priority: row.priority,
+    taskTypeId: row.task_type_id ?? null,
+    taskType: presentTaskTypeRefFromTask(row),
     ownerType: row.owner_type,
     ownerName: row.owner_name,
     ownerAgentKey: row.owner_agent_key,
@@ -340,6 +369,8 @@ export function presentTaskLink(store: FolioStore, row: TaskLinkRow, taskId: str
       status: peer?.status ?? "backlog",
       workflowState: peer?.workflow_state ?? "idle",
       currentStageName: stage?.name ?? null,
+      taskTypeId: peer?.task_type_id ?? null,
+      taskType: presentTaskTypeRefFromTask(peer),
     },
   };
 }

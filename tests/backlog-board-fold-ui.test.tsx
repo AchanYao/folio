@@ -67,6 +67,8 @@ function task(partial: Partial<TaskDto> & Pick<TaskDto, "id">): TaskDto {
     description: "",
     status: "backlog",
     priority: "none",
+    taskTypeId: null,
+    taskType: null,
     ownerType: "human",
     ownerName: "",
     ownerAgentKey: null,
@@ -224,7 +226,9 @@ describe("backlog project folding UI", () => {
     expect(lane.querySelector(".backlog-group-card")?.textContent).toContain("View project backlog");
 
     act(() => {
-      [...document.querySelectorAll("button")].find((btn) => btn.textContent === "By priority")?.click();
+      const sort = document.querySelector<HTMLSelectElement>('select.task-sort')!;
+      sort.value = "priority";
+      sort.dispatchEvent(new Event("change", { bubbles: true }));
     });
     expect(cardIds()).toEqual(["group:prj_batch", "other_1"]);
     expect(lane.querySelector(".backlog-group-card")?.textContent).toContain("Urgent batch lead");

@@ -34,14 +34,14 @@ describe("task priority ui", () => {
     expect([...document.querySelectorAll('.column[data-status="finished"] .task-card')].map((card) => card.getAttribute("data-task-id")))
       .toEqual(["done-late", "done-early"]);
 
-    act(() => { button("按优先级").click(); });
+    act(() => { sortBy("priority"); });
     expect([...document.querySelectorAll('.column[data-status="backlog"] .task-card')].map((card) => card.getAttribute("data-task-id")))
       .toEqual(["urgent", "low", "plain"]);
     expect([...document.querySelectorAll('.column[data-status="finished"] .task-card')].map((card) => card.getAttribute("data-task-id")))
       .toEqual(["done-late", "done-early"]);
 
     mount(createElement(SortedList, { tasks }));
-    act(() => { button("按优先级").click(); });
+    act(() => { sortBy("priority"); });
     act(() => { button("列表").click(); });
     const rows = [...document.querySelectorAll(".task-list tbody tr")].map((row) => row.getAttribute("data-task-id"));
     expect(rows).toEqual(["done-early", "urgent", "low", "plain", "done-late"]);
@@ -62,7 +62,7 @@ describe("task priority ui", () => {
     expect(chip).toBeTruthy();
     act(() => { (chip as HTMLButtonElement).click(); });
     expect(cleared).toBe("");
-    expect(button("By priority").getAttribute("aria-pressed")).toBe("false");
+    expect(document.querySelector<HTMLSelectElement>("select.task-sort")?.value).toBe("updated");
   });
 
   it("shows No priority in the property list and offers every rank while editing", () => {
@@ -100,6 +100,13 @@ function mount(node: ReactElement) {
 function SortedList({ tasks }: { tasks: TaskDto[] }) {
   const [mode, setMode] = useState<"board" | "list">("board");
   return createElement(Board, { ...boardProps(tasks), mode, onMode: setMode });
+}
+
+function sortBy(value: "updated" | "priority") {
+  const select = document.querySelector<HTMLSelectElement>("select.task-sort");
+  if (!select) throw new Error("missing sort select");
+  select.value = value;
+  select.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
 function button(label: string) {
@@ -144,6 +151,8 @@ function task(id: string, priority: TaskPriority, status: TaskDto["status"], upd
     projectName: "北窗",
     title: id,
     description: "",
+    taskTypeId: null,
+    taskType: null,
     ownerType: "human",
     ownerName: "阿婵",
     ownerAgentKey: null,

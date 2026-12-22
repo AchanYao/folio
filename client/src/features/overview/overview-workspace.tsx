@@ -1,6 +1,6 @@
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { InboxItemDto } from "@shared/dto/inbox";
-import type { ProjectDto } from "@shared/dto/task";
+import type { ProjectDto, TaskTypeDto } from "@shared/dto/task";
 import type { WorkflowTemplateDto } from "@shared/dto/workflow";
 import type { DisplayText } from "@/lib/messages";
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,7 @@ export function OverviewWorkspace({
   model,
   inbox,
   projects,
+  taskTypes = [],
   templates,
   templatesLoaded,
   templateResource,
@@ -37,6 +38,7 @@ export function OverviewWorkspace({
   model: InboxWorkspaceModel;
   inbox: InboxItemDto[];
   projects: ProjectDto[];
+  taskTypes?: TaskTypeDto[];
   templates: WorkflowTemplateDto[];
   templatesLoaded: boolean;
   templateResource: { loaded: boolean; error: DisplayText | null; retry: () => void };
@@ -105,6 +107,7 @@ export function OverviewWorkspace({
             <TaskDetail
               taskId={session.selectedId}
               projects={projects}
+              taskTypes={taskTypes}
               connections={connections}
               templates={templates}
               templateResource={templateResource}

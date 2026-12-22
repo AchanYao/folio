@@ -4,6 +4,7 @@ type TaskRowDefaultKey =
   | "description"
   | "status"
   | "priority"
+  | "task_type_id"
   | "owner_type"
   | "owner_agent_key"
   | "next_action"
@@ -44,6 +45,7 @@ export function buildTaskRow(input: TaskRowInput): TaskRow {
     description: input.description ?? "",
     status: input.status ?? "backlog",
     priority: input.priority ?? "none",
+    task_type_id: input.task_type_id ?? null,
     owner_type: input.owner_type ?? "human",
     owner_name: input.owner_name,
     owner_agent_key: input.owner_agent_key ?? null,

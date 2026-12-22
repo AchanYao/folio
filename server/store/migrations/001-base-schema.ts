@@ -166,6 +166,17 @@ export function applyBaseSchema(db: Database.Database): void {
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS task_types (
+        id TEXT PRIMARY KEY,
+        builtin_key TEXT UNIQUE,
+        name TEXT NOT NULL,
+        name_key TEXT NOT NULL UNIQUE,
+        is_custom_name INTEGER NOT NULL DEFAULT 0,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        disabled_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS tasks (
         id TEXT PRIMARY KEY,
         project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -173,6 +184,7 @@ export function applyBaseSchema(db: Database.Database): void {
         description TEXT NOT NULL DEFAULT '',
         status TEXT NOT NULL,
         priority TEXT NOT NULL DEFAULT 'none',
+        task_type_id TEXT REFERENCES task_types(id) ON DELETE RESTRICT,
         owner_type TEXT NOT NULL,
         owner_name TEXT NOT NULL,
         owner_agent_key TEXT,

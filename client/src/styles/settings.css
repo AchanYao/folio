@@ -107,6 +107,7 @@
   box-shadow: inset 2px 0 0 hsl(var(--primary));
 }
 #settings-scheduling { scroll-margin-top: 12px; }
+#settings-task-types { scroll-margin-top: 12px; }
 #settings-paseo-workspace-labels { scroll-margin-top: 12px; }
 #settings-dispatch { scroll-margin-top: 12px; }
 #settings-about { scroll-margin-top: 12px; }
@@ -151,9 +152,37 @@
   font: 12px/1.5 var(--mono);
   color: hsl(var(--foreground));
 }
+.settings-task-types-list { list-style: none; margin: 0; padding: 0; }
+.settings-task-type-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  min-width: 0;
+  border-top: 1px solid hsl(var(--border));
+}
+.settings-task-type-row[data-enabled="false"] .settings-task-type-name { color: hsl(var(--muted-foreground)); }
+.settings-task-type-info { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+.settings-task-type-name { font-size: 13px; font-weight: 600; color: hsl(var(--foreground)); overflow-wrap: anywhere; }
+.settings-task-type-count { font-size: 12px; color: hsl(var(--muted-foreground)); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.settings-task-type-actions { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; flex: none; }
+.settings-task-type-edit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 8px;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+}
+.settings-task-type-edit-error { grid-column: 1 / -1; }
+.settings-task-type-error { padding: 8px 14px; border-top: 1px solid hsl(var(--border)); }
 @media (max-width: 640px) {
   .settings-row,
   .settings-limit-row { grid-template-columns: minmax(0, 1fr); }
+  .settings-task-type-row { flex-wrap: wrap; }
+  .settings-task-type-edit { grid-template-columns: minmax(0, 1fr); }
+  .settings-task-type-actions { justify-content: flex-start; }
   .settings-dispatch-prompt-row { grid-template-columns: minmax(0, 1fr); }
   .settings-row-controls,
   .settings-row-controls .field-error { justify-items: stretch; justify-self: stretch; max-width: none; }
@@ -170,6 +199,8 @@
   .settings-page .settings-save,
   .settings-page .settings-choice,
   .settings-page .settings-control input:not([type="radio"]):not([type="checkbox"]),
+  .settings-page #settings-task-types button,
+  .settings-page #settings-task-types input,
   .settings-page #settings-paseo-workspace-labels input,
   .settings-page #settings-paseo-workspace-labels .ui-disclosure-summary,
   .settings-page #settings-dispatch textarea,

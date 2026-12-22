@@ -15,6 +15,8 @@ function task(partial: Partial<TaskDto> & Pick<TaskDto, "id">): TaskDto {
     description: "",
     status: "backlog",
     priority: "none",
+    taskTypeId: null,
+    taskType: null,
     ownerType: "human",
     ownerName: "",
     ownerAgentKey: null,

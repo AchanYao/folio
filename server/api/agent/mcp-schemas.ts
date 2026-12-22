@@ -209,6 +209,15 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
   }, ["taskId", "expectedRunId"]),
   get_inbox: schema("Read the inbox. Admin only.", {}),
   list_projects: schema("List projects. Admin only.", {}),
+  list_task_types: schema("List global single-select task types, including disabled items and task counts. Admin only.", {}),
+  create_task_type: schema("Create a global task type (maximum 50 total types). Admin only.", {
+    name: field("string", "Task type display name, 1 to 32 characters after whitespace normalization"),
+  }, ["name"]),
+  update_task_type: schema("Rename, disable, or restore a global task type without hard deleting. Provide at least name or enabled. Admin only.", {
+    taskTypeId: field("string", "Task type ID"),
+    name: field("string", "New display name, 1 to 32 characters after whitespace normalization"),
+    enabled: field("boolean", "true to enable/restore, false to disable (existing tasks keep the disabled type until changed or cleared)"),
+  }, ["taskTypeId"]),
   get_scheduling_settings: schema("Read global scheduling policy settings. Admin only.", {}),
   update_scheduling_settings: schema("Update global scheduling policy settings. Admin only. version must match the current version; stale versions return 409.", {
     schedulingPolicy: { type: "string", enum: ["continue_current", "earlier_first"], description: "continue_current prioritizes resuming active tasks; earlier_first prioritizes tasks submitted earlier." },
@@ -300,6 +309,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     status: field("string", "Task status"),
     q: field("string", "Search query (matches task ID, title, description, next action, and project name)"),
     priority: field("string", "Priority filter: urgent, high, medium, low, or none. Omit or pass an empty string for all."),
+    taskTypeId: field("string", "Task type filter: a task type ID (disabled types allowed), 'none' for unset tasks, or omit/empty for all."),
   }),
   create_task: schema(`Create a task. Admin only. The workflow snapshot is bound when the task starts. ${TASK_CARD_TOOL}`, {
     projectId: field("string", "Project ID. Omit, pass null, or pass blank to place in the default project (initial name: folio-task). Explicit unknown IDs are rejected."),
@@ -321,6 +331,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     worktreeEnabled: field(["boolean", "null"], "Task worktree toggle. Omit or pass null to follow the project; true forces enabled; false forces disabled. Locked once started."),
     worktreeBase: field(["string", "null"], "Task worktree base ref. Omit or pass null to follow the project's current base; 1 to 200 characters stored verbatim without verifying the ref."),
     priority: field("string", "Priority: urgent, high, medium, low, or none. Defaults to none."),
+    taskTypeId: field(["string", "null"], "Optional enabled task type ID. Omit, null, or empty string for unset."),
   }, ["title"]),
   update_task: schema(`Update a task. Admin only. ${TASK_CARD_TOOL}`, {
     taskId: field("string", "Task ID"),
@@ -337,6 +348,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     worktreeEnabled: field(["boolean", "null"], "Editable only before binding and start. null follows the project."),
     worktreeBase: field(["string", "null"], "Editable only before binding and start. Empty string or null follows the project's current base."),
     priority: field("string", "Priority: urgent, high, medium, low, or none"),
+    taskTypeId: field(["string", "null"], "Optional task type ID. Omit to keep unchanged (preserves disabled types); null or empty string clears; switching requires an enabled type."),
   }, ["taskId"]),
   start_workflow: schema("Bind and start a task workflow. Admin only. Pass custom stages, or templateId plus stagePatches; without a template, runs a single stage using the project's default environment, or routes to task dispatch when auto-dispatch is enabled on the default project.", {
     taskId: field("string", "Task ID"),

@@ -27,6 +27,9 @@ export class TaskContent {
     if (Object.hasOwn(body, "templateId")) {
       throw httpError(403, "forbidden", "workflow.content_template_forbidden");
     }
+    if (Object.hasOwn(body, "taskTypeId")) {
+      throw httpError(403, "forbidden_field", "workflow.content_forbidden_fields", { fields: "taskTypeId" });
+    }
     this.assertRunCanEditContent(actor);
     const parsed = parseRunContentEdit(body);
     const current = store.tasks.getTask(actor.taskId);

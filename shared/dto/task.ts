@@ -1,4 +1,4 @@
-import type { HumanAgentActorType, LinkRelation, StageKind, TaskPriority, TaskStatus, WorkflowState } from "../vocab.js";
+import type { HumanAgentActorType, LinkRelation, StageKind, TaskPriority, TaskStatus, TaskTypeBuiltinKey, WorkflowState } from "../vocab.js";
 import type { AgentUsageDto, ModelCandidate } from "./connection.js";
 import type { TaskStageDto } from "./workflow.js";
 
@@ -28,6 +28,22 @@ export type TaskCostSummaryDto = Pick<AgentUsageDto, "inputTokens" | "cachedInpu
   rejects: { totalRejects: number; currentAutoRejectCount: number; softLimit: number; hardLimit: number };
 };
 
+export type TaskTypeRefDto = {
+  id: string;
+  builtinKey: TaskTypeBuiltinKey | null;
+  name: string;
+  isCustomName: boolean;
+  enabled: boolean;
+};
+
+export type TaskTypeDto = TaskTypeRefDto & {
+  disabledAt: string | null;
+  sortOrder: number;
+  taskCount?: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type TaskDto = {
   id: string;
   projectId: string;
@@ -36,6 +52,8 @@ export type TaskDto = {
   description: string;
   status: TaskStatus;
   priority: TaskPriority;
+  taskTypeId: string | null;
+  taskType: TaskTypeRefDto | null;
   ownerType: HumanAgentActorType;
   ownerName: string;
   ownerAgentKey: string | null;
@@ -147,6 +165,8 @@ type TaskLinkPeerDto = {
   status: TaskStatus;
   workflowState: WorkflowState;
   currentStageName: string | null;
+  taskTypeId: string | null;
+  taskType: TaskTypeRefDto | null;
 };
 
 export type TaskLinkDto = {

@@ -8,6 +8,7 @@ export type FreeSessionFilters = {
   projectId: string;
   status: string;
   priority: string;
+  taskTypeId?: string;
   onlyWaiting: boolean;
   onlyFinished: boolean;
   query: string;
@@ -39,7 +40,7 @@ export function projectFreeSessions(input: {
 }): BoardFreeSession[] {
   if (!input.enabled) return [];
   const { filters } = input;
-  if (filters.onlyWaiting || filters.onlyFinished || filters.priority.trim() !== "") return [];
+  if (filters.onlyWaiting || filters.onlyFinished || filters.priority.trim() !== "" || (filters.taskTypeId ?? "").trim() !== "") return [];
   const query = filters.query.trim().toLowerCase();
   const defaultProject = input.projects.find((project) => project.isDefault) ?? null;
   const rows: BoardFreeSession[] = [];

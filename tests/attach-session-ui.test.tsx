@@ -202,6 +202,8 @@ function stage(id: string, name: string, status: TaskStageDto["status"], positio
 function taskFixture(): TaskDto {
   return {
     id: "tsk_1", projectId: "prj_1", projectName: "Folio", title: "任务", description: "", status: "backlog",
+    taskTypeId: null,
+    taskType: null,
     ownerType: "human", ownerName: "人", ownerAgentKey: null, reviewerName: "", nextAction: "", acceptanceCriteria: "",
     createdAt: "2026-12-07T00:00:00.000Z", updatedAt: "2026-12-07T00:00:00.000Z", templateId: "tpl_1",
     priority: "none", worktreeEnabled: null, worktreeBase: null,

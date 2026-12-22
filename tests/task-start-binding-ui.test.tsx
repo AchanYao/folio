@@ -70,7 +70,7 @@ function boundStage(): TaskStageDto {
 function task(overrides: Partial<TaskDto>): TaskDto {
   return {
     id: "tsk_1", projectId: "pro_a", projectName: "Project A", title: "待启动任务", description: "",
-    status: "backlog", ownerType: "human", ownerName: "Owner", ownerAgentKey: null, reviewerName: "",
+    status: "backlog", taskTypeId: null, taskType: null, ownerType: "human", ownerName: "Owner", ownerAgentKey: null, reviewerName: "",
     nextAction: "", acceptanceCriteria: "", createdAt, updatedAt: createdAt, templateId: null,
     archiveAgentOnStageDeliver: false, archiveWorkspaceOnWorkflowComplete: false, reuseStageAgent: false,
     currentStageId: null, currentRunId: null, workflowState: "idle", completedAt: null, closedAt: null,

@@ -1,14 +1,14 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ArrowLeft, ExternalLink } from "lucide-react";
 import type { ConnectionDto } from "@shared/dto/connection";
-import type { ProjectDto } from "@shared/dto/task";
+import type { ProjectDto, TaskTypeDto } from "@shared/dto/task";
 import type { WorkflowTemplateDto } from "@shared/dto/workflow";
 import { PriorityMark } from "@/components/priority-mark";
 import { Button } from "@/components/ui/button";
 import { ResourceError, notify } from "@/components/ui/feedback";
 import { api } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
-import { taskStatusLabel } from "@/lib/labels";
+import { taskStatusLabel, taskTypeOptionLabel } from "@/lib/labels";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { display, message, type DisplayText } from "@/lib/messages";
 import { AcceptanceChecklist, EvidencePack } from "./detail/acceptance";
@@ -35,6 +35,7 @@ export type { InboxDetailBridge, TaskDetailSnapshot } from "./detail/types";
 export function TaskDetail({
   taskId,
   projects,
+  taskTypes = [],
   connections,
   templates = [],
   templateResource,
@@ -51,6 +52,7 @@ export function TaskDetail({
 }: {
   taskId: string;
   projects: ProjectDto[];
+  taskTypes?: TaskTypeDto[];
   connections: ConnectionDto[];
   templates?: WorkflowTemplateDto[];
   templateResource?: { loaded: boolean; error: DisplayText | null; retry: () => void };
@@ -182,6 +184,7 @@ export function TaskDetail({
         <h2 className="break">{task.title}</h2>
         <div className="chips task-detail-meta">
           <span className="tiny">{task.projectName}</span>
+          {task.taskType ? <span className="tiny">{taskTypeOptionLabel(task.taskType, language)}</span> : null}
           <span className="chip" data-kind={task.status}>{taskStatusLabel(task.status, language)}</span>
           {task.priority && task.priority !== "none" ? <PriorityMark priority={task.priority} /> : null}
           <span className="tiny">{formatWhen(task.updatedAt, language)}</span>
@@ -342,6 +345,7 @@ export function TaskDetail({
             task={task}
             stages={stages}
             projects={projects}
+            taskTypes={taskTypes}
             connections={connections}
             templates={templates}
             templatesReady={templateResource?.loaded ?? true}

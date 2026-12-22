@@ -98,7 +98,8 @@ it.each(["zh-CN", "en"] as const)("renders single switch between free-sessions a
   const { host, section } = await mountSettings({ language });
   const ids = [...host.querySelectorAll(".settings-page section")].map((el) => el.id);
   expect(ids.indexOf("settings-free-sessions")).toBeGreaterThan(-1);
-  expect(ids.indexOf("settings-paseo-workspace-labels")).toBe(ids.indexOf("settings-free-sessions") + 1);
+  expect(ids.indexOf("settings-task-types")).toBe(ids.indexOf("settings-free-sessions") + 1);
+  expect(ids.indexOf("settings-paseo-workspace-labels")).toBe(ids.indexOf("settings-task-types") + 1);
   expect(ids.indexOf("settings-dispatch")).toBe(ids.indexOf("settings-paseo-workspace-labels") + 1);
 
   expect(section.textContent).toContain(language === "zh-CN" ? "Paseo 工作区标签" : "Paseo workspace labels");

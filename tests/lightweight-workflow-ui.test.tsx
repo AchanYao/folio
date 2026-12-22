@@ -187,7 +187,7 @@ async function mountApp(options: {
 function taskDto(overrides: Partial<TaskDto> = {}): TaskDto {
   return {
     id: "tsk_1", projectId: "prj_default", projectName: "Inbox", title: "Task", description: "",
-    status: "backlog", priority: "none", ownerType: "human", ownerName: "Owner", ownerAgentKey: null,
+    status: "backlog", priority: "none", taskTypeId: null, taskType: null, ownerType: "human", ownerName: "Owner", ownerAgentKey: null,
     reviewerName: "", nextAction: "", acceptanceCriteria: "", createdAt: date, updatedAt: date,
     templateId: null, archiveAgentOnStageDeliver: false, archiveWorkspaceOnWorkflowComplete: false,
     reuseStageAgent: false, currentStageId: null, currentRunId: null, workflowState: "idle", completedAt: null,

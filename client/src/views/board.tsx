@@ -1,24 +1,24 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { ExternalLink } from "lucide-react";
-import { display, translate, type DisplayText } from "@/lib/messages";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { display, type DisplayText } from "@/lib/messages";
 import { useLanguage, useTranslator } from "@/lib/language";
-import { TASK_PRIORITIES, TASK_STATUSES, isTaskStatus } from "@shared/vocab";
+import { TASK_PRIORITIES, isTaskStatus } from "@shared/vocab";
 import type { ConnectionDto } from "@shared/dto/connection";
-import { compareTaskPriority, type ProjectDto, type TaskCurrentAgentDto, type TaskCurrentAgentState, type TaskDto } from "@shared/dto/task";
+import { compareTaskPriority, type ProjectDto, type TaskDto, type TaskTypeDto } from "@shared/dto/task";
+import { TASK_TYPE_NONE_FILTER } from "@shared/task-types";
 import { Button } from "@/components/ui/button";
-import { Select } from "@/components/ui/select";
 import { PriorityMark, PrioritySlot } from "@/components/priority-mark";
 import { formatWhen } from "@/lib/format";
 import { compareFinishedDesc, FINISHED_BOARD_PREVIEW_LIMIT } from "@/lib/finished-lane";
 import { partitionBacklogBoard, type BacklogBoardEntry } from "@/lib/backlog-lane";
-import { taskPriorityLabel, taskStatusHint, taskStatusLabel, workflowChip, workflowLabel } from "@/lib/labels";
-import { projectOptionText } from "@/lib/project-label";
+import { taskPriorityLabel, taskStatusHint, taskStatusLabel, taskTypeLabel, taskTypeOptionLabel, workflowLabel } from "@/lib/labels";
+import { BoardToolbar } from "@/features/board/board-toolbar";
 import { projectFreeSessions, type BoardFreeSession } from "@/features/board/free-sessions";
 import { archiveNoticeFor, noticeFor, type BoardStartResult, type StartNotice } from "@/features/board/board-notices";
 import { findVerticalScroller, TOUCH_CANCEL_PX, TOUCH_LONG_PRESS_MS, touchAutoScrollDelta } from "@/features/board/touch-autoscroll";
 import type { BoardArchiveResult } from "@/features/board/use-free-session-archive";
 import { BacklogGroupCard } from "./board-backlog-group";
 import { FreeSessionCard, FreeSessionRow } from "./board-free-session";
+import { TaskAgentRow, TaskMarks, triggeredFromLink } from "./board-task-marks";
 
 export type { BoardStartResult } from "@/features/board/board-notices";
 
@@ -61,8 +61,10 @@ function freeSessionKey(session: Pick<BoardFreeSession, "connectionId" | "id">):
 export function Board({
   tasks,
   projects,
+  taskTypes = [],
   projectId,
   status,
+  taskTypeId = "",
   onlyWaiting,
   onlyFinished,
   priority = "",
@@ -76,6 +78,7 @@ export function Board({
   error,
   onProject,
   onStatus,
+  onTaskType = () => {},
   onOnlyWaiting,
   onOnlyFinished,
   onPriority = () => {},
@@ -97,10 +100,12 @@ export function Board({
 }: {
   tasks: TaskDto[];
   projects: ProjectDto[];
+  taskTypes?: TaskTypeDto[];
   connections?: ConnectionDto[];
   showFreeSessions?: boolean;
   projectId: string;
   status: string;
+  taskTypeId?: string;
   onlyWaiting: boolean;
   onlyFinished: boolean;
   priority?: string;
@@ -114,6 +119,7 @@ export function Board({
   error: DisplayText | null;
   onProject: (id: string) => void;
   onStatus: (status: string) => void;
+  onTaskType?: (id: string) => void;
   onOnlyWaiting: (waiting: boolean) => void;
   onOnlyFinished: (finished: boolean) => void;
   onPriority?: (priority: string) => void;
@@ -163,11 +169,22 @@ export function Board({
   startRef.current = onStartTask;
   archiveRef.current = onArchiveFreeSession;
   const projectName = projects.find((project) => project.id === projectId)?.name;
+  const selectedType = taskTypeId && taskTypeId !== TASK_TYPE_NONE_FILTER
+    ? taskTypes.find((item) => item.id === taskTypeId) ?? null
+    : null;
+  const taskTypeFilterLabel = !taskTypeId
+    ? null
+    : taskTypeId === TASK_TYPE_NONE_FILTER
+      ? t("taskTypeNone")
+      : selectedType
+        ? taskTypeOptionLabel(selectedType, language)
+        : taskTypeId;
   const priorityLabel = TASK_PRIORITIES.find((item) => item === priority);
   const filters = [
     query.trim() ? { id: "q", label: t("search", query.trim()), clear: onClearQuery } : null,
     projectId ? { id: "project", label: projectName ?? t("project"), clear: () => onProject("") } : null,
     status ? { id: "status", label: isTaskStatus(status) ? taskStatusLabel(status, language) : status, clear: () => onStatus("") } : null,
+    taskTypeFilterLabel ? { id: "taskType", label: taskTypeFilterLabel, clear: () => onTaskType("") } : null,
     priorityLabel ? { id: "priority", label: taskPriorityLabel(priorityLabel, language), clear: () => onPriority("") } : null,
     onlyWaiting ? { id: "waiting", label: workflowLabel("waiting_dependencies", language), clear: () => onOnlyWaiting(false) } : null,
     onlyFinished ? { id: "finished", label: t("finishedLane"), clear: () => onOnlyFinished(false) } : null,
@@ -176,7 +193,7 @@ export function Board({
   const updating = phase === "loading" && tasks.length > 0;
   const freeSessions = projectFreeSessions({
     connections, projects, enabled: showFreeSessions,
-    filters: { projectId, status, priority, onlyWaiting, onlyFinished, query },
+    filters: { projectId, status, priority, taskTypeId, onlyWaiting, onlyFinished, query },
   });
   const hasBoardContent = tasks.length > 0 || freeSessions.length > 0;
 
@@ -409,27 +426,24 @@ export function Board({
           <button ref={listModeButton} type="button" aria-pressed={mode === "list"} onClick={() => onMode("list")}>{t("list")}</button>
         </div>
       </header>
-      <div className="toolbar">
-        <Button type="button" className="waiting-filter" variant={onlyWaiting ? "default" : "outline"}
-          aria-pressed={onlyWaiting} onClick={() => onOnlyWaiting(!onlyWaiting)}>{t("onlyWaitingDependencies")}</Button>
-        {inboxCount > 0 ? <Button type="button" variant="outline" onClick={onOpenInbox}>{t("openAttentionInbox", inboxCount)}</Button> : null}
-        <Select aria-label={t("project")} value={projectId} onChange={(event) => onProject(event.target.value)}>
-          <option value="">{t("allProjects")}</option>
-          {projects.map((project) => <option key={project.id} value={project.id}>{projectOptionText(project.name, project.isDefault, t("defaultProjectMark"))}</option>)}
-        </Select>
-        <Select aria-label={t("status")} value={status} onChange={(event) => onStatus(event.target.value)}>
-          <option value="">{t("allStatuses")}</option>
-          {TASK_STATUSES.map((item) => <option key={item} value={item}>{taskStatusLabel(item, language)}</option>)}
-        </Select>
-        <Select aria-label={t("taskPriority")} value={priority} onChange={(event) => onPriority(event.target.value)}>
-          <option value="">{t("allPriorities")}</option>
-          {TASK_PRIORITIES.map((item) => <option key={item} value={item}>{taskPriorityLabel(item, language)}</option>)}
-        </Select>
-        <div className="seg task-sort" role="group" aria-label={t("taskSort")}>
-          <button type="button" aria-pressed={sort === "updated"} onClick={() => setSort("updated")}>{t("sortByUpdated")}</button>
-          <button type="button" aria-pressed={sort === "priority"} onClick={() => setSort("priority")}>{t("sortByPriority")}</button>
-        </div>
-      </div>
+      <BoardToolbar
+        projects={projects}
+        taskTypes={taskTypes}
+        projectId={projectId}
+        status={status}
+        taskTypeId={taskTypeId}
+        priority={priority}
+        onlyWaiting={onlyWaiting}
+        inboxCount={inboxCount}
+        sort={sort}
+        onProject={onProject}
+        onStatus={onStatus}
+        onTaskType={onTaskType}
+        onPriority={onPriority}
+        onOnlyWaiting={onOnlyWaiting}
+        onOpenInbox={onOpenInbox}
+        onSort={setSort}
+      />
       <div className="filter-bar">
         <p className="tiny" role="status">{updating ? t("updating") : phase === "loading" ? t("loadingTasks") : t("taskCount", tasks.length)}</p>
         {filters.map((filter) => (
@@ -628,7 +642,13 @@ export function Board({
               >
                 <div className="task-card-top">
                   <span className="task-card-lead">
-                    <span className="tiny">{task.projectName}</span>
+                    <span className="tiny task-card-project">{task.projectName}</span>
+                    {task.taskType ? (
+                      <>
+                        <span className="tiny task-card-sep" aria-hidden="true">·</span>
+                        <span className="tiny task-card-type">{taskTypeLabel(task.taskType, language)}</span>
+                      </>
+                    ) : null}
                     {task.priority && task.priority !== "none" ? <PriorityMark priority={task.priority} /> : null}
                   </span>
                   {outcome ? <span className="chip task-outcome" data-kind={task.status}>{taskStatusLabel(task.status, language)}</span> : null}
@@ -682,105 +702,4 @@ export function Board({
       </section>
     );
   }
-}
-
-function unreconciledChip(task: TaskDto, language: Parameters<typeof workflowChip>[1]): string {
-  const state = translate(language, "awaitingVerification");
-  if (task.currentStageName && task.currentStagePosition && task.stageCount) {
-    return `${task.currentStagePosition}/${task.stageCount} ${task.currentStageName} · ${state}`;
-  }
-  return state;
-}
-
-const AGENT_ROW_KEY: Record<TaskCurrentAgentState, "agentExecutionRunning" | "agentExecutionAwaiting" | "agentExecutionPermission" | "agentExecutionDisconnected" | "agentExecutionUnknown"> = {
-  running: "agentExecutionRunning",
-  awaiting_delivery: "agentExecutionAwaiting",
-  permission: "agentExecutionPermission",
-  disconnected: "agentExecutionDisconnected",
-  unknown: "agentExecutionUnknown",
-};
-
-const AGENT_CHIP_KEY: Record<TaskCurrentAgentState, "agentExecutionRunning" | "awaitingDelivery" | "agentExecutionPermission" | "agentExecutionDisconnected" | "agentExecutionUnknown"> = {
-  running: "agentExecutionRunning",
-  awaiting_delivery: "awaitingDelivery",
-  permission: "agentExecutionPermission",
-  disconnected: "agentExecutionDisconnected",
-  unknown: "agentExecutionUnknown",
-};
-
-function displayedAgentState(agent: TaskCurrentAgentDto, listStale: boolean): TaskCurrentAgentState {
-  return listStale && agent.state === "running" ? "unknown" : agent.state;
-}
-
-function triggeredFromLink(event: ReactMouseEvent | ReactKeyboardEvent): boolean {
-  const target = event.target instanceof Element ? event.target : null;
-  return Boolean(target?.closest("a"));
-}
-
-function agentStateChip(task: TaskDto, state: TaskCurrentAgentState, language: Parameters<typeof workflowChip>[1]): string {
-  const label = translate(language, AGENT_CHIP_KEY[state]);
-  if (task.currentStageName && task.currentStagePosition && task.stageCount) {
-    return `${task.currentStagePosition}/${task.stageCount} ${task.currentStageName} · ${label}`;
-  }
-  return label;
-}
-
-function TaskAgentRow({ agent, listStale }: { agent: TaskCurrentAgentDto; listStale: boolean }) {
-  const t = useTranslator();
-  const state = displayedAgentState(agent, listStale);
-  const summary = `${t(AGENT_ROW_KEY[state])} · ${agent.hostName} · ${agent.label}`;
-  const openLabel = `${summary} · ${t("openPaseoSession")}`;
-  return (
-    <div className="task-agent-row" title={summary}>
-      <span className="task-agent-state">
-        <span className="task-agent-dot" data-state={state} aria-hidden="true" />
-        <span className="task-agent-state-text">{t(AGENT_ROW_KEY[state])}</span>
-      </span>
-      <span className="task-agent-host">{agent.hostName}</span>
-      <span className="task-agent-sep" aria-hidden="true">·</span>
-      <span className="task-agent-label">{agent.label}</span>
-      {agent.url ? (
-        <a className="task-agent-link" href={agent.url} target="_blank" rel="noopener noreferrer" aria-label={openLabel} title={openLabel}>
-          <ExternalLink size={12} aria-hidden="true" />
-        </a>
-      ) : <span className="task-agent-link" aria-hidden="true" />}
-    </div>
-  );
-}
-
-function TaskMarks({ task, project = false, listStale = false, board = false, finished = false }: { task: TaskDto; project?: boolean; listStale?: boolean; board?: boolean; finished?: boolean }) {
-  const language = useLanguage();
-  const t = useTranslator();
-  const waiting = task.workflowState === "waiting_dependencies";
-  const unreconciled = task.currentRunUnreconciled === true;
-  const shown = task.currentAgent ? displayedAgentState(task.currentAgent, listStale) : null;
-  const flow = finished ? null : unreconciled
-    ? unreconciledChip(task, language)
-    : shown && shown !== "running" && task.workflowState === "running"
-      ? agentStateChip(task, shown, language)
-      : workflowChip(task, language) ?? (waiting ? workflowLabel(task.workflowState, language) : null);
-  const external = task.externalRef || (task.externalUrl ? t("external") : "");
-  const dependencies = waiting ? task.waitingOn : undefined;
-  const first = dependencies?.[0];
-  const count = dependencies?.length ?? 0;
-  const waitingSummary = first ? (
-    <>
-      {first.unlockStageName ? t("waitingOnStage", first.title, first.unlockStageName) : t("waitingOnTask", first.title)}
-      {count > 1 ? ` · ${t("waitingOnTotal", count)}` : null}
-    </>
-  ) : null;
-  const showExternal = !board && Boolean(external);
-  if (!project && !flow && !showExternal && !task.linkCount && !waitingSummary) return null;
-  return (
-    <>
-      <div className="chips">
-        {project ? <span className="tiny">{task.projectName}</span> : null}
-        {flow ? <span className="chip" data-kind={unreconciled ? "needs_check" : shown && shown !== "running" && task.workflowState === "running" ? shown : task.workflowState}>{flow}</span> : null}
-        {showExternal ? <span className="chip">{external}</span> : null}
-        {task.linkCount ? <span className="tiny">{t("linkCount", task.linkCount)}</span> : null}
-        {waitingSummary && board ? <span className="tiny waiting-summary">{waitingSummary}</span> : null}
-      </div>
-      {waitingSummary && !board ? <p className="tiny waiting-summary">{waitingSummary}</p> : null}
-    </>
-  );
 }

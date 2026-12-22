@@ -252,7 +252,7 @@ function detailBody() {
   const createdAt = "2026-12-07T00:00:00.000Z";
   const task: TaskDto = {
     id: "tsk_1", projectId: "prj_1", projectName: "Folio", title: "Visible title", description: "DESCRIPTION_LEAK", status: "in_progress", priority: "none",
-    completedAt: null, ownerType: "human", ownerName: "Owner", ownerAgentKey: null, reviewerName: "", nextAction: "", acceptanceCriteria: "",
+    completedAt: null, taskTypeId: null, taskType: null, ownerType: "human", ownerName: "Owner", ownerAgentKey: null, reviewerName: "", nextAction: "", acceptanceCriteria: "",
     createdAt, updatedAt: createdAt, templateId: null, currentStageId: null, currentRunId: null, workflowState: "idle",
     closedAt: null, closedBy: null, closeReason: null, externalRef: null, externalUrl: "", externalSourceId: null,
     archiveAgentOnStageDeliver: false, reuseStageAgent: false, archiveWorkspaceOnWorkflowComplete: false,

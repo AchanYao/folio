@@ -18,6 +18,7 @@ import { mountHumanSchedulesApi } from "./api/human/schedules.js";
 import { mountHumanSettingsApi } from "./api/human/settings.js";
 import { mountHumanSharesApi } from "./api/human/shares.js";
 import { mountHumanTasksApi } from "./api/human/tasks.js";
+import { mountHumanTaskTypesApi } from "./api/human/task-types.js";
 import { mountHumanTemplatesApi } from "./api/human/templates.js";
 import { mountHumanTokensApi } from "./api/human/tokens.js";
 import { mountHumanWorkflowApi } from "./api/human/workflow.js";
@@ -103,6 +104,7 @@ export function createApp(opts: FolioAppOptions): Hono<AppEnv> {
   mountHumanSettingsApi(app, opts);
   mountHumanProjectsApi(app, opts);
   mountHumanTasksApi(app, opts, waitTimeoutMs);
+  mountHumanTaskTypesApi(app, opts);
   mountHumanWorkflowApi(app, opts);
   mountHumanTemplatesApi(app, opts);
   mountHumanCommentsApi(app, opts);

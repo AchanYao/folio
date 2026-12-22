@@ -162,6 +162,8 @@ function task(): TaskDto {
     priority: "none",
     projectId: "prj_a",
     projectName: "项目甲",
+    taskTypeId: null,
+    taskType: null,
     ownerType: "human",
     ownerName: "负责人",
     ownerAgentKey: null,

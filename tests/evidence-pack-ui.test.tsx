@@ -58,6 +58,8 @@ function makeTask(overrides: Partial<TaskDto> = {}): TaskDto {
     maxRejects: 3,
     rejectLimitPrompt: "",
     autoRejectCount: 0,
+    taskTypeId: null,
+    taskType: null,
     autoRejectSourceStageId: null,
     nextAction: "",
     ownerType: "human",

@@ -37,6 +37,8 @@ function task(partial: Partial<TaskDto> = {}): TaskDto {
     description: "",
     status: "in_progress",
     priority: "none",
+    taskTypeId: null,
+    taskType: null,
     ownerType: "human",
     ownerName: "阿婵",
     ownerAgentKey: null,

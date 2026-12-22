@@ -26,6 +26,7 @@ import { ensureConnectionSystemPromptColumn } from "./012-connection-system-prom
 import { ensurePaseoWorkspaceLabelStateTable } from "./013-paseo-workspace-labels.js";
 import { ensureOutboundWebhookTables } from "./014-outbound-webhooks.js";
 import { ensureTemplateAndProjectVersionColumns } from "./015-template-project-version.js";
+import { ensureTaskTypes } from "./016-task-types.js";
 
 export function runMigrations(db: Database.Database, options: { schedulingSettingKey: string }): void {
   const apply = db.transaction(() => {
@@ -50,6 +51,7 @@ export function runMigrations(db: Database.Database, options: { schedulingSettin
     ensurePaseoWorkspaceLabelStateTable(db);
     ensureOutboundWebhookTables(db);
     ensureTemplateAndProjectVersionColumns(db);
+    ensureTaskTypes(db);
   });
   apply();
   // foreign_keys cannot change inside a transaction, so the stage rebuild stays outside.

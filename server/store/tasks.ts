@@ -9,6 +9,7 @@ import { newId } from "../crypto.js";
 import { httpError } from "../errors.js";
 import type { CollaborationStore } from "./collaboration.js";
 import * as listQ from "./task-list-queries.js";
+import { TASK_ROW_SELECT, type TaskTypeJoinedFields } from "./task-types.js";
 
 export type ProjectRow = {
   id: string;
@@ -68,7 +69,7 @@ export type TaskRow = {
   worktree_frozen: number;
   pending_stage_rejection_json?: string | null;
   project_name?: string;
-};
+} & TaskTypeJoinedFields;
 
 export type AssociationRow = {
   id: string;
@@ -154,6 +155,7 @@ export type TaskInsert = {
   worktree_base?: string | null;
   worktree_frozen?: number;
   priority?: TaskPriority;
+  task_type_id?: string | null;
 };
 
 /** Status and workflow transitions the task aggregate reports to the store's commit log. */
@@ -316,25 +318,16 @@ export class TasksStore {
     workflowState?: WorkflowState;
     q?: string;
     priority?: TaskPriority;
+    taskTypeId?: string;
   }): TaskRow[] {
     const where: string[] = [];
     const args: unknown[] = [];
-    if (filter.projectId) {
-      where.push("t.project_id = ?");
-      args.push(filter.projectId);
-    }
-    if (filter.status) {
-      where.push("t.status = ?");
-      args.push(filter.status);
-    }
-    if (filter.priority) {
-      where.push("t.priority = ?");
-      args.push(filter.priority);
-    }
-    if (filter.workflowState) {
-      where.push("t.workflow_state = ?");
-      args.push(filter.workflowState);
-    }
+    if (filter.projectId) { where.push("t.project_id = ?"); args.push(filter.projectId); }
+    if (filter.status) { where.push("t.status = ?"); args.push(filter.status); }
+    if (filter.priority) { where.push("t.priority = ?"); args.push(filter.priority); }
+    if (filter.taskTypeId === "none") { where.push("t.task_type_id IS NULL"); }
+    else if (filter.taskTypeId) { where.push("t.task_type_id = ?"); args.push(filter.taskTypeId); }
+    if (filter.workflowState) { where.push("t.workflow_state = ?"); args.push(filter.workflowState); }
     const orderBy: string[] = [];
     const orderArgs: unknown[] = [];
     const parsedQ = filter.q ? parseTaskIdQuery(filter.q) : null;
@@ -375,74 +368,32 @@ export class TasksStore {
       orderBy.push(`CASE ${rankCases.join(" ")} ELSE 4 END ASC`);
     }
     orderBy.push("t.updated_at DESC");
-    const sql = `
-      SELECT t.*, p.name AS project_name
-      FROM tasks t JOIN projects p ON p.id = t.project_id
-      ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
-      ORDER BY ${orderBy.join(", ")}
-    `;
+    const sql = `${TASK_ROW_SELECT} ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY ${orderBy.join(", ")}`;
     return this.db.prepare(sql).all(...args, ...orderArgs) as TaskRow[];
   }
 
   listTasksByTemplate(templateId: string): TaskRow[] {
-    return this.db.prepare(
-      `SELECT t.*, p.name AS project_name
-       FROM tasks t JOIN projects p ON p.id = t.project_id
-       WHERE t.template_id = ?
-       ORDER BY t.created_at ASC, t.id ASC`,
-    ).all(templateId) as TaskRow[];
+    return this.db.prepare(`${TASK_ROW_SELECT} WHERE t.template_id = ? ORDER BY t.created_at ASC, t.id ASC`).all(templateId) as TaskRow[];
   }
 
   listTasksByWorkflow(projectId: string, workflowState: WorkflowState): TaskRow[] {
-    return this.db
-      .prepare(
-        `SELECT t.*, p.name AS project_name FROM tasks t JOIN projects p ON p.id = t.project_id
-         WHERE t.project_id = ? AND t.workflow_state = ? ORDER BY t.created_at ASC, t.id ASC`,
-      )
-      .all(projectId, workflowState) as TaskRow[];
+    return this.db.prepare(`${TASK_ROW_SELECT} WHERE t.project_id = ? AND t.workflow_state = ? ORDER BY t.created_at ASC, t.id ASC`).all(projectId, workflowState) as TaskRow[];
   }
 
   listTasksByWorkflowState(workflowState: WorkflowState): TaskRow[] {
-    return this.db
-      .prepare(
-        `SELECT t.*, p.name AS project_name FROM tasks t JOIN projects p ON p.id = t.project_id
-         WHERE t.workflow_state = ? ORDER BY t.created_at ASC, t.id ASC`,
-      )
-      .all(workflowState) as TaskRow[];
+    return this.db.prepare(`${TASK_ROW_SELECT} WHERE t.workflow_state = ? ORDER BY t.created_at ASC, t.id ASC`).all(workflowState) as TaskRow[];
   }
 
   getTask(id: string): TaskRow | null {
-    return (
-      (this.db
-        .prepare(
-          `SELECT t.*, p.name AS project_name FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.id = ?`,
-        )
-        .get(id) as TaskRow | undefined) ?? null
-    );
+    return (this.db.prepare(`${TASK_ROW_SELECT} WHERE t.id = ?`).get(id) as TaskRow | undefined) ?? null;
   }
 
   findTaskByExternalIdentity(projectId: string, namespace: string, externalRef: string): TaskRow | null {
-    return (
-      (this.db
-        .prepare(
-          `SELECT t.*, p.name AS project_name FROM tasks t JOIN projects p ON p.id = t.project_id
-           WHERE t.project_id = ? AND t.external_namespace = ? AND t.external_ref = ?
-           ORDER BY t.updated_at DESC, t.id DESC LIMIT 1`,
-        )
-        .get(projectId, namespace, externalRef) as TaskRow | undefined) ?? null
-    );
+    return (this.db.prepare(`${TASK_ROW_SELECT} WHERE t.project_id = ? AND t.external_namespace = ? AND t.external_ref = ? ORDER BY t.updated_at DESC, t.id DESC LIMIT 1`).get(projectId, namespace, externalRef) as TaskRow | undefined) ?? null;
   }
 
   findTaskByExternalIdentityAnyProject(namespace: string, externalRef: string): TaskRow | null {
-    return (
-      (this.db
-        .prepare(
-          `SELECT t.*, p.name AS project_name FROM tasks t JOIN projects p ON p.id = t.project_id
-           WHERE t.external_namespace = ? AND t.external_ref = ?
-           ORDER BY t.updated_at DESC LIMIT 1`,
-        )
-        .get(namespace, externalRef) as TaskRow | undefined) ?? null
-    );
+    return (this.db.prepare(`${TASK_ROW_SELECT} WHERE t.external_namespace = ? AND t.external_ref = ? ORDER BY t.updated_at DESC LIMIT 1`).get(namespace, externalRef) as TaskRow | undefined) ?? null;
   }
 
   insertTask(row: TaskInsert): void {
@@ -453,8 +404,8 @@ export class TasksStore {
           reviewer_name, next_action, acceptance_criteria, template_id, current_stage_id, workflow_state,
           external_ref, external_url, external_source_id, external_namespace, max_rejects, reject_limit_prompt, created_at, updated_at,
           archive_agent_on_stage_deliver, archive_workspace_on_workflow_complete, reuse_stage_agent, completed_at,
-          worktree_enabled, worktree_base, worktree_frozen
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          worktree_enabled, worktree_base, worktree_frozen, task_type_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id,
@@ -487,10 +438,11 @@ export class TasksStore {
         row.worktree_enabled ?? null,
         row.worktree_base ?? null,
         row.worktree_frozen ?? 0,
+        row.task_type_id ?? null,
       );
   }
 
-  updateTask(id: string, patch: Partial<Omit<TaskRow, "id" | "created_at" | "project_name" | "acceptance_checklist_revision">> & { updated_at: string }): void {
+  updateTask(id: string, patch: Partial<Omit<TaskRow, "id" | "created_at" | "project_name" | "acceptance_checklist_revision" | "task_type_builtin_key" | "task_type_name" | "task_type_is_custom_name" | "task_type_disabled_at">> & { updated_at: string }): void {
     if (patch.acceptance_criteria !== undefined && !this.db.inTransaction) {
       this.hooks.transaction(() => this.updateTask(id, patch));
       return;
@@ -511,7 +463,7 @@ export class TasksStore {
          workflow_state = ?, current_run_id = ?, auto_reject_count = ?, auto_reject_source_stage_id = ?, max_rejects = ?, reject_limit_prompt = ?,
          archive_agent_on_stage_deliver = ?, archive_workspace_on_workflow_complete = ?, reuse_stage_agent = ?,
          completed_at = ?, closed_at = ?, closed_by = ?, close_reason = ?, pending_stage_rejection_json = ?,
-         worktree_enabled = ?, worktree_base = ?, worktree_frozen = ?, updated_at = ? WHERE id = ?`,
+         worktree_enabled = ?, worktree_base = ?, worktree_frozen = ?, task_type_id = ?, updated_at = ? WHERE id = ?`,
       )
       .run(
         next.project_id,
@@ -544,6 +496,7 @@ export class TasksStore {
         next.worktree_enabled ?? null,
         next.worktree_base ?? null,
         next.worktree_frozen ?? 0,
+        next.task_type_id ?? null,
         next.updated_at,
         id,
       );

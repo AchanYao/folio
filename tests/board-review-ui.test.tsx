@@ -23,7 +23,7 @@ const project: ProjectDto = {
 function makeTask(id: string, title: string, extra: Partial<TaskDto> = {}): TaskDto {
   return {
     id, projectId: "prj_1", projectName: "Folio", title, description: `desc:${id}`,
-    status: "awaiting_review", priority: "none", ownerType: "human", ownerName: "User", ownerAgentKey: null,
+    status: "awaiting_review", priority: "none", taskTypeId: null, taskType: null, ownerType: "human", ownerName: "User", ownerAgentKey: null,
     reviewerName: "", nextAction: "", acceptanceCriteria: "", createdAt, updatedAt: createdAt,
     templateId: "tpl_1", archiveAgentOnStageDeliver: false, archiveWorkspaceOnWorkflowComplete: false,
     reuseStageAgent: false, currentStageId: `stg_${id}`, currentRunId: `run_${id}`, workflowState: "waiting_timer",
@@ -182,10 +182,12 @@ it("freezes visible awaiting_review tasks following board sort (excluding free s
   await mountAt("/tasks");
 
   // Switch sort to priority before opening awaiting review card.
-  const priorityBtn = [...document.querySelectorAll<HTMLButtonElement>(".task-sort button")]
-    .find((btn) => btn.textContent?.includes("按优先级"));
-  expect(priorityBtn).toBeDefined();
-  await act(async () => priorityBtn!.click());
+  const sortSelect = document.querySelector<HTMLSelectElement>("select.task-sort");
+  expect(sortSelect).not.toBeNull();
+  await act(async () => {
+    sortSelect!.value = "priority";
+    sortSelect!.dispatchEvent(new Event("change", { bubbles: true }));
+  });
 
   const urgentCard = document.querySelector<HTMLButtonElement>("[data-task-id='t_urgent']");
   expect(urgentCard).not.toBeNull();
@@ -212,9 +214,7 @@ it("freezes visible awaiting_review tasks following board sort (excluding free s
   await act(async () => chromeButton("返回任务")!.click());
   await flush();
   expect(window.location.pathname).toBe("/tasks");
-  const activeSort = [...document.querySelectorAll<HTMLButtonElement>(".task-sort button")]
-    .find((btn) => btn.getAttribute("aria-pressed") === "true");
-  expect(activeSort?.textContent).toContain("按优先级");
+  expect(document.querySelector<HTMLSelectElement>("select.task-sort")?.value).toBe("priority");
 
   // Clicking a non-awaiting task does NOT show ReviewChrome.
   const runCard = document.querySelector<HTMLButtonElement>("[data-task-id='t_run']");
@@ -232,7 +232,7 @@ it("does not show ReviewChrome on direct URL load or linked-task jump, and works
     links: [{
       id: "lnk_1", sourceTaskId: "t1", targetTaskId: "t2", relation: "relates_to", unlockStageId: null, unlockStageName: null,
       createdBy: "User", createdAt,
-      peer: { id: "t2", projectId: "prj_1", title: "Review 2", projectName: "Folio", status: "awaiting_review", workflowState: "waiting_timer", currentStageName: "试用观察窗（24h）" },
+      peer: { id: "t2", projectId: "prj_1", title: "Review 2", projectName: "Folio", status: "awaiting_review", workflowState: "waiting_timer", currentStageName: "试用观察窗（24h）", taskTypeId: null, taskType: null },
     }],
   }));
   details.set("t2", makeDetail(t2));

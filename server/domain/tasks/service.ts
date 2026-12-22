@@ -5,6 +5,7 @@ import { resolveTaskProject } from "../../default-project.js";
 import { httpError } from "../../errors.js";
 import { parseStatus, text } from "../../http/validate.js";
 import { priorityForCreate, priorityForPatch } from "../../priority.js";
+import { taskTypeForCreate, taskTypeForPatch } from "../../task-types.js";
 import { assertWorktreePreferenceEditable, startWorktreeFromBody, taskWorktreeColumns, type StartWorktree } from "../../project-fields.js";
 import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "../../storage/attachments.js";
 import { parseStartCustomization } from "../../workflow-patch-parse.js";
@@ -52,6 +53,7 @@ export function createTask(store: FolioStore, actor: TaskWriteActor, body: Recor
   const project = resolveTaskProject(store, body.projectId);
   const status = body.status ? parseStatus(body.status, "patch") : undefined;
   const now = new Date().toISOString();
+  const taskTypeId = taskTypeForCreate(store, body.taskTypeId);
   const row = buildTaskRow({
     id: newId("tsk"),
     project_id: project.id,
@@ -63,6 +65,7 @@ export function createTask(store: FolioStore, actor: TaskWriteActor, body: Recor
     next_action: text(body.nextAction ?? "", "下一步", 0, 500),
     acceptance_criteria: text(body.acceptanceCriteria ?? "", "验收标准", 0, 4000),
     priority: body.priority === undefined ? undefined : priorityForCreate(body.priority),
+    task_type_id: taskTypeId,
     created_at: now,
     updated_at: now,
   });
@@ -111,6 +114,7 @@ export async function updateTask(deps: TaskWriteDeps, actor: TaskWriteActor, id:
     }
     if (body.status !== undefined) parseStatus(body.status, "patch");
     const priority = priorityForPatch(body.priority);
+    const taskTypeId = taskTypeForPatch(store, current.task_type_id ?? null, body.taskTypeId);
     previousProjectId = current.project_id;
     if ((body.status === "done" || body.status === "awaiting_review") && store.workflow.taskHasStages(current.id)) {
       throw httpError(409, "workflow_managed", "task_event.workflow_status_managed");
@@ -128,6 +132,7 @@ export async function updateTask(deps: TaskWriteDeps, actor: TaskWriteActor, id:
       ...templatePatch,
       ...taskWorktreeColumns(body),
       ...(priority === undefined ? {} : { priority }),
+      ...(taskTypeId === undefined ? {} : { task_type_id: taskTypeId }),
       ...(nextProjectId === undefined ? {} : { project_id: nextProjectId }),
       ...(body.title === undefined ? {} : { title: text(body.title, "标题", 1, 160) }),
       ...(body.description === undefined ? {} : { description: text(body.description, "说明", 0, 20000) }),

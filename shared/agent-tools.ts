@@ -52,6 +52,9 @@ export const ADMIN_TOOLS = [
   "create_setup_task",
   "get_dispatch_config",
   "update_dispatch_config",
+  "list_task_types",
+  "create_task_type",
+  "update_task_type",
 ] as const;
 
 export const SETUP_TOOLS = ["get_setup_context", "list_setup_history", "read_setup_history_session", "submit_setup_proposal"] as const;

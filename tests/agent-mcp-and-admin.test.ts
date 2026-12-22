@@ -80,6 +80,9 @@ const ADMIN_TOOLS = [
   "create_setup_task",
   "get_dispatch_config",
   "update_dispatch_config",
+  "list_task_types",
+  "create_task_type",
+  "update_task_type",
 ];
 
 describe("agent mcp and admin", () => {

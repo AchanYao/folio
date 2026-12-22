@@ -26,6 +26,9 @@ export type DispatchRequest =
   | { action: "split"; reason: string; closeParent: boolean; tasks: SplitChildSpec[] };
 
 export function parseDispatchRequest(body: Record<string, unknown>, knownSecrets: readonly string[]): DispatchRequest {
+  if (Object.hasOwn(body, "taskTypeId")) {
+    throw httpError(400, "bad_field", "service.task_type_dispatch_forbidden");
+  }
   const action = body.action;
   if (action !== "route_project_template" && action !== "run_direct" && action !== "complete" && action !== "split") {
     throw httpError(400, "bad_field", "field.required", { label: "action" });
@@ -75,6 +78,9 @@ function parseSplitChild(value: unknown, knownSecrets: readonly string[]): Split
     throw httpError(400, "bad_field", "setup.stage_malformed");
   }
   const record = value as Record<string, unknown>;
+  if (Object.hasOwn(record, "taskTypeId")) {
+    throw httpError(400, "bad_field", "service.task_type_dispatch_forbidden");
+  }
   const templateId = blankText(record.templateId, 80);
   const stages = record.stages === undefined || record.stages === null ? null : parseDispatchStages(record.stages, 1, 30);
   if (templateId && stages) throw httpError(400, "bad_field", "dispatch.split_stage_template_exclusive");

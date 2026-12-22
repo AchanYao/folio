@@ -15,6 +15,9 @@ export type TaskStatus = (typeof TASK_STATUSES)[number];
 export const TASK_PRIORITIES = ["urgent", "high", "medium", "low", "none"] as const;
 export type TaskPriority = (typeof TASK_PRIORITIES)[number];
 
+export const TASK_TYPE_BUILTIN_KEYS = ["feature", "bug", "improvement", "research", "chore"] as const;
+export type TaskTypeBuiltinKey = (typeof TASK_TYPE_BUILTIN_KEYS)[number];
+
 export const WORKFLOW_STATES = [
   "idle",
   "waiting_dependencies",
@@ -131,6 +134,10 @@ export function isTaskStatus(value: string): value is TaskStatus {
 
 export function isTaskPriority(value: string): value is TaskPriority {
   return isListed(TASK_PRIORITIES, value);
+}
+
+export function isTaskTypeBuiltinKey(value: string): value is TaskTypeBuiltinKey {
+  return isListed(TASK_TYPE_BUILTIN_KEYS, value);
 }
 
 export function isWorkflowState(value: string): value is WorkflowState {

@@ -148,8 +148,9 @@ it("opens settings from the address, the rail, and the manage menu, including a 
   expect(footer?.getAttribute("aria-current")).toBe("page");
   expect(host.querySelector(".settings-page")?.textContent).toContain("个人资料");
   expect(host.querySelector(".settings-page .language-select")).toBeNull();
-  expect(host.querySelectorAll(".settings-page section")).toHaveLength(7);
+  expect(host.querySelectorAll(".settings-page section")).toHaveLength(8);
   expect(host.querySelector("#settings-scheduling")).not.toBeNull();
+  expect(host.querySelector("#settings-task-types")).not.toBeNull();
   expect(host.querySelector("#settings-paseo-workspace-labels")).not.toBeNull();
   expect(host.querySelector("#settings-dispatch")).not.toBeNull();
   expect(host.querySelector("#settings-about")).not.toBeNull();

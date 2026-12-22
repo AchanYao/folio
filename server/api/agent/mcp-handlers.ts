@@ -57,8 +57,10 @@ import {
   presentTask,
   presentTaskLink,
   presentTaskStage,
+  presentTaskType,
   presentTemplate,
 } from "../present.js";
+import { createTaskType, updateTaskType } from "../../task-types.js";
 import type { ConnectionSecrets } from "../../secrets.js";
 import { newId } from "../../crypto.js";
 import type { FolioStore } from "../../store/index.js";
@@ -179,6 +181,11 @@ export async function callTool(
   }
   if (name === "get_inbox") return { items: buildInbox(opts.store, "en", { includeTranslations: false }) };
   if (name === "list_projects") return { projects: presentProjects(opts.store, opts.store.tasks.listProjects()) };
+  if (name === "list_task_types") return { taskTypes: opts.store.taskTypes.list().map(presentTaskType) };
+  if (name === "create_task_type") return { taskType: presentTaskType(createTaskType(opts.store, args)) };
+  if (name === "update_task_type") {
+    return { taskType: presentTaskType(updateTaskType(opts.store, requiredText(args.taskTypeId, "任务类型"), args)) };
+  }
   if (name === "create_project") return { project: presentProject(opts.store, createProject(opts.store, args)) };
   if (name === "update_project") {
     const projectKey = typeof args.id === "string" && args.id.trim() ? args.id : args.projectId;
@@ -231,6 +238,7 @@ export async function callTool(
         status: optional(args.status),
         q: optional(args.q),
         priority: optional(args.priority),
+        taskTypeId: optional(args.taskTypeId),
       }).map(presentTask),
     };
   }

@@ -6,14 +6,14 @@ import type { FormEvent } from "react";
 import { TASK_STATUSES, TASK_PRIORITIES } from "@shared/vocab";
 import type { ActivityDto } from "@shared/dto/collaboration";
 import type { AssociationDto, ConnectionDto, DispatchDto } from "@shared/dto/connection";
-import type { ProjectDto, TaskDto } from "@shared/dto/task";
+import type { ProjectDto, TaskDto, TaskTypeDto } from "@shared/dto/task";
 import type { TaskStageDto, WorkflowTemplateDto } from "@shared/dto/workflow";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { Select } from "@/components/ui/select";
 import { api } from "@/lib/api";
-import { dispatchLabel, errorText, taskPriorityLabel, taskStatusLabel } from "@/lib/labels";
+import { dispatchLabel, errorText, taskPriorityLabel, taskStatusLabel, taskTypeOptionLabel } from "@/lib/labels";
 import { projectOptionText } from "@/lib/project-label";
 import { TaskWorktreeFields, taskWorktreeMode, taskWorktreePayload, type WorktreeMode } from "@/components/task-worktree-fields";
 import { ActivityLogSection } from "./activity-log";
@@ -22,6 +22,7 @@ export function PropertiesPanel({
   task,
   stages,
   projects,
+  taskTypes = [],
   connections,
   templates = [],
   templatesReady = true,
@@ -35,6 +36,7 @@ export function PropertiesPanel({
   task: TaskDto;
   stages: TaskStageDto[];
   projects: ProjectDto[];
+  taskTypes?: TaskTypeDto[];
   connections: ConnectionDto[];
   templates?: WorkflowTemplateDto[];
   templatesReady?: boolean;
@@ -53,6 +55,7 @@ export function PropertiesPanel({
   const [statusEdit, setStatusEdit] = useState<string | null>(null);
   const [templateEdit, setTemplateEdit] = useState<string | null>(null);
   const [projectEdit, setProjectEdit] = useState(task.projectId);
+  const [taskTypeEdit, setTaskTypeEdit] = useState(task.taskTypeId ?? "");
   const [pendingProjectMove, setPendingProjectMove] = useState<Record<string, unknown> | null>(null);
   const [worktreeMode, setWorktreeMode] = useState<WorktreeMode>(taskWorktreeMode(task.worktreeEnabled));
   const [worktreeBase, setWorktreeBase] = useState(task.worktreeBase ?? "");
@@ -108,6 +111,8 @@ export function PropertiesPanel({
       acceptanceCriteria: form.get("acceptanceCriteria"),
       priority: form.get("priority"),
     };
+    const currentTypeId = task.taskTypeId ?? "";
+    if (taskTypeEdit !== currentTypeId) body.taskTypeId = taskTypeEdit || null;
     if (stages.length > 0 && body.projectId !== task.projectId) {
       setPendingProjectMove(body);
       return;
@@ -182,6 +187,17 @@ export function PropertiesPanel({
             {TASK_PRIORITIES.map((item) => <option key={item} value={item}>{taskPriorityLabel(item, language)}</option>)}
           </Select>
         </Field>
+        <Field label={t("taskType")}>
+          <Select name="taskTypeId" aria-label={t("taskType")} value={taskTypeEdit} onChange={(event) => setTaskTypeEdit(event.target.value)}>
+            <option value="">{t("taskTypeNone")}</option>
+            {task.taskType && (!task.taskType.enabled || !taskTypes.some((item) => item.id === task.taskType!.id && item.enabled)) ? (
+              <option value={task.taskType.id}>{taskTypeOptionLabel(task.taskType, language)}</option>
+            ) : null}
+            {taskTypes.filter((item) => item.enabled).map((item) => (
+              <option key={item.id} value={item.id}>{taskTypeOptionLabel(item, language)}</option>
+            ))}
+          </Select>
+        </Field>
         <Field label={t("description")}><textarea name="description" defaultValue={task.description} /></Field>
         <Field label={t("acceptanceCriteria")}><textarea name="acceptanceCriteria" defaultValue={task.acceptanceCriteria} /></Field>
         {unboundEditable ? (
@@ -200,6 +216,7 @@ export function PropertiesPanel({
         setStatusEdit(null);
         setTemplateEdit(null);
         setProjectEdit(task.projectId);
+        setTaskTypeEdit(task.taskTypeId ?? "");
         setWorktreeMode(taskWorktreeMode(task.worktreeEnabled));
         setWorktreeBase(task.worktreeBase ?? "");
         worktreeModeTouched.current = false;
@@ -209,6 +226,7 @@ export function PropertiesPanel({
         <dl className="read-values">{[
           [t("project"), task.projectName],
           [t("status"), taskStatusLabel(task.status, language)],
+          [t("taskType"), task.taskType ? taskTypeOptionLabel(task.taskType, language) : t("taskTypeNone")],
           [t("taskPriority"), taskPriorityLabel(task.priority ?? "none", language)],
           ...(unboundEditable ? [[t("workflowTemplate"), preferenceLabel]] : []),
           [t("worktreeMode"), task.worktreeEnabled === true ? t("worktreeOn") : task.worktreeEnabled === false ? t("worktreeOff") : t("followProjectWorktree", worktreeProject?.worktreeEnabled === false ? t("worktreeOff") : t("worktreeOn"))],

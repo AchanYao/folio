@@ -162,6 +162,10 @@
     "全部状态",
     "All statuses"
   ],
+  "allTaskTypes": [
+    "全部类型",
+    "All types"
+  ],
   "allowAgentEditing": [
     " 允许阶段 Agent 编辑任务需求正文（标题、说明、验收标准）",
     " Allow the stage Agent to edit the task title, description, and acceptance criteria"
@@ -5881,8 +5885,8 @@
     "Settings"
   ],
   "settingsLead": [
-    "显示名、收件箱、全站调度规则、各项目并发上限、游离会话、Paseo 工作区标签，以及任务分发配置。",
-    "Display name, inbox, the site scheduling rule, each project's concurrency limit, unmanaged sessions, Paseo workspace labels, and task dispatch configuration."
+    "显示名、收件箱、全站调度规则、各项目并发上限、游离会话、任务类型、Paseo 工作区标签，以及任务分发配置。",
+    "Display name, inbox, the site scheduling rule, each project's concurrency limit, unmanaged sessions, task types, Paseo workspace labels, and task dispatch configuration."
   ],
   "setupProposalAlreadyExists": [
     "已存在",
@@ -6777,6 +6781,111 @@
   "taskSort": [
     "排序",
     "Sort"
+  ],
+  "taskType": [
+    "类型",
+    "Type"
+  ],
+  "taskTypeDisabledMark": [
+    "{0}（已停用）",
+    "{0} (disabled)"
+  ],
+  "taskTypeNone": [
+    "未设置",
+    "None"
+  ],
+  "taskTypesAdd": [
+    "新增",
+    "Add"
+  ],
+  "taskTypesAdding": [
+    "新增中…",
+    "Adding…"
+  ],
+  "taskTypesBuiltinBadge": [
+    "预置",
+    "Built-in"
+  ],
+  "taskTypesCountSummary": [
+    "共 {0} / {1} 个类型",
+    "{0} / {1} types"
+  ],
+  "taskTypesCreated": [
+    "已新增任务类型",
+    "Task type added"
+  ],
+  "taskTypesDisable": [
+    "停用",
+    "Disable"
+  ],
+  "taskTypesDisabledBadge": [
+    "已停用",
+    "Disabled"
+  ],
+  "taskTypesDisabledSaved": [
+    "已停用任务类型",
+    "Task type disabled"
+  ],
+  "taskTypesEmpty": [
+    "还没有任务类型。",
+    "No task types yet."
+  ],
+  "taskTypesLimitReached": [
+    "任务类型数量已达上限（{0} 个）。",
+    "Task type limit reached ({0})."
+  ],
+  "taskTypesLoadFailed": [
+    "无法读取任务类型列表。",
+    "Could not load task types."
+  ],
+  "taskTypesNameControl": [
+    "任务类型名称不能包含换行或控制字符。",
+    "Task type name cannot contain line breaks or control characters."
+  ],
+  "taskTypesNameEmpty": [
+    "任务类型名称不能为空。",
+    "Task type name cannot be empty."
+  ],
+  "taskTypesNameTooLong": [
+    "任务类型名称不能超过 32 个字符。",
+    "Task type name cannot exceed 32 characters."
+  ],
+  "taskTypesNewLabel": [
+    "新增任务类型",
+    "New task type"
+  ],
+  "taskTypesNewPlaceholder": [
+    "输入新类型名称（1–32 字）",
+    "New type name (1–32 chars)"
+  ],
+  "taskTypesRename": [
+    "改名",
+    "Rename"
+  ],
+  "taskTypesRenamed": [
+    "已修改任务类型名称",
+    "Task type renamed"
+  ],
+  "taskTypesRestore": [
+    "恢复",
+    "Restore"
+  ],
+  "taskTypesRestored": [
+    "已恢复任务类型",
+    "Task type restored"
+  ],
+  "taskTypesSection": [
+    "任务类型",
+    "Task types"
+  ],
+  "taskTypesSectionLead": [
+    "全站共用的单选任务类型词表，支持新增、改名、停用与恢复。不提供硬删除，停用后历史任务仍保留可见、可筛选与可清除。",
+    "Site-wide single-select task type catalog supporting add, rename, disable, and restore. Hard delete is unavailable so existing tasks stay visible, filterable, and clearable."
+  ],
+  "taskTypesUsageCount": [
+    "{0} 条任务",
+    "{0} tasks",
+    "{0} task"
   ],
   "taskView": [
     "任务视图",
