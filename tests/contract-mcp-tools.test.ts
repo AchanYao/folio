@@ -34,6 +34,7 @@ type ListedTool = {
 
 const RUN_EDIT_KEYS = ["acceptanceCriteria", "description", "reason", "taskId", "title"];
 const RUN_REJECT_KEYS = ["nextAction", "reason", "targetStageId", "taskId"];
+const OPTIONAL_ADMIN_TASK_ID_TOOLS = new Set(["list_model_switch_events", "list_task_events"]);
 const CONDITIONAL = [
   "reject_stage",
   "update_task",
@@ -111,9 +112,19 @@ describe("mcp tool contract", () => {
         expect(tool.inputSchema).not.toHaveProperty("anyOf");
       }
     }
+    for (const name of OPTIONAL_ADMIN_TASK_ID_TOOLS) {
+      const tool = listed.admin?.find((item) => item.name === name);
+      expect(tool, name).toBeTruthy();
+      expect(tool?.inputSchema.properties).toHaveProperty("taskId");
+      expect(tool?.inputSchema.required ?? []).not.toContain("taskId");
+    }
     for (const tool of listed.admin ?? []) {
       if (tool.inputSchema.properties && Object.hasOwn(tool.inputSchema.properties, "taskId")) {
-        expect(tool.inputSchema.required ?? []).toContain("taskId");
+        if (OPTIONAL_ADMIN_TASK_ID_TOOLS.has(tool.name)) {
+          expect(tool.inputSchema.required ?? []).not.toContain("taskId");
+        } else {
+          expect(tool.inputSchema.required ?? []).toContain("taskId");
+        }
       }
     }
     const adminUpdate = listed.admin?.find((tool) => tool.name === "update_task");

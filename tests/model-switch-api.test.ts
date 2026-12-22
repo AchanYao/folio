@@ -203,17 +203,53 @@ it("rejects an anonymous caller, a missing CSRF token, a foreign origin, and a s
 it("hides the tools from stage runs and exposes object schemas to an admin token", async () => {
   const { desk, auth } = await deskOf();
   const secret = await agentToken(desk, auth);
+  const run = await runToken(desk, auth);
   const listed = await desk.app.request("http://localhost/api/agent/v1/mcp", {
     method: "POST",
     headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
   });
-  const tools = ((await listed.json()) as { result: { tools: Array<{ name: string; inputSchema: { type?: string } }> } }).result.tools;
+  const tools = ((await listed.json()) as { result: { tools: Array<{ name: string; inputSchema: { type?: string; properties?: Record<string, unknown>; required?: string[] } }> } }).result.tools;
   for (const name of ["get_model_switch_config", "update_model_switch_config", "test_model_switch", "list_model_switch_events"]) {
     const schema = tools.find((tool) => tool.name === name)?.inputSchema;
     expect(schema).toMatchObject({ type: "object" });
     expect(JSON.stringify(schema)).not.toMatch(/oneOf|anyOf/);
   }
+  const listEventsSchema = tools.find((tool) => tool.name === "list_model_switch_events")?.inputSchema;
+  expect(listEventsSchema?.properties).toHaveProperty("taskId");
+  expect(listEventsSchema?.required ?? []).not.toContain("taskId");
+
+  const insertEvent = desk.store.db.prepare("INSERT INTO model_switch_events (id, created_at, outcome, task_id, stage_name, from_provider, to_provider, source, mode, rule_id, rule_name, reason_code, error_excerpt) VALUES (?, ?, ?, ?, '', ?, NULL, NULL, NULL, NULL, NULL, ?, '')");
+  insertEvent.run("mse_mcp_a", "2026-12-09T00:00:00.000Z", "switched", "tsk_alpha", "omp/a", "switched");
+  insertEvent.run("mse_mcp_b", "2026-12-09T00:00:01.000Z", "skipped", "tsk_beta", "omp/b", "no_target");
+  const mcpCall = async (token: string, id: number, name: string, args: Record<string, unknown>) => {
+    const res = await desk.app.request("http://localhost/api/agent/v1/mcp", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } }),
+    });
+    expect(res.status).toBe(200);
+    return (await res.json()) as { result: { content: Array<{ text: string }>; isError?: boolean } };
+  };
+  const globalAll = await mcpCall(secret, 10, "list_model_switch_events", {});
+  expect(globalAll.result.isError).toBeUndefined();
+  expect((JSON.parse(globalAll.result.content[0]!.text) as { events: Array<{ id: string }> }).events.map((e) => e.id)).toEqual(["mse_mcp_b", "mse_mcp_a"]);
+  const globalBlank = await mcpCall(secret, 11, "list_model_switch_events", { taskId: "   " });
+  expect(globalBlank.result.isError).toBeUndefined();
+  expect((JSON.parse(globalBlank.result.content[0]!.text) as { events: Array<{ id: string }> }).events.map((e) => e.id)).toEqual(["mse_mcp_b", "mse_mcp_a"]);
+  const globalByOutcome = await mcpCall(secret, 12, "list_model_switch_events", { outcome: "switched" });
+  expect(globalByOutcome.result.isError).toBeUndefined();
+  expect((JSON.parse(globalByOutcome.result.content[0]!.text) as { events: Array<{ id: string }> }).events.map((e) => e.id)).toEqual(["mse_mcp_a"]);
+  const filteredByTask = await mcpCall(secret, 13, "list_model_switch_events", { taskId: "tsk_alpha" });
+  expect(filteredByTask.result.isError).toBeUndefined();
+  expect((JSON.parse(filteredByTask.result.content[0]!.text) as { events: Array<{ id: string }> }).events.map((e) => e.id)).toEqual(["mse_mcp_a"]);
+  const wrongType = await mcpCall(secret, 14, "list_model_switch_events", { taskId: 123 });
+  expect(wrongType.result.isError).toBe(true);
+  expect(JSON.parse(wrongType.result.content[0]!.text)).toMatchObject({ status: 400, code: "bad_field" });
+  const runDenied = await mcpCall(run, 15, "list_model_switch_events", {});
+  expect(runDenied.result.isError).toBe(true);
+  expect(JSON.parse(runDenied.result.content[0]!.text)).toMatchObject({ status: 403, code: "forbidden" });
+
   const config = await readConfig(desk, auth);
   const audits = () => (desk.store.db.prepare("SELECT COUNT(*) AS n FROM admin_audit_logs WHERE action = 'model_switch.config_updated'").get() as { n: number }).n;
   expect(audits()).toBe(0);

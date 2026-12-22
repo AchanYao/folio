@@ -391,14 +391,47 @@ describe("task event stream", () => {
     expect(adminStream.headers.get("content-type")).toContain("text/event-stream");
     expect(await readSome(adminStream)).toContain("event: task.closed");
     const listed = await rpc(desk, deskToken, "tools/list", {});
-    const names = ((listed.result?.tools ?? []) as Array<{ name: string }>).map((tool) => tool.name);
-    expect(names).toContain("list_task_events");
+    const listedTools = (listed.result?.tools ?? []) as Array<{ name: string; inputSchema?: { properties?: Record<string, unknown>; required?: string[] } }>;
+    const listTaskEventsSchema = listedTools.find((tool) => tool.name === "list_task_events")?.inputSchema;
+    expect(listTaskEventsSchema?.properties).toHaveProperty("taskId");
+    expect(listTaskEventsSchema?.required ?? []).not.toContain("taskId");
+
+    const globalAfterCursor = await rpc(desk, deskToken, "tools/call", {
+      name: "list_task_events",
+      arguments: { afterSeq: cursor, limit: 20 },
+    });
+    const globalBody = JSON.parse(globalAfterCursor.result?.content?.[0]?.text ?? "{}") as { events: EventDto[] };
+    expect(new Set(globalBody.events.map((event) => event.taskId))).toEqual(new Set([otherId, taskId]));
+    expect(globalBody.events.map((event) => event.type)).toEqual(expect.arrayContaining(["task.closed", "task.status_changed"]));
+
+    const globalEmptyArgs = await rpc(desk, deskToken, "tools/call", {
+      name: "list_task_events",
+      arguments: {},
+    });
+    const globalEmptyBody = JSON.parse(globalEmptyArgs.result?.content?.[0]?.text ?? "{}") as { events: EventDto[] };
+    expect(new Set(globalEmptyBody.events.map((event) => event.taskId))).toEqual(new Set([otherId, taskId]));
+
+    const globalBlankTaskId = await rpc(desk, deskToken, "tools/call", {
+      name: "list_task_events",
+      arguments: { taskId: "   ", afterSeq: cursor, limit: 20 },
+    });
+    const globalBlankBody = JSON.parse(globalBlankTaskId.result?.content?.[0]?.text ?? "{}") as { events: EventDto[] };
+    expect(new Set(globalBlankBody.events.map((event) => event.taskId))).toEqual(new Set([otherId, taskId]));
+
     const called = await rpc(desk, deskToken, "tools/call", {
       name: "list_task_events",
       arguments: { taskId: otherId, afterSeq: cursor, limit: 20 },
     });
     const body = JSON.parse(called.result?.content?.[0]?.text ?? "{}") as { events: EventDto[] };
     expect(body.events.map((event) => event.type)).toContain("task.closed");
+    expect(body.events.every((event) => event.taskId === otherId)).toBe(true);
+
+    const wrongType = await rpc(desk, deskToken, "tools/call", {
+      name: "list_task_events",
+      arguments: { taskId: 123 },
+    });
+    expect(JSON.parse(wrongType.result?.content?.[0]?.text ?? "{}")).toMatchObject({ status: 400, code: "bad_field" });
+
     const runToken = session.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
     const denied = await rpc(desk, runToken, "tools/call", { name: "list_task_events", arguments: {} });
     expect(JSON.parse(denied.result?.content?.[0]?.text ?? "{}").code).toBe("forbidden");

@@ -64,7 +64,7 @@ const TASK_CARD_FIELD = "Write for human readers in plain language covering back
 const TASK_CARD_TOOL = "Keep task descriptions and acceptance criteria readable for humans in plain language covering background, goal, scope, and visible acceptance outcomes. Put code references, log evidence, technical designs, and implementation details in add_comment.";
 const COMMENT_DETAIL = "Use this for code references, log evidence, technical designs, and implementation details.";
 
-const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchema }> = {
+const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchema; optionalTaskId?: boolean }> = {
   get_task_context: schema("Read task context. Omit mode for the bounded default view (up to 48 KiB) with omission and pagination metadata. mode=stage returns a compact first-read view that omits unchanged stage instructions and task text already delivered in the prompt or same session (with omission markers); pass includeOmitted=true to re-read omitted fields explicitly. mode=full returns the unshrunk view, with history still limited to the latest 20 entries and 200 UTF-16 code units per preview. Stage tokens may omit taskId.", {
     taskId: field("string", "Task ID"),
     mode: { type: "string", enum: ["stage", "full"], description: "Omit for the bounded default view; stage for compact first read; full for the unshrunk view" },
@@ -202,7 +202,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     types: field("string", "Comma-separated event types (optional)"),
     afterSeq: field("number", "Return only events with sequence numbers greater than this value. Defaults to 0."),
     limit: field("number", "Number of events to return, 1 to 200. Defaults to 50."),
-  }),
+  }, undefined, { optionalTaskId: true }),
   cancel_stage_wait: schema("Cancel a stage wait and resume the current stage. Admin only.", {
     taskId: field("string", "Task ID"),
     expectedRunId: field(["string", "null"], "Current run ID; pass null while waiting"),
@@ -466,7 +466,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     outcome: { type: "string", enum: ["switched", "skipped", "failed"], description: "Outcome filter (optional)" },
     taskId: field("string", "Task ID filter (optional)"),
     limit: field("number", "Number of events to return, 1 to 100. Defaults to 50."),
-  }),
+  }, undefined, { optionalTaskId: true }),
   migrate_task_template: schema("Confirm a unified patch migration using the planToken from preview. Admin only. Rejects expired or non-migratable plans without modifying data. Do not pass scope.", {
     taskId: field("string", "Task ID"), planToken: field("string", "planToken returned by the preview"),
   }, ["taskId", "planToken"]),
@@ -553,7 +553,8 @@ function schema(
   description: string,
   properties: ToolSchema["properties"],
   required?: string[],
-): { description: string; inputSchema: ToolSchema } {
+  options?: { optionalTaskId?: boolean },
+): { description: string; inputSchema: ToolSchema; optionalTaskId?: boolean } {
   return {
     description,
     inputSchema: {
@@ -561,6 +562,7 @@ function schema(
       properties,
       ...(required ? { required } : {}),
     },
+    ...(options?.optionalTaskId ? { optionalTaskId: true } : {}),
   };
 }
 
@@ -600,7 +602,7 @@ export function toolSchema(name: string, requireTaskId = false, variant: "defaul
   }
   const defined = TOOL_SCHEMAS[name];
   const inputSchema = defined?.inputSchema ?? { type: "object" as const, properties: {} };
-  if (!requireTaskId || !inputSchema.properties.taskId) {
+  if (!requireTaskId || !inputSchema.properties.taskId || defined?.optionalTaskId) {
     return { name, description: defined?.description ?? name, inputSchema };
   }
   const required = [...new Set([...(inputSchema.required ?? []), "taskId"])];
@@ -619,7 +621,7 @@ export function assertToolArgs(name: string, args: Record<string, unknown>, requ
   if (name === "delete_template" && !presentArg(args.id, "string") && !presentArg(args.templateId, "string")) {
     throw httpError(400, "bad_field", "field.required", { label: "模板" });
   }
-  if (requireTaskId && defined.inputSchema.properties.taskId && !presentArg(args.taskId, "string")) {
+  if (requireTaskId && defined.inputSchema.properties.taskId && !defined.optionalTaskId && !presentArg(args.taskId, "string")) {
     throw httpError(400, "bad_field", "field.required", { label: "taskId" });
   }
   const required = defined.inputSchema.required ?? [];
