@@ -10,6 +10,7 @@ export type ObservabilityOptions = {
   slowRequestMs?: number;
   slowQueryMs?: number;
   slowTransactionMs?: number;
+  eventLoopWindowMs?: number;
 };
 
 export type HttpObservation = {
@@ -41,7 +42,7 @@ const TIMER_SWEEP_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5
 export class Observability {
   readonly registry: MetricsRegistry;
   readonly metricsEnabled: boolean;
-  private readonly runtime = new RuntimeSampler();
+  private readonly runtime: RuntimeSampler;
   private readonly slowRequestMs: number;
   private readonly slowQueryMs: number;
   private readonly slowTransactionMs: number;
@@ -73,6 +74,7 @@ export class Observability {
 
   constructor(options: ObservabilityOptions = {}) {
     this.metricsEnabled = options.metricsEnabled === true;
+    this.runtime = new RuntimeSampler({ windowMs: options.eventLoopWindowMs });
     this.slowRequestMs = options.slowRequestMs ?? 500;
     this.slowQueryMs = options.slowQueryMs ?? 50;
     this.slowTransactionMs = options.slowTransactionMs ?? 100;
