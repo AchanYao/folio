@@ -320,6 +320,7 @@ export function Overview({
         onFocusedDelete={() => setRestoreEditor(null)}
         onClose={() => setEditing(null)}
         onSaved={() => { setEditing(null); onChanged(); }}
+        onRefresh={onChanged}
         onOpenScheduling={onOpenScheduling}
         onOpenDispatchSettings={onOpenDispatchSettings}
         onRequestDelete={(project, trigger) => {

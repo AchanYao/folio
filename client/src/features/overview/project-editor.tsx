@@ -12,7 +12,7 @@ import { ConstraintField, Field } from "@/components/ui/field";
 import { Select } from "@/components/ui/select";
 import { cleanProjectModelCandidates, ModelCandidatesEditor } from "@/components/model-candidates-editor";
 import { WorktreeBaseField } from "@/components/worktree-base-field";
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
 import { errorText } from "@/lib/labels";
 import type { ModelCatalog, ModelCatalogPayload } from "@/lib/model-catalog";
@@ -29,6 +29,7 @@ export function ProjectEditor({
   onFocusedDelete,
   onClose,
   onSaved,
+  onRefresh,
   onOpenScheduling,
   onOpenDispatchSettings,
   onRequestDelete,
@@ -42,6 +43,7 @@ export function ProjectEditor({
   onFocusedDelete: () => void;
   onClose: () => void;
   onSaved: () => void;
+  onRefresh?: () => void;
   onOpenScheduling: () => void;
   onOpenDispatchSettings?: () => void;
   onRequestDelete: (project: ProjectDto, trigger: HTMLElement) => void;
@@ -60,6 +62,8 @@ export function ProjectEditor({
   const op = usePending();
   const worktreeBaseTouched = useRef(false);
   const worktreeEnabledTouched = useRef(false);
+  const errorRef = useRef<HTMLParagraphElement>(null);
+  const actionsRef = useRef<HTMLDivElement>(null);
   const [catalogState, setCatalogState] = useState<{
     connectionId: string;
     projects: CatalogProject[];
@@ -71,6 +75,9 @@ export function ProjectEditor({
   const catalogSeq = useRef(0);
   const previousCatalogConnection = useRef<string | null>(null);
   const keepCwd = useRef(true);
+  useEffect(() => {
+    setError(null);
+  }, [project?.id]);
   useEffect(() => {
     setTemplateId(project?.defaultTemplateId ?? "");
   }, [project?.id, project?.defaultTemplateId]);
@@ -171,6 +178,7 @@ export function ProjectEditor({
       await api.request(`/api/projects/${project.id}`, {
         method: "PATCH",
         body: JSON.stringify({
+          version: project.version,
           name: form.get("name"),
           summary: form.get("summary"),
           defaultTemplateId: templateId || null,
@@ -186,8 +194,16 @@ export function ProjectEditor({
       onSaved();
     } catch (err) {
       setError(errorText(err));
+      if (err instanceof ApiError && err.status === 409) {
+        onRefresh?.();
+      }
     } finally { op.end(); }
   }
+  useEffect(() => {
+    if (!error) return;
+    (actionsRef.current ?? errorRef.current)?.scrollIntoView?.({ block: "nearest" });
+  }, [error]);
+
   return (
     <Dialog
       open={project !== null}
@@ -277,8 +293,8 @@ export function ProjectEditor({
               </Field>
             </div>
           </Disclosure>
-          {error ? <p className="note bad">{display(error, language)}</p> : null}
-          <div className="detail-actions">
+          {error ? <p ref={errorRef} className="note bad" role="alert">{display(error, language)}</p> : null}
+          <div ref={actionsRef} className="detail-actions">
             <Button type="submit" disabled={op.pending}>{op.pending ? t("saving") : t("saveProject")}</Button>
             {project.isDefault ? <p className="tiny ml-auto">{t("defaultProjectProtected")}</p> : (
               <Button disabled={op.pending} ref={deleteButtonRef} type="button" variant="quiet-danger" size="sm" className="ml-auto" onClick={(event) => onRequestDelete(project, event.currentTarget)}>{t("deleteProject")}</Button>

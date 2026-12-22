@@ -43,6 +43,7 @@ describe("workflow human API", () => {
     expect(created.status).toBe(201);
     const template = (await created.json()).template as {
       id: string;
+      version: number;
       stages: Array<{ name: string; kind: string; provider: string | null; modeId: string | null; modelCandidates: Array<{ provider: string }> }>;
     };
     expect(template.stages.map((stage) => stage.kind)).toEqual(["agent", "human_only"]);
@@ -106,6 +107,7 @@ describe("workflow human API", () => {
     const patched = await desk.app.request(`http://localhost/api/templates/${template.id}`, authed(auth, {
       method: "PATCH",
       body: JSON.stringify({
+        version: template.version,
         name: "文档流程 v2",
         stages: [{ name: "只剩审阅", kind: "human_only", position: 0, promptTemplate: "改过了" }],
       }),
@@ -230,7 +232,7 @@ describe("workflow human API", () => {
 
     const cleared = await desk.app.request(`http://localhost/api/projects/${projectA.project.id}`, authed(auth, {
       method: "PATCH",
-      body: JSON.stringify({ defaultCwd: "", defaultTemplateId: null }),
+      body: JSON.stringify({ version: projectA.project.version, defaultCwd: "", defaultTemplateId: null }),
     }));
     expect(cleared.status).toBe(200);
     const clearedBody = await cleared.json();
@@ -289,7 +291,7 @@ describe("workflow human API", () => {
     const before = created.template;
     const patched = await desk.app.request(`http://localhost/api/templates/${before.id}`, authed(auth, {
       method: "PATCH",
-      body: JSON.stringify({ name: "新名字", description: "新说明", stages: [] }),
+      body: JSON.stringify({ version: before.version, name: "新名字", description: "新说明", stages: [] }),
     }));
     expect(patched.status).toBe(400);
     const after = await (await desk.app.request(`http://localhost/api/templates/${before.id}`, authed(auth))).json();
@@ -320,7 +322,7 @@ describe("workflow human API", () => {
     const project = await (await jsonRequest(desk, auth, "/api/projects", { name: "空默认" })).json();
     const bound = await desk.app.request(`http://localhost/api/projects/${project.project.id}`, authed(auth, {
       method: "PATCH",
-      body: JSON.stringify({ defaultTemplateId: "tpl_empty" }),
+      body: JSON.stringify({ version: project.project.version, defaultTemplateId: "tpl_empty" }),
     }));
     expect(bound.status).toBe(400);
     const created = await jsonRequest(desk, auth, "/api/tasks", { projectId: project.project.id, title: "不能用空模板", templateId: "tpl_empty" });
@@ -495,7 +497,7 @@ describe("workflow human API", () => {
     })).json();
     const id = created.template.id as string;
     const before = await (await desk.app.request(`http://localhost/api/templates/${id}`, authed(auth))).json();
-    const racing = gatedJson({ name: "复活" });
+    const racing = gatedJson({ version: created.template.version, name: "复活" });
     const patching = desk.app.request(`http://localhost/api/templates/${id}`, authed(auth, {
       method: "PATCH",
       body: racing.body,
@@ -570,7 +572,7 @@ describe("workflow human API", () => {
       relation: "relates_to",
     })).json();
 
-    const renaming = gatedJson({ name: "新项目名" });
+    const renaming = gatedJson({ version: project.project.version, name: "新项目名" });
     const projectPatch = desk.app.request(`http://localhost/api/projects/${project.project.id}`, authed(auth, {
       method: "PATCH",
       body: renaming.body,
@@ -584,8 +586,18 @@ describe("workflow human API", () => {
     expect(removedTemplate.status).toBe(200);
     renaming.release();
     const renamed = await projectPatch;
-    expect(renamed.status).toBe(200);
-    const projectAfter = await renamed.json();
+    expect(renamed.status).toBe(409);
+    expect(desk.store.tasks.getProject(project.project.id)).toMatchObject({
+      name: "原项目",
+      default_template_id: null,
+      version: 1,
+    });
+    const retried = await desk.app.request(`http://localhost/api/projects/${project.project.id}`, authed(auth, {
+      method: "PATCH",
+      body: JSON.stringify({ version: 1, name: "新项目名" }),
+    }));
+    expect(retried.status).toBe(200);
+    const projectAfter = await retried.json();
     expect(projectAfter.project.name).toBe("新项目名");
     expect(projectAfter.project.defaultTemplateId).toBeNull();
 

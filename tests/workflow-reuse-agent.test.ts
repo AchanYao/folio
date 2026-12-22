@@ -2,7 +2,7 @@ import { setImmediate } from "node:timers/promises";
 import { afterEach, expect, it, vi } from "vitest";
 import type { NormalizedAgent } from "@shared/dto/connection.js";
 import { finishFromWait } from "../server/paseo/official.js";
-import { authed, boot, catalogConnectionFor, cleanup, expectedReusePrompt, login, sampleAgent } from "./helpers.js";
+import { authed, boot, catalogConnectionFor, cleanup, expectedReusePrompt, login, sampleAgent, withStoredMcpVersion, withStoredVersion } from "./helpers.js";
 
 const opened: Awaited<ReturnType<typeof boot>>[] = [];
 afterEach(async () => {
@@ -20,8 +20,11 @@ async function setup(reuseStageAgent = true, stages?: object[], policy = {}, inj
   const connectionId = catalogConnectionFor(store);
   session.holdWaits = true;
   await bridge.watch(connectionId);
-  const request = (path: string, method: string, body?: unknown) => app.request(`http://localhost/api${path}`,
-    authed(auth, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }));
+  const request = (path: string, method: string, body?: unknown) => {
+    const payload = withStoredVersion(store, method, `/api${path}`, body);
+    return app.request(`http://localhost/api${path}`,
+      authed(auth, { method, ...(payload === undefined ? {} : { body: JSON.stringify(payload) }) }));
+  };
   if (!inject) expect((await request(`/connections/${connectionId}`, "PATCH", { injectFolioMcp: false })).status).toBe(200);
   const { project } = await (await request("/projects", "POST", { name: "复用", defaultConnectionId: connectionId, defaultCwd: "/repo" })).json();
   const { template } = await (await request("/templates", "POST", { name: "复用", catalogConnectionId: connectionId, reuseStageAgent, ...policy,
@@ -37,7 +40,7 @@ async function setup(reuseStageAgent = true, stages?: object[], policy = {}, inj
   const mcp = async (name: string, args: object = {}, bearer = token) => {
     const response = await app.request("http://localhost/api/agent/v1/mcp", {
       method: "POST", headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: withStoredMcpVersion(store, name, args) } }),
     });
     return { status: response.status, body: await response.json() };
   };

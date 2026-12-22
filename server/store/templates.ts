@@ -23,6 +23,7 @@ export type WorkflowTemplateRow = {
   archive_agent_on_stage_deliver: number;
   archive_workspace_on_workflow_complete: number;
   reuse_stage_agent: number;
+  version: number;
   created_at: string;
   updated_at: string;
 };
@@ -100,6 +101,9 @@ export const STAGE_CONFIG_COLUMNS = [
 ] as const satisfies readonly (keyof WorkflowStageInput & keyof WorkflowStageRow)[];
 
 type WorkflowPolicyInput = Partial<Pick<WorkflowTemplateRow, "archive_agent_on_stage_deliver" | "archive_workspace_on_workflow_complete" | "reuse_stage_agent">>;
+type WorkflowTemplateInsert = Omit<WorkflowTemplateRow, keyof WorkflowPolicyInput | "version"> & WorkflowPolicyInput & { version?: number };
+
+const STANDARD_TEMPLATE_RESEED_FLOOR_KEY = "template.reseed_floor.tpl_standard_workflow";
 
 /** Workflow templates and their stage definitions. */
 export class TemplatesStore {
@@ -116,13 +120,14 @@ export class TemplatesStore {
     return (this.db.prepare("SELECT * FROM workflow_templates WHERE id = ?").get(id) as WorkflowTemplateRow | undefined) ?? null;
   }
 
-  insertWorkflowTemplate(row: Omit<WorkflowTemplateRow, keyof WorkflowPolicyInput> & WorkflowPolicyInput, stages?: WorkflowStageInput[], audit?: TemplateChangeAudit): void {
+  insertWorkflowTemplate(row: WorkflowTemplateInsert, stages?: WorkflowStageInput[], audit?: TemplateChangeAudit): void {
     const tx = this.db.transaction(() => {
+      const version = row.version ?? 0;
       this.db
         .prepare(`INSERT INTO workflow_templates(id, name, description, catalog_connection_id, max_rejects, reject_limit_prompt, created_at, updated_at,
-          archive_agent_on_stage_deliver, archive_workspace_on_workflow_complete, reuse_stage_agent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          archive_agent_on_stage_deliver, archive_workspace_on_workflow_complete, reuse_stage_agent, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(row.id, row.name, row.description, row.catalog_connection_id, row.max_rejects, row.reject_limit_prompt, row.created_at, row.updated_at,
-          row.archive_agent_on_stage_deliver ?? 0, row.archive_workspace_on_workflow_complete ?? 0, row.reuse_stage_agent ?? 0);
+          row.archive_agent_on_stage_deliver ?? 0, row.archive_workspace_on_workflow_complete ?? 0, row.reuse_stage_agent ?? 0, version);
       if (stages) this.insertWorkflowStageRows(row.id, stages, row.updated_at);
       if (audit) this.audit.insert("workflow_template.created", { id: row.id, name: row.name }, audit.actor, audit.affected({ before: null, after: { row, stages: this.listWorkflowStages(row.id) } }), row.created_at);
     });
@@ -137,6 +142,7 @@ export class TemplatesStore {
       catalog_connection_id?: string | null;
       max_rejects?: number;
       reject_limit_prompt?: string;
+      expected_version?: number;
       updated_at: string;
       stages?: WorkflowStageInput[] | null;
     } & WorkflowPolicyInput, audit?: TemplateChangeAudit): WorkflowTemplateRow | null {
@@ -144,6 +150,9 @@ export class TemplatesStore {
     const tx = this.db.transaction(() => {
       const current = this.getWorkflowTemplate(id);
       if (!current) return;
+      if (patch.expected_version !== undefined && current.version !== patch.expected_version) {
+        throw httpError(409, "conflict", "template.version_conflict");
+      }
       const beforeStages = audit ? this.listWorkflowStages(id) : null;
       // A second save, even with identical content within one millisecond, invalidates outstanding previews.
       const previous = Date.parse(current.updated_at);
@@ -166,7 +175,7 @@ export class TemplatesStore {
       }
       this.db
         .prepare(`UPDATE workflow_templates SET name = ?, description = ?, catalog_connection_id = ?, max_rejects = ?, reject_limit_prompt = ?, updated_at = ?,
-          archive_agent_on_stage_deliver = ?, archive_workspace_on_workflow_complete = ?, reuse_stage_agent = ? WHERE id = ?`)
+          archive_agent_on_stage_deliver = ?, archive_workspace_on_workflow_complete = ?, reuse_stage_agent = ?, version = version + 1 WHERE id = ?`)
         .run(
           patch.name === undefined ? current.name : patch.name,
           patch.description === undefined ? current.description : patch.description,
@@ -199,7 +208,7 @@ export class TemplatesStore {
       if (!current) return;
       const now = new Date().toISOString();
       const references = this.templateReferences(id);
-      this.db.prepare("UPDATE projects SET default_template_id = NULL, updated_at = ? WHERE default_template_id = ?").run(now, id);
+      this.db.prepare("UPDATE projects SET default_template_id = NULL, version = version + 1, updated_at = ? WHERE default_template_id = ?").run(now, id);
       this.db.prepare("UPDATE event_sources SET default_template_id = NULL, updated_at = ? WHERE default_template_id = ?").run(now, id);
       const readRules = this.db.prepare("SELECT routing_rules_json FROM event_sources WHERE id = ?");
       const writeRules = this.db.prepare("UPDATE event_sources SET routing_rules_json = ?, updated_at = ? WHERE id = ?");
@@ -209,6 +218,11 @@ export class TemplatesStore {
         const stripped = stripTemplateIdFromRules(row.routing_rules_json, id);
         if (!stripped) continue;
         writeRules.run(stripped.json, now, source.id);
+      }
+      if (id === STANDARD_TEMPLATE_ID) {
+        const nextFloor = Math.max(this.readReseedFloor(STANDARD_TEMPLATE_RESEED_FLOOR_KEY), current.version + 1);
+        this.db.prepare("INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+          .run(STANDARD_TEMPLATE_RESEED_FLOOR_KEY, String(nextFloor));
       }
       this.db.prepare("DELETE FROM workflow_templates WHERE id = ?").run(id);
       const affected = {
@@ -289,18 +303,27 @@ export class TemplatesStore {
       .all(templateId) as { id: string }[]).map(({ id }) => id);
   }
 
-  insertWorkflowTemplateIfAbsent(row: Omit<WorkflowTemplateRow, keyof WorkflowPolicyInput>, stages: WorkflowStageInput[]): boolean {
+  insertWorkflowTemplateIfAbsent(row: Omit<WorkflowTemplateRow, keyof WorkflowPolicyInput | "version"> & { version?: number }, stages: WorkflowStageInput[]): boolean {
     let created = false;
     const tx = this.db.transaction(() => {
+      const floor = row.id === STANDARD_TEMPLATE_ID ? this.readReseedFloor(STANDARD_TEMPLATE_RESEED_FLOOR_KEY) : 0;
+      const version = Math.max(row.version ?? 0, floor);
       const info = this.db
-        .prepare("INSERT OR IGNORE INTO workflow_templates(id, name, description, catalog_connection_id, max_rejects, reject_limit_prompt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(row.id, row.name, row.description, row.catalog_connection_id, row.max_rejects, row.reject_limit_prompt, row.created_at, row.updated_at);
+        .prepare("INSERT OR IGNORE INTO workflow_templates(id, name, description, catalog_connection_id, max_rejects, reject_limit_prompt, version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(row.id, row.name, row.description, row.catalog_connection_id, row.max_rejects, row.reject_limit_prompt, version, row.created_at, row.updated_at);
       if (info.changes !== 1) return;
       this.insertWorkflowStageRows(row.id, stages, row.updated_at);
       created = true;
     });
-    tx();
+    tx.immediate();
     return created;
+  }
+
+  private readReseedFloor(key: string): number {
+    const row = this.db.prepare("SELECT value FROM settings WHERE key = ?").get(key) as { value: string } | undefined;
+    if (!row || !/^\d+$/.test(row.value)) return 0;
+    const parsed = Number(row.value);
+    return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : 0;
   }
 
   private insertWorkflowStageRows(templateId: string, stages: WorkflowStageInput[], timestamp: string, preserveIds = false): void {

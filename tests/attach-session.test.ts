@@ -4,7 +4,7 @@ import type { StageRunDto, WorkflowTemplateDto } from "../shared/dto/workflow.js
 import type { TaskDto } from "../shared/dto/task.js";
 import { FOLIO_LANGUAGE_HEADER } from "../shared/dto/common.js";
 import type { OpenedFolio } from "../server/open.js";
-import { authed, bindRunToken, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, login, sampleAgent } from "./helpers.js";
+import { authed, bindRunToken, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, login, sampleAgent, withStoredVersion } from "./helpers.js";
 
 const desks: Array<OpenedFolio & { root: string }> = [];
 afterEach(async () => {
@@ -26,7 +26,7 @@ async function setup(options?: { cwd?: string; maxConcurrency?: number; archiveW
   desk.session.holdWaits = true;
   await desk.bridge.watch(connectionId);
   const request = (method: string, path: string, body?: unknown, headers?: Record<string, string>) => desk.app.request(`http://localhost${path}`, authed(auth, {
-    method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+    method, headers, body: body === undefined ? undefined : JSON.stringify(withStoredVersion(desk.store, method, path, body)),
   }));
   const projectId = (await (await request("POST", "/api/projects", {
     name: "游离关联", defaultConnectionId: connectionId, defaultCwd: options?.cwd ?? "/repo", maxConcurrency: options?.maxConcurrency ?? 0,

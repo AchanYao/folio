@@ -157,7 +157,7 @@ it("renders the import preview and a live language switch without rewriting the 
   const project = {
     id: "prj_follow", name: "Follow-up", summary: "", defaultTemplateId: null, defaultConnectionId: null, defaultCwd: "",
     defaultModelCandidates: [], defaultPromptTemplate: "",
-    maxConcurrency: 0, worktreeBase: null, worktreeEnabled: true, createdAt: now, updatedAt: now, counts, isDefault: true,
+    maxConcurrency: 0, worktreeBase: null, worktreeEnabled: true, version: 0, createdAt: now, updatedAt: now, counts, isDefault: true,
   } satisfies ProjectDto;
   const agentSchedule: ScheduleDetailDto = {
     ...schedule, target: { type: "agent", agentId: "agt_target" },

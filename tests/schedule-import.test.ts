@@ -3,7 +3,7 @@ import type { ScheduleRunDto, ScheduleRunTaskPreviewDto, ScheduleRunTaskResultDt
 import type { TaskDto } from "@shared/dto/task.js";
 import type { OpenedFolio } from "../server/open.js";
 import type { ScheduleRecordRaw, ScheduleRunRaw } from "../server/paseo/schedule-session.js";
-import { authed, bindRunToken, boot, cleanup, FakeSession, login } from "./helpers.js";
+import { authed, bindRunToken, boot, cleanup, FakeSession, login, withStoredRpcVersion, withStoredVersion } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -565,21 +565,23 @@ function human(
   body?: unknown,
   csrf = false,
 ): Promise<Response> {
+  const payload = withStoredVersion(desk.store, method, pathname, body);
   const headers = new Headers(authed(auth).headers);
   if (!csrf && method === "GET") headers.delete("x-desk-csrf");
-  if (body !== undefined) headers.set("content-type", "application/json");
+  if (payload !== undefined) headers.set("content-type", "application/json");
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, {
     method,
     headers,
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
   }));
 }
 
 function agent(desk: OpenedFolio, token: string, method: string, pathname: string, body?: unknown): Promise<Response> {
+  const payload = withStoredVersion(desk.store, method, pathname, body);
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, {
     method,
-    headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    headers: { authorization: `Bearer ${token}`, ...(payload === undefined ? {} : { "content-type": "application/json" }) },
+    ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
   }));
 }
 
@@ -593,7 +595,7 @@ async function rpc(desk: OpenedFolio, token: string, method: string, params: Rec
   const response = await desk.app.request("http://localhost/api/agent/v1/mcp", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: withStoredRpcVersion(desk.store, method, params) }),
   });
   return response.json() as Promise<{ result?: { tools?: Array<{ name: string }> } }>;
 }

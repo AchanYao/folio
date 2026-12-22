@@ -116,13 +116,14 @@ export class ConnectionsStore {
   deleteConnection(id: string): void {
     const run = () => {
       const taskIds = this.hooks?.listOpenRunTaskIds(id) ?? [];
-      this.db.prepare("UPDATE workflow_templates SET catalog_connection_id = NULL WHERE catalog_connection_id = ?").run(id);
+      const now = new Date().toISOString();
+      this.db.prepare("UPDATE workflow_templates SET catalog_connection_id = NULL, version = version + 1, updated_at = ? WHERE catalog_connection_id = ?").run(now, id);
       this.db.prepare("DELETE FROM paseo_workspace_label_state WHERE connection_id = ?").run(id);
       this.db.prepare("DELETE FROM connections WHERE id = ?").run(id);
       if (taskIds.length > 0) this.hooks?.reconcileTasks(taskIds);
     };
     if (this.hooks) this.hooks.transaction(run);
-    else this.db.transaction(run)();
+    else this.db.transaction(run).immediate();
   }
 
   replaceObservations(connectionId: string, rows: ObservationRow[]): void {

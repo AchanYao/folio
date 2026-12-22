@@ -11,7 +11,7 @@ import type { WorkflowTemplateDto } from "../shared/dto/workflow.js";
 const sameName: WorkflowTemplateDto = {
   id: "tpl_existing", name: "同名模板", description: "原模板说明", catalogConnectionId: null,
   maxRejects: 3, rejectLimitPrompt: "", archiveAgentOnStageDeliver: false, archiveWorkspaceOnWorkflowComplete: false,
-  reuseStageAgent: false, stages: [], createdAt: "", updatedAt: "",
+  reuseStageAgent: false, version: 0, stages: [], createdAt: "", updatedAt: "",
 };
 const template = {
   name: sameName.name, description: "导入的说明", maxRejects: 6, rejectLimitPrompt: "进口引导",

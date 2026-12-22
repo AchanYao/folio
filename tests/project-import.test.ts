@@ -84,7 +84,7 @@ describe("paseo project import", () => {
 
     const renamed = await desk.app.request(`http://localhost/api/projects/${imported.project.id}`, authed(auth, {
       method: "PATCH",
-      body: JSON.stringify({ name: "改名后的" }),
+      body: JSON.stringify({ name: "改名后的", version: imported.project.version }),
     }));
     expect(renamed.status).toBe(200);
 
@@ -208,10 +208,10 @@ async function errorOf(response: Response): Promise<{ code: string; message: str
   return { code: body.error.code, message: body.error.message };
 }
 
-async function readProject(response: Response): Promise<{ project: { id: string; name: string; summary: string; defaultTemplateId: string | null; defaultConnectionId: string | null; defaultCwd: string; maxConcurrency: number; schedulingPolicy: string; worktreeBase: string | null; worktreeEnabled: boolean } }> {
+async function readProject(response: Response): Promise<{ project: { id: string; name: string; summary: string; defaultTemplateId: string | null; defaultConnectionId: string | null; defaultCwd: string; maxConcurrency: number; schedulingPolicy: string; worktreeBase: string | null; worktreeEnabled: boolean; version: number } }> {
   const body = await response.json() as { project?: { id: string } };
   if (!body.project?.id) throw new Error("missing project");
-  return body as { project: { id: string; name: string; summary: string; defaultTemplateId: string | null; defaultConnectionId: string | null; defaultCwd: string; maxConcurrency: number; schedulingPolicy: string; worktreeBase: string | null; worktreeEnabled: boolean } };
+  return body as { project: { id: string; name: string; summary: string; defaultTemplateId: string | null; defaultConnectionId: string | null; defaultCwd: string; maxConcurrency: number; schedulingPolicy: string; worktreeBase: string | null; worktreeEnabled: boolean; version: number } };
 }
 
 async function readProjectList(response: Response): Promise<{ projects: Array<{ id: string; name: string; defaultCwd: string; defaultConnectionId: string | null }> }> {

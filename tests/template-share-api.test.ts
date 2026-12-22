@@ -167,7 +167,7 @@ it("imports a full 1 MiB export even when the reviewed template draft is larger"
   expect(imported.catalogConnectionId).toBe(targetHost.id);
   expect(imported.stages.map(({ promptTemplate }) => promptTemplate)).toEqual(stages.map(({ promptTemplate }) => promptTemplate));
 
-  const edit = { ...confirm, stages: confirm.stages.map((stage, index) => ({ ...stage, id: imported.stages[index]!.id })) };
+  const edit = { ...confirm, version: imported.version, stages: confirm.stages.map((stage, index) => ({ ...stage, id: imported.stages[index]!.id })) };
   const editPath = `/templates/${imported.id}`;
   const patch = (body: string) => target.send(editPath, authed(target.auth, { method: "PATCH", body }));
   const updated = await result<{ template: WorkflowTemplateDto }>(await patch(JSON.stringify(edit)), 200);

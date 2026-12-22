@@ -5,7 +5,7 @@ import { afterEach, expect, it } from "vitest";
 import type { OpenedFolio } from "../server/open.js";
 import { openFolio } from "../server/open.js";
 import type { CreateAgentOptions } from "../server/paseo/official.js";
-import { authed, catalogConnectionFor, cleanup, FakeSession, fixturePassphrase, login, sampleAgent } from "./helpers.js";
+import { authed, catalogConnectionFor, cleanup, FakeSession, fixturePassphrase, login, sampleAgent, withStoredVersion } from "./helpers.js";
 
 const opened: Array<OpenedFolio & { root: string }> = [];
 
@@ -58,9 +58,10 @@ async function boot(session: FakeSession): Promise<OpenedFolio & { root: string;
 }
 
 function json(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown): Promise<Response> {
+  const payload = withStoredVersion(desk.store, method, pathname, body);
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, {
     method,
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
   })));
 }
 

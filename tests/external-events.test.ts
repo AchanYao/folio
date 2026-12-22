@@ -13,7 +13,7 @@ import { openFolio } from "../server/open.js";
 import { onFolioEvent } from "../server/events/bus.js";
 import { readBoundedBody } from "../server/http-body.js";
 import { HttpError } from "../server/errors.js";
-import { fixturePassphrase, authed, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { fixturePassphrase, authed, catalogConnectionFor, cleanup, FakeSession, login, withStoredVersion } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -1037,7 +1037,7 @@ function human(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method
   return Promise.resolve(
     desk.app.request(
       `http://localhost${pathname}`,
-      authed(auth, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }),
+      authed(auth, { method, ...(body === undefined ? {} : { body: JSON.stringify(withStoredVersion(desk.store, method, pathname, body)) }) }),
     ),
   );
 }
@@ -1050,7 +1050,7 @@ function agent(desk: OpenedFolio, token: string, method: string, pathname: strin
         authorization: `Bearer ${token}`,
         ...(body === undefined ? {} : { "content-type": "application/json" }),
       },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      ...(body === undefined ? {} : { body: JSON.stringify(withStoredVersion(desk.store, method, pathname, body)) }),
     }),
   );
 }

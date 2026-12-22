@@ -113,10 +113,10 @@ it("records create, import update, and keeps the audit readable", async () => {
   const desk = await instance();
   const created = await (await desk.post("/templates", { ...portable, stages: [{ ...stage, kind: "human_only", promptTemplate: "验收" }] })).json() as { template: { id: string } };
   const yaml = await textOf(await desk.post(`/templates/${created.template.id}/export?format=yaml`), 200);
-  const preview = await (await desk.post(`/templates/import/preview?targetTemplateId=${created.template.id}`, yaml.replace("name: 代码化模板", "name: 导入名"))).json() as { template: { name: string; stages: unknown[] } };
+  const preview = await (await desk.post(`/templates/import/preview?targetTemplateId=${created.template.id}`, yaml.replace("name: 代码化模板", "name: 导入名"))).json() as { template: { name: string; stages: unknown[] }; target: { version: number } };
   const patched = await desk.send(`/templates/${created.template.id}`, authed(desk.auth, {
     method: "PATCH",
-    body: JSON.stringify({ name: preview.template.name, stages: preview.template.stages, auditOrigin: "import" }),
+    body: JSON.stringify({ name: preview.template.name, stages: preview.template.stages, auditOrigin: "import", version: preview.target.version }),
   }));
   expect(patched.status).toBe(200);
   const audits = await (await desk.send(`/templates/${created.template.id}/audits`, authed(desk.auth))).json() as { audits: Array<{ action: string; origin: string; actorName: string }> };

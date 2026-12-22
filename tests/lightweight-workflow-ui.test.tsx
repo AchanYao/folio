@@ -33,7 +33,7 @@ function project(partial: Partial<ProjectDto> & { id: string; name: string }): P
   return {
     summary: "", isDefault: false, defaultTemplateId: null, defaultConnectionId: null, defaultCwd: "",
     defaultModelCandidates: [], defaultPromptTemplate: "", maxConcurrency: 0, worktreeBase: null,
-    worktreeEnabled: true, createdAt: date, updatedAt: date, counts, ...partial,
+    worktreeEnabled: true, version: 0, createdAt: date, updatedAt: date, counts, ...partial,
   };
 }
 
@@ -51,7 +51,7 @@ function stage(templateId: string, position: number): WorkflowStageDto {
 function template(id: string, name: string, stageCount: number): WorkflowTemplateDto {
   return {
     id, name, description: "", catalogConnectionId: null, maxRejects: 3, rejectLimitPrompt: "",
-    archiveAgentOnStageDeliver: false, archiveWorkspaceOnWorkflowComplete: false, reuseStageAgent: false,
+    archiveAgentOnStageDeliver: false, archiveWorkspaceOnWorkflowComplete: false, reuseStageAgent: false, version: 0,
     createdAt: date, updatedAt: date,
     stages: Array.from({ length: stageCount }, (_, index) => stage(id, index)),
   };

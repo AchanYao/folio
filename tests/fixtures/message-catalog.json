@@ -7280,6 +7280,10 @@
     "有候选项不在目标宿主机目录中，请核对或替换。",
     "Some candidates are not in the target host catalog. Check or replace them."
   ],
+  "templateImportVersionConflict": [
+    "目标模板已被其他地方修改，过期差异已清空。请重新点击「核对模板」预览最新差异后再确认更新。",
+    "The target template was changed elsewhere, so the outdated diff was cleared. Click Review template again to preview the latest diff before confirming."
+  ],
   "templateImported": [
     "已导入为新模板",
     "Imported as a new template"

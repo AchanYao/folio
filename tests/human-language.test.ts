@@ -73,7 +73,8 @@ it("localizes project defaults and MCP-injection validation on creation and upda
   ] as const) {
     for (const [method, url] of [["POST", route], ["PATCH", `${route}/${id}`]] as const) {
       for (const language of ["en", "zh-CN", undefined]) {
-        const response = await send(method, url, { ...fields, [label]: 123 }, language);
+        const payload = method === "PATCH" && route === "projects" ? { version: 0, ...fields, [label]: 123 } : { ...fields, [label]: 123 };
+        const response = await send(method, url, payload, language);
         expect(response.status, `${method} ${label} ${language}`).toBe(400);
         expect(await response.json()).toEqual({ error: {
           code: "bad_field", message: language === "en" ? en : zh,

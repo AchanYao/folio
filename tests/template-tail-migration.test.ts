@@ -3,7 +3,7 @@ import { readStageRuns } from "../server/api/agent/ops.js";
 import { migrateTemplateTasks, planTemplateTaskMigration } from "../server/domain/template-batch-migration.js";
 import type { OpenedFolio } from "../server/open.js";
 import type { TaskTemplateMigrationPreview, WorkflowStageDto } from "../shared/dto/workflow.js";
-import { authed, bindRunToken, bindTaskSnapshot, boot, cleanup, login } from "./helpers.js";
+import { authed, bindRunToken, bindTaskSnapshot, boot, cleanup, login, withStoredVersion } from "./helpers.js";
 
 const opened: (OpenedFolio & { root: string })[] = [];
 const human = { kind: "human_only" as const, autoAdvance: false, promptTemplate: "" };
@@ -19,9 +19,12 @@ async function open(agent = false) {
   const desk = await boot();
   opened.push(desk);
   const auth = await login(desk.app, desk.passphrase);
-  const request = (path: string, method = "GET", body?: unknown) => desk.app.request(`http://localhost/api${path}`, authed(auth, {
-    method, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  }));
+  const request = (path: string, method = "GET", body?: unknown) => {
+    const payload = withStoredVersion(desk.store, method, `/api${path}`, body);
+    return desk.app.request(`http://localhost/api${path}`, authed(auth, {
+      method, ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
+    }));
+  };
   let connectionId: string | undefined;
   if (agent) {
     desk.session.holdWaits = true;

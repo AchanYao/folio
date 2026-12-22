@@ -6,7 +6,7 @@ import type { StageRunRow } from "../server/store/stage-runs.js";
 import { hashToken } from "../server/crypto.js";
 import { WorkflowEngine } from "../server/domain/workflow/engine.js";
 import type { OpenedFolio } from "../server/open.js";
-import { authed, boot, catalogConnectionFor, cleanup, expectedReusePrompt, FakeSession, login } from "./helpers.js";
+import { authed, boot, catalogConnectionFor, cleanup, expectedReusePrompt, FakeSession, login, withStoredMcpVersion, withStoredVersion } from "./helpers.js";
 
 const human = { kind: "human", name: "Owner" } as const;
 type RunningDesk = OpenedFolio & { root: string; passphrase: string; session: FakeSession };
@@ -51,8 +51,11 @@ async function setup(options: {
   const connectionId = catalogConnectionFor(store);
   session.holdWaits = true;
   await bridge.watch(connectionId);
-  const request = (path: string, method: string, body?: unknown) => app.request(`http://localhost/api${path}`,
-    authed(auth, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }));
+  const request = (path: string, method: string, body?: unknown) => {
+    const payload = withStoredVersion(store, method, `/api${path}`, body);
+    return app.request(`http://localhost/api${path}`,
+      authed(auth, { method, ...(payload === undefined ? {} : { body: JSON.stringify(payload) }) }));
+  };
   const inject = options.inject !== false;
   if (!inject) expect((await request(`/connections/${connectionId}`, "PATCH", { injectFolioMcp: false })).status).toBe(200);
   const { project } = await (await request("/projects", "POST", { name: "复用", defaultConnectionId: connectionId, defaultCwd: "/repo" })).json();
@@ -76,7 +79,7 @@ async function setup(options: {
   const mcp = async (name: string, args: object = {}, bearer?: string) => {
     const response = await app.request("http://localhost/api/agent/v1/mcp", {
       method: "POST", headers: { authorization: `Bearer ${bearer ?? ""}`, "content-type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: withStoredMcpVersion(store, name, args) } }),
     });
     return { status: response.status, body: await response.json() };
   };

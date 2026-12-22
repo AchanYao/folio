@@ -4,7 +4,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { SHARE_HEADER } from "../shared/share-link.js";
-import { authed, bindRunToken, boot, catalogConnectionFor, cleanup, FakeSession, fixturePassphrase, login } from "./helpers.js";
+import { authed, bindRunToken, boot, catalogConnectionFor, cleanup, FakeSession, fixturePassphrase, login, withStoredRpcVersion, withStoredVersion } from "./helpers.js";
 import { openFolio, type OpenedFolio } from "../server/open.js";
 
 const opened: Array<{ root: string; close(): Promise<void> }> = [];
@@ -356,17 +356,19 @@ async function stageToken(desk: OpenedFolio, auth: { cookie: string; csrf: strin
 }
 
 function json(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown) {
+  const payload = withStoredVersion(desk.store, method, pathname, body);
   return desk.app.request(`http://localhost${pathname}`, authed(auth, {
     method,
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
   }));
 }
 
 function agentJson(desk: OpenedFolio, token: string, method: string, pathname: string, body?: unknown) {
+  const payload = withStoredVersion(desk.store, method, pathname, body);
   return desk.app.request(`http://localhost${pathname}`, {
     method,
-    headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    headers: { authorization: `Bearer ${token}`, ...(payload === undefined ? {} : { "content-type": "application/json" }) },
+    ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
   });
 }
 
@@ -374,7 +376,7 @@ async function rpc(desk: OpenedFolio, token: string, method: string, params: unk
   const response = await desk.app.request("http://localhost/api/agent/v1/mcp", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: withStoredRpcVersion(desk.store, method, params) }),
   });
   return response.json() as Promise<unknown>;
 }

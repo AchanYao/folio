@@ -37,7 +37,14 @@ export function previewTaskTemplateMigration(
   return store.db.transaction(() => planMigration(store, taskId, language, options?.includeTranslations !== false).preview)();
 }
 
-export function migrateTaskTemplate(store: FolioStore, taskId: string, planToken: unknown, actor: PatchActor, rawScope?: unknown): { task: TaskRow; stages: TaskStageRow[] } {
+export function migrateTaskTemplate(
+  store: FolioStore,
+  taskId: string,
+  planToken: unknown,
+  actor: PatchActor,
+  rawScope?: unknown,
+  options?: { expectedTemplateVersion?: number },
+): { task: TaskRow; stages: TaskStageRow[] } {
   rejectMigrationScope(rawScope);
   if (typeof planToken !== "string" || planToken.length > 128 || !planToken.trim()) {
     throw httpError(400, "bad_field", "template.plan_token");
@@ -45,6 +52,10 @@ export function migrateTaskTemplate(store: FolioStore, taskId: string, planToken
   return store.transaction(() => {
     const task = store.tasks.getTask(taskId);
     if (!task) throw httpError(404, "not_found", "task.not_found");
+    if (options?.expectedTemplateVersion !== undefined) {
+      const tpl = task.template_id ? store.templates.getWorkflowTemplate(task.template_id) : null;
+      if (!tpl || tpl.version !== options.expectedTemplateVersion) throw stalePlan();
+    }
     const plan = planMigration(store, taskId, "zh-CN");
     const hard = plan.preview.blockingReasons.find((reason) => reason.code === "migration_task_closed" || reason.code === "migration_task_completed" || reason.code === "migration_not_bound" || reason.code === "migration_template_unavailable");
     if (hard) throw new HttpError(409, hard.code, hard.message, undefined, hard.messageByLanguage?.en ?? hard.message);
@@ -140,7 +151,7 @@ function planMigration(store: FolioStore, taskId: string, language?: FolioLangua
   const skips = dedupeSkips(built.skips);
   const hasChanges = built.ops.length > 0;
   const blocked = hasChanges ? [] : skips.length ? skips : [{ code: "migration_no_changes", text: copy("当前任务已是最新模板快照，无需迁移。", "This task already uses the latest template snapshot. No migration is needed.") }];
-  const token = hasChanges ? `wp1_${createHash("sha256").update(JSON.stringify([fingerprint(store, task, previous, runs, template.id, template.updated_at, next), built.ops])).digest("hex")}` : null;
+  const token = hasChanges ? `wp1_${createHash("sha256").update(JSON.stringify([fingerprint(store, task, previous, runs, template.id, template.version, template.updated_at, next), built.ops])).digest("hex")}` : null;
   return {
     ops: built.ops, token,
     preview: previewOf(task, {
@@ -514,14 +525,14 @@ function alignStages(previous: TaskStageRow[], next: WorkflowStageRow[], removed
   return { mapping, ambiguous, blockedTemplateIds };
 }
 
-function fingerprint(store: FolioStore, task: TaskRow, previous: TaskStageRow[], runs: StageRunRow[], templateId: string, templateUpdatedAt: string, next: WorkflowStageRow[]) {
+function fingerprint(store: FolioStore, task: TaskRow, previous: TaskStageRow[], runs: StageRunRow[], templateId: string, templateVersion: number, templateUpdatedAt: string, next: WorkflowStageRow[]) {
   const project = store.tasks.getProject(task.project_id);
   const links = store.tasks.listTaskLinks(task.id).filter((link) => link.source_task_id === task.id && link.relation === "blocks");
   return {
     task: [task.status, task.workflow_state, task.current_stage_id, task.current_run_id, task.closed_at, task.auto_reject_count, task.max_rejects, task.reject_limit_prompt,
       task.archive_agent_on_stage_deliver, task.archive_workspace_on_workflow_complete, task.reuse_stage_agent, task.template_id, task.worktree_enabled],
     stages: previous.map((stage) => [stage.id, stage.position, stage.status, stage.source_stage_id, ...STAGE_CONFIG_COLUMNS.map((column) => stage[column]), stage.previous_agent_stage_id, stage.carried_workspace_run_id]),
-    template: [templateId, templateUpdatedAt, next.map((stage) => [stage.id, stage.position, ...STAGE_CONFIG_COLUMNS.map((column) => stage[column])])],
+    template: [templateId, templateVersion, templateUpdatedAt, next.map((stage) => [stage.id, stage.position, ...STAGE_CONFIG_COLUMNS.map((column) => stage[column])])],
     links: links.map((link) => [link.id, link.unlock_stage_id, link.target_task_id]),
     project: [project?.default_connection_id ?? null, project?.default_cwd ?? null, project?.worktree_enabled ?? null],
     runs: runs.map((run) => [run.id, run.task_stage_id, run.status, run.unreconciled_nonce, run.paseo_unreachable_at]),

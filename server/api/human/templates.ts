@@ -23,13 +23,12 @@ import { text } from "../../http/validate.js";
 import { requestLanguage } from "../../i18n.js";
 import { presentTemplate } from "../present.js";
 import type { FolioStore } from "../../store/index.js";
-import { seedStandardWorkflowTemplate, type WorkflowTemplateRow } from "../../store/templates.js";
-import { auditOriginOf, templateChangeAudit } from "../../template-change.js";
+import { seedStandardWorkflowTemplate } from "../../store/templates.js";
+import { auditOriginOf, templateChangeAudit, updateWorkflowTemplateFromBody } from "../../template-change.js";
 import { deletedTemplateOrThrow, type TemplateDeleteAudit } from "../../template-deletion.js";
 import { decodeShareBody, wantsYaml } from "../../template-document.js";
 import { previewTemplateImport } from "../../template-share-parse.js";
 import { importPreviewResponse } from "./template-share-preview.js";
-import { bindPortableStages } from "../../template-stage-bind.js";
 import { readStrictBody, requireHuman, type AppEnv } from "./context.js";
 
 function humanTemplateDeleteAudit(name: string): TemplateDeleteAudit {
@@ -95,7 +94,7 @@ export function mountHumanTemplatesApi(app: Hono<AppEnv>, opts: { store: FolioSt
     if (catalogConnectionId === null && templateNeedsCatalogConnection(stages)) {
       throw httpError(400, "catalog_connection_required", "template.catalog_connection_required");
     }
-    const created: WorkflowTemplateRow = {
+    const created = {
       id,
       name: text(body.name, "模板名", 1, 80),
       description: body.description === undefined ? "" : text(body.description, "模板说明", 0, 2000),
@@ -134,30 +133,9 @@ export function mountHumanTemplatesApi(app: Hono<AppEnv>, opts: { store: FolioSt
     const actor = requireHuman(c, opts.store);
     const id = c.req.param("id");
     const body = await readJsonObject(c.req.raw, MAX_TEMPLATE_DRAFT_BYTES, httpError(413, "too_large", "template.draft_too_large"));
-    const current = opts.store.templates.getWorkflowTemplate(id);
-    if (!current) throw httpError(404, "not_found", "template.not_found");
-    const stages = body.stages === undefined ? undefined : parseStages(bindPortableStages(opts.store.templates.listWorkflowStages(id), body.stages), { preserveIds: true });
-    const catalogConnectionId = body.catalogConnectionId === undefined ? undefined : parseCatalogConnectionId(opts.store, body.catalogConnectionId);
-    const effectiveStages = stages ?? opts.store.templates.listWorkflowStages(id);
-    const effectiveCatalog = catalogConnectionId === undefined ? current.catalog_connection_id : catalogConnectionId;
-    if (templateNeedsCatalogConnection(effectiveStages) && !effectiveCatalog) {
-      throw httpError(400, "catalog_connection_required", "template.catalog_connection_required");
-    }
-    const updated = opts.store.templates.updateWorkflowTemplate(id, {
-      name: body.name === undefined ? undefined : text(body.name, "模板名", 1, 80),
-      description: body.description === undefined ? undefined : text(body.description, "模板说明", 0, 2000),
-      catalog_connection_id: catalogConnectionId,
-      max_rejects: body.maxRejects === undefined ? undefined : maxRejectsOf(body.maxRejects),
-      reject_limit_prompt: body.rejectLimitPrompt === undefined ? undefined : rejectLimitPromptOf(body.rejectLimitPrompt),
-      archive_agent_on_stage_deliver: parseWorkflowFlag(body, "archiveAgentOnStageDeliver"),
-      archive_workspace_on_workflow_complete: parseWorkflowFlag(body, "archiveWorkspaceOnWorkflowComplete"),
-      reuse_stage_agent: parseWorkflowFlag(body, "reuseStageAgent"),
-      updated_at: new Date().toISOString(),
-      stages,
-    }, templateChangeAudit({
+    const updated = updateWorkflowTemplateFromBody(opts.store, id, body, templateChangeAudit({
       actorType: "human", actorName: actor.name, actorTokenId: null, entry: "human_rest",
-    }, auditOriginOf(body, "human_rest")));
-    if (!updated) throw httpError(404, "not_found", "template.not_found");
+    }, auditOriginOf(body, "human_rest")), { requireCatalogConnection: true });
     return c.json({ template: presentTemplate(opts.store, updated), promptCheck: checkTemplatePrompts(opts.store, updated) });
   });
 

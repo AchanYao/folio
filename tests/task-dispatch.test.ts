@@ -8,7 +8,7 @@ import type { OpenedFolio } from "../server/open.js";
 import { FolioStore } from "../server/store/index.js";
 import { buildTaskRow } from "../server/domain/tasks/factory.js";
 import { parseStages } from "../server/domain/templates/stages.js";
-import { authed, boot, cleanup, FakeSession, login } from "./helpers.js";
+import { authed, boot, cleanup, FakeSession, login, withStoredMcpVersion, withStoredVersion } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -879,17 +879,19 @@ async function createProject(
 }
 
 function send(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown): Promise<Response> {
+  const payload = withStoredVersion(desk.store, method, pathname, body);
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, {
     method,
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
   })));
 }
 
 function agent(desk: OpenedFolio, token: string, method: string, pathname: string, body?: unknown): Promise<Response> {
+  const payload = withStoredVersion(desk.store, method, pathname, body);
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, {
     method,
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
   }));
 }
 
@@ -928,7 +930,7 @@ async function callMcpRaw(desk: OpenedFolio, token: string, name: string, args: 
   const response = await desk.app.request("http://localhost/api/agent/v1/mcp", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: args } }),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: withStoredMcpVersion(desk.store, name, args) } }),
   });
   const body = await response.json() as { result: { isError?: boolean; content: Array<{ text: string }> } };
   return body.result;

@@ -709,3 +709,42 @@ export function expectedReusePrompt(stageName: string, attempt: number, runId: s
   if (promptTemplate.trim() === "") return lead;
   return `${lead}\n\nStage instructions:\n${promptTemplate}`;
 }
+
+/** Supplies the stored `version` for legacy test PATCH bodies that do not test optimistic locking. */
+export function withStoredVersion(store: FolioStore, method: string, target: string, body: unknown): unknown {
+  if (method.toUpperCase() !== "PATCH" || !body || typeof body !== "object" || Array.isArray(body) || Object.hasOwn(body, "version")) {
+    return body;
+  }
+  const templateMatch = /\/(?:api\/(?:agent\/v1\/)?)?templates\/([^/?#]+)$/.exec(target);
+  if (templateMatch?.[1]) {
+    return { ...body, version: store.templates.getWorkflowTemplate(templateMatch[1])?.version ?? 0 };
+  }
+  const projectMatch = /\/(?:api\/(?:agent\/v1\/)?)?projects\/([^/?#]+)$/.exec(target);
+  if (projectMatch?.[1]) {
+    return { ...body, version: store.tasks.getProject(projectMatch[1])?.version ?? 0 };
+  }
+  return body;
+}
+
+/** Supplies the stored `version` for legacy test MCP calls that do not test optimistic locking. */
+export function withStoredMcpVersion(store: FolioStore, name: string, args: unknown): unknown {
+  if (!args || typeof args !== "object" || Array.isArray(args) || Object.hasOwn(args, "version")) return args;
+  const record = args as Record<string, unknown>;
+  if (name === "update_template") {
+    const id = typeof record.id === "string" && record.id.trim() ? record.id.trim() : typeof record.templateId === "string" ? record.templateId.trim() : "";
+    return { ...record, version: (id ? store.templates.getWorkflowTemplate(id)?.version : undefined) ?? 0 };
+  }
+  if (name === "update_project") {
+    const id = typeof record.id === "string" && record.id.trim() ? record.id.trim() : typeof record.projectId === "string" ? record.projectId.trim() : "";
+    return { ...record, version: (id ? store.tasks.getProject(id)?.version : undefined) ?? 0 };
+  }
+  return args;
+}
+
+/** Supplies the stored `version` for legacy JSON-RPC `tools/call` params. */
+export function withStoredRpcVersion(store: FolioStore, method: string, params: unknown): unknown {
+  if (method !== "tools/call" || !params || typeof params !== "object" || Array.isArray(params)) return params;
+  const record = params as Record<string, unknown>;
+  if (typeof record.name !== "string") return params;
+  return { ...record, arguments: withStoredMcpVersion(store, record.name, record.arguments) };
+}

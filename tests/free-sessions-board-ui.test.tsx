@@ -38,7 +38,7 @@ function project(partial: Partial<ProjectDto> & { id: string; name: string }): P
   return {
     summary: "", defaultTemplateId: null, defaultConnectionId: "con_a", defaultCwd: "/repo", maxConcurrency: 0,
     defaultModelCandidates: [], defaultPromptTemplate: "",
-    worktreeEnabled: false, worktreeBase: null, isDefault: false,
+    worktreeEnabled: false, worktreeBase: null, isDefault: false, version: 0,
     createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z",
     counts: Object.fromEntries(TASK_STATUSES.map((status) => [status, 0])) as ProjectDto["counts"],
     ...partial,

@@ -428,8 +428,10 @@ function ProjectLimitEditor({ project, onSaved, onExpired }: {
   const op = usePending();
   useEffect(() => {
     setValue(String(project.maxConcurrency));
+  }, [project.id, project.maxConcurrency, project.version]);
+  useEffect(() => {
     setError(null);
-  }, [project.id, project.maxConcurrency]);
+  }, [project.id]);
 
   async function save() {
     const limit = wholeLimit(value);
@@ -442,7 +444,7 @@ function ProjectLimitEditor({ project, onSaved, onExpired }: {
     try {
       await api.request(`/api/projects/${project.id}`, {
         method: "PATCH",
-        body: JSON.stringify({ maxConcurrency: limit, expectedMaxConcurrency: project.maxConcurrency }),
+        body: JSON.stringify({ maxConcurrency: limit, version: project.version, expectedMaxConcurrency: project.maxConcurrency }),
       });
       notify(message("schedulingLimitSaved"));
       onSaved();

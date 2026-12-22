@@ -310,7 +310,7 @@ function templateFixture(): WorkflowTemplateDto {
   });
   return {
     id: "tpl_1", name: "研发", description: "", catalogConnectionId: null, maxRejects: 3, rejectLimitPrompt: "",
-    archiveAgentOnStageDeliver: false, archiveWorkspaceOnWorkflowComplete: false, reuseStageAgent: false,
+    archiveAgentOnStageDeliver: false, archiveWorkspaceOnWorkflowComplete: false, reuseStageAgent: false, version: 0,
     createdAt, updatedAt: createdAt, stages: [stage("wst_1", 0, "澄清"), stage("wst_2", 1, "验收")],
   };
 }

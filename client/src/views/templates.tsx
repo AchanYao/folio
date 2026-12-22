@@ -41,6 +41,7 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
   const importButton = useRef<HTMLButtonElement>(null);
   const exportButton = useRef<HTMLButtonElement>(null);
   const reviewHeading = useRef<HTMLHeadingElement>(null);
+  const errorRef = useRef<HTMLParagraphElement>(null);
   const beforeImport = useRef<{ editor: EditorState | null; error: DisplayText | null } | null>(null);
   const focusImportAfterCancel = useRef(false);
 
@@ -186,6 +187,10 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
     );
   }, [selected, savedCheckForSelected, templates]);
 
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [error]);
+
   return (
     <div className="stack page-wrap wide">
       <header className="page-head">
@@ -203,7 +208,7 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
           <Button type="button" disabled={busy} onClick={() => selectEditor(blankEditor())}>{t("templateNew")}</Button>
         </div>
       </header>
-      {error ? <p className="note bad">{display(error, language)}</p> : null}
+      {error ? <p ref={errorRef} className="note bad" role="alert">{display(error, language)}</p> : null}
       <div className="master">
         <section className="panel">
           <h3 id="template-list-heading" tabIndex={-1}>{t("templateListHeading")}</h3>
@@ -232,7 +237,7 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
                 const request = { session: sessionRef.current, draft: draftRef.current, templateId: snapshot.id };
                 try {
                   const saved = snapshot.id
-                    ? await api.request<{ template: WorkflowTemplateDto; promptCheck?: TemplatePromptCheck }>(`/api/templates/${snapshot.id}`, { method: "PATCH", body: JSON.stringify(body) })
+                    ? await api.request<{ template: WorkflowTemplateDto; promptCheck?: TemplatePromptCheck }>(`/api/templates/${snapshot.id}`, { method: "PATCH", body: JSON.stringify({ ...body, version: snapshot.version }) })
                     : await api.request<{ template: WorkflowTemplateDto; promptCheck?: TemplatePromptCheck }>("/api/templates", { method: "POST", body: JSON.stringify(body) });
                   setTemplates((current) => upsertTemplate(current, saved.template));
                   onChanged?.();
@@ -243,7 +248,12 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
                   setEditor((current) => {
                     const decision = templateSaveDecision(current, sessionRef.current, draftRef.current, request);
                     if (decision === "reset") return null;
-                    if (decision === "adopt-created-id" && current) return { ...current, id: saved.template.id, importReview: undefined };
+                    if (decision === "adopt-created-id" && current) {
+                      return { ...current, id: saved.template.id, version: saved.template.version, importReview: undefined };
+                    }
+                    if (current && sessionRef.current === request.session && current.id === saved.template.id && current.version === snapshot.version) {
+                      return { ...current, version: saved.template.version };
+                    }
                     return current;
                   });
                   if (!snapshot.id || snapshot.importReview) {
@@ -285,6 +295,10 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
                     notify(errorText(err));
                     return;
                   }
+                  if (err instanceof ApiError && err.status === 409) {
+                    void load().catch(() => undefined);
+                    onChanged?.();
+                  }
                   const sameDraft = sessionRef.current === request.session && draftRef.current === request.draft;
                   if (err instanceof ApiError && err.code === "bad_catalog_connection" && sameDraft) {
                     draftRef.current += 1;
@@ -297,6 +311,7 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
               onCopy={() => selectEditor({
                 ...editor,
                 id: null,
+                version: null,
                 name: t("templateCopyName", editor.name).slice(0, 80),
                 stages: editor.stages.map((stage) => ({ ...stage, sourceStageId: null })),
               })}
@@ -340,7 +355,10 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
           </div> : <div className="empty"><h2>{t("templateChooseOrCreate")}</h2></div>}
         </section>
       </div>
-      {dialog === "import" ? <ImportTemplateDialog onClose={() => setDialog(null)} onPreview={reviewImport} onImported={(template, promptCheck) => {
+      {dialog === "import" ? <ImportTemplateDialog onClose={() => setDialog(null)} onPreview={reviewImport} onConflictRefresh={() => {
+        void load().catch(() => undefined);
+        onChanged?.();
+      }} onImported={(template, promptCheck) => {
         setTemplates((current) => upsertTemplate(current, template));
         onChanged?.();
         setSelectedId(template.id);

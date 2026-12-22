@@ -208,7 +208,10 @@ export async function callTool(
     const template = presentTemplate(opts.store, updated);
     const promptCheck = checkTemplatePrompts(opts.store, updated);
     if (args.migrateTasks === false) return { template, promptCheck };
-    const migration = migrateTemplateTasks(opts.store, template.id, actor, "en", { includeTranslations: false });
+    const migration = migrateTemplateTasks(opts.store, template.id, actor, "en", {
+      includeTranslations: false,
+      expectedTemplateVersion: template.version,
+    });
     await drainTaskProjects(opts.engine, opts.store, migration.results.filter((item) => item.outcome === "migrated").map((item) => item.taskId));
     return { template, migration, promptCheck };
   }

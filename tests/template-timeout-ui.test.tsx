@@ -45,7 +45,7 @@ function template(stages: WorkflowStageDto[]): WorkflowTemplateDto {
   return {
     id: "tpl_1", name: "研发", description: "", catalogConnectionId: "con_1", maxRejects: 3,
     rejectLimitPrompt: "", archiveAgentOnStageDeliver: false,
-    archiveWorkspaceOnWorkflowComplete: false, reuseStageAgent: false,
+    archiveWorkspaceOnWorkflowComplete: false, reuseStageAgent: false, version: 0,
     createdAt: "2026-12-03T00:00:00.000Z", updatedAt: "2026-12-03T00:00:00.000Z", stages,
   };
 }

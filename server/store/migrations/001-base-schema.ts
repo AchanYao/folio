@@ -162,6 +162,7 @@ export function applyBaseSchema(db: Database.Database): void {
         worktree_enabled INTEGER NOT NULL DEFAULT 1,
         default_model_candidates_json TEXT NOT NULL DEFAULT '[]',
         default_prompt_template TEXT NOT NULL DEFAULT '',
+        version INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -323,6 +324,7 @@ export function applyBaseSchema(db: Database.Database): void {
         archive_agent_on_stage_deliver INTEGER NOT NULL DEFAULT 0,
         archive_workspace_on_workflow_complete INTEGER NOT NULL DEFAULT 0,
         reuse_stage_agent INTEGER NOT NULL DEFAULT 0,
+        version INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );

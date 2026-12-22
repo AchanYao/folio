@@ -187,6 +187,7 @@ function project(): ProjectDto {
     isDefault: false,
     worktreeEnabled: true,
     worktreeBase: null,
+    version: 0,
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
     counts: { backlog: 0, in_progress: 0, blocked: 0, awaiting_review: 0, done: 0, closed: 0 },

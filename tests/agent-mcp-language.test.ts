@@ -293,6 +293,7 @@ describe("agent MCP English contract (§91)", () => {
     const boundTaskId = ((await boundTaskRes.json()) as { task: { id: string } }).task.id;
     expect((await human(desk, auth, "POST", `/api/tasks/${boundTaskId}/start`, {})).status).toBe(200);
     await human(desk, auth, "PATCH", `/api/templates/${tpl.id}`, {
+      version: 0,
       stages: [{ id: tpl.stages[0]!.id, name: "人工确认新版", kind: "human_only", position: 0, promptTemplate: "新提示", autoAdvance: false }],
     });
     const humanPreview = await (await human(desk, auth, "POST", `/api/tasks/${boundTaskId}/template-migration/preview`, {})).json() as { warnings: string[]; blockingReasons: Array<{ message: string }> };
@@ -372,6 +373,7 @@ describe("agent MCP English contract (§91)", () => {
 
     // Verify batch migration reasonFromError yields monolingual English when migrateTaskTemplate throws 409 mid-batch.
     await human(desk, auth, "PATCH", `/api/templates/${tpl.id}`, {
+      version: 1,
       stages: [{ id: tpl.stages[0]!.id, name: "人工确认四版", kind: "human_only", position: 0, promptTemplate: "四版提示", autoAdvance: false }],
     });
     const origTransaction = desk.store.transaction.bind(desk.store);
@@ -403,6 +405,7 @@ describe("agent MCP English contract (§91)", () => {
     // update_template with migrateTasks: true returns English migration report without messageByLanguage.
     const updated = await callMcpJson(desk, admin, "update_template", {
       templateId: tpl.id,
+      version: 2,
       stages: [{ id: tpl.stages[0]!.id, name: "人工确认三版", kind: "human_only", position: 0, promptTemplate: "三版提示", autoAdvance: false }],
       migrateTasks: true,
     }, { [FOLIO_LANGUAGE_HEADER]: "zh-CN" }) as {

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { TemplatePromptCheck } from "../shared/template-prompt-lint.js";
 import type { WorkflowTemplateDto } from "../shared/dto/workflow.js";
 import type { OpenedFolio } from "../server/open.js";
-import { authed, bindRunToken, boot, cleanup, login } from "./helpers.js";
+import { authed, bindRunToken, boot, cleanup, login, withStoredRpcVersion, withStoredVersion } from "./helpers.js";
 
 type Desk = OpenedFolio & { root: string; passphrase: string; auth: { cookie: string; csrf: string } };
 const opened: Desk[] = [];
@@ -28,11 +28,12 @@ async function makeDesk(): Promise<Desk> {
 }
 
 async function humanJson(desk: Desk, method: string, pathname: string, body?: unknown): Promise<Response> {
+  const payload = withStoredVersion(desk.store, method, pathname, body);
   return desk.app.request(
     `http://localhost${pathname}`,
     authed(desk.auth, {
       method,
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
     }),
   );
 }
@@ -51,7 +52,7 @@ async function mcpRpc<T = unknown>(desk: Desk, token: string, method: string, pa
       authorization: `Bearer ${token}`,
       "content-type": "application/json",
     },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: withStoredRpcVersion(desk.store, method, params) }),
   });
   const body = (await res.json()) as {
     result?: T;
@@ -140,7 +141,7 @@ describe("template promptCheck API and MCP integration", () => {
     const adminPatch = await desk.app.request(`http://localhost/api/agent/v1/templates/${adminCreateBody.template.id}`, {
       method: "PATCH",
       headers: { authorization: `Bearer ${adminToken}`, "content-type": "application/json" },
-      body: JSON.stringify({ name: "Admin Updated" }),
+      body: JSON.stringify({ name: "Admin Updated", version: adminCreateBody.template.version }),
     });
     expect(adminPatch.status).toBe(200);
     const adminPatchBody = (await adminPatch.json()) as { template: WorkflowTemplateDto; promptCheck: TemplatePromptCheck };

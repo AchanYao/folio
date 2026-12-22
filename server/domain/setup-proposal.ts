@@ -407,6 +407,7 @@ function createTemplate(store: FolioStore, item: StoredSetupTemplate, now: strin
     archive_agent_on_stage_deliver: item.archiveAgentOnStageDeliver ? 1 : 0,
     archive_workspace_on_workflow_complete: item.archiveWorkspaceOnWorkflowComplete ? 1 : 0,
     reuse_stage_agent: item.reuseStageAgent ? 1 : 0,
+    version: 0,
     created_at: now,
     updated_at: now,
   };

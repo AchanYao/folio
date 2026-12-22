@@ -25,7 +25,7 @@ describe("catalog-backed error rendering", () => {
     const response = await opened.app.request(`http://localhost/api/projects/${project.id}`, authed(auth, {
       method: "PATCH",
       headers: { "x-folio-language": "en" },
-      body: JSON.stringify({ maxConcurrency: 101 }),
+      body: JSON.stringify({ version: 0, maxConcurrency: 101 }),
     }));
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ error: {

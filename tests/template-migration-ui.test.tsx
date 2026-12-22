@@ -713,6 +713,7 @@ function templateFixture(): WorkflowTemplateDto {
     archiveAgentOnStageDeliver: false,
     reuseStageAgent: false,
     archiveWorkspaceOnWorkflowComplete: false,
+    version: 0,
     createdAt,
     updatedAt: createdAt,
     stages: [stage("wst_1", 0, "澄清"), stage("wst_2", 1, "验收")],

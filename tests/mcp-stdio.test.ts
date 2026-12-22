@@ -114,7 +114,7 @@ describe("mcp stdio", () => {
     expect(called?.result?.content?.[0]?.text ?? "").toContain(taskId);
     const stageRead = await ask(runEnv, { jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "get_task_context", arguments: { mode: "stage" } } });
     expect(JSON.parse(stageRead?.result?.content?.[0]?.text ?? "{}")).toMatchObject({ task: { id: taskId }, currentStage: { name: "开发" }, rejection: null, handoff: null });
-    const renamed = await ask(adminEnv, { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "update_project", arguments: { projectId, name: "改完的项目" } } });
+    const renamed = await ask(adminEnv, { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "update_project", arguments: { projectId, name: "改完的项目", version: 0 } } });
     expect(renamed?.result?.content?.[0]?.text ?? "").toContain("改完的项目");
     const adminListed = await ask(adminEnv, { jsonrpc: "2.0", id: 7, method: "tools/list" });
     expect(adminListed?.result?.tools?.map((tool) => tool.name)).toContain("delete_template");

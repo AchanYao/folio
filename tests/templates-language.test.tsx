@@ -63,7 +63,7 @@ function template(patch: Partial<WorkflowTemplateDto> & Pick<WorkflowTemplateDto
   return {
     description: "", catalogConnectionId: null, maxRejects: 3, rejectLimitPrompt: "",
     archiveAgentOnStageDeliver: false, archiveWorkspaceOnWorkflowComplete: false, reuseStageAgent: false,
-    stages: [], createdAt: "", updatedAt: "", ...patch,
+    stages: [], version: 0, createdAt: "", updatedAt: "", ...patch,
   };
 }
 

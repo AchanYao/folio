@@ -18,7 +18,8 @@ import { optionalNextAction, requiredRunId, text } from "../../http/validate.js"
 import type { PaseoBridge } from "../../paseo/bridge.js";
 import { redactSensitiveText } from "../../redact.js";
 import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "../../storage/attachments.js";
-import { bindPortableStages } from "../../template-stage-bind.js";
+import { parseOptimisticVersion } from "../../optimistic-version.js";
+import { updateWorkflowTemplateFromBody } from "../../template-change.js";
 import { parseExpectedMaxConcurrency, parseProjectModelCandidates, parseProjectPromptTemplate, parseProjectWorktreeEnabled, parseWorktreeBase, rejectRetiredSchedulingPolicy } from "../../project-fields.js";
 import { deletedTemplateOrThrow, type TemplateDeleteAudit, type TemplateDeleteResult } from "../../template-deletion.js";
 import type { TemplateChangeAudit } from "../../admin-audit.js";
@@ -55,16 +56,17 @@ export function createProject(store: FolioStore, body: Record<string, unknown>) 
     updated_at: now,
   };
   store.tasks.insertProject(row);
-  return store.tasks.getProject(row.id) ?? row;
+  return store.tasks.getProject(row.id) ?? { ...row, version: 0 };
 }
 
 export async function updateProject(opts: AdminOptions, id: string, body: Record<string, unknown>) {
   rejectRetiredSchedulingPolicy(body);
   const store = opts.store;
+  const expectedVersion = parseOptimisticVersion(body.version);
   const name = body.name === undefined ? undefined : text(body.name, "项目名", 1, 80);
   const summary = body.summary === undefined ? undefined : text(body.summary, "简介", 0, 500);
-  const defaultTemplateId = body.defaultTemplateId === undefined ? undefined : projectRef(store, body.defaultTemplateId, "template");
-  const defaultConnectionId = body.defaultConnectionId === undefined ? undefined : projectRef(store, body.defaultConnectionId, "connection");
+  const defaultTemplateIdInput = body.defaultTemplateId === undefined ? undefined : optionalRefText(body.defaultTemplateId, "template");
+  const defaultConnectionIdInput = body.defaultConnectionId === undefined ? undefined : optionalRefText(body.defaultConnectionId, "connection");
   const defaultCwd = body.defaultCwd === undefined ? undefined : text(body.defaultCwd, "默认目录", 0, 2000);
   const worktreeBase = parseWorktreeBase(body.worktreeBase);
   const worktreeEnabled = parseProjectWorktreeEnabled(body.worktreeEnabled);
@@ -72,15 +74,18 @@ export async function updateProject(opts: AdminOptions, id: string, body: Record
   const defaultPromptTemplate = parseProjectPromptTemplate(body.defaultPromptTemplate);
   const expectedMaxConcurrency = parseExpectedMaxConcurrency(body.expectedMaxConcurrency);
   const requestedMaxConcurrency = body.maxConcurrency === undefined ? undefined : concurrencyOf(body.maxConcurrency);
-  const current = store.tasks.getProject(id);
-  if (!current) throw httpError(404, "not_found", "project.not_found");
   const now = new Date().toISOString();
   const saved = store.transaction(() => {
-    const fresh = store.tasks.getProject(current.id);
+    const fresh = store.tasks.getProject(id);
     if (!fresh) throw httpError(404, "not_found", "project.not_found");
+    if (fresh.version !== expectedVersion) {
+      throw httpError(409, "conflict", "project.version_conflict");
+    }
     if (expectedMaxConcurrency !== undefined && fresh.max_concurrency !== expectedMaxConcurrency) {
       throw httpError(409, "conflict", "project.concurrency_conflict");
     }
+    const defaultTemplateId = defaultTemplateIdInput === undefined ? undefined : verifyProjectRef(store, defaultTemplateIdInput, "template");
+    const defaultConnectionId = defaultConnectionIdInput === undefined ? undefined : verifyProjectRef(store, defaultConnectionIdInput, "connection");
     store.tasks.updateProject(fresh.id, {
       name: name === undefined ? fresh.name : name,
       summary: summary === undefined ? fresh.summary : summary,
@@ -135,22 +140,7 @@ export function createTemplate(store: FolioStore, body: Record<string, unknown>,
 }
 
 export function updateTemplate(store: FolioStore, id: string, body: Record<string, unknown>, audit?: TemplateChangeAudit) {
-  if (!store.templates.getWorkflowTemplate(id)) throw httpError(404, "not_found", "template.not_found");
-  const stages = body.stages === undefined ? undefined : parseStages(bindPortableStages(store.templates.listWorkflowStages(id), body.stages), { preserveIds: true });
-  const updated = store.templates.updateWorkflowTemplate(id, {
-    name: body.name === undefined ? undefined : text(body.name, "模板名", 1, 80),
-    description: body.description === undefined ? undefined : text(body.description, "模板说明", 0, 2000),
-    catalog_connection_id: body.catalogConnectionId === undefined ? undefined : parseCatalogConnectionId(store, body.catalogConnectionId),
-    max_rejects: body.maxRejects === undefined ? undefined : maxRejectsOf(body.maxRejects),
-    reject_limit_prompt: body.rejectLimitPrompt === undefined ? undefined : rejectLimitPromptOf(body.rejectLimitPrompt),
-    archive_agent_on_stage_deliver: parseWorkflowFlag(body, "archiveAgentOnStageDeliver"),
-    archive_workspace_on_workflow_complete: parseWorkflowFlag(body, "archiveWorkspaceOnWorkflowComplete"),
-    reuse_stage_agent: parseWorkflowFlag(body, "reuseStageAgent"),
-    updated_at: new Date().toISOString(),
-    stages,
-  }, audit);
-  if (!updated) throw httpError(404, "not_found", "template.not_found");
-  return updated;
+  return updateWorkflowTemplateFromBody(store, id, body, audit, { requireCatalogConnection: false });
 }
 
 export function deleteTemplate(store: FolioStore, id: string, audit: TemplateDeleteAudit): TemplateDeleteResult {
@@ -289,15 +279,23 @@ function requireTask(store: FolioStore, id: string): TaskRow {
   return task;
 }
 
-function projectRef(store: FolioStore, value: unknown, kind: "template" | "connection"): string | null {
+function optionalRefText(value: unknown, kind: "template" | "connection"): string | null {
   if (value == null || value === "") return null;
-  const id = text(value, kind === "template" ? "默认模板" : "默认连接", 1, 80);
+  return text(value, kind === "template" ? "默认模板" : "默认连接", 1, 80);
+}
+
+function verifyProjectRef(store: FolioStore, id: string | null, kind: "template" | "connection"): string | null {
+  if (id === null) return null;
   if (kind === "template") {
     if (!store.templates.getWorkflowTemplate(id)) throw httpError(400, "bad_template", "template.not_found");
     if (store.templates.listWorkflowStages(id).length === 0) throw httpError(400, "empty_template", "template.no_stages_default");
   }
   if (kind === "connection" && !store.connections.getConnection(id)) throw httpError(400, "bad_connection", "connection.not_found");
   return id;
+}
+
+function projectRef(store: FolioStore, value: unknown, kind: "template" | "connection"): string | null {
+  return verifyProjectRef(store, optionalRefText(value, kind), kind);
 }
 
 function concurrencyOf(value: unknown): number {

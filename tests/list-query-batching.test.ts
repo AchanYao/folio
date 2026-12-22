@@ -377,7 +377,7 @@ describe("batched project and task list APIs", () => {
     expect(largeHuman.result.length).toBeGreaterThanOrEqual(30);
 
     const patched = await countSelectsAsync(desk.store, async () => {
-      const res = await req("PATCH", "/api/projects/prj_small_1", { summary: "updated" });
+      const res = await req("PATCH", "/api/projects/prj_small_1", { summary: "updated", version: 0 });
       expect(res.status).toBe(200);
       return (await res.json() as { project: ProjectDto }).project;
     });

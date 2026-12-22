@@ -6,7 +6,7 @@ import type { StageKind } from "@shared/vocab.js";
 import { isolationGroupKey, isolationRoles, normalizeIsolation } from "@shared/workspace-isolation.js";
 import type { OpenedFolio } from "../server/open.js";
 import { openFolio } from "../server/open.js";
-import { fixturePassphrase, authed, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
+import { fixturePassphrase, authed, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent, withStoredMcpVersion, withStoredVersion } from "./helpers.js";
 
 type Draft = {
   position: number;
@@ -623,7 +623,7 @@ async function makeTask(desk: OpenedFolio, auth: { cookie: string; csrf: string 
 }
 
 function json(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
-  return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, { method, body: JSON.stringify(body) })));
+  return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, { method, body: JSON.stringify(withStoredVersion(desk.store, method, pathname, body)) })));
 }
 
 async function deliverCurrent(desk: OpenedFolio, taskId: string): Promise<void> {
@@ -668,7 +668,7 @@ async function rpc(desk: OpenedFolio, token: string, name: string, args: unknown
   const response = await desk.app.request("http://localhost/api/agent/v1/mcp", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: withStoredMcpVersion(desk.store, name, args) } }),
   });
   return response.json();
 }

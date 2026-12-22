@@ -237,9 +237,10 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     worktreeEnabled: field("boolean", "Enable worktree isolation by default. Defaults to true. Disabling does not clear a saved base ref."),
     maxConcurrency: field("number", "Concurrency limit"),
   }, ["name"]),
-  update_project: schema("Update a project. Admin only. Provide id or projectId (validated at runtime).", {
+  update_project: schema("Update a project. Admin only. Provide id or projectId (validated at runtime). version must match the current project version; stale versions return 409.", {
     id: field("string", "Project ID"),
     projectId: field("string", "Project ID (alias for id)"),
+    version: field("number", "Current project version, non-negative integer. Stale versions return 409."),
     name: field("string", "Project name"),
     summary: field("string", "Summary"),
     defaultTemplateId: field("string", "Default workflow template ID; empty string clears it"),
@@ -262,7 +263,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     worktreeEnabled: field("boolean", "Enable worktree isolation by default. Omit to keep. Disabling does not clear a saved base ref."),
     maxConcurrency: field("number", "Concurrency limit; 0 means unlimited"),
     expectedMaxConcurrency: field("number", "Last observed concurrency limit. Pass when changing maxConcurrency to receive 409 on conflict instead of silently overwriting."),
-  }),
+  }, ["version"]),
   list_templates: schema("List workflow templates. Admin only.", {}),
   create_template: schema("Create a workflow template. Admin only. Returns a non-blocking promptCheck with duplicate-paragraph and long-stage reminders.", {
     name: field("string", "Template name"),
@@ -275,9 +276,10 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     archiveWorkspaceOnWorkflowComplete: field("boolean", "Archive the dedicated workspace when the workflow completes or the task is closed. Defaults to false. When both archive options are enabled, normal completion waits for the final stage agent archive to confirm first."),
     reuseStageAgent: field("boolean", "Prefer reusing the same stage agent. Defaults to false."),
   }, ["name", "stages"]),
-  update_template: schema("Update a workflow template. Admin only. Provide id or templateId (validated at runtime). When migrateTasks is omitted or true, open tasks still bound to this template are migrated after saving; pass false to update only the template for future tasks. Returns a non-blocking promptCheck with duplicate-paragraph and long-stage reminders.", {
+  update_template: schema("Update a workflow template. Admin only. Provide id or templateId (validated at runtime). version must match the current template version; stale versions return 409. When migrateTasks is omitted or true, open tasks still bound to this template are migrated after saving; pass false to update only the template for future tasks. Returns a non-blocking promptCheck with duplicate-paragraph and long-stage reminders.", {
     id: field("string", "Template ID"),
     templateId: field("string", "Template ID (alias for id)"),
+    version: field("number", "Current template version, non-negative integer. Stale versions return 409."),
     name: field("string", "Template name"),
     description: field("string", "Description"),
     maxRejects: field("number", "Shared task send-back warning threshold, integer 1 to 20. Hard limit is twice this value. When migrateTasks is false, applies only to new tasks; otherwise applied to bound tasks during migration."),
@@ -288,7 +290,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     archiveWorkspaceOnWorkflowComplete: field("boolean", "Archive the dedicated workspace when the workflow completes or the task is closed. Omit to keep. When both archive options are enabled, normal completion waits for the final stage agent archive to confirm first."),
     reuseStageAgent: field("boolean", "Prefer reusing the same stage agent. Omit to keep."),
     migrateTasks: field("boolean", "Migrate open tasks still bound to this template after saving. Defaults to true."),
-  }),
+  }, ["version"]),
   delete_template: schema("Delete a workflow template. Admin only. Provide id or templateId (validated at runtime).", {
     id: field("string", "Template ID"),
     templateId: field("string", "Template ID (alias for id)"),

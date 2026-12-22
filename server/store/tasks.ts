@@ -22,6 +22,7 @@ export type ProjectRow = {
   worktree_enabled: number;
   default_model_candidates_json: string;
   default_prompt_template: string;
+  version: number;
   created_at: string;
   updated_at: string;
 };
@@ -257,7 +258,7 @@ export class TasksStore {
     if (!current) return;
     this.db
       .prepare(
-        `UPDATE projects SET name = ?, summary = ?, default_template_id = ?, default_connection_id = ?, default_cwd = ?, max_concurrency = ?, worktree_base = ?, worktree_enabled = ?, default_model_candidates_json = ?, default_prompt_template = ?, updated_at = ? WHERE id = ?`,
+        `UPDATE projects SET name = ?, summary = ?, default_template_id = ?, default_connection_id = ?, default_cwd = ?, max_concurrency = ?, worktree_base = ?, worktree_enabled = ?, default_model_candidates_json = ?, default_prompt_template = ?, version = version + 1, updated_at = ? WHERE id = ?`,
       )
       .run(
         patch.name,
@@ -296,7 +297,7 @@ export class TasksStore {
   }
 
   clearProjectDefaultTemplate(templateId: string): void {
-    this.db.prepare("UPDATE projects SET default_template_id = NULL WHERE default_template_id = ?").run(templateId);
+    this.db.prepare("UPDATE projects SET default_template_id = NULL, version = version + 1, updated_at = ? WHERE default_template_id = ?").run(new Date().toISOString(), templateId);
   }
 
   countTasks(): number {

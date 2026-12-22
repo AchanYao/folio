@@ -15,6 +15,7 @@ export const templateErrors = {
   "template.migration_scope": { zh: "迁移已改为统一 Patch，不再接受 scope（full、prompts_only、tail 均已移除）。请省略 scope 后重新预览。", en: "Template migration now uses one patch plan. full, prompts_only, and tail were removed. Omit scope and preview again." },
   "template.migration_entries": { zh: "迁移条目（entries）无效。", en: "The migration entries are invalid." },
   "template.audit_origin": { zh: "auditOrigin 只能是 import。", en: "auditOrigin can only be import." },
+  "template.version_conflict": { zh: "该流程模板已被其他地方修改，请刷新后复核再保存。", en: "This workflow template was changed elsewhere. Refresh and review the latest version before saving." },
 
   // Template import and export.
   "template.share_format": { zh: "不是 Folio 流程模板交换格式。", en: "This is not the Folio workflow template exchange format." },

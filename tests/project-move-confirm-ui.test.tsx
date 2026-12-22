@@ -203,6 +203,7 @@ function project(id: string, name: string): ProjectDto {
     maxConcurrency: 0,
     isDefault: false,
     worktreeEnabled: true,
+    version: 0,
     worktreeBase: null,
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",

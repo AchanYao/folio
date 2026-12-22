@@ -133,6 +133,7 @@ export type ProjectDto = {
   maxConcurrency: number;
   worktreeBase: string | null;
   worktreeEnabled: boolean;
+  version: number;
   createdAt: string;
   updatedAt: string;
   counts: Record<TaskStatus, number>;

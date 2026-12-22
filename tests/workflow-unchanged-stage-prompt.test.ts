@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
 import { FolioStore } from "../server/store/index.js";
 import { openFolio } from "../server/open.js";
-import { authed, boot, cleanup, expectedReusePrompt, expectedStartupPrompt, login } from "./helpers.js";
+import { authed, boot, cleanup, expectedReusePrompt, expectedStartupPrompt, login, withStoredVersion } from "./helpers.js";
 
 const opened: Awaited<ReturnType<typeof boot>>[] = [];
 afterEach(async () => {
@@ -40,8 +40,11 @@ async function setup(prompt: string, extra: { reuse?: boolean; stages?: object[]
   const { app, store, session, engine } = desk;
   const auth = await login(app, desk.passphrase);
   session.holdWaits = true;
-  const request = (apiPath: string, method: string, body?: unknown) => app.request(`http://localhost/api${apiPath}`,
-    authed(auth, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }));
+  const request = (apiPath: string, method: string, body?: unknown) => {
+    const payload = withStoredVersion(store, method, `/api${apiPath}`, body);
+    return app.request(`http://localhost/api${apiPath}`,
+      authed(auth, { method, ...(payload === undefined ? {} : { body: JSON.stringify(payload) }) }));
+  };
   const { connection } = await (await request("/connections", "POST", { name: "Fake", url: "ws://127.0.0.1:9/ws" })).json();
   const connectionId = connection.id as string;
   expect((await request(`/connections/${connectionId}/watch`, "POST", {})).status).toBe(200);
@@ -425,8 +428,11 @@ it("does not backfill an upgraded run, then omits only after the conservative re
   expect(reopenedColumns.has("stage_prompt_confirmed_at")).toBe(false);
   expect(store.workflow.listTaskStages(id)[0]?.prompt_template).toBe(ROLE);
   const auth = await login(desk.app, passphrase);
-  const request = (apiPath: string, method: string, body?: unknown) => desk.app.request(`http://localhost/api${apiPath}`,
-    authed(auth, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }));
+  const request = (apiPath: string, method: string, body?: unknown) => {
+    const payload = withStoredVersion(desk.store, method, `/api${apiPath}`, body);
+    return desk.app.request(`http://localhost/api${apiPath}`,
+      authed(auth, { method, ...(payload === undefined ? {} : { body: JSON.stringify(payload) }) }));
+  };
   expect((await request(`/connections/${store.runs.listStageRuns(id)[0]!.connection_id}/watch`, "POST", {})).status).toBe(200);
   const current = () => store.runs.getStageRun(store.tasks.getTask(id)!.current_run_id!)!;
   await desk.engine.rejectStage(id, current().task_stage_id, human, { reason: "升级后", expectedRunId: current().id });

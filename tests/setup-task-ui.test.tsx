@@ -98,7 +98,7 @@ async function render(
     id: "prj_folio", name: "folio-task", summary: "", isDefault: true, defaultTemplateId: null,
     defaultConnectionId: null, defaultCwd: "", maxConcurrency: 0, schedulingPolicy: "continue_current" as const,
     defaultModelCandidates: [], defaultPromptTemplate: "",
-    worktreeBase: null, worktreeEnabled: true, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", counts,
+    worktreeBase: null, worktreeEnabled: true, version: 0, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", counts,
   };
   const host = document.createElement("div");
   document.body.append(host);

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { worktreeBasePatch } from "../client/src/lib/worktree-base-patch.js";
 import type { OpenedFolio } from "../server/open.js";
 import { openFolio } from "../server/open.js";
-import { fixturePassphrase, authed, cleanup, FakeSession, login } from "./helpers.js";
+import { fixturePassphrase, authed, cleanup, FakeSession, login, withStoredVersion } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -82,9 +82,10 @@ async function boot(): Promise<OpenedFolio & { root: string; passphrase: string 
 }
 
 function json(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown): Promise<Response> {
+  const payload = withStoredVersion(desk.store, method, pathname, body);
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, {
     method,
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
   })));
 }
 

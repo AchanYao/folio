@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { TaskTemplateMigrationPreview, WorkflowStageDto } from "../shared/dto/workflow.js";
 import { applyWorkflowPatch } from "../server/domain/workflow-patch.js";
 import type { OpenedFolio } from "../server/open.js";
-import { authed, bindTaskSnapshot, boot, cleanup, login } from "./helpers.js";
+import { authed, bindTaskSnapshot, boot, cleanup, login, withStoredVersion } from "./helpers.js";
 
 const opened: (OpenedFolio & { root: string })[] = [];
 afterEach(async () => {
@@ -16,9 +16,12 @@ async function fixture(names = ["已交付", "当前", "后续"]) {
   const desk = await boot();
   opened.push(desk);
   const auth = await login(desk.app, desk.passphrase);
-  const request = (path: string, method = "GET", body?: unknown) => desk.app.request(`http://localhost/api${path}`, authed(auth, {
-    method, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  }));
+  const request = (path: string, method = "GET", body?: unknown) => {
+    const payload = withStoredVersion(desk.store, method, `/api${path}`, body);
+    return desk.app.request(`http://localhost/api${path}`, authed(auth, {
+      method, ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
+    }));
+  };
   const created = await (await request("/templates", "POST", {
     name: "补丁模板", maxRejects: 3,
     stages: names.map((name, position) => ({ name, position, kind: "human_only", promptTemplate: `提示-${name}`, autoAdvance: position !== 0 })),

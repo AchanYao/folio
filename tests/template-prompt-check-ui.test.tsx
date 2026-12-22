@@ -55,6 +55,7 @@ const cleanTemplate: WorkflowTemplateDto = {
   archiveAgentOnStageDeliver: false,
   archiveWorkspaceOnWorkflowComplete: false,
   reuseStageAgent: false,
+  version: 0,
   createdAt: "",
   updatedAt: "",
   stages: [makeStage("stg_c1", "tpl_clean", 0, "Review", "简短说明")],
@@ -70,6 +71,7 @@ const referenceTemplate: WorkflowTemplateDto = {
   archiveAgentOnStageDeliver: false,
   archiveWorkspaceOnWorkflowComplete: false,
   reuseStageAgent: false,
+  version: 0,
   createdAt: "",
   updatedAt: "",
   stages: [makeStage("stg_r1", "tpl_ref", 0, "Base Stage", `- ${SHARED}`)],
@@ -85,6 +87,7 @@ const noisyTemplate: WorkflowTemplateDto = {
   archiveAgentOnStageDeliver: false,
   archiveWorkspaceOnWorkflowComplete: false,
   reuseStageAgent: false,
+  version: 0,
   createdAt: "",
   updatedAt: "",
   stages: [
@@ -256,7 +259,7 @@ it("refreshes promptCheck immediately after import-update overwrites a saved tem
     if (path.startsWith("/api/templates/import/preview?targetTemplateId=")) {
       return {
         mode: "update",
-        target: { id: dirtyT1.id, name: dirtyT1.name },
+        target: { id: dirtyT1.id, name: dirtyT1.name, version: stored.version },
         template: {
           name: dirtyT1.name,
           description: "",

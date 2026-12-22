@@ -1,6 +1,7 @@
 import type { FolioLanguage } from "@shared/dto/common.js";
 import type { TemplateTaskMigrationPlan, TemplateTaskMigrationPlanItem, TemplateTaskMigrationReason, TemplateTaskMigrationReport, TemplateTaskMigrationResult, WorkflowPatchSummary } from "@shared/dto/workflow.js";
 import { EMPTY_PATCH_SUMMARY } from "@shared/dto/workflow.js";
+import type { TaskRow } from "../store/tasks.js";
 import type { FolioStore } from "../store/index.js";
 import { HttpError, httpError } from "../errors.js";
 import { ENGLISH_REQUEST, errorBody } from "../i18n.js";
@@ -17,27 +18,58 @@ const STALE_EN = "The preview expired because the template, task state, or unloc
 
 type Actor = { kind: "human" | "agent" | "system"; name: string };
 
-export function planTemplateTaskMigration(store: FolioStore, templateId: string, language?: FolioLanguage, options?: { includeTranslations?: boolean }): TemplateTaskMigrationPlan {
-  if (!store.templates.getWorkflowTemplate(templateId)) throw httpError(404, "not_found", "template.not_found");
+export function planTemplateTaskMigration(
+  store: FolioStore,
+  templateId: string,
+  language?: FolioLanguage,
+  options?: { includeTranslations?: boolean; expectedTemplateVersion?: number },
+): TemplateTaskMigrationPlan {
+  const template = store.templates.getWorkflowTemplate(templateId);
+  if (!template) throw httpError(404, "not_found", "template.not_found");
+  const expected = options?.expectedTemplateVersion;
   const results: TemplateTaskMigrationPlanItem[] = [];
   for (const task of store.tasks.listTasksByTemplate(templateId)) {
-    const item = classifyTask(store, task.id, task.title, language, options);
-    if (item) results.push(item);
+    if (expected !== undefined) {
+      const current = store.templates.getWorkflowTemplate(templateId);
+      if (!current || current.version !== expected) {
+        if (!isOpenBoundCandidate(store, task)) continue;
+        const reason = staleReason(language, options);
+        results.push(item(task.id, task.title, "skipped", null, EMPTY_PATCH_SUMMARY, [reason], [reason]));
+        continue;
+      }
+    }
+    const planned = classifyTask(store, task.id, task.title, language, options);
+    if (planned) results.push(planned);
   }
   return { templateId, counts: countsOf(results), results };
 }
 
-export function migrateTemplateTasks(store: FolioStore, templateId: string, actor: Actor, language?: FolioLanguage, options?: { includeTranslations?: boolean }): TemplateTaskMigrationReport {
+export function migrateTemplateTasks(
+  store: FolioStore,
+  templateId: string,
+  actor: Actor,
+  language?: FolioLanguage,
+  options?: { includeTranslations?: boolean; expectedTemplateVersion?: number },
+): TemplateTaskMigrationReport {
   const plan = planTemplateTaskMigration(store, templateId, language, options);
-  const executable = plan.results.filter((item) => item.outcome === "migrated" && item.planToken);
+  const expected = options?.expectedTemplateVersion;
+  const executable = plan.results.filter((entry) => entry.outcome === "migrated" && entry.planToken);
   const executed = new Map<string, TemplateTaskMigrationResult>();
-  for (const taskId of migrationOrder(store, executable.map((item) => item.taskId))) {
-    const item = executable.find((candidate) => candidate.taskId === taskId);
-    if (item) executed.set(taskId, executePlanned(store, item, actor, language, options));
+  for (const taskId of migrationOrder(store, executable.map((entry) => entry.taskId))) {
+    const entry = executable.find((candidate) => candidate.taskId === taskId);
+    if (!entry) continue;
+    if (expected !== undefined) {
+      const current = store.templates.getWorkflowTemplate(templateId);
+      if (!current || current.version !== expected) {
+        executed.set(taskId, skipped(entry.taskId, entry.title, staleReason(language, options)));
+        continue;
+      }
+    }
+    executed.set(taskId, executePlanned(store, entry, actor, language, options));
   }
-  const results = plan.results.map((item) => executed.get(item.taskId) ?? {
-    taskId: item.taskId, title: item.title, outcome: item.outcome, patchSummary: item.patchSummary,
-    skippedItems: item.skippedItems, reasons: item.reasons,
+  const results = plan.results.map((entry) => executed.get(entry.taskId) ?? {
+    taskId: entry.taskId, title: entry.title, outcome: entry.outcome, patchSummary: entry.patchSummary,
+    skippedItems: entry.skippedItems, reasons: entry.reasons,
   });
   return { templateId, counts: countsOf(results), results };
 }
@@ -135,12 +167,23 @@ function migrationOrder(store: FolioStore, taskIds: string[]): string[] {
   return order;
 }
 
-function executePlanned(store: FolioStore, item: TemplateTaskMigrationPlanItem, actor: Actor, language?: FolioLanguage, options?: { includeTranslations?: boolean }): TemplateTaskMigrationResult {
+function isOpenBoundCandidate(store: FolioStore, task: TaskRow): boolean {
+  if (isTaskClosed(task) || task.status === "done" || task.workflow_state === "completed") return false;
+  return store.workflow.taskHasStages(task.id);
+}
+
+function executePlanned(
+  store: FolioStore,
+  item: TemplateTaskMigrationPlanItem,
+  actor: Actor,
+  language?: FolioLanguage,
+  options?: { includeTranslations?: boolean; expectedTemplateVersion?: number },
+): TemplateTaskMigrationResult {
   if (item.outcome !== "migrated" || !item.planToken) {
     return { taskId: item.taskId, title: item.title, outcome: item.outcome, patchSummary: item.patchSummary, skippedItems: item.skippedItems, reasons: item.reasons };
   }
   try {
-    migrateTaskTemplate(store, item.taskId, item.planToken, actor);
+    migrateTaskTemplate(store, item.taskId, item.planToken, actor, undefined, options?.expectedTemplateVersion !== undefined ? { expectedTemplateVersion: options.expectedTemplateVersion } : undefined);
     return { taskId: item.taskId, title: item.title, outcome: "migrated", patchSummary: item.patchSummary, skippedItems: item.skippedItems, reasons: item.skippedItems };
   } catch (error) {
     if (error instanceof HttpError && error.status === 409) return skipped(item.taskId, item.title, reasonFromError(error, language, options));

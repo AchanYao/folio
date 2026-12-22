@@ -143,6 +143,7 @@ export const templateMessages = messageCatalog({
   templateAuditLoading: ["正在读取变更记录…", "Loading change history…"],
   templateImportAsNew: ["新建模板", "New template"],
   templateImportAsUpdate: ["更新已有模板", "Update an existing template"],
+  templateImportVersionConflict: ["目标模板已被其他地方修改，过期差异已清空。请重新点击「核对模板」预览最新差异后再确认更新。", "The target template was changed elsewhere, so the outdated diff was cleared. Click Review template again to preview the latest diff before confirming."],
   templateImportPreviewOnly: ["只读预览，尚未修改模板或任务。", "Read-only preview. No template or task has changed."],
   templateImportLocalOverride: ["便携文件不含各阶段的本地宿主机或目录。确认更新会清掉这些局部覆盖。", "The portable file has no per-stage host or directory. Updating clears those local overrides."],
   templateImportKeepCatalog: ["确认后仍使用当前的模型目录宿主机。", "The current model-catalog host is kept."],

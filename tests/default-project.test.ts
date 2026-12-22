@@ -6,7 +6,7 @@ import { DEFAULT_PROJECT_ID, DEFAULT_PROJECT_NAME } from "../shared/default-proj
 import { FOLIO_LANGUAGE_HEADER } from "../shared/dto/common.js";
 import { FolioStore } from "../server/store/index.js";
 import { openFolio, type OpenedFolio } from "../server/open.js";
-import { FakeSession, authed, boot, catalogConnectionFor, login } from "./helpers.js";
+import { FakeSession, authed, boot, catalogConnectionFor, login, withStoredRpcVersion, withStoredVersion } from "./helpers.js";
 
 type Desk = OpenedFolio & { root: string; passphrase: string };
 type Auth = { cookie: string; csrf: string };
@@ -249,7 +249,7 @@ async function issue(desk: Desk, auth: Auth): Promise<string> {
 
 function json(desk: Desk, auth: Auth, method: string, pathname: string, body?: unknown): Promise<Response> {
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, {
-    method, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    method, ...(body === undefined ? {} : { body: JSON.stringify(withStoredVersion(desk.store, method, pathname, body)) }),
   })));
 }
 
@@ -257,7 +257,7 @@ function agent(desk: Desk, token: string, method: string, pathname: string, body
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, {
     method,
     headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    ...(body === undefined ? {} : { body: JSON.stringify(withStoredVersion(desk.store, method, pathname, body)) }),
   }));
 }
 
@@ -265,7 +265,7 @@ async function rpc(desk: Desk, token: string, method: string, params: unknown) {
   const response = await desk.app.request("http://localhost/api/agent/v1/mcp", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: withStoredRpcVersion(desk.store, method, params) }),
   });
   return response.json() as Promise<{ result?: { isError?: boolean; content?: Array<{ text?: string }> } }>;
 }

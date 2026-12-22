@@ -99,12 +99,13 @@ export function blankStage(kind: StageKind): StageDraft {
 }
 
 export function blankEditor(): EditorState {
-  return { id: null, name: "", description: "", maxRejects: "3", rejectLimitPrompt: "", catalogConnectionId: "", archiveAgentOnStageDeliver: false, archiveWorkspaceOnWorkflowComplete: false, reuseStageAgent: false, stages: [blankStage("agent")] };
+  return { id: null, version: null, name: "", description: "", maxRejects: "3", rejectLimitPrompt: "", catalogConnectionId: "", archiveAgentOnStageDeliver: false, archiveWorkspaceOnWorkflowComplete: false, reuseStageAgent: false, stages: [blankStage("agent")] };
 }
 
 export function fromTemplate(template: WorkflowTemplateDto): EditorState {
   return {
     id: template.id,
+    version: template.version,
     name: template.name,
     description: template.description,
     maxRejects: String(template.maxRejects),
@@ -125,7 +126,7 @@ export function fromImport({ template, isolationReducedPositions }: TemplateImpo
     if (key && stage.kind === "agent") importReview.set(key, { rebindHints: stage.rebindHints, isolationReduced: isolationReducedPositions.includes(position) });
   }
   return {
-    ...template, id: null, maxRejects: String(template.maxRejects), catalogConnectionId: "", stages, importReview,
+    ...template, id: null, version: null, maxRejects: String(template.maxRejects), catalogConnectionId: "", stages, importReview,
   };
 }
 

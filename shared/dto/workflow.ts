@@ -51,6 +51,7 @@ export type WorkflowTemplateDto = {
   archiveAgentOnStageDeliver: boolean;
   archiveWorkspaceOnWorkflowComplete: boolean;
   reuseStageAgent: boolean;
+  version: number;
   createdAt: string;
   updatedAt: string;
   stages: WorkflowStageDto[];

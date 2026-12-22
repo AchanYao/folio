@@ -8,7 +8,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { notify, usePending } from "@/components/ui/feedback";
 import { Select } from "@/components/ui/select";
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 import { errorText } from "@/lib/labels";
 import { display, message, type DisplayText } from "@/lib/messages";
 import { useLanguage, useTranslator } from "@/lib/language";
@@ -23,10 +23,14 @@ type UpdatePreview = {
   diff?: TemplateDiff;
   impacts?: TemplateImportImpacts | null;
   localOverridePositions?: number[];
-  target?: { id: string; name: string };
+  target?: { id: string; name: string; catalogConnectionId?: string | null; version?: number };
 };
 
-export function ImportTemplateDialog({ onClose, onCloseAutoFocus, onPreview, onImported }: ShareDialogProps & { onPreview: (preview: TemplateImportPreview) => void; onImported?: (template: WorkflowTemplateDto, promptCheck?: TemplatePromptCheck) => void }) {
+export function ImportTemplateDialog({ onClose, onCloseAutoFocus, onPreview, onImported, onConflictRefresh }: ShareDialogProps & {
+  onPreview: (preview: TemplateImportPreview) => void;
+  onImported?: (template: WorkflowTemplateDto, promptCheck?: TemplatePromptCheck) => void;
+  onConflictRefresh?: () => void;
+}) {
   const language = useLanguage();
   const t = useTranslator();
   const [text, setText] = useState("");
@@ -37,10 +41,18 @@ export function ImportTemplateDialog({ onClose, onCloseAutoFocus, onPreview, onI
   const [templates, setTemplates] = useState<Array<{ id: string; name: string }>>([]);
   const [review, setReview] = useState<UpdatePreview | null>(null);
   const file = useRef<HTMLInputElement>(null);
+  const reviewButton = useRef<HTMLButtonElement>(null);
+  const focusReviewAfterConflict = useRef(false);
   const fileTicket = useRef(0);
   const active = useRef<AbortController | null>(null);
   const preview = usePending();
   useEffect(() => () => { fileTicket.current += 1; active.current?.abort(); }, []);
+  useEffect(() => {
+    if (!preview.pending && focusReviewAfterConflict.current) {
+      focusReviewAfterConflict.current = false;
+      reviewButton.current?.focus();
+    }
+  }, [preview.pending]);
 
   async function readFile(chosen: File) {
     const ticket = ++fileTicket.current;
@@ -131,23 +143,33 @@ export function ImportTemplateDialog({ onClose, onCloseAutoFocus, onPreview, onI
       {error ? <p className="note bad" role="alert">{display(error, language)}</p> : null}
       <div className="detail-actions">
         <Button type="button" variant="ghost" onClick={onClose}>{t("cancel")}</Button>
-        <Button type="submit" disabled={reading || preview.pending || !text.trim()}>{preview.pending ? t("templateChecking") : t("templateReviewAction")}</Button>
+        <Button ref={reviewButton} type="submit" disabled={reading || preview.pending || !text.trim()}>{preview.pending ? t("templateChecking") : t("templateReviewAction")}</Button>
       </div>
     </form>
   </Dialog>;
 
   async function confirmUpdate() {
-    if (!review?.target || !review.template || preview.pending || !preview.begin()) return;
+    if (!review?.target || !review.template || typeof review.target.version !== "number" || preview.pending || !preview.begin()) return;
     setError(null);
     try {
       const saved = await api.request<{ template: WorkflowTemplateDto; promptCheck?: TemplatePromptCheck }>(`/api/templates/${encodeURIComponent(review.target.id)}`, {
         method: "PATCH",
-        body: JSON.stringify({ ...review.template, auditOrigin: "import" }),
+        body: JSON.stringify({ ...review.template, version: review.target.version, auditOrigin: "import" }),
       });
       onImported?.(saved.template, saved.promptCheck);
       onClose();
     } catch (issue) {
-      setError(errorText(issue));
+      if (issue instanceof ApiError && issue.status === 409) {
+        setReview(null);
+        setError(message("templateImportVersionConflict"));
+        onConflictRefresh?.();
+        void api.request<{ templates: Array<{ id: string; name: string }> }>("/api/templates")
+          .then((result) => setTemplates(result.templates))
+          .catch(() => undefined);
+        focusReviewAfterConflict.current = true;
+      } else {
+        setError(errorText(issue));
+      }
     } finally {
       preview.end();
     }

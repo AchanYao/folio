@@ -30,7 +30,7 @@ function project(id: string, name: string, defaultTemplateId: string | null): Pr
   return {
     id, name, summary: "", defaultTemplateId, defaultConnectionId: null, defaultCwd: "",
     defaultModelCandidates: [], defaultPromptTemplate: "",
-    maxConcurrency: 0, worktreeBase: null, createdAt, updatedAt: createdAt,
+    maxConcurrency: 0, worktreeBase: null, version: 0, createdAt, updatedAt: createdAt,
     isDefault: false,
     worktreeEnabled: true,
     counts: Object.fromEntries(TASK_STATUSES.map((status) => [status, 0])) as ProjectDto["counts"],
@@ -40,7 +40,7 @@ function project(id: string, name: string, defaultTemplateId: string | null): Pr
 function template(id: string, name: string): WorkflowTemplateDto {
   return {
     id, name, description: "", catalogConnectionId: null, maxRejects: 3, rejectLimitPrompt: "",
-    archiveAgentOnStageDeliver: false, archiveWorkspaceOnWorkflowComplete: false, reuseStageAgent: false,
+    archiveAgentOnStageDeliver: false, archiveWorkspaceOnWorkflowComplete: false, reuseStageAgent: false, version: 0,
     createdAt, updatedAt: createdAt, stages: [],
   };
 }

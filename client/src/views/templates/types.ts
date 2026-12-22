@@ -50,7 +50,7 @@ export type StageDraft = {
 export type ArchivePolicy = Pick<WorkflowTemplateDto, "archiveAgentOnStageDeliver" | "archiveWorkspaceOnWorkflowComplete">;
 export type ImportReviewStage = { rebindHints?: RebindHints; isolationReduced: boolean };
 export type EditorState = ArchivePolicy & Pick<WorkflowTemplateDto, "reuseStageAgent"> & {
-  id: string | null; name: string; description: string; maxRejects: string; rejectLimitPrompt: string;
+  id: string | null; version: number | null; name: string; description: string; maxRejects: string; rejectLimitPrompt: string;
   catalogConnectionId: string; stages: StageDraft[]; importReview?: Map<string, ImportReviewStage>;
 };
 

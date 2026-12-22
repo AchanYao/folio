@@ -3,6 +3,7 @@ import type { ErrorCatalog } from "./types.js";
 /** Projects and the workflow templates attached to them. */
 export const projectErrors = {
   "project.max_concurrency": { zh: "最大并行数必须是 0 到 100 的整数。", en: "Max concurrency must be an integer from 0 to 100." },
+  "project.version_conflict": { zh: "该项目配置已被其他地方修改，请刷新后复核再保存。", en: "This project configuration was changed elsewhere. Refresh and review the latest version before saving." },
   "project.concurrency_conflict": { zh: "该项目的并发上限已被其他地方修改，请刷新后重试。", en: "This project's concurrency limit was changed elsewhere. Refresh and try again." },
   "project.auto_start_boolean": { zh: "自动启动需要是布尔值。", en: "Auto-start must be true or false." },
   "project.custom_workflow_start_only": { zh: "自定义流程只能在启动时传入。", en: "Custom workflow fields can only be sent when starting." },

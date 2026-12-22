@@ -32,7 +32,7 @@ describe("human language workflow", () => {
     const auth = await login(opened.app, opened.passphrase);
     const projectId = await project(opened, auth, "Guardrail language");
     const templateId = await template(opened, auth, [stage("Review", "human_only")]);
-    expect((await call(opened, auth, "PATCH", `/api/templates/${templateId}`, { body: { maxRejects: 2 } })).status).toBe(200);
+    expect((await call(opened, auth, "PATCH", `/api/templates/${templateId}`, { body: { version: 0, maxRejects: 2 } })).status).toBe(200);
     const taskId = await task(opened, auth, projectId, "Parked review", templateId);
     expect((await call(opened, auth, "POST", `/api/tasks/${taskId}/start`, { body: {} })).status).toBe(200);
     const now = new Date().toISOString();

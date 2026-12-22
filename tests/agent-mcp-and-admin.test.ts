@@ -16,7 +16,7 @@ import { FolioStore } from "../server/store/index.js";
 import type { OpenedFolio } from "../server/open.js";
 import { openFolio } from "../server/open.js";
 import { MAX_ATTACHMENT_BYTES } from "../server/storage/attachments.js";
-import { fixturePassphrase, authed, bindRunToken, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { fixturePassphrase, authed, bindRunToken, catalogConnectionFor, cleanup, FakeSession, login, withStoredRpcVersion, withStoredVersion } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -1448,7 +1448,7 @@ function humanJson(desk: OpenedFolio, auth: { cookie: string; csrf: string }, me
   return Promise.resolve(
     desk.app.request(
       `http://localhost${pathname}`,
-      authed(auth, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }),
+      authed(auth, { method, ...(body === undefined ? {} : { body: JSON.stringify(withStoredVersion(desk.store, method, pathname, body)) }) }),
     ),
   );
 }
@@ -1461,7 +1461,7 @@ function agentJson(desk: OpenedFolio, token: string, method: string, pathname: s
         authorization: `Bearer ${token}`,
         ...(body === undefined ? {} : { "content-type": "application/json" }),
       },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      ...(body === undefined ? {} : { body: JSON.stringify(withStoredVersion(desk.store, method, pathname, body)) }),
     }),
   );
 }
@@ -1489,7 +1489,7 @@ async function rpc(
   const response = await desk.app.request("http://localhost/api/agent/v1/mcp", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+    body: JSON.stringify({ jsonrpc: "2.0", id, method, params: withStoredRpcVersion(desk.store, method, params) }),
   });
   const body = (await response.json()) as RpcBody;
   return { status: response.status, body };

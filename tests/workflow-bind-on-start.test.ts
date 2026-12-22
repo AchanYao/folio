@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { authed, boot, cleanup, login } from "./helpers.js";
+import { authed, boot, cleanup, login, withStoredVersion } from "./helpers.js";
 
 const opened: { root: string; close: () => Promise<void> }[] = [];
 
@@ -15,7 +15,8 @@ async function setup() {
   opened.push(desk);
   const auth = await login(desk.app, desk.passphrase);
   function request(path: string, method: string, body?: unknown) {
-    return desk.app.request(`http://localhost/api${path}`, authed(auth, { method, body: JSON.stringify(body) }));
+    const payload = withStoredVersion(desk.store, method, `/api${path}`, body);
+    return desk.app.request(`http://localhost/api${path}`, authed(auth, { method, body: JSON.stringify(payload) }));
   }
   async function template(name: string, maxRejects = 5) {
     const response = await request("/templates", "POST", { name, maxRejects, stages: [{ kind: "human_only", name }] });

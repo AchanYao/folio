@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { FOLIO_LANGUAGE_HEADER } from "../shared/dto/common.js";
 import { callTool } from "../cli/mcp-tools.js";
 import type { OpenedFolio } from "../server/open.js";
-import { FakeSession, authed, bindRunToken, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, login } from "./helpers.js";
+import { FakeSession, authed, bindRunToken, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, login, withStoredRpcVersion, withStoredVersion } from "./helpers.js";
 
 type Auth = { cookie: string; csrf: string };
 type Desk = OpenedFolio & { root: string; passphrase: string; session: FakeSession; auth: Auth };
@@ -621,21 +621,23 @@ async function issueToken(desk: Desk, name: string): Promise<string> {
 }
 
 async function humanJson(desk: Desk, method: string, pathname: string, body?: unknown, headers?: HeadersInit): Promise<Response> {
+  const payload = withStoredVersion(desk.store, method, pathname, body);
   return desk.app.request(`http://localhost${pathname}`, authed(desk.auth, {
     method,
     headers,
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
   }));
 }
 
 async function agentJson(desk: Desk, token: string, method: string, pathname: string, body?: unknown): Promise<Response> {
+  const payload = withStoredVersion(desk.store, method, pathname, body);
   return desk.app.request(`http://localhost${pathname}`, {
     method,
     headers: {
       authorization: `Bearer ${token}`,
-      ...(body === undefined ? {} : { "content-type": "application/json" }),
+      ...(payload === undefined ? {} : { "content-type": "application/json" }),
     },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
   });
 }
 
@@ -650,7 +652,7 @@ async function rpc(desk: Desk, token: string, id: number, method: string, params
   const response = await desk.app.request("http://localhost/api/agent/v1/mcp", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+    body: JSON.stringify({ jsonrpc: "2.0", id, method, params: withStoredRpcVersion(desk.store, method, params) }),
   });
   return { status: response.status, body: await responseJson<RpcBody>(response) };
 }

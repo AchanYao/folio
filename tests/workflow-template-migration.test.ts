@@ -4,7 +4,7 @@ import type { TaskTemplateMigrationPreview, TaskStageDto, WorkflowStageDto } fro
 import { readStageRuns, readTaskContext } from "../server/api/agent/ops.js";
 import { FolioStore } from "../server/store/index.js";
 import type { OpenedFolio } from "../server/open.js";
-import { authed, bindTaskSnapshot, boot, cleanup, expectedReusePrompt, expectedStartupPrompt, login } from "./helpers.js";
+import { authed, bindTaskSnapshot, boot, cleanup, expectedReusePrompt, expectedStartupPrompt, login, withStoredVersion } from "./helpers.js";
 
 const opened: (OpenedFolio & { root: string })[] = [];
 
@@ -23,10 +23,13 @@ async function setup(names = ["A", "B", "C"], agentOwner = false, isolateWorkspa
   const desk = await boot();
   opened.push(desk);
   const auth = await login(desk.app, desk.passphrase);
-  const request = (path: string, method = "GET", body?: unknown) => desk.app.request(`http://localhost/api${path}`, authed(auth, {
-    method,
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  }));
+  const request = (path: string, method = "GET", body?: unknown) => {
+    const payload = withStoredVersion(desk.store, method, `/api${path}`, body);
+    return desk.app.request(`http://localhost/api${path}`, authed(auth, {
+      method,
+      ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
+    }));
+  };
   let connectionId: string | undefined;
   if (agentOwner) {
     desk.session.holdWaits = true;

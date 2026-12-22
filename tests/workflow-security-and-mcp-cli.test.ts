@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { type OpenedFolio, openFolio } from "../server/open.js";
 import { runtimeAgentConfig } from "../server/paseo/official.js";
-import { fixturePassphrase, authed, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { fixturePassphrase, authed, catalogConnectionFor, cleanup, FakeSession, login, withStoredRpcVersion, withStoredVersion } from "./helpers.js";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
@@ -382,9 +382,10 @@ describe("workflow security and mcp cli", () => {
     }
 
     function json(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
+      const payload = method === "GET" ? undefined : withStoredVersion(desk.store, method, pathname, body);
       return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, {
         method,
-        ...(method === "GET" ? {} : { body: JSON.stringify(body) }),
+        ...(method === "GET" ? {} : { body: JSON.stringify(payload) }),
       })));
     }
 
@@ -392,7 +393,7 @@ describe("workflow security and mcp cli", () => {
       const response = await desk.app.request("http://localhost/api/agent/v1/mcp", {
         method: "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: withStoredRpcVersion(desk.store, method, params) }),
       });
       return response.json() as Promise<{ result?: { isError?: boolean; tools?: unknown; content?: Array<{ text?: string }> } }>;
     }

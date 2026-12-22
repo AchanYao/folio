@@ -78,7 +78,7 @@ export function mountHumanProjectsApi(app: Hono<AppEnv>, opts: AdminOptions): vo
           updated_at: now,
         };
         opts.store.tasks.insertProject(created);
-        return created;
+        return opts.store.tasks.getProject(created.id) ?? { ...created, version: 0 };
       });
       return c.json({ project: presentProject(opts.store, row), actor: actor.name }, 201);
     }
@@ -98,7 +98,8 @@ export function mountHumanProjectsApi(app: Hono<AppEnv>, opts: AdminOptions): vo
       updated_at: now,
     };
     opts.store.tasks.insertProject(row);
-    return c.json({ project: presentProject(opts.store, row), actor: actor.name }, 201);
+    const saved = opts.store.tasks.getProject(row.id) ?? { ...row, version: 0 };
+    return c.json({ project: presentProject(opts.store, saved), actor: actor.name }, 201);
   });
 
   app.patch("/api/projects/:id", async (c) => {

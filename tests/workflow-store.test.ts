@@ -95,6 +95,7 @@ function template(id = "tpl_1"): Omit<WorkflowTemplateRow, "archive_agent_on_sta
     catalog_connection_id: null,
     max_rejects: 3,
     reject_limit_prompt: "",
+    version: 0,
     created_at: now,
     updated_at: now,
   };

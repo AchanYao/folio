@@ -12,7 +12,7 @@ import { WorkflowEngine } from "../server/domain/workflow/engine.js";
 import { PaseoBridge } from "../server/paseo/bridge.js";
 import type { OpenConfig } from "../server/paseo/official.js";
 import { tools as cliTools } from "../cli/mcp-tools.js";
-import { fixturePassphrase, authed, bindTaskSnapshot, catalogConnectionFor, cleanup, expectedStartupPrompt, FakeSession, login } from "./helpers.js";
+import { fixturePassphrase, authed, bindTaskSnapshot, catalogConnectionFor, cleanup, expectedStartupPrompt, FakeSession, login, withStoredRpcVersion, withStoredVersion } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 const STAGE_TOOLS = [
@@ -1543,7 +1543,7 @@ async function load(desk: OpenedFolio, auth: { cookie: string; csrf: string }, t
 }
 
 function json(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body: unknown): Promise<Response> {
-  return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, { method, body: JSON.stringify(body) })));
+  return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, { method, body: JSON.stringify(withStoredVersion(desk.store, method, pathname, body)) })));
 }
 
 function holdClose(session: FakeSession): { entered: Promise<void>; release: () => void } {
@@ -1592,7 +1592,7 @@ async function rpc(desk: OpenedFolio, token: string, method: string, params: unk
   const response = await desk.app.request("http://localhost/api/agent/v1/mcp", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...(language ? { "x-folio-language": language } : {}) },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: withStoredRpcVersion(desk.store, method, params) }),
   });
   const body = await response.json() as {
     result?: {

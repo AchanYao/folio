@@ -8,7 +8,7 @@ import { FolioStore } from "../server/store/index.js";
 import type { OpenedFolio } from "../server/open.js";
 import { openFolio } from "../server/open.js";
 import { OfficialSession } from "../server/paseo/official.js";
-import { fixturePassphrase, authed, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { fixturePassphrase, authed, catalogConnectionFor, cleanup, FakeSession, login, withStoredMcpVersion, withStoredVersion } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -379,17 +379,19 @@ async function boot(session: FakeSession): Promise<OpenedFolio & { root: string;
 }
 
 function json(desk: OpenedFolio, auth: { cookie: string; csrf: string }, method: string, pathname: string, body?: unknown): Promise<Response> {
+  const payload = withStoredVersion(desk.store, method, pathname, body);
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, {
     method,
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
   })));
 }
 
 function agentJson(desk: OpenedFolio, token: string, method: string, pathname: string, body?: unknown): Promise<Response> {
+  const payload = withStoredVersion(desk.store, method, pathname, body);
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, {
     method,
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
   }));
 }
 
@@ -529,7 +531,7 @@ async function issueAdmin(desk: OpenedFolio, auth: { cookie: string; csrf: strin
 
 async function rpc(desk: OpenedFolio, token: string, name: string, args: unknown): Promise<unknown> {
   const method = name === "tools/list" ? "tools/list" : "tools/call";
-  const params = name === "tools/list" ? {} : { name, arguments: args };
+  const params = name === "tools/list" ? {} : { name, arguments: withStoredMcpVersion(desk.store, name, args) };
   const response = await desk.app.request("http://localhost/api/agent/v1/mcp", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },

@@ -9,7 +9,7 @@ import type { TaskDto } from "../shared/dto/task.js";
 import { FolioStore } from "../server/store/index.js";
 import type { OpenedFolio } from "../server/open.js";
 import { IncompleteArchiveDirectory } from "../server/domain/ports/paseo.js";
-import { authed, bindRunToken, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, login, sampleAgent } from "./helpers.js";
+import { authed, bindRunToken, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, login, sampleAgent, withStoredMcpVersion, withStoredVersion } from "./helpers.js";
 
 const desks: Array<OpenedFolio & { root: string }> = [];
 afterEach(async () => {
@@ -35,7 +35,10 @@ async function setup() {
   const connectionId = catalogConnectionFor(desk.store);
   desk.session.holdWaits = true;
   await desk.bridge.watch(connectionId);
-  const request = (method: string, path: string, body?: unknown) => desk.app.request(`http://localhost${path}`, authed(auth, { method, body: body === undefined ? undefined : JSON.stringify(body) }));
+  const request = (method: string, path: string, body?: unknown) => {
+    const payload = withStoredVersion(desk.store, method, path, body);
+    return desk.app.request(`http://localhost${path}`, authed(auth, { method, body: payload === undefined ? undefined : JSON.stringify(payload) }));
+  };
   const projectId = (await (await request("POST", "/api/projects", { name: "测试", defaultConnectionId: connectionId, defaultCwd: "/repo" })).json()).project.id as string;
   async function template(stages: unknown[], archiveAgentOnStageDeliver?: boolean, archiveWorkspaceOnWorkflowComplete?: boolean) {
     const result = await request("POST", "/api/templates", { name: "归档测试", catalogConnectionId: connectionId, stages, archiveAgentOnStageDeliver, archiveWorkspaceOnWorkflowComplete });
@@ -898,7 +901,9 @@ describe("workflow template archive settings", () => {
       const response = await f.app.request(`http://localhost/api/agent/v1/${mcp ? "mcp" : `templates${suffix}`}`, {
         method: mcp ? "POST" : method,
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify(mcp ? { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: id ? "update_template" : "create_template", arguments: { ...body, id, ...(id ? { migrateTasks: false } : {}) } } } : body),
+        body: JSON.stringify(mcp
+          ? { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: id ? "update_template" : "create_template", arguments: withStoredMcpVersion(f.store, id ? "update_template" : "create_template", { ...body, id, ...(id ? { migrateTasks: false } : {}) }) } }
+          : withStoredVersion(f.store, method, `/api/agent/v1/templates${suffix}`, body)),
       });
       const data = await response.json();
       return mcp ? JSON.parse(data.result.content[0].text) : data;

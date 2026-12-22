@@ -225,7 +225,7 @@ describe("acceptance evidence and checklist", () => {
   it("binds REST and MCP writes to the run, keeps audit comments, and resets checks on stage send-back", async () => {
     const connectionId = catalogConnectionFor(desk.store);
     expect((await human("POST", `/api/connections/${connectionId}/watch`, {})).status).toBe(200);
-    expect((await human("PATCH", `/api/projects/${projectId}`, { defaultConnectionId: connectionId, defaultCwd: "/work/app" })).status).toBe(200);
+    expect((await human("PATCH", `/api/projects/${projectId}`, { version: 0, defaultConnectionId: connectionId, defaultCwd: "/work/app" })).status).toBe(200);
     const makeStage = (name: string, position: number) => ({ name, position, kind: "agent", allowAgentEditTask: true, autoAdvance: true,
       modelCandidates: [{ provider: "omp/viate/grok-4.7" }] });
     const templateRes = await human("POST", "/api/templates", { name: "Evidence workflow", catalogConnectionId: connectionId,

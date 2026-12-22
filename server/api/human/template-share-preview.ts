@@ -16,7 +16,7 @@ export function importPreviewResponse(store: FolioStore, preview: TemplateImport
     ...preview,
     mode: "update" as const,
     summary,
-    target: { id: row.id, name: row.name, catalogConnectionId: row.catalog_connection_id },
+    target: { id: row.id, name: row.name, catalogConnectionId: row.catalog_connection_id, version: row.version },
     diff: diffPortableTemplates(before, preview.template),
     impacts: references?.references ?? null,
     localOverridePositions: current.stages.filter((stage) => stage.connectionId || stage.cwd).map((stage) => stage.position),

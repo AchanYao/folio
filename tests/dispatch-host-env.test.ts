@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import type { OpenedFolio } from "../server/open.js";
-import { authed, boot, cleanup, FakeSession, login } from "./helpers.js";
+import { authed, boot, cleanup, FakeSession, login, withStoredVersion } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -162,7 +162,7 @@ async function adminToken(desk: OpenedFolio, auth: Auth): Promise<string> {
 function send(desk: OpenedFolio, auth: Auth, method: string, pathname: string, body?: unknown): Promise<Response> {
   return Promise.resolve(desk.app.request(`http://localhost${pathname}`, authed(auth, {
     method,
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    ...(body === undefined ? {} : { body: JSON.stringify(withStoredVersion(desk.store, method, pathname, body)) }),
   })));
 }
 

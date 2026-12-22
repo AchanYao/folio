@@ -31,6 +31,7 @@ const project: ProjectDto = {
   worktreeBase: null,
   maxConcurrency: 2,
   counts: { backlog: 1, in_progress: 0, blocked: 0, awaiting_review: 1, done: 0, closed: 0 },
+  version: 0,
   createdAt: now,
   updatedAt: now,
 };

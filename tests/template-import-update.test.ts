@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from "vitest";
 import type { OpenedFolio } from "../server/open.js";
-import { authed, boot, cleanup, login } from "./helpers.js";
+import { authed, boot, cleanup, login, withStoredVersion } from "./helpers.js";
 
 const opened: Array<OpenedFolio & { root: string }> = [];
 afterEach(async () => {
@@ -23,10 +23,13 @@ it("keeps stage ids and the setup-proposal flag when a portable import is saved,
   const desk = await boot();
   opened.push(desk);
   const auth = await login(desk.app, desk.passphrase);
-  const send = (path: string, method: string, body?: unknown) => desk.app.request(`http://localhost/api${path}`, authed(auth, {
-    method,
-    body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
-  }));
+  const send = (path: string, method: string, body?: unknown) => {
+    const payload = typeof body === "string" ? body : withStoredVersion(desk.store, method, `/api${path}`, body);
+    return desk.app.request(`http://localhost/api${path}`, authed(auth, {
+      method,
+      body: payload === undefined ? undefined : typeof payload === "string" ? payload : JSON.stringify(payload),
+    }));
+  };
   const connection = await (await send("/connections", "POST", { name: "目录", url: "ws://127.0.0.1:9/ws" })).json() as { connection: { id: string } };
   const created = await (await send("/templates", "POST", {
     name: "审查用模板",
