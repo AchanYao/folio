@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { HostSchedulesDto, ScheduleDetailDto, ScheduleImportedTaskDto, ScheduleRunDto, ScheduleRunTaskPreviewDto, ScheduleRunTaskResultDto, ScheduleSummaryDto } from "@shared/dto/schedules";
 import { notify } from "@/components/ui/feedback";
@@ -44,7 +44,7 @@ export function useSchedulesWorkspace({ connections, onOpenTask }: { connections
   const logKey = selected ? `${selected.connectionId}:${selected.id}` : "";
   const logsMatch = logBundle && logBundle.key === logKey ? logBundle.runs : null;
 
-  async function load(preferred?: Selection | null) {
+  const load = useCallback(async (preferred?: Selection | null) => {
     const seen = selectionVersion.current;
     const query = filter ? `?connectionId=${encodeURIComponent(filter)}` : "";
     const payload = await api.request<{ hosts: HostSchedulesDto[] }>(`/api/schedules${query}`);
@@ -67,7 +67,7 @@ export function useSchedulesWorkspace({ connections, onOpenTask }: { connections
       setLogsPhase("idle");
     }
     return payload.hosts;
-  }
+  }, [filter]);
 
   function refreshDetail(target: Selection) {
     const detailTicket = ++detailSeq.current;
@@ -110,7 +110,7 @@ export function useSchedulesWorkspace({ connections, onOpenTask }: { connections
     return () => {
       stop = true;
     };
-  }, [filter]);
+  }, [load]);
 
   useEffect(() => {
     if (!selected) {

@@ -109,6 +109,13 @@
 #settings-scheduling { scroll-margin-top: 12px; }
 #settings-paseo-workspace-labels { scroll-margin-top: 12px; }
 #settings-dispatch { scroll-margin-top: 12px; }
+#settings-about { scroll-margin-top: 12px; }
+.settings-about-meta { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 12px; min-width: 0; }
+.settings-about-value { font-family: var(--mono); font-size: 13px; font-variant-numeric: tabular-nums; color: hsl(var(--foreground)); overflow-wrap: anywhere; }
+.settings-about-link { font-size: 12px; color: hsl(var(--muted-foreground)); text-decoration: underline; text-underline-offset: 2px; border-radius: calc(var(--radius) - 4px); }
+.settings-about-link:hover,
+.settings-about-link:focus-visible { color: hsl(var(--foreground)); }
+.settings-about-link:focus-visible { outline: 2px solid hsl(var(--primary)); outline-offset: 2px; }
 .settings-panel .settings-row + .settings-row,
 .settings-panel .settings-row + .settings-labels-customize,
 .settings-panel .settings-labels-customize + .settings-row { border-top: 1px solid hsl(var(--border)); }
@@ -157,6 +164,7 @@
   .settings-labels-grid { grid-template-columns: minmax(0, 1fr); }
   .settings-control :is(input:not([type="radio"]):not([type="checkbox"]), select) { flex: 1 1 auto; width: auto; min-width: 0; }
   .settings-limit-row .settings-control input[type="number"] { flex: 0 0 5.5rem; width: 5.5rem; }
+  .settings-about-meta { justify-content: flex-start; }
 }
 @media (max-width: 960px), (any-pointer: coarse) {
   .settings-page .settings-save,
@@ -167,7 +175,9 @@
   .settings-page #settings-dispatch textarea,
   .settings-page #settings-dispatch .ui-disclosure-summary,
   .settings-page #settings-dispatch .model-candidate-row button,
-  .settings-page #settings-dispatch .model-candidates-actions button { min-height: 44px; }
+  .settings-page #settings-dispatch .model-candidates-actions button,
+  .settings-page #settings-about .settings-about-link { min-height: 44px; }
+  .settings-page #settings-about .settings-about-link { display: inline-flex; align-items: center; }
   .settings-page .settings-labels-field input { height: auto; }
 }
 .settings-scheduling-summary { display: grid; gap: 8px; min-width: 0; }

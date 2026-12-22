@@ -105,16 +105,18 @@ export function OutboundWebhooksPanel({
     });
   }, [loadList]);
 
+  const selectedWebhookId = selected?.id;
+
   useEffect(() => {
-    if (!selected) {
+    if (!selectedWebhookId) {
       deliveriesReqRef.current += 1;
       setDeliveries([]);
       setLoadingDeliveries(false);
       return;
     }
     setDeliveries([]);
-    loadDeliveries(selected.id).catch((err: unknown) => setError(errorText(err)));
-  }, [selected?.id, loadDeliveries]);
+    loadDeliveries(selectedWebhookId).catch((err: unknown) => setError(errorText(err)));
+  }, [selectedWebhookId, loadDeliveries]);
 
   function projectLabel(projectId: string | null, projectDeleted: boolean): string {
     if (projectId === null) return t("outboundAllProjects");

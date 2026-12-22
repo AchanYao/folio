@@ -93,8 +93,11 @@ export function ProjectEditor({
     project?.worktreeBase,
     project?.worktreeEnabled,
   ]);
+  const projectId = project?.id;
+  const connectionsRef = useRef(connections);
+  connectionsRef.current = connections;
   useEffect(() => {
-    if (!project) return;
+    if (!projectId) return;
     let stop = false;
     setGlobalRule("loading");
     api.request<{ schedulingPolicy?: unknown }>("/api/settings/scheduling").then((payload) => {
@@ -104,7 +107,7 @@ export function ProjectEditor({
       if (!stop) setGlobalRule("unavailable");
     });
     return () => { stop = true; };
-  }, [project?.id]);
+  }, [projectId]);
   useEffect(() => {
     const requested = connectionId;
     const connectionChanged = previousCatalogConnection.current !== requested;
@@ -119,7 +122,7 @@ export function ProjectEditor({
     }
     const ticket = catalogSeq.current + 1;
     catalogSeq.current = ticket;
-    const connection = connections.find((item) => item.id === requested) ?? null;
+    const connection = connectionsRef.current.find((item) => item.id === requested) ?? null;
     const snapshot = connection?.modelCatalog ?? null;
     const cachedCatalog: ModelCatalog | null = snapshot
       ? { providers: snapshot.providers, ...(snapshot.profiles ? { profiles: snapshot.profiles } : {}) }

@@ -1,0 +1,33 @@
+name: Feature request
+description: Propose a new capability or workflow improvement
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include secrets, tokens, or private deployment details.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or goal
+      description: What workflow problem are you trying to solve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe the expected user or agent experience and any edge cases.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Other approaches or workarounds you considered.
+    validations:
+      required: false

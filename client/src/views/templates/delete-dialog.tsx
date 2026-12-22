@@ -26,20 +26,21 @@ export function DeleteTemplateDialog({
   const [attempt, setAttempt] = useState(0);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const deletedRef = useRef(false);
+  const targetId = target?.id;
   useEffect(() => {
-    if (!target) return;
+    if (!targetId) return;
     let cancelled = false;
     setPreview(null);
     setLoadError(null);
     setDeleteError(null);
     setBusy(false);
     deletedRef.current = false;
-    api.request<TemplateReferencePreview>(`/api/templates/${target.id}/references`).then(
+    api.request<TemplateReferencePreview>(`/api/templates/${targetId}/references`).then(
       (data) => { if (!cancelled) setPreview(data); },
       (err: unknown) => { if (!cancelled) setLoadError(errorText(err)); },
     );
     return () => { cancelled = true; };
-  }, [target?.id, attempt]);
+  }, [targetId, attempt]);
   const references = preview?.references;
   const unreferenced = references != null
     && references.projectDefaults.length === 0

@@ -85,4 +85,11 @@ export const settingsMessages = messageCatalog({
   inboxStayHint: ["显示处理结果。列表先标「已处理」，离开这条或关闭后再移出。", "Show the result. Mark the row handled, then remove it when you leave or close."],
   inboxAutoNext: ["自动打开下一条", "Open the next item"],
   inboxAutoNextHint: ["服务端确认成功后，按当前顺序打开下一条未处理项。", "After the server confirms, open the next unhandled item in the current order."],
+  aboutSection: ["关于", "About"],
+  aboutSectionLead: ["当前运行的 Folio 版本与已安装的 Paseo SDK 适配器版本。", "Running Folio version and installed Paseo SDK adapter version."],
+  aboutVersion: ["版本", "Version"],
+  aboutVersionHint: ["查看当前站点版本号与 GitHub 发布记录。", "Current site version and GitHub release notes."],
+  aboutReleasesLink: ["发布记录", "Releases"],
+  aboutPaseoSdk: ["Paseo SDK", "Paseo SDK"],
+  aboutPaseoSdkHint: ["服务端当前加载的 Paseo 客户端适配库版本。", "Paseo client adapter package currently loaded by the server."],
 });

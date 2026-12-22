@@ -99,6 +99,50 @@
       }
     }
 
+    function Resolve-FolioArchiveUrl {
+      if ($env:FOLIO_ARCHIVE_URL) { return $env:FOLIO_ARCHIVE_URL }
+      $repo = if ($env:FOLIO_REPO) { $env:FOLIO_REPO } else { 'AchanYao/folio' }
+      $githubBase = if ($env:FOLIO_GITHUB_BASE_URL) { $env:FOLIO_GITHUB_BASE_URL.TrimEnd('/') } else { 'https://github.com' }
+      $versionPattern = '^v?[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$'
+      if ($env:FOLIO_VERSION) {
+        if ($env:FOLIO_VERSION -cnotmatch $versionPattern) {
+          throw "Invalid FOLIO_VERSION: $($env:FOLIO_VERSION). Use a semantic version such as 0.1.0 or v0.1.0."
+        }
+        $tag = if ($env:FOLIO_VERSION.StartsWith('v', [StringComparison]::Ordinal)) { $env:FOLIO_VERSION } else { 'v' + $env:FOLIO_VERSION }
+        return "$githubBase/$repo/archive/refs/tags/$tag.tar.gz"
+      }
+      if ($env:FOLIO_REF) {
+        return "$githubBase/$repo/archive/refs/heads/$($env:FOLIO_REF).tar.gz"
+      }
+      $latestUrl = if ($env:FOLIO_RELEASES_LATEST_URL) { $env:FOLIO_RELEASES_LATEST_URL } else { "$githubBase/$repo/releases/latest" }
+      try {
+        $currentUrl = $latestUrl
+        for ($hop = 0; $hop -lt 5; $hop++) {
+          $request = [Net.HttpWebRequest][Net.WebRequest]::Create($currentUrl)
+          $request.Method = 'HEAD'
+          $request.AllowAutoRedirect = $false
+          $request.Timeout = 15000
+          $response = $request.GetResponse()
+          try {
+            $status = [int]$response.StatusCode
+            $location = $response.Headers['Location']
+            if ($status -notin @(301, 302, 303, 307, 308) -or -not $location) { break }
+            $resolved = [Uri]::new([Uri]$currentUrl, $location).AbsoluteUri
+            if ($resolved -cmatch '/releases/tag/([^/?#]+)$') {
+              $tag = $Matches[1]
+              if ($tag -cmatch $versionPattern) {
+                return "$githubBase/$repo/archive/refs/tags/$tag.tar.gz"
+              }
+            }
+            $currentUrl = $resolved
+          } finally { $response.Close() }
+        }
+      } catch {
+        # No published release yet or latest lookup unavailable; fall back to main.
+      }
+      return "$githubBase/$repo/archive/refs/heads/main.tar.gz"
+    }
+
     function Find-FolioPathConflict([string]$bin, [string]$searchPath, [string]$pathExt) {
       $cmdExtensions = @(Get-FolioPathExtensions $pathExt)
       if (-not $pathExt) { $cmdExtensions = @('.com', '.exe', '.bat', '.cmd') }
@@ -166,10 +210,13 @@
         $source = $env:FOLIO_SOURCE_DIR
         if (-not $source) {
           $archive = Join-Path $installDir ('.download.' + $releaseName)
-          $repo = if ($env:FOLIO_REPO) { $env:FOLIO_REPO } else { 'AchanYao/folio' }
-          $ref = if ($env:FOLIO_REF) { $env:FOLIO_REF } else { 'main' }
-          $url = if ($env:FOLIO_ARCHIVE_URL) { $env:FOLIO_ARCHIVE_URL } else { "https://github.com/$repo/archive/refs/heads/$ref.tar.gz" }
-          Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $archive
+          $url = Resolve-FolioArchiveUrl
+          try {
+            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $archive
+          } catch {
+            if (-not $env:FOLIO_ARCHIVE_URL -and $env:FOLIO_VERSION) { throw "Could not download Folio release $($env:FOLIO_VERSION) ($url)." }
+            throw
+          }
           $source = $archive
         } elseif (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
           throw 'FOLIO_SOURCE_DIR must point to a source directory or a .zip/.tar.gz archive.'

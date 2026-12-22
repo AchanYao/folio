@@ -5,7 +5,7 @@
   "description": "Folio（案牍）：本机优先的人与多代理任务台",
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13.0 <23 || >=24.0.0 <25 || >=26.0.0"
   },
   "scripts": {
     "dev": "DESK_DEV=1 tsx server/main.ts",
@@ -63,6 +63,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
     "eslint": "^10.15.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "happy-dom": "^21.0.4",
     "tailwindcss": "^4.3.5",
     "typescript": "^6.0.3",
@@ -70,12 +71,26 @@
     "vite": "^8.3.8",
     "vitest": "^5.1.1"
   },
-  "main": "eslint.config.js",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/AchanYao/folio.git"
+  },
+  "homepage": "https://github.com/AchanYao/folio#readme",
+  "bugs": {
+    "url": "https://github.com/AchanYao/folio/issues"
+  },
   "directories": {
     "doc": "docs",
     "test": "tests"
   },
-  "keywords": [],
-  "author": "",
+  "keywords": [
+    "folio",
+    "workflow",
+    "agents",
+    "mcp",
+    "paseo",
+    "task-board"
+  ],
+  "author": "Folio contributors",
   "license": "MIT"
 }

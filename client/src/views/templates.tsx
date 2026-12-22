@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { TemplateTaskMigrationPlan, WorkflowTemplateDto } from "@shared/dto/workflow";
 import { analyzeTemplatePrompts, type TemplatePromptCheck } from "@shared/template-prompt-lint";
@@ -49,13 +49,13 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
     setEditor(next);
   }
 
-  function selectEditor(next: EditorState | null, stagePosition: number | null = null) {
+  const selectEditor = useCallback((next: EditorState | null, stagePosition: number | null = null) => {
     beforeImport.current = null;
     sessionRef.current += 1;
     draftRef.current += 1;
     setInitialStagePosition(stagePosition);
     setEditor(next);
-  }
+  }, []);
 
   function reviewImport(preview: TemplateImportPreview) {
     selectEditor(fromImport(preview));
@@ -71,7 +71,7 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
     setError(previous?.error ?? null);
   }
 
-  async function load(selectId?: string) {
+  const load = useCallback(async (selectId?: string) => {
     const ticket = ++listTicket.current;
     const payload = await api.request<{ templates: WorkflowTemplateDto[] }>("/api/templates");
     if (ticket !== listTicket.current) return payload.templates;
@@ -82,11 +82,11 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
       if (found) { setSelectedId(found.id); selectEditor(null); }
     }
     return payload.templates;
-  }
+  }, [selectEditor]);
 
   useEffect(() => {
     load().catch((err: unknown) => setError(errorText(err)));
-  }, []);
+  }, [load]);
 
   useEffect(() => {
     if (!focusImportAfterCancel.current) return;

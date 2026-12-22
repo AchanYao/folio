@@ -71,7 +71,7 @@ it.each([
   const page = await mount(language);
   const lead = page.querySelector(".page-head p");
   const sections = [...page.querySelectorAll("section")];
-  expect(sections).toHaveLength(6);
+  expect(sections).toHaveLength(7);
   expect(lead?.textContent).toBe(copy.lead);
   expect(sections[0]?.textContent).toContain(copy.profile);
   expect(sections[1]?.textContent).toContain(copy.inbox);
@@ -79,6 +79,7 @@ it.each([
   expect(page.querySelector("#settings-scheduling")?.textContent).toContain(copy.unlimited);
   expect(page.querySelector("#settings-scheduling")?.textContent).toContain(copy.empty);
   expect(page.querySelector("#settings-dispatch")?.textContent).toContain(copy.dispatch);
+  expect(page.querySelector("#settings-about")).not.toBeNull();
   expect(page.querySelector(".language-select")).toBeNull();
   for (const label of [copy.stay, copy.next]) {
     const row = [...page.querySelectorAll("label")].find((node) => node.textContent?.includes(label));

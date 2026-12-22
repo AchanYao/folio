@@ -88,6 +88,9 @@ export function CreateDialog({
     setTemplateOpen(false);
   }, [kind]);
 
+  const connectionsRef = useRef(connections);
+  connectionsRef.current = connections;
+
   useEffect(() => {
     const requested = projectConnection;
     const switched = catalogConnection.current !== requested;
@@ -100,7 +103,7 @@ export function CreateDialog({
       setCwdCatalog({ connectionId: "", projects: [], catalog: null });
       return;
     }
-    const connection = connections.find((item) => item.id === requested) ?? null;
+    const connection = connectionsRef.current.find((item) => item.id === requested) ?? null;
     const snapshot = connection?.modelCatalog ?? null;
     const cachedCatalog: ModelCatalog | null = snapshot
       ? { providers: snapshot.providers, ...(snapshot.profiles ? { profiles: snapshot.profiles } : {}) }

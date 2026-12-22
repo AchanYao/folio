@@ -1,4 +1,5 @@
 import { pathToFileURL } from "node:url";
+import { readAppVersion } from "../server/version.js";
 import { discoverTools, callTool, toolEnvFromProcess, type ToolEnv } from "./mcp-tools.js";
 
 type StdioMode = "unknown" | "frames" | "lines";
@@ -54,7 +55,7 @@ export async function handleStdioMessage(body: string, reply: (payload: string) 
     reply(JSON.stringify({
       jsonrpc: "2.0",
       id: message.id,
-      result: { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "folio", version: "0.1.0" } },
+      result: { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "folio", version: readAppVersion() } },
     }));
     return;
   }

@@ -429,11 +429,12 @@ function DeleteProjectDialog({
   const [error, setError] = useState<DisplayText | null>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const deletedRef = useRef(false);
+  const projectId = project?.id;
   useEffect(() => {
-    if (project) deletedRef.current = false;
+    if (projectId) deletedRef.current = false;
     setError(null);
     setBusy(false);
-  }, [project?.id]);
+  }, [projectId]);
   let taskTotal = 0;
   if (project) {
     for (const status of TASK_STATUSES) taskTotal += project.counts[status];

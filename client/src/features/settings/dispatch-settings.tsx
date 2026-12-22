@@ -106,16 +106,19 @@ export function DispatchSettingsSection({
     return () => { stop = true; };
   }, [onExpired]);
 
+  const connectionsRef = useRef(connections);
+  connectionsRef.current = connections;
+
   useEffect(() => {
     if (!configLoaded) return;
-    const ids = connectionId ? [connectionId] : connections.map((item) => item.id);
+    const ids = connectionId ? [connectionId] : connectionsRef.current.map((item) => item.id);
     if (ids.length === 0) return;
     const ticket = catalogSeq.current + 1;
     catalogSeq.current = ticket;
     setCatalogs((current) => {
       const next = { ...current };
       for (const id of ids) {
-        const connection = connections.find((item) => item.id === id) ?? null;
+        const connection = connectionsRef.current.find((item) => item.id === id) ?? null;
         next[id] = {
           catalog: current[id]?.catalog ?? snapshotCatalog(connection?.modelCatalog ?? null),
           projects: current[id]?.projects ?? [],
@@ -125,7 +128,7 @@ export function DispatchSettingsSection({
       return next;
     });
     for (const id of ids) {
-      const connection = connections.find((item) => item.id === id) ?? null;
+      const connection = connectionsRef.current.find((item) => item.id === id) ?? null;
       const fallback = snapshotCatalog(connection?.modelCatalog ?? null);
       api.request<ModelCatalogPayload>(`/api/connections/${id}/catalog`).then((payload) => {
         if (ticket !== catalogSeq.current) return;

@@ -17,6 +17,7 @@ import { WorkflowEngine } from "./domain/workflow/engine.js";
 import { WorkspaceLabelSync } from "./domain/workspace-label-sync.js";
 import { ConnectionSecrets } from "./secrets.js";
 import { readInstalledSdkVersion } from "./sdk.js";
+import { readAppVersion } from "./version.js";
 import { loadMetricsConfig, loadOpenConfig, readProcessEnv } from "./config.js";
 import { observeSitePassphrase } from "./site-passphrase.js";
 import { createObservability, type Observability } from "./observability/index.js";
@@ -164,12 +165,14 @@ export function openFolio(
     console.warn("[folio] 附件清理重试失败", error instanceof Error ? error.name : "error");
   });
   const sdkVersion = readInstalledSdkVersion();
+  const appVersion = readAppVersion();
   const options: FolioAppOptions = {
     store,
     bridge,
     secrets,
     demo,
     dataDirName: path.basename(dataDir),
+    appVersion,
     sdkVersion,
     sdkPin: SDK_PIN,
     waitTimeoutMs: extras?.waitTimeoutMs,

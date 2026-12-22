@@ -1,14 +1,14 @@
 # Folio
 
-[中文](README.zh-CN.md)
+[中文](README.zh-CN.md) · [API & MCP Reference](docs/api-reference.md) · [Workflow Templates](docs/workflow-templates.md) · [Releases](https://github.com/AchanYao/folio/releases)
 
 Folio is a local task desk shared by a person and several coding agents. A task can follow a linear workflow of agent stages, human-only stages, and timed waits. The person starts, approves, sends back, and accepts work in the interface. Folio advances and closes the task from that configuration.
 
 It is not a chat window and it is not a model runner. It does not approve tool permissions for you. A timeout is not a cancel and not a completion. If the daemon is disconnected, Folio does not invent an "executing" session.
 
-After signing in, use **Language** in the workspace top bar to choose English or Simplified Chinese. The sign-in page uses the choice saved in this browser, or follows the browser's language preferences if there is no saved choice, defaulting to English if neither language matches. The overview, task board, task details, creation forms, Hosts and tokens, Workflow templates, External events, Schedules, and workspace notifications follow this choice. Task content and recorded activity stay in their original language. If the front end has not been built, the 503 page follows the browser's language preferences.
+After signing in, use **Language** at the bottom of the desktop sidebar (or inside the **Manage** dialog on narrow screens) to choose English or Simplified Chinese. The sign-in page uses the choice saved in this browser, or follows the browser's language preferences if there is no saved choice, defaulting to English if neither language matches. The overview, task board, task details, creation forms, Hosts and tokens, Workflow templates, External events, Schedules, Settings, and workspace notifications follow this choice. Task content and recorded activity stay in their original language. If the front end has not been built, the 503 page follows the browser's language preferences.
 
-After signing in, use the moon or sun button next to **Language** to switch between dark and light mode without leaving your current view. An explicit choice is saved in this browser and also applies to the sign-in page. Until you choose a mode, Folio follows your system appearance without saving a preference.
+Use the moon or sun button next to **Language** in the sidebar footer (or the **Manage** dialog on narrow screens) to switch between dark and light mode without leaving your current view. An explicit choice is saved in this browser and also applies to the sign-in page. Until you choose a mode, Folio follows your system appearance without saving a preference.
 
 On desktop, use the button next to **Folio** to collapse the sidebar into icons or expand it again. Your browser remembers the choice, even after signing out. On smaller screens, the bottom navigation stays the same.
 
@@ -24,7 +24,7 @@ Requires Bash, `curl`, `tar`, and Node.js with npm: 22.13+ on the 22.x line, 24.
 curl -fsSL https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.sh | bash
 ```
 
-The installer builds Folio under `~/.local/share/folio` (`$XDG_DATA_HOME/folio` if set) and links `folio` into `~/.local/bin` (`FOLIO_BIN_DIR`). If there is no conflict and the directory is not on `PATH`, the installer prints how to append it in the current shell. It does not edit shell profiles. Rerun the same installer to upgrade or reinstall without deleting user data. Stop and start the running site to load the new version.
+The installer defaults to the latest published [GitHub Release](https://github.com/AchanYao/folio/releases) (falling back to `main` if no release is published yet). Set `FOLIO_VERSION=v1.0.0` (or `1.0.0`) to pin a specific release tag (fails without fallback if the tag does not exist), or set `FOLIO_REF` / `FOLIO_ARCHIVE_URL` to install from a branch or archive URL. It builds Folio under `~/.local/share/folio` (`$XDG_DATA_HOME/folio` if set) and links `folio` into `~/.local/bin` (`FOLIO_BIN_DIR`). If there is no conflict and the directory is not on `PATH`, the installer prints how to append it in the current shell. It does not edit shell profiles. Rerun the same installer to upgrade or reinstall without deleting user data. Stop and start the running site to load the new version.
 
 **Local Paseo:** After Folio is installed, the installer looks for an existing Paseo without running any binary it finds. It checks an executable `paseo` on `PATH` (WSL2 skips directories on Windows `drvfs` or `9p`/`drvfs` mounts, so a Windows Paseo is not treated as installed inside WSL), `~/.local/bin/paseo`, a global npm `paseo`, and a complete Desktop install: `/Applications/Paseo.app` or `~/Applications/Paseo.app` on macOS, `/opt/Paseo` or `/usr/bin/Paseo` on Linux. Anything already installed, running or stopped, is left unchanged, even when `FOLIO_INSTALL_PASEO=1`. A partial install or a nonempty Paseo home (`~/.paseo`, or `PASEO_HOME` when set) is not absence: the installer exits nonzero with `paseo-detect`, asks nothing, installs nothing, and leaves Folio in place.
 
@@ -42,7 +42,7 @@ In PowerShell, run as your normal Windows user:
 irm https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.ps1 | iex
 ```
 
-Releases are built under `%LOCALAPPDATA%\Folio` (`FOLIO_INSTALL_DIR`), with `folio.cmd` in `%LOCALAPPDATA%\Folio\bin` (`FOLIO_BIN_DIR`). The installer only appends to the current **user** PATH; it never changes the machine PATH or a shell profile. Open a new terminal from Start or, if there is no conflict, use the printed PowerShell or cmd command to append to the current terminal's PATH. Set `FOLIO_SKIP_USER_PATH=1` to skip the write.
+The installer defaults to the latest published [GitHub Release](https://github.com/AchanYao/folio/releases) (falling back to `main` if no release is published yet) and also honors `FOLIO_VERSION`, `FOLIO_REF`, and `FOLIO_ARCHIVE_URL`. Releases are built under `%LOCALAPPDATA%\Folio` (`FOLIO_INSTALL_DIR`), with `folio.cmd` in `%LOCALAPPDATA%\Folio\bin` (`FOLIO_BIN_DIR`). The installer only appends to the current **user** PATH; it never changes the machine PATH or a shell profile. Open a new terminal from Start or, if there is no conflict, use the printed PowerShell or cmd command to append to the current terminal's PATH. Set `FOLIO_SKIP_USER_PATH=1` to skip the write.
 
 Folio keeps daily data in `%USERPROFILE%\.folio\data`, independently of the installation. `--data-dir` overrides `DESK_DATA_DIR`, which overrides `FOLIO_HOME\data`. Use a private local NTFS directory for overrides; the site CLI refuses unsafe ACLs instead of changing existing permissions. Rerun the same installer to upgrade or reinstall. The old release remains available to a running site until `folio stop` and `folio start`. The database, passphrase, connections and attachments are preserved.
 
@@ -94,9 +94,9 @@ The PyPI package `folio-cli` also uses `~/.folio` and `FOLIO_HOME`. Give the two
 
 ## Try the demo first
 
-Demo mode does not connect to a real Paseo and does not write the daily database. The current version is `0.1.0`. The Paseo adapter is pinned to `@getpaseo/client@0.20.3`. The license is [MIT](LICENSE). Copyright (c) 2026 Folio contributors.
+Demo mode does not connect to a real Paseo and does not write the daily database. See [GitHub Releases](https://github.com/AchanYao/folio/releases) for published versions; check the running version with `folio --version`, `GET /health`, `GET /api/meta`, or **Settings → About**. The Paseo adapter is pinned to `@getpaseo/client@0.20.3`. The license is [MIT](LICENSE). Copyright (c) 2026 Folio contributors.
 
-The seeded task is stopped on human acceptance. The buttons are **Accept** and **Send back**. The red bar means no real daemon is connected.
+The seeded task is stopped on human acceptance. The buttons are **Accept** and **Send back**. The top demo banner means no real daemon is connected.
 
 ![Seeded task waiting for human acceptance, with accept and send-back](docs/screenshots/demo-task.png)
 
@@ -118,13 +118,13 @@ In a task's **Links** tab, choose **Blocked by** to select a prerequisite, or **
 **Overview → Needs your attention** shows how long each task has been waiting, which stage or session is waiting, and any elevated send-back risk or direct downstream impact. Keep the default **Priority** order, or sort by **Longest wait** or **Most blocked**. **Needs you (N)** on the Board or List toolbar jumps to this same inbox.
 
 - Data is in `data/demo`, separate from `data/desk`
-- The top bar reads: **Demo data · Not connected to Paseo · Your regular database is not used**
+- The demo banner reads: **Demo data · Not connected to Paseo · Your regular database is not used**
 - Two sample projects are seeded. One mentions X and Douyin only so the board is readable. That is not product logic
 - The agent catalog stays empty until you connect a real Paseo. An empty catalog is not a heartbeat
 
 If `DESK_DEMO=1` points at a path that does not contain a `demo` segment, the process refuses to start.
 
-![Demo overview. The red bar is still there, projects and tasks are seed data, and zero hosts are online](docs/screenshots/demo-overview.png)
+![Demo overview. The demo banner is shown at the top, projects and tasks are seed data, and zero hosts are online](docs/screenshots/demo-overview.png)
 
 ![Demo login. The passphrase is demo-owner, and the data lives in its own demo directory](docs/screenshots/demo-login.png)
 
@@ -136,7 +136,7 @@ Names, links, and tasks in the demo database are seed data. The demo passphrase 
 npm run dev
 ```
 
-It listens on `127.0.0.1:47321`. Data is in `data/desk`. There is no red bar. This is still not Paseo. It is only Folio's daily database.
+It listens on `127.0.0.1:47321`. Data is in `data/desk`. There is no demo banner. This is still not Paseo. It is only Folio's daily database.
 
 A fresh daily site does not generate a passphrase or a passphrase file. To manage its passphrase from the source checkout, use `npx tsx cli/folio.ts passphrase set --data-dir data/desk` (`clear` and `status` use the same directory flag). A Paseo password you enter is stored separately in `data/desk/secrets.json`; Folio does not send it back to the browser.
 
@@ -159,7 +159,7 @@ The order is typecheck, lint, tests, then the frontend build.
 
 ## Which Node versions run
 
-`package.json` `engines.node` is `>=22`. That is only the floor this repository declares. It does not mean every release from 22 upward works. The lockfile intersection of eslint 10.15.0 (`^20.19.0 || ^22.13.0 || >=24`) and vitest 5.1.1 (`^22.12.0 || ^24.0.0 || >=26.0.0`), after dropping Node 20, is:
+`package.json` declares `engines.node` as `>=22.13.0 <23 || >=24.0.0 <25 || >=26.0.0`, matching the lockfile intersection of eslint 10 (`^20.19.0 || ^22.13.0 || >=24`) and vitest 5 (`^22.12.0 || ^24.0.0 || >=26.0.0`) after dropping Node 20. `.node-version` pins `24`:
 
 - Node 22.13.0 or a newer 22 below 23. 22.12 is not enough: eslint 10 sets the 22 line at 22.13
 - Node 24 (recommended; current LTS)
@@ -173,7 +173,7 @@ Node 23 and 25 are outside vitest 5's engines. `private: true` in `package.json`
 | --- | --- | --- |
 | Data | `data/demo` | `data/desk`, or `DESK_DATA_DIR` |
 | Passphrase | Fixed `demo-owner` | Unset by default; optional via `folio passphrase` |
-| Page | Red bar, empty agent catalog | No red bar |
+| Page | Demo banner, empty agent catalog | No demo banner |
 | Daemon | Not connected, and no invented sessions | Connects to your own Paseo daemon |
 
 The documented local endpoint is `ws://127.0.0.1:6767/ws` (<https://paseo.sh/docs/sdk> and the notes for `@getpaseo/client@0.20.3`). Port and password are whatever that machine uses. The documented client start is `npx @getpaseo/cli`.
@@ -203,7 +203,7 @@ You can save several named connections, one per device. Daemon passwords and rel
 
 ## Container
 
-The image is based on `node:22`. That tag must resolve to 22.13 or a newer 22, not 22.12 or older. Inside the container the process listens on `0.0.0.0`, and it does not publish that port on the host. Do not add `ports:` to the compose file. When Cloudflare Tunnel or another reverse proxy shares the external Docker network `tunnel` with the container, the origin is `http://folio:47321`. The browser Host must be listed in `DESK_ALLOWED_HOSTS`. Any other hostname is still 403. Do not write `*`.
+The image is based on `node:24-bookworm-slim`. Inside the container the process listens on `0.0.0.0`, and it does not publish that port on the host. Do not add `ports:` to the compose file. When Cloudflare Tunnel or another reverse proxy shares the external Docker network `tunnel` with the container, the origin is `http://folio:47321`. The browser Host must be listed in `DESK_ALLOWED_HOSTS`. Any other hostname is still 403. Do not write `*`.
 
 `DESK_ALLOWED_HOSTS` and `FOLIO_AGENT_BASE_URL` have no default. Compose fails if they are missing. Put the values in an uncommitted `.env` or in the current shell. The example hostname is `folio.example.com`. Replace it with your tunnel hostname.
 
@@ -281,6 +281,8 @@ Use **Close task** in a task's detail and give a reason when you decide not to d
 
 ## How agents report
 
+See the [API & MCP Reference](docs/api-reference.md) for the full tool catalog, `/api/agent/v1/*` REST quick reference, attachment streaming routes, and deprecated legacy entries.
+
 In **Hosts → Tokens**, enter a name to issue a client token (`desk_`). That name is used to sign the client's actions. The full token is shown only once; revoke it individually if it is lost or no longer trusted.
 
 **Issue client tokens only to clients you fully trust.** Every client token has global admin access through `/api/agent/v1/*` and `POST /api/agent/v1/mcp`, including passing `human_only` stages on your behalf. It cannot read secrets, change owner authentication, or accept or mark a task without a workflow as done. On upgrade, existing client tokens gain the same access without being reissued; revoked tokens stay revoked.
@@ -288,22 +290,10 @@ In **Hosts → Tokens**, enter a name to issue a client token (`desk_`). That na
 Only `admin` can call `POST /api/agent/v1/tasks/:id/close` or the MCP tool `close_task`. Supply `reason` and, for workflow tasks, `expectedRunId` (explicit `null` when there is no current run).
 
 ```bash
-export FOLIO_BASE_URL=http://127.0.0.1:47321
-export FOLIO_TOKEN=desk_...   # do not commit this
-
-npm run desk -- tasks list
-npm run desk -- tasks progress --id tsk_... --note "Added tests" --next "Ready for review"
-npm run desk -- tasks artifact --id tsk_... --label "diff" --href "https://example.invalid/diff"
-npm run desk -- tasks submit --id tsk_... --note "Ready for review"
-```
-
-`npm run desk` is deprecated and prints a warning on stderr; it will be removed after at least one release cycle. Use HTTP MCP `POST /api/agent/v1/mcp` or the `/api/agent/v1/*` REST routes instead.
-
-The stdin JSON-RPC adapter advertises the tool list returned by Folio. A stage token (`folio_run_`) advertises only the tools its stage can call, and `add_artifact` does not require `taskId`. If discovery fails, only external client tokens fall back to the four legacy REST tools, with a one-time deprecation warning on stderr.
-
-```bash
 FOLIO_BASE_URL=http://127.0.0.1:47321 FOLIO_TOKEN=desk_... npm run mcp
 ```
+
+The stdin JSON-RPC adapter advertises the tool list returned by `POST /api/agent/v1/mcp`. A stage token (`folio_run_`) advertises only the tools its stage can call, and `add_artifact` does not require `taskId`. Legacy entries (`npm run desk`, stdio legacy discovery fallback, `DESK_URL`/`DESK_TOKEN`, and `/progress`/`/submit`) are deprecated and documented in [API & MCP Reference](docs/api-reference.md#deprecated-legacy-entries).
 
 For single-shot HTTP MCP calls without a background daemon (including on hosts where Folio MCP injection is disabled), use `folio tool`:
 
@@ -319,17 +309,6 @@ printf '{"taskId":"tsk_...","body":"..."}' | folio tool call add_comment
 - Same-task, same-stage calls automatically record the calling `stageRunId` (normalized across confirmed same-session reuse) and default `scope: "stage"` comments to that stage.
 - Cross-task calls (context task differs from target `taskId`) and same-task cross-stage comments (`scope: "stage"` targeting another stage) return `400 bad_field` unless `stageRunId` is passed explicitly (`null` for unattributed, or a valid run ID on the target task; `scope: "stage"` with `stageRunId: null` also requires `scopeStageId`).
 - External callers without stage context headers or `sourceTaskId` / `sourceStageRunId` stay unattributed (`stageRunId: null`); stage tokens (`folio_run_`) always ignore context headers and return `403 forbidden` on mismatched `stageRunId`, `sourceStageRunId`, or `sourceTaskId`.
-
-### Deprecated legacy entries
-
-These compatibility entries are deprecated, emit a non-destructive warning (stderr for CLI/MCP, HTTP headers for routes), and will be removed in a separate task after at least one release cycle:
-
-- `npm run desk` — use HTTP MCP `POST /api/agent/v1/mcp` or `/api/agent/v1/*` REST.
-- stdio MCP legacy discovery fallback and the legacy tools `list_my_tasks`, `post_progress`, `add_artifact` (REST fallback only), and `submit_for_review` — use HTTP MCP `POST /api/agent/v1/mcp` with `list_tasks`, `add_comment`, `add_artifact`, and workflow `deliver_stage`.
-- Legacy agent CLI env aliases `DESK_URL` / `DESK_TOKEN` — use `FOLIO_BASE_URL` / `FOLIO_TOKEN` (or `~/.config/folio/config.json` for the attachment CLI).
-- `POST /api/agent/v1/tasks/:id/progress` and `POST /api/agent/v1/tasks/:id/submit` — use `POST /api/agent/v1/tasks/:id/comments` and `PATCH /api/agent/v1/tasks/:id`, or workflow `POST /api/agent/v1/tasks/:id/deliver`. Both return `Deprecation: true` and `Warning` headers.
-
-`POST /api/agent/v1/tasks/:id/artifacts` and the server runtime variables `DESK_BIND`, `DESK_PORT`, `DESK_DEV`, `DESK_DEMO`, `DESK_DATA_DIR`, `DESK_CONTAINER`, `DESK_ALLOWED_HOSTS` are not deprecated.
 
 When Folio MCP injection is enabled for the host, Folio configures the stage Agent to use HTTP MCP with a one-time `folio_run_` token. External clients are not connected by default; for management, configure the client to use a `desk_` admin token against the same `POST /api/agent/v1/mcp` endpoint.
 

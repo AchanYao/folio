@@ -25,6 +25,7 @@ import { ExternalHttpError, HttpError, httpError } from "./errors.js";
 import { AGENT_LANGUAGE, browserLanguage, errorBody, LEGACY_LANGUAGE, requestLanguage } from "./i18n.js";
 import { ownerHashKey } from "./site-passphrase.js";
 import { isAcceptedRequestHost } from "./url.js";
+import { readAppVersion } from "./version.js";
 
 export type { FolioAppOptions };
 
@@ -80,7 +81,9 @@ export function createApp(opts: FolioAppOptions): Hono<AppEnv> {
     }
   });
 
-  app.get("/health", (c) => c.json({ ok: true, demo: opts.demo, sdk: opts.sdkVersion }));
+  const appVersion = opts.appVersion ?? readAppVersion();
+
+  app.get("/health", (c) => c.json({ ok: true, demo: opts.demo, sdk: opts.sdkVersion, version: appVersion }));
 
   app.get("/api/meta", (c) =>
     c.json({
@@ -88,6 +91,7 @@ export function createApp(opts: FolioAppOptions): Hono<AppEnv> {
       demo: opts.demo,
       authRequired: opts.demo || Boolean(opts.store.settings.getSetting(ownerHashKey)),
       dataDirName: opts.dataDirName,
+      appVersion,
       sdkVersion: opts.sdkVersion,
       sdkPin: opts.sdkPin,
       sdkOk: opts.sdkVersion === opts.sdkPin,

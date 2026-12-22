@@ -431,7 +431,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
       : null}
       {view === "events" ? <Events projects={projects} onOpenTask={board.openTask} authRequired={authRequired} locationSearch={locationSearch} onSelectTab={(tab) => writeEventsTabUrl(tab, "push")} /> : null}
       {view === "schedules" ? <Schedules connections={connections} projects={projects} onOpenTask={board.openTask} /> : null}
-      {view === "settings" ? <Settings humanName={humanName} projects={projects} connections={connections} dispatchEnabled={dispatchEnabled} onSaved={onHumanName} onProjectsChanged={() => setRevision((value) => value + 1)} onExpired={onExpired} onFreeSessionSaved={setShowFreeSessions} onDispatchSaved={setDispatchEnabled} /> : null}
+      {view === "settings" ? <Settings meta={meta} humanName={humanName} projects={projects} connections={connections} dispatchEnabled={dispatchEnabled} onSaved={onHumanName} onProjectsChanged={() => setRevision((value) => value + 1)} onExpired={onExpired} onFreeSessionSaved={setShowFreeSessions} onDispatchSaved={setDispatchEnabled} /> : null}
     </AppShell>
   );
 }

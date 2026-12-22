@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { AgentActivityPreviewDto, AgentViewDto, ConnectionDto } from "@shared/dto/connection";
 import type { ProjectDto, TaskDto } from "@shared/dto/task";
 import { Button } from "@/components/ui/button";
@@ -46,9 +46,20 @@ export function PromoteSessionDialog({
         : null;
   const canBindLive = agent !== null && bindDisabledReason === null;
 
+  const agentId = agent?.id;
+  const draftInputsRef = useRef({ connection, agent, projects, language, activityPreview });
+  draftInputsRef.current = { connection, agent, projects, language, activityPreview };
+
   useEffect(() => {
-    if (!agent) return;
-    const draft = buildPromoteDraft({ connection, agent, projects, language, activityPreview });
+    const inputs = draftInputsRef.current;
+    if (!agentId || !inputs.agent) return;
+    const draft = buildPromoteDraft({
+      connection: inputs.connection,
+      agent: inputs.agent,
+      projects: inputs.projects,
+      language: inputs.language,
+      activityPreview: inputs.activityPreview,
+    });
     setProjectId(draft.projectId);
     setTitle(draft.title);
     setDescription(draft.description);
@@ -57,7 +68,7 @@ export function PromoteSessionDialog({
     setError(null);
     setSubmitting(false);
     // Reset draft only when opening for a specific agent/connection pair.
-  }, [agent?.id, connection.id]);
+  }, [agentId, connection.id]);
 
   useEffect(() => {
     if (!agent || projects.length === 0) return;

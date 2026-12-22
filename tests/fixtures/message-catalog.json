@@ -3,6 +3,34 @@
     "关联只记住任务和哪个 Paseo 会话有关。派发是另一步，默认不打断正在跑的回合。",
     "A link only identifies a related Paseo session. Dispatch is separate and does not interrupt a running turn by default."
   ],
+  "aboutPaseoSdk": [
+    "Paseo SDK",
+    "Paseo SDK"
+  ],
+  "aboutPaseoSdkHint": [
+    "服务端当前加载的 Paseo 客户端适配库版本。",
+    "Paseo client adapter package currently loaded by the server."
+  ],
+  "aboutReleasesLink": [
+    "发布记录",
+    "Releases"
+  ],
+  "aboutSection": [
+    "关于",
+    "About"
+  ],
+  "aboutSectionLead": [
+    "当前运行的 Folio 版本与已安装的 Paseo SDK 适配器版本。",
+    "Running Folio version and installed Paseo SDK adapter version."
+  ],
+  "aboutVersion": [
+    "版本",
+    "Version"
+  ],
+  "aboutVersionHint": [
+    "查看当前站点版本号与 GitHub 发布记录。",
+    "Current site version and GitHub release notes."
+  ],
   "accept": [
     "验收完成",
     "Accept"

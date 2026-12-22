@@ -37,6 +37,7 @@ export type MetaDto = {
   demo: boolean;
   authRequired: boolean;
   dataDirName: string;
+  appVersion?: string;
   sdkVersion: string;
   sdkPin: string;
   sdkOk: boolean;

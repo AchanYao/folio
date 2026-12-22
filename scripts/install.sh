@@ -57,6 +57,44 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+resolve_archive_url() {
+  if [[ -n "${FOLIO_ARCHIVE_URL-}" ]]; then
+    printf '%s\n' "$FOLIO_ARCHIVE_URL"
+    return 0
+  fi
+  local repo github_base version tag latest_url effective_url
+  repo=${FOLIO_REPO:-AchanYao/folio}
+  github_base=${FOLIO_GITHUB_BASE_URL:-https://github.com}
+  github_base=${github_base%/}
+  if [[ -n "${FOLIO_VERSION-}" ]]; then
+    version=$FOLIO_VERSION
+    if [[ ! "$version" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]]; then
+      fail "Invalid FOLIO_VERSION: $version. Use a semantic version such as 0.1.0 or v0.1.0."
+    fi
+    if [[ "$version" == v* ]]; then
+      tag=$version
+    else
+      tag="v$version"
+    fi
+    printf '%s\n' "$github_base/$repo/archive/refs/tags/$tag.tar.gz"
+    return 0
+  fi
+  if [[ -n "${FOLIO_REF-}" ]]; then
+    printf '%s\n' "$github_base/$repo/archive/refs/heads/$FOLIO_REF.tar.gz"
+    return 0
+  fi
+  latest_url=${FOLIO_RELEASES_LATEST_URL:-$github_base/$repo/releases/latest}
+  effective_url=$(curl -fsSLI --connect-timeout 10 --max-time 15 -o /dev/null -w '%{url_effective}' "$latest_url" 2>/dev/null || true)
+  if [[ "$effective_url" =~ /releases/tag/([^/?#]+)$ ]]; then
+    tag=${BASH_REMATCH[1]}
+    if [[ "$tag" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]]; then
+      printf '%s\n' "$github_base/$repo/archive/refs/tags/$tag.tar.gz"
+      return 0
+    fi
+  fi
+  printf '%s\n' "$github_base/$repo/archive/refs/heads/main.tar.gz"
+}
+
 if [[ -d "$source_path" ]]; then
   # Copy only build/runtime inputs, not the checkout, untracked data or .env files.
   for item in package.json package-lock.json tsconfig.json vite.config.ts client server shared cli; do
@@ -66,8 +104,13 @@ else
   if [[ -z "$source_path" ]]; then
     scratch=$(mktemp -d)
     source_path=$scratch/folio.tar.gz
-    url=${FOLIO_ARCHIVE_URL:-https://github.com/${FOLIO_REPO:-AchanYao/folio}/archive/refs/heads/${FOLIO_REF:-main}.tar.gz}
-    curl -fsSL "$url" -o "$source_path" || fail 'Could not download the Folio source archive.'
+    url=$(resolve_archive_url)
+    if ! curl -fsSL "$url" -o "$source_path"; then
+      if [[ -z "${FOLIO_ARCHIVE_URL-}" && -n "${FOLIO_VERSION-}" ]]; then
+        fail "Could not download Folio release $FOLIO_VERSION ($url)."
+      fi
+      fail 'Could not download the Folio source archive.'
+    fi
   fi
   tar -xzf "$source_path" --strip-components=1 -C "$release" || fail 'Could not extract the Folio source archive.'
 fi
@@ -130,7 +173,9 @@ if [[ "$publish_status" != 0 ]]; then exit 1; fi
 
 # Use filesystem lookup only; a foreign `folio` must never be run to identify it.
 remaining=${PATH-}:
-first_folio= external_folio= bin_on_path=0
+first_folio=''
+external_folio=''
+bin_on_path=0
 while [[ -n "$remaining" ]]; do
   dir=${remaining%%:*}
   remaining=${remaining#*:}

@@ -1,7 +1,7 @@
 /// <reference lib="es2024.promise" />
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { closeSync, constants, existsSync, fchmodSync, mkdirSync, openSync, readFileSync, realpathSync } from "node:fs";
+import { closeSync, constants, existsSync, fchmodSync, mkdirSync, openSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -9,6 +9,7 @@ import { hasDemoDataSegment } from "../server/data-dir.js";
 import { readSitePassphraseStatus } from "../server/site-passphrase.js";
 import { dataFingerprint, dataFlag, hasSiteRuntime, instanceFlag, instanceHeader, lockSite, readSite, removeSite, requestSiteControl, siteLog, siteUrl, type SiteState } from "../server/site-instance.js";
 import { resolveListenHost } from "../server/url.js";
+import { readAppVersion } from "../server/version.js";
 import { ensurePrivateWindowsDataDir } from "../server/windows-private.js";
 import { DEFAULT_BASE_URL, DEFAULT_PORT } from "../shared/env-contract.js";
 import { runAttachmentCommand } from "./folioctl.js";
@@ -50,7 +51,7 @@ async function main(): Promise<number> {
     return 0;
   }
   if (["--version", "-v"].includes(command)) {
-    console.log(JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).version);
+    console.log(readAppVersion());
     return 0;
   }
   if (command === "passphrase") {

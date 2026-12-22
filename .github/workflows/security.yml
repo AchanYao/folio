@@ -1,0 +1,46 @@
+name: security
+
+on:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - package.json
+      - package-lock.json
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - name: Run non-blocking npm audit (high+)
+        id: audit
+        continue-on-error: true
+        run: |
+          set +e
+          output=$(npm audit --registry=https://registry.npmjs.org --audit-level=high 2>&1)
+          status=$?
+          {
+            echo "## Dependency Security Audit (high+)"
+            echo ""
+            echo "Exit code: \`$status\` (advisory; pinned \`@getpaseo/*\` packages are managed separately)."
+            echo ""
+            echo '```text'
+            printf '%s\n' "$output"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' "$output"
+          exit "$status"

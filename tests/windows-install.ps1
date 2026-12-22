@@ -175,14 +175,26 @@ try {
   Assert-Folio ($LASTEXITCODE -eq 0) 'Could not archive the source snapshot.'
   [IO.File]::WriteAllText((Join-Path $root 'serve.cjs'), @'
 const { createServer } = require('node:http');
-const { createReadStream, writeFileSync } = require('node:fs');
+const { appendFileSync, createReadStream, writeFileSync } = require('node:fs');
 const server = createServer((req, res) => {
+  appendFileSync('request-log.txt', `${req.method} ${req.url}\n`);
   if (req.url === '/install.ps1') {
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     createReadStream('install.ps1').pipe(res);
-  } else if (req.url === '/source.tar.gz') {
+  } else if (
+    req.url === '/source.tar.gz'
+    || req.url === '/AchanYao/folio/archive/refs/tags/v0.2.0.tar.gz'
+    || req.url === '/AchanYao/folio/archive/refs/heads/main.tar.gz'
+  ) {
     res.setHeader('Content-Type', 'application/gzip');
+    if (req.method === 'HEAD') { res.writeHead(200).end(); return; }
     createReadStream('source.tar.gz').pipe(res);
+  } else if (req.url === '/latest-tag') {
+    res.writeHead(302, { Location: '/AchanYao/folio/releases/tag/v0.2.0' }).end();
+  } else if (req.url === '/latest-empty') {
+    res.writeHead(302, { Location: '/AchanYao/folio/releases' }).end();
+  } else if (req.url === '/AchanYao/folio/releases/tag/v0.2.0' || req.url === '/AchanYao/folio/releases') {
+    res.writeHead(200).end();
   } else { res.writeHead(404).end(); }
 });
 server.listen(0, '127.0.0.1', () => writeFileSync('fixture-port', String(server.address().port)));
@@ -192,7 +204,21 @@ server.listen(0, '127.0.0.1', () => writeFileSync('fixture-port', String(server.
   for ($try = 0; $try -lt 100 -and -not (Test-Path -LiteralPath $portFile); $try++) { Start-Sleep -Milliseconds 50 }
   Assert-Folio ((Test-Path -LiteralPath $portFile) -and -not $fixture.HasExited) 'Archive fixture did not start.'
   $fixtureOrigin = 'http://127.0.0.1:' + [IO.File]::ReadAllText($portFile)
-  $env:FOLIO_ARCHIVE_URL = "$fixtureOrigin/source.tar.gz"
+  $requestLog = Join-Path $root 'request-log.txt'
+  $env:FOLIO_GITHUB_BASE_URL = $fixtureOrigin
+  $env:FOLIO_RELEASES_LATEST_URL = "$fixtureOrigin/latest-tag"
+  Remove-Item Env:FOLIO_ARCHIVE_URL, Env:FOLIO_VERSION, Env:FOLIO_REF -ErrorAction SilentlyContinue
+  # Invalid and missing FOLIO_VERSION fail fast without falling back to main.
+  $env:FOLIO_VERSION = '../bad'
+  $badVersionErr = $null
+  try { Invoke-FolioInstall | Out-Null } catch { $badVersionErr = $_.Exception.Message }
+  Assert-Folio ($badVersionErr -and $badVersionErr.Contains('Invalid FOLIO_VERSION')) 'Invalid FOLIO_VERSION was not rejected.'
+  $env:FOLIO_VERSION = '9.9.9'
+  $missingVersionErr = $null
+  try { Invoke-FolioInstall | Out-Null } catch { $missingVersionErr = $_.Exception.Message }
+  Assert-Folio ($missingVersionErr -and $missingVersionErr.Contains('9.9.9')) 'Missing FOLIO_VERSION tag did not fail.'
+  Assert-Folio (-not ([IO.File]::ReadAllText($requestLog)).Contains('/archive/refs/heads/main.tar.gz')) 'Missing FOLIO_VERSION fell back to main.'
+  Remove-Item Env:FOLIO_VERSION -ErrorAction SilentlyContinue
   $occupied = Start-LoopbackListener
   $env:DESK_PORT = $occupied.LocalEndpoint.Port.ToString()
   $origin = 'http://127.0.0.1:' + $env:DESK_PORT
@@ -254,6 +280,7 @@ server.listen(0, '127.0.0.1', () => writeFileSync('fixture-port', String(server.
   [IO.File]::WriteAllText($legacyWrapper, $legacyBody)
   $legacyHash = (Get-FileHash -LiteralPath $legacyWrapper).Hash
   $installOutput = Invoke-FolioInstall *>&1 | Out-String -Width 4096
+  Assert-Folio (([IO.File]::ReadAllText($requestLog)).Contains('/AchanYao/folio/archive/refs/tags/v0.2.0.tar.gz')) 'Default install did not follow /releases/latest redirect to the release tag.'
   Assert-Folio ($installOutput.Contains("(PowerShell filesystem search): $externalScript.") -and
     $installOutput.Contains("(Cmd filesystem search): $external.") -and $installOutput.Contains((Join-Path $env:FOLIO_BIN_DIR 'folio.cmd')) -and
     $installOutput.Contains('FOLIO_BIN_DIR') -and $installOutput -notmatch '\(this session\).*PATH') 'PATH collision guidance is missing or offers a PATH rewrite.'
@@ -273,7 +300,10 @@ server.listen(0, '127.0.0.1', () => writeFileSync('fixture-port', String(server.
     Assert-Folio ($pathBefore -ceq [Environment]::GetEnvironmentVariable('Path', 'User')) 'User PATH changed with the skip flag.'
   }
   $v2Hash = (Get-FileHash -LiteralPath $launcher).Hash
+  $env:FOLIO_RELEASES_LATEST_URL = "$fixtureOrigin/latest-empty"
   Invoke-FolioInstall
+  Assert-Folio (([IO.File]::ReadAllText($requestLog)).Contains('/AchanYao/folio/archive/refs/heads/main.tar.gz')) 'Empty /releases/latest did not fall back to main.'
+  $env:FOLIO_ARCHIVE_URL = "$fixtureOrigin/source.tar.gz"
   Assert-Folio ((Get-FileHash -LiteralPath $launcher).Hash -eq $v2Hash -and
     (Get-FileHash -LiteralPath $legacyWrapper).Hash -eq $legacyHash -and
     @(Get-ChildItem -LiteralPath $env:FOLIO_BIN_DIR -Force | Where-Object Name -like 'folioctl*').Count -eq 1) 'A repeated install replaced the v2 launcher, adopted the third-party wrapper, or changed the standalone command set.'

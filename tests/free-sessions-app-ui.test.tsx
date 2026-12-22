@@ -145,8 +145,9 @@ it("keeps the setting off by default, saves showOnBoard, syncs the board, and re
   const host = await mountApp("/settings", { showOnBoard: false, calls });
   await waitForPage("#settings-free-sessions");
   const sections = [...host.querySelectorAll(".settings-page section")];
-  expect(sections).toHaveLength(6);
-  expect(sections.at(-1)?.id).toBe("settings-dispatch");
+  expect(sections).toHaveLength(7);
+  expect(sections.at(-2)?.id).toBe("settings-dispatch");
+  expect(sections.at(-1)?.id).toBe("settings-about");
   const section = host.querySelector<HTMLElement>("#settings-free-sessions")!;
   expect(section.textContent).toContain("游离会话");
   expect(section.textContent).toContain("在任务看板展示在线游离会话");

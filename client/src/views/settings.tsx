@@ -1,7 +1,9 @@
 import { Button } from "@/components/ui/button";
 import { notify, usePending } from "@/components/ui/feedback";
 import { Select } from "@/components/ui/select";
+import type { MetaDto } from "@shared/dto/common";
 import type { ConnectionDto } from "@shared/dto/connection";
+import { AboutSection } from "@/features/settings/about-section";
 import { DispatchSettingsSection } from "@/features/settings/dispatch-settings";
 import { PaseoWorkspaceLabelsSettingsSection } from "@/features/settings/paseo-workspace-labels-settings";
 import { ApiError, api } from "@/lib/api";
@@ -44,7 +46,8 @@ function displayNameIssue(value: string): MessageKey | null {
   return null;
 }
 
-export function Settings({ humanName, projects, connections = [], dispatchEnabled = true, onSaved, onProjectsChanged, onExpired, onFreeSessionSaved, onDispatchSaved }: {
+export function Settings({ meta, humanName, projects, connections = [], dispatchEnabled = true, onSaved, onProjectsChanged, onExpired, onFreeSessionSaved, onDispatchSaved }: {
+  meta?: MetaDto;
   humanName: string;
   projects: ProjectDto[];
   connections?: ConnectionDto[];
@@ -406,6 +409,7 @@ export function Settings({ humanName, projects, connections = [], dispatchEnable
         onSaved={onDispatchSaved}
         onExpired={onExpired}
       />
+      <AboutSection meta={meta} />
     </div>
   );
 }

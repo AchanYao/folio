@@ -73,7 +73,7 @@ it.each(["zh-CN", "en"] as const)("shows one profile group in %s and keeps langu
   const { host } = await mount(language);
   const page = host.querySelector(".settings-page");
   expect(page).not.toBeNull();
-  expect(page?.querySelectorAll("section")).toHaveLength(6);
+  expect(page?.querySelectorAll("section")).toHaveLength(7);
   expect(page?.querySelector(".language-select")).toBeNull();
   expect(page?.textContent).toContain(language === "zh-CN" ? "个人资料" : "Profile");
   expect(page?.textContent).toContain(language === "zh-CN" ? "收件箱" : "Inbox");
@@ -81,6 +81,8 @@ it.each(["zh-CN", "en"] as const)("shows one profile group in %s and keeps langu
   expect(page?.querySelector("#settings-scheduling")).not.toBeNull();
   expect(page?.querySelector("#settings-paseo-workspace-labels")).not.toBeNull();
   expect(page?.querySelector("#settings-dispatch")).not.toBeNull();
+  expect(page?.querySelector("#settings-about")).not.toBeNull();
+  expect(page?.textContent).toContain(language === "zh-CN" ? "关于" : "About");
   expect(page?.textContent).toContain(language === "zh-CN" ? "停在当前任务" : "Stay on this task");
   expect(page?.textContent).toContain(language === "zh-CN" ? "显示名" : "Display name");
   expect(page?.textContent).toContain("User");

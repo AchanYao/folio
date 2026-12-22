@@ -25,6 +25,7 @@ export type FolioAppOptions = {
   secrets: ConnectionSecrets;
   demo: boolean;
   dataDirName: string;
+  appVersion?: string;
   sdkVersion: string;
   sdkPin: string;
   waitTimeoutMs?: number;

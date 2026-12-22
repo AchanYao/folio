@@ -14,6 +14,7 @@ import { responseFinished } from "../../response-finished.js";
 import { readBoundedBody } from "../../http-body.js";
 import type { ConnectionSecrets } from "../../secrets.js";
 import type { FolioStore } from "../../store/index.js";
+import { readAppVersion } from "../../version.js";
 
 const STAGE_SET: Record<string, true> = Object.fromEntries(STAGE_TOOLS.map((name) => [name, true]));
 const ADMIN_SET: Record<string, true> = Object.fromEntries(ADMIN_TOOLS.map((name) => [name, true]));
@@ -100,7 +101,7 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
         return c.json({
           jsonrpc: "2.0",
           id,
-          result: { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "folio", version: "0.1.0" } },
+          result: { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "folio", version: readAppVersion() } },
         });
       }
       if (message.method === "ping" || message.method === "notifications/initialized") {
