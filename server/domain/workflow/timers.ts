@@ -7,6 +7,7 @@ import type { StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
 import type { TaskStageRow } from "../../store/workflow.js";
 import { assertTaskNotClosed, isTaskClosed } from "../task-closure.js";
+import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import type { DeliveryFollowUp, CompleteWorkflowInput } from "./delivery-commit.js";
 import {
   assertExpectedRun,
@@ -109,11 +110,22 @@ export class Timers {
           const deadline = Math.max(startedAt + timeoutSeconds * 1000, run.timeout_snoozed_until ? Date.parse(run.timeout_snoozed_until) : 0);
           if (!Number.isFinite(deadline) || now.getTime() < deadline) return null;
           const escalationCount = (run.timeout_escalation_count ?? 0) + 1;
+          const mode = stage.timeout_escalation ?? "inbox";
           this.store.runs.updateStageRun(run.id, { timeout_escalated_at: nowIso, timeout_snoozed_until: null, timeout_escalation_count: escalationCount, updated_at: nowIso });
           const elapsed = Math.floor((now.getTime() - startedAt) / 1000);
           this.deps.host.activity(task.id, { kind: "system", name: "Folio" }, "stage_timeout_escalated",
             `「${stage.name}」已运行 ${elapsed} 秒（阈值 ${timeoutSeconds} 秒）。未自动取消、重跑或通过。`, nowIso);
-          return { timeoutSeconds, escalationCount, mode: stage.timeout_escalation ?? "inbox" };
+          this.store.workflow.appendTaskEvent({
+            type: "stage.timeout_escalated",
+            taskId: task.id,
+            projectId: task.project_id,
+            stageId: stage.id,
+            stageRunId: run.id,
+            at: nowIso,
+            payload: { stageName: stage.name, timeoutSeconds, escalationCount, mode },
+          });
+          reconcileInboxNotificationTasks(this.store, [task.id], { now: nowIso });
+          return { timeoutSeconds, escalationCount, mode };
         };
         const payload = this.store.transaction(applyTimeout);
         if (payload) emitFolioEvent({ type: "stage.timeout_escalated", taskId: candidate.task_id, stageRunId: candidate.id, at: nowIso, payload });
@@ -181,8 +193,10 @@ export class Timers {
         throw httpError(400, "bad_field", "workflow.extend_seconds_invalid");
       }
       const until = new Date(now.getTime() + seconds * 1000).toISOString();
-      this.store.runs.updateStageRun(run.id, { timeout_escalated_at: null, timeout_snoozed_until: until, updated_at: now.toISOString() });
-      this.deps.host.activity(taskId, actor, "stage_timeout_snoozed", `「${stage.name}」继续等待，超时提醒延后至 ${until}。`, now.toISOString());
+      const nowIso = now.toISOString();
+      this.store.runs.updateStageRun(run.id, { timeout_escalated_at: null, timeout_snoozed_until: until, updated_at: nowIso });
+      this.deps.host.activity(taskId, actor, "stage_timeout_snoozed", `「${stage.name}」继续等待，超时提醒延后至 ${until}。`, nowIso);
+      reconcileInboxNotificationTasks(this.store, [taskId], { now: nowIso });
     });
   }
 

@@ -341,6 +341,8 @@ X-Folio-Signature-256: sha256=<hmac-sha256 of raw body>
 
 也认 `X-Hub-Signature-256` 和 `Authorization: Bearer <secret>`。签名不过返回 401。人登录后也可以 `POST /api/events/ingest` 直接投标准化事件，用来试路由。同一外部键会归并到已有任务。规则可以指定项目、模板和是否自动启动流程。
 
+在「外部事件」页头切换到「出站通知」（`/events?tab=outbound`），可配置带 `X-Folio-Signature-256` 签名的标准 JSON（`schemaVersion: 1`）出站任务事件通知，通过轻量中继对接飞书、企微、Telegram 机器人或外部工单系统回写。完整目标地址与签名密钥均保存在 `secrets.json`（`0600`），保存或轮换后不再明文回显；默认仅允许公开 HTTPS 并拦截内网、云元数据、重定向与自环，对接本机或内网中继需由运维显式配置 `FOLIO_WEBHOOK_ALLOWED_ORIGINS`。出站通知仅限已登录人类工作台管理（公网暴露前请启用站点口令），示例模式禁止任何真实外呼。
+
 ## 环境变量
 
 | 变量 | 作用 |
@@ -358,6 +360,7 @@ X-Folio-Signature-256: sha256=<hmac-sha256 of raw body>
 | `FOLIO_S3_ACCESS_KEY_ID` / `FOLIO_S3_SECRET_ACCESS_KEY` | 成对出现，或一起省略走环境凭证。不要写进仓库 |
 | `FOLIO_METRICS_PORT` | 可选的独立 Prometheus 指标监听端口，默认关闭。必须是有效端口且不能与 `DESK_PORT` 相同；未设置时不监听额外端口，主端口也不暴露 `/metrics` |
 | `FOLIO_METRICS_BIND` | 指标监听地址，默认 `127.0.0.1`。非容器只允许环回；容器模式可绑定容器内网，但不要把该端口发布到宿主机 |
+| `FOLIO_WEBHOOK_ALLOWED_ORIGINS` | 可选的逗号分隔精确 `scheme://host[:port]` 来源白名单，用于放行本机或内网出站通知中继（禁止 `*`、凭据、路径、参数或锚点）；云元数据、重定向与自环仍无条件拦截 |
 
 ## 信任边界
 

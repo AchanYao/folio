@@ -32,6 +32,8 @@ services:
       # 容器内接入监控网络时设 FOLIO_METRICS_PORT=47322 与 FOLIO_METRICS_BIND=0.0.0.0。
       FOLIO_METRICS_PORT: ${FOLIO_METRICS_PORT:-}
       FOLIO_METRICS_BIND: ${FOLIO_METRICS_BIND:-}
+      # 出站通知 Webhook 额外精确允许来源（仅精确 scheme://host[:port]，禁止 * 或路径）。
+      FOLIO_WEBHOOK_ALLOWED_ORIGINS: ${FOLIO_WEBHOOK_ALLOWED_ORIGINS:-}
     volumes:
       - folio:/data
     restart: unless-stopped

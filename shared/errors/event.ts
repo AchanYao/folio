@@ -77,4 +77,21 @@ export const eventErrors = {
   "store.stage_ids_invalid": { zh: "阶段 ID 必须属于当前模板，且不能重复。", en: "Stage IDs must belong to the current template and must not repeat." },
   "store.template_missing": { zh: "流程模板不存在或已删除，请重新选择。", en: "The workflow template does not exist or was deleted. Choose another template." },
   "store.template_empty": { zh: "流程模板没有可用阶段。", en: "The workflow template has no available stages." },
+
+  // Outbound task-event webhooks.
+  "outbound_webhook.not_found": { zh: "找不到这条出站通知订阅。", en: "Outbound webhook subscription not found." },
+  "outbound_webhook.limit": { zh: "出站通知订阅最多可配置 20 条。", en: "At most 20 outbound webhook subscriptions can be configured." },
+  "outbound_webhook.name_invalid": { zh: "订阅名称需要 1 到 80 个字符，且不能包含控制字符。", en: "Subscription name must be 1 to 80 characters without control characters." },
+  "outbound_webhook.url_invalid": { zh: "目标地址必须是合法的公开 HTTPS 地址，不能包含用户名、密码、锚点或控制字符。", en: "Target URL must be a valid public HTTPS URL without credentials, fragments, or control characters." },
+  "outbound_webhook.url_blocked": { zh: "目标地址被安全策略拦截。默认仅允许公开 HTTPS，本机或内网中继需由运维在服务端配置精确允许来源。", en: "Target URL is blocked by outbound security policy. Only public HTTPS is allowed by default; local or private relays require an exact server-side origin allowlist." },
+  "outbound_webhook.url_self_loop": { zh: "目标地址不能指向当前 Folio 服务自身。", en: "Target URL cannot point back to this Folio instance." },
+  "outbound_webhook.events_invalid": { zh: "至少需要选择 1 个支持的事件类型。", en: "Select at least one supported event type." },
+  "outbound_webhook.secret_invalid": { zh: "签名密钥需要 16 到 200 个字符，且不能包含空白或控制字符。", en: "Signing secret must be 16 to 200 characters without whitespace or control characters." },
+  "outbound_webhook.project_missing": { zh: "所选项目不存在。", en: "Selected project not found." },
+  "outbound_webhook.version_required": { zh: "缺少有效的订阅版本号，请刷新后重试。", en: "Missing a valid subscription version. Refresh and try again." },
+  "outbound_webhook.conflict": { zh: "出站订阅已被其他操作修改，请刷新后重试。", en: "The outbound subscription was updated elsewhere. Refresh and try again." },
+  "outbound_webhook.enabled_unsupported": { zh: "出站通知不支持停用或启用开关；不再需要时请直接删除订阅。", en: "Outbound webhooks do not support enable/disable toggles; delete the subscription instead." },
+  "outbound_webhook.demo_disabled": { zh: "示例模式已禁用所有真实出站通知请求。", en: "Outbound webhook requests are disabled in demo mode." },
+  "outbound_webhook.deliveries_limit": { zh: "limit 必须是 1 到 50 的整数。", en: "limit must be an integer from 1 to 50." },
+  "outbound_webhook.rotate_secret_invalid": { zh: "rotateSecret 必须是布尔值。", en: "rotateSecret must be a boolean." },
 } as const satisfies ErrorCatalog;

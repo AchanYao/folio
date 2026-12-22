@@ -9,6 +9,7 @@ import { isUnreconciledRun, type StageRejection, type StageRunRow } from "../../
 import type { ProjectRow, TaskRow } from "../../store/tasks.js";
 import type { TaskStageRow } from "../../store/workflow.js";
 import { isTaskClosed } from "../task-closure.js";
+import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import { parseHistory } from "./model-switch-state.js";
 import {
   candidates,
@@ -199,6 +200,7 @@ export class Scheduling {
               this.host.advanceTurnGeneration(run.id);
               this.host.forgetRun(run.id);
               markWaiting(this.store, task, unmet, now, stage.id, run.rejection_json ?? null);
+              reconcileInboxNotificationTasks(this.store, [task.id], { now });
               // The head can no longer take the slot. Keep walking the queue or the free slot stays empty.
               return { mode: "released" as const, taskId: task.id };
             }
@@ -211,6 +213,7 @@ export class Scheduling {
             // A run row can be reserved by delivery before it has a slot to run.
             this.store.runs.updateStageRun(run.id, { started_at: now, updated_at: now });
             this.store.auth.revokeRunTokens(run.id, now);
+            reconcileInboxNotificationTasks(this.store, [task.id], { now });
             return { mode: "spawn" as const, taskId: task.id, run: { ...run, started_at: now, updated_at: now }, token: issueToken(this.store, run, stage, now) };
           }
           return { mode: "launch" as const, taskId: next.id };
@@ -267,7 +270,11 @@ export class Scheduling {
     if (!task || isTaskClosed(task)) return;
     const unmet = unmetBlocks(this.store, taskId);
     if (unmet.length > 0) {
-      markWaiting(this.store, task, unmet, this.host.stamp(), task.current_stage_id ?? undefined);
+      const now = this.host.stamp();
+      this.store.transaction(() => {
+        markWaiting(this.store, task, unmet, now, task.current_stage_id ?? undefined);
+        reconcileInboxNotificationTasks(this.store, [task.id], { now });
+      });
       return;
     }
     const stage = this.pendingStage(task);
@@ -491,6 +498,7 @@ export class Scheduling {
       if (task.workflow_state !== "waiting_slot") {
         recordActivity(this.store, task.id, actor, "waiting_slot", slotBody, now);
       }
+      reconcileInboxNotificationTasks(this.store, [task.id], { now });
       return null;
     }
     const attempt = this.store.workflow.maxStageAttempt(stage.id) + 1;
@@ -558,9 +566,11 @@ export class Scheduling {
     if (delay && wakeAt) recordActivity(this.store, task.id, { kind: "system", name: "定时器" }, "stage_waiting_timer", `定时等待至 ${wakeAt}。`, now);
     if (wait) {
       recordActivity(this.store, task.id, actor, "waiting_slot", slotBody, now);
+      reconcileInboxNotificationTasks(this.store, [task.id], { now });
       return { kind: "queued", run, token: "" };
     }
     const token = human || delay ? "" : issueToken(this.store, run, stage, now);
+    reconcileInboxNotificationTasks(this.store, [task.id], { now });
     return { kind: delay ? "delay" : human ? "human" : "agent", run, token };
   }
 
@@ -679,6 +689,7 @@ export class Scheduling {
           ? `换到的项目里共享并发键「${bucket.concurrencyKey}」已满，任务重新排队。`
           : "换到的项目里该阶段并发已满，任务重新排队。";
       recordActivity(this.store, task.id, { kind: "system", name: "Folio" }, "waiting_slot", body, now);
+      reconcileInboxNotificationTasks(this.store, [task.id], { now });
     });
   }
 

@@ -61,6 +61,8 @@ if (dev) {
     appType: "custom",
   });
   server.listen(port, host, () => {
+    const addr = server.address();
+    if (addr && typeof addr === "object") desk.outboundWebhooks.registerSelfPort(addr.port);
     trackDirectBinding(server, desk);
     console.log(`[folio] ${desk.demo ? "示例模式" : "日常模式"} http://${shownHost}:${port}`);
     console.log(`[folio] 数据目录 ${desk.dataDir}`);
@@ -159,7 +161,9 @@ async function runProduction(): Promise<void> {
     await listening;
     // An occupied port must not open, reconcile or migrate the daily database.
     if (stopping) return;
-    desk = openFolio(startup.env, { serveClient: true, listenHost: host });
+    const addr = server.address();
+    const boundPort = addr && typeof addr === "object" ? addr.port : port;
+    desk = openFolio(startup.env, { serveClient: true, listenHost: host, listenPort: boundPort });
     metricsServer = await startMetrics(desk);
     if (instanceId && dataDir) {
       const state = { pid: process.pid, host, port, dataDir, instanceId, startedAt: new Date().toISOString(),

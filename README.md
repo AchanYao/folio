@@ -343,6 +343,8 @@ X-Folio-Signature-256: sha256=<hmac-sha256 of raw body>
 
 `X-Hub-Signature-256` and `Authorization: Bearer <secret>` are also accepted. A bad signature returns 401. A signed-in person can also `POST /api/events/ingest` a normalized event, to try routing. The same external key is merged into the existing task. A rule can set the project, the template, and whether to start the workflow.
 
+Switch to the **Outbound** tab on **External events** (`/events?tab=outbound`) to configure signed outbound task-event webhooks (`schemaVersion: 1` JSON POST signed with `X-Folio-Signature-256`). Target URLs and signing secrets are stored in `secrets.json` (0600) and never echoed in plaintext after creation or rotation. Outbound requests only allow public HTTPS by default and block private networks, metadata addresses, redirects, and self-loops; use a lightweight relay for Feishu, WeCom, or Telegram bots, and set `FOLIO_WEBHOOK_ALLOWED_ORIGINS` for explicit local or private relay origins. Outbound notifications are managed only from the signed-in human workspace (enable a site passphrase before exposing the workspace publicly), and demo mode disables all live outbound calls.
+
 ## Environment variables
 
 | Variable | Effect |
@@ -360,6 +362,7 @@ X-Folio-Signature-256: sha256=<hmac-sha256 of raw body>
 | `FOLIO_S3_ACCESS_KEY_ID` / `FOLIO_S3_SECRET_ACCESS_KEY` | Both set, or both omitted so ambient credentials are used. Do not commit them |
 | `FOLIO_METRICS_PORT` | Optional independent Prometheus metrics listener, off by default. It must be a valid port, different from `DESK_PORT`. No listener and no `/metrics` on the main port when unset |
 | `FOLIO_METRICS_BIND` | Metrics listener bind address, default `127.0.0.1`. Only loopback is accepted unless `DESK_CONTAINER=1`; container setups must not publish this port to the host |
+| `FOLIO_WEBHOOK_ALLOWED_ORIGINS` | Optional comma-separated exact `scheme://host[:port]` origins allowed for local/private outbound webhook relays (no `*`, credentials, paths, queries, or fragments). Metadata blocks, redirects, and self-loops remain blocked |
 
 ## Trust boundary
 

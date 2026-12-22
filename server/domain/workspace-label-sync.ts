@@ -126,6 +126,7 @@ export class WorkspaceLabelSync {
   private bindListeners(): void {
     this.unsubs.push(this.store.onCommit((batch) => {
       for (const event of batch.events) {
+        if (event.type === "inbox.entered" || event.type === "stage.timeout_escalated") continue;
         if (event.taskId) this.reconcileTask(event.taskId);
       }
       for (const taskId of batch.readyTaskIds) this.reconcileTask(taskId);

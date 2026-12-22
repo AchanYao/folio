@@ -7,6 +7,7 @@ import { httpError } from "../errors.js";
 import { isUnknownDelivery } from "./ports/paseo-helpers.js";
 import type { DispatchPaseoPort } from "./ports/paseo.js";
 import { assertTaskNotClosed, isTaskClosed } from "./task-closure.js";
+import { reconcileInboxNotificationTasks } from "./inbox-reconcile.js";
 
 const REJECTED: ReadonlySet<DispatchState> = new Set([
   "rejected_busy",
@@ -140,13 +141,17 @@ async function runDispatch(input: {
   } else if (!REJECTED.has(row.state)) {
     return row;
   } else {
-    input.store.tasks.updateDispatch(row.id, {
-      state: "reserved",
-      error: null,
-      allow_interrupt: input.allowInterrupt ? 1 : 0,
-      updated_at: now,
+    const existingId = row.id;
+    input.store.transaction(() => {
+      input.store.tasks.updateDispatch(existingId, {
+        state: "reserved",
+        error: null,
+        allow_interrupt: input.allowInterrupt ? 1 : 0,
+        updated_at: now,
+      });
+      reconcileInboxNotificationTasks(input.store, [task.id], { now });
     });
-    row = input.store.tasks.getDispatch(row.id) ?? row;
+    row = input.store.tasks.getDispatch(existingId) ?? row;
   }
 
   try {
@@ -159,29 +164,36 @@ async function runDispatch(input: {
     if (closed) assertTaskNotClosed(closed);
     const unknown = isUnknownDelivery(error);
     const message = error instanceof Error ? error.message : "发送失败";
-    input.store.tasks.updateDispatch(row.id, {
-      state: unknown ? "unknown" : "send_failed",
-      error: clip(message),
-      updated_at: new Date().toISOString(),
+    const failedAt = new Date().toISOString();
+    const failed = input.store.transaction(() => {
+      input.store.tasks.updateDispatch(row.id, {
+        state: unknown ? "unknown" : "send_failed",
+        error: clip(message),
+        updated_at: failedAt,
+      });
+      addActivity(input.store, task.id, unknown
+        ? "发送结果未知。没有自动重试，以免同一条提示送出两次。"
+        : `提示没有被守护进程接受：${clip(message)}`);
+      reconcileInboxNotificationTasks(input.store, [task.id], { now: failedAt });
+      return input.store.tasks.getDispatch(row.id);
     });
-    addActivity(input.store, task.id, unknown
-      ? "发送结果未知。没有自动重试，以免同一条提示送出两次。"
-      : `提示没有被守护进程接受：${clip(message)}`);
-    const failed = input.store.tasks.getDispatch(row.id);
     if (!failed) throw error;
     if (unknown) return failed;
     throw httpError(502, "send_failed", "dispatch.send_failed", { detail: clip(message) });
   }
 
   const acceptedAt = new Date().toISOString();
-  const fresh = input.store.tasks.getTask(task.id);
-  if (fresh) assertTaskNotClosed(fresh);
-  input.store.tasks.updateDispatch(row.id, { state: "running", error: null, updated_at: acceptedAt });
-  if (fresh && fresh.status !== "done" && fresh.workflow_state !== "completed" && !input.store.workflow.taskHasStages(fresh.id)) {
-    input.store.tasks.updateTask(fresh.id, { status: "in_progress", updated_at: acceptedAt });
-  }
-  addActivity(input.store, task.id, `已把提示派发给「${row.agent_title}」。这是一次发送，不是验收。`);
-  const running = input.store.tasks.getDispatch(row.id);
+  const running = input.store.transaction(() => {
+    const fresh = input.store.tasks.getTask(task.id);
+    if (fresh) assertTaskNotClosed(fresh);
+    input.store.tasks.updateDispatch(row.id, { state: "running", error: null, updated_at: acceptedAt });
+    if (fresh && fresh.status !== "done" && fresh.workflow_state !== "completed" && !input.store.workflow.taskHasStages(fresh.id)) {
+      input.store.tasks.updateTask(fresh.id, { status: "in_progress", updated_at: acceptedAt });
+    }
+    addActivity(input.store, task.id, `已把提示派发给「${row.agent_title}」。这是一次发送，不是验收。`);
+    reconcileInboxNotificationTasks(input.store, [task.id], { now: acceptedAt });
+    return input.store.tasks.getDispatch(row.id);
+  });
   if (!running) throw httpError(500, "internal", "dispatch.record_missing");
   input.bridge.track(followTurn(input, running.id, agent));
   return running;
@@ -202,31 +214,35 @@ function rememberRejection(
   now: string,
   existing: DispatchRow | null,
 ): DispatchRow {
-  if (existing) {
-    input.store.tasks.updateDispatch(existing.id, { state, error: message, updated_at: now, allow_interrupt: input.allowInterrupt ? 1 : 0 });
+  return input.store.transaction(() => {
+    if (existing) {
+      input.store.tasks.updateDispatch(existing.id, { state, error: message, updated_at: now, allow_interrupt: input.allowInterrupt ? 1 : 0 });
+      addActivity(input.store, input.taskId, message);
+      reconcileInboxNotificationTasks(input.store, [input.taskId], { now });
+      return input.store.tasks.getDispatch(existing.id) ?? existing;
+    }
+    const row: DispatchRow = {
+      id: newId("dsp"),
+      task_id: input.taskId,
+      connection_id: input.connectionId,
+      agent_id: input.agentId,
+      agent_title: agentTitle,
+      idempotency_key: input.idempotencyKey,
+      message_id: input.idempotencyKey,
+      prompt: "",
+      state,
+      paseo_status: null,
+      last_message: null,
+      error: message,
+      allow_interrupt: input.allowInterrupt ? 1 : 0,
+      created_at: now,
+      updated_at: now,
+    };
+    input.store.tasks.insertDispatch(row);
     addActivity(input.store, input.taskId, message);
-    return input.store.tasks.getDispatch(existing.id) ?? existing;
-  }
-  const row: DispatchRow = {
-    id: newId("dsp"),
-    task_id: input.taskId,
-    connection_id: input.connectionId,
-    agent_id: input.agentId,
-    agent_title: agentTitle,
-    idempotency_key: input.idempotencyKey,
-    message_id: input.idempotencyKey,
-    prompt: "",
-    state,
-    paseo_status: null,
-    last_message: null,
-    error: message,
-    allow_interrupt: input.allowInterrupt ? 1 : 0,
-    created_at: now,
-    updated_at: now,
-  };
-  input.store.tasks.insertDispatch(row);
-  addActivity(input.store, input.taskId, message);
-  return row;
+    reconcileInboxNotificationTasks(input.store, [input.taskId], { now });
+    return row;
+  });
 }
 
 async function followTurn(
@@ -283,26 +299,32 @@ function applyResult(
     });
     if (store.workflow.taskHasStages(task.id)) {
       addActivity(store, task.id, "旧派发结果已记入历史；任务已由流程接管，任务状态未更改。", false);
+      reconcileInboxNotificationTasks(store, [task.id], { now });
       return;
     }
     if (task.status === "done") {
       addActivity(store, task.id, "回合结果晚到。任务已由人验收，状态没有被改回去。");
+      reconcileInboxNotificationTasks(store, [task.id], { now });
       return;
     }
     if (mapped.taskStatus) {
       store.tasks.updateTask(task.id, { status: mapped.taskStatus, updated_at: now });
     }
     addActivity(store, task.id, mapped.activity);
+    reconcileInboxNotificationTasks(store, [task.id], { now });
   });
 }
 
 function markUnknown(store: FolioStore, row: DispatchRow, error: unknown): void {
-  const task = store.tasks.getTask(row.task_id);
-  if (!task || isTaskClosed(task)) return;
-  const message = error instanceof Error ? error.message : "连接中断，回合结果未知";
-  const now = new Date().toISOString();
-  store.tasks.updateDispatch(row.id, { state: "unknown", error: clip(message), updated_at: now });
-  addActivity(store, row.task_id, "连接中断，未能确认回合结果。这不是超时取消，也不是完成，没有自动重发。");
+  store.transaction(() => {
+    const task = store.tasks.getTask(row.task_id);
+    if (!task || isTaskClosed(task)) return;
+    const message = error instanceof Error ? error.message : "连接中断，回合结果未知";
+    const now = new Date().toISOString();
+    store.tasks.updateDispatch(row.id, { state: "unknown", error: clip(message), updated_at: now });
+    addActivity(store, row.task_id, "连接中断，未能确认回合结果。这不是超时取消，也不是完成，没有自动重发。");
+    reconcileInboxNotificationTasks(store, [row.task_id], { now });
+  });
 }
 
 function addActivity(store: FolioStore, taskId: string, body: string, touchTask = true): void {
@@ -327,13 +349,16 @@ export function reconcileUnfinishedDispatches(store: FolioStore): void {
   const rows = store.tasks.listDispatchesByStates(["reserved", "running"]);
   const now = new Date().toISOString();
   for (const row of rows) {
-    const task = store.tasks.getTask(row.task_id);
-    if (!task || isTaskClosed(task)) continue;
-    store.tasks.updateDispatch(row.id, {
-      state: "unknown",
-      error: "应用重启时这次派发还没有确认结果。没有自动重发。",
-      updated_at: now,
+    store.transaction(() => {
+      const task = store.tasks.getTask(row.task_id);
+      if (!task || isTaskClosed(task)) return;
+      store.tasks.updateDispatch(row.id, {
+        state: "unknown",
+        error: "应用重启时这次派发还没有确认结果。没有自动重发。",
+        updated_at: now,
+      });
+      addActivity(store, row.task_id, "应用重启时派发结果未知。没有把它当成完成或取消，也没有重发提示。");
+      reconcileInboxNotificationTasks(store, [row.task_id], { now });
     });
-    addActivity(store, row.task_id, "应用重启时派发结果未知。没有把它当成完成或取消，也没有重发提示。");
   }
 }

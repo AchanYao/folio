@@ -2,6 +2,7 @@ import type { NormalizedAgent } from "@shared/dto/connection.js";
 import type { PaseoSessionFailure, RuntimeInterruptedCause, RuntimeInterruptedInfo } from "@shared/dto/workflow.js";
 import { redactSensitiveText } from "../../redact.js";
 import type { FolioStore } from "../../store/index.js";
+import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
 import type { ObservationTicket, WaitReceipt, WorkflowPaseoPort } from "../ports/paseo.js";
@@ -97,7 +98,10 @@ export class TerminalCommit {
     // reason, or a later reconnect can treat the new endpoint's empty ledger as proof.
     if (fresh.paseo_unreachable_at) {
       if (reason !== RETARGETED_RUN || fresh.paseo_unreachable_reason === prefixed) return;
-      store.runs.updateStageRun(fresh.id, { paseo_unreachable_reason: prefixed, updated_at: now });
+      store.transaction(() => {
+        store.runs.updateStageRun(fresh.id, { paseo_unreachable_reason: prefixed, updated_at: now });
+        reconcileInboxNotificationTasks(store, [task.id], { now });
+      });
       return;
     }
     store.transaction(() => {
@@ -105,11 +109,12 @@ export class TerminalCommit {
       store.runs.updateStageRun(fresh.id, { paseo_unreachable_at: now, paseo_unreachable_reason: prefixed, updated_at: now });
       store.tasks.updateTask(task.id, { status: "blocked", workflow_state: "blocked", updated_at: now });
       host.activity(task.id, "paseo_unreachable", "与 Paseo 通信中断，运行保持，恢复后自动查证。");
+      reconcileInboxNotificationTasks(store, [task.id], { now });
     });
     this.logRecovery(run, "unreachable", safe);
   }
 
-  clearUnreachable(run: StageRunRow, outcome: string, once = false): void {
+  clearUnreachable(run: StageRunRow, outcome: string, once = false, deferReconcile = false): void {
     const { store, host } = this.deps;
     const fresh = store.runs.getStageRun(run.id);
     const task = store.tasks.getTask(run.task_id);
@@ -121,6 +126,7 @@ export class TerminalCommit {
       store.runs.updateStageRun(run.id, { paseo_unreachable_at: null, paseo_unreachable_reason: null, updated_at: now });
       store.tasks.updateTask(task.id, { workflow_state: "running", status: host.humanBlockHeld(task) ? "blocked" : "in_progress", updated_at: now });
       if (!repeat) host.activity(task.id, "paseo_recovered", body);
+      if (!deferReconcile) reconcileInboxNotificationTasks(store, [task.id], { now });
     });
     if (!repeat) this.logRecovery(run, "recovered", outcome);
   }
@@ -134,6 +140,7 @@ export class TerminalCommit {
     store.transaction(() => {
       store.runs.updateStageRun(run.id, { paseo_unreachable_at: null, paseo_unreachable_reason: null, updated_at: now });
       store.tasks.updateTask(task.id, { workflow_state: "running", status: host.humanBlockHeld(task) ? "blocked" : "in_progress", updated_at: now });
+      reconcileInboxNotificationTasks(store, [task.id], { now });
     });
   }
 
@@ -231,6 +238,7 @@ export class TerminalCommit {
         updated_at: now,
       });
       host.activity(current.task_id, activityKind, runtimeInterruptedText(info));
+      reconcileInboxNotificationTasks(store, [current.task_id], { now });
     });
     void host.drainWaitingSlots(task.project_id);
   }
@@ -411,6 +419,7 @@ export class TerminalCommit {
       } else if (!collected) {
         host.activity(run.task_id, "awaiting_delivery", "代理已停下，但没有调用交付。可以在 Paseo 里继续对话，或在 Folio 里通过或打回。");
       }
+      reconcileInboxNotificationTasks(store, [run.task_id], { now });
     });
     if (task && !alreadyParked) void host.drainWaitingSlots(task.project_id);
   }
@@ -428,6 +437,7 @@ export class TerminalCommit {
       store.runs.updateStageRun(run.id, { status: "awaiting_delivery", error: safe, updated_at: now });
       store.tasks.updateTask(task.id, { workflow_state: "awaiting_delivery", ...(host.humanBlockHeld(task) ? {} : { status: "in_progress" as const }), updated_at: now });
       host.activity(task.id, "execution_error", safe);
+      reconcileInboxNotificationTasks(store, [task.id], { now });
     });
     void host.drainWaitingSlots(task.project_id);
   }
@@ -450,6 +460,7 @@ export class TerminalCommit {
       }
       store.tasks.updateTask(run.task_id, { status: "blocked", workflow_state: "blocked", updated_at: now });
       host.activity(run.task_id, "permission", safe);
+      reconcileInboxNotificationTasks(store, [run.task_id], { now });
     });
   }
 
@@ -512,8 +523,9 @@ export class TerminalCommit {
   }
 
   failSession(run: StageRunRow, reason: PaseoSessionFailure, error = SESSION_FAILURE[reason]): void {
-    this.clearUnreachable(run, "查证确认原运行不可继续。");
+    this.clearUnreachable(run, "查证确认原运行不可继续。", false, true);
     this.failRun(run, error, reason === "invalid_workspace", reason);
+    reconcileInboxNotificationTasks(this.deps.store, [run.task_id], { now: this.deps.host.stamp() });
   }
 
   failWorkspacePlacement(run: StageRunRow, placement: Extract<WorkspacePlacement, { mode: "fail" }>): void {
@@ -525,31 +537,38 @@ export class TerminalCommit {
     const { store, bridge, host } = this.deps;
     const safe = redactSensitiveText(error, bridge.knownSecrets());
     const now = host.stamp();
-    const current = store.runs.getStageRun(run.id);
-    if (!current || current.auto_reject_parked === 1 || TERMINAL_RUN_STATUS[current.status] === true) return;
-    const task = store.tasks.getTask(current.task_id);
-    // 看板上的人工受阻只改 status。写成 failed 之前要记下，避免打回重做或 start 覆盖后直接结单。
-    if (
-      task
-      && task.status === "blocked"
-      && task.workflow_state !== "blocked"
-      && task.workflow_state !== "failed"
-    ) {
-      store.collaboration.noteHumanBlock(current.task_id, now, "看板上的受阻在运行失败后保留，直到人把状态改离受阻。");
-    }
-    host.captureCachedUsage(current);
-    store.runs.updateStageRun(current.id, { status: "error", error: safe, workspace_restore_suggested: workspaceRestoreSuggested ? 1 : 0,
-      paseo_session_failure: sessionFailure ?? null, reuse_baseline_json: null, pending_switch_json: null, finished_at: now, updated_at: now });
-    host.advanceTurnGeneration(current.id);
-    store.auth.revokeRunTokens(current.id, now);
-    store.tasks.updateTask(current.task_id, { workflow_state: "failed", status: "blocked", updated_at: now });
-    host.forgetRun(current.id);
-    host.activity(current.task_id, "stage_failed", safe);
+    let failedTaskProjectId: string | null = null;
+    const failed = store.transaction(() => {
+      const current = store.runs.getStageRun(run.id);
+      if (!current || current.auto_reject_parked === 1 || TERMINAL_RUN_STATUS[current.status] === true) return null;
+      const task = store.tasks.getTask(current.task_id);
+      // 看板上的人工受阻只改 status。写成 failed 之前要记下，避免打回重做或 start 覆盖后直接结单。
+      if (
+        task
+        && task.status === "blocked"
+        && task.workflow_state !== "blocked"
+        && task.workflow_state !== "failed"
+      ) {
+        store.collaboration.noteHumanBlock(current.task_id, now, "看板上的受阻在运行失败后保留，直到人把状态改离受阻。");
+      }
+      host.captureCachedUsage(current);
+      store.runs.updateStageRun(current.id, { status: "error", error: safe, workspace_restore_suggested: workspaceRestoreSuggested ? 1 : 0,
+        paseo_session_failure: sessionFailure ?? null, reuse_baseline_json: null, pending_switch_json: null, finished_at: now, updated_at: now });
+      host.advanceTurnGeneration(current.id);
+      store.auth.revokeRunTokens(current.id, now);
+      store.tasks.updateTask(current.task_id, { workflow_state: "failed", status: "blocked", updated_at: now });
+      host.activity(current.task_id, "stage_failed", safe);
+      reconcileInboxNotificationTasks(store, [current.task_id], { now });
+      failedTaskProjectId = task?.project_id ?? null;
+      return current.id;
+    });
+    if (!failed) return;
+    host.forgetRun(failed);
     host.settleLaunchingEvents();
-    if (task) void host.drainWaitingSlots(task.project_id);
+    if (failedTaskProjectId) void host.drainWaitingSlots(failedTaskProjectId);
   }
 
-  resumeRun(run: StageRunRow, follow = true, keepParkedMessage = false): void {
+  resumeRun(run: StageRunRow, follow = true, keepParkedMessage = false, deferReconcile = false): void {
     const { store, host } = this.deps;
     if (run.auto_reject_parked === 1) return;
     const now = host.stamp();
@@ -573,6 +592,7 @@ export class TerminalCommit {
         ...(humanHeld ? {} : { status: "in_progress" as const }),
         updated_at: now,
       });
+      if (!deferReconcile) reconcileInboxNotificationTasks(store, [freshTask.id], { now });
     });
     host.activity(run.task_id, "stage_resumed", "Paseo 里的代理继续运行，阶段恢复跟踪。");
     if (follow && !host.isTracked(run.id)) host.follow(run.id);

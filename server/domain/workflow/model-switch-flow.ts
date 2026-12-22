@@ -9,6 +9,7 @@ import type { TaskStageRow } from "../../store/workflow.js";
 import { taskBodyHash, type ModelRespawnHandoff, type StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
 import type { WorkflowObservations } from "../workflow-observations.js";
+import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import type { CommandOutcome, CreateAgentOptions, CreatedAgent, ObservationTicket, WorkflowPaseoPort } from "../ports/paseo.js";
 import { MAX_CREATE_RETRIES, RETARGETED_RUN, stagePromptRecord } from "./rules.js";
 import {
@@ -334,6 +335,7 @@ export class ModelSwitchFlow {
           }
           this.deps.host.activity(current.task_id, "spawn_retry",
             `远端确认未受理这次创建，已自动重试（${retryCount + 1}/${MAX_CREATE_RETRIES}）。`);
+          reconcileInboxNotificationTasks(this.deps.store, [current.task_id], { now });
         }
         this.deps.store.runs.setPendingStagePrompt(current.id, stagePromptRecord(frozenPrompt), {
           bodyHash: taskBodyHash(this.deps.store.tasks.getTask(current.task_id) ?? task),
@@ -549,6 +551,7 @@ export class ModelSwitchFlow {
         this.deps.store.runs.setPendingStagePrompt(run.id, stagePromptRecord(frozenPrompt), {
           bodyHash: taskBodyHash(this.deps.store.tasks.getTask(run.task_id) ?? task),
         });
+        reconcileInboxNotificationTasks(this.deps.store, [run.task_id], { now });
         return true;
       });
       if (!armed || !token) return;

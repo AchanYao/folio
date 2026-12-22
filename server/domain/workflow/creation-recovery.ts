@@ -7,6 +7,7 @@ import { sameEndpoint } from "../ports/paseo-helpers.js";
 import type { WorkflowPaseoPort } from "../ports/paseo.js";
 import type { WorkflowObservations } from "../workflow-observations.js";
 import { spawnWorkspaceBinding } from "../workflow-archive.js";
+import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import { parsePendingSwitch, type PendingSwitch } from "./model-switch-state.js";
 import { RETARGETED_RUN, UNRECONCILED_SPAWN_KIND, type StageMaterial } from "./rules.js";
 import { matchSpawn } from "./creation-ledger.js";
@@ -231,17 +232,23 @@ export class CreationRecoveryFlow {
 
   noteUnreconciledSpawn(run: StageRunRow, body = UNRECONCILED_SPAWN_BODY): void {
     const { store, host } = this.deps;
-    const current = store.runs.getStageRun(run.id) ?? run;
     let releasedSlot = false;
-    if (current.status === "starting" && !current.paseo_agent_id && current.spawn_nonce && current.unreconciled_nonce !== current.spawn_nonce) {
-      store.runs.updateStageRun(current.id, { unreconciled_nonce: current.spawn_nonce, updated_at: host.stamp() });
-      releasedSlot = true;
-    }
-    if (!store.collaboration.listActivity(run.task_id).some((row) => row.kind === UNRECONCILED_SPAWN_KIND && row.body === body)) {
-      host.activity(run.task_id, UNRECONCILED_SPAWN_KIND, body);
-    }
+    let taskId = run.task_id;
+    store.transaction(() => {
+      const current = store.runs.getStageRun(run.id) ?? run;
+      taskId = current.task_id;
+      const now = host.stamp();
+      if (current.status === "starting" && !current.paseo_agent_id && current.spawn_nonce && current.unreconciled_nonce !== current.spawn_nonce) {
+        store.runs.updateStageRun(current.id, { unreconciled_nonce: current.spawn_nonce, updated_at: now });
+        releasedSlot = true;
+      }
+      if (!store.collaboration.listActivity(run.task_id).some((row) => row.kind === UNRECONCILED_SPAWN_KIND && row.body === body)) {
+        host.activity(run.task_id, UNRECONCILED_SPAWN_KIND, body);
+      }
+      reconcileInboxNotificationTasks(store, [taskId], { now });
+    });
     if (releasedSlot) {
-      const task = store.tasks.getTask(current.task_id);
+      const task = store.tasks.getTask(taskId);
       if (task) void host.drainWaitingSlots(task.project_id);
     }
   }

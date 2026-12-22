@@ -6,6 +6,7 @@ import { taskBodyHash, type StageRunRow } from "../../store/stage-runs.js";
 import type { ProjectRow, TaskRow } from "../../store/tasks.js";
 import type { TaskStageRow } from "../../store/workflow.js";
 import type { CommandOutcome, CreatedAgent, WorkflowPaseoPort } from "../ports/paseo.js";
+import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import type { WorkflowObservations } from "../workflow-observations.js";
 import type { PendingSwitch } from "./model-switch-state.js";
 import { MAX_CREATE_RETRIES, RETARGETED_RUN, stagePromptRecord, workspaceLost, type StageMaterial } from "./rules.js";
@@ -59,7 +60,7 @@ export type CreationHost = {
   failWorkspacePlacement(run: StageRunRow, placement: Extract<WorkspacePlacement, { mode: "fail" }>): void;
   holdForRecovery(run: StageRunRow, reason: string, unreachable?: boolean): void;
   markUnreachable(run: StageRunRow, reason: string): void;
-  clearUnreachable(run: StageRunRow, outcome: string, once?: boolean): void;
+  clearUnreachable(run: StageRunRow, outcome: string, once?: boolean, deferReconcile?: boolean): void;
   silenceUnreachable(run: StageRunRow): void;
   settleLaunchingEvents(): void;
   settleLaunchingExternalEvents(taskId: string, outcome: "started"): void;
@@ -98,6 +99,7 @@ export class CreationFlow {
         isLaunching: (runId) => host.isLaunching(runId),
         candidates: (stage) => host.candidates(stage),
         runIsCurrent: (runId, status, candidateIndex) => host.runIsCurrent(runId, status, candidateIndex),
+        humanBlockHeld: (task) => host.humanBlockHeld(task),
         clearDeferredToken: (runId) => host.clearDeferredToken(runId),
         clearMissingStartProbes: (runId) => host.clearMissingStartProbes(runId),
         failRun: (run, error, workspaceRestoreSuggested) => host.failRun(run, error, workspaceRestoreSuggested),
@@ -199,7 +201,7 @@ export class CreationFlow {
       stamp: () => host.stamp(),
       markUnreachable: (run, reason) => host.markUnreachable(run, reason),
       holdForRecovery: (run, reason, unreachable) => host.holdForRecovery(run, reason, unreachable),
-      clearUnreachable: (run, outcome, once) => host.clearUnreachable(run, outcome, once),
+      clearUnreachable: (run, outcome, once, deferReconcile) => host.clearUnreachable(run, outcome, once, deferReconcile),
       noteUnreconciledSpawn: (run, body) => this.noteUnreconciledSpawn(run, body),
       adoptMatchedStart: (run, found) => this.adoptMatchedStart(run, found),
       bindStartedAgent: (run, agentId, title, binding, found) => this.bindStartedAgent(run, agentId, title, binding, found),
@@ -426,6 +428,7 @@ export class CreationFlow {
           }
           host.activity(fresh.task_id, "spawn_retry",
             `远端确认未受理这次创建，已自动重试（${retryCount + 1}/${MAX_CREATE_RETRIES}）。`);
+          reconcileInboxNotificationTasks(store, [fresh.task_id], { now: armedAt });
         }
         store.runs.setPendingStagePrompt(fresh.id, stagePromptRecord(promptTemplate), { bodyHash: taskBodyHash(store.tasks.getTask(fresh.task_id) ?? task) });
         return promptTemplate;

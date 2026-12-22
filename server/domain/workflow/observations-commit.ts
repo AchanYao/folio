@@ -5,6 +5,7 @@ import type { FolioStore } from "../../store/index.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
 import { isTaskClosed } from "../task-closure.js";
+import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import { updateUsageHistory } from "../task-cost.js";
 import { spawnWorkspaceBinding } from "../workflow-archive.js";
 import type { WorkflowObservations } from "../workflow-observations.js";
@@ -164,8 +165,8 @@ export class ObservationsCommit {
     this.terminal.markUnreachable(run, reason);
   }
 
-  clearUnreachable(run: StageRunRow, outcome: string, once = false): void {
-    this.terminal.clearUnreachable(run, outcome, once);
+  clearUnreachable(run: StageRunRow, outcome: string, once = false, deferReconcile = false): void {
+    this.terminal.clearUnreachable(run, outcome, once, deferReconcile);
   }
 
   silenceUnreachable(run: StageRunRow): void {
@@ -463,9 +464,10 @@ export class ObservationsCommit {
         inspectedTurn = inspection.value;
       }
       settlesStart = run.status === "starting";
+      const clearedUnreachable = Boolean(run.paseo_unreachable_at);
       this.terminal.clearUnreachable(run, agent.status === "closed" ? "原代理进程已回收，持久会话仍可继续。"
         : agent.pendingPermissions.length > 0 ? "原代理正在等待权限。"
-        : agent.status === "idle" ? "原代理已停止，等待交付。" : agent.status === "error" ? "原代理报告执行报错。" : "继续跟踪原代理。");
+        : agent.status === "idle" ? "原代理已停止，等待交付。" : agent.status === "error" ? "原代理报告执行报错。" : "继续跟踪原代理。", false, true);
       if (run.outage_delivery_blocked_at && !keepOutage) this.terminal.clearOutageDeliveryBlock(run);
       observations.accept(ticket, agent);
       if (run.connection_id) this.noteAgent(run.connection_id, agent, run.candidate_index);
@@ -475,7 +477,7 @@ export class ObservationsCommit {
         ? finish.lastMessage : null;
       if (pending) {
         this.terminal.clearOutageDeliveryBlock(run);
-        this.terminal.resumeRun(run, false);
+        this.terminal.resumeRun(run, false, false, true);
         this.terminal.parkPermission(run, pending.title ?? "需要人在 Paseo 里处理权限。");
         this.follow(run.id);
       } else if (agent.status === "closed") {
@@ -513,8 +515,15 @@ export class ObservationsCommit {
         }
         this.follow(run.id);
       }
+      if (!host.stopped() && clearedUnreachable && !receipt) reconcileInboxNotificationTasks(store, [run.task_id], { now: host.stamp() });
     });
-    if (receipt) await this.terminal.onTerminal(ticket, receipt, null, true);
+    if (receipt) {
+      await this.terminal.onTerminal(ticket, receipt, null, true);
+      if (!host.stopped()) {
+        const reconciledRun = store.runs.getStageRun(ticket.runId);
+        if (reconciledRun) reconcileInboxNotificationTasks(store, [reconciledRun.task_id], { now: host.stamp() });
+      }
+    }
     if (settlesStart && !host.stopped()) host.settleLaunchingEvents();
   }
 
@@ -675,9 +684,13 @@ export class ObservationsCommit {
     if (run.kind !== "agent") return false;
     if (run.status !== "awaiting_delivery" && run.status !== "waiting_human") return false;
     if (agent.pendingPermissions.length > 0) {
-      this.terminal.resumeRun(run);
+      this.terminal.resumeRun(run, true, false, true);
       const title = agent.pendingPermissions[0]?.title ?? "需要人在 Paseo 里处理权限。";
-      void this.terminal.onTerminal(ticket, { status: "permission", error: title, lastMessage: null }, null, true, note);
+      void this.terminal.onTerminal(ticket, { status: "permission", error: title, lastMessage: null }, null, true, note)
+        .catch((err: unknown) => this.deps.host.reportReconcile(err))
+        .finally(() => {
+          if (!this.deps.host.stopped()) reconcileInboxNotificationTasks(this.deps.store, [run.task_id], { now: this.deps.host.stamp() });
+        });
       return true;
     }
     if (agent.status === "running") {

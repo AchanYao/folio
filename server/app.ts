@@ -10,6 +10,7 @@ import { mountHumanCommentsApi } from "./api/human/comments.js";
 import { mountHumanConnectionsApi } from "./api/human/connections.js";
 import type { AppEnv, FolioAppOptions } from "./api/human/context.js";
 import { mountHumanEventApi } from "./api/human/events.js";
+import { mountHumanOutboundWebhooksApi } from "./api/human/outbound-webhooks.js";
 import { mountHumanLinksApi } from "./api/human/links.js";
 import { mountHumanModelSwitchApi } from "./api/human/model-switch.js";
 import { mountHumanProjectsApi } from "./api/human/projects.js";
@@ -108,6 +109,7 @@ export function createApp(opts: FolioAppOptions): Hono<AppEnv> {
   mountHumanSchedulesApi(app, opts);
   mountHumanSharesApi(app, opts);
   mountHumanEventApi(app, opts);
+  mountHumanOutboundWebhooksApi(app, opts);
   mountHumanModelSwitchApi(app, { store: opts.store, secrets: () => opts.bridge.knownSecrets() });
   mountAgentApi(app, opts);
 

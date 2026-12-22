@@ -13,6 +13,7 @@ import { buildPaseoAgentUrl } from "../../paseo/web-url.js";
 import type { ConnectionSecrets } from "../../secrets.js";
 import type { FolioStore } from "../../store/index.js";
 import type { WorkflowEngine } from "../../domain/workflow/engine.js";
+import { reconcileInboxNotificationTasks } from "../../domain/inbox-reconcile.js";
 import { booleanOrUndefined, readBody, requireHuman, type AppEnv } from "./context.js";
 
 function presentConnection(opts: { bridge: PaseoBridge; store: FolioStore; paseoWebBaseUrl: string }, id: string) {
@@ -198,6 +199,10 @@ export function mountHumanConnectionsApi(
       if (injectFolioMcp !== undefined) patch.inject_folio_mcp = injectFolioMcp ? 1 : 0;
       if (systemPrompt !== undefined) patch.system_prompt = systemPrompt;
       opts.store.connections.updateConnection(id, patch);
+      if (resetNow) {
+        const affected = opts.store.outboundWebhooks.listOpenRunTaskIdsForConnection(id);
+        if (affected.length > 0) reconcileInboxNotificationTasks(opts.store, affected, { now: patch.updated_at });
+      }
     });
     const password = target ? chosenPassword(body, target) : explicitPassword(body);
     if (password !== undefined) opts.secrets.set(id, password);

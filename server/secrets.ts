@@ -1,12 +1,18 @@
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { chmodSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 type Entry = { password?: string; daemonPublicKeyB64?: string };
 type EventEntry = { webhookSecret?: string };
-type Shape = { connections: Record<string, Entry>; eventSources: Record<string, EventEntry> };
+type OutboundWebhookEntry = { url?: string; signingSecret?: string };
+type Shape = {
+  connections: Record<string, Entry>;
+  eventSources: Record<string, EventEntry>;
+  outboundWebhooks: Record<string, OutboundWebhookEntry>;
+};
 
 export class ConnectionSecrets {
-  private data: Shape = { connections: {}, eventSources: {} };
+  private data: Shape = { connections: {}, eventSources: {}, outboundWebhooks: {} };
 
   constructor(private file: string) {
     this.data = this.load();
@@ -41,8 +47,10 @@ export class ConnectionSecrets {
   }
 
   delete(id: string): void {
-    delete this.data.connections[id];
-    this.save();
+    if (!(id in this.data.connections)) return;
+    const connections = { ...this.data.connections };
+    delete connections[id];
+    this.commit({ ...this.data, connections });
   }
 
   hasEventSecret(id: string): boolean {
@@ -55,9 +63,47 @@ export class ConnectionSecrets {
   }
 
   setEventSecret(id: string, secret: string | null): void {
-    if (!secret) delete this.data.eventSources[id];
-    else this.data.eventSources[id] = { webhookSecret: secret };
-    this.save();
+    const eventSources = { ...this.data.eventSources };
+    if (!secret) delete eventSources[id];
+    else eventSources[id] = { webhookSecret: secret };
+    this.commit({ ...this.data, eventSources });
+  }
+
+  hasOutboundWebhookSecret(id: string): boolean {
+    return Boolean(this.data.outboundWebhooks[id]?.signingSecret);
+  }
+
+  getOutboundWebhookUrl(id: string): string | undefined {
+    const value = this.data.outboundWebhooks[id]?.url;
+    return value ? value : undefined;
+  }
+
+  getOutboundWebhookSigningSecret(id: string): string | undefined {
+    const value = this.data.outboundWebhooks[id]?.signingSecret;
+    return value ? value : undefined;
+  }
+
+  setOutboundWebhook(id: string, patch: { url?: string | null; signingSecret?: string | null }): void {
+    const current: OutboundWebhookEntry = { ...this.data.outboundWebhooks[id] };
+    if (patch.url !== undefined) {
+      if (patch.url) current.url = patch.url;
+      else delete current.url;
+    }
+    if (patch.signingSecret !== undefined) {
+      if (patch.signingSecret) current.signingSecret = patch.signingSecret;
+      else delete current.signingSecret;
+    }
+    const outboundWebhooks = { ...this.data.outboundWebhooks };
+    if (!current.url && !current.signingSecret) delete outboundWebhooks[id];
+    else outboundWebhooks[id] = current;
+    this.commit({ ...this.data, outboundWebhooks });
+  }
+
+  deleteOutboundWebhook(id: string): void {
+    if (!(id in this.data.outboundWebhooks)) return;
+    const outboundWebhooks = { ...this.data.outboundWebhooks };
+    delete outboundWebhooks[id];
+    this.commit({ ...this.data, outboundWebhooks });
   }
 
   allValues(): string[] {
@@ -69,19 +115,29 @@ export class ConnectionSecrets {
     for (const entry of Object.values(this.data.eventSources)) {
       if (entry.webhookSecret) values.push(entry.webhookSecret);
     }
+    for (const entry of Object.values(this.data.outboundWebhooks)) {
+      if (entry.url) values.push(entry.url);
+      if (entry.signingSecret) values.push(entry.signingSecret);
+    }
     return values;
   }
 
   private write(id: string, entry: Entry): void {
-    if (!entry.password && !entry.daemonPublicKeyB64) delete this.data.connections[id];
-    else this.data.connections[id] = entry;
-    this.save();
+    const connections = { ...this.data.connections };
+    if (!entry.password && !entry.daemonPublicKeyB64) delete connections[id];
+    else connections[id] = entry;
+    this.commit({ ...this.data, connections });
+  }
+
+  private commit(nextData: Shape): void {
+    this.save(nextData);
+    this.data = nextData;
   }
 
   private load(): Shape {
-    const empty = (): Shape => ({ connections: {}, eventSources: {} });
+    const empty = (): Shape => ({ connections: {}, eventSources: {}, outboundWebhooks: {} });
     try {
-      const parsed = JSON.parse(readFileSync(this.file, "utf8")) as Shape;
+      const parsed = JSON.parse(readFileSync(this.file, "utf8")) as Partial<Shape>;
       if (!parsed || typeof parsed !== "object" || !parsed.connections) return empty();
       const connections: Record<string, Entry> = {};
       for (const [id, entry] of Object.entries(parsed.connections)) {
@@ -103,7 +159,18 @@ export class ConnectionSecrets {
           }
         }
       }
-      return { connections, eventSources };
+      const outboundWebhooks: Record<string, OutboundWebhookEntry> = {};
+      const rawOutbound = parsed.outboundWebhooks;
+      if (rawOutbound && typeof rawOutbound === "object") {
+        for (const [id, entry] of Object.entries(rawOutbound)) {
+          if (!entry || typeof entry !== "object") continue;
+          const next: OutboundWebhookEntry = {};
+          if (typeof entry.url === "string" && entry.url) next.url = entry.url;
+          if (typeof entry.signingSecret === "string" && entry.signingSecret) next.signingSecret = entry.signingSecret;
+          if (next.url || next.signingSecret) outboundWebhooks[id] = next;
+        }
+      }
+      return { connections, eventSources, outboundWebhooks };
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code === "ENOENT") return empty();
@@ -118,13 +185,30 @@ export class ConnectionSecrets {
     }
   }
 
-  private save(): void {
-    mkdirSync(path.dirname(this.file), { recursive: true });
-    writeFileSync(this.file, JSON.stringify(this.data), { mode: 0o600 });
+  private save(nextData: Shape = this.data): void {
+    const dir = path.dirname(this.file);
+    mkdirSync(dir, { recursive: true });
+    const tmp = `${this.file}.tmp.${process.pid}.${randomBytes(6).toString("hex")}`;
     try {
-      chmodSync(this.file, 0o600);
-    } catch {
-      /* Windows or restricted FS; file remains gitignored. */
+      writeFileSync(tmp, JSON.stringify(nextData), { mode: 0o600 });
+      try {
+        chmodSync(tmp, 0o600);
+      } catch {
+        /* Windows or restricted FS; file remains gitignored. */
+      }
+      renameSync(tmp, this.file);
+      try {
+        chmodSync(this.file, 0o600);
+      } catch {
+        /* Windows or restricted FS; file remains gitignored. */
+      }
+    } catch (error) {
+      try {
+        unlinkSync(tmp);
+      } catch {
+        /* ignore cleanup errors */
+      }
+      throw error;
     }
   }
 }

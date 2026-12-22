@@ -31,6 +31,15 @@ CREATE UNIQUE INDEX idx_external_events_ns_delivery ON external_events(source_na
 [index] idx_model_switch_events_created (on model_switch_events):
 CREATE INDEX idx_model_switch_events_created ON model_switch_events(created_at, id)
 
+[index] idx_outbound_deliveries_due (on outbound_webhook_deliveries):
+CREATE INDEX idx_outbound_deliveries_due ON outbound_webhook_deliveries(status, next_attempt_at)
+
+[index] idx_outbound_deliveries_webhook_created (on outbound_webhook_deliveries):
+CREATE INDEX idx_outbound_deliveries_webhook_created ON outbound_webhook_deliveries(webhook_id, created_at DESC, id DESC)
+
+[index] idx_outbound_deliveries_webhook_seq (on outbound_webhook_deliveries):
+CREATE UNIQUE INDEX idx_outbound_deliveries_webhook_seq ON outbound_webhook_deliveries(webhook_id, event_seq) WHERE event_seq IS NOT NULL
+
 [index] idx_paseo_workspace_label_state_connection (on paseo_workspace_label_state):
 CREATE INDEX idx_paseo_workspace_label_state_connection ON paseo_workspace_label_state(connection_id, endpoint_generation)
 
@@ -160,11 +169,20 @@ CREATE TABLE event_sources (id TEXT PRIMARY KEY, name TEXT NOT NULL, source_type
 [table] external_events (on external_events):
 CREATE TABLE external_events (id TEXT PRIMARY KEY, source_id TEXT REFERENCES event_sources(id) ON DELETE SET NULL, source_type TEXT NOT NULL, external_key TEXT NOT NULL, delivery_id TEXT, event_type TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', external_url TEXT NOT NULL DEFAULT '', author TEXT NOT NULL DEFAULT '', labels_json TEXT NOT NULL DEFAULT '[]', payload_json TEXT NOT NULL DEFAULT '{}', task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL, status TEXT NOT NULL CHECK(status IN ('processed', 'deduplicated', 'ignored', 'error')), error TEXT, created_at TEXT NOT NULL, source_namespace TEXT NOT NULL DEFAULT '', start_status TEXT, run_summary_json TEXT)
 
+[table] inbox_notification_state (on inbox_notification_state):
+CREATE TABLE inbox_notification_state (task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE, reason TEXT NOT NULL, run_id TEXT, cycle_key TEXT NOT NULL, updated_at TEXT NOT NULL)
+
 [table] model_switch_cooldowns (on model_switch_cooldowns):
 CREATE TABLE model_switch_cooldowns (provider TEXT PRIMARY KEY, failed_at TEXT NOT NULL, expires_at TEXT NOT NULL, rule_id TEXT, reason TEXT NOT NULL)
 
 [table] model_switch_events (on model_switch_events):
 CREATE TABLE model_switch_events (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, outcome TEXT NOT NULL CHECK(outcome IN ('switched', 'skipped', 'failed')), task_id TEXT, stage_name TEXT NOT NULL DEFAULT '', from_provider TEXT NOT NULL DEFAULT '', to_provider TEXT, source TEXT, mode TEXT, rule_id TEXT, rule_name TEXT, reason_code TEXT NOT NULL, error_excerpt TEXT NOT NULL DEFAULT '')
+
+[table] outbound_webhook_deliveries (on outbound_webhook_deliveries):
+CREATE TABLE outbound_webhook_deliveries (id TEXT PRIMARY KEY, webhook_id TEXT NOT NULL REFERENCES outbound_webhooks(id) ON DELETE CASCADE, config_generation INTEGER NOT NULL, event_seq INTEGER, event_id TEXT, event_type TEXT NOT NULL, task_id TEXT, status TEXT NOT NULL CHECK(status IN ('pending', 'in_flight', 'retrying', 'delivered', 'failed', 'canceled')), attempt_count INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL DEFAULT 4, next_attempt_at TEXT, lease_until TEXT, last_attempt_at TEXT, response_status INTEGER, duration_ms INTEGER, error_summary TEXT, payload_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)
+
+[table] outbound_webhooks (on outbound_webhooks):
+CREATE TABLE outbound_webhooks (id TEXT PRIMARY KEY, name TEXT NOT NULL, url_origin TEXT NOT NULL, has_url_path_or_query INTEGER NOT NULL DEFAULT 0, event_types_json TEXT NOT NULL, project_id TEXT, activated_after_seq INTEGER NOT NULL DEFAULT 0, config_generation INTEGER NOT NULL DEFAULT 1, version INTEGER NOT NULL DEFAULT 0, dropped_count INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)
 
 [table] paseo_workspace_label_state (on paseo_workspace_label_state):
 CREATE TABLE paseo_workspace_label_state (connection_id TEXT NOT NULL, endpoint_generation INTEGER NOT NULL, workspace_id TEXT NOT NULL, slot TEXT NOT NULL CHECK(slot IN ('source', 'attention')), task_id TEXT NOT NULL, label_name TEXT NOT NULL, mounted_by_folio INTEGER NOT NULL DEFAULT 0 CHECK(mounted_by_folio IN (0, 1)), attention_cycle_key TEXT, suppressed_cycle_key TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (connection_id, endpoint_generation, workspace_id, slot))

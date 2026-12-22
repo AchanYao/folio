@@ -10,6 +10,7 @@ import { CollaborationStore } from "./collaboration.js";
 import { ConnectionsStore } from "./connections.js";
 import { EventsStore } from "./events.js";
 import { ModelSwitchStore } from "./model-switch.js";
+import { OutboundWebhooksStore } from "./outbound-webhooks.js";
 import { ScheduleImportsStore } from "./schedule-imports.js";
 import { SCHEDULING_SETTING_KEY, SettingsStore } from "./settings.js";
 import { SetupProposalsStore } from "./setup-proposals.js";
@@ -50,11 +51,13 @@ export class FolioStore {
   readonly runs: StageRunsStore;
   readonly events: EventsStore;
   readonly modelSwitch: ModelSwitchStore;
+  readonly outboundWebhooks: OutboundWebhooksStore;
   readonly shares: SharesStore;
   readonly setupProposals: SetupProposalsStore;
   readonly scheduleImports: ScheduleImportsStore;
   readonly workspaceLabelState: WorkspaceLabelStateStore;
   private knownSecretSource: () => readonly string[] = () => [];
+  private inboxReconciler: ((taskIds: readonly string[], options?: { includeDependents?: boolean; now?: string }) => void) | null = null;
   private commitLayers: Array<{ events: TaskEventRow[]; readyTaskIds: string[]; changedTaskIds: string[]; deletedLabels: DeletedTaskMountedLabel[] }> = [];
   private commitListeners = new Set<(batch: { events: TaskEventDto[]; readyTaskIds: string[] }) => void>();
   private taskChangeListeners = new Set<(taskIds: string[]) => void>();
@@ -81,7 +84,7 @@ export class FolioStore {
     }
     runMigrations(this.db, { schedulingSettingKey: SCHEDULING_SETTING_KEY });
     if (file !== ":memory:") {
-      this.reclaimWalIfOversized({ force: true });
+      this.reclaimWalIfOversized({ force: true, ignoreThreshold: true });
     }
     this.observability = observability ?? createObservability({ dbFile: file });
     this.ownsObservability = observability === undefined;
@@ -91,7 +94,18 @@ export class FolioStore {
     this.settings = new SettingsStore(this.db);
     this.audit = new AdminAuditStore(this.db);
     this.auth = new AuthStore(this.db);
-    this.connections = new ConnectionsStore(this.db);
+    this.outboundWebhooks = new OutboundWebhooksStore(this.db);
+    this.connections = new ConnectionsStore(this.db, {
+      transaction: (fn) => this.transaction(fn),
+      reconcileConnectionObservations: (connectionId, agentIds) => {
+        const taskIds = this.outboundWebhooks.listOpenRunTaskIdsForConnection(connectionId, agentIds);
+        if (taskIds.length > 0) this.reconcileInbox(taskIds);
+      },
+      listOpenRunTaskIds: (connectionId) => this.outboundWebhooks.listOpenRunTaskIdsForConnection(connectionId),
+      reconcileTasks: (taskIds) => {
+        this.reconcileInbox(taskIds);
+      },
+    });
     this.collaboration = new CollaborationStore(this.db);
     this.events = new EventsStore(this.db);
     this.modelSwitch = new ModelSwitchStore(this.db);
@@ -110,6 +124,13 @@ export class FolioStore {
       onBeforeTaskDelete: (taskId) => {
         this.noteDeletedTaskLabels(this.workspaceLabelState.takeMountedForDeletedTask(taskId));
       },
+      onProjectDeleted: (projectId) => {
+        this.outboundWebhooks.handleProjectDeleted(projectId, new Date().toISOString());
+      },
+      collectAffectedOnDelete: (taskIds) => this.outboundWebhooks.collectDownstreamAndWaiterTaskIds(taskIds),
+      reconcileInbox: (taskIds) => {
+        this.reconcileInbox(taskIds);
+      },
     });
     this.templates = new TemplatesStore(this.db, this.audit);
     this.workflow = new WorkflowStore(this.db, this.templates, this.tasks, {
@@ -124,11 +145,12 @@ export class FolioStore {
     });
   }
 
-  reclaimWalIfOversized(options?: { force?: boolean }): boolean {
+  reclaimWalIfOversized(options?: { force?: boolean; ignoreThreshold?: boolean }): boolean {
     if (this.file === ":memory:" || !this.db.open || this.db.inTransaction) return false;
     try {
       const walBytes = readWalSizeBytes(`${this.file}-wal`);
-      if (walBytes <= this.walTruncateThresholdBytes) return false;
+      if (walBytes === 0) return false;
+      if (!options?.ignoreThreshold && walBytes <= this.walTruncateThresholdBytes) return false;
       if (
         !options?.force
         && walBytes < this.walJournalSizeLimitBytes
@@ -205,6 +227,17 @@ export class FolioStore {
 
   setKnownSecrets(source: () => readonly string[]): void {
     this.knownSecretSource = source;
+  }
+
+  setInboxReconciler(
+    reconciler: ((taskIds: readonly string[], options?: { includeDependents?: boolean; now?: string }) => void) | null,
+  ): void {
+    this.inboxReconciler = reconciler;
+  }
+
+  reconcileInbox(taskIds: readonly string[], options?: { includeDependents?: boolean; now?: string }): void {
+    if (!this.inboxReconciler || taskIds.length === 0) return;
+    this.inboxReconciler(taskIds, options);
   }
 
   onCommit(listener: (batch: { events: TaskEventDto[]; readyTaskIds: string[] }) => void): () => void {

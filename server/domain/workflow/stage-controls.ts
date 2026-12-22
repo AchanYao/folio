@@ -8,6 +8,7 @@ import { insertSpawnedChildren, parseChildTaskBody } from "../child-tasks.js";
 import { hasProjectDirectRunEnv, projectDefaultModelCandidates } from "../project-direct-run.js";
 import { buildWaitRows, parseStageWaitBody } from "../stage-waits.js";
 import { assertTaskNotClosed } from "../task-closure.js";
+import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import {
   assertExpectedRun,
   assertPaseoAction,
@@ -104,6 +105,7 @@ export class StageControls {
         payload: { waitId: built.wait.id, reason: built.wait.reason },
       });
       canceledRunId = run.id;
+      reconcileInboxNotificationTasks(store, [task.id], { now });
       return { waited: true, status: "waiting", remoteStopped: false, waitId: built.wait.id, stageId: stage.id };
     });
     if (canceledRunId) {
@@ -142,8 +144,13 @@ export class StageControls {
         payload: { waitId: wait.id },
       });
       recordActivity(store, task.id, actor, "stage_wait_canceled", "已取消阶段等待，继续当前阶段。", now);
-      if (!stage || unmetBlocks(store, task.id).length > 0) return null;
-      return this.deps.host.prepareStageInTx(task.id, stage.id, actor);
+      if (!stage || unmetBlocks(store, task.id).length > 0) {
+        reconcileInboxNotificationTasks(store, [task.id], { now });
+        return null;
+      }
+      const next = this.deps.host.prepareStageInTx(task.id, stage.id, actor);
+      reconcileInboxNotificationTasks(store, [task.id], { now });
+      return next;
     });
     if (prepared?.kind === "agent") await this.deps.host.spawnAgent(prepared.run, prepared.token);
     if (prepared?.kind === "delay" && prepared.run.wake_at && prepared.run.wake_at <= this.deps.host.stamp()) {

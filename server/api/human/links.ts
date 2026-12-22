@@ -5,6 +5,7 @@ import { isBlockSatisfied } from "../../domain/workflow/rules.js";
 import type { WorkflowEngine } from "../../domain/workflow/engine.js";
 import { httpError } from "../../errors.js";
 import { presentTaskLink } from "../present.js";
+import { reconcileInboxNotificationTasks } from "../../domain/inbox-reconcile.js";
 import type { FolioStore } from "../../store/index.js";
 import type { TaskLinkRow } from "../../store/tasks.js";
 import { readStrictBody, requireHuman, requireTask, type AppEnv } from "./context.js";
@@ -27,7 +28,11 @@ export function mountHumanLinksApi(app: Hono<AppEnv>, opts: { store: FolioStore;
     const actor = requireHuman(c, opts.store);
     const task = requireTask(opts.store, c.req.param("id"));
     const body = await readStrictBody(c);
-    const row = createTaskLink(opts.store, actor.name, task.id, body, { allowIncoming: true });
+    const row = opts.store.transaction(() => {
+      const created = createTaskLink(opts.store, actor.name, task.id, body, { allowIncoming: true });
+      if (created.relation === "blocks") reconcileInboxNotificationTasks(opts.store, [created.target_task_id]);
+      return created;
+    });
     return c.json({ link: presentHumanTaskLink(opts.store, row, task.id) }, 201);
   });
 
@@ -39,7 +44,10 @@ export function mountHumanLinksApi(app: Hono<AppEnv>, opts: { store: FolioStore;
       throw httpError(404, "not_found", "link.not_found");
     }
     const downstream = link.relation === "blocks" ? link.target_task_id : null;
-    opts.store.tasks.deleteTaskLink(link.id);
+    opts.store.transaction(() => {
+      opts.store.tasks.deleteTaskLink(link.id);
+      if (downstream) reconcileInboxNotificationTasks(opts.store, [downstream]);
+    });
     if (downstream) await opts.engine.wakeTasks([downstream]);
     return c.json({ ok: true });
   });
@@ -48,7 +56,13 @@ export function mountHumanLinksApi(app: Hono<AppEnv>, opts: { store: FolioStore;
     requireHuman(c, opts.store);
     const body = await readStrictBody(c);
     const task = requireTask(opts.store, c.req.param("id"));
-    const { previous, updated } = updateTaskLink(opts.store, task.id, c.req.param("linkId"), body, { allowUnlockOnly: true });
+    const { previous, updated } = opts.store.transaction(() => {
+      const changed = updateTaskLink(opts.store, task.id, c.req.param("linkId"), body, { allowUnlockOnly: true });
+      if (changed.previous.relation === "blocks" || changed.updated.relation === "blocks") {
+        reconcileInboxNotificationTasks(opts.store, [changed.updated.target_task_id]);
+      }
+      return changed;
+    });
     if (previous.relation === "blocks" || updated.relation === "blocks") {
       await opts.engine.wakeTasks([updated.target_task_id]);
     }

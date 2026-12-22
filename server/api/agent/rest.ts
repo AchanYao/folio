@@ -23,6 +23,7 @@ import {
   type AdminOptions,
 } from "./admin.js";
 import { deleteTask, startTask, updateTask } from "../../domain/tasks/service.js";
+import { reconcileInboxNotificationTasks } from "../../domain/inbox-reconcile.js";
 import { mountAgentMcp } from "./mcp.js";
 import { presentAgentConnections } from "./connections.js";
 import { mountAgentDispatchRoutes } from "./dispatch-routes.js";
@@ -433,6 +434,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
       }
       opts.store.tasks.updateTask(task.id, { status: "awaiting_review", updated_at: now });
       record(opts.store, task.id, actor, "submitted", note || "提交验收。等待人决定，不是完成。");
+      reconcileInboxNotificationTasks(opts.store, [task.id], { now });
     });
     c.header("Deprecation", "true");
     c.header("Warning", '299 - "Deprecated: POST /api/agent/v1/tasks/:id/submit is deprecated; use PATCH /api/agent/v1/tasks/:id or POST /api/agent/v1/tasks/:id/deliver for workflow stages instead"');

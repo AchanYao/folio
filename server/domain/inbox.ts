@@ -102,8 +102,219 @@ type InboxCore = {
   reason: InboxReason;
   detail: LocalizedDetail;
   updatedAt: string;
+  cycleKey: string;
   timeout?: InboxItemDto["timeout"];
 };
+
+export type EvaluatedTaskInbox = {
+  task: TaskRow;
+  chosen: InboxCore;
+  currentRun: StageRunRow | null;
+  dispatches: DispatchRow[];
+  upstreams: TaskRow[];
+  rejectRisk: InboxRejectRiskDto;
+  stage: TaskStageRow | null;
+  waitingActor: InboxWaitingActorDto;
+  cycleKey: string;
+};
+
+export function evaluateTaskInbox(store: FolioStore, taskId: string): EvaluatedTaskInbox | null {
+  const task = store.tasks.getTask(taskId);
+  if (!task) return null;
+  return evaluateTaskInboxForRow(store, task);
+}
+
+export function evaluateTaskInboxForRow(store: FolioStore, task: TaskRow): EvaluatedTaskInbox | null {
+  if (task.status === "done" || isTaskClosed(task)) return null;
+  const dispatches = store.tasks.listDispatches(task.id);
+  const currentRun = task.current_run_id ? store.runs.getStageRun(task.current_run_id) : null;
+  const unreachable = currentRun != null
+    && currentRun.paseo_unreachable_at != null
+    && (currentRun.status === "starting" || currentRun.status === "running");
+  const candidates: InboxCore[] = [];
+  const upstreams = task.workflow_state === "waiting_dependencies"
+    && typeof store.tasks?.listTaskLinks === "function" && typeof store.tasks?.getTask === "function"
+    ? closedUpstreamTasks(store, task.id) : [];
+  if (upstreams.length > 0) {
+    const upstreamIds = upstreams.map((t) => t.id).sort().join(",");
+    candidates.push(item(task, "upstream_closed", {
+      "zh-CN": `上游任务 ${upstreams.map(({ title }) => `「${title}」`).join("、")} 已关闭且未满足解锁条件。请移除或修改依赖，或一并关闭本任务。`,
+      en: `Upstream tasks ${upstreams.map(({ title }) => `“${title}”`).join(", ")} closed without satisfying the dependency. Remove or change the dependency, or close this task too.`,
+    }, `upstream_closed|${upstreamIds}`));
+  }
+  const waited = task.workflow_state === "waiting_dependencies" && typeof store.workflow.activeStageWait === "function"
+    ? blockedStageWait(store, task.id)
+    : null;
+  const blockedWaitConditions = waited?.conditions.filter((condition) => condition.blocked) ?? [];
+  const waitTitles = blockedWaitConditions.map((condition) => condition.targetTitle);
+  if (waited && waitTitles.length > 0) {
+    const targetIds = blockedWaitConditions.map((condition) => condition.targetTaskId).sort().join(",");
+    candidates.push(item(task, "stage_wait_blocked", {
+      "zh-CN": `阶段等待的目标 ${waitTitles.map((title) => `「${title}」`).join("、")} 已关闭、删除或目标阶段不存在。这次等待不会完成。`,
+      en: `Stage-wait targets ${waitTitles.map((title) => `“${title}”`).join(", ")} were closed, deleted, or the stage is gone. This wait will not be satisfied.`,
+    }, `stage_wait_blocked|${waited.id}|${targetIds}`));
+  }
+  if (unreachable) {
+    const reason = currentRun.paseo_unreachable_reason;
+    // The history field keeps its original wrapper; only the inbox wrapper changes.
+    const inner = reason?.startsWith(FOLIO_OUTAGE_PREFIX) ? reason.slice(FOLIO_OUTAGE_PREFIX.length) : null;
+    const englishReason = inner !== null && Object.hasOwn(OUTAGE_REASON_EN, inner) ? OUTAGE_REASON_EN[inner] : inner ?? reason;
+    candidates.push(item(task, "paseo_unreachable", reason
+      ? {
+        "zh-CN": `${PASEO_UNREACHABLE_DETAIL["zh-CN"]}（${reason}）`,
+        en: englishReason ? `${PASEO_UNREACHABLE_DETAIL.en} (${englishReason})` : PASEO_UNREACHABLE_DETAIL.en,
+      }
+      : PASEO_UNREACHABLE_DETAIL, `paseo_unreachable|${currentRun.id}|${currentRun.paseo_unreachable_at}`));
+  }
+  const workflowPermission = task.workflow_state === "blocked"
+    || (currentRun?.status === "running" && observedPermissions(store, currentRun).length > 0);
+  const dispatchPermission = dispatches.some((row) => row.state === "permission");
+  const permission = !unreachable && (dispatchPermission || workflowPermission);
+  if (permission) {
+    const permDispatch = !workflowPermission ? oldestWaitingDispatch("permission", dispatches) : null;
+    const permKey = permDispatch
+      ? `permission|dispatch:${permDispatch.id}`
+      : `permission|${currentRun?.id ?? "none"}`;
+    candidates.push(item(task, "permission", {
+      "zh-CN": "Paseo 权限或回合需要人在 Paseo 里处理，Folio 不会代批。",
+      en: "A Paseo permission or turn needs a human to handle it in Paseo; Folio will not approve on your behalf.",
+    }, permKey));
+  }
+  if (!unreachable && !permission && task.workflow_state === "running" && currentRun?.kind === "agent"
+    && currentRun.status === "running" && currentRun.auto_reject_parked !== 1 && currentRun.timeout_escalated_at
+    && currentRun.task_stage_id === task.current_stage_id) {
+    const stage = store.workflow.getActiveTaskStage(currentRun.task_stage_id);
+    const escalationCount = currentRun.timeout_escalation_count ?? 0;
+    candidates.push({ ...item(task, "stage_timeout", {
+      "zh-CN": "阶段运行已超过设定阈值。Folio 未取消、重跑或通过。可去 Paseo 检查，也可继续等待或打回重派。",
+      en: "The stage exceeded its configured time limit. Folio did not cancel, restart, or approve it. Check Paseo, keep waiting, or send it back.",
+    }, `stage_timeout|${currentRun.id}|${escalationCount}|${currentRun.timeout_escalated_at}`), timeout: {
+      runId: currentRun.id, escalatedAt: currentRun.timeout_escalated_at, mode: stage?.timeout_escalation ?? "inbox",
+    } });
+  }
+  if (!unreachable && task.workflow_state !== "failed" && task.workflow_state !== "blocked" && task.status === "blocked") {
+    candidates.push(item(task, "blocked", { "zh-CN": "任务受阻。", en: "The task is blocked." }, `blocked|${currentRun?.id ?? "none"}`));
+  }
+  if (dispatches.some((row) => row.state === "unknown" || row.state === "timeout" || row.state === "error")) {
+    const checkDispatch = oldestWaitingDispatch("needs_check", dispatches);
+    candidates.push(item(task, "needs_check", {
+      "zh-CN": "有一次派发的结果需要人确认。超时和中断都不是完成。",
+      en: "A dispatch result needs human confirmation. A timeout or interruption is not completion.",
+    }, `needs_check|dispatch:${checkDispatch?.id ?? "none"}`));
+  }
+  if (task.workflow_state === "failed") {
+    const failure = currentRun?.paseo_session_failure;
+    const exhausted = currentRun?.error?.includes(CREATE_RETRY_EXHAUSTED) === true;
+    const detail = failure ? SESSION_FAILURE_DETAILS[failure] : exhausted ? {
+      "zh-CN": `${CREATE_RETRY_EXHAUSTED}请打回当前或更早阶段重做。`,
+      en: "Automatic create retries are exhausted and the host still has no record of this agent. Send back to the current or an earlier stage.",
+    } : null;
+    candidates.push(item(task, "workflow_failed", detail ?? {
+      "zh-CN": "流程失败，检查原因后可打回当前或更早阶段重做。",
+      en: "The workflow failed. Check why before sending back to the current or an earlier stage.",
+    }, `workflow_failed|${currentRun?.id ?? "none"}`));
+  }
+  const rejectRisk = getRejectRisk(task, currentRun);
+  const parked: LocalizedDetail | null = rejectRisk.parked
+    ? task.auto_reject_count >= rejectRisk.hardLimit
+      ? {
+        "zh-CN": `自动打回已达硬上限（${task.auto_reject_count}/${rejectRisk.hardLimit}），需要人工通过或打回。`,
+        en: `Automatic send-backs have reached the hard limit (${task.auto_reject_count}/${rejectRisk.hardLimit}); a human must approve or send back.`,
+      }
+      : {
+        "zh-CN": "此前因自动打回达到上限而挂起，仍需人工通过或打回。",
+        en: "Previously paused at the automatic send-back limit; a human must still approve or send back.",
+      }
+    : null;
+  const executionError = task.workflow_state === "awaiting_delivery"
+    && currentRun?.status === "awaiting_delivery"
+    && currentRun.error != null
+    && currentRun.error !== "";
+  const interrupted = !executionError
+    && task.workflow_state === "awaiting_delivery"
+    && currentRun?.status === "awaiting_delivery"
+    && currentRun.runtime_interrupted_json != null;
+  if (executionError) {
+    candidates.push(item(task, "execution_error", {
+      "zh-CN": `执行报错：${currentRun.error}。${EXECUTION_ERROR_HELP["zh-CN"]}`,
+      en: `Execution error: ${currentRun.error}. ${EXECUTION_ERROR_HELP.en}`,
+    }, `execution_error|${currentRun.id}`));
+  } else if (interrupted) {
+    const info = parseRuntimeInterrupted(currentRun.runtime_interrupted_json);
+    candidates.push(item(task, "runtime_interrupted", info ? {
+      "zh-CN": runtimeInterruptedText(info, "zh-CN", true),
+      en: runtimeInterruptedText(info, "en", true),
+    } : RUNTIME_INTERRUPTED_DETAIL, `runtime_interrupted|${currentRun.id}`));
+  } else if (task.workflow_state === "awaiting_delivery") {
+    candidates.push(item(task, "awaiting_delivery", AWAITING_DELIVERY_DETAIL, `awaiting_delivery|${currentRun?.id ?? "none"}`));
+  }
+  const legacyAgentIdle = currentRun?.kind === "agent"
+    && currentRun.status === "waiting_human"
+    && currentRun.auto_reject_parked !== 1;
+  if (legacyAgentIdle) {
+    candidates.push(item(task, "awaiting_delivery", AWAITING_DELIVERY_DETAIL, `awaiting_delivery|${currentRun.id}`));
+  }
+  const reviewCycleKey = `awaiting_review|${task.current_stage_id ?? "none"}|${currentRun?.id ?? "none"}|${rejectRisk.parked ? "parked" : "normal"}`;
+  // waiting_timer 是正常的定时等待，不是失败或阻塞，不进收件箱。
+  // 末段非人工阶段在 auto_advance=1（或 delay）交付或到期后直接完成，不再为结单进入待验收。
+  // 末段显式 auto_advance=0 仍停在 waiting_human，继续出现在待验收。
+  if (task.workflow_state === "waiting_human" && !legacyAgentIdle) {
+    candidates.push(item(task, "awaiting_review", parked ?? {
+      "zh-CN": "流程停在人工节点，需要在 Folio 里通过或打回。",
+      en: "The workflow is waiting at a human stage. Approve or send back in Folio.",
+    }, reviewCycleKey));
+  }
+  if (
+    task.workflow_state !== "waiting_slot"
+    && currentRun?.status === "starting"
+    && currentRun.unreconciled_nonce != null
+    && currentRun.unreconciled_nonce === currentRun.spawn_nonce
+  ) {
+    const reasonBody = (store.collaboration?.listActivity?.(task.id) ?? []).find((row) => row.kind === UNRECONCILED_SPAWN_KIND)?.body ?? "";
+    const unreconciledDetail = reasonBody === UNRECONCILED_UNKNOWN_OUTCOME_BODY
+      ? {
+        "zh-CN": UNRECONCILED_UNKNOWN_OUTCOME_BODY,
+        en: "The remote create outcome is unknown, so Folio did not retry automatically. The original token is kept. Check Paseo first; if you confirm it never started, send the stage back.",
+      }
+      : reasonBody === UNRECONCILED_UNSUPPORTED_BODY
+        ? {
+          "zh-CN": UNRECONCILED_UNSUPPORTED_BODY,
+          en: "This host has no creation ledger, so Folio did not retry automatically. The original token is kept. Check Paseo first; if you confirm it never started, send the stage back.",
+        }
+        : {
+          "zh-CN": "暂未在 Paseo 目录找到原代理，已保留原令牌等待自动对账；如确认远端未启动，可打回重做。",
+          en: "The original Agent is not in the Paseo directory yet. Its token is kept for automatic reconciliation. If you confirm it did not start remotely, you can send it back.",
+        };
+    candidates.push(item(task, "needs_check", unreconciledDetail, `needs_check|${currentRun.id}`));
+  }
+  // waiting_timer 的 status 也是 awaiting_review，但它到期自动推进，不进收件箱。
+  if (task.status === "awaiting_review" && task.workflow_state !== "waiting_timer") {
+    candidates.push(item(task, "awaiting_review", parked ?? {
+      "zh-CN": "等待人工验收。回合结束不等于通过。",
+      en: "Waiting for human acceptance. A finished turn is not an approval.",
+    }, reviewCycleKey));
+  }
+  candidates.sort((a, b) => RANK[a.reason] - RANK[b.reason]);
+  const chosen = candidates[0];
+  if (!chosen) return null;
+  const stage = task.current_stage_id
+    ? (typeof store.workflow.getTaskStage === "function"
+      ? store.workflow.getTaskStage(task.current_stage_id)
+      : (store.workflow.listTaskStages?.(task.id).find((item) => item.id === task.current_stage_id) ?? null))
+    : null;
+  const dispatch = oldestWaitingDispatch(chosen.reason, dispatches);
+  return {
+    task,
+    chosen,
+    currentRun,
+    dispatches,
+    upstreams,
+    rejectRisk,
+    stage,
+    waitingActor: waitingActor(currentRun, stage, dispatch),
+    cycleKey: chosen.cycleKey,
+  };
+}
 
 export function buildInbox(
   store: FolioStore,
@@ -112,166 +323,22 @@ export function buildInbox(
 ): InboxItemDto[] {
   const items: InboxItemDto[] = [];
   for (const task of store.tasks.listTasks({})) {
-    if (task.status === "done" || isTaskClosed(task)) continue;
-    const dispatches = store.tasks.listDispatches(task.id);
-    const currentRun = task.current_run_id ? store.runs.getStageRun(task.current_run_id) : null;
-    const unreachable = currentRun != null
-      && currentRun.paseo_unreachable_at != null
-      && (currentRun.status === "starting" || currentRun.status === "running");
-    const candidates: InboxCore[] = [];
-    const upstreams = task.workflow_state === "waiting_dependencies"
-      && typeof store.tasks?.listTaskLinks === "function" && typeof store.tasks?.getTask === "function"
-      ? closedUpstreamTasks(store, task.id) : [];
-    if (upstreams.length > 0) {
-      candidates.push(item(task, "upstream_closed", {
-        "zh-CN": `上游任务 ${upstreams.map(({ title }) => `「${title}」`).join("、")} 已关闭且未满足解锁条件。请移除或修改依赖，或一并关闭本任务。`,
-        en: `Upstream tasks ${upstreams.map(({ title }) => `“${title}”`).join(", ")} closed without satisfying the dependency. Remove or change the dependency, or close this task too.`,
-      }));
+    const evaluated = evaluateTaskInboxForRow(store, task);
+    if (evaluated) {
+      items.push(
+        enrich(
+          store,
+          evaluated.task,
+          evaluated.chosen,
+          evaluated.currentRun,
+          evaluated.dispatches,
+          evaluated.upstreams,
+          evaluated.rejectRisk,
+          language,
+          options?.includeTranslations !== false,
+        ),
+      );
     }
-    const waited = task.workflow_state === "waiting_dependencies" && typeof store.workflow.activeStageWait === "function"
-      ? blockedStageWait(store, task.id)
-      : null;
-    const waitTitles = waited?.conditions.filter((condition) => condition.blocked).map((condition) => condition.targetTitle) ?? [];
-    if (waitTitles.length > 0) {
-      candidates.push(item(task, "stage_wait_blocked", {
-        "zh-CN": `阶段等待的目标 ${waitTitles.map((title) => `「${title}」`).join("、")} 已关闭、删除或目标阶段不存在。这次等待不会完成。`,
-        en: `Stage-wait targets ${waitTitles.map((title) => `“${title}”`).join(", ")} were closed, deleted, or the stage is gone. This wait will not be satisfied.`,
-      }));
-    }
-    if (unreachable) {
-      const reason = currentRun.paseo_unreachable_reason;
-      // The history field keeps its original wrapper; only the inbox wrapper changes.
-      const inner = reason?.startsWith(FOLIO_OUTAGE_PREFIX) ? reason.slice(FOLIO_OUTAGE_PREFIX.length) : null;
-      const englishReason = inner !== null && Object.hasOwn(OUTAGE_REASON_EN, inner) ? OUTAGE_REASON_EN[inner] : inner ?? reason;
-      candidates.push(item(task, "paseo_unreachable", reason
-        ? {
-          "zh-CN": `${PASEO_UNREACHABLE_DETAIL["zh-CN"]}（${reason}）`,
-          en: englishReason ? `${PASEO_UNREACHABLE_DETAIL.en} (${englishReason})` : PASEO_UNREACHABLE_DETAIL.en,
-        }
-        : PASEO_UNREACHABLE_DETAIL));
-    }
-    const permission = !unreachable && (dispatches.some((row) => row.state === "permission") || task.workflow_state === "blocked"
-      || (currentRun?.status === "running" && observedPermissions(store, currentRun).length > 0));
-    if (permission) {
-      candidates.push(item(task, "permission", {
-        "zh-CN": "Paseo 权限或回合需要人在 Paseo 里处理，Folio 不会代批。",
-        en: "A Paseo permission or turn needs a human to handle it in Paseo; Folio will not approve on your behalf.",
-      }));
-    }
-    if (!unreachable && !permission && task.workflow_state === "running" && currentRun?.kind === "agent"
-      && currentRun.status === "running" && currentRun.auto_reject_parked !== 1 && currentRun.timeout_escalated_at
-      && currentRun.task_stage_id === task.current_stage_id) {
-      const stage = store.workflow.getActiveTaskStage(currentRun.task_stage_id);
-      candidates.push({ ...item(task, "stage_timeout", {
-        "zh-CN": "阶段运行已超过设定阈值。Folio 未取消、重跑或通过。可去 Paseo 检查，也可继续等待或打回重派。",
-        en: "The stage exceeded its configured time limit. Folio did not cancel, restart, or approve it. Check Paseo, keep waiting, or send it back.",
-      }), timeout: {
-        runId: currentRun.id, escalatedAt: currentRun.timeout_escalated_at, mode: stage?.timeout_escalation ?? "inbox",
-      } });
-    }
-    if (!unreachable && task.workflow_state !== "failed" && task.workflow_state !== "blocked" && task.status === "blocked") {
-      candidates.push(item(task, "blocked", { "zh-CN": "任务受阻。", en: "The task is blocked." }));
-    }
-    if (dispatches.some((row) => row.state === "unknown" || row.state === "timeout" || row.state === "error")) {
-      candidates.push(item(task, "needs_check", {
-        "zh-CN": "有一次派发的结果需要人确认。超时和中断都不是完成。",
-        en: "A dispatch result needs human confirmation. A timeout or interruption is not completion.",
-      }));
-    }
-    if (task.workflow_state === "failed") {
-      const failure = currentRun?.paseo_session_failure;
-      const exhausted = currentRun?.error?.includes(CREATE_RETRY_EXHAUSTED) === true;
-      const detail = failure ? SESSION_FAILURE_DETAILS[failure] : exhausted ? {
-        "zh-CN": `${CREATE_RETRY_EXHAUSTED}请打回当前或更早阶段重做。`,
-        en: "Automatic create retries are exhausted and the host still has no record of this agent. Send back to the current or an earlier stage.",
-      } : null;
-      candidates.push(item(task, "workflow_failed", detail ?? {
-        "zh-CN": "流程失败，检查原因后可打回当前或更早阶段重做。",
-        en: "The workflow failed. Check why before sending back to the current or an earlier stage.",
-      }));
-    }
-    const rejectRisk = getRejectRisk(task, currentRun);
-    const parked: LocalizedDetail | null = rejectRisk.parked
-      ? task.auto_reject_count >= rejectRisk.hardLimit
-        ? {
-          "zh-CN": `自动打回已达硬上限（${task.auto_reject_count}/${rejectRisk.hardLimit}），需要人工通过或打回。`,
-          en: `Automatic send-backs have reached the hard limit (${task.auto_reject_count}/${rejectRisk.hardLimit}); a human must approve or send back.`,
-        }
-        : {
-          "zh-CN": "此前因自动打回达到上限而挂起，仍需人工通过或打回。",
-          en: "Previously paused at the automatic send-back limit; a human must still approve or send back.",
-        }
-      : null;
-    const executionError = task.workflow_state === "awaiting_delivery"
-      && currentRun?.status === "awaiting_delivery"
-      && currentRun.error != null
-      && currentRun.error !== "";
-    const interrupted = !executionError
-      && task.workflow_state === "awaiting_delivery"
-      && currentRun?.status === "awaiting_delivery"
-      && currentRun.runtime_interrupted_json != null;
-    if (executionError) {
-      candidates.push(item(task, "execution_error", {
-        "zh-CN": `执行报错：${currentRun.error}。${EXECUTION_ERROR_HELP["zh-CN"]}`,
-        en: `Execution error: ${currentRun.error}. ${EXECUTION_ERROR_HELP.en}`,
-      }));
-    } else if (interrupted) {
-      const info = parseRuntimeInterrupted(currentRun.runtime_interrupted_json);
-      candidates.push(item(task, "runtime_interrupted", info ? {
-        "zh-CN": runtimeInterruptedText(info, "zh-CN", true),
-        en: runtimeInterruptedText(info, "en", true),
-      } : RUNTIME_INTERRUPTED_DETAIL));
-    } else if (task.workflow_state === "awaiting_delivery") {
-      candidates.push(item(task, "awaiting_delivery", AWAITING_DELIVERY_DETAIL));
-    }
-    const legacyAgentIdle = currentRun?.kind === "agent"
-      && currentRun.status === "waiting_human"
-      && currentRun.auto_reject_parked !== 1;
-    if (legacyAgentIdle) {
-      candidates.push(item(task, "awaiting_delivery", AWAITING_DELIVERY_DETAIL));
-    }
-    // waiting_timer 是正常的定时等待，不是失败或阻塞，不进收件箱。
-    // 末段非人工阶段在 auto_advance=1（或 delay）交付或到期后直接完成，不再为结单进入待验收。
-    // 末段显式 auto_advance=0 仍停在 waiting_human，继续出现在待验收。
-    if (task.workflow_state === "waiting_human" && !legacyAgentIdle) {
-      candidates.push(item(task, "awaiting_review", parked ?? {
-        "zh-CN": "流程停在人工节点，需要在 Folio 里通过或打回。",
-        en: "The workflow is waiting at a human stage. Approve or send back in Folio.",
-      }));
-    }
-    if (
-      task.workflow_state !== "waiting_slot"
-      && currentRun?.status === "starting"
-      && currentRun.unreconciled_nonce != null
-      && currentRun.unreconciled_nonce === currentRun.spawn_nonce
-    ) {
-      const reasonBody = (store.collaboration?.listActivity?.(task.id) ?? []).find((row) => row.kind === UNRECONCILED_SPAWN_KIND)?.body ?? "";
-      const unreconciledDetail = reasonBody === UNRECONCILED_UNKNOWN_OUTCOME_BODY
-        ? {
-          "zh-CN": UNRECONCILED_UNKNOWN_OUTCOME_BODY,
-          en: "The remote create outcome is unknown, so Folio did not retry automatically. The original token is kept. Check Paseo first; if you confirm it never started, send the stage back.",
-        }
-        : reasonBody === UNRECONCILED_UNSUPPORTED_BODY
-          ? {
-            "zh-CN": UNRECONCILED_UNSUPPORTED_BODY,
-            en: "This host has no creation ledger, so Folio did not retry automatically. The original token is kept. Check Paseo first; if you confirm it never started, send the stage back.",
-          }
-          : {
-            "zh-CN": "暂未在 Paseo 目录找到原代理，已保留原令牌等待自动对账；如确认远端未启动，可打回重做。",
-            en: "The original Agent is not in the Paseo directory yet. Its token is kept for automatic reconciliation. If you confirm it did not start remotely, you can send it back.",
-          };
-      candidates.push(item(task, "needs_check", unreconciledDetail));
-    }
-    // waiting_timer 的 status 也是 awaiting_review，但它到期自动推进，不进收件箱。
-    if (task.status === "awaiting_review" && task.workflow_state !== "waiting_timer") {
-      candidates.push(item(task, "awaiting_review", parked ?? {
-        "zh-CN": "等待人工验收。回合结束不等于通过。",
-        en: "Waiting for human acceptance. A finished turn is not an approval.",
-      }));
-    }
-    candidates.sort((a, b) => RANK[a.reason] - RANK[b.reason]);
-    const chosen = candidates[0];
-    if (chosen) items.push(enrich(store, task, chosen, currentRun, dispatches, upstreams, rejectRisk, language, options?.includeTranslations !== false));
   }
   return items.sort((a, b) => RANK[a.reason] - RANK[b.reason]
     || TASK_PRIORITY_RANK[b.priority] - TASK_PRIORITY_RANK[a.priority]
@@ -446,6 +513,7 @@ function item(
   task: { id: string; title: string; project_name?: string; status: TaskStatus; updated_at: string },
   reason: InboxReason,
   detail: LocalizedDetail,
+  cycleKey: string,
 ): InboxCore {
   return {
     taskId: task.id,
@@ -455,5 +523,6 @@ function item(
     reason,
     detail,
     updatedAt: task.updated_at,
+    cycleKey,
   };
 }

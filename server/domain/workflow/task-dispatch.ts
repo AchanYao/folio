@@ -15,6 +15,7 @@ import type { StageEnvGap } from "../../stage-env.js";
 import { stageEnvMissingFields, stageEnvMissingText } from "../../stage-env.js";
 import type { StartWorktree } from "../../project-fields.js";
 import { assertTaskNotClosed } from "../task-closure.js";
+import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import { parseDispatchRequest, type DispatchRequest, type SplitChildSpec } from "../task-dispatch-parse.js";
 import { buildTaskRow } from "../tasks/factory.js";
 import { buildDirectRunStageInput, directRunIsolateWorkspace, hasProjectDirectRunEnv, projectDefaultModelCandidates } from "../project-direct-run.js";
@@ -103,7 +104,11 @@ export class TaskDispatchFlow {
     const expectedRunId = typeof body.expectedRunId === "string" && body.expectedRunId.trim() ? body.expectedRunId.trim() : body.expectedRunId === null ? null : undefined;
     const now = this.host.stamp();
     const autoModels = await this.resolveDirectModels(preTask, request);
-    const prepared = this.store.transaction(() => this.prepare(taskId, actor, request, expectedRunId, now, autoModels));
+    const prepared = this.store.transaction(() => {
+      const next = this.prepare(taskId, actor, request, expectedRunId, now, autoModels);
+      reconcileInboxNotificationTasks(this.store, [taskId], { includeDependents: next.follow.closed, now });
+      return next;
+    });
     const outcome = await this.settle(prepared);
     return outcome;
   }

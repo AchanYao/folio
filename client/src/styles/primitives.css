@@ -244,6 +244,7 @@ select { width: auto; max-width: 100%; }
 .ui-disclosure-summary {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   min-height: 32px;
   padding: 6px 10px;
@@ -261,7 +262,10 @@ select { width: auto; max-width: 100%; }
 .ui-disclosure-title { min-width: 0; overflow-wrap: anywhere; }
 .ui-disclosure-meta {
   margin-left: auto;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   font-size: 12px;
   font-weight: 400;
   color: hsl(var(--muted-foreground));

@@ -6,6 +6,7 @@ import type { StageRunRow } from "../store/stage-runs.js";
 import type { WorkflowStageInput } from "../store/templates.js";
 import type { TaskRow } from "../store/tasks.js";
 import { HttpError, httpError } from "../errors.js";
+import { reconcileInboxNotificationTasks } from "./inbox-reconcile.js";
 import {
   applyWorkflowPatch,
   tryCompileWorkflowPatch,
@@ -110,6 +111,7 @@ export function patchTaskWorkflow(
         created_at: new Date().toISOString(),
       });
     }
+    reconcileInboxNotificationTasks(store, [taskId], { includeDependents: true });
     return { task: store.tasks.getTask(taskId)!, stages: store.workflow.listTaskStages(taskId) };
   });
 }

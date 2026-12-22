@@ -5,6 +5,7 @@ import type { FolioStore } from "../../store/index.js";
 import type { ProjectRow, TaskLinkRow, TaskRow } from "../../store/tasks.js";
 import type { TaskStageRow } from "../../store/workflow.js";
 import { assertTaskNotClosed } from "../task-closure.js";
+import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import type { WorkflowArchive } from "../workflow-archive.js";
 import type { CreationFlow } from "./creation.js";
 import {
@@ -160,6 +161,7 @@ export class DeliveryCommit {
         host.activity(task.id, { kind: "system", name: "Folio" }, "awaiting_review", note);
       }
       store.tasks.updateTask(task.id, { next_action: nextAction, updated_at: now });
+      reconcileInboxNotificationTasks(store, [task.id], { now });
       host.advanceTurnGeneration(freshRun.id);
       return {
         taskId: task.id,
@@ -269,6 +271,7 @@ export class DeliveryCommit {
         payload: {},
       });
       host.settleLaunchingExternalEvents(taskId, "started");
+      reconcileInboxNotificationTasks(store, [taskId], { now });
       return id;
     });
     if (emitted.stage) {

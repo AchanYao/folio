@@ -5,6 +5,7 @@ import type { FolioStore } from "../../store/index.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
 import { isTaskClosed } from "../task-closure.js";
+import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import {
   isBlockSatisfied,
   OPEN_RUN_STATUS,
@@ -121,6 +122,7 @@ export class Closure {
       recordActivity(store, taskId, actor, "task_closed", notice ? `${reason}\n\n${notice}` : reason, now,
         remoteNotice.workspaceArchiveOnClose ? `act_close_archive_${taskId}` : undefined);
       store.events.closePendingExternalStarts(taskId);
+      reconcileInboxNotificationTasks(store, [taskId], { includeDependents: true, now });
       return { task: requireTask(store, taskId), canceledRunIds: runs.map((run) => run.id), remoteNotice, blockedDependents };
     });
     for (const runId of result.canceledRunIds) {

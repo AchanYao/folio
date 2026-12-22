@@ -471,6 +471,7 @@ export function markWaiting(
     updated_at: now,
   });
   recordActivity(store, task.id, { kind: "system", name: "Folio" }, "waiting_dependencies", `等待上游：${detail}`, now);
+  store.reconcileInbox?.([task.id], { now });
 }
 
 export function requireTask(store: FolioStore, taskId: string): TaskRow {

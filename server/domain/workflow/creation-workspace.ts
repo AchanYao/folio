@@ -13,6 +13,7 @@ import { updateUsageHistory } from "../task-cost.js";
 import { sameEndpoint } from "../ports/paseo-helpers.js";
 import type { CreateAgentOptions, CreatedAgent } from "../ports/paseo.js";
 import { waitResumeText } from "../stage-waits.js";
+import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import { spawnWorkspaceBinding } from "../workflow-archive.js";
 import type { WorkflowObservations } from "../workflow-observations.js";
 import { matchSpawn } from "./creation-ledger.js";
@@ -264,13 +265,16 @@ export class CreationWorkspace {
     const now = host.stamp();
     const pending = parsePendingSwitch(fresh.pending_switch_json);
     if (pending && pending.transport !== "continue") {
-      store.runs.updateStageRun(fresh.id, {
-        spawn_nonce: null,
-        workspace_creation_nonce: null,
-        unreconciled_nonce: null,
-        updated_at: now,
+      store.transaction(() => {
+        store.runs.updateStageRun(fresh.id, {
+          spawn_nonce: null,
+          workspace_creation_nonce: null,
+          unreconciled_nonce: null,
+          updated_at: now,
+        });
+        store.runs.clearPendingStagePrompt(fresh.id);
+        reconcileInboxNotificationTasks(store, [fresh.task_id], { now });
       });
-      store.runs.clearPendingStagePrompt(fresh.id);
       queueMicrotask(() => {
         if (host.stopped()) return;
         const current = store.runs.getStageRun(fresh.id);
@@ -282,15 +286,19 @@ export class CreationWorkspace {
       });
       return;
     }
-    store.auth.revokeRunTokens(fresh.id, now);
-    const token = host.issueToken(fresh, stage, now);
-    store.runs.updateStageRun(fresh.id, {
-      spawn_nonce: null,
-      workspace_creation_nonce: null,
-      unreconciled_nonce: null,
-      updated_at: now,
+    const token = store.transaction(() => {
+      store.auth.revokeRunTokens(fresh.id, now);
+      const nextToken = host.issueToken(fresh, stage, now);
+      store.runs.updateStageRun(fresh.id, {
+        spawn_nonce: null,
+        workspace_creation_nonce: null,
+        unreconciled_nonce: null,
+        updated_at: now,
+      });
+      store.runs.clearPendingStagePrompt(fresh.id);
+      reconcileInboxNotificationTasks(store, [fresh.task_id], { now });
+      return nextToken;
     });
-    store.runs.clearPendingStagePrompt(fresh.id);
     host.setDeferredToken(fresh.id, token);
     queueMicrotask(() => {
       if (host.stopped()) return;

@@ -9,6 +9,7 @@ import type { WorkflowEngine } from "../../domain/workflow/engine.js";
 import { optionalTaskTemplateId } from "../../domain/templates/preference.js";
 import { maxRejectsOf, parseCatalogConnectionId, parseStages, parseWorkflowFlag, rejectLimitPromptOf } from "../../domain/templates/stages.js";
 import { createTaskLink, updateTaskLink } from "../../domain/task-links.js";
+import { reconcileInboxNotificationTasks } from "../../domain/inbox-reconcile.js";
 import { createTask, startTask } from "../../domain/tasks/service.js";
 import { assertTaskNotClosed } from "../../domain/task-closure.js";
 import { ExternalHttpError, HttpError, httpError } from "../../errors.js";
@@ -237,11 +238,21 @@ export async function rejectTaskStage(opts: AdminOptions, actor: DeskAgentActor,
 }
 
 export async function createLink(opts: AdminOptions, actor: DeskAgentActor, taskId: string, body: Record<string, unknown>) {
-  return createTaskLink(opts.store, actor.name, taskId, body, { allowIncoming: false });
+  return opts.store.transaction(() => {
+    const created = createTaskLink(opts.store, actor.name, taskId, body, { allowIncoming: false });
+    if (created.relation === "blocks") reconcileInboxNotificationTasks(opts.store, [created.target_task_id]);
+    return created;
+  });
 }
 
 export async function updateLink(opts: AdminOptions, taskId: string, linkId: string, body: Record<string, unknown>) {
-  const { previous, updated } = updateTaskLink(opts.store, taskId, linkId, body, { allowUnlockOnly: false });
+  const { previous, updated } = opts.store.transaction(() => {
+    const changed = updateTaskLink(opts.store, taskId, linkId, body, { allowUnlockOnly: false });
+    if (changed.previous.relation === "blocks" || changed.updated.relation === "blocks") {
+      reconcileInboxNotificationTasks(opts.store, [changed.updated.target_task_id]);
+    }
+    return changed;
+  });
   if (previous.relation === "blocks" || updated.relation === "blocks") {
     await opts.engine.wakeTasks([updated.target_task_id]);
   }
@@ -255,7 +266,10 @@ export async function deleteLink(opts: AdminOptions, taskId: string, linkId: str
     throw httpError(404, "not_found", "link.not_found");
   }
   const downstream = link.relation === "blocks" ? link.target_task_id : null;
-  opts.store.tasks.deleteTaskLink(link.id);
+  opts.store.transaction(() => {
+    opts.store.tasks.deleteTaskLink(link.id);
+    if (downstream) reconcileInboxNotificationTasks(opts.store, [downstream]);
+  });
   if (downstream) await opts.engine.wakeTasks([downstream]);
 }
 

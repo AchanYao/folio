@@ -69,7 +69,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
   const closeSearchRef = useRef<() => void>(() => {});
   const finishOpenTaskRef = useRef<(id: string, trigger?: HTMLElement | null, options?: { keepReview?: boolean; pushState?: "board-review" }) => void>(() => {});
   const route = usePageRoute(contentRef);
-  const { view, taskId, locationSearch, navigate, writeInboxUrl, writeBoardTaskUrl } = route;
+  const { view, taskId, locationSearch, navigate, writeInboxUrl, writeBoardTaskUrl, writeEventsTabUrl } = route;
   const [revision, setRevision] = useState(0);
   const [showFreeSessions, setShowFreeSessions] = useState(false);
   const [dispatchEnabled, setDispatchEnabled] = useState(true);
@@ -429,7 +429,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           setRevision((value) => value + 1);
         }} />
       : null}
-      {view === "events" ? <Events projects={projects} onOpenTask={board.openTask} /> : null}
+      {view === "events" ? <Events projects={projects} onOpenTask={board.openTask} authRequired={authRequired} locationSearch={locationSearch} onSelectTab={(tab) => writeEventsTabUrl(tab, "push")} /> : null}
       {view === "schedules" ? <Schedules connections={connections} projects={projects} onOpenTask={board.openTask} /> : null}
       {view === "settings" ? <Settings humanName={humanName} projects={projects} connections={connections} dispatchEnabled={dispatchEnabled} onSaved={onHumanName} onProjectsChanged={() => setRevision((value) => value + 1)} onExpired={onExpired} onFreeSessionSaved={setShowFreeSessions} onDispatchSaved={setDispatchEnabled} /> : null}
     </AppShell>

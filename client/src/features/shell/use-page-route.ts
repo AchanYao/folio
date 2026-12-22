@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { RefObject } from "react";
-import { inboxSelectionPath, pagePath, parsePagePath, type View } from "@/lib/page-route";
+import { eventsTabPath, inboxSelectionPath, pagePath, parsePagePath, type EventsTab, type View } from "@/lib/page-route";
 
 export const inboxHeadingHash = "#overview-inbox-heading";
 
@@ -28,8 +28,14 @@ export function usePageRoute(contentRef: RefObject<HTMLDivElement | null>) {
 
   function navigate(nextView: View, nextTaskId: string | null = null, hash = "") {
     const current = parsePagePath(window.location.pathname);
-    if (current.view === nextView && current.taskId === nextTaskId && (!hash || window.location.hash === hash)) return;
+    if (
+      current.view === nextView
+      && current.taskId === nextTaskId
+      && window.location.search === ""
+      && (!hash || window.location.hash === hash)
+    ) return;
     window.history.pushState(null, "", `${pagePath(nextView, nextTaskId)}${hash}`);
+    setLocationSearch(window.location.search);
     setRoute(parsePagePath(window.location.pathname));
   }
 
@@ -57,5 +63,15 @@ export function usePageRoute(contentRef: RefObject<HTMLDivElement | null>) {
     setRoute(parsePagePath(window.location.pathname));
   }
 
-  return { view, taskId, locationSearch, navigate, writeInboxUrl, writeBoardTaskUrl };
+  function writeEventsTabUrl(tab: EventsTab, mode: "push" | "replace") {
+    const url = eventsTabPath(tab);
+    if (`${window.location.pathname}${window.location.search}` === url) return;
+    const state = tab === "outbound" ? { folio: "events-outbound" } : null;
+    if (mode === "push") window.history.pushState(state, "", url);
+    else window.history.replaceState(state, "", url);
+    setLocationSearch(window.location.search);
+    setRoute(parsePagePath(window.location.pathname));
+  }
+
+  return { view, taskId, locationSearch, navigate, writeInboxUrl, writeBoardTaskUrl, writeEventsTabUrl };
 }

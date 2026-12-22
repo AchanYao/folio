@@ -13,7 +13,9 @@ import { formatWhen } from "@/lib/format";
 import { errorText } from "@/lib/labels";
 import { display, message, type DisplayText } from "@/lib/messages";
 import { useLanguage, useTranslator } from "@/lib/language";
+import { eventsTabFromSearch, eventsTabPath, type EventsTab } from "@/lib/page-route";
 import { projectOptionText } from "@/lib/project-label";
+import { OutboundWebhooksPanel } from "@/features/events/outbound-webhooks";
 
 const PRESETS = ["generic", "github", "jira", "chat_digest", "ticket"];
 
@@ -49,9 +51,40 @@ type Reveal = { url: string; secret: string | null };
 
 let ruleSeq = 0;
 
-export function Events({ projects, onOpenTask }: { projects: ProjectDto[]; onOpenTask: (id: string) => void }) {
+export function Events({
+  projects,
+  onOpenTask,
+  authRequired = true,
+  locationSearch,
+  onSelectTab,
+}: {
+  projects: ProjectDto[];
+  onOpenTask: (id: string) => void;
+  authRequired?: boolean;
+  locationSearch?: string;
+  onSelectTab?: (tab: EventsTab) => void;
+}) {
   const t = useTranslator();
   const language = useLanguage();
+  const [localTab, setLocalTab] = useState<EventsTab>(() => eventsTabFromSearch(window.location.search));
+  const activeTab: EventsTab = locationSearch !== undefined ? eventsTabFromSearch(locationSearch) : localTab;
+
+  useEffect(() => {
+    if (locationSearch !== undefined) return;
+    const sync = () => setLocalTab(eventsTabFromSearch(window.location.search));
+    window.addEventListener("popstate", sync);
+    return () => window.removeEventListener("popstate", sync);
+  }, [locationSearch]);
+
+  function switchTab(next: EventsTab) {
+    if (next === activeTab) return;
+    if (onSelectTab) {
+      onSelectTab(next);
+      return;
+    }
+    window.history.pushState(null, "", eventsTabPath(next));
+    setLocalTab(next);
+  }
   const [sources, setSources] = useState<EventSourceDto[]>([]);
   const [events, setEvents] = useState<ExternalEventDto[]>([]);
   const [templates, setTemplates] = useState<WorkflowTemplateDto[]>([]);
@@ -76,8 +109,9 @@ export function Events({ projects, onOpenTask }: { projects: ProjectDto[]; onOpe
   }
 
   useEffect(() => {
+    if (activeTab !== "inbound") return;
     load().catch((err: unknown) => setError(errorText(err)));
-  }, []);
+  }, [activeTab]);
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -156,9 +190,21 @@ export function Events({ projects, onOpenTask }: { projects: ProjectDto[]; onOpe
         <div>
           <h2>{t("externalEvents")}</h2>
         </div>
+        <div className="seg" role="group" aria-label={t("externalEvents")}>
+          <button type="button" aria-pressed={activeTab === "inbound"} onClick={() => switchTab("inbound")}>
+            {t("eventTabInbound")}
+          </button>
+          <button type="button" aria-pressed={activeTab === "outbound"} onClick={() => switchTab("outbound")}>
+            {t("eventTabOutbound")}
+          </button>
+        </div>
       </header>
-      {error ? <p className="note bad">{display(error, language)}</p> : null}
-      <div className="master">
+      {activeTab === "outbound" ? (
+        <OutboundWebhooksPanel projects={projects} authRequired={authRequired} onOpenTask={onOpenTask} />
+      ) : (
+        <>
+          {error ? <p className="note bad">{display(error, language)}</p> : null}
+          <div className="master">
         <section className="panel">
           <h3>{t("eventSources")}</h3>
           <Button type="button" size="sm" variant="outline" disabled={op.pending} onClick={() => { setDraft(blankSource()); setEditing(true); setError(null); }}>{t("eventNewSource")}</Button>
@@ -325,6 +371,8 @@ export function Events({ projects, onOpenTask }: { projects: ProjectDto[]; onOpe
           </>
         ) : null}
       </Dialog>
+        </>
+      )}
     </div>
   );
 }

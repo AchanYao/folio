@@ -9,6 +9,7 @@ import { assertWorktreePreferenceEditable, startWorktreeFromBody, taskWorktreeCo
 import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "../../storage/attachments.js";
 import { parseStartCustomization } from "../../workflow-patch-parse.js";
 import { assertTaskNotClosed } from "../task-closure.js";
+import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import type { StartCustomization } from "../task-workflow.js";
 import { optionalTaskTemplateId, taskTemplatePreference, taskTemplatePreferencePatch } from "../templates/preference.js";
 import { buildTaskRow } from "./factory.js";
@@ -82,6 +83,7 @@ export function createTask(store: FolioStore, actor: TaskWriteActor, body: Recor
     });
     // Touch only updated_at. Rewriting name and summary would clobber a concurrent project edit.
     store.tasks.touchProject(project.id, now);
+    reconcileInboxNotificationTasks(store, [row.id], { now });
   });
   return store.tasks.getTask(row.id) ?? row;
 }
@@ -146,6 +148,7 @@ export async function updateTask(deps: TaskWriteDeps, actor: TaskWriteActor, id:
     } else {
       record(store, current.id, actor, "updated", "更新了任务。");
     }
+    reconcileInboxNotificationTasks(store, [current.id], { now });
     return store.tasks.getTask(current.id) ?? current;
   });
   if (saved.project_id !== previousProjectId) await engine.noteProjectMove(saved.id, previousProjectId, saved.project_id);

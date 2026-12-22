@@ -1833,6 +1833,14 @@
     "启动",
     "Start"
   ],
+  "eventTabInbound": [
+    "入站事件",
+    "Inbound"
+  ],
+  "eventTabOutbound": [
+    "出站通知",
+    "Outbound"
+  ],
   "eventTargetProject": [
     "目标项目",
     "Target project"
@@ -3919,6 +3927,473 @@
   "optionalEachStageCanOverride": [
     "可空，阶段也可单独覆写",
     "Optional. Each stage can override it."
+  ],
+  "outboundAdvancedMetaCreate": [
+    "可选 3 类事件 · 自动生成密钥",
+    "3 optional events · auto-generated secret"
+  ],
+  "outboundAdvancedMetaEdit": [
+    "可选 3 类事件 · 保留当前密钥",
+    "3 optional events · keep current secret"
+  ],
+  "outboundAdvancedTitle": [
+    "高级选项：更多事件与自定义签名密钥",
+    "Advanced: more events & custom signing secret"
+  ],
+  "outboundAllProjects": [
+    "全部项目",
+    "All projects"
+  ],
+  "outboundAttemptLabel": [
+    "尝试 {0}/{1}",
+    "Attempt {0}/{1}"
+  ],
+  "outboundAttemptShort": [
+    "第 {0}/{1} 次",
+    "Attempt {0}/{1}"
+  ],
+  "outboundBackToList": [
+    "返回订阅列表",
+    "Back to subscriptions"
+  ],
+  "outboundColAttempts": [
+    "尝试",
+    "Attempts"
+  ],
+  "outboundColEvent": [
+    "事件",
+    "Event"
+  ],
+  "outboundColHttpDuration": [
+    "HTTP / 耗时",
+    "HTTP / Latency"
+  ],
+  "outboundColResult": [
+    "脱敏结果摘要",
+    "Sanitized result"
+  ],
+  "outboundColStatus": [
+    "状态",
+    "Status"
+  ],
+  "outboundColTask": [
+    "任务",
+    "Task"
+  ],
+  "outboundColTime": [
+    "时间",
+    "Time"
+  ],
+  "outboundCopySecret": [
+    "复制密钥",
+    "Copy secret"
+  ],
+  "outboundCoreEventsLabel": [
+    "关注事件 · 核心推荐（默认勾选 4 类）",
+    "Events · Core recommended (4 selected by default)"
+  ],
+  "outboundCreateSubmit": [
+    "创建订阅",
+    "Create subscription"
+  ],
+  "outboundCreateTitle": [
+    "新建出站订阅",
+    "New outbound subscription"
+  ],
+  "outboundDangerHint": [
+    "轮换后旧密钥立即失效，新密钥仅展示一次；删除订阅将级联清除投递记录。",
+    "Rotating immediately invalidates the old secret and shows the new one once; deleting cascades all delivery logs."
+  ],
+  "outboundDangerTitle": [
+    "密钥与危险操作",
+    "Secret & danger zone"
+  ],
+  "outboundDelete": [
+    "删除订阅",
+    "Delete subscription"
+  ],
+  "outboundDeleteConfirmAction": [
+    "确认删除",
+    "Confirm delete"
+  ],
+  "outboundDeleteConfirmBody": [
+    "删除后将立即停止所有推送、清除该订阅的目标地址与签名密钥，并级联删除全部历史投递记录。此操作无法撤销。",
+    "All deliveries will stop immediately, stored target URL and signing secret will be removed, and delivery history will be deleted. This cannot be undone."
+  ],
+  "outboundDeleteConfirmTitle": [
+    "确认删除出站订阅「{0}」？",
+    "Delete outbound subscription \"{0}\"?"
+  ],
+  "outboundDeletedToast": [
+    "出站订阅已删除",
+    "Outbound subscription deleted"
+  ],
+  "outboundDeliveriesRetention": [
+    "显示最近 20 条（保留 50 条终态）",
+    "Showing latest 20 (keeps 50 terminal)"
+  ],
+  "outboundDeliveriesTitle": [
+    "最近投递记录 · {0}",
+    "Recent deliveries · {0}"
+  ],
+  "outboundDemoBlockedWarn": [
+    "示例模式已禁用所有真实出站请求：可体验订阅增删改查，不会触发外呼或测试发送。",
+    "Demo mode disables all live outbound requests: you can try creating, editing, and deleting subscriptions, but no network calls or test sends will run."
+  ],
+  "outboundDroppedNotice": [
+    "该订阅活跃队列曾触及上限，已累计丢弃 {0} 条事件（不影响其他订阅）。请检查接收端响应速度。",
+    "This subscription's active queue reached its limit and dropped {0} events (other subscriptions are unaffected). Check the receiver's responsiveness.",
+    "This subscription's active queue reached its limit and dropped {0} event (other subscriptions are unaffected). Check the receiver's responsiveness."
+  ],
+  "outboundEdit": [
+    "编辑",
+    "Edit"
+  ],
+  "outboundEditTitle": [
+    "编辑出站订阅 · {0}",
+    "Edit outbound subscription · {0}"
+  ],
+  "outboundEmptyBody": [
+    "配置 Webhook 后，任务进入收件箱、打回、超时或完成时将自动推送签名 JSON，可配合轻量中继对接飞书、企微或 Telegram。",
+    "Configure a webhook to push signed JSON when tasks enter the inbox, are sent back, time out, or complete. Pair with a lightweight relay for Feishu, WeCom, or Telegram."
+  ],
+  "outboundEmptyTitle": [
+    "还没有出站通知订阅",
+    "No outbound webhook subscriptions yet"
+  ],
+  "outboundEventClosedDesc": [
+    "任务被主动关闭结案",
+    "Task explicitly closed"
+  ],
+  "outboundEventClosedTitle": [
+    "任务关闭",
+    "Task closed"
+  ],
+  "outboundEventCompletedDesc": [
+    "任务流程全部交付结单",
+    "Task workflow finished and completed"
+  ],
+  "outboundEventCompletedTitle": [
+    "流程完成",
+    "Workflow completed"
+  ],
+  "outboundEventCount": [
+    "{0} 类事件",
+    "{0} events",
+    "{0} event"
+  ],
+  "outboundEventDeliveredDesc": [
+    "单个阶段交付完成",
+    "Single stage delivered"
+  ],
+  "outboundEventDeliveredTitle": [
+    "阶段交付",
+    "Stage delivered"
+  ],
+  "outboundEventEnteredDesc": [
+    "流程流转进入新阶段",
+    "Workflow entered a stage"
+  ],
+  "outboundEventEnteredTitle": [
+    "进入阶段",
+    "Stage entered"
+  ],
+  "outboundEventInboxDesc": [
+    "人工审批、权限阻塞或异常（不含超时升级）",
+    "Human review, permission block, or error (excludes timeout escalation)"
+  ],
+  "outboundEventInboxTitle": [
+    "进入待处理收件箱",
+    "Inbox entered"
+  ],
+  "outboundEventRejectedDesc": [
+    "人工或自动打回至前置阶段",
+    "Human or automatic send-back to a prior stage"
+  ],
+  "outboundEventRejectedTitle": [
+    "阶段打回",
+    "Stage sent back"
+  ],
+  "outboundEventTimeoutDesc": [
+    "运行阶段达超时阈值（独立推送，不与收件箱重复）",
+    "Running stage hit timeout limit (standalone, does not duplicate inbox)"
+  ],
+  "outboundEventTimeoutTitle": [
+    "阶段超时升级",
+    "Stage timeout escalated"
+  ],
+  "outboundEventsHelper": [
+    "至少勾选 1 类事件；超时升级由 stage.timeout_escalated 单独承担，不会与 inbox.entered 重复触发。",
+    "Select at least 1 event. Timeout escalations are delivered solely via stage.timeout_escalated and never duplicate inbox.entered."
+  ],
+  "outboundHeaderDeliveryDesc": [
+    "投递唯一 ID（重试不变，用于幂等去重）",
+    "Unique delivery ID (stable across retries for idempotency)"
+  ],
+  "outboundHeaderEventDesc": [
+    "事件类型（如 inbox.entered / webhook.test）",
+    "Event type (e.g. inbox.entered / webhook.test)"
+  ],
+  "outboundHeaderSignatureDesc": [
+    "sha256=<hex(HMAC-SHA256(secret, rawBody))>",
+    "sha256=<hex(HMAC-SHA256(secret, rawBody))>"
+  ],
+  "outboundHeaderTimestampDesc": [
+    "Unix 秒级时间戳（配合载荷 occurredAt 防重放）",
+    "Unix timestamp in seconds (pair with occurredAt for replay protection)"
+  ],
+  "outboundLastDeliveryLabel": [
+    "最近投递",
+    "Last delivery"
+  ],
+  "outboundLoading": [
+    "正在加载出站通知订阅…",
+    "Loading outbound webhook subscriptions…"
+  ],
+  "outboundManualTestLabel": [
+    "手动测试",
+    "Manual test"
+  ],
+  "outboundNameLabel": [
+    "订阅名称",
+    "Subscription name"
+  ],
+  "outboundNamePlaceholder": [
+    "如：飞书待办提醒中继",
+    "e.g. Feishu inbox relay"
+  ],
+  "outboundNeedOneEvent": [
+    "请至少勾选 1 个事件类型。",
+    "Select at least one event type."
+  ],
+  "outboundNewShort": [
+    "新建订阅",
+    "New"
+  ],
+  "outboundNewSubscription": [
+    "新建出站订阅",
+    "New outbound subscription"
+  ],
+  "outboundNoDeliveries": [
+    "该订阅还没有投递记录。",
+    "No deliveries recorded for this subscription yet."
+  ],
+  "outboundNoDeliveryYet": [
+    "暂无投递记录",
+    "No deliveries yet"
+  ],
+  "outboundNoPassphraseWarn": [
+    "当前站点未启用访问口令：若经反代或隧道对外暴露，任何可访问工作台者均可配置出站通知，建议先启用站点口令。",
+    "Site passphrase is not enabled: if exposed behind a reverse proxy or tunnel, anyone who can reach the workspace can configure outbound notifications. Enable a site passphrase first."
+  ],
+  "outboundOptionalEventsLabel": [
+    "可选里程碑事件（默认不勾选，适用于外部工单同步）",
+    "Optional milestone events (unchecked by default, useful for external ticket sync)"
+  ],
+  "outboundProjectDeletedBadge": [
+    "项目已删",
+    "Project deleted"
+  ],
+  "outboundProjectDeletedListHint": [
+    "需改绑项目或删除",
+    "Rebind project or delete"
+  ],
+  "outboundProjectDeletedNotice": [
+    "绑定的项目已被删除，系统已自动取消旧队列并停止匹配新事件（绝不扩大为全部项目）。请编辑并改绑有效项目或全部项目，或直接删除此订阅。",
+    "The linked project was deleted. Queued deliveries were canceled and matching has stopped (never widened to all projects). Edit to rebind a valid project or all projects, or delete this subscription."
+  ],
+  "outboundProjectDeletedOption": [
+    "已删除项目（保持隔离，不再匹配新事件）",
+    "Deleted project (isolated, no new matches)"
+  ],
+  "outboundProjectScopeHint": [
+    "变更项目范围后仅推送新产生事件，不补发历史记录。",
+    "Changing project scope only delivers new events; historical events are never replayed."
+  ],
+  "outboundProjectScopeLabel": [
+    "项目范围",
+    "Project scope"
+  ],
+  "outboundRefresh": [
+    "刷新",
+    "Refresh"
+  ],
+  "outboundRetryLoad": [
+    "重新加载",
+    "Reload"
+  ],
+  "outboundRotateConfirmAction": [
+    "确认轮换",
+    "Confirm rotate"
+  ],
+  "outboundRotateConfirmBody": [
+    "轮换后旧签名密钥将立即失效，新密钥仅在接下来的弹窗中展示一次。请及时同步更新接收端或中继服务配置。",
+    "The current signing secret will stop working immediately, and the new secret will be shown once. Update your receiver or relay right away."
+  ],
+  "outboundRotateConfirmTitle": [
+    "确认轮换「{0}」的签名密钥？",
+    "Rotate signing secret for \"{0}\"?"
+  ],
+  "outboundRotateSecret": [
+    "轮换密钥",
+    "Rotate secret"
+  ],
+  "outboundSaveChanges": [
+    "保存修改",
+    "Save changes"
+  ],
+  "outboundSavedToast": [
+    "出站订阅已保存",
+    "Outbound subscription saved"
+  ],
+  "outboundSecretAck": [
+    "我已保存，关闭",
+    "I've saved it, close"
+  ],
+  "outboundSecretCreateLabel": [
+    "自定义签名密钥（选填）",
+    "Custom signing secret (optional)"
+  ],
+  "outboundSecretCreatePlaceholder": [
+    "留空自动生成强随机密钥（16-200 字符，不含空白）",
+    "Leave blank to auto-generate (16-200 chars, no spaces)"
+  ],
+  "outboundSecretEditLabel": [
+    "更换签名密钥（选填）",
+    "Replace signing secret (optional)"
+  ],
+  "outboundSecretEditPlaceholder": [
+    "留空保留当前密钥；输入新值可替换（16-200 字符，不含空白）",
+    "Leave blank to keep current secret; enter 16-200 chars to replace"
+  ],
+  "outboundSecretHintCreate": [
+    "用于计算 X-Folio-Signature-256；创建后明文密钥仅在弹窗展示一次。",
+    "Used to compute X-Folio-Signature-256. The plaintext secret is shown once after creation."
+  ],
+  "outboundSecretHintEdit": [
+    "用于计算 X-Folio-Signature-256；留空则保留当前密钥不轮换；填写新值后旧密钥失效且新密钥仅展示一次。",
+    "Used for X-Folio-Signature-256. Leave blank to keep the current secret; setting a new value invalidates the old one and displays the new secret once."
+  ],
+  "outboundSecretOnceBody": [
+    "请立即复制并配置到接收端或中继服务，用于校验 X-Folio-Signature-256。关闭此弹窗后将无法再次查看明文密钥。",
+    "Copy this secret now and configure it on your receiver or relay to verify X-Folio-Signature-256. It will not be shown again after you close this dialog."
+  ],
+  "outboundSecretOnceTitle": [
+    "签名密钥仅显示这一次",
+    "Signing secret is shown only once"
+  ],
+  "outboundSecretPreviewLabel": [
+    "目标地址预览：",
+    "Target URL preview: "
+  ],
+  "outboundSigningConfigured": [
+    "HMAC-SHA256 · 已配置",
+    "HMAC-SHA256 · Configured"
+  ],
+  "outboundSigningCredLabel": [
+    "签名凭据",
+    "Signing credential"
+  ],
+  "outboundSigningMissing": [
+    "HMAC-SHA256 · 缺失凭据",
+    "HMAC-SHA256 · Missing secret"
+  ],
+  "outboundStatusCanceled": [
+    "已取消",
+    "Canceled"
+  ],
+  "outboundStatusDelivered": [
+    "已送达",
+    "Delivered"
+  ],
+  "outboundStatusFailed": [
+    "失败",
+    "Failed"
+  ],
+  "outboundStatusInFlight": [
+    "发送中",
+    "In flight"
+  ],
+  "outboundStatusPending": [
+    "排队中",
+    "Pending"
+  ],
+  "outboundStatusRetrying": [
+    "重试中",
+    "Retrying"
+  ],
+  "outboundSubscribedEvents": [
+    "关注事件（{0} 类）",
+    "Subscribed events ({0})"
+  ],
+  "outboundSubscriptionsCount": [
+    "出站订阅 {0} / {1}",
+    "Outbound {0} / {1}"
+  ],
+  "outboundSubtitle": [
+    "异步推送标准签名 JSON（schemaVersion: 1；飞书/企微/Telegram 配合轻量中继）。默认仅放行公开 HTTPS；未设口令站点请勿直接公网暴露。",
+    "Asynchronously sends signed JSON (schemaVersion: 1; use a lightweight relay for Feishu, WeCom, or Telegram). Only public HTTPS is allowed by default; do not expose an unauthenticated site publicly."
+  ],
+  "outboundSubtitleWithAllowlist": [
+    "异步推送标准签名 JSON（schemaVersion: 1；飞书/企微/Telegram 配合轻量中继）。默认仅放行公开 HTTPS（服务端额外放行 {0} 个来源）；未设口令站点请勿直接公网暴露。",
+    "Asynchronously sends signed JSON (schemaVersion: 1; use a lightweight relay for Feishu, WeCom, or Telegram). Public HTTPS by default ({0} extra server-allowed origins); do not expose an unauthenticated site publicly.",
+    "Asynchronously sends signed JSON (schemaVersion: 1; use a lightweight relay for Feishu, WeCom, or Telegram). Public HTTPS by default ({0} extra server-allowed origin); do not expose an unauthenticated site publicly."
+  ],
+  "outboundTargetUrlLabel": [
+    "目标地址",
+    "Target URL"
+  ],
+  "outboundTestDemoDisabled": [
+    "测试发送（示例模式禁用）",
+    "Send test (disabled in demo)"
+  ],
+  "outboundTestFailedToast": [
+    "测试通知失败：{0}",
+    "Test notification failed: {0}"
+  ],
+  "outboundTestSend": [
+    "测试发送",
+    "Send test"
+  ],
+  "outboundTestSuccessToast": [
+    "测试通知已送达（HTTP {0} · {1} ms）",
+    "Test notification delivered (HTTP {0} · {1} ms)"
+  ],
+  "outboundTesting": [
+    "发送中…",
+    "Sending…"
+  ],
+  "outboundUrlCreateHint": [
+    "完整地址（含路径与参数）保存在本地受限凭据中，保存后不再回显；默认仅允许公开 HTTPS。",
+    "The full URL (including path and query) is stored privately on the server and never shown again. Only public HTTPS is allowed by default."
+  ],
+  "outboundUrlCreatePlaceholder": [
+    "https://relay.example.com/hook/...",
+    "https://relay.example.com/hook/..."
+  ],
+  "outboundUrlEditHint": [
+    "当前预览：{0}；修改地址或项目范围会立即取消旧队列中的待重试投递。",
+    "Current preview: {0}. Changing the URL or project scope immediately cancels pending retries in the old queue."
+  ],
+  "outboundUrlEditPlaceholder": [
+    "留空保留当前受保护地址",
+    "Leave blank to keep stored URL"
+  ],
+  "outboundUrlEncryptedHint": [
+    "路径与参数已隐藏保护",
+    "Path and query are hidden"
+  ],
+  "outboundUrlFieldLabel": [
+    "目标地址（Webhook URL）",
+    "Target URL (Webhook URL)"
+  ],
+  "outboundVerifyGuideIntro": [
+    "所有请求以 UTF-8 JSON POST 发送，使用签名密钥对原始请求体字节计算 HMAC-SHA256 验签。载荷仅包含任务元数据与截断摘要，不含正文、评论、附件与令牌。",
+    "All deliveries are UTF-8 JSON POST requests signed with HMAC-SHA256 over the raw request body bytes. Payloads contain bounded task metadata and truncated summaries only—never task descriptions, comments, attachments, or tokens."
+  ],
+  "outboundVerifyGuideTitle": [
+    "签名验签与中继接入说明",
+    "Signature verification & relay guide"
   ],
   "overview": [
     "总览",

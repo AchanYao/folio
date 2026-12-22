@@ -7,6 +7,7 @@ import { dispatchTask } from "../../domain/dispatch.js";
 import { summarizeTaskCost } from "../../domain/task-cost.js";
 import { summarizeTaskHierarchy } from "../../domain/task-links.js";
 import { assertTaskNotClosed, isTaskClosed } from "../../domain/task-closure.js";
+import { reconcileInboxNotificationTasks } from "../../domain/inbox-reconcile.js";
 import { createTask, deleteTask, updateTask } from "../../domain/tasks/service.js";
 import { presentSlotWait } from "../../domain/stage-slot.js";
 import { readStageStopReason } from "../../domain/stage-stop.js";
@@ -128,6 +129,7 @@ export function mountHumanTasksApi(app: Hono<AppEnv>, opts: FolioAppOptions, wai
       }
       opts.store.tasks.updateTask(task.id, { status: "done", completed_at: now, auto_reject_count: 0, auto_reject_source_stage_id: null, updated_at: now });
       record(opts.store, task.id, actor, "accepted", `${actor.name} 验收通过。`, now);
+      reconcileInboxNotificationTasks(opts.store, [task.id], { now });
     });
     opts.engine.settleAcceptedTask(task.id, task.project_id);
     return c.json({ task: presentTask(opts.store.tasks.getTask(task.id)!) });
@@ -147,6 +149,7 @@ export function mountHumanTasksApi(app: Hono<AppEnv>, opts: FolioAppOptions, wai
       opts.store.tasks.updateTask(task.id, { status: "in_progress", updated_at: now });
       opts.store.tasks.resetAcceptanceChecks(task.id);
       record(opts.store, task.id, actor, "rejected", `退回：${note}`, now);
+      reconcileInboxNotificationTasks(opts.store, [task.id], { now });
     });
     return c.json({ task: presentTask(opts.store.tasks.getTask(id)!) });
   });

@@ -10,6 +10,7 @@ import type { TaskRow } from "../store/tasks.js";
 import { HttpError, httpError } from "../errors.js";
 import { ENGLISH_REQUEST, errorBody } from "../i18n.js";
 import { isTaskClosed } from "./task-closure.js";
+import { reconcileInboxNotificationTasks } from "./inbox-reconcile.js";
 import {
   applyWorkflowPatch, isolationField, partitionTaskStages, plannedStageId, tryCompileWorkflowPatch,
   type PatchActor, type StageFieldPatch, type WorkflowPatchOp,
@@ -55,7 +56,9 @@ export function migrateTaskTemplate(store: FolioStore, taskId: string, planToken
         reasons.map((reason) => reason.message).join(" ") || "没有可应用的迁移补丁。", undefined,
         reasons.map((reason) => reason.messageByLanguage?.en ?? reason.message).join(" ") || "There is no migration patch to apply.");
     }
-    return applyWorkflowPatch(store, taskId, plan.ops, actor);
+    const migrated = applyWorkflowPatch(store, taskId, plan.ops, actor);
+    reconcileInboxNotificationTasks(store, [taskId], { includeDependents: true });
+    return migrated;
   });
 }
 

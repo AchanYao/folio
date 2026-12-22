@@ -23,8 +23,18 @@ export type ObservationRow = {
   observed_at: string;
 };
 
+export type ConnectionsStoreHooks = {
+  transaction<T>(fn: () => T): T;
+  reconcileConnectionObservations(connectionId: string, agentIds?: readonly string[]): void;
+  listOpenRunTaskIds(connectionId: string): string[];
+  reconcileTasks(taskIds: readonly string[]): void;
+};
+
 export class ConnectionsStore {
-  constructor(private readonly db: Database.Database) {}
+  constructor(
+    private readonly db: Database.Database,
+    private readonly hooks?: ConnectionsStoreHooks,
+  ) {}
 
   listConnections(): ConnectionRow[] {
     return this.db.prepare("SELECT * FROM connections ORDER BY created_at ASC").all() as ConnectionRow[];
@@ -104,23 +114,28 @@ export class ConnectionsStore {
   }
 
   deleteConnection(id: string): void {
-    const tx = this.db.transaction(() => {
+    const run = () => {
+      const taskIds = this.hooks?.listOpenRunTaskIds(id) ?? [];
       this.db.prepare("UPDATE workflow_templates SET catalog_connection_id = NULL WHERE catalog_connection_id = ?").run(id);
       this.db.prepare("DELETE FROM paseo_workspace_label_state WHERE connection_id = ?").run(id);
       this.db.prepare("DELETE FROM connections WHERE id = ?").run(id);
-    });
-    tx();
+      if (taskIds.length > 0) this.hooks?.reconcileTasks(taskIds);
+    };
+    if (this.hooks) this.hooks.transaction(run);
+    else this.db.transaction(run)();
   }
 
   replaceObservations(connectionId: string, rows: ObservationRow[]): void {
-    const tx = this.db.transaction(() => {
+    const run = () => {
       this.db.prepare("DELETE FROM agent_observations WHERE connection_id = ?").run(connectionId);
       const insert = this.db.prepare(
         "INSERT INTO agent_observations(connection_id, agent_id, payload_json, observed_at) VALUES (?, ?, ?, ?)",
       );
       for (const row of rows) insert.run(row.connection_id, row.agent_id, row.payload_json, row.observed_at);
-    });
-    tx();
+      this.hooks?.reconcileConnectionObservations(connectionId);
+    };
+    if (this.hooks) this.hooks.transaction(run);
+    else this.db.transaction(run)();
   }
 
   /**
@@ -129,7 +144,7 @@ export class ConnectionsStore {
    */
   syncObservations(connectionId: string, change: { upserts: ObservationRow[]; deleteAgentIds: string[] }): void {
     if (change.upserts.length === 0 && change.deleteAgentIds.length === 0) return;
-    const tx = this.db.transaction(() => {
+    const run = () => {
       if (change.upserts.length > 0) {
         const upsert = this.db.prepare(
           `INSERT INTO agent_observations(connection_id, agent_id, payload_json, observed_at) VALUES (?, ?, ?, ?)
@@ -141,8 +156,11 @@ export class ConnectionsStore {
         const remove = this.db.prepare("DELETE FROM agent_observations WHERE connection_id = ? AND agent_id = ?");
         for (const agentId of change.deleteAgentIds) remove.run(connectionId, agentId);
       }
-    });
-    tx();
+      const affectedAgents = [...new Set([...change.upserts.map((r) => r.agent_id), ...change.deleteAgentIds])];
+      this.hooks?.reconcileConnectionObservations(connectionId, affectedAgents);
+    };
+    if (this.hooks) this.hooks.transaction(run);
+    else this.db.transaction(run)();
   }
 
   listObservations(connectionId: string): ObservationRow[] {
@@ -158,7 +176,12 @@ export class ConnectionsStore {
   }
 
   clearObservations(connectionId: string): void {
-    this.db.prepare("DELETE FROM agent_observations WHERE connection_id = ?").run(connectionId);
+    const run = () => {
+      this.db.prepare("DELETE FROM agent_observations WHERE connection_id = ?").run(connectionId);
+      this.hooks?.reconcileConnectionObservations(connectionId);
+    };
+    if (this.hooks) this.hooks.transaction(run);
+    else run();
   }
 
   /**

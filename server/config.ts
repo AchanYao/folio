@@ -1,6 +1,7 @@
 import path from "node:path";
 import { DEFAULT_PORT, definedEnv, loopbackHttpOrigin } from "@shared/env-contract.js";
 import { allowedRequestHosts, resolveListenHost, resolvePaseoWebBaseUrl, type ListenHostResult } from "./url.js";
+import { parseOutboundWebhookAllowedOrigins, type AllowedWebhookOrigin } from "./outbound-webhook-origins.js";
 
 export { DEFAULT_PORT };
 
@@ -32,6 +33,7 @@ export const SERVER_ENV_CONTRACT = {
   FOLIO_S3_ENDPOINT: { aliases: [] as readonly string[] },
   FOLIO_METRICS_PORT: { aliases: [] as readonly string[] },
   FOLIO_METRICS_BIND: { aliases: [] as readonly string[] },
+  FOLIO_WEBHOOK_ALLOWED_ORIGINS: { aliases: [] as readonly string[] },
 };
 
 export type ServerEnvName = keyof typeof SERVER_ENV_CONTRACT;
@@ -78,6 +80,7 @@ export type ServerOpenConfig = {
   agentBaseUrl: string;
   allowedHosts: Record<string, true>;
   paseoWebBaseUrl: string;
+  webhookAllowedOrigins: AllowedWebhookOrigin[];
 };
 
 class AttachmentStorageConfigError extends Error {
@@ -119,6 +122,7 @@ export function loadStartupConfig(env: NodeJS.ProcessEnv = readProcessEnv()): St
 export function assertStartupRuntime(env: NodeJS.ProcessEnv): void {
   readAttachmentConfig(env);
   resolvePaseoWebBaseUrl({ FOLIO_PASEO_WEB_URL: serverEnv(env, "FOLIO_PASEO_WEB_URL") });
+  parseOutboundWebhookAllowedOrigins(serverEnv(env, "FOLIO_WEBHOOK_ALLOWED_ORIGINS"));
   const metrics = loadMetricsConfig(env);
   if (metrics.enabled && !metrics.ok) throw new Error(metrics.message);
 }
@@ -160,6 +164,7 @@ export function loadOpenConfig(env: NodeJS.ProcessEnv): ServerOpenConfig {
     agentBaseUrl,
     allowedHosts: allowedRequestHosts(serverEnv(env, "DESK_ALLOWED_HOSTS")),
     paseoWebBaseUrl: resolvePaseoWebBaseUrl({ FOLIO_PASEO_WEB_URL: serverEnv(env, "FOLIO_PASEO_WEB_URL") }),
+    webhookAllowedOrigins: parseOutboundWebhookAllowedOrigins(serverEnv(env, "FOLIO_WEBHOOK_ALLOWED_ORIGINS")),
   };
 }
 

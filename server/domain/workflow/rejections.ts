@@ -9,6 +9,7 @@ import { isUnreconciledRun, type StageRejection, type StageRunRow } from "../../
 import type { TaskRow } from "../../store/tasks.js";
 import type { TaskStageRow } from "../../store/workflow.js";
 import { assertTaskNotClosed } from "../task-closure.js";
+import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import { optionalNextAction } from "../../http/validate.js";
 import {
   assertExpectedRun,
@@ -158,7 +159,9 @@ export class Rejections {
         ...(reopening ? { status: "in_progress" as const } : {}),
         updated_at: now,
       });
-      return this.host.prepareStageInTx(taskId, target.id, actor, { rejectionJson: stageRejectionJson(comment, current, index) });
+      const prepared = this.host.prepareStageInTx(taskId, target.id, actor, { rejectionJson: stageRejectionJson(comment, current, index) });
+      reconcileInboxNotificationTasks(store, [taskId], { now });
+      return prepared;
     });
     publishComment(comment);
     if (run) this.host.forgetRun(run.id);
@@ -239,6 +242,7 @@ export class Rejections {
         });
         store.collaboration.insertComment(parked);
         this.host.activity(task.id, { kind: "system", name: "Folio" }, "auto_reject_limited", `${limitMessage}：${reason}`);
+        reconcileInboxNotificationTasks(store, [task.id], { now });
         return { kind: "parked" as const, comment: parked, prepared: null };
       }
       store.workflow.cancelActiveStageWaits(task.id, now);
@@ -285,6 +289,7 @@ export class Rejections {
       const prepared = this.host.prepareStageInTx(task.id, target.id, { kind: "agent", name: actor.name, stageRunId: freshRun.id, tokenId: actor.tokenId }, {
         rejectionJson: stageRejectionJson(comment, freshStage),
       });
+      reconcileInboxNotificationTasks(store, [task.id], { now });
       return { kind: "rejected" as const, comment, prepared };
     });
     publishComment(outcome.comment);
@@ -336,6 +341,7 @@ export class Rejections {
       if (task.auto_reject_count > 0) {
         this.host.activity(task.id, actor, "reject_count_reset", `已重置打回次数（${task.auto_reject_count} → 0）。${reason ? `原因：${reason}` : ""}`);
       }
+      reconcileInboxNotificationTasks(store, [task.id]);
       return requireTask(store, taskId);
     });
   }

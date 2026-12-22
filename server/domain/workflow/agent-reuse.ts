@@ -11,6 +11,7 @@ import { sameEndpoint } from "../ports/paseo-helpers.js";
 import type { WorkflowObservations } from "../workflow-observations.js";
 import type { WorkflowPaseoPort } from "../ports/paseo.js";
 import { reuseUsageBaseline, updateUsageHistory } from "../task-cost.js";
+import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import { waitResumeText } from "../stage-waits.js";
 import { appendStageInstructions, OPEN_RUN_STATUS, STAGE_FIRST_READ, stagePromptRecord } from "./rules.js";
 import { parseHistory, parsePendingSwitch, respawnHistory, type PendingSwitch, type ReuseBaseline, type SwitchMeta } from "./model-switch-state.js";
@@ -53,7 +54,7 @@ export type AgentReuseHost = {
   noteUnreconciledSpawn(run: StageRunRow, body: string): void;
   holdForRecovery(run: StageRunRow, reason: string, unreachable?: boolean): void;
   markUnreachable(run: StageRunRow, reason: string): void;
-  clearUnreachable(run: StageRunRow, outcome: string): void;
+  clearUnreachable(run: StageRunRow, outcome: string, deferReconcile?: boolean): void;
   activity(taskId: string, kind: string, body: string): void;
   lockRun(runId: string): void;
   unlockRun(runId: string): void;
@@ -339,6 +340,7 @@ export class AgentReuseFlow {
         updated_at: now,
       });
       store.runs.clearPendingStagePrompt(current.id);
+      reconcileInboxNotificationTasks(store, [current.task_id], { now });
       return true;
     });
   }
@@ -408,7 +410,7 @@ export class AgentReuseFlow {
           return;
         }
       }
-      host.clearUnreachable(current, "原代理尚未确认收到本轮任务，未另建代理。");
+      host.clearUnreachable(current, "原代理尚未确认收到本轮任务，未另建代理。", true);
       host.noteUnreconciledSpawn(current, "无法确认原代理是否收到本轮任务。请先在 Paseo 核实；若确认未启动，可打回重做。");
       observations.retry(current.id, this.deps.directoryRetryMs);
     } finally {
@@ -426,7 +428,7 @@ export class AgentReuseFlow {
       // forbid reactivating its bearer. Keep the token ID as history, not access.
       if (run.agent_token_id && sameEndpoint(run, connection) && connection.inject_folio_mcp === 1
         && !store.auth.rebindRevokedRunToken(run.agent_token_id, run, `${stage?.name ?? run.task_stage_id} #${run.attempt}`)) return false;
-      if (online) host.clearUnreachable(run, "原代理已收到本轮任务。");
+      if (online) host.clearUnreachable(run, "原代理已收到本轮任务。", true);
       else host.markUnreachable(run, "续跑回执跨连接代，等待查证。");
       const pending = parsePendingSwitch(run.pending_switch_json);
       const switching = Boolean(pending?.targetProvider);
@@ -473,6 +475,7 @@ export class AgentReuseFlow {
         host.activity(run.task_id, "model_switched",
           `因配额或限流，从 ${run.provider ?? ""} 自动切到 ${pending.targetProvider}（沿用原阶段代理）。`);
       }
+      reconcileInboxNotificationTasks(store, [run.task_id], { now });
       return true;
     });
     if (!confirmed) {

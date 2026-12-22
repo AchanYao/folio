@@ -176,6 +176,9 @@ export type TasksStoreHooks = {
   appendTaskEvent(event: TaskChangeEvent): void;
   noteTaskChange?(taskId: string): void;
   onBeforeTaskDelete?(taskId: string): void;
+  onProjectDeleted?: (projectId: string, deletedTaskIds: readonly string[]) => void;
+  collectAffectedOnDelete?: (taskIds: readonly string[]) => string[];
+  reconcileInbox?: (taskIds: readonly string[]) => void;
 };
 
 export class TasksStore {
@@ -279,12 +282,16 @@ export class TasksStore {
   deleteProject(id: string): void {
     this.hooks.transaction(() => {
       const tasks = this.listTasks({ projectId: id });
+      const taskIds = tasks.map((task) => task.id);
+      const affected = this.hooks.collectAffectedOnDelete?.(taskIds) ?? [];
       for (const task of tasks) {
         this.collaboration.enqueuePendingAttachmentDeletes(this.collaboration.listAttachments(task.id));
         this.hooks.onBeforeTaskDelete?.(task.id);
       }
       this.db.prepare("DELETE FROM projects WHERE id = ?").run(id);
+      this.hooks.onProjectDeleted?.(id, taskIds);
       for (const task of tasks) this.hooks.noteTaskChange?.(task.id);
+      if (affected.length > 0) this.hooks.reconcileInbox?.(affected);
     });
   }
 
@@ -583,11 +590,13 @@ export class TasksStore {
 
   deleteTask(id: string): void {
     this.hooks.transaction(() => {
+      const affected = this.hooks.collectAffectedOnDelete?.([id]) ?? [];
       this.collaboration.enqueuePendingAttachmentDeletes(this.collaboration.listAttachments(id));
       this.db.prepare("DELETE FROM stage_prompt_confirmations WHERE task_id = ?").run(id);
       this.hooks.onBeforeTaskDelete?.(id);
       this.db.prepare("DELETE FROM tasks WHERE id = ?").run(id);
       this.hooks.noteTaskChange?.(id);
+      if (affected.length > 0) this.hooks.reconcileInbox?.(affected);
     });
   }
 
@@ -613,11 +622,9 @@ export class TasksStore {
   }
 
   insertAssociation(row: AssociationRow): void {
-    this.db
-      .prepare(
-        "INSERT INTO associations(id, task_id, connection_id, agent_id, agent_title, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-      )
-      .run(row.id, row.task_id, row.connection_id, row.agent_id, row.agent_title, row.created_at);
+    this.db.prepare(
+      "INSERT INTO associations(id, task_id, connection_id, agent_id, agent_title, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+    ).run(row.id, row.task_id, row.connection_id, row.agent_id, row.agent_title, row.created_at);
   }
 
   deleteAssociation(id: string): void {
@@ -625,10 +632,7 @@ export class TasksStore {
   }
 
   getDispatchByKey(key: string): DispatchRow | null {
-    return (
-      (this.db.prepare("SELECT * FROM dispatches WHERE idempotency_key = ?").get(key) as DispatchRow | undefined) ??
-      null
-    );
+    return (this.db.prepare("SELECT * FROM dispatches WHERE idempotency_key = ?").get(key) as DispatchRow | undefined) ?? null;
   }
 
   getDispatch(id: string): DispatchRow | null {
@@ -636,9 +640,7 @@ export class TasksStore {
   }
 
   listDispatches(taskId: string): DispatchRow[] {
-    return this.db
-      .prepare("SELECT * FROM dispatches WHERE task_id = ? ORDER BY created_at DESC")
-      .all(taskId) as DispatchRow[];
+    return this.db.prepare("SELECT * FROM dispatches WHERE task_id = ? ORDER BY created_at DESC").all(taskId) as DispatchRow[];
   }
 
   listDispatchesByStates(states: DispatchState[]): DispatchRow[] {
@@ -648,13 +650,9 @@ export class TasksStore {
   }
 
   findInflight(taskId: string, agentId: string): DispatchRow | null {
-    return (
-      (this.db
-        .prepare(
-          `SELECT * FROM dispatches WHERE task_id = ? AND agent_id = ? AND state IN ('reserved', 'running') ORDER BY created_at DESC LIMIT 1`,
-        )
-        .get(taskId, agentId) as DispatchRow | undefined) ?? null
-    );
+    return (this.db.prepare(
+      `SELECT * FROM dispatches WHERE task_id = ? AND agent_id = ? AND state IN ('reserved', 'running') ORDER BY created_at DESC LIMIT 1`,
+    ).get(taskId, agentId) as DispatchRow | undefined) ?? null;
   }
 
   insertDispatch(row: DispatchRow): void {

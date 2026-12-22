@@ -4,6 +4,7 @@ import { MAX_JSON_BYTES } from "@shared/dto/common.js";
 import type { FolioActor } from "../../actors.js";
 import { newId } from "../../crypto.js";
 import type { WorkflowEngine } from "../../domain/workflow/engine.js";
+import type { OutboundWebhookDispatcher } from "../../domain/outbound-webhooks.js";
 import { httpError } from "../../errors.js";
 import { readJsonObject } from "../../http-body.js";
 import { humanName } from "../../human-name.js";
@@ -32,6 +33,7 @@ export type FolioAppOptions = {
   allowedHosts: Record<string, true>;
   storage: AttachmentStorage;
   engine: WorkflowEngine;
+  outboundWebhooks: OutboundWebhookDispatcher;
   paseoWebBaseUrl: string;
   beforeShareWrite?: () => void | Promise<void>;
   onPaseoWorkspaceLabelsSaved?: () => void;

@@ -18,6 +18,7 @@ import { readDispatchConfig } from "../../dispatch-settings.js";
 import { dispatchPromptOf, resolveDispatchEnv, type ResolvedDispatch } from "../dispatch-env.js";
 import { resolveDirectStart, resolveProjectDirectRunCandidates, startDirectRunWorkflow } from "../project-direct-run.js";
 import { assertTaskNotClosed, isTaskClosed } from "../task-closure.js";
+import { attachInboxReconciler, reconcileAllInboxNotifications } from "../inbox-reconcile.js";
 import { customStartActivity, remapTemplatePatchOps, type StartCustomization } from "../task-workflow.js";
 import { WorkflowArchive } from "../workflow-archive.js";
 import { WorkflowObservations } from "../workflow-observations.js";
@@ -161,6 +162,7 @@ export class WorkflowEngine {
     this.flows.taskDispatch = new TaskDispatchFlow({ store, host: this.hosts.taskDispatch });
 
     this.store.setKnownSecrets(() => this.bridge.knownSecrets());
+    attachInboxReconciler(this.store);
     this.store.onCommit((batch) => {
       for (const taskId of batch.readyTaskIds) {
         if (!this.readyTaskIds.includes(taskId)) this.readyTaskIds.push(taskId);
@@ -598,6 +600,7 @@ export class WorkflowEngine {
     }
     if (this.stopped) return;
     await this.flushReadyWaits();
+    reconcileAllInboxNotifications(this.store, this.stamp());
   }
 
   async processDueTimers(nowDate?: Date): Promise<void> {

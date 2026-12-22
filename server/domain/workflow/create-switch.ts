@@ -7,6 +7,7 @@ import type { ModelRespawnHandoff, StageRunRow } from "../../store/stage-runs.js
 import type { TaskRow } from "../../store/tasks.js";
 import type { TaskStageRow } from "../../store/workflow.js";
 import type { WorkflowPaseoPort } from "../ports/paseo.js";
+import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import {
   currentModel, parseHistory, parsePendingSwitch, respawnHistory, skipSentence, storedHandoff, switchMeta,
   type PendingSwitch,
@@ -22,6 +23,7 @@ export type CreateSwitchHost = {
   isLaunching(runId: string): boolean;
   candidates(stage: TaskStageRow): ModelCandidate[];
   runIsCurrent(runId: string, status: StageRunRow["status"], candidateIndex: number): boolean;
+  humanBlockHeld(task: TaskRow): boolean;
   clearDeferredToken(runId: string): void;
   clearMissingStartProbes(runId: string): void;
   failRun(run: StageRunRow, error: string, workspaceRestoreSuggested?: boolean): void;
@@ -178,6 +180,7 @@ export class CreateSwitchFlow {
       const current = store.runs.getStageRun(fresh.id);
       if (!current || current.paseo_agent_id || !host.runIsCurrent(fresh.id, "starting", fresh.candidate_index)) return false;
       if ((current.spawn_nonce ?? null) !== (fresh.spawn_nonce ?? null)) return false;
+      const wasUnreachable = Boolean(current.paseo_unreachable_at);
       store.auth.revokeRunTokens(current.id, now);
       host.clearDeferredToken(current.id);
       store.runs.clearPendingStagePrompt(current.id);
@@ -197,6 +200,17 @@ export class CreateSwitchFlow {
         handoff_json: JSON.stringify(handoff),
         updated_at: now,
       });
+      if (wasUnreachable) {
+        const taskNow = store.tasks.getTask(current.task_id);
+        if (taskNow && taskNow.current_run_id === current.id) {
+          store.tasks.updateTask(current.task_id, {
+            workflow_state: "running",
+            status: host.humanBlockHeld(taskNow) ? "blocked" : "in_progress",
+            updated_at: now,
+          });
+        }
+      }
+      reconcileInboxNotificationTasks(store, [current.task_id], { now });
       return true;
     });
     if (!armed) return true;

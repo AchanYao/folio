@@ -12,6 +12,7 @@ import { sameEndpoint } from "./ports/paseo-helpers.js";
 import { effectiveWorktreeEnabled, type StartWorktree } from "../project-fields.js";
 import { isTaskClosed } from "./task-closure.js";
 import { reuseUsageBaseline, updateUsageHistory } from "./task-cost.js";
+import { reconcileInboxNotificationTasks } from "./inbox-reconcile.js";
 import { isBlockSatisfied, type WorkflowActor } from "./workflow/rules.js";
 
 const OPEN_STATUS: Record<string, true> = {
@@ -206,6 +207,7 @@ function reserve(
     body: `已将游离会话「${agent.title?.trim() || "未命名会话"}」关联到阶段「${stage.name}」。`,
     created_at: now,
   });
+  reconcileInboxNotificationTasks(store, [taskId], { now });
   return { runId };
 }
 

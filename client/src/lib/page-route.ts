@@ -52,3 +52,14 @@ export function inboxSelectionPath(selection: { taskId: string } | { done: true 
   if ("done" in selection) return "/?inboxDone=1";
   return `/?inbox=${encodeURIComponent(selection.taskId)}`;
 }
+
+export type EventsTab = "inbound" | "outbound";
+
+export function eventsTabFromSearch(search: string): EventsTab {
+  const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
+  return params.get("tab") === "outbound" ? "outbound" : "inbound";
+}
+
+export function eventsTabPath(tab: EventsTab): string {
+  return tab === "outbound" ? `${paths.events}?tab=outbound` : paths.events;
+}

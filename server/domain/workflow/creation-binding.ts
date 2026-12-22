@@ -5,6 +5,7 @@ import type { TaskRow } from "../../store/tasks.js";
 import { rememberModelSwitchEvent } from "../../model-switch.js";
 import { updateUsageHistory } from "../task-cost.js";
 import { isTaskClosed } from "../task-closure.js";
+import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import { sameEndpoint } from "../ports/paseo-helpers.js";
 import type { CreatedAgent, WorkflowPaseoPort } from "../ports/paseo.js";
 import { spawnWorkspaceBinding } from "../workflow-archive.js";
@@ -125,6 +126,7 @@ export class CreationBindingFlow {
         });
       }
       if (switchPlan) host.advanceTurnGeneration(current.id);
+      reconcileInboxNotificationTasks(store, [current.task_id], { now });
       return true;
     });
     if (!adopted) return false;

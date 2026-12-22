@@ -54,7 +54,7 @@ export type CreationLedgerHost = {
   stamp(): string;
   markUnreachable(run: StageRunRow, reason: string): void;
   holdForRecovery(run: StageRunRow, reason: string, unreachable?: boolean): void;
-  clearUnreachable(run: StageRunRow, outcome: string, once?: boolean): void;
+  clearUnreachable(run: StageRunRow, outcome: string, once?: boolean, deferReconcile?: boolean): void;
   noteUnreconciledSpawn(run: StageRunRow, body: string): void;
   adoptMatchedStart(run: StageRunRow, found: NormalizedAgent): boolean;
   bindStartedAgent(
@@ -318,7 +318,7 @@ export class CreationLedgerFlow {
     const { store, host } = this.deps;
     const fresh = store.runs.getStageRun(run.id) ?? run;
     if (!this.sameMissingSpawn(fresh, run)) return;
-    host.clearUnreachable(fresh, "未能自动重试，已保留原令牌等待核实。", true);
+    host.clearUnreachable(fresh, "未能自动重试，已保留原令牌等待核实。", true, true);
     host.noteUnreconciledSpawn(fresh, body);
   }
 

@@ -7,6 +7,9 @@ import { hasDemoDataSegment } from "./data-dir.js";
 import { FolioStore } from "./store/index.js";
 import { seedDemoIfEmpty } from "./demo.js";
 import { reconcileUnfinishedDispatches } from "./domain/dispatch.js";
+import { attachInboxReconciler, seedInboxNotificationLedgerIfNeeded } from "./domain/inbox-reconcile.js";
+import { OutboundWebhookDispatcher } from "./domain/outbound-webhooks.js";
+import type { OutboundWebhookLookup, OutboundWebhookSender } from "./outbound-webhook-sender.js";
 import { PaseoBridge } from "./paseo/bridge.js";
 import type { DeskSession, OpenConfig } from "./paseo/official.js";
 import { openLiveSession } from "./paseo/official.js";
@@ -25,6 +28,7 @@ export type OpenedFolio = {
   bridge: PaseoBridge;
   engine: WorkflowEngine;
   workspaceLabelSync: WorkspaceLabelSync;
+  outboundWebhooks: OutboundWebhookDispatcher;
   secrets: ConnectionSecrets;
   observability: Observability;
   dataDir: string;
@@ -42,6 +46,7 @@ export function openFolio(
     waitTimeoutMs?: number;
     serveClient?: boolean;
     listenHost?: string;
+    listenPort?: number;
     storage?: AttachmentStorage;
     now?: () => Date;
     timerPollMs?: number;
@@ -57,6 +62,12 @@ export function openFolio(
     walIdleMs?: number;
     beforeShareWrite?: () => void | Promise<void>;
     workspaceLabelSyncDebounceMs?: number;
+    outboundWebhookSender?: OutboundWebhookSender;
+    outboundWebhookLookup?: OutboundWebhookLookup;
+    outboundWebhookTimeoutMs?: number;
+    outboundWebhookLeaseMs?: number;
+    outboundWebhookRetryDelaysMs?: readonly number[];
+    outboundWebhookActiveQueueLimit?: number;
   },
 ): OpenedFolio {
   const config = loadOpenConfig(env);
@@ -86,6 +97,8 @@ export function openFolio(
       : undefined;
   const store = new FolioStore(dbFile, observability, walOptions);
   if (demo) ensureDemoOwner(store, dataDir);
+  seedInboxNotificationLedgerIfNeeded(store);
+  attachInboxReconciler(store);
   reconcileUnfinishedDispatches(store);
   const secrets = new ConnectionSecrets(path.join(dataDir, "secrets.json"));
   const bridge = new PaseoBridge(store, secrets, extras?.opener ?? openLiveSession, {
@@ -119,6 +132,32 @@ export function openFolio(
     now: extras?.now,
     debounceMs: extras?.workspaceLabelSyncDebounceMs,
   });
+  const selfPorts: number[] = [];
+  const parsedPort = Number(config.portText);
+  if (Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535) selfPorts.push(parsedPort);
+  if (extras?.listenPort && Number.isInteger(extras.listenPort) && extras.listenPort >= 1 && extras.listenPort <= 65535 && !selfPorts.includes(extras.listenPort)) {
+    selfPorts.push(extras.listenPort);
+  }
+  if (metricsConfig.enabled && metricsConfig.ok && !selfPorts.includes(metricsConfig.port)) selfPorts.push(metricsConfig.port);
+  const outboundWebhooks = new OutboundWebhookDispatcher({
+    store,
+    secrets,
+    demo,
+    policy: {
+      allowedOrigins: config.webhookAllowedOrigins,
+      selfPorts,
+      selfAgentBaseUrl: agentBaseUrl,
+      selfAllowedHosts: Object.keys(config.allowedHosts),
+    },
+    knownSecrets: () => bridge.knownSecrets(),
+    sender: extras?.outboundWebhookSender,
+    lookup: extras?.outboundWebhookLookup,
+    timeoutMs: extras?.outboundWebhookTimeoutMs,
+    leaseMs: extras?.outboundWebhookLeaseMs,
+    retryDelaysMs: extras?.outboundWebhookRetryDelaysMs,
+    activeQueueLimit: extras?.outboundWebhookActiveQueueLimit,
+    now: extras?.now,
+  });
   const storage = extras?.storage ?? createAttachmentStorage(env, dataDir);
   rememberAttachmentBackend(store.settings, storage.backend);
   void drainPendingAttachmentDeletes(store.collaboration, storage).catch((error: unknown) => {
@@ -139,12 +178,14 @@ export function openFolio(
     allowedHosts: config.allowedHosts,
     storage,
     engine,
+    outboundWebhooks,
     paseoWebBaseUrl: config.paseoWebBaseUrl,
     beforeShareWrite: extras?.beforeShareWrite,
     onPaseoWorkspaceLabelsSaved: () => workspaceLabelSync.reconcileAll(),
   };
   const app = createApp(options);
   store.collaboration.settleInterruptedCommentNotifications();
+  store.reclaimWalIfOversized({ force: true, ignoreThreshold: true });
   const stopPassphraseObserver = observeSitePassphrase(store, demo, extras?.listenHost);
   const walMaintenanceIntervalMs = extras?.walMaintenanceIntervalMs ?? DEFAULT_WAL_MAINTENANCE_INTERVAL_MS;
   const walMaintenanceTimer = walMaintenanceIntervalMs > 0
@@ -159,14 +200,16 @@ export function openFolio(
     bridge,
     engine,
     workspaceLabelSync,
+    outboundWebhooks,
     secrets,
     observability,
     dataDir,
     demo,
-    start: () => startFolio(bridge, engine, workspaceLabelSync),
+    start: () => startFolio(bridge, engine, workspaceLabelSync, outboundWebhooks),
     close: async () => {
       if (walMaintenanceTimer) clearInterval(walMaintenanceTimer);
       stopPassphraseObserver?.();
+      await outboundWebhooks.close();
       await engine.close();
       await workspaceLabelSync.close();
       stopPendingAttachmentDeleteDrain(storage);
@@ -177,7 +220,12 @@ export function openFolio(
   };
 }
 
-async function startFolio(bridge: PaseoBridge, engine: WorkflowEngine, workspaceLabelSync: WorkspaceLabelSync): Promise<void> {
+async function startFolio(
+  bridge: PaseoBridge,
+  engine: WorkflowEngine,
+  workspaceLabelSync: WorkspaceLabelSync,
+  outboundWebhooks: OutboundWebhookDispatcher,
+): Promise<void> {
   try {
     await withTimeout(bridge.restoreWatches(), 15_000);
   } catch (error) {
@@ -185,6 +233,7 @@ async function startFolio(bridge: PaseoBridge, engine: WorkflowEngine, workspace
   }
   await engine.start();
   workspaceLabelSync.start();
+  outboundWebhooks.start();
 }
 
 function withTimeout(work: Promise<void>, ms: number): Promise<void> {
