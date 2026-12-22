@@ -117,6 +117,10 @@ export type NormalizedAgent = {
   /** Omitted by legacy snapshots. Do not retain the provider's persistence handle. */
   resumable?: boolean;
   labels?: Record<string, string>;
+  parentAgentId?: string | null;
+  parentServerId?: string | null;
+  branch?: string | null;
+  isWorktree?: boolean;
   lastUsage?: AgentUsageDto | null;
   /** Cumulative-counter range. A change means the host reset usage on a new provider session. */
   usageScopeKey?: string | null;
@@ -181,10 +185,41 @@ export type HistoricalAgentDto = {
   connectionName: string;
 };
 
+export type AgentLinkedTaskDto = {
+  taskId: string;
+  taskTitle: string;
+  kind: "stage" | "association";
+  stageId?: string;
+  stageName?: string;
+  runId?: string;
+};
+
+export type AgentActivityEntryDto = {
+  role: "user" | "assistant";
+  text: string;
+  at: string | null;
+};
+
+export type AgentActivityPreviewDto = {
+  connectionId: string;
+  agentId: string;
+  freshness: "live" | "stale";
+  entries: AgentActivityEntryDto[];
+  truncated: boolean;
+  observedAt: string | null;
+};
+
 export type AgentViewDto = NormalizedAgent & {
   snapshot: "none" | "live" | "stale";
   execution: string;
   label: string;
+  parentAgentId?: string | null;
+  parentServerId?: string | null;
+  contextUsedTokens?: number | null;
+  contextMaxTokens?: number | null;
+  pendingPermissionCount?: number;
+  branch?: string | null;
+  isWorktree?: boolean;
   /** Safe Paseo session link when the host id and web base are known; null otherwise. */
   paseoUrl?: string | null;
   activeStageBinding?: {
@@ -194,6 +229,7 @@ export type AgentViewDto = NormalizedAgent & {
     stageName: string;
     runId: string;
   } | null;
+  linkedTask?: AgentLinkedTaskDto | null;
 };
 
 /** Redacted provider metadata from the last successful model fetch. */

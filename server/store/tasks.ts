@@ -613,6 +613,8 @@ export class TasksStore {
       .all(taskId) as AssociationRow[];
   }
 
+  listConnectionAssociations(connectionId: string): listQ.ConnectionAssociationSummary[] { return listQ.listConnectionAssociations(this.db, connectionId); }
+
   getAssociation(taskId: string, connectionId: string, agentId: string): AssociationRow | null {
     return (
       (this.db

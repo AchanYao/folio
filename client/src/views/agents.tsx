@@ -1,14 +1,16 @@
 import { copyText, notify, usePending } from "@/components/ui/feedback";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import type { ExecutionKind } from "@shared/liveness";
 import { SUGGESTED_DAEMON_URL, type ExplainedError, type TokenDto } from "@shared/dto/common";
-import type { AgentViewDto, ConnectionDto } from "@shared/dto/connection";
+import type { ConnectionDto } from "@shared/dto/connection";
+import { isActiveFleetAgent } from "@shared/fleet-tree";
+import type { ProjectDto } from "@shared/dto/task";
 import { Button } from "@/components/ui/button";
 import { OnboardingHostBanner } from "@/components/onboarding-banner";
 import { Dialog } from "@/components/ui/dialog";
 import { Disclosure } from "@/components/ui/disclosure";
 import { ConstraintField, Field } from "@/components/ui/field";
+import { SessionFleetBoard } from "@/features/hosts/fleet-tree";
 import { api } from "@/lib/api";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
 import { formatWhen } from "@/lib/format";
@@ -29,12 +31,6 @@ const connectionLabels: Record<ConnectionDto["connection"], MessageKey> = {
   disconnected: "hostDisconnected", disposed: "hostDisposed", error: "hostConnectionFailed",
 };
 
-const sessionLabels: Record<ExecutionKind, MessageKey> = {
-  none: "hostSessionNoSnapshot", running: "hostSessionRunning", idle: "hostSessionIdle",
-  finished_turn: "hostSessionFinished", permission: "hostSessionPermission", error: "hostSessionError",
-  closed: "hostSessionClosed", initializing: "hostSessionStarting", unconfirmed: "hostSessionUnconfirmed", unknown: "hostSessionUnknown",
-};
-
 function connectionErrorText(error: ExplainedError): DisplayText {
   const full = ({ message, hint }: { message: string; hint?: string }) => hint ? `${message} ${hint}` : message;
   return error.translations ? { "zh-CN": full(error.translations["zh-CN"]), en: full(error.translations.en) } : full(error);
@@ -43,12 +39,16 @@ function connectionErrorText(error: ExplainedError): DisplayText {
 export function Agents({
   connections,
   tokens,
+  projects = [],
   onChange,
+  onOpenTask,
   onboarding = null,
 }: {
   connections: ConnectionDto[];
   tokens: TokenDto[];
+  projects?: readonly ProjectDto[];
   onChange: () => void;
+  onOpenTask?: (taskId: string) => void;
   onboarding?: { connected: boolean; onBack: () => void } | null;
 }) {
   const t = useTranslator();
@@ -128,7 +128,7 @@ export function Agents({
           {!current ? <div className="panel empty"><p>{t("noHosts")}</p></div> : <>
           <section className="panel">
             {connections.map((connection) => {
-              const active = connection.agents.filter(isActiveSession).length;
+              const active = connection.agents.filter(isActiveFleetAgent).length;
               const fresh = connection.freshness === "live" ? "live" : connection.connection === "error" ? "error" : "stale";
               return (
                 <button key={connection.id} type="button" className="row-link" data-active={connection.id === current?.id} onClick={() => setSelected(connection.id)}>
@@ -146,7 +146,7 @@ export function Agents({
             })}
           </section>
           <section className="panel">
-            <ConnectionDetail key={current.id} connection={current} busy={busy} onRun={run} onDelete={() => setSelected("")} onRefresh={onChange} />
+            <ConnectionDetail key={current.id} connection={current} projects={projects} busy={busy} onRun={run} onDelete={() => setSelected("")} onRefresh={onChange} onOpenTask={onOpenTask} />
           </section>
           </>}
         </div>
@@ -266,16 +266,20 @@ function ConnectionForm({ busy, onCancel, onCreate }: { busy: boolean; onCancel:
 
 function ConnectionDetail({
   connection,
+  projects,
   busy,
   onRun,
   onDelete,
   onRefresh,
+  onOpenTask,
 }: {
   connection: ConnectionDto;
+  projects: readonly ProjectDto[];
   busy: boolean;
   onRun: Run;
   onDelete: () => void;
   onRefresh: () => void;
+  onOpenTask?: (taskId: string) => void;
 }) {
   const t = useTranslator();
   const language = useLanguage();
@@ -457,7 +461,7 @@ function ConnectionDetail({
           {live ? <ProjectList projects={catalogProjects(live)} /> : <p className="tiny">{t("hostProjectsSavedHidden")}</p>}
         </>
       ) : catalogError ? null : <p className="tiny">{t("hostCatalogNotFetched")}</p>}
-      <SessionBoard connection={connection} />
+      <SessionFleetBoard connection={connection} projects={projects} onOpenTask={onOpenTask} onRefresh={onRefresh} />
       <div className="danger-row">
         <p className="tiny">{t("hostDeleteHint")}</p>
         <Button type="button" variant="danger" disabled={busy} onClick={() => onRun(async () => {
@@ -659,61 +663,6 @@ function ProjectList({ projects }: { projects: CatalogProject[] }) {
           ))}
         </div>
       )}
-    </div>
-  );
-}
-
-function isActiveSession(agent: AgentViewDto): boolean {
-  return agent.status !== "closed" && agent.execution !== "closed";
-}
-
-function SessionBoard({ connection }: { connection: ConnectionDto }) {
-  const t = useTranslator();
-  const agents = connection.agents;
-  const activeCount = agents.filter(isActiveSession).length;
-  const [scope, setScope] = useState<"active" | "all">(activeCount > 0 ? "active" : "all");
-  const [expanded, setExpanded] = useState(false);
-  const [query, setQuery] = useState("");
-  const needle = query.trim().toLowerCase();
-  const scoped = agents.filter((agent) => scope === "all" || isActiveSession(agent));
-  const matched = scoped.filter((agent) => {
-    if (!needle) return true;
-    return `${agent.title ?? ""} ${agent.cwd} ${agent.model ?? ""}`.toLowerCase().includes(needle);
-  }).slice().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  const truncate = activeCount === 0 && scope === "all" && !expanded && needle.length === 0 && matched.length > 8;
-  const shown = truncate ? matched.slice(0, 8) : matched;
-  return (
-    <div className="section">
-      <h3>{t("hostSessions")}</h3>
-      <div className="toolbar">
-        <div className="seg" role="group" aria-label={t("hostSessionScope")}>
-          <button type="button" aria-pressed={scope === "active"} onClick={() => setScope("active")}>{t("hostActiveSessions", activeCount)}</button>
-          <button type="button" aria-pressed={scope === "all"} onClick={() => setScope("all")}>{t("hostAllSessions", agents.length)}</button>
-        </div>
-        <input className="session-search" aria-label={t("hostSearchSessions")} placeholder={t("hostSessionSearchHint")} value={query} onChange={(event) => setQuery(event.target.value)} />
-      </div>
-      {agents.length === 0 ? <p className="tiny">{t("hostNoSessions")}</p> : null}
-      {agents.length > 0 && shown.length === 0 ? <p className="tiny">{t(scope === "active" && needle.length === 0 ? "hostNoActiveSessions" : "hostNoMatchingSessions")}</p> : null}
-      {truncate ? <p className="tiny">{t("hostRecentClosedSessions", shown.length)}</p> : null}
-      <div className="session-grid">
-        {shown.map((agent) => {
-          const title = agent.title || agent.id;
-          const meta = [agent.provider, agent.model, agent.cwd].filter((item) => item && item.length > 0).join(" · ");
-          const execution = t(sessionLabels[agent.execution as ExecutionKind] ?? "hostSessionUnknown");
-          const label = agent.snapshot === "stale" && agent.execution !== "unconfirmed" ? t("hostSessionStale", execution) : execution;
-          return (
-            <article key={agent.id} className="session-card">
-              <div className="session-top">
-                <strong className="clamp-2" title={title}>{title}</strong>
-                <span className="chip" data-kind={agent.snapshot === "live" ? "live" : "stale"}>{label}</span>
-              </div>
-              <div className="session-meta" title={meta}>{meta}</div>
-              {agent.activeStageBinding ? <p className="tiny">{t("linkedStageChip")} · {agent.activeStageBinding.taskTitle} · {agent.activeStageBinding.stageName}</p> : null}
-            </article>
-          );
-        })}
-      </div>
-      {truncate ? <button type="button" className="linkish" onClick={() => setExpanded(true)}>{t("hostExpandSessions", matched.length)}</button> : null}
     </div>
   );
 }

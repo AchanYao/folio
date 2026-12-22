@@ -21,7 +21,7 @@ import { explainConnectError, isCapabilityError, type ExplainedError } from "./e
 import { buildCatalogProviders } from "./catalog-profiles.js";
 import { ensureDefaultTaskDirectory } from "./default-task-dir.js";
 import { daemonSupportsWorkspaceLabels, inspectDaemonWorkspaceLabels, setDaemonWorkspaceLabel } from "./workspace-labels.js";
-import { normalizeAgent, type RawAgentSnapshot } from "./normalize.js";
+import { mergePreservedAgentMetadata, normalizeAgent, type RawAgentProject, type RawAgentSnapshot } from "./normalize.js";
 import { conversationMessages, inspectClosedTurnTail, takeConversationExcerpt, type TimelineExcerptLimits } from "./history-excerpt.js";
 import {
   createDaemonSchedule,
@@ -219,7 +219,7 @@ export function openLiveSession(config: OpenConfig): DeskSession {
 
 type DirectoryEntry = {
   agent: RawAgentSnapshot;
-  project?: { projectName?: string | null; checkout?: { mainRepoRoot?: string | null } | null } | null;
+  project?: RawAgentProject | null;
 };
 type DirectoryPage = {
   entries: DirectoryEntry[];
@@ -332,7 +332,7 @@ export class OfficialSession implements DeskSession {
         const name = entry.project?.projectName?.trim() || null;
         const root = entry.project?.checkout?.mainRepoRoot?.trim() || null;
         agents.push({
-          agent: normalizeAgent(entry.agent),
+          agent: normalizeAgent(entry.agent, entry.project),
           project: entry.project ? { projectName: name, rootPath: root } : null,
         });
       }
@@ -421,7 +421,7 @@ export class OfficialSession implements DeskSession {
       update: (message) => {
         if (message.type !== "agent_update" || !message.payload) return;
         if (message.payload.kind === "upsert" && message.payload.agent) {
-          const agent = normalizeAgent(message.payload.agent);
+          const agent = mergePreservedAgentMetadata(map.get(message.payload.agent.id), normalizeAgent(message.payload.agent));
           map.set(agent.id, agent);
         } else if (message.payload.kind === "remove" && message.payload.agentId) {
           map.delete(message.payload.agentId);
@@ -444,7 +444,7 @@ export class OfficialSession implements DeskSession {
     const handle = this.client.agents.ref(agentId);
     const result = await handle.refresh();
     if (!result) return null;
-    return normalizeAgent(result.agent as RawAgentSnapshot);
+    return normalizeAgent(result.agent as RawAgentSnapshot, result.project as RawAgentProject | null);
   }
 
   async openingPrompt(agentId: string, snapshot: NormalizedAgent): Promise<{ messageId: string | null } | null> {
@@ -849,7 +849,7 @@ function ledgerSnapshot(
 }
 
 function pageToAgents(page: Pick<DirectoryPage, "entries">): NormalizedAgent[] {
-  return (page.entries ?? []).map((entry) => normalizeAgent(entry.agent));
+  return (page.entries ?? []).map((entry) => normalizeAgent(entry.agent, entry.project));
 }
 
 function modelIdOf(provider: string): string | null {

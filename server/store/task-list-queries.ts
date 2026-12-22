@@ -80,6 +80,25 @@ export function emptyTaskStatusCounts(): Record<TaskStatus, number> {
   return Object.fromEntries(TASK_STATUSES.map((status) => [status, 0])) as Record<TaskStatus, number>;
 }
 
+export type ConnectionAssociationSummary = {
+  agentId: string;
+  taskId: string;
+  taskTitle: string;
+  createdAt: string;
+};
+
+export function listConnectionAssociations(db: Database.Database, connectionId: string): ConnectionAssociationSummary[] {
+  return db
+    .prepare(
+      `SELECT a.agent_id AS agentId, a.task_id AS taskId, t.title AS taskTitle, a.created_at AS createdAt
+         FROM associations a
+         JOIN tasks t ON t.id = a.task_id
+        WHERE a.connection_id = ?
+        ORDER BY a.created_at DESC, a.rowid DESC`,
+    )
+    .all(connectionId) as ConnectionAssociationSummary[];
+}
+
 export function countTaskStatusesByProject(db: Database.Database): Map<string, Record<TaskStatus, number>> {
   const rows = db
     .prepare("SELECT project_id, status, COUNT(*) AS count FROM tasks GROUP BY project_id, status")

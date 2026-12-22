@@ -422,7 +422,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           onArchiveFreeSession={archiveFreeSession}
         />
       ) : null}
-      {view === "agents" ? <Agents connections={connections} tokens={tokens} onChange={() => setRevision((value) => value + 1)} onboarding={guide.host} /> : null}
+      {view === "agents" ? <Agents connections={connections} tokens={tokens} projects={projects} onChange={() => setRevision((value) => value + 1)} onOpenTask={board.openTask} onboarding={guide.host} /> : null}
       {view === "modelSwitch" ? <ModelSwitch connections={connections} /> : null}
       {view === "templates" ? <Templates connections={connections} onChanged={(deletedTemplateId) => {
           if (deletedTemplateId) templateResource.applyMutation((current) => current.filter((item) => item.id !== deletedTemplateId));

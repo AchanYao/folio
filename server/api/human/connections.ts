@@ -1,6 +1,6 @@
 import type { Hono } from "hono";
 import { SUGGESTED_DAEMON_URL } from "@shared/dto/common.js";
-import type { AgentViewDto } from "@shared/dto/connection.js";
+import type { AgentLinkedTaskDto, AgentViewDto } from "@shared/dto/connection.js";
 import { newId } from "../../crypto.js";
 import { ExternalHttpError, HttpError, httpError } from "../../errors.js";
 import { text } from "../../http/validate.js";
@@ -37,11 +37,31 @@ function withStageBindings(store: FolioStore, paseoWebBaseUrl: string, connectio
     stageName: binding.stageName,
     runId: binding.runId,
   }]));
-  return agents.map((agent) => ({
-    ...agent,
-    paseoUrl: buildPaseoAgentUrl({ webBaseUrl: paseoWebBaseUrl, serverId, agentId: agent.id }),
-    activeStageBinding: byAgent.get(agent.id) ?? null,
-  }));
+  const assocByAgent = new Map<string, AgentLinkedTaskDto>();
+  for (const assoc of store.tasks.listConnectionAssociations(connectionId)) {
+    if (!assocByAgent.has(assoc.agentId)) {
+      assocByAgent.set(assoc.agentId, { taskId: assoc.taskId, taskTitle: assoc.taskTitle, kind: "association" });
+    }
+  }
+  return agents.map((agent) => {
+    const activeStageBinding = byAgent.get(agent.id) ?? null;
+    const linkedTask: AgentLinkedTaskDto | null = activeStageBinding
+      ? {
+          taskId: activeStageBinding.taskId,
+          taskTitle: activeStageBinding.taskTitle,
+          kind: "stage",
+          stageId: activeStageBinding.stageId,
+          stageName: activeStageBinding.stageName,
+          runId: activeStageBinding.runId,
+        }
+      : assocByAgent.get(agent.id) ?? null;
+    return {
+      ...agent,
+      paseoUrl: buildPaseoAgentUrl({ webBaseUrl: paseoWebBaseUrl, serverId, agentId: agent.id }),
+      activeStageBinding,
+      linkedTask,
+    };
+  });
 }
 
 function errorCode(error: unknown): string | undefined {
@@ -239,6 +259,26 @@ export function mountHumanConnectionsApi(
       throw error;
     }
     return c.json({ connection: presentConnection(opts, c.req.param("id")) });
+  });
+
+  app.get("/api/connections/:id/agents/:agentId/activity", async (c) => {
+    requireHuman(c, opts.store);
+    c.header("Cache-Control", "no-store");
+    const id = c.req.param("id");
+    const agentId = c.req.param("agentId");
+    if (!opts.store.connections.getConnection(id)) throw httpError(404, "not_found", "connection.not_found");
+    const rawLimit = c.req.query("limit")?.trim();
+    const parsedLimit = rawLimit ? Number(rawLimit) : 8;
+    const limit = Number.isFinite(parsedLimit) ? Math.min(20, Math.max(1, Math.floor(parsedLimit))) : 8;
+    try {
+      return c.json(await opts.bridge.readAgentActivityPreview(id, agentId, limit));
+    } catch (error) {
+      if (error instanceof HttpError) throw error;
+      const code = errorCode(error);
+      if (code === "not_live") throw httpError(409, "not_live", "connection.not_live");
+      if (code === "not_found") throw httpError(404, "agent_missing", "connection.agent_not_found");
+      throw httpError(502, "paseo_unavailable", "connection.activity_unavailable");
+    }
   });
 
   app.post("/api/connections/:id/agents/:agentId/archive", async (c) => {

@@ -7,4 +7,6 @@ export const connectionErrors = {
   "connection.branches_unavailable": { zh: "暂时读不到分支。", en: "Could not read branches right now." },
   "connection.pairing_link_relay_only": { zh: "只有中继宿主机支持复制配对链接。", en: "Only relay hosts support copying a pairing link." },
   "connection.pairing_link_unavailable": { zh: "当前宿主机配置不完整，无法生成配对链接。", en: "This host configuration is incomplete, so a pairing link cannot be generated." },
+  "connection.agent_not_found": { zh: "宿主机上找不到该会话。", en: "Session not found on this host." },
+  "connection.activity_unavailable": { zh: "暂时读不到该会话的近期动态。", en: "Could not load recent session activity right now." },
 } as const satisfies ErrorCatalog;

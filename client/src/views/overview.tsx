@@ -8,6 +8,7 @@ import type { InboxItemDto } from "@shared/dto/inbox";
 import type { ProjectDto } from "@shared/dto/task";
 import type { WorkflowTemplateDto } from "@shared/dto/workflow";
 import { TASK_STATUSES } from "@shared/vocab";
+import { buildFleetForest, flattenFleetForest, isCriticalFleetAttention } from "@shared/fleet-tree";
 import { Button } from "@/components/ui/button";
 import { OnboardingBanner } from "@/components/onboarding-banner";
 import { Dialog } from "@/components/ui/dialog";
@@ -285,19 +286,28 @@ export function Overview({
         {connections.length === 0 ? (
           <p className="muted">{t("noConnectionsYetUseWebSocket")}</p>
         ) : (
-          connections.map((connection) => (
-            <div key={connection.id} className="plain-row">
-              <div className="chips">
-                <strong>{connection.name}</strong>
-                <span className="chip" data-kind={connection.freshness === "live" ? "live" : connection.lastError ? "error" : "stale"}>
-                  {connection.freshness === "live" ? t("online") : connection.retrying ? t("reconnecting", connection.retryAttempt) : connection.freshness === "stale" ? t("offlineSnapshot") : t("disconnected")}
-                </span>
-                <span className="chip">{connection.transport === "relay" ? t("relay") : t("local")}</span>
-                <span className="tiny">{t("sessions", connection.agents.length)}</span>
+          connections.map((connection) => {
+            const forest = buildFleetForest(connection.agents, { scope: "active" });
+            const treeCount = forest.roots.filter((root) => root.children.length > 0).length;
+            const hasCriticalAttention = forest.counts.attentionCount > 0
+              && flattenFleetForest(forest.roots).some((node) => isCriticalFleetAttention(node.agent));
+            return (
+              <div key={connection.id} className="plain-row">
+                <div className="chips">
+                  <strong>{connection.name}</strong>
+                  <span className="chip" data-kind={connection.freshness === "live" ? "live" : connection.lastError ? "error" : "stale"}>
+                    {connection.freshness === "live" ? t("online") : connection.retrying ? t("reconnecting", connection.retryAttempt) : connection.freshness === "stale" ? t("offlineSnapshot") : t("disconnected")}
+                  </span>
+                  <span className="chip">{connection.transport === "relay" ? t("relay") : t("local")}</span>
+                  <span className="tiny">{t("sessions", connection.agents.length)}</span>
+                  {forest.counts.runningCount > 0 ? <span className="chip" data-kind="running">{t("fleetOverviewRunning", forest.counts.runningCount)}</span> : null}
+                  {forest.counts.attentionCount > 0 ? <span className="chip" data-kind={hasCriticalAttention ? "permission" : "awaiting_delivery"}>{t("fleetOverviewAttention", forest.counts.attentionCount)}</span> : null}
+                  {treeCount > 0 ? <span className="tiny">{t("fleetOverviewTreeSummary", treeCount)}</span> : null}
+                </div>
+                <div className="tiny">{connection.overviewText?.[language] ?? connection.lastError?.message ?? connection.place}</div>
               </div>
-              <div className="tiny">{connection.overviewText?.[language] ?? connection.lastError?.message ?? connection.place}</div>
-            </div>
-          ))
+            );
+          })
         )}
       </section>
       <ProjectEditor

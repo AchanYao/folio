@@ -104,6 +104,7 @@ exports[`route contract > snapshots every human and agent method and path 1`] = 
     "DELETE /api/tokens/:id",
     "GET /api/auth/me",
     "GET /api/connections",
+    "GET /api/connections/:id/agents/:agentId/activity",
     "GET /api/connections/:id/branches",
     "GET /api/connections/:id/catalog",
     "GET /api/connections/:id/schedules",

@@ -1,7 +1,7 @@
 import type { ConnectionPhase, SubscriptionPhase } from "@shared/liveness.js";
 import { deriveLiveness, type SnapshotFreshness } from "@shared/liveness.js";
 import type { HostSchedulesDto, ScheduleDetailDto, ScheduleRunDto, ScheduleSummaryDto } from "@shared/dto/schedules.js";
-import type { NormalizedAgent } from "@shared/dto/connection.js";
+import type { AgentActivityPreviewDto, NormalizedAgent } from "@shared/dto/connection.js";
 import type { FolioStore } from "../store/index.js";
 import { renderError } from "@shared/errors.js";
 import { HttpError, httpError } from "../errors.js";
@@ -15,6 +15,8 @@ import type { ScheduleCreateInput, ScheduleRecordRaw, ScheduleUpdateInput } from
 import { presentRun, presentSchedule, presentSummary } from "./schedule-view.js";
 import { relayPlace } from "./target.js";
 import { DEFAULT_OBSERVATION_FLUSH_MS, latestObservedAt, ObservationSync, redactAgentSnapshot } from "./observation-sync.js";
+import { presentAgentFleetMetadata } from "./normalize.js";
+import { readLiveAgentActivityPreview, type LiveActivitySessionHandle } from "./agent-activity.js";
 import type { CreateAgentOptions, CreatedAgent, CreationInspectResult, PaseoCatalog, PaseoPort, PromptTurn, ProviderSwitchCall, SetupHistoryListing, SetWorkspaceLabelResult, SwitchAgentModelOptions, SwitchAgentProviderOptions, TimelineExcerpt, WaitReceipt, WorkflowConnectionState, WorkspaceLabelsInspection, WorkspaceLabelSpec } from "../domain/ports/paseo.js";
 import type { ConnectionRuntimeView } from "./bridge-types.js";
 
@@ -191,7 +193,7 @@ export class PaseoBridge implements PaseoPort {
       agents: agents.map((agent) => {
         const safe = redactAgentSnapshot(agent, known);
         const liveness = deriveLiveness({ connection: connectionPhase, subscription, everObserved: true, agent: safe });
-        return { ...safe, snapshot: liveness.snapshot, execution: liveness.execution, label: liveness.label };
+        return { ...safe, ...presentAgentFleetMetadata(safe), snapshot: liveness.snapshot, execution: liveness.execution, label: liveness.label };
       }),
     };
     if (runtime?.compatWarningError) setCompatWarningError(view, runtime.compatWarningError);
@@ -844,6 +846,16 @@ export class PaseoBridge implements PaseoPort {
     }));
   }
 
+  readAgentActivityPreview(connectionId: string, agentId: string, limit = 8): Promise<AgentActivityPreviewDto> {
+    return readLiveAgentActivityPreview({
+      connectionId,
+      agentId,
+      limit,
+      getLiveHandle: () => this.strictLiveHandle(connectionId),
+      knownSecrets: () => this.knownSecrets(),
+    });
+  }
+
   async pollOnce(connectionId: string): Promise<void> {
     await this.sync(connectionId);
   }
@@ -883,6 +895,21 @@ export class PaseoBridge implements PaseoPort {
     } finally {
       if (owned) await session.close().catch(() => undefined);
     }
+  }
+
+  private strictLiveHandle(connectionId: string): LiveActivitySessionHandle | null {
+    if (this.closed) return null;
+    const runtime = this.runtimes.get(connectionId);
+    const current = this.store.connections.getConnection(connectionId);
+    if (!runtime?.session || !current || runtime.endpointGeneration !== current.endpoint_generation) return null;
+    this.applyConnectionState(connectionId, runtime.session.getConnectionState());
+    if (runtime.connection !== "connected" || runtime.subscription !== "healthy" || !runtime.snapshotReady) return null;
+    return {
+      session: runtime.session,
+      epoch: runtime.sessionEpoch,
+      watchGen: runtime.watchGen,
+      endpointGeneration: runtime.endpointGeneration,
+    };
   }
 
   private liveHistorySession(connectionId: string): DeskSession | null {
