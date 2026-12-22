@@ -140,7 +140,17 @@ export function buildDetailView({
   const items = data.acceptanceChecklist ?? parseAcceptanceChecklist(task.acceptanceCriteria).map((item) => ({
     ...item, checked: false, checkedBy: null, checkedAt: null, latestEvidenceStatus: null,
   }));
-  const evidenceWarningVisible = !closed && !paseoUnreachable && Boolean(visiblePrimary || visibleApproval || visibleAcceptance || showReject || rejectPlain);
+  const agentActive = task.workflowState === "running" || run?.status === "running" || run?.status === "starting";
+  const humanDecisionPending = Boolean(
+    visibleAcceptance
+    || (visiblePrimary && !autoClosing && !agentActive)
+    || (visibleApproval && !autoClosing && !agentActive),
+  );
+  const evidenceWarningVisible = !closed
+    && task.status !== "done"
+    && task.workflowState !== "completed"
+    && !paseoUnreachable
+    && humanDecisionPending;
   const checklistRevision = data.acceptanceChecklistRevision;
   const attachStageId = linkableAgentStage(task, stages)?.id ?? null;
   return {

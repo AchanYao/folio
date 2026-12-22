@@ -65,9 +65,12 @@ export function buildEvidencePack(store: FolioStore, taskId: string, counts: Pic
   const currentCycleSince = cycleSince(store, taskId);
   const evidences = listEvidence(store, taskId, currentCycleSince);
   const current = evidences.filter((item) => item.currentCycle);
+  const tracksEngineeringCategories = evidences.some((item) => item.kind !== "note");
   return {
     currentCycleSince, evidences,
-    missingCategories: (["diff", "check", "review"] as const).filter((kind) => !current.some((item) => item.kind === kind)),
+    missingCategories: tracksEngineeringCategories
+      ? (["diff", "check", "review"] as const).filter((kind) => !current.some((item) => item.kind === kind))
+      : [],
     hasFailedCheck: current.some((item) => item.status === "fail"),
     counts: { ...counts, currentEvidences: current.length, historicalEvidences: evidences.length - current.length },
   };

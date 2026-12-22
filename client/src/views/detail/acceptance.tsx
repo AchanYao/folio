@@ -19,15 +19,20 @@ export function EvidenceWarning({ pack, items }: { pack: EvidencePackDto; items:
   return warning ? <p className="note evidence-warning" role="status">{warning}</p> : null;
 }
 
-export function AcceptanceChecklist({ items, readOnly, pending = false, onCheck }: {
-  items: AcceptanceChecklistItemDto[]; readOnly: boolean; pending?: boolean; onCheck: (key: string, value: boolean) => void;
+export function AcceptanceChecklist({ items, readOnly, pending = false, showRecheck = false, currentCycleSince = null, onCheck }: {
+  items: AcceptanceChecklistItemDto[]; readOnly: boolean; pending?: boolean; showRecheck?: boolean; currentCycleSince?: string | null; onCheck: (key: string, value: boolean) => void;
 }) {
   const t = useTranslator();
   const language = useLanguage();
   const titleId = useId();
   if (!items.length) return null;
+  const checkedCount = items.reduce((count, item) => count + Number(item.checked), 0);
   return <section className="acceptance-checklist" aria-labelledby={titleId} aria-busy={pending}>
-    <h3 id={titleId}>{t("acceptanceChecklist")}</h3>
+    <div className="acceptance-checklist-head">
+      <h3 id={titleId}>{t("acceptanceChecklist")}</h3>
+      <span className="acceptance-progress">{t("acceptanceProgress", checkedCount, items.length)}</span>
+    </div>
+    {showRecheck && currentCycleSince && items.some((item) => !item.checked) && <p className="tiny acceptance-recheck">{t("acceptanceRecheck")}</p>}
     <ol>
       {items.map((item) => <li key={item.itemKey}>
         <label className="acceptance-check-row">
@@ -47,13 +52,14 @@ export function AcceptanceChecklist({ items, readOnly, pending = false, onCheck 
   </section>;
 }
 
-export function EvidencePack({ pack, taskId, items, runs, stages, artifacts, attachments, showRecheck }: {
-  pack: EvidencePackDto; taskId: string; items: AcceptanceChecklistItemDto[]; showRecheck: boolean;
+export function EvidencePack({ pack, taskId, items, runs, stages, artifacts, attachments }: {
+  pack: EvidencePackDto; taskId: string; items: AcceptanceChecklistItemDto[];
   runs: StageRunDto[]; stages: TaskStageDto[]; artifacts: ArtifactDto[]; attachments: AttachmentDto[];
 }) {
   const t = useTranslator();
   const language = useLanguage();
   const titleId = useId();
+  if (pack.evidences.length === 0) return null;
   const current = pack.evidences.filter((item) => item.currentCycle);
   const historical = pack.evidences.filter((item) => !item.currentCycle);
   const stageNames = new Map(stages.map((stage) => [stage.id, stage.name]));
@@ -134,13 +140,10 @@ export function EvidencePack({ pack, taskId, items, runs, stages, artifacts, att
       <span>{t("evidenceDeliveryCount", pack.counts.deliveries)}</span>
       <span>{t("evidenceArtifactCount", pack.counts.artifacts)}</span>
       <span>{t("evidenceAttachmentCount", pack.counts.attachments)}</span>
-      {items.length > 0 && <span>{t("acceptanceProgress", items.filter((item) => item.checked).length, items.length)}</span>}
     </div>
-    {showRecheck && pack.currentCycleSince && items.some((item) => !item.checked) && <p className="tiny">{t("acceptanceRecheck")}</p>}
     {missing && <p className="tiny">{t("evidenceMissing", missing)}</p>}
     {pack.hasFailedCheck && <p className="tiny evidence-failure">{t("evidenceHasFailed")}</p>}
-    {current.length === 0 && <p className="tiny">{t(historical.length || deliveries.length || artifacts.length || attachments.length
-      ? "evidenceRoundEmpty" : "evidenceEmpty")}</p>}
+    {current.length === 0 && <p className="tiny">{t("evidenceRoundEmpty")}</p>}
     {rows(current)}
     {deliveries.length > 0 && <div className="evidence-group"><h4>{t("evidenceDeliveries")}</h4>
       {deliveries.map((run) => <article className="evidence-row" key={run.id}>

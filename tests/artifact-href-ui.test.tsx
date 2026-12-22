@@ -111,7 +111,6 @@ describe("artifact href rendering safety", () => {
         stages={[]}
         attachments={[]}
         artifacts={sampleArtifacts}
-        showRecheck={false}
       />,
     );
     const panel = host!.querySelector(".evidence-pack")!;

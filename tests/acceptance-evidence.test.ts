@@ -176,7 +176,8 @@ describe("acceptance evidence and checklist", () => {
     expect(evidence.criteriaRefs).toEqual([{ index: 1, itemKey: expect.any(String), status: "partial", note: "password=[REDACTED]", currentItemKey: evidence.criteriaRefs[0].itemKey }]);
     expect(await (await agent("GET", `${path}/evidences`)).json()).toMatchObject({ evidences: [evidence] });
     const compact = await (await agent("GET", `${path}/context?mode=stage`)).json();
-    expect(compact).toMatchObject({ evidenceSummary: { total: 1, currentCycleTotal: 1 }, rules: { evidenceGuidance: expect.stringContaining("Submit") } });
+    expect(compact).toMatchObject({ evidenceSummary: { total: 1, currentCycleTotal: 1 }, readMore: { evidences: "Use mode=full or GET /api/agent/v1/tasks/{taskId}/evidences to read evidence." } });
+    expect(compact.rules).not.toHaveProperty("evidenceGuidance");
     expect(JSON.stringify(compact)).not.toContain("Test run");
     for (const read of [path, `${path}/context?mode=full`]) {
       expect(await (await agent("GET", read)).json()).toMatchObject({ evidences: [evidence], acceptanceChecklist: [{ text: "A single sentence; intact.", checked: false, latestEvidenceStatus: "partial" }] });

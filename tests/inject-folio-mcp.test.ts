@@ -313,9 +313,9 @@ describe("inject folio mcp", () => {
       expect(rules).not.toHaveProperty("futureStageGuidance");
       expect(rules.deliveryGuidance).toMatch(/deliver_stage.*delivery summary.*stageRunId.*open.*authorization/i);
       expect(readMore.attachments).toBeUndefined();
-      expect(rules.evidenceGuidance).toContain("add_evidence");
-      expect(readMore.evidences).toContain("mode=full");
-      const fixedGuidance = [rules.deliveryGuidance, rules.rejectGuidance.replace(target, ""), rules.editGuidance, rules.evidenceGuidance, readMore.evidences, readMore.omitted];
+      expect(rules).not.toHaveProperty("evidenceGuidance");
+      expect(readMore.evidences).toBeUndefined();
+      const fixedGuidance = [rules.deliveryGuidance, rules.rejectGuidance.replace(target, ""), rules.editGuidance, readMore.omitted];
       if (position === 0) {
         expect(rules.rejectGuidance).toContain("no earlier stage");
         expect(rules.rejectLimitGuidance).toBeNull();
@@ -1285,8 +1285,8 @@ describe("inject folio mcp", () => {
       expect(opened.rules.deliveryGuidance).toMatch(/deliver_stage.*delivery summary.*stageRunId.*open.*authorization/i);
       expect(opened.rules.rejectGuidance).toContain("no earlier stage");
       expect(opened.rules.rejectGuidance).toMatch(/stage token/i);
-      expect(opened.rules.evidenceGuidance).toContain("add_evidence");
-      expect(opened.readMore.evidences).toContain("mode=full");
+      expect(opened.rules).not.toHaveProperty("evidenceGuidance");
+      expect(opened.readMore.evidences).toBeUndefined();
     } else {
       expect(opened.rules).not.toHaveProperty("authGuidance");
       expect(opened.rules.deliveryGuidance).toBe("Writing a delivery summary in your reply does not deliver this stage or advance the workflow. Call deliver_stage with the current taskId and stageRunId, or stop without claiming delivery.");

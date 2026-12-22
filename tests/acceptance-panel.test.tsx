@@ -29,8 +29,8 @@ it("keeps evidence coverage advisory, separates history, and leaves decisions op
     await act(async () => root.render(<LanguageProvider>
       <EvidenceWarning pack={pack} items={items} />
       <button type="button" onClick={approve}>Approve</button>
-      <AcceptanceChecklist items={items} onCheck={onCheck} readOnly={readOnly} />
-      <EvidencePack pack={packValue} showRecheck={!readOnly} taskId="tsk_1" items={items} runs={[]} stages={[]} attachments={[]} artifacts={[
+      <AcceptanceChecklist items={items} onCheck={onCheck} readOnly={readOnly} showRecheck={!readOnly} currentCycleSince={packValue.currentCycleSince} />
+      <EvidencePack pack={packValue} taskId="tsk_1" items={items} runs={[]} stages={[]} attachments={[]} artifacts={[
         { id: "art_1", taskId: "tsk_1", label: "Review artifact", href: "https://example.test/review", createdAt: evidence.createdAt, createdBy: "Builder" },
       ]} />
     </LanguageProvider>));

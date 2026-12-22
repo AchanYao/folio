@@ -1,5 +1,9 @@
 .acceptance-checklist, .evidence-pack { min-width: 0; overflow-wrap: anywhere; }
 .acceptance-checklist { max-width: 44rem; }
+.acceptance-checklist-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; margin-bottom: 4px; }
+.acceptance-checklist-head h3 { margin: 0; }
+.acceptance-progress { font-size: 12px; font-variant-numeric: tabular-nums; color: hsl(var(--muted-foreground)); }
+.acceptance-checklist p.acceptance-recheck { margin: 0 0 6px; font-size: 12px; line-height: 1.5; }
 .acceptance-checklist ol { margin: 0; padding: 0; list-style: none; }
 .acceptance-checklist li { border-top: 1px solid hsl(var(--border)); }
 .acceptance-check-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: center; gap: 8px; min-height: 44px; padding: 6px 0; }

@@ -268,6 +268,8 @@ export function TaskDetail({
         {(task.description.trim() || items.length > 0) && <div className="task-detail-body">
           {task.description.trim() && <div><h3>{t("description")}</h3><p className="break">{task.description}</p></div>}
           <AcceptanceChecklist items={items} readOnly={closed || checklistRevision === undefined}
+            showRecheck={!closed && task.status !== "done" && task.workflowState !== "completed"}
+            currentCycleSince={data.evidencePack?.currentCycleSince ?? null}
             pending={checkOperation.pending || workflow.pending || closeOperation.pending}
             onCheck={(itemKey, checked) => { if (checklistRevision !== undefined) void checkItem(itemKey, checked, checklistRevision); }} />
         </div>}
@@ -294,8 +296,7 @@ export function TaskDetail({
           </div>
         </section>
       ) : null}
-      {data.evidencePack && <EvidencePack pack={data.evidencePack} taskId={task.id} items={items}
-        showRecheck={!closed && task.status !== "done" && task.workflowState !== "completed"}
+      {data.evidencePack && data.evidencePack.evidences.length > 0 && <EvidencePack pack={data.evidencePack} taskId={task.id} items={items}
         runs={data.runs} stages={[...stages, ...data.archivedStages ?? []]} artifacts={data.artifacts} attachments={data.attachments} />}
       <CostCard summary={data.costSummary} currentRunId={task.currentRunId} />
       <Pipeline

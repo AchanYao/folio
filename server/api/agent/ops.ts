@@ -169,6 +169,7 @@ function buildStageContext(
       + " Encode each ID as a path segment."
       + (attachmentsOmitted > 0 ? " Use mode=full to list all attachments." : "")
     : null;
+  const evSummary = evidenceSummary(store, task.id);
   return {
     task: {
       id: task.id, projectId: task.project_id, projectName: task.project_name ?? "", title: task.title,
@@ -227,17 +228,16 @@ function buildStageContext(
         ? "Inspect projects, hosts, and templates with get_dispatch_context, then route once with dispatch_task; ask via add_comment and stop if core information is missing."
         : null,
       availableActions: workflowAvailableActions(store, actor, task),
-      ...(inject ? { evidenceGuidance: "Submit structured acceptance evidence with add_evidence before delivery. Report only what you observed; only humans can tick the checklist." } : {}),
     },
     setupProposal: setupProposalSummary(store.setupProposals.latestSetupProposal(task.id)),
     rejection: run?.rejection_json ? JSON.parse(run.rejection_json) as StageRejection : null,
     handoff,
     commentContext: buildStageCommentContext(store, task.id, stageId),
     historySummary: store.runs.taskHistoryCounts(task.id),
-    evidenceSummary: evidenceSummary(store, task.id),
+    evidenceSummary: evSummary,
     readMore: {
       comments: "get_task_comments", runs: "get_stage_runs", linkedTask: "get_linked_task",
-      ...(inject ? { evidences: "Use mode=full or GET /api/agent/v1/tasks/{taskId}/evidences to read evidence." } : {}),
+      ...(evSummary.total > 0 ? { evidences: "Use mode=full or GET /api/agent/v1/tasks/{taskId}/evidences to read evidence." } : {}),
       ...(attachmentsReadMore ? { attachments: attachmentsReadMore } : {}),
       ...(hasOmittedFields ? { omitted: "Re-read omitted prompt or task body fields with includeOmitted=true (mode=stage) or mode=full." } : {}),
     },

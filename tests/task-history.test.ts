@@ -213,7 +213,8 @@ describe("task history and stage context", () => {
     expect(JSON.parse(fullText).evidences).toEqual(Array.from({ length: 5 }, () => expect.objectContaining({ summary: evidenceText })));
     expect(JSON.parse(await read(runToken, "/evidences")).evidences).toEqual(JSON.parse(fullText).evidences);
     const compact = JSON.parse(await read(runToken, "/context?mode=stage"));
-    expect(compact).toMatchObject({ evidenceSummary: { total: 5, currentCycleTotal: 5 }, rules: { evidenceGuidance: expect.stringContaining("add_evidence") } });
+    expect(compact).toMatchObject({ evidenceSummary: { total: 5, currentCycleTotal: 5 }, readMore: { evidences: "Use mode=full or GET /api/agent/v1/tasks/{taskId}/evidences to read evidence." } });
+    expect(compact.rules).not.toHaveProperty("evidenceGuidance");
     expect(compact).not.toHaveProperty("evidences");
     const restText = await read(admin, "/context");
     const adminMcpText = (await call(admin, "get_task_context", { taskId })).body.result!.content![0]!.text!;
