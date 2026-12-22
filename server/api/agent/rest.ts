@@ -25,6 +25,7 @@ import {
 import { deleteTask, startTask, updateTask } from "../../domain/tasks/service.js";
 import { reconcileInboxNotificationTasks } from "../../domain/inbox-reconcile.js";
 import { mountAgentMcp } from "./mcp.js";
+import { extractStageContextHeaders } from "./stage-attribution.js";
 import { presentAgentConnections } from "./connections.js";
 import { mountAgentDispatchRoutes } from "./dispatch-routes.js";
 import { mountModelSwitchRoutes } from "../shared/model-switch.js";
@@ -195,7 +196,8 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
 
   app.post("/api/agent/v1/tasks/:id/evidences", async (c) => {
     const body = await readJson(c);
-    return c.json(addEvidenceForActor(opts.store, actorOf(c), c.req.param("id"), body, opts.bridge.knownSecrets()), 201);
+    const contextHeaders = extractStageContextHeaders((name) => c.req.header(name));
+    return c.json(addEvidenceForActor(opts.store, actorOf(c), c.req.param("id"), body, opts.bridge.knownSecrets(), contextHeaders), 201);
   });
 
   app.get("/api/agent/v1/tasks/:id/comments/:commentId", (c) => {
@@ -257,7 +259,8 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const actor = actorOf(c);
     const body = await readJson(c);
     recheckRun(opts.store, actor);
-    const result = addTaskComment(opts.store, actor, c.req.param("id"), body, [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()]);
+    const contextHeaders = extractStageContextHeaders((name) => c.req.header(name));
+    const result = addTaskComment(opts.store, actor, c.req.param("id"), body, [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()], contextHeaders);
     return c.json({ comment: presentComment(result.comment) }, result.replay ? 200 : 201);
   });
 

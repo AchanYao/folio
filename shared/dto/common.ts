@@ -5,6 +5,10 @@ export type FolioLanguage = (typeof FOLIO_LANGUAGES)[number];
 /** Request header carrying the human UI language to Folio's human API. */
 export const FOLIO_LANGUAGE_HEADER = "x-folio-language";
 
+/** Request headers carrying per-call stage session context for admin tokens. */
+export const FOLIO_CONTEXT_TASK_HEADER = "x-folio-task-id";
+export const FOLIO_CONTEXT_RUN_HEADER = "x-folio-stage-run-id";
+
 /** Authenticated JSON and template-share cap. Inbound webhooks use MAX_HOOK_BYTES in server/http-body.ts; raising this must not widen that pre-auth body limit. */
 export const MAX_JSON_BYTES = 1024 * 1024;
 

@@ -110,6 +110,9 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     status: { type: ["string", "null"], description: "Comment-level status (validated against kind at runtime): question/change_request default to open and allow only open/addressed (not null/superseded); decision defaults to null (active, not counted as open) and allows only null/superseded (not open/addressed); note/review/handoff default to null and allow only null (not open/addressed/superseded). Omit this field for non-actionable comments." },
     scope: { type: "string", enum: [...COMMENT_SCOPES], description: "Comment scope. Defaults to task; when a stage run passes stage, it binds to the current stage by default." },
     scopeStageId: field("string", "Scoped stage ID; must belong to this task"),
+    stageRunId: field(["string", "null"], "Optional stage run ID belonging to this task for admin tokens; pass null to explicitly leave the comment unattributed. Stage tokens must omit it or match their own run."),
+    sourceTaskId: field("string", "Optional caller task ID from the current stage environment, paired with sourceStageRunId (equivalent to the x-folio-task-id header)."),
+    sourceStageRunId: field("string", "Optional caller stage run ID from the current stage environment, paired with sourceTaskId (equivalent to the x-folio-stage-run-id header)."),
     parentCommentId: field("string", "Parent comment ID being followed up"),
     targetItemId: field("string", "Parent comment item ID being followed up; requires parentCommentId"),
     items: field("array", "Structured checklist items inside the comment for tracking individual points on non-actionable comments (parent status may be omitted). Up to 30 items.", { items: { type: "object", description: "Comment item", properties: {
@@ -138,7 +141,9 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
   add_artifact: schema("Add an external artifact link to a task.", { taskId: field("string", "Task ID"), label: field("string", "Label"), href: field("string", "http(s) URL or local path") }, ["label", "href"]),
   add_evidence: schema("Append structured acceptance evidence. Stage tokens automatically bind to their own run; this tool does not check off acceptance criteria.", {
     taskId: field("string", "Task ID. Optional for stage tokens."),
-    stageRunId: field("string", "Run ID belonging to this task. Optional for admin tokens."),
+    stageRunId: field(["string", "null"], "Optional stage run ID belonging to this task for admin tokens; pass null to explicitly leave the evidence unattributed. Stage tokens must omit it or match their own run."),
+    sourceTaskId: field("string", "Optional caller task ID from the current stage environment, paired with sourceStageRunId (equivalent to the x-folio-task-id header)."),
+    sourceStageRunId: field("string", "Optional caller stage run ID from the current stage environment, paired with sourceTaskId (equivalent to the x-folio-stage-run-id header)."),
     kind: { type: "string", enum: [...EVIDENCE_KINDS], description: "Evidence kind" },
     title: field("string", "Title, 1 to 160 characters"),
     status: { type: "string", enum: [...EVIDENCE_STATUSES], description: "Evidence status. Defaults to info." },

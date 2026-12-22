@@ -34,6 +34,10 @@ export const taskErrors = {
     en: "Question and change_request comments must use open or addressed status and cannot be set to null.",
   },
   "comment.scope_invalid": { zh: "评论作用域不合法。", en: "Comment scope is invalid." },
+  "comment.scope_stage_required": {
+    zh: "评论作用域为 stage 时必须提供所属阶段 scopeStageId，或提供合法的本任务阶段上下文。",
+    en: "When comment scope is \"stage\", provide a scopeStageId belonging to this task or a valid stage context for this task.",
+  },
   "comment.scope_stage_not_found": { zh: "评论绑定阶段不属于本任务。", en: "The comment scope stage does not belong to this task." },
   "comment.only_open_boolean": { zh: "onlyOpen 必须是 true 或 false。", en: "onlyOpen must be true or false." },
   "comment.summary_too_long": { zh: "评论结论摘要最多 200 字。", en: "Comment summary must be at most 200 characters." },

@@ -97,6 +97,23 @@ describe("follow stage resolution", () => {
     expect(resolveFollowStage({ stageRunId: null, scopeStageId: "s1" }, runs, null, [])).toBeNull();
   });
 
+  it("locates the original agent stage during delay or human_only phases and leaves unbound comments empty", () => {
+    const workflow = [
+      { id: "s_impl", position: 0, name: "实现", status: "delivered" as const },
+      { id: "s_review", position: 1, name: "独立审查", status: "delivered" as const },
+      { id: "s_delay", position: 2, name: "观察窗", status: "active" as const },
+      { id: "s_human", position: 3, name: "人工确认", status: "pending" as const },
+    ];
+    const eligible = workflow.slice(0, 2); // Only agent stages are eligible
+    const workflowRuns = [{ id: "run_review", taskStageId: "s_review" }];
+    // Admin-passthrough comment keeps its run/stage even while current stage is delay or human_only
+    expect(resolveFollowStage({ stageRunId: "run_review", scopeStageId: "s_review" }, workflowRuns, "s_delay", eligible)?.id).toBe("s_review");
+    expect(resolveFollowStage({ stageRunId: "run_review", scopeStageId: null }, workflowRuns, "s_human", eligible)?.id).toBe("s_review");
+    // Unbound external/legacy comment does not mis-prefill during delay or human_only
+    expect(resolveFollowStage({ stageRunId: null, scopeStageId: null }, workflowRuns, "s_delay", eligible)).toBeNull();
+    expect(resolveFollowStage({ stageRunId: null, scopeStageId: null }, workflowRuns, "s_human", eligible)).toBeNull();
+  });
+
   it("builds a quoted prefill with a trailing mention, and keeps existing text and mentions", () => {
     const stage = { id: "s2", position: 1, name: "复核" };
     expect(buildFollowDraft({ body: "", mentions: [], quote: "> 选中", stage })).toEqual({

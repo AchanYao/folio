@@ -1,8 +1,11 @@
-import { legacyCliBaseUrl, legacyCliEnvWarning, legacyCliToken, type EnvSource } from "../shared/env-contract.js";
+import { FOLIO_CONTEXT_RUN_HEADER, FOLIO_CONTEXT_TASK_HEADER } from "../shared/dto/common.js";
+import { legacyCliBaseUrl, legacyCliEnvWarning, legacyCliToken, trimmedEnv, type EnvSource } from "../shared/env-contract.js";
 
 export type ToolEnv = {
   base: string;
   token: string;
+  stageTaskId?: string;
+  stageRunId?: string;
   fetchImpl?: typeof fetch;
   warn?: (message: string) => void;
 };
@@ -74,6 +77,8 @@ export function toolEnvFromProcess(source: EnvSource = process.env): ToolEnv {
   return {
     base: legacyCliBaseUrl(source),
     token: legacyCliToken(source),
+    stageTaskId: trimmedEnv(source, ["FOLIO_TASK_ID"]),
+    stageRunId: trimmedEnv(source, ["FOLIO_STAGE_RUN_ID"]),
   };
 }
 
@@ -182,6 +187,13 @@ async function forwardMcpTool(name: string, args: Record<string, unknown>, env: 
 }
 
 async function api(env: ToolEnv, method: string, pathname: string, body?: unknown): Promise<unknown> {
+  const stageHeaders: Record<string, string> = {};
+  if (pathname === "/api/agent/v1/mcp" && !env.token.startsWith("folio_run_")) {
+    const taskId = env.stageTaskId?.trim();
+    const runId = env.stageRunId?.trim();
+    if (taskId) stageHeaders[FOLIO_CONTEXT_TASK_HEADER] = taskId;
+    if (runId) stageHeaders[FOLIO_CONTEXT_RUN_HEADER] = runId;
+  }
   let response: Response;
   try {
     response = await (env.fetchImpl ?? fetch)(`${env.base}${pathname}`, {
@@ -189,6 +201,7 @@ async function api(env: ToolEnv, method: string, pathname: string, body?: unknow
       headers: {
         authorization: `Bearer ${env.token}`,
         ...(body ? { "content-type": "application/json" } : {}),
+        ...stageHeaders,
       },
       body: body ? JSON.stringify(body) : undefined,
     });

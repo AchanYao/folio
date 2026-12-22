@@ -2,13 +2,30 @@ import { randomBytes } from "node:crypto";
 import http from "node:http";
 import https from "node:https";
 import { closeSync, createReadStream, createWriteStream, fchmodSync, openSync, type WriteStream } from "node:fs";
-import { chmod, link, rename, readFile, rm, stat } from "node:fs/promises";
+import { chmod, link, rename, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
-import { attachmentEnvBaseUrl, attachmentEnvToken, hasStageContext, legacyAttachmentEnvWarning, stageInjectedBaseUrl, stageInjectedToken, trimmedEnv } from "../shared/env-contract.js";
+import {
+  CONFIG_HELP_DETAILS,
+  bearerToken,
+  containsToken,
+  createGuardedDeps,
+  errorCode,
+  httpError,
+  loadConfig,
+  redact,
+  redactJson,
+  sink,
+  writeOut,
+  type CliDeps,
+  type CliSink,
+  type Config,
+} from "./agent-config.js";
+
+export type { CliDeps };
 
 const MIME_BY_EXT: Record<string, string> = {
   ".png": "image/png",
@@ -37,46 +54,17 @@ download 流式保存附件。
   省略 -o    按 Content-Disposition 的安全文件名写到当前目录
   --force    省略 -o 时允许覆盖已存在的文件
 
-配置（只认这两处，不读 mcp_servers.json）:
-  环境变量 FOLIO_BASE_URL、FOLIO_TOKEN（也接受已弃用的 DESK_URL、DESK_TOKEN）
-  地址和令牌都在环境变量里时，不读配置文件
-  缺一项才读 ~/.config/folio/config.json，形如 {"baseUrl":"http://folio.private","token":"..."}
-  FOLIO_CONFIG_PATH 可改配置文件路径
-  若已有 FOLIO_TASK_ID 或 FOLIO_STAGE_RUN_ID：
-    已注入 FOLIO_TOKEN 时，只认 FOLIO_BASE_URL 与 FOLIO_TOKEN，不读个人配置，不用 DESK_URL / DESK_TOKEN
-    未注入 FOLIO_TOKEN 时，成对改用个人配置文件里的 baseUrl 与 token，忽略阶段里的 FOLIO_BASE_URL，不用 DESK_URL / DESK_TOKEN
-地址必须是 http:// 或 https://，末尾的 / 会去掉。输出里不会打印令牌。
+${CONFIG_HELP_DETAILS}
 `;
 
-type CliSink = {
-  write(chunk: string | Uint8Array): unknown;
-  once?(event: "drain" | "error", listener: (value?: unknown) => void): unknown;
-  off?(event: "drain" | "error", listener: (value?: unknown) => void): unknown;
-};
-
-export type CliDeps = {
-  env: NodeJS.ProcessEnv;
-  cwd: string;
-  homedir: string;
-  stdout: CliSink;
-  stderr: CliSink;
-  fetchImpl?: (input: string, init: RequestInit & { duplex?: "half" }) => Promise<Response>;
-};
-
-type Config = { baseUrl: string; token: string };
 const COMMAND_NAME = "folio attachment";
 
 export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
-  const secrets = new Set<string>();
-  remember(secrets, deps.env.FOLIO_TOKEN);
-  remember(secrets, deps.env.DESK_TOKEN);
-  const stderr = guardingSink(deps.stderr, secrets);
-  const stdout = guardingSink(deps.stdout, secrets);
-  const safe: CliDeps = { ...deps, stdout, stderr };
+  const { safe, secrets } = createGuardedDeps(deps);
   try {
     return await dispatch(argv, safe, secrets);
   } catch (error) {
-    stderr.write(`${error instanceof Error ? error.message : "失败"}\n`);
+    safe.stderr.write(`${error instanceof Error ? error.message : "失败"}\n`);
     return 1;
   }
 }
@@ -147,110 +135,6 @@ function parseArgs(argv: string[]): { positionals: string[]; flags: Record<strin
     positionals.push(part);
   }
   return { positionals, flags };
-}
-
-async function loadConfig(deps: CliDeps, secrets: Set<string>): Promise<Config> {
-  if (hasStageContext(deps.env)) {
-    const token = stageInjectedToken(deps.env);
-    if (token) return injectedStageConfig(token, deps, secrets);
-    return stageFallbackConfig(deps, secrets);
-  }
-  const legacyWarning = legacyAttachmentEnvWarning(deps.env);
-  if (legacyWarning) deps.stderr.write(`${legacyWarning}\n`);
-  const envBase = attachmentEnvBaseUrl(deps.env);
-  const envToken = attachmentEnvToken(deps.env);
-  if (envBase && envToken) {
-    const baseUrl = normalizeBase(envBase);
-    if (!baseUrl) throw new Error("Folio 地址必须是 http:// 或 https://。");
-    remember(secrets, envToken);
-    return { baseUrl, token: envToken };
-  }
-  const configPath = trimmedEnv(deps.env, ["FOLIO_CONFIG_PATH"]) ?? path.join(deps.homedir, ".config", "folio", "config.json");
-  const file = await readConfigFile(configPath);
-  remember(secrets, file?.token);
-  const baseRaw = envBase ?? file?.baseUrl ?? "";
-  const token = envToken ?? file?.token ?? "";
-  remember(secrets, token);
-  if (!baseRaw || !token) {
-    throw new Error(
-      "缺少 Folio 地址或令牌。设置 FOLIO_BASE_URL 与 FOLIO_TOKEN（也接受 DESK_URL / DESK_TOKEN），或写入 ~/.config/folio/config.json：{\"baseUrl\":\"http://folio.private\",\"token\":\"...\"}。可用 FOLIO_CONFIG_PATH 指定配置文件。不会读取 mcp_servers.json。",
-    );
-  }
-  const baseUrl = normalizeBase(baseRaw);
-  if (!baseUrl) throw new Error("Folio 地址必须是 http:// 或 https://。");
-  remember(secrets, token);
-  return { baseUrl, token };
-}
-
-function injectedStageConfig(token: string, deps: CliDeps, secrets: Set<string>): Config {
-  const baseRaw = stageInjectedBaseUrl(deps.env);
-  if (!baseRaw) {
-    throw new Error("阶段运行已有 FOLIO_TOKEN，但缺少 FOLIO_BASE_URL。不会改用个人配置或 DESK_URL。");
-  }
-  const baseUrl = normalizeBase(baseRaw);
-  if (!baseUrl) throw new Error("Folio 地址必须是 http:// 或 https://。");
-  remember(secrets, token);
-  return { baseUrl, token };
-}
-
-async function stageFallbackConfig(deps: CliDeps, secrets: Set<string>): Promise<Config> {
-  const configPath = trimmedEnv(deps.env, ["FOLIO_CONFIG_PATH"]) ?? path.join(deps.homedir, ".config", "folio", "config.json");
-  const file = await readConfigFile(configPath);
-  remember(secrets, file?.token);
-  if (!file) {
-    throw new Error(
-      `阶段运行未注入 FOLIO_TOKEN，个人配置文件不存在：${configPath}。无法从 config.json 取得完整凭证。不会使用 DESK_URL 或 DESK_TOKEN。`,
-    );
-  }
-  const baseRaw = file.baseUrl ?? "";
-  const token = file.token ?? "";
-  if (!baseRaw || !token) {
-    throw new Error(
-      `阶段运行未注入 FOLIO_TOKEN，无法从个人配置文件取得完整凭证：${configPath}。需要同时提供 baseUrl 与 token。不会使用 FOLIO_BASE_URL、DESK_URL 或 DESK_TOKEN。`,
-    );
-  }
-  const baseUrl = normalizeBase(baseRaw);
-  if (!baseUrl) throw new Error("Folio 地址必须是 http:// 或 https://。");
-  remember(secrets, token);
-  // 个人令牌只发到配置文件里的地址，避免打到阶段注入的 FOLIO_BASE_URL。
-  deps.stderr.write(`未注入 FOLIO_TOKEN，已改用个人配置：${configPath}\n`);
-  return { baseUrl, token };
-}
-
-async function readConfigFile(file: string): Promise<{ baseUrl?: string; token?: string } | null> {
-  let text: string;
-  try {
-    text = await readFile(file, "utf8");
-  } catch (error) {
-    if (errorCode(error) === "ENOENT") return null;
-    throw new Error(`读不到配置文件：${file}`, { cause: error });
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text) as unknown;
-  } catch (error) {
-    throw new Error(`配置文件不是合法的 JSON：${file}`, { cause: error });
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error(`配置文件需要是 JSON 对象：${file}`);
-  }
-  const record = parsed as Record<string, unknown>;
-  return {
-    baseUrl: typeof record.baseUrl === "string" ? record.baseUrl.trim() : undefined,
-    token: typeof record.token === "string" ? record.token.trim() : undefined,
-  };
-}
-
-function normalizeBase(value: string): string | null {
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    return null;
-  }
-  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-  const pathname = url.pathname.replace(/\/+$/, "");
-  return `${url.origin}${pathname}${url.search}`;
 }
 
 function endpoint(baseUrl: string, taskId: string, attachmentId?: string): string {
@@ -591,22 +475,6 @@ function readIncoming(stream: Readable): Promise<string> {
   });
 }
 
-function httpError(status: number, text: string, token: string): string {
-  let code = "";
-  let message = "";
-  try {
-    const parsed: unknown = JSON.parse(text);
-    if (parsed && typeof parsed === "object" && "error" in parsed && parsed.error && typeof parsed.error === "object") {
-      if ("code" in parsed.error && typeof parsed.error.code === "string") code = parsed.error.code;
-      if ("message" in parsed.error && typeof parsed.error.message === "string") message = parsed.error.message;
-    }
-  } catch {
-    message = "";
-  }
-  const detail = redact(message, token) || "请求失败。";
-  return code ? `HTTP ${status} (${code}): ${detail}` : `HTTP ${status}: ${detail}`;
-}
-
 function attachmentRecord(text: string): unknown {
   let parsed: unknown;
   try {
@@ -622,62 +490,6 @@ function attachmentRecord(text: string): unknown {
   if (!("sizeBytes" in attachment) || typeof attachment.sizeBytes !== "number") return null;
   if (!("sha256" in attachment) || typeof attachment.sha256 !== "string") return null;
   return parsed;
-}
-
-function containsToken(value: unknown, token: string): boolean {
-  if (!token) return false;
-  if (typeof value === "string") return value.includes(token);
-  if (Array.isArray(value)) return value.some((item) => containsToken(item, token));
-  if (value && typeof value === "object") {
-    return Object.entries(value).some(([key, item]) => key.includes(token) || containsToken(item, token));
-  }
-  return false;
-}
-
-function redactJson(value: unknown, token: string): unknown {
-  if (!token) return value;
-  if (typeof value === "string") return redact(value, token);
-  if (Array.isArray(value)) return value.map((item) => redactJson(item, token));
-  if (value && typeof value === "object") {
-    const redacted: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(value)) redacted[redact(key, token)] = redactJson(item, token);
-    return redacted;
-  }
-  return value;
-}
-
-// 不引用 server/redact.ts：附件 CLI 必须能脱离服务端运行。
-// 这里只把本次已知令牌换成 ***；服务端脱敏用 [REDACTED]，并覆盖私钥、URL 凭证和密钥前缀。
-function redact(text: string, token: string): string {
-  if (!token) return text;
-  return text.split(token).join("***");
-}
-
-function remember(secrets: Set<string>, value: string | undefined): void {
-  const token = value?.trim();
-  if (token) secrets.add(token);
-}
-
-function redactTokens(text: string, secrets: ReadonlySet<string>): string {
-  const tokens = [...secrets].filter((token) => token.length > 0).sort((left, right) => right.length - left.length);
-  let out = text;
-  for (const token of tokens) out = out.split(token).join("***");
-  return out;
-}
-
-function guardingSink(inner: CliSink, secrets: ReadonlySet<string>): CliSink {
-  return {
-    write(chunk) {
-      if (typeof chunk !== "string") return inner.write(chunk);
-      return inner.write(redactTokens(chunk, secrets));
-    },
-    once(event, listener) {
-      return inner.once?.(event, listener);
-    },
-    off(event, listener) {
-      return inner.off?.(event, listener);
-    },
-  };
 }
 
 function privateWriteStream(file: string): WriteStream {
@@ -704,44 +516,9 @@ async function copyFileToStdout(file: string, stdout: CliSink): Promise<void> {
   }
 }
 
-function bearerToken(init: RequestInit): string {
-  const authorization = new Headers(init.headers).get("authorization") ?? "";
-  const match = /^Bearer\s+(\S+)/i.exec(authorization);
-  return match?.[1] ?? "";
-}
-
-async function writeOut(stream: CliSink, chunk: string | Uint8Array): Promise<void> {
-  let accepted: unknown;
-  try {
-    accepted = stream.write(chunk);
-  } catch (error) {
-    throw new Error("输出写入失败。", { cause: error });
-  }
-  if (accepted !== false) return;
-  const once = stream.once;
-  if (typeof once !== "function") throw new Error("输出已阻塞。");
-  await new Promise<void>((resolve, reject) => {
-    const onDrain = () => {
-      stream.off?.("error", onError);
-      resolve();
-    };
-    const onError = (error?: unknown) => {
-      stream.off?.("drain", onDrain);
-      reject(error instanceof Error ? error : new Error("输出写入失败。"));
-    };
-    once("error", onError);
-    once("drain", onDrain);
-  });
-}
-
 function headerValue(value: string, fallback: string): string {
   const cleaned = value.replace(/[\r\n"]/g, "_").trim();
   return cleaned || fallback;
-}
-
-function errorCode(error: unknown): string | undefined {
-  if (!error || typeof error !== "object" || !("code" in error)) return undefined;
-  return typeof error.code === "string" ? error.code : undefined;
 }
 
 export function runAttachmentCommand(argv: string[]): Promise<number> {
@@ -752,20 +529,6 @@ export function runAttachmentCommand(argv: string[]): Promise<number> {
     stdout: sink(process.stdout),
     stderr: sink(process.stderr),
   });
-}
-
-function sink(stream: NodeJS.WriteStream): CliSink {
-  return {
-    write(chunk) {
-      return stream.write(chunk);
-    },
-    once(event, listener) {
-      stream.once(event, listener as () => void);
-    },
-    off(event, listener) {
-      stream.off(event, listener as () => void);
-    },
-  };
 }
 
 function declaredBodyLength(rangeHeader: string | null, lengthHeader: string | null): number | null | "conflict" {

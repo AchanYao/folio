@@ -27,6 +27,7 @@ import {
 } from "../present.js";
 import { assertStageRunCurrent } from "../../domain/stage-run-guard.js";
 import { OPEN_RUN, workflowAvailableActions } from "./available-actions.js";
+import { resolveStageAttribution, type StageContextHeaders } from "./stage-attribution.js";
 import { createTaskComment, updateTaskComment, commentHasOpenItems } from "../../domain/comments.js";
 import { buildStageCommentContext, lowestPriorityCommentIndex, selectContextComments } from "../../domain/comment-context.js";
 import {
@@ -544,34 +545,34 @@ export function addTaskComment(
   taskId: string,
   input: unknown,
   knownSecrets: readonly string[] = [],
+  contextHeaders?: StageContextHeaders,
 ): { comment: CommentRow; replay: boolean } {
   const task = requireTaskAccess(store, taskId, actor);
   const record: Record<string, unknown> = typeof input === "string" ? { body: input } : input && typeof input === "object" && !Array.isArray(input)
     ? { ...(input as Record<string, unknown>) } : (() => { throw httpError(400, "bad_field", "body.not_object"); })();
   const result = store.transaction(() => {
     if (actor.kind === "run") assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
-    let defaultStageId: string | null = null;
-    if (actor.kind === "run") {
-      const run = store.runs.getStageRun(actor.stageRunId);
-      const stage = run ? store.workflow.getTaskStage(run.task_stage_id) : null;
-      defaultStageId = run?.task_stage_id ?? null;
-      if (stage?.allow_agent_submit_setup_proposal === 1 || stage?.allow_agent_dispatch === 1) {
-        if (typeof record.body === "string") record.body = redactSensitiveText(record.body, knownSecrets);
-        if (typeof record.summary === "string") record.summary = redactSensitiveText(record.summary, knownSecrets);
-        if (Array.isArray(record.items)) {
-          record.items = record.items.map((item) => (
-            item && typeof item === "object" && !Array.isArray(item) && typeof (item as Record<string, unknown>).text === "string"
-              ? { ...(item as Record<string, unknown>), text: redactSensitiveText((item as Record<string, unknown>).text as string, knownSecrets) }
-              : item
-          ));
-        }
+    const attribution = resolveStageAttribution(store, actor, task, record, {
+      surface: "comment",
+      headers: contextHeaders,
+    });
+    const stage = attribution.run ? store.workflow.getTaskStage(attribution.run.task_stage_id) : null;
+    if (stage?.allow_agent_submit_setup_proposal === 1 || stage?.allow_agent_dispatch === 1) {
+      if (typeof record.body === "string") record.body = redactSensitiveText(record.body, knownSecrets);
+      if (typeof record.summary === "string") record.summary = redactSensitiveText(record.summary, knownSecrets);
+      if (Array.isArray(record.items)) {
+        record.items = record.items.map((item) => (
+          item && typeof item === "object" && !Array.isArray(item) && typeof (item as Record<string, unknown>).text === "string"
+            ? { ...(item as Record<string, unknown>), text: redactSensitiveText((item as Record<string, unknown>).text as string, knownSecrets) }
+            : item
+        ));
       }
     }
     return createTaskComment(store, task.id, {
       kind: "agent",
       name: actor.name,
-      stageRunId: actor.kind === "run" ? actor.stageRunId : null,
-      defaultStageId,
+      stageRunId: attribution.stageRunId,
+      defaultStageId: attribution.defaultStageId,
     }, record, { idempotencyKey: record.idempotencyKey });
   });
   if (!result.replay) publishComment(result.row);
@@ -600,22 +601,23 @@ export function updateCommentStatusForActor(
   });
 }
 
-export function addEvidenceForActor(store: FolioStore, actor: FolioActor, taskId: string, body: Record<string, unknown>, knownSecrets: string[]) {
+export function addEvidenceForActor(
+  store: FolioStore,
+  actor: FolioActor,
+  taskId: string,
+  body: Record<string, unknown>,
+  knownSecrets: string[],
+  contextHeaders?: StageContextHeaders,
+) {
   return store.transaction(() => {
     const task = requireTaskAccess(store, taskId, actor);
     assertTaskNotClosed(task);
-    if (actor.kind === "run") {
-      assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
-      if (body.stageRunId !== undefined && body.stageRunId !== actor.stageRunId) {
-        throw httpError(403, "forbidden", "agent.stage_token_evidence");
-      }
-      return { evidence: insertEvidence(store, task, actor.name, actor.stageRunId, body, knownSecrets) };
-    }
-    if (body.stageRunId !== undefined && (typeof body.stageRunId !== "string" || !body.stageRunId.trim() || body.stageRunId.length > 80)) {
-      throw httpError(400, "bad_field", "agent.evidence_stage_run_invalid");
-    }
-    const runId = typeof body.stageRunId === "string" ? body.stageRunId.trim() : null;
-    return { evidence: insertEvidence(store, task, actor.name, runId, body, knownSecrets) };
+    if (actor.kind === "run") assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
+    const attribution = resolveStageAttribution(store, actor, task, body, {
+      surface: "evidence",
+      headers: contextHeaders,
+    });
+    return { evidence: insertEvidence(store, task, actor.name, attribution.stageRunId, body, knownSecrets) };
   });
 }
 

@@ -12,6 +12,7 @@ import { resolveListenHost } from "../server/url.js";
 import { ensurePrivateWindowsDataDir } from "../server/windows-private.js";
 import { DEFAULT_BASE_URL, DEFAULT_PORT } from "../shared/env-contract.js";
 import { runAttachmentCommand } from "./folioctl.js";
+import { runToolCommand } from "./agent-tool.js";
 import { runPassphraseCommand } from "./site-passphrase.js";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -32,11 +33,18 @@ const help = `用法：
   folio attachment download <taskId> <attachmentId> [-o|--output <path>] [--force]
   folio attachment --help
 
+Agent MCP 工具调用（无守护进程，按次透传阶段上下文）：
+  folio tool list [--json]
+  folio tool info <toolName>
+  folio tool call <toolName> [<jsonArgs>]
+  folio tool --help
+
   folio --version`;
 
 async function main(): Promise<number> {
   const [command, ...args] = process.argv.slice(2);
   if (command === "attachment") return runAttachmentCommand(args);
+  if (command === "tool") return runToolCommand(args);
   if (!command || ["help", "--help", "-h"].includes(command) || args.includes("--help") || args.includes("-h")) {
     console.log(help);
     return 0;

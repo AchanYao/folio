@@ -12,6 +12,7 @@ export const agentErrors = {
   "agent.stage_token_modify_own_task": { zh: "阶段令牌只能修改自己的任务。", en: "A stage token can only modify its own task." },
   "agent.stage_token_events": { zh: "阶段令牌不能读取事件流。", en: "Stage tokens cannot read the event stream." },
   "agent.stage_token_evidence": { zh: "阶段令牌只能为自己的阶段运行提交证据。", en: "A stage token can only submit evidence for its own stage run." },
+  "agent.stage_token_comment": { zh: "阶段令牌只能以自己的任务和阶段运行身份发表评论。", en: "A stage token can only post comments for its own task and stage run." },
   "agent.stage_token_deliver": { zh: "阶段令牌只能交付自己的阶段运行。", en: "An agent can only deliver its own stage run." },
   "agent.auto_send_back_run_only": { zh: "只有阶段令牌可以自动打回。", en: "Only stage tokens can send back automatically." },
   "agent.status_forbidden": { zh: "代理不能改任务状态，也不能把自己标成完成。", en: "An agent cannot change task status or mark itself done." },
@@ -26,6 +27,18 @@ export const agentErrors = {
   "agent.run_id_required": { zh: "runId 必须是非空字符串。", en: "runId must be a non-empty string." },
   "agent.context_own_run": { zh: "阶段令牌只能按自己的运行读取首读上下文。", en: "A stage token can only read the first-read context for its own run." },
   "agent.evidence_stage_run_invalid": { zh: "证据字段 stageRunId 不合法。", en: "The stageRunId evidence field is invalid." },
+  "agent.stage_context_invalid": {
+    zh: "阶段上下文不合法、不完整或与请求体冲突。请成对提供合法且属于本任务的 sourceTaskId 与 sourceStageRunId（或 x-folio-task-id 与 x-folio-stage-run-id 请求头）。",
+    en: "Stage context is invalid, incomplete, or conflicts with the request body. Provide a valid matching pair of sourceTaskId and sourceStageRunId (or x-folio-task-id and x-folio-stage-run-id headers) belonging to this task.",
+  },
+  "agent.cross_task_attribution_required": {
+    zh: "检测到跨任务阶段上下文（来源任务 {sourceTaskId}，目标任务 {taskId}）。请显式传入 stageRunId（null 表示不归属阶段，或目标任务的合法 stageRunId）；若 scope 为 stage，还须显式传入目标任务的 scopeStageId。",
+    en: "Cross-task stage context detected (source task {sourceTaskId}, target task {taskId}). Pass stageRunId explicitly (null for unattributed, or a valid stageRunId on the target task); when scope is \"stage\", also pass the target task's scopeStageId explicitly.",
+  },
+  "agent.cross_stage_attribution_required": {
+    zh: "目标阶段（{scopeStageId}）与当前阶段上下文（{sourceStageId}）不一致。请显式传入 stageRunId（当前阶段运行、目标阶段运行，或 null 表示不归属阶段）。",
+    en: "Target stage ({scopeStageId}) does not match the current stage context ({sourceStageId}). Pass stageRunId explicitly (the current stage run, the target stage run, or null for unattributed).",
+  },
   "agent.limit_range": { zh: "limit 必须是 1 到 100 的整数。", en: "limit must be an integer from 1 to 100." },
   "agent.full_boolean": { zh: "full 必须是布尔值。", en: "full must be true or false." },
   "agent.include_omitted_boolean": { zh: "includeOmitted 必须是布尔值。", en: "includeOmitted must be true or false." },

@@ -5,6 +5,7 @@ import { renderError } from "@shared/errors.js";
 import type { FolioActor, FolioVariables } from "../../actors.js";
 import type { AdminOptions } from "./admin.js";
 import { callTool } from "./mcp-handlers.js";
+import { extractStageContextHeaders } from "./stage-attribution.js";
 import { adminDispatchAllowed, runDispatchAllowed } from "./dispatch-access.js";
 import { toolSchema } from "./mcp-schemas.js";
 import { ExternalHttpError, HttpError, httpError } from "../../errors.js";
@@ -182,7 +183,8 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
             outcome = "denied";
             return c.json({ jsonrpc: "2.0", id, result: toolError(403, "forbidden", renderError("agent.tool_forbidden", "en")) });
           }
-          const payload = await callTool(opts, actor, name, args, name === "deliver_stage" ? responseFinished(c.env) : undefined);
+          const contextHeaders = extractStageContextHeaders((headerName) => c.req.header(headerName));
+          const payload = await callTool(opts, actor, name, args, name === "deliver_stage" ? responseFinished(c.env) : undefined, contextHeaders);
           outcome = "ok";
           return c.json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(payload) }] } });
         } finally {

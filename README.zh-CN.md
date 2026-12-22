@@ -303,6 +303,21 @@ npm run desk -- tasks submit --id tsk_... --note "请验收"
 FOLIO_BASE_URL=http://127.0.0.1:47321 FOLIO_TOKEN=desk_... npm run mcp
 ```
 
+需要无守护进程的单次 HTTP MCP 调用（包括关闭 Folio MCP 注入的宿主机）时，可使用 `folio tool`：
+
+```bash
+folio tool list [--json]
+folio tool info <toolName>
+folio tool call <toolName> [<jsonArgs>]
+printf '{"taskId":"tsk_...","body":"..."}' | folio tool call add_comment
+```
+
+`folio tool` 与 `folio attachment` 复用同一套凭据优先级（`FOLIO_BASE_URL` / `FOLIO_TOKEN`，或 `~/.config/folio/config.json` / `FOLIO_CONFIG_PATH`；当进程已有 `FOLIO_TASK_ID` 或 `FOLIO_STAGE_RUN_ID` 且未注入 `FOLIO_TOKEN` 时，成对读取配置文件里的 `baseUrl` 与 `token`），拒绝跟随重定向并脱敏已知令牌。每次 `folio tool call` 现场读取 `FOLIO_TASK_ID` 与 `FOLIO_STAGE_RUN_ID`，按非空值附带 `x-folio-task-id` 与 `x-folio-stage-run-id` 请求头，且不篡改 `args.taskId`。管理令牌调用 `add_comment` / `POST /api/agent/v1/tasks/:id/comments` 或 `add_evidence` / `POST /api/agent/v1/tasks/:id/evidences` 时：
+
+- 同任务同阶段调用会自动记录所属 `stageRunId`（并对已确认同会话复用做归一化），`scope: "stage"` 评论默认绑定该阶段。
+- 跨任务调用（上下文任务与目标 `taskId` 不同）或同任务跨阶段评论（`scope: "stage"` 指向其他阶段）若未显式传入 `stageRunId` 会直接返回 `400 bad_field`（传 `null` 表示不归属阶段，或传目标任务合法 `stageRunId`；`scope: "stage"` 且 `stageRunId: null` 时须同时显式传 `scopeStageId`）。
+- 未携带阶段上下文头或 `sourceTaskId` / `sourceStageRunId` 的外部调用保持不归属（`stageRunId: null`）；阶段令牌（`folio_run_`）始终忽略上下文头，显式传不匹配的 `stageRunId`、`sourceStageRunId` 或 `sourceTaskId` 一律返回 `403 forbidden`。
+
 ### 已弃用的遗留兼容入口
 
 以下兼容入口已弃用，会输出非破坏性警告（CLI/MCP 写 stderr，路由返回 HTTP 弃用响应头），并将在至少一个版本周期后由独立任务移除：

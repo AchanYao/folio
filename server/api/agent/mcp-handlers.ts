@@ -28,6 +28,7 @@ import {
   requireTaskAccess,
 } from "./ops.js";
 import { assertToolArgs } from "./mcp-schemas.js";
+import type { StageContextHeaders } from "./stage-attribution.js";
 import { presentAgentConnections } from "./connections.js";
 import { ingestFromBody } from "../../domain/events.js";
 import { buildInbox } from "../../domain/inbox.js";
@@ -70,7 +71,14 @@ import {
   saveModelSwitchConfig,
 } from "../../model-switch.js";
 
-export async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets }, actor: FolioActor, name: string, args: Record<string, unknown>, deliveryResponse?: Promise<boolean>): Promise<unknown> {
+export async function callTool(
+  opts: AdminOptions & { secrets: ConnectionSecrets },
+  actor: FolioActor,
+  name: string,
+  args: Record<string, unknown>,
+  deliveryResponse?: Promise<boolean>,
+  contextHeaders?: StageContextHeaders,
+): Promise<unknown> {
   if (name === "reject_stage" && actor.kind === "run") {
     taskIdOf(actor, args);
     await opts.engine.rejectByRunToken(actor, { reason: args.reason, nextAction: args.nextAction, targetStageId: args.targetStageId });
@@ -111,7 +119,7 @@ export async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets
     return linkedTaskContext(opts.store, actor, taskIdOf(actor, args), linkedTaskId, args.mode);
   }
   if (name === "add_comment") {
-    const result = addTaskComment(opts.store, actor, taskIdOf(actor, args), args, [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()]);
+    const result = addTaskComment(opts.store, actor, taskIdOf(actor, args), args, [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()], contextHeaders);
     return { comment: presentComment(result.comment) };
   }
   if (name === "update_comment_status") {
@@ -124,7 +132,7 @@ export async function callTool(opts: AdminOptions & { secrets: ConnectionSecrets
     };
   }
   if (name === "add_artifact") return addArtifact(opts.store, actor, taskIdOf(actor, args), args);
-  if (name === "add_evidence") return addEvidenceForActor(opts.store, actor, taskIdOf(actor, args), args, opts.bridge.knownSecrets());
+  if (name === "add_evidence") return addEvidenceForActor(opts.store, actor, taskIdOf(actor, args), args, opts.bridge.knownSecrets(), contextHeaders);
   if (name === "deliver_stage") return { task: presentTask(await deliverForActor(opts.store, opts.engine, actor, taskIdOf(actor, args), args, deliveryResponse)) };
   if (name === "wait_for_task_events") return opts.engine.declareStageWait(taskIdOf(actor, args), workflowActor(actor), args);
   if (name === "spawn_child_tasks") return opts.engine.spawnChildTasks(taskIdOf(actor, args), workflowActor(actor), args);

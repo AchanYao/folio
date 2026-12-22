@@ -46,6 +46,7 @@ async function setup(comments: CommentDto[], options: {
   commentStageIds?: string[];
   currentStageId?: string | null;
   runs?: Array<{ id: string; taskStageId: string }>;
+  stages?: Stage[];
 } = {}) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   localStorage.setItem(LANGUAGE_STORAGE_KEY, "zh-CN");
@@ -56,7 +57,7 @@ async function setup(comments: CommentDto[], options: {
   document.body.append(host);
   root = createRoot(host);
   await act(async () => root?.render(<LanguageProvider><ActivityPanel
-    taskId={taskId} comments={comments} stages={stages}
+    taskId={taskId} comments={comments} stages={options.stages ?? stages}
     commentStageIds={options.commentStageIds ?? ["stg_1", "stg_2"]}
     runs={options.runs ?? []} currentStageId={options.currentStageId ?? null}
     readOnly={options.readOnly} onChanged={() => undefined}
@@ -354,4 +355,81 @@ it("falls back to the current active eligible stage and never prefills an inelig
   await click(buttonByText(document.querySelector('[data-comment-id="c_human"]')!, "提问"));
   expect(empty.value).toBe("");
   expect(document.querySelectorAll(".comment-mention-overlay [data-stage-id]")).toHaveLength(0);
+});
+
+it("auto-prefills the original stage during delay/human_only for attributed admin comments and leaves unbound comments empty", async () => {
+  const attributed = comment({
+    id: "c_attr",
+    seq: 1,
+    ref: "#C1",
+    actorType: "agent",
+    actorName: "Admin-CLI",
+    body: "审查发现需要调整的一处细节。",
+    scope: "stage",
+    scopeStageId: "stg_2",
+    stageRunId: "run_2",
+    items: [{ id: "1", text: "补齐回归断言", kind: "question", status: "open", resolvedBy: null, resolvedAt: null, resolvedByCommentId: null }],
+    createdAt: "2026-06-01T10:01:00.000Z",
+  });
+  const unbound = comment({
+    id: "c_unbound",
+    seq: 2,
+    ref: "#C2",
+    actorType: "agent",
+    actorName: "External-CLI",
+    body: "历史或外部未绑定评论。",
+    scope: "task",
+    scopeStageId: null,
+    stageRunId: null,
+    createdAt: "2026-06-01T10:02:00.000Z",
+  });
+
+  for (const currentStageId of ["stg_delay", "stg_human"]) {
+    const waitingStages: Stage[] = [
+      { id: "stg_1", name: "实现", kind: "agent", position: 0, status: "delivered" },
+      { id: "stg_2", name: "复核", kind: "agent", position: 1, status: "delivered" },
+      { id: "stg_delay", name: "观察窗", kind: "delay", position: 2, status: currentStageId === "stg_delay" ? "active" : "delivered" },
+      { id: "stg_human", name: "人工确认", kind: "human_only", position: 3, status: currentStageId === "stg_human" ? "active" : "pending" },
+    ];
+    await act(async () => root?.unmount());
+    document.body.replaceChildren();
+    await setup([attributed, unbound], {
+      stages: waitingStages,
+      currentStageId,
+      commentStageIds: ["stg_1", "stg_2"],
+      runs: [{ id: "run_2", taskStageId: "stg_2" }],
+    });
+    const attrCard = document.querySelector<HTMLElement>('[data-comment-id="c_attr"]')!;
+    const textarea = composer();
+
+    // Question action
+    await click(buttonByText(attrCard, "提问"));
+    expect(textarea.value).toBe("@#2 复核 ");
+
+    // Change request action
+    await click(buttonByText(attrCard, "要求修改"));
+    expect(textarea.value).toBe("@#2 复核 ");
+    expect(document.querySelector<HTMLSelectElement>(".comment-intent-field select")?.value).toBe("change_request");
+
+    // Item follow action
+    const itemFollow = buttonByText(attrCard.querySelector(".comment-item-actions")!, "提问");
+    expect(itemFollow).toBeTruthy();
+    await click(itemFollow);
+    expect(textarea.value).toBe("@#2 复核 ");
+    expect(document.querySelector(".comment-follow-banner")?.textContent).toContain("#C1.1");
+
+    // Text selection follow action
+    const textNode = markdownTextNode("c_attr");
+    selectionStub(textNode, "需要调整");
+    await fireSelection();
+    await click(buttonByText(document.querySelector(".comment-selection-bar")!, "要求修改"));
+    expect(textarea.value).toBe("> 需要调整\n\n@#2 复核 ");
+
+    // Cancel and follow unbound comment: must NOT prefill during delay/human_only
+    await click(buttonByText(document.querySelector(".comment-follow-banner")!, "取消跟进"));
+    expect(textarea.value).toBe("");
+    await click(buttonByText(document.querySelector('[data-comment-id="c_unbound"]')!, "提问"));
+    expect(textarea.value).toBe("");
+    expect(document.querySelectorAll(".comment-mention-overlay [data-stage-id]")).toHaveLength(0);
+  }
 });

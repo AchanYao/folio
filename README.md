@@ -305,6 +305,21 @@ The stdin JSON-RPC adapter advertises the tool list returned by Folio. A stage t
 FOLIO_BASE_URL=http://127.0.0.1:47321 FOLIO_TOKEN=desk_... npm run mcp
 ```
 
+For single-shot HTTP MCP calls without a background daemon (including on hosts where Folio MCP injection is disabled), use `folio tool`:
+
+```bash
+folio tool list [--json]
+folio tool info <toolName>
+folio tool call <toolName> [<jsonArgs>]
+printf '{"taskId":"tsk_...","body":"..."}' | folio tool call add_comment
+```
+
+`folio tool` reuses the same credential precedence as `folio attachment` (`FOLIO_BASE_URL` / `FOLIO_TOKEN`, or `~/.config/folio/config.json` / `FOLIO_CONFIG_PATH`; when `FOLIO_TASK_ID` or `FOLIO_STAGE_RUN_ID` is set without `FOLIO_TOKEN`, it reads `baseUrl` and `token` as a pair from the config file), rejects redirects, and redacts known tokens from output. On each `folio tool call`, it reads `FOLIO_TASK_ID` and `FOLIO_STAGE_RUN_ID` from the current process environment and attaches `x-folio-task-id` and `x-folio-stage-run-id` without mutating `args.taskId`. When an admin token calls `add_comment` / `POST /api/agent/v1/tasks/:id/comments` or `add_evidence` / `POST /api/agent/v1/tasks/:id/evidences`:
+
+- Same-task, same-stage calls automatically record the calling `stageRunId` (normalized across confirmed same-session reuse) and default `scope: "stage"` comments to that stage.
+- Cross-task calls (context task differs from target `taskId`) and same-task cross-stage comments (`scope: "stage"` targeting another stage) return `400 bad_field` unless `stageRunId` is passed explicitly (`null` for unattributed, or a valid run ID on the target task; `scope: "stage"` with `stageRunId: null` also requires `scopeStageId`).
+- External callers without stage context headers or `sourceTaskId` / `sourceStageRunId` stay unattributed (`stageRunId: null`); stage tokens (`folio_run_`) always ignore context headers and return `403 forbidden` on mismatched `stageRunId`, `sourceStageRunId`, or `sourceTaskId`.
+
 ### Deprecated legacy entries
 
 These compatibility entries are deprecated, emit a non-destructive warning (stderr for CLI/MCP, HTTP headers for routes), and will be removed in a separate task after at least one release cycle:
