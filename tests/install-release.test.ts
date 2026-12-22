@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { isolateInstallEnv } from "./install-isolated-env.js";
 
 const exec = promisify(execFile);
 const unsupportedPlatform = process.platform !== "darwin" && process.platform !== "linux";
@@ -100,26 +101,27 @@ function fixtureEnv(extra: Record<string, string | undefined> = {}): NodeJS.Proc
     '#!/bin/sh\nif [ "$1" = run ]; then mkdir -p dist/client && printf fixture > dist/client/index.html; fi\n',
     { mode: 0o755 },
   );
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    HOME: root,
-    PATH: `${fakeBin}:${shell}`,
-    NODE_PATH: path.join(source, "node_modules"),
-    FOLIO_INSTALL_DIR: installDir,
-    FOLIO_BIN_DIR: binDir,
-    FOLIO_GITHUB_BASE_URL: baseUrl,
-    FOLIO_SKIP_PASEO_SETUP: "1",
-  };
-  delete env.FOLIO_SOURCE_DIR;
-  delete env.FOLIO_ARCHIVE_URL;
-  delete env.FOLIO_VERSION;
-  delete env.FOLIO_REF;
-  delete env.FOLIO_RELEASES_LATEST_URL;
-  for (const [k, v] of Object.entries(extra)) {
-    if (v === undefined) delete env[k];
-    else env[k] = v;
-  }
-  return env;
+  return isolateInstallEnv(
+    process.env,
+    {
+      HOME: root,
+      PATH: `${fakeBin}:${shell}`,
+      NODE_PATH: path.join(source, "node_modules"),
+      FOLIO_INSTALL_DIR: installDir,
+      FOLIO_BIN_DIR: binDir,
+      FOLIO_GITHUB_BASE_URL: baseUrl,
+      FOLIO_SKIP_PASEO_SETUP: "1",
+      ...extra,
+    },
+    [
+      "FOLIO_REPO",
+      "FOLIO_SOURCE_DIR",
+      "FOLIO_ARCHIVE_URL",
+      "FOLIO_VERSION",
+      "FOLIO_REF",
+      "FOLIO_RELEASES_LATEST_URL",
+    ],
+  );
 }
 
 async function runInstaller(extra: Record<string, string | undefined> = {}) {

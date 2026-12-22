@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { isolateInstallEnv } from "./install-isolated-env.js";
 
 const exec = promisify(execFile);
 const unsupportedPlatform = process.platform !== "darwin" && process.platform !== "linux";
@@ -26,9 +27,17 @@ beforeEach(() => {
   mkdirSync(cwd);
   mkdirSync(bin);
   stopRequired = false;
-  env = { ...process.env, HOME: root, PATH: shell, FOLIO_SOURCE_DIR: source, FOLIO_INSTALL_DIR: install,
-    FOLIO_BIN_DIR: bin, DESK_DATA_DIR: path.join(root, "private-site"), DESK_BIND: "127.0.0.1", DESK_DEMO: "0",
-    FOLIO_SKIP_PASEO_SETUP: "1" };
+  env = isolateInstallEnv(process.env, {
+    HOME: root,
+    PATH: shell,
+    FOLIO_SOURCE_DIR: source,
+    FOLIO_INSTALL_DIR: install,
+    FOLIO_BIN_DIR: bin,
+    DESK_DATA_DIR: path.join(root, "private-site"),
+    DESK_BIND: "127.0.0.1",
+    DESK_DEMO: "0",
+    FOLIO_SKIP_PASEO_SETUP: "1",
+  });
 });
 
 afterEach(async () => {
