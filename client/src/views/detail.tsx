@@ -23,6 +23,7 @@ import { CostCard } from "./detail/cost-card";
 import { DecisionPanel } from "./detail/decision-panel";
 import { buildDetailView } from "./detail/detail-view";
 import { FilesPanel } from "./detail/files";
+import { HtmlPreviewDialog } from "./detail/html-preview-dialog";
 import type { BoardReviewBridge } from "@/features/board/use-board-review";
 import { InboxChrome, InboxContext, InboxLeaveDialog, ReviewChrome, ReviewContext } from "./detail/inbox-chrome";
 import { childProgressBreakdown, LinksPanel } from "./detail/links";
@@ -78,6 +79,8 @@ export function TaskDetail({
   const [commentFocusTick, setCommentFocusTick] = useState(0);
   const [entityFocus, setEntityFocus] = useState<{ kind: CommentEntityRefKind; id: string; tick: number } | null>(null);
   const [lightbox, setLightbox] = useState<LightboxOpenRequest | null>(null);
+  const [htmlPreviewId, setHtmlPreviewId] = useState<string | null>(null);
+  const [goneAttachmentIds, setGoneAttachmentIds] = useState<Set<string>>(() => new Set());
   const [jumpComment, setJumpComment] = useState<{ commentId: string; tick: number } | null>(null);
   const entityFocusTimer = useRef<number | null>(null);
   const entityFocusTickRef = useRef(0);
@@ -100,6 +103,8 @@ export function TaskDetail({
   useEffect(() => {
     setEntityFocus(null);
     setLightbox(null);
+    setHtmlPreviewId(null);
+    setGoneAttachmentIds(new Set());
     setJumpComment(null);
     if (entityFocusTimer.current !== null) {
       window.clearTimeout(entityFocusTimer.current);
@@ -416,6 +421,7 @@ export function TaskDetail({
             externalFocusTick={commentFocusTick}
             externalJumpComment={jumpComment}
             onOpenLightbox={setLightbox}
+            onOpenHtmlPreview={setHtmlPreviewId}
             onNavigateEntity={navigateEntity}
             onDirtyChange={setActivityDirty}
             onChanged={onChanged}
@@ -431,7 +437,9 @@ export function TaskDetail({
               ? { kind: entityFocus.kind, id: entityFocus.id, tick: entityFocus.tick }
               : null}
             annotationStatsByAttachment={annotationStatsByAttachment}
+            goneIds={goneAttachmentIds}
             onOpenLightbox={(attachmentId) => setLightbox({ attachmentId, sourceCommentId: null })}
+            onOpenHtmlPreview={setHtmlPreviewId}
             onChanged={onChanged}
           />
         ) : null}
@@ -476,6 +484,24 @@ export function TaskDetail({
           }}
         />
       ) : null}
+      {htmlPreviewId ? (() => {
+        const htmlAttachment = data.attachments.find((item) => item.id === htmlPreviewId) ?? null;
+        return htmlAttachment ? (
+          <HtmlPreviewDialog
+            taskId={task.id}
+            attachment={htmlAttachment}
+            onClose={() => setHtmlPreviewId(null)}
+            onStorageSwitched={(id) => {
+              setGoneAttachmentIds((current) => {
+                if (current.has(id)) return current;
+                const next = new Set(current);
+                next.add(id);
+                return next;
+              });
+            }}
+          />
+        ) : null;
+      })() : null}
       {leaveDialog}
     </div>
   );

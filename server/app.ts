@@ -140,6 +140,7 @@ function metricRoute(c: Context<AppEnv>): string {
 
 function mountClient(app: Hono<AppEnv>, clientDir: string): void {
   const root = path.resolve(clientDir);
+  const index = path.join(root, "index.html");
   app.get("*", (c) => {
     const pathname = c.req.path;
     if (pathname === "/api" || pathname.startsWith("/api/") || pathname === "/health") return c.notFound();
@@ -147,16 +148,20 @@ function mountClient(app: Hono<AppEnv>, clientDir: string): void {
     const relative = path.relative(root, file);
     if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return c.notFound();
     if (existsSync(file) && statSync(file).isFile()) {
-      return c.body(readFileSync(file), 200, { "content-type": contentType(file) });
+      const mime = contentType(file);
+      const headers: Record<string, string> = { "content-type": mime };
+      if (file === index || mime.startsWith("text/html")) {
+        headers["Content-Security-Policy"] = "frame-src 'none'";
+      }
+      return c.body(readFileSync(file), 200, headers);
     }
-    const index = path.join(root, "index.html");
     if (!existsSync(index)) {
       const language = browserLanguage(c.req.header("Accept-Language"));
       const message = language === "zh-CN" ? "还没有构建前端。先运行 npm run build，或用 npm run dev。"
         : "The front end has not been built. Run npm run build first, or use npm run dev.";
       return c.text(message, 503, { "Content-Language": language, Vary: "Accept-Language" });
     }
-    return c.html(readFileSync(index, "utf8"));
+    return c.html(readFileSync(index, "utf8"), 200, { "Content-Security-Policy": "frame-src 'none'" });
   });
 }
 

@@ -54,6 +54,7 @@ export type CommentCardProps = {
   runIdSet?: ReadonlySet<string>;
   annotationStatsByAttachment?: ReadonlyMap<string, AttachmentAnnotationStats>;
   onOpenLightbox?: (request: LightboxOpenRequest) => void;
+  onOpenHtmlPreview?: (attachmentId: string) => void;
   onNavigateEntity?: (ref: CommentEntityRefDto) => void;
 };
 
@@ -96,6 +97,7 @@ export function CommentCard({
   runIdSet = EMPTY_STRINGS,
   annotationStatsByAttachment = EMPTY_STATS,
   onOpenLightbox,
+  onOpenHtmlPreview,
   onNavigateEntity,
 }: CommentCardProps) {
   const language = useLanguage();
@@ -209,6 +211,7 @@ export function CommentCard({
           runIdSet={runIdSet}
           annotationStatsByAttachment={annotationStatsByAttachment}
           onOpenLightbox={onOpenLightbox}
+          onOpenHtmlPreview={onOpenHtmlPreview}
           onNavigateEntity={onNavigateEntity}
         />
       ) : null}

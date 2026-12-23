@@ -16,6 +16,8 @@ import {
   PREVIEW_MIME,
   attachmentUrl,
   downloadOrOpenAttachment,
+  isHtmlAttachment,
+  normalizeMimeType,
 } from "./attachment-media";
 import type { AttachmentAnnotationStats } from "./comment-attachments-view";
 
@@ -27,7 +29,9 @@ export function FilesPanel({
   readOnly = false,
   focusedEntity = null,
   annotationStatsByAttachment,
+  goneIds,
   onOpenLightbox,
+  onOpenHtmlPreview,
 }: {
   taskId: string;
   attachments: AttachmentDto[];
@@ -36,7 +40,9 @@ export function FilesPanel({
   readOnly?: boolean;
   focusedEntity?: { kind: "artifact" | "attachment"; id: string; tick: number } | null;
   annotationStatsByAttachment?: ReadonlyMap<string, AttachmentAnnotationStats>;
+  goneIds?: ReadonlySet<string>;
   onOpenLightbox?: (attachmentId: string) => void;
+  onOpenHtmlPreview?: (attachmentId: string) => void;
 }) {
   const language = useLanguage();
   const t = useTranslator();
@@ -147,7 +153,9 @@ export function FilesPanel({
       {error ? <p className="note bad">{display(error, language)}</p> : null}
       {attachments.length === 0 ? <p className="tiny">{t("noFileAttachmentsYet")}</p> : attachments.map((item) => {
         const isImage = IMAGE_MIME[item.mimeType] === true;
-        const preview = PREVIEW_MIME[item.mimeType] === true;
+        const isHtml = isHtmlAttachment(item);
+        const isGone = gone[item.id] === true || goneIds?.has(item.id) === true;
+        const preview = (isHtml && Boolean(onOpenHtmlPreview)) || PREVIEW_MIME[normalizeMimeType(item.mimeType)] === true;
         const stats = annotationStatsByAttachment?.get(item.id);
         const focused = focusedEntity?.kind === "attachment" && focusedEntity.id === item.id;
         return (
@@ -156,8 +164,8 @@ export function FilesPanel({
               <strong>{item.filename}</strong>
               <div className="tiny">{formatBytes(item.sizeBytes)} · {item.uploadedByName} · {formatWhen(item.createdAt, language)} · {item.mimeType}</div>
             </div>
-            {gone[item.id] ? <p className="note bad">{t("attachmentOnPreviousBackend")}</p> : null}
-            {isImage && !gone[item.id] ? (
+            {isGone ? <p className="note bad">{t("attachmentOnPreviousBackend")}</p> : null}
+            {isImage && !isGone ? (
               <AuthenticatedAttachmentThumb
                 href={attachmentUrl(taskId, item.id, true)}
                 alt={item.filename}
@@ -177,8 +185,9 @@ export function FilesPanel({
                   size="sm"
                   variant="outline"
                   onClick={() => {
-                    if (isImage && onOpenLightbox && !gone[item.id]) onOpenLightbox(item.id);
-                    else void openAttachment(item.id, item.filename, true);
+                    if (isHtml && onOpenHtmlPreview) onOpenHtmlPreview(item.id);
+                    else if (isImage && onOpenLightbox && !isGone) onOpenLightbox(item.id);
+                    else if (!isHtml) void openAttachment(item.id, item.filename, true);
                   }}
                 >
                   {t("preview")}

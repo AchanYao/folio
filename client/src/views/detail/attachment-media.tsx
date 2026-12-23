@@ -24,8 +24,20 @@ export const PREVIEW_MIME: Record<string, true> = {
   "application/pdf": true,
 };
 
+const HTML_FILENAME_RE = /\.html?$/i;
+
+export function normalizeMimeType(mimeType: string): string {
+  return mimeType.split(";")[0]?.trim().toLowerCase() ?? "";
+}
+
 export function isImageMime(mimeType: string): boolean {
   return isPreviewableImageMime(mimeType);
+}
+
+export function isHtmlAttachment(attachment: { filename: string; mimeType: string }): boolean {
+  const mime = normalizeMimeType(attachment.mimeType);
+  if (mime === "text/html") return true;
+  return mime === "application/octet-stream" && HTML_FILENAME_RE.test(attachment.filename);
 }
 
 export function attachmentUrl(taskId: string, attachmentId: string, inline = false): string {
@@ -56,6 +68,13 @@ export async function downloadOrOpenAttachment(
     });
     const failed = await attachmentFailure(response);
     if (failed) return failed;
+    if (inline) {
+      const responseMime = normalizeMimeType(response.headers.get("content-type") ?? "");
+      if (!responseMime || PREVIEW_MIME[responseMime] !== true) {
+        void response.body?.cancel().catch(() => {});
+        return { storage: false, message: message("attachmentInlineBlocked") };
+      }
+    }
     const blob = await response.blob();
     const url = URL.createObjectURL(blob);
     if (inline) {

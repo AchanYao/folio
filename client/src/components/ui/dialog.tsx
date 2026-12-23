@@ -4,6 +4,7 @@ export function Dialog({
   open,
   onOpenChange,
   title,
+  titleTooltip,
   titleExtra,
   description,
   children,
@@ -15,6 +16,7 @@ export function Dialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
+  titleTooltip?: string;
   titleExtra?: ReactNode;
   description?: string;
   children: ReactNode;
@@ -30,11 +32,11 @@ export function Dialog({
         <DialogPrimitive.Content lang={lang} {...(description ? {} : { "aria-describedby": undefined })} className={className ? `dialog-content ${className}` : "dialog-content"} onOpenAutoFocus={onOpenAutoFocus} onCloseAutoFocus={onCloseAutoFocus}>
           {titleExtra ? (
             <div className="dialog-header-row">
-              <DialogPrimitive.Title className="dialog-title">{title}</DialogPrimitive.Title>
+              <DialogPrimitive.Title className="dialog-title" title={titleTooltip}>{title}</DialogPrimitive.Title>
               {titleExtra}
             </div>
           ) : (
-            <DialogPrimitive.Title className="dialog-title">{title}</DialogPrimitive.Title>
+            <DialogPrimitive.Title className="dialog-title" title={titleTooltip}>{title}</DialogPrimitive.Title>
           )}
           {description ? <DialogPrimitive.Description className="dialog-desc">{description}</DialogPrimitive.Description> : null}
           {children}

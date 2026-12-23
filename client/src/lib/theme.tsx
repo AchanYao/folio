@@ -22,6 +22,13 @@ function savedTheme(): Theme | null {
 
 const ThemeContext = createContext<{ theme: Theme; choose: (theme: Theme) => void } | null>(null);
 
+export function useTheme(): Theme {
+  const preference = useContext(ThemeContext);
+  if (preference) return preference.theme;
+  if (typeof document !== "undefined" && document.documentElement.dataset.theme === "dark") return "dark";
+  return "light";
+}
+
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [preference, setPreference] = useState(savedTheme);
   const [media] = useState(() => window.matchMedia?.(systemQuery));

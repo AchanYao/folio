@@ -19,7 +19,9 @@ import {
   PREVIEW_MIME,
   attachmentUrl,
   downloadOrOpenAttachment,
+  isHtmlAttachment,
   isImageMime,
+  normalizeMimeType,
   type LightboxOpenRequest,
   type ThumbOverlayBox,
 } from "./attachment-media";
@@ -44,6 +46,7 @@ export function CommentMediaAndRefs({
   runIdSet,
   annotationStatsByAttachment,
   onOpenLightbox,
+  onOpenHtmlPreview,
   onNavigateEntity,
 }: {
   taskId: string;
@@ -54,6 +57,7 @@ export function CommentMediaAndRefs({
   runIdSet: ReadonlySet<string>;
   annotationStatsByAttachment: ReadonlyMap<string, AttachmentAnnotationStats>;
   onOpenLightbox?: (request: LightboxOpenRequest) => void;
+  onOpenHtmlPreview?: (attachmentId: string) => void;
   onNavigateEntity?: (ref: CommentEntityRefDto) => void;
 }) {
   const t = useTranslator();
@@ -119,14 +123,25 @@ export function CommentMediaAndRefs({
 
           {fileAttachments.length > 0 || missingAttachmentIds.length > 0 ? (
             <div className="comment-media-files">
-              {fileAttachments.map((attachment) => (
+              {fileAttachments.map((attachment) => {
+                const isHtml = isHtmlAttachment(attachment);
+                const canPreview = (isHtml && Boolean(onOpenHtmlPreview)) || PREVIEW_MIME[normalizeMimeType(attachment.mimeType)] === true;
+                return (
                 <div key={attachment.id} className="comment-media-bar" data-attachment-id={attachment.id}>
                   <FileText size={13} aria-hidden="true" />
                   <span className="comment-media-bar-name">{attachment.filename}</span>
                   <span className="tiny">{formatBytes(attachment.sizeBytes)}</span>
                   <div className="comment-media-bar-actions">
-                    {PREVIEW_MIME[attachment.mimeType] ? (
-                      <Button type="button" size="sm" variant="ghost" onClick={() => void openOrDownload(attachment.id, attachment.filename, true)}>
+                    {canPreview ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          if (isHtml && onOpenHtmlPreview) onOpenHtmlPreview(attachment.id);
+                          else if (!isHtml) void openOrDownload(attachment.id, attachment.filename, true);
+                        }}
+                      >
                         {t("preview")}
                       </Button>
                     ) : null}
@@ -147,7 +162,8 @@ export function CommentMediaAndRefs({
                     ) : null}
                   </div>
                 </div>
-              ))}
+                );
+              })}
               {missingAttachmentIds.map((id) => (
                 <span key={id} className="comment-media-missing tiny" data-missing="true">
                   {t("commentAttachmentDeleted")} · <span className="mono">{id}</span>

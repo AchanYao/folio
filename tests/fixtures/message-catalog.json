@@ -293,8 +293,12 @@
     "Attachment deleted"
   ],
   "attachmentHelp": [
-    "单个文件不超过 25MB。图片可直接预览，文本和 PDF 在新标签打开。",
-    "Files are limited to 25 MB each. Preview images here, or open text and PDFs in a new tab."
+    "单个文件不超过 25MB。图片与 HTML 可在弹窗内安全预览，文本和 PDF 在新标签打开。",
+    "Files are limited to 25 MB each. Preview images and HTML safely in a dialog, or open text and PDFs in a new tab."
+  ],
+  "attachmentInlineBlocked": [
+    "该文件类型不允许在新标签页直接打开，请下载原文件查看。",
+    "This file type cannot be opened directly in a new tab. Download the original file instead."
   ],
   "attachmentOnPreviousBackend": [
     "该附件存于旧存储后端，当前不可访问",
@@ -2963,6 +2967,54 @@
   "hostsTab": [
     "宿主机 ({0})",
     "Hosts ({0})"
+  ],
+  "htmlPreviewEmpty": [
+    "该 HTML 文件内容为空，暂无可预览内容。",
+    "This HTML file is empty and has nothing to preview."
+  ],
+  "htmlPreviewFrameTitle": [
+    "{0}（沙箱预览）",
+    "{0} (sandboxed preview)"
+  ],
+  "htmlPreviewInvalidText": [
+    "无法解码此 HTML 文件（非有效 UTF-8 文本或包含二进制内容），请下载原文件查看。",
+    "This HTML file could not be decoded (invalid UTF-8 or binary content). Download the original file to view it."
+  ],
+  "htmlPreviewLoading": [
+    "正在准备沙箱预览…",
+    "Preparing sandboxed preview…"
+  ],
+  "htmlPreviewMobileFit": [
+    "自适应屏宽",
+    "Fit to screen"
+  ],
+  "htmlPreviewSandboxed": [
+    "沙箱预览",
+    "Sandboxed"
+  ],
+  "htmlPreviewTooLarge": [
+    "文件大小 {0} 超过 2 MB 沙箱预览上限，请下载原文件查看。",
+    "File size {0} exceeds the 2 MB sandboxed preview limit. Download the original file to view it."
+  ],
+  "htmlPreviewViewport": [
+    "预览视口宽度",
+    "Preview viewport width"
+  ],
+  "htmlPreviewViewportDesktop": [
+    "桌面",
+    "Desktop"
+  ],
+  "htmlPreviewViewportFit": [
+    "自适应",
+    "Fit"
+  ],
+  "htmlPreviewViewportNarrow": [
+    "窄屏",
+    "Narrow"
+  ],
+  "htmlPreviewViewportTablet": [
+    "平板",
+    "Tablet"
   ],
   "human": [
     "人",

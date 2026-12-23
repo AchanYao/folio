@@ -82,6 +82,7 @@ export function ActivityPanel({
   externalFocusTick = 0,
   externalJumpComment = null,
   onOpenLightbox,
+  onOpenHtmlPreview,
   onNavigateEntity,
   onDirtyChange,
   onChanged,
@@ -100,6 +101,7 @@ export function ActivityPanel({
   externalFocusTick?: number;
   externalJumpComment?: { commentId: string; tick: number } | null;
   onOpenLightbox?: (request: LightboxOpenRequest) => void;
+  onOpenHtmlPreview?: (attachmentId: string) => void;
   onNavigateEntity?: (ref: CommentEntityRefDto) => void;
   onDirtyChange?: (dirty: boolean) => void;
   onChanged: () => void;
@@ -561,6 +563,7 @@ export function ActivityPanel({
                   onJump={(parentId, itemId) => locateTarget(parentId, itemId)}
                   onSectionJump={locateSection}
                   onOpenLightbox={onOpenLightbox}
+                  onOpenHtmlPreview={onOpenHtmlPreview}
                   onNavigateEntity={onNavigateEntity}
                 />
               );
