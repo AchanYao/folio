@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { rolePromptHash } from "../server/roles.js";
 import type { RoleDto } from "../shared/dto/role.js";
+import { formatStageRolePrompt } from "../shared/system-prompt-support.js";
 import type { OpenedFolio } from "../server/open.js";
 import { authed, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, FakeSession, login, withStoredVersion } from "./helpers.js";
 
@@ -82,8 +83,11 @@ describe("role runtime systemPrompt injection, fallback, 429 matrix, and agent r
 
     expect(desk.session.creates).toHaveLength(1);
     const firstCreate = desk.session.creates[0]!.options;
-    expect(firstCreate.systemPrompt).toBe("HOST RULES\n\nROLE RULES");
+    const expectedFrame = formatStageRolePrompt("Implementer", "ROLE RULES");
+    expect(firstCreate.systemPrompt).toBe(`HOST RULES\n\n${expectedFrame}`);
+    expect(firstCreate.systemPrompt).not.toContain(role.id);
     expect(firstCreate.prompt).not.toContain("Role instructions:");
+    expect(firstCreate.prompt).not.toContain("<stage-role");
     expect(firstCreate.prompt).not.toContain("ROLE RULES");
 
     const run1 = desk.store.runs.listStageRuns(task.id)[0]!;
@@ -129,8 +133,11 @@ describe("role runtime systemPrompt injection, fallback, 429 matrix, and agent r
     // Host prompt stays in systemPrompt alone; never copied into prompt
     expect(createOpts.systemPrompt).toBe("HOST ONLY");
     expect(createOpts.prompt).not.toContain("HOST ONLY");
-    // Role prompt sits between first-read instruction and Stage instructions
-    const roleIdx = createOpts.prompt.indexOf(`Role instructions:\n${chineseRolePrompt}`);
+    // Role prompt uses the shared closed frame between first-read instruction and Stage instructions
+    const expectedFrame = formatStageRolePrompt("Reviewer", chineseRolePrompt);
+    expect(createOpts.prompt).not.toContain("Role instructions:");
+    expect(createOpts.prompt).not.toContain(role.id);
+    const roleIdx = createOpts.prompt.indexOf(expectedFrame);
     const stageIdx = createOpts.prompt.indexOf("Stage instructions:\nCheck diff carefully.");
     expect(roleIdx).toBeGreaterThan(0);
     expect(stageIdx).toBeGreaterThan(roleIdx);
@@ -315,7 +322,9 @@ describe("role runtime systemPrompt injection, fallback, 429 matrix, and agent r
     expect(desk.session.creates).toHaveLength(2);
     expect(run3.paseo_agent_id).not.toBe(agentId);
     expect(run3.role_prompt_hash).toBe(rolePromptHash("REUSE_PROMPT_V2_CHANGED"));
-    expect(desk.session.creates[1]!.options.systemPrompt).toBe("REUSE_PROMPT_V2_CHANGED");
+    expect(desk.session.creates[1]!.options.systemPrompt).toBe(
+      formatStageRolePrompt("Reusable Role Renamed", "REUSE_PROMPT_V2_CHANGED"),
+    );
 
     // 3. Fallback run never reuses
     const tplFallback = ((await (await desk.human("/templates", "POST", {

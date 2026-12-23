@@ -108,8 +108,8 @@ export function noteRolePromptFallbackActivity(
 }
 
 /**
- * Inserts fallback role instructions after STAGE_FIRST_READ and before Stage instructions,
- * using strictly English framing and leaving native/unbound prompts byte-identical.
+ * Inserts a pre-formatted fallback role block after STAGE_FIRST_READ and before
+ * Stage instructions, leaving native/unbound prompts byte-identical.
  */
 export function appendRoleAndStageInstructions(
   lead: string,
@@ -118,7 +118,7 @@ export function appendRoleAndStageInstructions(
 ): string {
   const roleBlock = fallbackRolePrompt?.trim() ?? "";
   if (!roleBlock) return appendStageInstructions(lead, promptTemplate);
-  const withRole = `${lead}\n\nRole instructions:\n${roleBlock}`;
+  const withRole = `${lead}\n\n${roleBlock}`;
   return appendStageInstructions(withRole, promptTemplate);
 }
 

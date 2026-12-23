@@ -1,6 +1,6 @@
 import { getUnattendedModeId } from "@getpaseo/protocol/provider-manifest";
 import { DISPATCH_TOOLS, SETUP_TOOLS, STAGE_TOOLS } from "@shared/agent-tools.js";
-import { composeSystemPrompt } from "@shared/system-prompt-support.js";
+import { composeSystemPrompt, formatStageRolePrompt } from "@shared/system-prompt-support.js";
 import { truncateUtf16 } from "@shared/text.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import type { ModelCandidate } from "@shared/dto/connection.js";
@@ -361,8 +361,11 @@ export class CreationWorkspace {
     const connection = store.connections.getConnection(connectionId);
     const inject = connection?.inject_folio_mcp !== 0;
     const hostPrompt = connection?.system_prompt.trim() ?? "";
-    const nativeRolePrompt = frozenRole?.delivery === "native" ? frozenRole.rolePrompt : null;
-    const fallbackRolePrompt = frozenRole?.delivery === "prompt_fallback" ? frozenRole.rolePrompt : null;
+    const formattedRolePrompt = frozenRole
+      ? formatStageRolePrompt(frozenRole.roleName, frozenRole.rolePrompt)
+      : "";
+    const nativeRolePrompt = frozenRole?.delivery === "native" ? formattedRolePrompt : null;
+    const fallbackRolePrompt = frozenRole?.delivery === "prompt_fallback" ? formattedRolePrompt : null;
     const systemPrompt = composeSystemPrompt(hostPrompt, nativeRolePrompt);
     const branch = `folio/${shortTaskId(task.id)}-s${stage.position}-a${run.attempt}${respawn ? `-f${run.candidate_index + 1}` : ""}-n${nonce.slice(-6)}`;
     // An unattended mode already runs every tool without prompts. Some providers (omp) reject
