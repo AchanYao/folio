@@ -181,7 +181,30 @@ export function presentProject(
   };
 }
 
+export function presentTemplates(store: FolioStore, rows: WorkflowTemplateRow[]): WorkflowTemplateDto[] {
+  if (rows.length === 0) return [];
+  const stagesByTemplate = new Map<string, WorkflowStageRow[]>();
+  const roleIds: Array<string | null> = [];
+  for (const row of rows) {
+    const stages = store.templates.listWorkflowStages(row.id);
+    stagesByTemplate.set(row.id, stages);
+    for (const stage of stages) roleIds.push(stage.role_id);
+  }
+  const roleNames = store.roles.listRoleNamesByIds(roleIds);
+  return rows.map((row) => presentTemplateWithStages(row, stagesByTemplate.get(row.id) ?? [], roleNames));
+}
+
 export function presentTemplate(store: FolioStore, row: WorkflowTemplateRow): WorkflowTemplateDto {
+  const stages = store.templates.listWorkflowStages(row.id);
+  const roleNames = store.roles.listRoleNamesByIds(stages.map((stage) => stage.role_id));
+  return presentTemplateWithStages(row, stages, roleNames);
+}
+
+function presentTemplateWithStages(
+  row: WorkflowTemplateRow,
+  stages: WorkflowStageRow[],
+  roleNames: ReadonlyMap<string, string>,
+): WorkflowTemplateDto {
   return {
     id: row.id,
     name: row.name,
@@ -195,11 +218,11 @@ export function presentTemplate(store: FolioStore, row: WorkflowTemplateRow): Wo
     version: row.version,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-    stages: store.templates.listWorkflowStages(row.id).map(presentWorkflowStage),
+    stages: stages.map((stage) => presentWorkflowStage(stage, roleNames)),
   };
 }
 
-function presentWorkflowStage(row: WorkflowStageRow): WorkflowStageDto {
+function presentWorkflowStage(row: WorkflowStageRow, roleNames?: ReadonlyMap<string, string>): WorkflowStageDto {
   return {
     id: row.id,
     templateId: row.template_id,
@@ -229,12 +252,20 @@ function presentWorkflowStage(row: WorkflowStageRow): WorkflowStageDto {
     allowAgentDispatch: row.allow_agent_dispatch === 1,
     maxConcurrency: row.max_concurrency,
     concurrencyKey: row.concurrency_key,
+    roleId: row.role_id ?? null,
+    roleName: row.role_id ? roleNames?.get(row.role_id) ?? null : null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
 }
 
-export function presentTaskStage(row: TaskStageRow): TaskStageDto {
+export function presentTaskStages(store: FolioStore, rows: readonly TaskStageRow[]): TaskStageDto[] {
+  if (rows.length === 0) return [];
+  const roleNames = store.roles.listRoleNamesByIds(rows.map((row) => row.role_id));
+  return rows.map((row) => presentTaskStage(row, roleNames));
+}
+
+export function presentTaskStage(row: TaskStageRow, roleNames?: ReadonlyMap<string, string>): TaskStageDto {
   return {
     id: row.id,
     taskId: row.task_id,
@@ -265,6 +296,8 @@ export function presentTaskStage(row: TaskStageRow): TaskStageDto {
     allowAgentDispatch: row.allow_agent_dispatch === 1,
     maxConcurrency: row.max_concurrency,
     concurrencyKey: row.concurrency_key,
+    roleId: row.role_id ?? null,
+    roleName: row.role_id ? roleNames?.get(row.role_id) ?? null : null,
     status: row.status,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -306,6 +339,10 @@ export function presentStageRun(row: StageRunRow): Omit<StageRunDto, "paseoWorks
     timeoutSnoozedUntil: row.timeout_snoozed_until ?? null,
     timeoutEscalationCount: row.timeout_escalation_count ?? 0,
     ...(row.external_session === 1 ? { externalSession: true } : {}),
+    roleId: row.role_id ?? null,
+    roleName: row.role_name ?? null,
+    roleVersion: row.role_version ?? null,
+    rolePromptDelivery: row.role_prompt_delivery ?? null,
   };
 }
 

@@ -6,6 +6,7 @@ export type BindableStage = {
   name: string;
   allow_agent_submit_setup_proposal: number;
   allow_agent_dispatch: number;
+  role_id: string | null;
 };
 
 export function bindPortableStages(existing: readonly BindableStage[], stages: unknown): unknown {
@@ -26,6 +27,9 @@ export function bindPortableStages(existing: readonly BindableStage[], stages: u
     }
     if (!Object.hasOwn(next, "allowAgentDispatch") && current) {
       next.allowAgentDispatch = current.allow_agent_dispatch === 1;
+    }
+    if (!Object.hasOwn(next, "roleId") && current && current.kind === "agent" && current.role_id) {
+      next.roleId = current.role_id;
     }
     return next;
   });

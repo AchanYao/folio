@@ -50,6 +50,11 @@
   .metric-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .metric { min-height: 44px; }
   .master { grid-template-columns: minmax(0, 1fr); }
+  .roles-master[data-mobile-view="list"] .roles-detail-panel { display: none; }
+  .roles-master[data-mobile-view="detail"] .roles-list-panel { display: none; }
+  .roles-master[data-mobile-view="detail"] .roles-mobile-back { display: flex; margin-bottom: 8px; }
+  .roles-mobile-back button { min-height: 44px; }
+  .roles-page :is(button, select, input, textarea, summary) { min-height: 44px; }
   .page-head { flex-wrap: wrap; }
   .project-table th:not(:first-child),
   .project-table td:not(:first-child) { white-space: normal; width: auto; text-align: left; }

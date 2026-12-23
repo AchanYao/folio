@@ -12,6 +12,7 @@ import { redactSensitiveText } from "../redact.js";
 import { assertTaskNotClosed } from "./task-closure.js";
 import type { WorkflowActor } from "./workflow/rules.js";
 import { maxRejectsOf, parseCatalogConnectionId, parseStages, parseWorkflowFlag, rejectLimitPromptOf, templateNeedsCatalogConnection } from "./templates/stages.js";
+import { assertRoleIdsExist } from "../roles.js";
 import { completeSetupConfirmation, type SetupProposalAdvanceEngine as AdvanceEngine } from "./setup-proposal-complete.js";
 
 const KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/;
@@ -609,6 +610,7 @@ function assertStageConnections(store: FolioStore, stages: WorkflowStageInput[])
       throw httpError(400, "bad_field", "setup.stage_host_missing");
     }
   }
+  assertRoleIdsExist(store, stages.map((stage) => stage.role_id));
 }
 
 function selectionOf(body: Record<string, unknown>, payload: StoredSetupPayload): SetupSelection {

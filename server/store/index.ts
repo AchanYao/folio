@@ -12,6 +12,7 @@ import { EventsStore } from "./events.js";
 import { InsightsStore } from "./insights.js";
 import { ModelSwitchStore } from "./model-switch.js";
 import { OutboundWebhooksStore } from "./outbound-webhooks.js";
+import { RolesStore } from "./roles.js";
 import { ScheduleImportsStore } from "./schedule-imports.js";
 import { SCHEDULING_SETTING_KEY, SettingsStore } from "./settings.js";
 import { SetupProposalsStore } from "./setup-proposals.js";
@@ -49,6 +50,7 @@ export class FolioStore {
   readonly collaboration: CollaborationStore;
   readonly tasks: TasksStore;
   readonly taskTypes: TaskTypesStore;
+  readonly roles: RolesStore;
   readonly templates: TemplatesStore;
   readonly workflow: WorkflowStore;
   readonly runs: StageRunsStore;
@@ -119,6 +121,7 @@ export class FolioStore {
     this.scheduleImports = new ScheduleImportsStore(this.db);
     this.workspaceLabelState = new WorkspaceLabelStateStore(this.db);
     this.taskTypes = new TaskTypesStore(this.db);
+    this.roles = new RolesStore(this.db);
     this.tasks = new TasksStore(this.db, this.collaboration, {
       transaction: (fn) => this.transaction(fn),
       appendTaskEvent: (event) => {

@@ -8,6 +8,7 @@ import type { ModelSwitchSource } from "@shared/model-switch.js";
 import type { WorkflowObservations } from "../workflow-observations.js";
 import type { ProviderSwitchCall, WorkflowPaseoPort } from "../ports/paseo.js";
 import { agentOnTarget, continuationText, faultHistory, metaOf, parseHistory, parsePendingSwitch, type PendingSwitch, type SwitchMeta } from "./model-switch-state.js";
+import { canContinueAcrossProviderForRole } from "./role-prompt.js";
 import { RETARGETED_RUN } from "./rules.js";
 
 // Cross-provider original-conversation continuation: `intent -> armed -> landed`
@@ -64,6 +65,8 @@ export class ProviderContinueFlow {
       return this.resumeProviderContinue(run, existing, connectionId, agentId, next, nextIndex, fromProvider, meta, reason, lastMessage, stillOnEndpoint);
     }
     if (!stillOnEndpoint()) return false;
+    const latestRun = this.deps.store.runs.getStageRun(run.id) ?? run;
+    if (!canContinueAcrossProviderForRole(latestRun, next.provider)) return true;
     if (this.deps.bridge.providerSwitching(connectionId) === false) return true;
     const pending = this.continueIntent(run, next, nextIndex, agentId, meta, reason, lastMessage, newId("msg"));
     if (!pending) return false;

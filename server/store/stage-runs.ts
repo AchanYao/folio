@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
+import type { RolePromptDelivery } from "@shared/dto/role.js";
 import type { PaseoSessionFailure } from "@shared/dto/workflow.js";
 import type { StageKind, StageRunStatus } from "@shared/vocab.js";
 import type * as vocab from "@shared/vocab.js";
@@ -60,6 +61,11 @@ export type StageRunRow = {
   timeout_snoozed_until?: string | null;
   timeout_escalation_count?: number;
   external_session?: number;
+  role_id?: string | null;
+  role_name?: string | null;
+  role_version?: number | null;
+  role_prompt_hash?: string | null;
+  role_prompt_delivery?: RolePromptDelivery | null;
 };
 
 export function taskBodyHash(task: { description: string; acceptance_criteria: string }): string {
@@ -289,8 +295,9 @@ export class StageRunsStore {
         `INSERT INTO stage_runs(
           id, task_id, task_stage_id, attempt, kind, status, connection_id, paseo_agent_id, paseo_agent_title,
           paseo_workspace_id, paseo_endpoint_generation, provider, candidate_index, fallback_history_json, spawn_nonce, unreconciled_nonce, pending_switch_json, rejection_json, cwd, wake_at,
-          delivery_summary, delivered_by, last_message, error, started_at, finished_at, updated_at, auto_reject_parked
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          delivery_summary, delivered_by, last_message, error, started_at, finished_at, updated_at, auto_reject_parked,
+          role_id, role_name, role_version, role_prompt_hash, role_prompt_delivery
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id,
@@ -321,6 +328,11 @@ export class StageRunsStore {
         row.finished_at,
         row.updated_at,
         row.auto_reject_parked,
+        row.role_id ?? null,
+        row.role_name ?? null,
+        row.role_version ?? null,
+        row.role_prompt_hash ?? null,
+        row.role_prompt_delivery ?? null,
       );
     this.noteTaskChange?.(row.task_id);
   }
@@ -371,6 +383,11 @@ export class StageRunsStore {
         | "timeout_escalated_at"
         | "timeout_snoozed_until"
         | "timeout_escalation_count"
+        | "role_id"
+        | "role_name"
+        | "role_version"
+        | "role_prompt_hash"
+        | "role_prompt_delivery"
       >
     > & { updated_at: string },
   ): void {
@@ -407,7 +424,8 @@ export class StageRunsStore {
          fallback_history_json = ?, spawn_nonce = ?, unreconciled_nonce = ?, create_retry_count = ?, pending_switch_json = ?, handoff_json = ?, reuse_dispatch_json = ?, reuse_baseline_json = ?, agent_token_id = ?, connection_id = ?, cwd = ?,
          paseo_workspace_id = ?, paseo_endpoint_generation = ?, delivery_summary = ?, delivered_by = ?, last_message = ?, error = ?, started_at = ?, finished_at = ?, updated_at = ?,
          auto_reject_parked = ?, paseo_unreachable_at = ?, paseo_unreachable_reason = ?, outage_delivery_blocked_at = ?, runtime_interrupted_json = ?, interrupted_resume_count = ?, interrupted_resume_snapshot_at = ?, workspace_created_by_folio = ?, workspace_creation_nonce = ?, workspace_creation_cwd = ?, workspace_restore_suggested = ?, paseo_session_failure = ?, paseo_runtime_collected = ?,
-         usage_json = ?, timeout_escalated_at = ?, timeout_snoozed_until = ?, timeout_escalation_count = ? WHERE id = ?`,
+         usage_json = ?, timeout_escalated_at = ?, timeout_snoozed_until = ?, timeout_escalation_count = ?,
+         role_id = ?, role_name = ?, role_version = ?, role_prompt_hash = ?, role_prompt_delivery = ? WHERE id = ?`,
       )
       .run(
         next.status,
@@ -452,6 +470,11 @@ export class StageRunsStore {
         next.timeout_escalated_at ?? null,
         next.timeout_snoozed_until ?? null,
         next.timeout_escalation_count ?? 0,
+        next.role_id ?? null,
+        next.role_name ?? null,
+        next.role_version ?? null,
+        next.role_prompt_hash ?? null,
+        next.role_prompt_delivery ?? null,
         id,
       );
     this.noteTaskChange?.(current.task_id);

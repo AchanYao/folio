@@ -1,5 +1,6 @@
 import { getUnattendedModeId } from "@getpaseo/protocol/provider-manifest";
 import { DISPATCH_TOOLS, SETUP_TOOLS, STAGE_TOOLS } from "@shared/agent-tools.js";
+import { composeSystemPrompt } from "@shared/system-prompt-support.js";
 import { truncateUtf16 } from "@shared/text.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import type { ModelCandidate } from "@shared/dto/connection.js";
@@ -18,7 +19,8 @@ import { spawnWorkspaceBinding } from "../workflow-archive.js";
 import type { WorkflowObservations } from "../workflow-observations.js";
 import { matchSpawn } from "./creation-ledger.js";
 import { parsePendingSwitch, type PendingSwitch } from "./model-switch-state.js";
-import { appendStageInstructions, STAGE_FIRST_READ } from "./rules.js";
+import { STAGE_FIRST_READ } from "./rules.js";
+import { appendRoleAndStageInstructions, type FrozenStageRole } from "./role-prompt.js";
 import type { WorkspacePlacement } from "./workspace-placement.js";
 
 // Where a stage agent is allowed to run and how its create call is assembled:
@@ -348,6 +350,7 @@ export class CreationWorkspace {
     placement: WorkspacePlacement,
     cwd: string,
     promptTemplate: string,
+    frozenRole: FrozenStageRole | null = null,
   ): CreateAgentOptions {
     const { store, agentBaseUrl, host } = this.deps;
     const task = host.requireTask(run.task_id);
@@ -357,7 +360,10 @@ export class CreationWorkspace {
     const base = effectiveWorktreeBase(task, project);
     const connection = store.connections.getConnection(connectionId);
     const inject = connection?.inject_folio_mcp !== 0;
-    const systemPrompt = connection?.system_prompt.trim() ?? "";
+    const hostPrompt = connection?.system_prompt.trim() ?? "";
+    const nativeRolePrompt = frozenRole?.delivery === "native" ? frozenRole.rolePrompt : null;
+    const fallbackRolePrompt = frozenRole?.delivery === "prompt_fallback" ? frozenRole.rolePrompt : null;
+    const systemPrompt = composeSystemPrompt(hostPrompt, nativeRolePrompt);
     const branch = `folio/${shortTaskId(task.id)}-s${stage.position}-a${run.attempt}${respawn ? `-f${run.candidate_index + 1}` : ""}-n${nonce.slice(-6)}`;
     // An unattended mode already runs every tool without prompts. Some providers (omp) reject
     // toolPolicy outright, so only send preapprovals when the mode would otherwise ask.
@@ -369,7 +375,7 @@ export class CreationWorkspace {
       FOLIO_STAGE_RUN_ID: run.id,
       ...(inject ? { FOLIO_TOKEN: token } : {}),
     };
-    const startup = startupPrompt(task.id, normalizedTitle, promptTemplate);
+    const startup = startupPrompt(task.id, normalizedTitle, promptTemplate, fallbackRolePrompt);
     const waitResume = waitResumeText(store, run.id);
     const prompt = waitResume ? `${startup}\n\n${waitResume}` : startup;
     return {
@@ -433,8 +439,17 @@ function shortTaskId(id: string): string {
   return raw.slice(0, 12);
 }
 
-function startupPrompt(taskId: string, normalizedTitle: string, promptTemplate: string): string {
-  return appendStageInstructions(`Task ID: ${taskId}\nTitle: ${normalizedTitle}\n\n${STAGE_FIRST_READ}`, promptTemplate);
+function startupPrompt(
+  taskId: string,
+  normalizedTitle: string,
+  promptTemplate: string,
+  fallbackRolePrompt: string | null = null,
+): string {
+  return appendRoleAndStageInstructions(
+    `Task ID: ${taskId}\nTitle: ${normalizedTitle}\n\n${STAGE_FIRST_READ}`,
+    fallbackRolePrompt,
+    promptTemplate,
+  );
 }
 
 function branchOffWorktree(branch: string, base: string | null | undefined): { mode: "branch-off"; newBranch: string; base?: string } {

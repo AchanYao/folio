@@ -94,7 +94,7 @@ export function buildHosts(deps: HostDeps): Hosts {
       issueToken: (run, stage, now) => issueToken(store, run, stage, now),
       agentOptions: (input) => flows().creation.agentOptions(
         input.stage, input.run, input.token, input.model, input.respawn,
-        input.nonce, input.connectionId, input.placement, input.cwd, input.prompt,
+        input.nonce, input.connectionId, input.placement, input.cwd, input.prompt, input.role ?? null,
       ),
       finishCreate: (input) => flows().creation.finishCreate(
         input.expected, input.connectionId, input.nonce, input.generation,

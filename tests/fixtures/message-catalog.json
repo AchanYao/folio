@@ -8905,5 +8905,303 @@
   "writeToPeopleInLater": [
     "记录补充说明、结论或给后续阶段的备注",
     "Add notes, decisions, or context for later stages"
+  ],
+  "roles": [
+    "角色",
+    "Roles"
+  ],
+  "rolesSubtitle": [
+    "维护跨项目复用的全局系统提示词，流程中的 Agent 阶段按需挂载。",
+    "Manage reusable global system prompts that Agent workflow stages can bind on demand."
+  ],
+  "roleNew": [
+    "新建角色",
+    "New role"
+  ],
+  "roleListHeading": [
+    "角色列表",
+    "Roles"
+  ],
+  "roleCountCap": [
+    "{0} / {1}",
+    "{0} / {1}"
+  ],
+  "roleMobileCount": [
+    "共 {0} / {1} 个全局角色",
+    "{0} / {1} global roles"
+  ],
+  "roleBackToList": [
+    "返回角色列表",
+    "Back to roles"
+  ],
+  "roleEmptyList": [
+    "还没有全局角色。点击「新建角色」创建跨项目复用的系统提示词。",
+    "No global roles yet. Choose New role to create a reusable system prompt."
+  ],
+  "roleChooseOrCreate": [
+    "选择或新建一个角色",
+    "Choose or create a role"
+  ],
+  "roleUnused": [
+    "未被引用",
+    "Unused"
+  ],
+  "roleRefCounts": [
+    "{0} 个模板阶段 · {1} 个活跃任务",
+    "{0} template stages · {1} active tasks"
+  ],
+  "roleRefTemplatesOnly": [
+    "{0} 个模板阶段",
+    "{0} template stages",
+    "{0} template stage"
+  ],
+  "roleRefTasksOnly": [
+    "{0} 个活跃任务",
+    "{0} active tasks",
+    "{0} active task"
+  ],
+  "roleVersionUpdated": [
+    "v{0} · 更新于 {1}",
+    "v{0} · Updated {1}"
+  ],
+  "roleBaselineVersion": [
+    "基线版本 v{0}",
+    "Base version v{0}"
+  ],
+  "roleNoDescription": [
+    "无简介",
+    "No description"
+  ],
+  "roleSystemPromptLabel": [
+    "系统提示词",
+    "System prompt"
+  ],
+  "roleSystemPromptChars": [
+    "{0} / {1} 字符",
+    "{0} / {1} chars"
+  ],
+  "rolePromptInjectionHint": [
+    "阶段新拉起代理时按「宿主机在前、角色在后」顺序通过 Paseo 原生 systemPrompt 注入；修改仅影响后续新建代理，不中断已在运行的会话。",
+    "New stage agents receive host systemPrompt first and role systemPrompt second via Paseo native systemPrompt; edits apply only to future spawns without interrupting running sessions."
+  ],
+  "rolePromptFormHint": [
+    "合并顺序：宿主机系统提示词在前、角色系统提示词在后，通过 Paseo 原生 systemPrompt 注入；不支持原生的提供方将自动降级附带至首条阶段提示词。请勿在此写入密钥、口令或访问令牌。",
+    "Order: host system prompt first, role system prompt second via Paseo native systemPrompt; non-native providers automatically fall back to the first stage prompt. Never put secrets, passwords, or tokens here."
+  ],
+  "roleReferencesHeading": [
+    "引用清单",
+    "References"
+  ],
+  "roleReferencesLoading": [
+    "正在读取引用清单…",
+    "Loading references…"
+  ],
+  "roleReferencesLoadFailed": [
+    "引用清单读取失败：{0}",
+    "Could not load references: {0}"
+  ],
+  "roleReferencesTemplates": [
+    "流程模板（{0}）",
+    "Workflow templates ({0})"
+  ],
+  "roleReferencesTasks": [
+    "未结任务（{0}）",
+    "Open tasks ({0})"
+  ],
+  "roleReferencesStageItem": [
+    "{0} · 阶段 {1}：{2}",
+    "{0} · Stage {1}: {2}"
+  ],
+  "roleReferencesEmpty": [
+    "当前没有流程模板阶段或未结任务引用该角色。",
+    "No workflow template stages or open tasks currently reference this role."
+  ],
+  "roleEdit": [
+    "编辑",
+    "Edit"
+  ],
+  "roleDelete": [
+    "删除",
+    "Delete"
+  ],
+  "roleEditTitle": [
+    "编辑角色 · {0}",
+    "Edit role · {0}"
+  ],
+  "roleCreateTitle": [
+    "新建角色",
+    "New role"
+  ],
+  "roleNameLabel": [
+    "名称",
+    "Name"
+  ],
+  "roleDescriptionLabel": [
+    "简介",
+    "Description"
+  ],
+  "roleNamePlaceholder": [
+    "例如：独立代码审查员",
+    "e.g. Independent Code Reviewer"
+  ],
+  "roleDescriptionPlaceholder": [
+    "一句话说明角色职责与适用阶段（选填）",
+    "One-line summary of this role's responsibility (optional)"
+  ],
+  "roleSystemPromptPlaceholder": [
+    "输入注入给代理的系统提示词正文…",
+    "Enter the system prompt text injected into the agent…"
+  ],
+  "roleSaveChanges": [
+    "保存修改",
+    "Save changes"
+  ],
+  "roleCreateSubmit": [
+    "创建角色",
+    "Create role"
+  ],
+  "roleSaving": [
+    "正在保存…",
+    "Saving…"
+  ],
+  "roleCreated": [
+    "角色已创建",
+    "Role created"
+  ],
+  "roleSaved": [
+    "角色已保存",
+    "Role saved"
+  ],
+  "roleDeleted": [
+    "角色已删除",
+    "Role deleted"
+  ],
+  "roleConflictBanner": [
+    "保存冲突（409）：该角色刚刚已被其他窗口或管理接口更新至 v{0}，左侧列表已同步刷新。你当前的编辑草稿已完整保留，请核对差异后选择更新基线重新保存或取消。",
+    "Save conflict (409): this role was updated elsewhere to v{0} and the list has been refreshed. Your draft is preserved—review the changes, then adopt the latest version to save or cancel."
+  ],
+  "roleConflictAdoptVersion": [
+    "更新基线至 v{0}",
+    "Adopt v{0} baseline"
+  ],
+  "roleNameRequired": [
+    "请填写 1 到 80 个字符的角色名称，且不能包含控制字符。",
+    "Enter a role name of 1 to 80 characters without control characters."
+  ],
+  "roleDescriptionTooLong": [
+    "角色简介不能超过 500 个字符。",
+    "Role description cannot exceed 500 characters."
+  ],
+  "rolePromptRequired": [
+    "请填写 1 到 20000 个字符的系统提示词正文。",
+    "Enter a system prompt of 1 to 20,000 characters."
+  ],
+  "roleDeleteTitle": [
+    "删除角色",
+    "Delete role"
+  ],
+  "roleDeleteDescription": [
+    "删除前会检查当前流程模板与未结任务引用；仍被活跃对象引用时禁止删除。",
+    "Active workflow template and open task references are checked before deletion; deletion is blocked while referenced."
+  ],
+  "roleDeleteBlockedBody": [
+    "角色「{0}」（{1}）仍被以下活跃对象引用，暂不能删除：",
+    "Role “{0}” ({1}) is still referenced by active items and cannot be deleted yet:"
+  ],
+  "roleDeleteBlockedHint": [
+    "请先解除上述流程模板或未结任务的角色绑定后再重试。已完成或已关闭的历史任务不会阻塞删除。",
+    "Unbind this role from the templates or open tasks above and try again. Completed or closed tasks do not block deletion."
+  ],
+  "roleDeleteConfirmBody": [
+    "确定要删除角色「{0}」（{1}）吗？",
+    "Delete role “{0}” ({1})?"
+  ],
+  "roleDeleteHistoryNote": [
+    "删除后不可恢复；已完成或已关闭的历史任务仍会保留历史角色名称展示。",
+    "This cannot be undone. Completed or closed tasks still keep the historical role name."
+  ],
+  "roleDeleteConfirmAction": [
+    "确认删除",
+    "Confirm delete"
+  ],
+  "roleDeleteClose": [
+    "关闭",
+    "Close"
+  ],
+  "roleDeleteTemplateRef": [
+    "流程模板「{0}」· 阶段 {1}：{2}",
+    "Template “{0}” · Stage {1}: {2}"
+  ],
+  "roleDeleteTaskRef": [
+    "未结任务「{0}」· 阶段 {1}：{2}",
+    "Open task “{0}” · Stage {1}: {2}"
+  ],
+  "stageBoundRole": [
+    "挂载角色",
+    "Bound role"
+  ],
+  "stageRoleUnbound": [
+    "未绑定角色",
+    "No role bound"
+  ],
+  "stageRoleMeta": [
+    "角色：{0}",
+    "Role: {0}"
+  ],
+  "stageRoleSummaryWithDesc": [
+    "{0} · 系统提示词 {1} 字",
+    "{0} · {1} prompt chars"
+  ],
+  "stageRoleSummaryCharsOnly": [
+    "系统提示词 {0} 字",
+    "{0} prompt chars"
+  ],
+  "stageRoleFallbackWarning": [
+    "候选模型中的 {0} 不支持原生系统提示词；命中该候选时角色正文将降级附带至首条阶段提示词（不复用同阶段会话）。",
+    "{0} in model candidates does not support native systemPrompt; when selected, the role prompt falls back into the first stage prompt (and stage agent reuse is disabled)."
+  ],
+  "roleLabel": [
+    "角色",
+    "Role"
+  ],
+  "rolePromptFallbackBadge": [
+    "提示词降级注入",
+    "Prompt fallback"
+  ],
+  "roleDeletedLabel": [
+    "已删除角色",
+    "Deleted role"
+  ],
+  "roleDeletedNamed": [
+    "{0}（已删除）",
+    "{0} (deleted)"
+  ],
+  "templateImportRoleMatched": [
+    "已按名称自动匹配本机角色「{0}」。",
+    "Matched local role “{0}” by name."
+  ],
+  "templateImportRoleUnmatched": [
+    "导入模板引用的角色「{0}」在本机不存在，已留空（不挂载）；请手动选择已有角色，或先前往「角色」页创建。",
+    "Imported role “{0}” does not exist locally and was left unbound. Pick an existing role or create one on the Roles page first."
+  ],
+  "templateImportRolePreserved": [
+    "角色：保留既有（{0}）",
+    "Role: kept existing ({0})"
+  ],
+  "templateImportRoleChanged": [
+    "角色：{0} → {1}",
+    "Role: {0} → {1}"
+  ],
+  "templateImportRoleNone": [
+    "无",
+    "None"
+  ],
+  "templateImportRoleUnmatchedUpdate": [
+    "角色「{0}」本机未匹配，更新后将留空",
+    "Role “{0}” not found locally; will be cleared on update"
+  ],
+  "templateImportKeepRolesNote": [
+    "旧版未包含角色字段的阶段将保留当前既有角色绑定。",
+    "Stages without a role field in older templates keep their existing local role binding."
   ]
 }

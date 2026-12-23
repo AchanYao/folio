@@ -53,5 +53,6 @@ export function dispatchContext(store: FolioStore, connectionStatus: (connection
       description: template.description,
       stages: store.templates.listWorkflowStages(template.id).map((stage) => ({ name: stage.name, kind: stage.kind })),
     })),
+    roles: store.roles.listAllRoleSummaries(),
   };
 }

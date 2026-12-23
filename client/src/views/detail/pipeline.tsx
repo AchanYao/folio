@@ -4,6 +4,7 @@ import { copyText, notify, usePending } from "@/components/ui/feedback";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { rejectHardLimit } from "@shared/reject-policy";
 import type { StageRunDto, TaskStageDto } from "@shared/dto/workflow";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
 import { ExternalLink } from "lucide-react";
@@ -106,6 +107,13 @@ export function Pipeline({
   const history = attempts.filter((run) => run.id !== featured?.id);
   const target = stages.find((stage) => stage.position === open.defaultRejectPosition);
   const showRejectStatus = autoRejectCount > 0;
+  const openRoleLabel = open.kind === "agent" && open.roleId
+    ? (open.roleName
+      || (() => {
+        const historical = attempts.find((item) => item.roleId === open.roleId && item.roleName)?.roleName;
+        return historical ? t("roleDeletedNamed", historical) : t("roleDeletedLabel");
+      })())
+    : null;
   return (
     <section ref={frameRef} className="console-frame" aria-label={t("workflowRun")}>
       <header className="console-top pipeline-top">
@@ -134,7 +142,10 @@ export function Pipeline({
           ))}
         </nav>
         <article className="console-body" key={open.id}>
-          <p className="console-label">{t("stagePositionAndKind", number(open.position + 1), number(stages.length), stageKindLabel(open.kind, language))}</p>
+          <p className="console-label">
+            {t("stagePositionAndKind", number(open.position + 1), number(stages.length), stageKindLabel(open.kind, language))}
+            {openRoleLabel ? <> · {t("stageRoleMeta", openRoleLabel)}</> : null}
+          </p>
           <h3>{open.name}</h3>
           {(!current || featured) && <div className="run-result" data-kind={featured?.status} data-stage-run-id={featured?.id} data-highlight={featured && focusedRunId === featured.id ? "true" : undefined}>
             <div className="chips"><strong>{featured ? `${current ? t("currentAttempt") : t("latestRun")} · ${runStatusLabel(featured.status, language)}` : t("notRunYet")}</strong>{featured && <span className="tiny">{t("attemptAndTime", featured.attempt, formatWhen(featured.finishedAt ?? featured.startedAt, language))}</span>}{featured?.paseoAgentUrl ? <a className="linkish run-agent-link" href={featured.paseoAgentUrl} target="_blank" rel="noopener noreferrer" title={t("openPaseoSession")}><ExternalLink size={12} aria-hidden="true" />{t("openPaseoSession")}</a> : null}</div>
@@ -169,9 +180,9 @@ export function Pipeline({
               className="stage-config-disclosure"
               defaultOpen={false}
               summary={t("stageConfiguration")}
-              meta={<StageConfigurationMeta stage={open} />}
+              meta={<StageConfigurationMeta stage={open} roleLabel={openRoleLabel} />}
             >
-              <PolicySection stage={open} target={target?.name} onSave={onSavePolicy} readOnly={readOnly} />
+              <PolicySection stage={open} roleLabel={openRoleLabel} target={target?.name} onSave={onSavePolicy} readOnly={readOnly} />
               <ConfiguredModels stage={open} />
             </Disclosure>
           )}
@@ -241,7 +252,20 @@ function RunInfo({ run, omit, errorShownAbove, agentLinkShownAbove }: { run: Sta
   const contextRatio = usage && usage.contextWindowUsedTokens !== null && usage.contextWindowMaxTokens
     ? usage.contextWindowUsedTokens / usage.contextWindowMaxTokens : null;
   return <div className="run-info">
-    <div className="kv"><span>{t("provider")}</span><span className="mono break">{run.provider || "—"}</span><span>Agent</span><span className="break">{run.paseoAgentTitle} {run.paseoAgentId || "—"}{run.paseoAgentId && <>{" "}<button type="button" className="linkish" onClick={() => void copyText(run.paseoAgentId!)}>{t("copy")}</button></>}{run.paseoAgentUrl && !agentLinkShownAbove && <>{" "}<a className="linkish run-agent-link" href={run.paseoAgentUrl} target="_blank" rel="noopener noreferrer" title={t("openPaseoSession")}><ExternalLink size={12} aria-hidden="true" />{t("openPaseoSession")}</a></>}</span></div>
+    <div className="kv">
+      <span>{t("provider")}</span><span className="mono break">{run.provider || "—"}</span>
+      <span>Agent</span><span className="break">{run.paseoAgentTitle} {run.paseoAgentId || "—"}{run.paseoAgentId && <>{" "}<button type="button" className="linkish" onClick={() => void copyText(run.paseoAgentId!)}>{t("copy")}</button></>}{run.paseoAgentUrl && !agentLinkShownAbove && <>{" "}<a className="linkish run-agent-link" href={run.paseoAgentUrl} target="_blank" rel="noopener noreferrer" title={t("openPaseoSession")}><ExternalLink size={12} aria-hidden="true" />{t("openPaseoSession")}</a></>}</span>
+      {(run.roleId || run.roleName) ? (
+        <>
+          <span>{t("roleLabel")}</span>
+          <span className="break run-role-value">
+            {run.roleName || t("roleDeletedLabel")}
+            {run.roleVersion != null ? <span className="tiny tabular-nums"> (v{run.roleVersion})</span> : null}
+            {run.rolePromptDelivery === "prompt_fallback" ? <>{" "}<Badge tone="neutral">{t("rolePromptFallbackBadge")}</Badge></> : null}
+          </span>
+        </>
+      ) : null}
+    </div>
     {usage ? (
       <div className="kv run-usage">
         <span>{t("usageTokenTitle")}</span>
@@ -271,11 +295,12 @@ type PolicyProps = {
   stage: TaskStageDto;
   onSave: (stageId: string, body: { allowAgentEditTask: boolean; allowAgentEditFutureStages: boolean }) => Promise<void>;
 };
-function PolicySection({target, readOnly, ...props}: PolicyProps & {target?: string; readOnly: boolean}) {
+function PolicySection({target, readOnly, roleLabel, ...props}: PolicyProps & {target?: string; readOnly: boolean; roleLabel?: string | null}) {
   const t = useTranslator();
   const [editing, setEditing] = useState(false);
   return <section className="console-block"><header><h4>{t("stagePolicy")}</h4>{!readOnly && !editing && <Button type="button" variant="outline" size="sm" onClick={() => setEditing(true)}>{t("editPolicy")}</Button>}</header>
     {!readOnly && editing ? <StagePolicy {...props} onClose={() => setEditing(false)} /> : <dl className="read-values">
+      {roleLabel ? <div><dt>{t("stageBoundRole")}</dt><dd className="break">{roleLabel}</dd></div> : null}
       <div><dt>{t("editTaskContent")}</dt><dd>{props.stage.allowAgentEditTask ? t("allowed") : t("notAllowed")}</dd></div>
       <div><dt>{t("createChildTasks")}</dt><dd>{props.stage.allowAgentSpawnTasks ? t("allowed") : t("notAllowed")}</dd></div>
       <div><dt>{t("editFutureStages")}</dt><dd>{props.stage.allowAgentEditFutureStages ? t("allowed") : t("notAllowed")}</dd></div>
@@ -324,7 +349,7 @@ function ConfiguredModels({ stage }: { stage: TaskStageDto }) {
   </section>;
 }
 
-function StageConfigurationMeta({ stage }: { stage: TaskStageDto }) {
+function StageConfigurationMeta({ stage, roleLabel }: { stage: TaskStageDto; roleLabel?: string | null }) {
   const t = useTranslator();
   const first = stage.modelCandidates[0];
   const modelText = first
@@ -341,9 +366,11 @@ function StageConfigurationMeta({ stage }: { stage: TaskStageDto }) {
   } else if (stage.maxConcurrency != null) {
     flags.push(t("stagePolicyShortConcurrency", stage.maxConcurrency));
   }
-  if (!modelText && flags.length === 0) return <>{t("stageConfigurationDefault")}</>;
+  if (!roleLabel && !modelText && flags.length === 0) return <>{t("stageConfigurationDefault")}</>;
   return (
     <span className="stage-config-meta">
+      {roleLabel ? <span>{t("stageRoleMeta", roleLabel)}</span> : null}
+      {roleLabel && (modelText || flags.length > 0) ? " · " : null}
       {modelText ? <span className="mono">{modelText}{extraModels}</span> : null}
       {modelText && flags.length > 0 ? " · " : null}
       {flags.length > 0 ? <span>{flags.join(" · ")}</span> : null}

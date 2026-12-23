@@ -1,7 +1,7 @@
 import type { ConnectionDto, ModelCandidate } from "@shared/dto/connection";
 import type { StageKind } from "@shared/vocab";
 import type { WorkflowStageDto, WorkflowTemplateDto } from "@shared/dto/workflow";
-import type { PortableStage, TemplateImportPreview } from "@shared/template-share";
+import type { PortableStage, TemplateImportPreview, TemplateImportRoleMatch } from "@shared/template-share";
 import { concurrencyKeyError } from "@shared/stage-concurrency";
 import { isStageTimeoutSeconds } from "@shared/stage-timeout";
 import { isolationGroupKey, isolationRoles, normalizeIsolation } from "@shared/workspace-isolation";
@@ -95,6 +95,8 @@ export function blankStage(kind: StageKind): StageDraft {
     timeoutEscalation: "inbox",
     maxConcurrency: "",
     concurrencyKey: "",
+    roleId: "",
+    roleName: "",
   };
 }
 
@@ -118,12 +120,28 @@ export function fromTemplate(template: WorkflowTemplateDto): EditorState {
   };
 }
 
-export function fromImport({ template, isolationReducedPositions }: TemplateImportPreview): EditorState {
-  const stages = editorStages(template.stages);
+export function fromImport(preview: TemplateImportPreview & { roleMatches?: TemplateImportRoleMatch[] }): EditorState {
+  const { template, isolationReducedPositions, roleMatches = [] } = preview;
+  const matchByPosition = new Map(roleMatches.map((item) => [item.position, item]));
+  const stages = editorStages(template.stages).map((draft, position) => {
+    const match = matchByPosition.get(position);
+    if (!match || draft.kind !== "agent") return draft;
+    return {
+      ...draft,
+      roleId: match.matchedRoleId ?? "",
+      roleName: match.matchedRoleName ?? "",
+    };
+  });
   const importReview = new Map<string, ImportReviewStage>();
   for (const [position, stage] of template.stages.entries()) {
     const key = stages[position]?.key;
-    if (key && stage.kind === "agent") importReview.set(key, { rebindHints: stage.rebindHints, isolationReduced: isolationReducedPositions.includes(position) });
+    if (key && stage.kind === "agent") {
+      importReview.set(key, {
+        rebindHints: stage.rebindHints,
+        isolationReduced: isolationReducedPositions.includes(position),
+        roleMatch: matchByPosition.get(position),
+      });
+    }
   }
   return {
     ...template, id: null, version: null, maxRejects: String(template.maxRejects), catalogConnectionId: "", stages, importReview,
@@ -172,6 +190,8 @@ function fromStage(stage: WorkflowStageDto | PortableStage): StageDraft {
     draft.sourceStageId = stage.id;
     draft.connectionId = stage.connectionId ?? "";
     draft.cwd = stage.cwd ?? "";
+    draft.roleId = stage.roleId ?? "";
+    draft.roleName = stage.roleName ?? "";
     candidates = stage.modelCandidates.length > 0 ? stage.modelCandidates : stage.provider ? [{ provider: stage.provider, modeId: stage.modeId, thinkingOptionId: stage.thinkingOptionId }] : [];
   } else if (stage.kind === "agent") candidates = stage.modelCandidates;
   draft.name = stage.name;
@@ -343,6 +363,7 @@ export function stagePayload(stage: StageDraft, position: number, stages: StageD
     timeoutEscalation: timeoutSeconds === null ? null : stage.timeoutEscalation,
     maxConcurrency,
     concurrencyKey: concurrencyKey || null,
+    roleId: stage.roleId.trim() || null,
     isolateWorkspace: stage.isolateWorkspace,
     autoAdvance: stage.autoAdvance,
     modelCandidates: candidates,

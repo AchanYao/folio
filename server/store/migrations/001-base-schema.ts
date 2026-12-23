@@ -44,6 +44,7 @@ export const STAGE_COLUMNS = {
         allow_agent_dispatch INTEGER NOT NULL DEFAULT 0,
         max_concurrency INTEGER,
         concurrency_key TEXT,
+        role_id TEXT,
         archived_at TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL`,
@@ -77,6 +78,7 @@ export const STAGE_COLUMNS = {
         allow_agent_dispatch INTEGER NOT NULL DEFAULT 0,
         max_concurrency INTEGER,
         concurrency_key TEXT,
+        role_id TEXT,
         status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN (${sqlInList(vocab.TASK_STAGE_STATUSES)})),
         archived_at TEXT,
         carried_workspace_run_id TEXT,
@@ -130,12 +132,23 @@ export const STAGE_COLUMNS = {
         finished_at TEXT,
         updated_at TEXT NOT NULL,
         auto_reject_parked INTEGER NOT NULL DEFAULT 0,
-        external_session INTEGER NOT NULL DEFAULT 0`,
+        external_session INTEGER NOT NULL DEFAULT 0,
+        role_id TEXT,
+        role_name TEXT,
+        role_version INTEGER,
+        role_prompt_hash TEXT,
+        role_prompt_delivery TEXT`,
 } as const;
 
 export const STAGE_INDEXES: Record<"workflow_stages" | "task_stages" | "stage_runs", string[]> = {
-  workflow_stages: ["CREATE INDEX IF NOT EXISTS idx_workflow_stages_template ON workflow_stages(template_id, position)"],
-  task_stages: ["CREATE INDEX IF NOT EXISTS idx_task_stages_task ON task_stages(task_id, position)"],
+  workflow_stages: [
+    "CREATE INDEX IF NOT EXISTS idx_workflow_stages_template ON workflow_stages(template_id, position)",
+    "CREATE INDEX IF NOT EXISTS idx_workflow_stages_role ON workflow_stages(role_id) WHERE role_id IS NOT NULL AND archived_at IS NULL",
+  ],
+  task_stages: [
+    "CREATE INDEX IF NOT EXISTS idx_task_stages_task ON task_stages(task_id, position)",
+    "CREATE INDEX IF NOT EXISTS idx_task_stages_role ON task_stages(role_id) WHERE role_id IS NOT NULL AND archived_at IS NULL",
+  ],
   stage_runs: [
     "CREATE INDEX IF NOT EXISTS idx_stage_runs_task ON stage_runs(task_id, started_at)",
     "CREATE INDEX IF NOT EXISTS idx_stage_runs_stage ON stage_runs(task_stage_id, attempt)",
@@ -326,6 +339,16 @@ export function applyBaseSchema(db: Database.Database): void {
         last_message TEXT,
         error TEXT,
         allow_interrupt INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS roles (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        name_key TEXT NOT NULL UNIQUE,
+        description TEXT NOT NULL DEFAULT '',
+        system_prompt TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );

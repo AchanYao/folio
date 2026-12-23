@@ -29,6 +29,7 @@ import { parseConnectionListQuery, presentAgentConnections } from "./connections
 import { queryAgentSchedules, queryAgentTasks, queryAgentTemplates } from "./list-projection.js";
 import { mountAgentDispatchRoutes } from "./dispatch-routes.js";
 import { mountAgentInsightsRoutes, parseAgentProjectsIncludeArchived } from "./insights.js";
+import { mountAgentRoleRoutes } from "./roles-routes.js";
 import { mountModelSwitchRoutes } from "../shared/model-switch.js";
 import { readSchedulingSettings, saveSchedulingSettings } from "../../scheduling-settings.js";
 import { declareFromAgent, eventStreamResponse, listEvents, readEventFilter, workflowActorFromAgent } from "../../task-event-http.js";
@@ -77,6 +78,7 @@ import {
   presentTask,
   presentTaskLink,
   presentTaskStage,
+  presentTaskStages,
   presentTaskType,
   presentTemplate,
 } from "../present.js";
@@ -603,7 +605,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     if (actor.kind !== "run") requireAdmin(c, "forbidden");
     const result = patchTaskForActor(opts.store, actor, c.req.param("id"), await readJson(c));
     await opts.engine.drainWaitingSlots(result.task.project_id);
-    return c.json({ task: presentTask(result.task), stages: result.stages.map(presentTaskStage) });
+    return c.json({ task: presentTask(result.task), stages: presentTaskStages(opts.store, result.stages) });
   });
 
   app.post("/api/agent/v1/tasks/:id/close", async (c) => {
@@ -621,7 +623,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const body = await readJson(c);
     const result = migrateTaskTemplate(opts.store, c.req.param("id"), body.planToken, actor, body.scope);
     await opts.engine.drainWaitingSlots(result.task.project_id);
-    return c.json({ task: presentTask(result.task), stages: result.stages.map(presentTaskStage) });
+    return c.json({ task: presentTask(result.task), stages: presentTaskStages(opts.store, result.stages) });
   });
 
   app.post("/api/agent/v1/tasks/:id/stages/:stageId/approve", async (c) => {
@@ -694,6 +696,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   });
   mountAgentDispatchRoutes(app, opts);
   mountAgentInsightsRoutes(app, opts);
+  mountAgentRoleRoutes(app, opts);
   mountAgentMcp(app, opts);
 }
 
@@ -727,6 +730,7 @@ function taskDetail(store: FolioStore, id: string) {
   const archivedStages = store.workflow.listArchivedTaskStages(id);
   const runs = store.runs.listStageRuns(id);
   const linkRows = store.tasks.listTaskLinks(id);
+  const roleNames = store.roles.listRoleNamesByIds([...stages, ...archivedStages].map((stage) => stage.role_id));
   return {
     task: presentTask(task),
     evidences,
@@ -736,8 +740,8 @@ function taskDetail(store: FolioStore, id: string) {
     activity: store.collaboration.listActivity(id).map(presentActivity),
     associations: store.tasks.listAssociations(id).map(presentAssociation),
     dispatches: store.tasks.listDispatches(id).map(presentDispatch),
-    stages: stages.map(presentTaskStage),
-    archivedStages: archivedStages.map(presentTaskStage),
+    stages: stages.map((stage) => presentTaskStage(stage, roleNames)),
+    archivedStages: archivedStages.map((stage) => presentTaskStage(stage, roleNames)),
     runs: runs.map(presentStageRun),
     comments: store.collaboration.listComments(id).map(presentComment),
     attachments: store.collaboration.listAttachments(id).map(presentAttachment),

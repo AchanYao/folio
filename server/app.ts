@@ -15,6 +15,7 @@ import { mountHumanOutboundWebhooksApi } from "./api/human/outbound-webhooks.js"
 import { mountHumanLinksApi } from "./api/human/links.js";
 import { mountHumanModelSwitchApi } from "./api/human/model-switch.js";
 import { mountHumanProjectsApi } from "./api/human/projects.js";
+import { mountHumanRolesApi } from "./api/human/roles.js";
 import { mountHumanSchedulesApi } from "./api/human/schedules.js";
 import { mountHumanSettingsApi } from "./api/human/settings.js";
 import { mountHumanSharesApi } from "./api/human/shares.js";
@@ -109,6 +110,7 @@ export function createApp(opts: FolioAppOptions): Hono<AppEnv> {
   mountHumanTaskTypesApi(app, opts);
   mountHumanWorkflowApi(app, opts);
   mountHumanTemplatesApi(app, opts);
+  mountHumanRolesApi(app, opts);
   mountHumanCommentsApi(app, opts);
   mountHumanLinksApi(app, opts);
   mountHumanAttachmentsApi(app, opts);

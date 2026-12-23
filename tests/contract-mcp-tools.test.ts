@@ -131,12 +131,23 @@ describe("mcp tool contract", () => {
     const adminReject = listed.admin?.find((tool) => tool.name === "reject_stage");
     const adminUpdateTemplate = listed.admin?.find((tool) => tool.name === "update_template");
     const adminUpdateProject = listed.admin?.find((tool) => tool.name === "update_project");
+    const adminUpdateRole = listed.admin?.find((tool) => tool.name === "update_role");
     expect(Object.keys(adminUpdate?.inputSchema.properties ?? {})).toEqual(expect.arrayContaining(["taskId", "status", "projectId"]));
     expect(Object.keys(adminReject?.inputSchema.properties ?? {})).toEqual(expect.arrayContaining(["taskId", "stageId", "expectedRunId"]));
     expect(adminUpdateTemplate?.inputSchema.properties).toHaveProperty("version");
     expect(adminUpdateTemplate?.inputSchema.required ?? []).toContain("version");
     expect(adminUpdateProject?.inputSchema.properties).toHaveProperty("version");
     expect(adminUpdateProject?.inputSchema.required ?? []).toContain("version");
+    expect(adminUpdateRole?.inputSchema.properties).toHaveProperty("version");
+    expect(adminUpdateRole?.inputSchema.required ?? []).toContain("version");
+    for (const roleTool of ["list_roles", "get_role", "create_role", "update_role", "delete_role"] as const) {
+      expect(names.admin).toContain(roleTool);
+      for (const [catalogName, catalogNames] of Object.entries(names)) {
+        if (catalogName !== "admin") expect(catalogNames).not.toContain(roleTool);
+      }
+      const schema = listed.admin?.find((tool) => tool.name === roleTool);
+      expect(/[\u3400-\u9fff]/.test(JSON.stringify(schema))).toBe(false);
+    }
     assertNarrow(listed.run_with_edit_task ?? [], "update_task", RUN_EDIT_KEYS, ["reason"]);
     assertNarrow(listed.run_with_reject ?? [], "reject_stage", RUN_REJECT_KEYS, ["reason"]);
     assertNarrow(listed.run_all_enabled ?? [], "update_task", RUN_EDIT_KEYS, ["reason"]);

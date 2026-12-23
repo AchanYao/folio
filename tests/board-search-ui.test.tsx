@@ -252,6 +252,7 @@ describe("dashboard resources", () => {
           projects: [],
         });
       }
+      if (pathname === "/api/roles") return Response.json({ roles: [] });
       return resourceResponse(pathname);
     });
     mount(<App />);
@@ -259,7 +260,7 @@ describe("dashboard resources", () => {
 
     const destinations = [
       ["/", "总览", "Overview"], ["/tasks", "任务", "Tasks"], ["/insights", "质量度量", "Insights"], ["/templates", "流程模板", "Workflow templates"],
-      ["/events", "外部事件", "External events"], ["/schedules", "定时任务", "Schedules"],
+      ["/roles", "角色", "Roles"], ["/events", "外部事件", "External events"], ["/schedules", "定时任务", "Schedules"],
       ["/model-switch", "自动切模型", "Model switch"], ["/hosts", "宿主机", "Hosts"],
     ] as const;
     const toggle = sidebarToggle();

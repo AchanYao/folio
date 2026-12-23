@@ -11,6 +11,7 @@ import { settingsMessages } from "@/features/settings/messages";
 import { setupMessages } from "@/features/setup/messages";
 import { shareMessages } from "@/features/share/messages";
 import { eventMessages } from "@/features/events/messages";
+import { roleMessages } from "@/features/roles/messages";
 import { scheduleMessages } from "@/features/schedules/messages";
 import { insightsMessages } from "@/features/insights/messages";
 import type { MessageEntry } from "@/lib/message-entry";
@@ -36,6 +37,7 @@ export const MESSAGE_CATALOGS = [
   setupMessages,
   shareMessages,
   eventMessages,
+  roleMessages,
   scheduleMessages,
   insightsMessages,
 ] as const;
@@ -53,6 +55,7 @@ const messages = {
   ...setupMessages,
   ...shareMessages,
   ...eventMessages,
+  ...roleMessages,
   ...scheduleMessages,
   ...insightsMessages,
 } as const satisfies Record<string, MessageEntry>;

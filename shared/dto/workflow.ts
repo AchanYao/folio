@@ -1,6 +1,7 @@
 import type { StageKind, StageRunStatus, TaskStageStatus, TimeoutEscalationMode } from "../vocab.js";
 import type { FolioLanguage } from "./common.js";
 import type { AgentUsageDto, ModelCandidate, ModelSwitchEvent } from "./connection.js";
+import type { RolePromptDelivery } from "./role.js";
 
 export type StageRunUsageDto = AgentUsageDto & { observedAt: string | null };
 
@@ -37,6 +38,10 @@ export type WorkflowStageDto = {
   maxConcurrency: number | null;
   /** Null means the stage does not share a project concurrency lane. */
   concurrencyKey: string | null;
+  /** Global role bound to this agent stage, if any. */
+  roleId?: string | null;
+  /** Current name of the bound role, or null when unbound or deleted. */
+  roleName?: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -89,6 +94,10 @@ export type TaskStageDto = {
   allowAgentDispatch?: boolean;
   maxConcurrency: number | null;
   concurrencyKey: string | null;
+  /** Global role bound to this agent stage, if any. */
+  roleId?: string | null;
+  /** Current name of the bound role, or null when unbound or deleted. */
+  roleName?: string | null;
   status: TaskStageStatus;
   createdAt: string;
   updatedAt: string;
@@ -169,6 +178,10 @@ export type StageRunDto = {
   timeoutSnoozedUntil: string | null;
   timeoutEscalationCount: number;
   externalSession?: boolean;
+  roleId?: string | null;
+  roleName?: string | null;
+  roleVersion?: number | null;
+  rolePromptDelivery?: RolePromptDelivery | null;
 };
 
 export type MigrationStage = Pick<WorkflowStageDto, "id" | "position" | "name" | "kind">;

@@ -1,6 +1,6 @@
 import type { StageKind } from "@shared/vocab";
 import type { WorkflowTemplateDto } from "@shared/dto/workflow";
-import type { RebindHints } from "@shared/template-share";
+import type { RebindHints, TemplateImportRoleMatch } from "@shared/template-share";
 import type { CatalogProject } from "@/lib/catalog-projects";
 import type { ModelCatalog } from "@/lib/model-catalog";
 
@@ -45,10 +45,12 @@ export type StageDraft = {
   timeoutEscalation: "inbox" | "inbox_and_notify";
   maxConcurrency: string;
   concurrencyKey: string;
+  roleId: string;
+  roleName: string;
 };
 
 export type ArchivePolicy = Pick<WorkflowTemplateDto, "archiveAgentOnStageDeliver" | "archiveWorkspaceOnWorkflowComplete">;
-export type ImportReviewStage = { rebindHints?: RebindHints; isolationReduced: boolean };
+export type ImportReviewStage = { rebindHints?: RebindHints; isolationReduced: boolean; roleMatch?: TemplateImportRoleMatch };
 export type EditorState = ArchivePolicy & Pick<WorkflowTemplateDto, "reuseStageAgent"> & {
   id: string | null; version: number | null; name: string; description: string; maxRejects: string; rejectLimitPrompt: string;
   catalogConnectionId: string; stages: StageDraft[]; importReview?: Map<string, ImportReviewStage>;

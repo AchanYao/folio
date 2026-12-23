@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { TemplateImportPreview, TemplateShare, PortableTemplate } from "@shared/template-share";
+import type { TemplateImportPreview, TemplateImportRoleMatch, TemplateShare, PortableTemplate } from "@shared/template-share";
 import { MAX_JSON_BYTES } from "@shared/dto/common";
 import type { WorkflowTemplateDto } from "@shared/dto/workflow";
 import type { TemplatePromptCheck } from "@shared/template-prompt-lint";
@@ -20,6 +20,7 @@ type ShareDialogProps = { onClose: () => void; onCloseAutoFocus: (event: Event) 
 type UpdatePreview = {
   mode?: "create" | "update";
   template?: PortableTemplate;
+  roleMatches?: TemplateImportRoleMatch[];
   diff?: TemplateDiff;
   impacts?: TemplateImportImpacts | null;
   localOverridePositions?: number[];
@@ -27,7 +28,7 @@ type UpdatePreview = {
 };
 
 export function ImportTemplateDialog({ onClose, onCloseAutoFocus, onPreview, onImported, onConflictRefresh }: ShareDialogProps & {
-  onPreview: (preview: TemplateImportPreview) => void;
+  onPreview: (preview: TemplateImportPreview & { roleMatches?: TemplateImportRoleMatch[] }) => void;
   onImported?: (template: WorkflowTemplateDto, promptCheck?: TemplatePromptCheck) => void;
   onConflictRefresh?: () => void;
 }) {
@@ -135,7 +136,7 @@ export function ImportTemplateDialog({ onClose, onCloseAutoFocus, onPreview, onI
           {targetId && !templates.some((item) => item.id === targetId) ? <option value={targetId}>{targetId}</option> : null}
         </Select>
       </Field>
-      {review?.diff ? <TemplateImportDiff language={language} diff={review.diff} impacts={review.impacts ?? null} localOverridePositions={review.localOverridePositions ?? []} /> : null}
+      {review?.diff ? <TemplateImportDiff language={language} diff={review.diff} impacts={review.impacts ?? null} localOverridePositions={review.localOverridePositions ?? []} roleMatches={review.roleMatches ?? []} /> : null}
       {review ? <div className="detail-actions">
         <Button type="button" variant="ghost" onClick={() => setReview(null)}>{t("templateBack")}</Button>
         <Button type="button" disabled={preview.pending} onClick={() => void confirmUpdate()}>{preview.pending ? t("templateSaving") : t("templateConfirmUpdate")}</Button>
@@ -152,9 +153,19 @@ export function ImportTemplateDialog({ onClose, onCloseAutoFocus, onPreview, onI
     if (!review?.target || !review.template || typeof review.target.version !== "number" || preview.pending || !preview.begin()) return;
     setError(null);
     try {
+      const matchByPosition = new Map((review.roleMatches ?? []).map((item) => [item.position, item]));
+      const stagesPayload = review.template.stages.map((stage) => {
+        if (stage.kind !== "agent") return stage;
+        const { roleName: _omitted, ...rest } = stage;
+        const match = matchByPosition.get(stage.position);
+        if (!match) return rest;
+        if (match.status === "unmatched") return { ...rest, roleId: null };
+        if (match.matchedRoleId) return { ...rest, roleId: match.matchedRoleId };
+        return rest;
+      });
       const saved = await api.request<{ template: WorkflowTemplateDto; promptCheck?: TemplatePromptCheck }>(`/api/templates/${encodeURIComponent(review.target.id)}`, {
         method: "PATCH",
-        body: JSON.stringify({ ...review.template, version: review.target.version, auditOrigin: "import" }),
+        body: JSON.stringify({ ...review.template, stages: stagesPayload, version: review.target.version, auditOrigin: "import" }),
       });
       onImported?.(saved.template, saved.promptCheck);
       onClose();

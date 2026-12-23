@@ -18,6 +18,12 @@ import {
 } from "./model-switch-state.js";
 import { workspaceSpawnFields, type WorkspacePlacement } from "./workspace-placement.js";
 import { ProviderContinueFlow } from "./provider-continue.js";
+import {
+  noteRolePromptFallbackActivity,
+  resolveStageRoleForSpawn,
+  stageRunRolePatch,
+  type FrozenStageRole,
+} from "./role-prompt.js";
 
 // Automatic model switching for a running stage: fault decision, cooldown and quota
 // bookkeeping, in-place switch, respawned agent, and the pending-switch recovery that
@@ -57,6 +63,7 @@ export type ModelSwitchHost = {
     placement: WorkspacePlacement;
     cwd: string;
     prompt: string;
+    role?: FrozenStageRole | null;
   }): CreateAgentOptions;
   finishCreate(input: {
     expected: StageRunRow;
@@ -273,6 +280,8 @@ export class ModelSwitchFlow {
         if (decision === "handled") return;
       }
       let frozenPrompt = "";
+      let frozenRole: FrozenStageRole | null = null;
+      let missingRoleError: string | null = null;
       const armed = this.deps.store.transaction(() => {
         const current = this.deps.store.runs.getStageRun(run.id);
         if (!current || current.paseo_agent_id || !this.deps.host.runIsCurrent(current.id, "starting", expectedIndex)) return false;
@@ -281,6 +290,12 @@ export class ModelSwitchFlow {
         if (!plan) return false;
         const retryCount = current.create_retry_count ?? 0;
         if (countRetry && retryCount >= MAX_CREATE_RETRIES) return false;
+        const roleResolution = resolveStageRoleForSpawn(this.deps.store, stage, selected.provider);
+        if (roleResolution.kind === "missing") {
+          missingRoleError = roleResolution.error;
+          return false;
+        }
+        frozenRole = roleResolution.kind === "ok" ? roleResolution.role : null;
         if (countRetry) {
           this.deps.store.auth.revokeRunTokens(current.id, now);
           this.deps.host.clearDeferredToken(run.id);
@@ -299,6 +314,7 @@ export class ModelSwitchFlow {
         this.deps.store.runs.updateStageRun(current.id, {
           spawn_nonce: nonce,
           ...workspaceSpawnFields(current, placement, nonce, cwd),
+          ...stageRunRolePatch(frozenRole),
           ...(placement.mode === "reuse" && connectionId !== current.connection_id
             ? { connection_id: connectionId, paseo_workspace_id: placement.workspaceId, paseo_endpoint_generation: endpointGeneration, workspace_created_by_folio: 0 }
             : {}),
@@ -324,6 +340,12 @@ export class ModelSwitchFlow {
           ...(recoveredHandoff ? { handoff_json: JSON.stringify(recoveredHandoff) } : {}),
           updated_at: now,
         });
+        noteRolePromptFallbackActivity(
+          (taskId, kind, body) => this.deps.host.activity(taskId, kind, body),
+          current.task_id,
+          frozenRole,
+          selected.provider,
+        );
         if (countRetry) {
           const taskNow = this.deps.store.tasks.getTask(current.task_id);
           if (taskNow && taskNow.current_run_id === current.id) {
@@ -342,12 +364,16 @@ export class ModelSwitchFlow {
         });
         return true;
       });
+      if (missingRoleError) {
+        this.deps.host.failRun(this.deps.store.runs.getStageRun(run.id) ?? run, missingRoleError);
+        return;
+      }
       if (!armed || !token) return;
       const generation = this.deps.observations.connectionGeneration(connectionId);
       const outcome = await this.deps.observations.command(() => this.deps.bridge.createAgent(
         connectionId,
         this.deps.host.agentOptions({
-          stage, run: { ...run, spawn_nonce: nonce }, token, model: selected, respawn: true, nonce, connectionId, placement, cwd, prompt: frozenPrompt,
+          stage, run: { ...run, spawn_nonce: nonce }, token, model: selected, respawn: true, nonce, connectionId, placement, cwd, prompt: frozenPrompt, role: frozenRole,
         }),
         endpointGeneration,
       ));
@@ -514,8 +540,16 @@ export class ModelSwitchFlow {
       const nonce = randomBytes(16).toString("base64url");
       let token = "";
       let frozenPrompt = "";
+      let frozenRole: FrozenStageRole | null = null;
+      let missingRoleError: string | null = null;
       const armed = this.deps.store.transaction(() => {
         if (!still("running")) return false;
+        const roleResolution = resolveStageRoleForSpawn(this.deps.store, stage, next.provider);
+        if (roleResolution.kind === "missing") {
+          missingRoleError = roleResolution.error;
+          return false;
+        }
+        frozenRole = roleResolution.kind === "ok" ? roleResolution.role : null;
         this.deps.host.captureCachedUsage(run);
         this.deps.store.auth.revokeRunTokens(run.id, now);
         token = this.deps.host.issueToken(run, stage, now);
@@ -529,6 +563,7 @@ export class ModelSwitchFlow {
           // without an agent, and a failed replacement still has a worktree to reuse.
           spawn_nonce: nonce,
           ...workspaceSpawnFields(this.deps.store.runs.getStageRun(run.id) ?? run, placement, nonce, cwd),
+          ...stageRunRolePatch(frozenRole),
           ...(placement.mode === "reuse" && connectionId !== run.connection_id
             ? { connection_id: connectionId, paseo_workspace_id: placement.workspaceId, paseo_endpoint_generation: endpointGeneration, workspace_created_by_folio: 0 }
             : {}),
@@ -548,12 +583,22 @@ export class ModelSwitchFlow {
           handoff_json: JSON.stringify(handoff),
           updated_at: now,
         });
+        noteRolePromptFallbackActivity(
+          (taskId, kind, body) => this.deps.host.activity(taskId, kind, body),
+          run.task_id,
+          frozenRole,
+          next.provider,
+        );
         this.deps.store.runs.setPendingStagePrompt(run.id, stagePromptRecord(frozenPrompt), {
           bodyHash: taskBodyHash(this.deps.store.tasks.getTask(run.task_id) ?? task),
         });
         reconcileInboxNotificationTasks(this.deps.store, [run.task_id], { now });
         return true;
       });
+      if (missingRoleError) {
+        this.deps.host.failRun(this.deps.store.runs.getStageRun(run.id) ?? run, missingRoleError);
+        return;
+      }
       if (!armed || !token) return;
       this.deps.host.lockRun(run.id);
       try {
@@ -561,7 +606,7 @@ export class ModelSwitchFlow {
         const outcome = await this.deps.observations.command(() => this.deps.bridge.createAgent(
           connectionId,
           this.deps.host.agentOptions({
-            stage, run, token, model: next, respawn: true, nonce, connectionId, placement, cwd, prompt: frozenPrompt,
+            stage, run, token, model: next, respawn: true, nonce, connectionId, placement, cwd, prompt: frozenPrompt, role: frozenRole,
           }),
           endpointGeneration,
         ));

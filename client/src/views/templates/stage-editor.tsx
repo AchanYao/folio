@@ -1,4 +1,6 @@
 import type { ConnectionDto } from "@shared/dto/connection";
+import type { RoleDto } from "@shared/dto/role";
+import { supportsNativeSystemPrompt } from "@shared/system-prompt-support";
 import { MAX_STAGE_PROMPT_CHARS } from "@shared/template-prompt-lint";
 import type { StageKind } from "@shared/vocab";
 import { Button } from "@/components/ui/button";
@@ -24,6 +26,7 @@ export function StageEditor({
   stage,
   followerName,
   connections,
+  roles,
   catalogConnectionId,
   catalogFor,
   catalogError,
@@ -41,6 +44,7 @@ export function StageEditor({
   stage: StageDraft;
   followerName: string | null;
   connections: ConnectionDto[];
+  roles: RoleDto[];
   catalogConnectionId: string;
   catalogFor: (id: string) => Catalog | null;
   catalogError: { id: string; message: DisplayText } | null;
@@ -64,6 +68,10 @@ export function StageEditor({
     onChange({ candidates: reorderList(stage.candidates, from, to) });
   });
   const activeConnectionId = stageCatalogConnectionId(stage.connectionId, catalogConnectionId, connections.map((item) => item.id));
+  const selectedRole = stage.roleId ? roles.find((item) => item.id === stage.roleId) ?? null : null;
+  const fallbackProviders = stage.roleId
+    ? [...new Set(stage.candidates.map((item) => item.provider.trim()).filter((provider) => provider && !supportsNativeSystemPrompt(provider)))]
+    : [];
   const catalog = activeConnectionId ? catalogFor(activeConnectionId) : null;
   const projects = catalog?.source === "live" ? catalogProjects(catalog) : [];
   const choices = modelChoices(catalog);
@@ -148,6 +156,35 @@ export function StageEditor({
               })}
             </div>
             <Button type="button" size="sm" variant="outline" onClick={() => onChange({ candidates: [...stage.candidates, { key: nextKey(), provider: "", modeId: "", thinkingOptionId: "" }] })}>{t("templateAddModel")}</Button>
+          </div>
+          <div className="stage-role-picker">
+            <Field label={t("stageBoundRole")}>
+              <Select
+                aria-label={t("stageBoundRole")}
+                value={stage.roleId}
+                onChange={(event) => {
+                  const nextId = event.target.value;
+                  const match = roles.find((item) => item.id === nextId);
+                  onChange({ roleId: nextId, roleName: match?.name ?? "" });
+                }}
+              >
+                <option value="">{t("stageRoleUnbound")}</option>
+                {roles.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
+                {stage.roleId && !selectedRole ? (
+                  <option value={stage.roleId}>{stage.roleName ? t("roleDeletedNamed", stage.roleName) : t("roleDeletedLabel")}</option>
+                ) : null}
+              </Select>
+            </Field>
+            {selectedRole ? (
+              <p className="tiny tabular-nums role-picker-summary">
+                {selectedRole.description
+                  ? t("stageRoleSummaryWithDesc", selectedRole.description, selectedRole.systemPrompt.length.toLocaleString())
+                  : t("stageRoleSummaryCharsOnly", selectedRole.systemPrompt.length.toLocaleString())}
+              </p>
+            ) : null}
+            {fallbackProviders.length > 0 ? (
+              <p className="note warn">{t("stageRoleFallbackWarning", fallbackProviders.join(", "))}</p>
+            ) : null}
           </div>
           <Field label={t("templateRolePrompt")} hint={promptLengthHint}>
             <textarea className="prompt-compact" rows={3} value={stage.promptTemplate} onChange={(event) => onChange({ promptTemplate: event.target.value })} />

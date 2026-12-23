@@ -12,6 +12,7 @@ import { STAGE_CONFIG_COLUMNS } from "../store/templates.js";
 import type { ProjectRow, TaskRow } from "../store/tasks.js";
 import type { ConnectionRow } from "../store/connections.js";
 import { HttpError, httpError } from "../errors.js";
+import { assertRoleIdsExist } from "../roles.js";
 import { effectiveWorktreeEnabled } from "../project-fields.js";
 import { sameEndpoint } from "./ports/paseo-helpers.js";
 import { workspaceOriginCwd } from "./workflow-archive.js";
@@ -19,7 +20,7 @@ import { isTaskClosed } from "./task-closure.js";
 
 const OPEN_RUNS: Record<string, true> = { starting: true, running: true, waiting_human: true, waiting_timer: true, awaiting_delivery: true };
 const COMMON_FIELDS = ["name", "prompt_template", "auto_advance", "default_reject_position"] as const;
-const AGENT_FIELDS = ["provider", "mode_id", "thinking_option_id", "model_candidates_json", "timeout_seconds", "timeout_escalation", "allow_agent_edit_task", "allow_agent_spawn_tasks", "allow_agent_edit_future_stages", "allow_agent_submit_setup_proposal", "allow_agent_dispatch", "connection_id", "cwd", "isolate_workspace", "max_concurrency", "concurrency_key"] as const;
+const AGENT_FIELDS = ["provider", "mode_id", "thinking_option_id", "model_candidates_json", "timeout_seconds", "timeout_escalation", "allow_agent_edit_task", "allow_agent_spawn_tasks", "allow_agent_edit_future_stages", "allow_agent_submit_setup_proposal", "allow_agent_dispatch", "connection_id", "cwd", "isolate_workspace", "max_concurrency", "concurrency_key", "role_id"] as const;
 const DELAY_FIELDS = ["delay_seconds", "wait_until", "wait_until_time", "wait_timezone"] as const;
 const ISOLATION_FIELDS: Record<string, true> = { connection_id: true, cwd: true, isolate_workspace: true };
 const POLICY_KEYS = ["max_rejects", "reject_limit_prompt", "archive_agent_on_stage_deliver", "archive_workspace_on_workflow_complete", "reuse_stage_agent"] as const;
@@ -55,6 +56,7 @@ export type StageFieldPatch = Partial<{
 }> & Partial<{
   max_concurrency: number | null;
   concurrency_key: string | null;
+  role_id: string | null;
 }>;
 
 export type WorkflowPatchOp =
@@ -127,6 +129,12 @@ export function tryCompileWorkflowPatch(store: FolioStore, taskId: string, ops: 
   const project = store.tasks.getProject(task.project_id);
   const built = applyOps(task, stages, runs, ops);
   if (!built.ok) return built;
+  const patchedRoleIds: Array<string | null | undefined> = [];
+  for (const op of ops) {
+    if (op.op === "update_stage" && op.fields.role_id) patchedRoleIds.push(op.fields.role_id);
+    if (op.op === "insert_stage" && op.stage.role_id) patchedRoleIds.push(op.stage.role_id);
+  }
+  if (patchedRoleIds.length > 0) assertRoleIdsExist(store, patchedRoleIds);
   const remaining = remainingIssue(task, stages, built.stages, built.originalFuture);
   if (remaining) return { ok: false, issue: remaining };
   const locked = unlockIssue(store, taskId, built.removed);
@@ -442,7 +450,7 @@ function blankStage(id: string, kind: StageKind, sourceStageId: string | null): 
       allow_agent_edit_task: 0, allow_agent_spawn_tasks: 0, allow_agent_edit_future_stages: 0,
       allow_agent_submit_setup_proposal: 0,
       allow_agent_dispatch: 0,
-      max_concurrency: null, concurrency_key: null,
+      max_concurrency: null, concurrency_key: null, role_id: null,
     },
   };
 }
@@ -451,6 +459,10 @@ function assignFields(stage: MutableStage, fields: StageFieldPatch): PatchIssue 
   if ("kind" in fields) return issue("migration_kind_immutable", "不能原地修改阶段类型。", "A stage's type cannot be changed in place.", stage.id);
   const allowed = new Set<string>(allowedFields(stage.config.kind as StageKind));
   for (const [key, value] of Object.entries(fields)) {
+    if (key === "role_id" && stage.config.kind !== "agent") {
+      if (value != null) throw httpError(400, "bad_field", "stage_config.role_agent_only");
+      continue;
+    }
     if (!allowed.has(key)) return issue("bad_field", `阶段「${stage.config.name || fields.name || stage.id}」不能修改 ${key}。`, `Stage “${stage.config.name || fields.name || stage.id}” cannot change ${key}.`, stage.id);
     if (key === "allow_agent_dispatch" && value === 1 && stage.config.kind !== "agent") {
       return issue("bad_field", "只有 Agent 阶段可以开启任务分发。", "Only an Agent stage can enable task dispatch.", stage.id);

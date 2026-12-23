@@ -12,7 +12,7 @@ import { httpError } from "../../errors.js";
 import { readJsonObject } from "../../http-body.js";
 import { optionalNextAction, requiredRunId, text } from "../../http/validate.js";
 import { requestLanguage } from "../../i18n.js";
-import { presentTask, presentTaskStage } from "../present.js";
+import { presentTask, presentTaskStage, presentTaskStages } from "../present.js";
 import { readBody, readStrictBody, requireHuman, requireTask, type AppEnv } from "./context.js";
 import { linkStages } from "./links.js";
 
@@ -96,7 +96,7 @@ export function mountHumanWorkflowApi(app: Hono<AppEnv>, opts: AdminOptions): vo
     const body = await readStrictBody(c);
     const result = migrateTaskTemplate(opts.store, c.req.param("id"), body.planToken, actor, body.scope);
     await opts.engine.drainWaitingSlots(result.task.project_id);
-    return c.json({ task: presentTask(result.task), stages: result.stages.map(presentTaskStage) });
+    return c.json({ task: presentTask(result.task), stages: presentTaskStages(opts.store, result.stages) });
   });
 
   app.post("/api/tasks/:id/stages/:stageId/approve", async (c) => {
@@ -172,6 +172,7 @@ export function mountHumanWorkflowApi(app: Hono<AppEnv>, opts: AdminOptions): vo
     opts.store.workflow.patchTaskStagePolicy(stage.id, { ...patch, updated_at: new Date().toISOString() });
     const saved = opts.store.workflow.getTaskStage(stage.id);
     if (!saved) throw httpError(404, "not_found", "stage.not_found");
-    return c.json({ stage: presentTaskStage(saved) });
+    const roleNames = opts.store.roles.listRoleNamesByIds([saved.role_id]);
+    return c.json({ stage: presentTaskStage(saved, roleNames) });
   });
 }

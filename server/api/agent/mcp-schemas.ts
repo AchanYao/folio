@@ -1,5 +1,6 @@
 import { COMMENT_ENTITY_REF_KINDS, COMMENT_ITEM_KINDS, COMMENT_KINDS, COMMENT_SCOPES, COMMENT_STATUSES, COMMENT_ITEM_STATUSES, COVERAGE_STATUSES, EVIDENCE_KINDS, EVIDENCE_STATUSES } from "@shared/vocab.js";
 import { httpError } from "../../errors.js";
+import { ROLE_TOOL_SCHEMAS } from "./mcp-role-schemas.js";
 
 type ToolSchema = {
   type: "object";
@@ -57,6 +58,7 @@ const STAGE_ITEM: JsonField = {
     timeoutEscalation: { type: ["string", "null"], description: "Timeout escalation mode: inbox or inbox_and_notify. Defaults to inbox when a threshold is set; null clears it." },
     maxConcurrency: { type: ["number", "null"], description: "Agent stage concurrency limit (integer 1 to 100). Omit or pass null for no limit. Defaults to 1 when only concurrencyKey is set. Disallowed on non-agent stages." },
     concurrencyKey: { type: ["string", "null"], description: "Shared concurrency key within the same project (1 to 80 characters after trimming, no control characters). Omit, blank, or null disables sharing. Disallowed on non-agent stages." },
+    roleId: { type: ["string", "null"], description: "Optional global role ID bound to this agent stage. Omit, blank, or pass null to unbind. Disallowed on non-agent stages." },
   },
 };
 
@@ -412,7 +414,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     worktreeEnabled: field(["boolean", "null"], "Override worktree toggle on start. Omit to keep the task preference or project default; null clears the override and locks the project setting."),
     worktreeBase: field(["string", "null"], "Override worktree base ref on start. Omit to keep the current value; empty string or null resets to following the project base."),
   }, ["taskId"]),
-  patch_task_workflow: schema("Modify upcoming stages or models on a bound task. Admins obey workflow patch constraints; authorized stage tokens may only edit unstarted stages after the current stage. On success, the task detaches from template sync without touching running sessions. Agent stages in update_stage and insert_stage may also set maxConcurrency (1 to 100 or null) and concurrencyKey (shared key or null).", {
+  patch_task_workflow: schema("Modify upcoming stages or models on a bound task. Admins obey workflow patch constraints; authorized stage tokens may only edit unstarted stages after the current stage. On success, the task detaches from template sync without touching running sessions. Agent stages in update_stage and insert_stage may also set roleId (global role ID or null), maxConcurrency (1 to 100 or null), and concurrencyKey (shared key or null).", {
     taskId: field("string", "Task ID. Stage tokens may omit it; if provided, it must match their own task."),
     ops: field("array", "1 to 60 patch operations: update_stage, insert_stage, remove_stage, reorder_stages, or update_policy", { items: field("object", "Workflow patch") }),
     reason: field("string", "Reason, 1 to 4000 characters after trimming"),
@@ -553,10 +555,10 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     cwd: field("string", "Working directory for the analysis stage (optional)"),
     modelCandidates: field("array", "Model candidates for the analysis stage (optional)", { items: field("object", "Candidate model") }),
   }),
-  get_dispatch_context: schema("Read sanitized project, host, and workflow template summaries needed for task dispatch. Excludes passwords, tokens, keys, and connection URLs. Available only during dispatch stages or with an admin token.", {
+  get_dispatch_context: schema("Read sanitized project, host, workflow template, and global role summaries (without role system prompts) needed for task dispatch. Excludes passwords, tokens, keys, and connection URLs. Available only during dispatch stages or with an admin token.", {
     taskId: field("string", "Task ID. Stage tokens may omit it; if provided, it must match their own task."),
   }),
-  dispatch_task: schema("Route and deliver the current task in one step during its dispatch stage: route_project_template assigns it to a project and template, run_direct attaches 1 to 5 lightweight stages without a template, complete answers immediately and finishes the task, and split creates 2 to 10 child tasks. All actions require action and reason. Do not call this tool when core information is missing.", {
+  dispatch_task: schema("Route and deliver the current task in one step during its dispatch stage: route_project_template assigns it to a project and template, run_direct attaches 1 to 5 lightweight stages without a template (agent stages may optionally bind a global roleId), complete answers immediately and finishes the task, and split creates 2 to 10 child tasks (custom agent stages may optionally bind roleId). All actions require action and reason. Do not call this tool when core information is missing.", {
     taskId: field("string", "Task ID. Stage tokens may omit it; if provided, it must match their own task."),
     expectedRunId: field(["string", "null"], "Current run ID. Required for admin tokens; optional for stage tokens."),
     action: { type: "string", enum: ["route_project_template", "run_direct", "complete", "split"], description: "Dispatch action" },
@@ -610,6 +612,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     }),
     promptTemplate: field("string", "Dispatch prompt template, 0 to 20000 characters; leave blank for the built-in English guidance"),
   }, ["version"]),
+  ...ROLE_TOOL_SCHEMAS,
 };
 
 function field(type: string | string[], description: string, extra?: Pick<JsonField, "items" | "properties">): JsonField {
@@ -687,6 +690,10 @@ export function assertToolArgs(name: string, args: Record<string, unknown>, requ
   }
   if (name === "delete_template" && !presentArg(args.id, "string") && !presentArg(args.templateId, "string")) {
     throw httpError(400, "bad_field", "field.required", { label: "模板" });
+  }
+  if ((name === "get_role" || name === "update_role" || name === "delete_role")
+    && !presentArg(args.id, "string") && !presentArg(args.roleId, "string")) {
+    throw httpError(400, "bad_field", "role.id_required");
   }
   if (requireTaskId && defined.inputSchema.properties.taskId && !defined.optionalTaskId && !presentArg(args.taskId, "string")) {
     throw httpError(400, "bad_field", "field.required", { label: "taskId" });

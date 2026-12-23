@@ -15,6 +15,7 @@ import {
   type TaskEventRow,
 } from "../domain/task-events.js";
 import { STAGE_CONFIG_COLUMNS, type TemplatesStore, type WorkflowStageInput, type WorkflowStageRow, type WorkflowTemplateRow } from "./templates.js";
+import { assertStageRoleIdsExistInTx } from "./roles.js";
 import type { TaskInsert, TasksStore } from "./tasks.js";
 import {
   listActiveTaskStageSummaries,
@@ -81,6 +82,7 @@ export type TaskStageRow = {
   allow_agent_dispatch: number;
   max_concurrency: number | null;
   concurrency_key: string | null;
+  role_id: string | null;
   status: TaskStageStatus;
   archived_at: string | null;
   carried_workspace_run_id: string | null;
@@ -164,6 +166,7 @@ export class WorkflowStore {
   // Caller holds the IMMEDIATE transaction. Custom stages stay detached from any template.
   insertCustomTaskStages(taskId: string, stages: WorkflowStageInput[], timestamp: string): void {
     if (!this.db.inTransaction) throw new Error("insertCustomTaskStages requires an open transaction");
+    assertStageRoleIdsExistInTx(this.db, stages.map((stage) => stage.role_id));
     const columns = ["position", ...STAGE_CONFIG_COLUMNS];
     const insert = this.db.prepare(
       `INSERT INTO task_stages(id, task_id, source_stage_id, ${columns.join(", ")}, status, carried_workspace_run_id, previous_agent_stage_id, created_at, updated_at)
@@ -178,6 +181,7 @@ export class WorkflowStore {
         concurrency_key: stage.concurrency_key ?? null,
         allow_agent_submit_setup_proposal: stage.allow_agent_submit_setup_proposal ?? 0,
         allow_agent_dispatch: stage.allow_agent_dispatch ?? 0,
+        role_id: stage.role_id ?? null,
         id: newId("tstg"),
         taskId,
         timestamp,
@@ -196,6 +200,7 @@ export class WorkflowStore {
     timestamp: string,
   ): void {
     if (!this.db.inTransaction) throw new Error("appendTaskStages requires an open transaction");
+    assertStageRoleIdsExistInTx(this.db, inputs.map((input) => input.stage.role_id));
     const columns = ["position", ...STAGE_CONFIG_COLUMNS];
     const insert = this.db.prepare(
       `INSERT INTO task_stages(id, task_id, source_stage_id, ${columns.join(", ")}, status, carried_workspace_run_id, previous_agent_stage_id, created_at, updated_at)
@@ -215,6 +220,7 @@ export class WorkflowStore {
         allow_agent_dispatch: 0,
         max_concurrency: stage.max_concurrency ?? null,
         concurrency_key: stage.concurrency_key ?? null,
+        role_id: stage.role_id ?? null,
         id: newId("tstg"),
         taskId,
         sourceId: input.source_stage_id,
@@ -282,6 +288,10 @@ export class WorkflowStore {
     } | null;
   }): void {
     if (!this.db.inTransaction) throw new Error("writeWorkflowPatch requires an open transaction");
+    assertStageRoleIdsExistInTx(this.db, [
+      ...input.updates.map((u) => (typeof u.values.role_id === "string" ? u.values.role_id : null)),
+      ...input.inserts.map((ins) => (typeof ins.values.role_id === "string" ? ins.values.role_id : null)),
+    ]);
     const archive = this.db.prepare("UPDATE task_stages SET archived_at = ?, updated_at = ? WHERE id = ? AND task_id = ? AND archived_at IS NULL");
     for (const id of input.archiveIds) archive.run(input.timestamp, input.timestamp, id, input.taskId);
     for (const update of input.updates) {

@@ -1,4 +1,5 @@
 import { MAX_REJECT_LIMIT_PROMPT } from "@shared/reject-policy.js";
+import { hasRoleControlChars, ROLE_NAME_MAX_LENGTH } from "@shared/dto/role.js";
 import { normalizeIsolation } from "@shared/workspace-isolation.js";
 import { TEMPLATE_SHARE_FORMAT, type PortableTemplate, type TemplateImportPreview } from "@shared/template-share.js";
 import type { StageKind } from "@shared/vocab.js";
@@ -44,7 +45,17 @@ export function previewTemplateImport(value: unknown, deps: ShareParseDeps): Tem
     shareText(stage.name, `${label}的名称`, 1, 80);
     shareText(stage.promptTemplate, `${label}的说明`, 0, 20000);
     if (kind === "agent") {
-      shareFields(stage, label, [...SHARE_STAGE_FIELDS, ...SHARE_AGENT_FIELDS], ["allowAgentEditFutureStages", "rebindHints", "timeoutSeconds", "timeoutEscalation", "allowAgentSpawnTasks", "maxConcurrency", "concurrencyKey"]);
+      shareFields(stage, label, [...SHARE_STAGE_FIELDS, ...SHARE_AGENT_FIELDS], ["allowAgentEditFutureStages", "rebindHints", "timeoutSeconds", "timeoutEscalation", "allowAgentSpawnTasks", "maxConcurrency", "concurrencyKey", "roleName"]);
+      if (Object.hasOwn(stage, "roleName")) {
+        if (typeof stage.roleName !== "string" || hasRoleControlChars(stage.roleName)) {
+          throw httpError(400, "bad_field", "template.share_role_name", { label });
+        }
+        const trimmedRoleName = stage.roleName.trim();
+        if (trimmedRoleName.length < 1 || trimmedRoleName.length > ROLE_NAME_MAX_LENGTH) {
+          throw httpError(400, "bad_field", "template.share_role_name", { label });
+        }
+        stage.roleName = trimmedRoleName;
+      }
       if (!Array.isArray(stage.modelCandidates) || stage.modelCandidates.length > 16) {
         throw httpError(400, "bad_models", "template.share_candidates", { label });
       }

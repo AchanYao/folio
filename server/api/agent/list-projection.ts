@@ -6,7 +6,7 @@ import { httpError } from "../../errors.js";
 import type { PaseoBridge } from "../../paseo/bridge.js";
 import type { FolioStore } from "../../store/index.js";
 import type { TaskRow } from "../../store/tasks.js";
-import { presentTask, presentTemplate } from "../present.js";
+import { presentTask, presentTemplates } from "../present.js";
 import { filteredTasks } from "./admin.js";
 import { listVisibleTasks } from "./ops.js";
 
@@ -100,7 +100,7 @@ export function queryAgentTemplates(store: FolioStore, raw: Record<string, unkno
       })()
     : store.templates.listWorkflowTemplates();
   return {
-    templates: rows.map((row) => projectTemplate(presentTemplate(store, row), query)),
+    templates: presentTemplates(store, rows).map((dto) => projectTemplate(dto, query)),
   };
 }
 

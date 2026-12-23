@@ -56,6 +56,11 @@ export const ADMIN_TOOLS = [
   "create_task_type",
   "update_task_type",
   "get_project_metrics",
+  "list_roles",
+  "get_role",
+  "create_role",
+  "update_role",
+  "delete_role",
 ] as const;
 
 export const SETUP_TOOLS = ["get_setup_context", "list_setup_history", "read_setup_history_session", "submit_setup_proposal"] as const;

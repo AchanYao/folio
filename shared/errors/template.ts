@@ -29,6 +29,7 @@ export const templateErrors = {
   "template.share_object": { zh: "{label}必须是 JSON 对象。", en: "{label} must be a JSON object." },
   "template.share_missing_field": { zh: "{label}缺少字段 {key}。", en: "{label} is missing the field {key}." },
   "template.share_unsupported_field": { zh: "{label}含有不支持或不可移植的字段。请使用 Folio 导出的模板。", en: "{label} has fields that are unsupported or cannot be ported. Use a template exported by Folio." },
+  "template.share_role_name": { zh: "{label}的角色名称必须是 1 到 80 个字符的非空文本，且不能含控制字符。", en: "The role name of {label} must be 1 to 80 non-empty characters without control characters." },
 
   // Template documents.
   "template.format": { zh: "format 只能是 json 或 yaml。", en: "format can only be json or yaml." },
@@ -68,6 +69,7 @@ export const templateErrors = {
   "stage_config.allow_edit_future_boolean": { zh: "允许阶段 Agent 调整后续未开始阶段需要是布尔值。", en: "Allowing the stage agent to change later unstarted stages must be true or false." },
   "stage_config.allow_setup_proposal_boolean": { zh: "允许阶段 Agent 提交初始化方案需要是布尔值。", en: "Allowing the stage agent to submit a setup proposal must be true or false." },
   "stage_config.allow_dispatch_boolean": { zh: "允许阶段 Agent 任务分发需要是布尔值。", en: "Allowing the stage agent to dispatch tasks must be true or false." },
+  "stage_config.role_agent_only": { zh: "只有 Agent 阶段可以绑定全局角色。", en: "Only an agent stage can bind a global role." },
   "stage_config.max_rejects": { zh: "打回提示阈值必须是 1 到 20 的整数。", en: "The send-back guidance threshold must be an integer from 1 to 20." },
   "stage_config.task_policy_template_only": { zh: "打回提示阈值、默认打回目标和超限引导提示词请在流程模板配置，不支持在任务内修改。", en: "Configure the send-back guidance threshold, default send-back target, and guidance in the workflow template; they cannot be changed per task." },
   "stage_config.task_policy_required": { zh: "请指定要修改的阶段策略。", en: "Name the stage policy to change." },

@@ -3,6 +3,7 @@ const paths = {
   board: "/tasks",
   insights: "/insights",
   templates: "/templates",
+  roles: "/roles",
   events: "/events",
   schedules: "/schedules",
   modelSwitch: "/model-switch",

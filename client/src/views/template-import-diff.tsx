@@ -1,4 +1,5 @@
 import type { TemplateDiff } from "@shared/template-diff";
+import type { TemplateImportRoleMatch } from "@shared/template-share";
 import { translate, type Language } from "@/lib/messages";
 
 export type TemplateImportImpacts = {
@@ -21,11 +22,13 @@ export function TemplateImportDiff({
   diff,
   impacts,
   localOverridePositions,
+  roleMatches = [],
 }: {
   language: Language;
   diff: TemplateDiff;
   impacts: TemplateImportImpacts | null;
   localOverridePositions: number[];
+  roleMatches?: TemplateImportRoleMatch[];
 }) {
   const text = (key: typeof STAGE_OP[keyof typeof STAGE_OP]) => translate(language, key);
   const separator = language === "en" ? ", " : "、";
@@ -33,10 +36,31 @@ export function TemplateImportDiff({
   const projectNames = impacts?.projectDefaults.map((item) => item.name) ?? [];
   const sourceNames = impacts?.eventSourceDefaults.map((item) => item.name) ?? [];
   const routes = impacts?.eventSourceRoutingRules.map((item) => translate(language, "templateImportRouteItem", item.name, item.matchedRulesCount)) ?? [];
+  const hasPreservedRoles = roleMatches.some((item) => item.status === "preserved");
+  const visibleRoleMatches = roleMatches.filter((item) => item.status === "preserved" || item.status === "changed" || item.status === "unmatched");
   return <div className="stack">
-    <p className="note">{translate(language, "templateImportPreviewOnly")}</p>
+    <p className="note">{translate(language, "templateImportPreviewOnly")}{hasPreservedRoles ? ` ${translate(language, "templateImportKeepRolesNote")}` : ""}</p>
     <p className="tiny">{translate(language, "templateImportKeepCatalog")}</p>
     {localOverridePositions.length > 0 ? <p className="note">{translate(language, "templateImportLocalOverride")} {localOverridePositions.map((position) => position + 1).join(separator)}</p> : null}
+    {visibleRoleMatches.length > 0 ? (
+      <ul className="plain-list">
+        {visibleRoleMatches.map((item) => (
+          <li key={`role-${item.position}`} className="break">
+            <strong>{item.position + 1}. {item.stageName}</strong>{" "}
+            {item.status === "preserved"
+              ? translate(language, "templateImportRolePreserved", item.matchedRoleName ?? translate(language, "roleDeletedLabel"))
+              : item.status === "unmatched"
+                ? translate(language, "templateImportRoleUnmatchedUpdate", item.roleName ?? "")
+                : translate(
+                    language,
+                    "templateImportRoleChanged",
+                    item.previousRoleName ?? translate(language, "templateImportRoleNone"),
+                    item.matchedRoleName ?? translate(language, "templateImportRoleNone"),
+                  )}
+          </li>
+        ))}
+      </ul>
+    ) : null}
     <h3>{translate(language, "migrationPolicyChanges")}</h3>
     {diff.policy.length === 0 ? <p className="tiny">{translate(language, "migrationNoChanges")}</p> : <ul className="plain-list">
       {diff.policy.map((change) => <li key={change.field}><strong>{change.field}</strong> {shown(change.before)} → {shown(change.after)}</li>)}

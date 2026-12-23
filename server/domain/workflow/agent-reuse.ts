@@ -15,6 +15,7 @@ import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import { waitResumeText } from "../stage-waits.js";
 import { appendStageInstructions, OPEN_RUN_STATUS, STAGE_FIRST_READ, stagePromptRecord } from "./rules.js";
 import { parseHistory, parsePendingSwitch, respawnHistory, type PendingSwitch, type ReuseBaseline, type SwitchMeta } from "./model-switch-state.js";
+import { buildReusedRoleSnapshot, roleReuseMismatch, stageRunRolePatch, type ReusedRoleSnapshot } from "./role-prompt.js";
 import type { WorkspacePlacement } from "./workspace-placement.js";
 
 // Continuation of the previous stage's Paseo agent: the static reuse check, the
@@ -31,6 +32,7 @@ export type ReuseDispatch = {
   baseline: ReuseBaseline;
   usageBaseline?: AgentUsageDto | null;
   usageBaselineUpdatedAt?: string;
+  roleSnapshot?: ReusedRoleSnapshot | null;
 };
 
 export const reuseMessageId = (runId: string, nonce: string) => `reuse:${runId}:${nonce}`;
@@ -205,16 +207,23 @@ export class AgentReuseFlow {
 
     const taskRuns = store.runs.listStageRuns(task.id);
     const usage = reuseUsageBaseline(taskRuns, { agentId, connectionId, endpointGeneration }, agent);
-    const dispatch: ReuseDispatch = { agentId, title: agent.title, workspaceId: agent.workspaceId ?? workspaceId,
+    const baseDispatch: ReuseDispatch = { agentId, title: agent.title, workspaceId: agent.workspaceId ?? workspaceId,
       cwd: agent.cwd || candidate.cwd || run.cwd || "",
       baseline: { turnId: agent.activeTurn?.turnId ?? null }, usageBaseline: usage.baseline, usageBaselineUpdatedAt: usage.updatedAt };
-    const payload = JSON.stringify(dispatch);
     const nonce = randomBytes(16).toString("base64url");
     const now = this.deps.stamp();
     let prompt = "";
-    const prepared = store.transaction(() => {
-      if (!stillCurrent() || !sameDispatchSettings()) return false;
-      const currentPrompt = (store.workflow.getTaskStage(run.task_stage_id) ?? stage).prompt_template;
+    let dispatch: ReuseDispatch = baseDispatch;
+    let payload = "";
+    const prepared = store.transaction((): { kind: "ok" } | { kind: "role_changed"; reason: string } | { kind: "abort" } => {
+      if (!stillCurrent() || !sameDispatchSettings()) return { kind: "abort" };
+      const latestStage = store.workflow.getTaskStage(run.task_stage_id) ?? stage;
+      const roleMismatch = roleReuseMismatch(store, latestStage, candidate, selected.provider);
+      if (roleMismatch) return { kind: "role_changed", reason: roleMismatch };
+      const roleSnapshot = buildReusedRoleSnapshot(store, latestStage, candidate);
+      dispatch = { ...baseDispatch, roleSnapshot };
+      payload = JSON.stringify(dispatch);
+      const currentPrompt = latestStage.prompt_template;
       const latestTask = store.tasks.getTask(task.id) ?? task;
       const bound = store.runs.latestStageAgent(store.runs.getStageRun(run.id) ?? run);
       const lastConfirmed = store.runs.latestConfirmedStageState({
@@ -240,9 +249,10 @@ export class AgentReuseFlow {
         bodyHash: taskBodyHash(latestTask),
         reusedBodyHash: lastConfirmed?.taskBodyHash ?? null,
       });
-      return true;
+      return { kind: "ok" };
     });
-    if (!prepared) return stillCurrent() ? defer("发送前宿主机连接或设置已变化。") : null;
+    if (prepared.kind === "role_changed") return skip(prepared.reason);
+    if (prepared.kind !== "ok") return stillCurrent() ? defer("发送前宿主机连接或设置已变化。") : null;
     host.clearDeferredToken(run.id);
     const outcome = await observations.command(() => bridge.send(connectionId, agentId, prompt, {
       messageId: reuseMessageId(run.id, nonce), activeTurnBehavior: "interrupt",
@@ -293,6 +303,8 @@ export class AgentReuseFlow {
     if (placement.mode === "branch-off" || (candidate.paseo_workspace_id && candidate.paseo_workspace_id !== workspaceId)
       || (placement.mode === "local" && stage.cwd && stage.cwd !== candidate.cwd)) return "工作区或目录已变更";
     if (candidate.provider?.split("/")[0] !== family) return "模型提供方已变更";
+    const roleReason = roleReuseMismatch(store, stage, candidate, selected.provider);
+    if (roleReason) return roleReason;
     if (store.runs.listStageRuns(task.id).some((item) => item.paseo_agent_id === candidate.paseo_agent_id && item.connection_id === connectionId
       && OPEN_RUN_STATUS[item.status] && item.auto_reject_parked !== 1)) return "原代理仍绑定到未结束的运行";
     return null;
@@ -454,6 +466,7 @@ export class AgentReuseFlow {
       store.runs.updateStageRun(run.id, { paseo_agent_id: dispatch.agentId, paseo_agent_title: dispatch.title,
         paseo_workspace_id: dispatch.workspaceId, cwd: dispatch.cwd, workspace_created_by_folio: 0,
         reuse_dispatch_json: null, reuse_baseline_json: admitted ? null : JSON.stringify(dispatch.baseline), unreconciled_nonce: null,
+        ...(dispatch.roleSnapshot !== undefined ? stageRunRolePatch(dispatch.roleSnapshot) : {}),
         ...(usageHistory ? { usage_json: usageHistory } : {}),
         ...(switching && pending ? {
           provider: pending.targetProvider,

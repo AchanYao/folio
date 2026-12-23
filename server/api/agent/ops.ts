@@ -23,7 +23,7 @@ import {
   presentStageRun,
   presentTask,
   presentTaskLink,
-  presentTaskStage,
+  presentTaskStages,
   presentTaskTypeRefFromTask,
 } from "../present.js";
 import { assertStageRunCurrent } from "../../domain/stage-run-guard.js";
@@ -171,6 +171,7 @@ function buildStageContext(
       + (attachmentsOmitted > 0 ? " Use mode=full to list all attachments." : "")
     : null;
   const evSummary = evidenceSummary(store, task.id);
+  const stageRoleName = stage?.role_id ? store.roles.getRole(stage.role_id)?.name ?? null : null;
   return {
     task: {
       id: task.id, projectId: task.project_id, projectName: task.project_name ?? "", title: task.title,
@@ -193,9 +194,15 @@ function buildStageContext(
       attempt: run.attempt, kind: run.kind, status: run.status, startedAt: run.started_at,
       provider: startingReplacement?.toProvider ?? run.provider,
       candidateIndex: startingReplacement?.toCandidateIndex ?? run.candidate_index,
+      roleId: run.role_id ?? null,
+      roleName: run.role_name ?? null,
+      roleVersion: run.role_version ?? null,
+      rolePromptDelivery: run.role_prompt_delivery ?? null,
     } : null,
     currentStage: stage ? {
       id: stage.id, position: stage.position, name: stage.name, kind: stage.kind,
+      roleId: stage.role_id ?? null,
+      roleName: stageRoleName,
       ...(omitPrompt
         ? { promptTemplateInPrompt: true, promptTemplateLength: stage.prompt_template.length }
         : { promptTemplate: stage.prompt_template }),
@@ -265,7 +272,7 @@ function buildTaskContext(store: FolioStore, task: TaskRow, full: boolean, actor
   const context = {
     task: presentTask(task),
     ...(linkedFrom ? {} : { rules: { availableActions: workflowAvailableActions(store, actor, task) } }),
-    stages: stages.map(presentTaskStage),
+    stages: presentTaskStages(store, stages),
     runs,
     comments,
     commentsMeta: historyMeta(commentRows.length, comments),

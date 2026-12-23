@@ -49,6 +49,8 @@ type ComparableStage = {
   timeoutEscalation?: string | null;
   maxConcurrency?: number | null;
   concurrencyKey?: string | null;
+  roleId?: string | null;
+  roleName?: string | null;
   delaySeconds?: number | null;
   waitUntil?: string | null;
   waitUntilTime?: string | null;
@@ -130,6 +132,7 @@ function comparablePortable(stage: PortableStage): ComparableStage {
       timeoutEscalation: stage.timeoutEscalation ?? null,
       maxConcurrency: stage.maxConcurrency ?? null,
       concurrencyKey: stage.concurrencyKey ?? null,
+      roleName: stage.roleName ?? null,
     };
   }
   if (stage.kind === "human_only") return shared;
@@ -141,7 +144,7 @@ function comparablePortable(stage: PortableStage): ComparableStage {
 const STAGE_FIELDS = [
   "name", "kind", "promptTemplate", "autoAdvance", "isolateWorkspace", "modelCandidates", "defaultRejectPosition",
   "allowAgentEditTask", "allowAgentSpawnTasks", "allowAgentEditFutureStages", "timeoutSeconds", "timeoutEscalation",
-  "maxConcurrency", "concurrencyKey", "delaySeconds", "waitUntil", "waitUntilTime", "waitTimezone",
+  "maxConcurrency", "concurrencyKey", "roleId", "roleName", "delaySeconds", "waitUntil", "waitUntilTime", "waitTimezone",
 ] as const;
 
 function diffStageLists(before: ComparableStage[], after: ComparableStage[], byId: boolean): TemplateStageChange[] {
@@ -259,6 +262,7 @@ function highlightsOf(before: ComparableStage | undefined, after: ComparableStag
     if (after.defaultRejectPosition != null) tags.push("reject_target");
     if (after.timeoutSeconds != null || after.timeoutEscalation) tags.push("timeout");
     if (after.maxConcurrency != null || after.concurrencyKey) tags.push("concurrency");
+    if (after.roleId != null || after.roleName != null) tags.push("role");
     if (after.isolateWorkspace) tags.push("isolation");
     if (after.allowAgentEditTask || after.allowAgentSpawnTasks || after.allowAgentEditFutureStages) tags.push("permissions");
     return tags;
@@ -271,6 +275,7 @@ function highlightsOf(before: ComparableStage | undefined, after: ComparableStag
   if (changed("defaultRejectPosition")) tags.push("reject_target");
   if (changed("timeoutSeconds") || changed("timeoutEscalation")) tags.push("timeout");
   if (changed("maxConcurrency") || changed("concurrencyKey")) tags.push("concurrency");
+  if (changed("roleId") || changed("roleName")) tags.push("role");
   if (changed("isolateWorkspace")) tags.push("isolation");
   if (changed("allowAgentEditTask") || changed("allowAgentSpawnTasks") || changed("allowAgentEditFutureStages")) tags.push("permissions");
   return tags;
@@ -310,6 +315,7 @@ export function diffAuditedTemplates(before: AuditedTemplateSide | null, after: 
         position: stage.position,
         name: stage.name,
         kind: stage.kind,
+        ...(stage.roleId ? { roleId: stage.roleId } : {}),
         prompt: boundText(stage.promptTemplate),
       })),
     };

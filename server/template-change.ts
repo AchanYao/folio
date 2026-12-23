@@ -120,6 +120,7 @@ function toAudited(side: TemplateAuditSide): AuditedTemplateSide {
       timeoutEscalation: stage.timeout_escalation,
       maxConcurrency: stage.max_concurrency,
       concurrencyKey: stage.concurrency_key,
+      roleId: stage.role_id,
       delaySeconds: stage.delay_seconds,
       waitUntil: stage.wait_until,
       waitUntilTime: stage.wait_until_time,

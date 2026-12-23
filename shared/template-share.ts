@@ -9,11 +9,22 @@ type PortableStageBase = Pick<WorkflowStageDto, "position" | "name" | "promptTem
   & Partial<Pick<WorkflowStageDto, "allowAgentSpawnTasks" | "allowAgentEditFutureStages">>;
 
 export type PortableStage = PortableStageBase & (
-  | ({ kind: "agent"; autoAdvance: boolean; isolateWorkspace: boolean; modelCandidates: ModelCandidate[]; rebindHints?: RebindHints }
+  | ({ kind: "agent"; autoAdvance: boolean; isolateWorkspace: boolean; modelCandidates: ModelCandidate[]; roleName?: string; rebindHints?: RebindHints }
     & Partial<Pick<WorkflowStageDto, "timeoutSeconds" | "timeoutEscalation" | "maxConcurrency" | "concurrencyKey">>)
   | { kind: "human_only" }
   | ({ kind: "delay" } & ({ delaySeconds: number } | { waitUntil: string } | { waitUntilTime: string; waitTimezone?: string }))
 );
+
+export type TemplateImportRoleMatch = {
+  position: number;
+  stageName: string;
+  roleName: string | null;
+  status: "matched" | "unmatched" | "preserved" | "changed" | "cleared";
+  matchedRoleId: string | null;
+  matchedRoleName: string | null;
+  previousRoleId?: string | null;
+  previousRoleName?: string | null;
+};
 
 export type PortableTemplate = Pick<WorkflowTemplateDto,
   "name" | "description" | "maxRejects" | "rejectLimitPrompt" | "archiveAgentOnStageDeliver" | "archiveWorkspaceOnWorkflowComplete" | "reuseStageAgent"
@@ -64,6 +75,7 @@ function portableStage(stage: WorkflowStageDto): PortableStage {
       ...(stage.timeoutSeconds != null ? { timeoutSeconds: stage.timeoutSeconds, timeoutEscalation: stage.timeoutEscalation ?? "inbox" } : {}),
       maxConcurrency: stage.maxConcurrency,
       concurrencyKey: stage.concurrencyKey,
+      ...(stage.roleId && stage.roleName ? { roleName: stage.roleName } : {}),
       ...(Object.keys(hints).length ? { rebindHints: hints } : {}),
     };
   }

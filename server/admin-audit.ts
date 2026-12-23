@@ -23,6 +23,7 @@ export type TemplateAuditStage = {
   timeout_escalation: string | null;
   max_concurrency: number | null;
   concurrency_key: string | null;
+  role_id: string | null;
   delay_seconds: number | null;
   wait_until: string | null;
   wait_until_time: string | null;

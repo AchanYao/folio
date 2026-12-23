@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, MouseEvent } from "react";
 import { GripVertical } from "lucide-react";
 import type { ConnectionDto } from "@shared/dto/connection";
+import type { RoleDto } from "@shared/dto/role";
 import type { WorkflowTemplateDto } from "@shared/dto/workflow";
 import { MAX_REJECT_LIMIT_PROMPT, rejectHardLimit } from "@shared/reject-policy";
 import { analyzeTemplatePrompts } from "@shared/template-prompt-lint";
@@ -24,6 +25,7 @@ export function TemplateForm({
   editor,
   templates,
   connections,
+  roles: globalRoles,
   busy,
   duplicateName,
   reviewHeading,
@@ -38,6 +40,7 @@ export function TemplateForm({
   editor: EditorState;
   templates: WorkflowTemplateDto[];
   connections: ConnectionDto[];
+  roles: RoleDto[];
   busy: boolean;
   duplicateName: boolean;
   reviewHeading: React.RefObject<HTMLHeadingElement | null>;
@@ -221,9 +224,13 @@ export function TemplateForm({
             const unmatched = item.kind === "agent" && catalog && item.candidates.some((candidate) => catalogMismatches(catalog, candidate, language).length);
             const expired = item.kind === "delay" && item.delayMode === "absolute" && Date.parse(item.waitUntil) < Date.now();
             const reduced = review?.isolationReduced && roles.get(position)?.role === "follower";
-            if (overrideKey == null && !reduced && !emptyPool && !unmatched && !expired) return null;
+            const roleMatch = review?.roleMatch;
+            const hasRoleNote = roleMatch && (roleMatch.status === "matched" || roleMatch.status === "unmatched");
+            if (overrideKey == null && !reduced && !emptyPool && !unmatched && !expired && !hasRoleNote) return null;
             return <li key={item.key}>
               <button type="button" className="template-import-jump" onClick={() => setStageKey(item.key)}>{title}</button>
+              {roleMatch?.status === "matched" && roleMatch.matchedRoleName ? <div>{t("templateImportRoleMatched", roleMatch.matchedRoleName)}</div> : null}
+              {roleMatch?.status === "unmatched" && roleMatch.roleName ? <div className="note warn">{t("templateImportRoleUnmatched", roleMatch.roleName)}</div> : null}
               {overrideKey && item.kind === "agent" ? <div>{t(overrideKey)}</div> : null}
               {reduced ? <div>{t("templateImportIsolationReduced")}</div> : null}
               {expired ? <div>{t("templateImportExpired")}</div> : null}
@@ -280,11 +287,23 @@ export function TemplateForm({
             {editor.stages.map((item, position) => {
               const edge = dropEdge(position, editor.stages.length, draggedStage < 0 ? null : draggedStage, stageReorder.target);
               const name = item.name.trim() || t("templateStageUnnamed");
+              const boundRoleName = item.kind === "agent" && item.roleId
+                ? (globalRoles.find((entry) => entry.id === item.roleId)?.name ?? item.roleName ?? t("roleDeletedLabel"))
+                : null;
               return (
                 <div key={item.key} className={`stage-index-item${edge ? ` is-drop-${edge}` : ""}${draggedStage === position ? " is-reorder-source" : ""}`} data-reorder-id={item.key} data-reorder-index={position} data-drop={edge ?? undefined}>
                   <button type="button" className="stage-index-select" aria-pressed={item.key === stage?.key} onClick={() => setStageKey(item.key)}>
                     <span className="stage-index">{position + 1}</span>
-                    <span><strong>{name}</strong><small>{invalidKey === item.key ? t("templateNeedsFix") : stageKindLabel(item.kind, language)}</small></span>
+                    <span>
+                      <strong>{name}</strong>
+                      <small>
+                        {invalidKey === item.key
+                          ? t("templateNeedsFix")
+                          : boundRoleName
+                            ? `${stageKindLabel(item.kind, language)} · ${boundRoleName}`
+                            : stageKindLabel(item.kind, language)}
+                      </small>
+                    </span>
                   </button>
                   {editor.stages.length > 1 ? (
                     <button type="button" className="reorder-handle" tabIndex={-1} aria-label={t("templateDragStage", name)} onPointerDown={stageReorder.onHandlePointerDown}>
@@ -302,6 +321,7 @@ export function TemplateForm({
           stage={stage}
           followerName={roles.get(index)?.role === "follower" ? (editor.stages[roles.get(index)?.ownerPosition ?? index]?.name.trim() || t("templateFollowerStage", (roles.get(index)?.ownerPosition ?? index) + 1)) : null}
           connections={connections}
+          roles={globalRoles}
           catalogConnectionId={editor.catalogConnectionId}
           catalogFor={catalogFor}
           catalogError={catalogError}

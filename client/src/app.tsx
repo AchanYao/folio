@@ -35,6 +35,7 @@ import { TaskDetail } from "./views/detail";
 import { Events } from "./views/events";
 import { Insights } from "./views/insights";
 import { ModelSwitch } from "./views/model-switch";
+import { Roles } from "./views/roles";
 import { Schedules } from "./views/schedules";
 import { Settings } from "./views/settings";
 import { Templates } from "./views/templates";
@@ -439,6 +440,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           setRevision((value) => value + 1);
         }} />
       : null}
+      {view === "roles" ? <Roles onOpenTask={board.openTask} onChanged={() => setRevision((value) => value + 1)} /> : null}
       {view === "events" ? <Events projects={projects} onOpenTask={board.openTask} authRequired={authRequired} locationSearch={locationSearch} onSelectTab={(tab) => writeEventsTabUrl(tab, "push")} /> : null}
       {view === "schedules" ? <Schedules connections={connections} projects={projects} onOpenTask={board.openTask} /> : null}
       {view === "settings" ? <Settings meta={meta} humanName={humanName} projects={projects} connections={connections} dispatchEnabled={dispatchEnabled} onSaved={onHumanName} onProjectsChanged={() => setRevision((value) => value + 1)} onTaskTypesChanged={() => setRevision((value) => value + 1)} onExpired={onExpired} onFreeSessionSaved={setShowFreeSessions} onDispatchSaved={setDispatchEnabled} /> : null}

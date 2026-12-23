@@ -57,10 +57,11 @@ import {
   presentRunTaskContentUpdate,
   presentTask,
   presentTaskLink,
-  presentTaskStage,
+  presentTaskStages,
   presentTaskType,
   presentTemplate,
 } from "../present.js";
+import { createRole, deleteRole, getRoleReferences, presentRole, resolveRoleIdArg, updateRole } from "../../roles.js";
 import { createTaskType, updateTaskType } from "../../task-types.js";
 import type { ConnectionSecrets } from "../../secrets.js";
 import { newId } from "../../crypto.js";
@@ -142,7 +143,7 @@ export async function callTool(
   if (name === "patch_task_workflow" && actor.kind === "run") {
     const result = patchTaskForActor(opts.store, actor, taskIdOf(actor, args), args);
     await opts.engine.drainWaitingSlots(result.task.project_id);
-    return { task: presentTask(result.task), stages: result.stages.map(presentTaskStage) };
+    return { task: presentTask(result.task), stages: presentTaskStages(opts.store, result.stages) };
   }
   if (name === "get_setup_context" || name === "submit_setup_proposal") {
     const taskId = taskIdOf(actor, args);
@@ -196,6 +197,28 @@ export async function callTool(
   if (name === "create_task_type") return { taskType: presentTaskType(createTaskType(opts.store, args)) };
   if (name === "update_task_type") {
     return { taskType: presentTaskType(updateTaskType(opts.store, requiredText(args.taskTypeId, "任务类型"), args)) };
+  }
+  if (name === "list_roles") return { roles: opts.store.roles.listRoles().map(presentRole) };
+  if (name === "get_role") {
+    const roleId = resolveRoleIdArg(args);
+    const row = opts.store.roles.getRole(roleId);
+    if (!row) throw httpError(404, "not_found", "role.not_found");
+    return { role: presentRole(row), references: getRoleReferences(opts.store, roleId) };
+  }
+  if (name === "create_role") {
+    return {
+      role: createRole(opts.store, args, { actorType: "agent", actorName: actor.name, actorTokenId: actor.tokenId, entry: "mcp" }),
+    };
+  }
+  if (name === "update_role") {
+    const roleId = resolveRoleIdArg(args);
+    return {
+      role: updateRole(opts.store, roleId, args, { actorType: "agent", actorName: actor.name, actorTokenId: actor.tokenId, entry: "mcp" }),
+    };
+  }
+  if (name === "delete_role") {
+    const roleId = resolveRoleIdArg(args);
+    return deleteRole(opts.store, roleId, { actorType: "agent", actorName: actor.name, actorTokenId: actor.tokenId, entry: "mcp" });
   }
   if (name === "create_project") return { project: presentProject(opts.store, createProject(opts.store, args)) };
   if (name === "update_project") {
@@ -276,7 +299,7 @@ export async function callTool(
   if (name === "migrate_task_template") {
     const result = migrateTaskTemplate(opts.store, taskIdOf(actor, args), args.planToken, actor, args.scope);
     await opts.engine.drainWaitingSlots(result.task.project_id);
-    return { task: presentTask(result.task), stages: result.stages.map(presentTaskStage) };
+    return { task: presentTask(result.task), stages: presentTaskStages(opts.store, result.stages) };
   }
   if (name === "update_task") return { task: presentTask(await updateTask(opts, actor, taskIdOf(actor, args), args)) };
   if (name === "close_task") return presentCloseTaskResult(await opts.engine.closeTask(taskIdOf(actor, args), { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, args));
@@ -284,7 +307,7 @@ export async function callTool(
   if (name === "patch_task_workflow") {
     const result = patchTaskForActor(opts.store, actor, taskIdOf(actor, args), args);
     await opts.engine.drainWaitingSlots(result.task.project_id);
-    return { task: presentTask(result.task), stages: result.stages.map(presentTaskStage) };
+    return { task: presentTask(result.task), stages: presentTaskStages(opts.store, result.stages) };
   }
   if (name === "approve_stage") {
     return { task: presentTask(await approveTaskStage(opts, actor, taskIdOf(actor, args), requiredText(args.stageId, "阶段"), args)) };

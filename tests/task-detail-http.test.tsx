@@ -1157,8 +1157,8 @@ it("renders every seeded workflow state in the selected language", async () => {
 });
 
 it.each([
-  ["zh-CN", "管理", "选择要查看的管理页面", "取消", ["质量度量", "流程模板", "外部事件", "定时任务", "自动切模型", "宿主机", "设置"], "宿主机与令牌", "自动切模型"],
-  ["en", "Manage", "Choose a management page", "Cancel", ["Insights", "Workflow templates", "External events", "Schedules", "Model switch", "Hosts", "Settings"], "Hosts and tokens", "Model switch"],
+  ["zh-CN", "管理", "选择要查看的管理页面", "取消", ["质量度量", "流程模板", "角色", "外部事件", "定时任务", "自动切模型", "宿主机", "设置"], "宿主机与令牌", "自动切模型"],
+  ["en", "Manage", "Choose a management page", "Cancel", ["Insights", "Workflow templates", "Roles", "External events", "Schedules", "Model switch", "Hosts", "Settings"], "Hosts and tokens", "Model switch"],
 ] as const)("keeps the mobile Manage dialog for navigation and system utilities (%s)", async (language, manage, description, cancel, labels, hostsHeading, switchHeading) => {
   localStorage.setItem("folio.interface-language", language);
   window.history.replaceState(null, "", "/tasks");
@@ -1179,10 +1179,11 @@ it.each([
   for (const [label, pathname, heading] of [
     [labels[0], "/insights", language === "en" ? "Insights" : "质量度量"],
     [labels[1], "/templates", language === "en" ? "Workflow templates" : "流程模板"],
-    [labels[2], "/events", language === "en" ? "External events" : "外部事件"],
-    [labels[3], "/schedules", language === "en" ? "Schedules" : "定时任务"],
-    [labels[4], "/model-switch", switchHeading],
-    [labels[5], "/hosts", hostsHeading],
+    [labels[2], "/roles", language === "en" ? "Roles" : "角色"],
+    [labels[3], "/events", language === "en" ? "External events" : "外部事件"],
+    [labels[4], "/schedules", language === "en" ? "Schedules" : "定时任务"],
+    [labels[5], "/model-switch", switchHeading],
+    [labels[6], "/hosts", hostsHeading],
   ]) {
     await click(toggle);
     await click(() => openDialog().querySelector<HTMLButtonElement>(`nav button[aria-label='${label}']`));

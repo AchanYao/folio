@@ -8,6 +8,7 @@ import type { FolioStore } from "../../store/index.js";
 import type { WorkflowStageInput } from "../../store/templates.js";
 import { httpError } from "../../errors.js";
 import { text } from "../../http/validate.js";
+import { parseOptionalStageRoleId } from "../../roles.js";
 import type { ShareParseDeps } from "../../template-share-parse.js";
 import type { ErrorKey } from "@shared/errors.js";
 
@@ -76,6 +77,7 @@ export function parseStages(value: unknown, opts: { preserveIds?: boolean; forbi
       allow_agent_submit_setup_proposal: allowAgentSubmitSetupProposalOf(kind, record.allowAgentSubmitSetupProposal),
       allow_agent_dispatch: allowAgentDispatchOf(kind, record.allowAgentDispatch),
       ...stageConcurrencyOf(kind, record),
+      role_id: roleIdOf(kind, record.roleId),
       timeout_seconds: timeout.timeout_seconds,
       timeout_escalation: timeout.timeout_escalation,
     };
@@ -389,6 +391,14 @@ function allowAgentDispatchOf(kind: StageKind, value: unknown): number {
   if (typeof value !== "boolean") throw httpError(400, "bad_field", "stage_config.allow_dispatch_boolean");
   if (value && kind !== "agent") throw httpError(400, "bad_field", "patch.agent_only_dispatch");
   return value ? 1 : 0;
+}
+
+function roleIdOf(kind: StageKind, value: unknown): string | null {
+  const roleId = parseOptionalStageRoleId(value);
+  if (roleId !== null && kind !== "agent") {
+    throw httpError(400, "bad_field", "stage_config.role_agent_only");
+  }
+  return roleId;
 }
 
 export function maxRejectsOf(value: unknown): number {

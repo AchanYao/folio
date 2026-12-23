@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ConnectionDto } from "@shared/dto/connection";
+import type { RoleDto } from "@shared/dto/role";
 import type { TemplateTaskMigrationPlan, WorkflowTemplateDto } from "@shared/dto/workflow";
 import { analyzeTemplatePrompts, type TemplatePromptCheck } from "@shared/template-prompt-lint";
-import type { TemplateImportPreview } from "@shared/template-share";
+import type { TemplateImportPreview, TemplateImportRoleMatch } from "@shared/template-share";
 import { rejectHardLimit } from "@shared/reject-policy";
 import { Button } from "@/components/ui/button";
 import { notify } from "@/components/ui/feedback";
@@ -23,6 +24,7 @@ import { ARCHIVE_OPTIONS, type EditorState } from "./templates/types";
 export function Templates({ connections, onChanged }: { connections: ConnectionDto[]; onChanged?: (deletedTemplateId?: string) => void }) {
   const language = useLanguage(), t = useTranslator();
   const [templates, setTemplates] = useState<WorkflowTemplateDto[]>([]);
+  const [roles, setRoles] = useState<RoleDto[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = templates.find((item) => item.id === selectedId) ?? templates[0];
   const [editor, setEditor] = useState<EditorState | null>(null);
@@ -58,7 +60,7 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
     setEditor(next);
   }, []);
 
-  function reviewImport(preview: TemplateImportPreview) {
+  function reviewImport(preview: TemplateImportPreview & { roleMatches?: TemplateImportRoleMatch[] }) {
     selectEditor(fromImport(preview));
     beforeImport.current = { editor, error };
     setError(null);
@@ -87,6 +89,9 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
 
   useEffect(() => {
     load().catch((err: unknown) => setError(errorText(err)));
+    api.request<{ roles: RoleDto[] }>("/api/roles")
+      .then((payload) => { if (Array.isArray(payload.roles)) setRoles(payload.roles); })
+      .catch(() => undefined);
   }, [load]);
 
   useEffect(() => {
@@ -226,6 +231,7 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
               editor={editor}
               templates={templates}
               connections={connections}
+              roles={roles}
               busy={busy}
               duplicateName={templates.some((item) => item.name === editor.name.trim())}
               reviewHeading={reviewHeading}
@@ -339,7 +345,16 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
             <p className="tiny">{ARCHIVE_OPTIONS.filter(({ key }) => selected[key]).map(({ label }) => t(label)).join(" · ") || t("templateArchiveOff")}</p>
             <p className="tiny">{t("stageAgentReuseStatus", t(selected.reuseStageAgent ? "stageAgentReuseOn" : "stageAgentReuseOff"))}</p>
             <h3>{t("templateStagesHeading", selected.stages.length)}</h3>
-            {selected.stages.map((stage) => <div className="plain-row" key={stage.id}><strong>{stage.position + 1}. {stage.name}</strong><span className="tiny">{stageKindLabel(stage.kind, language)}</span></div>)}
+            {selected.stages.map((stage) => (
+              <div className="plain-row" key={stage.id}>
+                <strong>{stage.position + 1}. {stage.name}</strong>
+                <span className="tiny">
+                  {stage.kind === "agent" && stage.roleId
+                    ? `${stageKindLabel(stage.kind, language)} · ${t("stageRoleMeta", stage.roleName || t("roleDeletedLabel"))}`
+                    : stageKindLabel(stage.kind, language)}
+                </span>
+              </div>
+            ))}
             {selectedPromptCheck ? (
               <PromptCheckPanel
                 key={savedCheckForSelected ? `saved:${selected.id}:${savedCheckForSelected.seq}` : `browse:${selected.id}`}

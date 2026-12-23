@@ -3,6 +3,7 @@ import type { StageKind } from "@shared/vocab.js";
 import { normalizeStageModels } from "@shared/dto/connection.js";
 import { concurrencyKeyError } from "@shared/stage-concurrency.js";
 import { httpError } from "./errors.js";
+import { parseOptionalStageRoleId } from "./roles.js";
 import type { StartCustomization, StartPolicy } from "./domain/task-workflow.js";
 import type { StageFieldPatch, WorkflowPatchOp } from "./domain/workflow-patch.js";
 import { maxRejectsOf, parseStages, parseWorkflowFlag, rejectLimitPromptOf } from "./domain/templates/stages.js";
@@ -11,7 +12,7 @@ const POLICY_KEYS = ["maxRejects", "rejectLimitPrompt", "archiveAgentOnStageDeli
 const FIELD_KEYS = [
   "name", "promptTemplate", "autoAdvance", "defaultRejectPosition", "provider", "modeId", "thinkingOptionId", "modelCandidates",
   "timeoutSeconds", "timeoutEscalation", "allowAgentEditTask", "allowAgentEditFutureStages", "allowAgentSubmitSetupProposal", "connectionId", "cwd", "isolateWorkspace",
-  "allowAgentDispatch",
+  "allowAgentDispatch", "roleId",
   "delaySeconds", "waitUntil", "waitUntilTime", "waitTimezone", "maxConcurrency", "concurrencyKey",
 ] as const;
 
@@ -103,6 +104,9 @@ function parseOp(value: unknown): WorkflowPatchOp {
     if (stage.kind !== "agent" && stage.allow_agent_dispatch === 1) {
       throw httpError(400, "bad_field", "patch.agent_only_dispatch");
     }
+    if (stage.kind !== "agent" && stage.role_id != null) {
+      throw httpError(400, "bad_field", "stage_config.role_agent_only");
+    }
     return {
       op: "insert_stage",
       at: indexOf(record.at),
@@ -171,6 +175,7 @@ function fieldsOf(value: unknown, skipIdentity = false): StageFieldPatch {
   if (Object.hasOwn(record, "waitTimezone")) fields.wait_timezone = blank(record.waitTimezone, 80);
   if (Object.hasOwn(record, "maxConcurrency")) fields.max_concurrency = concurrencyLimitField(record.maxConcurrency);
   if (Object.hasOwn(record, "concurrencyKey")) fields.concurrency_key = concurrencyKeyField(record.concurrencyKey);
+  if (Object.hasOwn(record, "roleId")) fields.role_id = parseOptionalStageRoleId(record.roleId);
   if (Object.hasOwn(record, "modelCandidates") || Object.hasOwn(record, "provider") || Object.hasOwn(record, "modeId") || Object.hasOwn(record, "thinkingOptionId")) {
     const models = normalizeStageModels({
       provider: Object.hasOwn(record, "provider") ? blank(record.provider, 200) : null,

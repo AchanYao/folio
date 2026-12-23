@@ -4,6 +4,7 @@ import type { TemplateChangeAudit } from "../admin-audit.js";
 import { newId } from "../crypto.js";
 import { httpError } from "../errors.js";
 import type { AdminAuditStore } from "./audit.js";
+import { assertStageRoleIdsExistInTx } from "./roles.js";
 import {
   logWorkflowTemplateDeleted,
   stripTemplateIdFromRules,
@@ -57,6 +58,7 @@ export type WorkflowStageRow = {
   allow_agent_dispatch: number;
   max_concurrency: number | null;
   concurrency_key: string | null;
+  role_id: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -89,6 +91,7 @@ export type WorkflowStageInput = {
   allow_agent_dispatch?: number;
   max_concurrency?: number | null;
   concurrency_key?: string | null;
+  role_id?: string | null;
 };
 
 export const STAGE_CONFIG_COLUMNS = [
@@ -97,7 +100,7 @@ export const STAGE_CONFIG_COLUMNS = [
   "timeout_seconds", "timeout_escalation",
   "auto_advance", "default_reject_position", "allow_agent_edit_task", "allow_agent_spawn_tasks",
   "allow_agent_edit_future_stages", "allow_agent_submit_setup_proposal", "max_concurrency", "concurrency_key",
-  "allow_agent_dispatch",
+  "allow_agent_dispatch", "role_id",
 ] as const satisfies readonly (keyof WorkflowStageInput & keyof WorkflowStageRow)[];
 
 type WorkflowPolicyInput = Partial<Pick<WorkflowTemplateRow, "archive_agent_on_stage_deliver" | "archive_workspace_on_workflow_complete" | "reuse_stage_agent">>;
@@ -128,10 +131,13 @@ export class TemplatesStore {
           archive_agent_on_stage_deliver, archive_workspace_on_workflow_complete, reuse_stage_agent, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(row.id, row.name, row.description, row.catalog_connection_id, row.max_rejects, row.reject_limit_prompt, row.created_at, row.updated_at,
           row.archive_agent_on_stage_deliver ?? 0, row.archive_workspace_on_workflow_complete ?? 0, row.reuse_stage_agent ?? 0, version);
-      if (stages) this.insertWorkflowStageRows(row.id, stages, row.updated_at);
+      if (stages) {
+        assertStageRoleIdsExistInTx(this.db, stages.map((stage) => stage.role_id));
+        this.insertWorkflowStageRows(row.id, stages, row.updated_at);
+      }
       if (audit) this.audit.insert("workflow_template.created", { id: row.id, name: row.name }, audit.actor, audit.affected({ before: null, after: { row, stages: this.listWorkflowStages(row.id) } }), row.created_at);
     });
-    tx();
+    tx.immediate();
   }
 
   updateWorkflowTemplate(
@@ -158,6 +164,7 @@ export class TemplatesStore {
       const previous = Date.parse(current.updated_at);
       const timestamp = Date.parse(patch.updated_at) <= previous ? new Date(previous + 1).toISOString() : patch.updated_at;
       if (patch.stages != null) {
+        assertStageRoleIdsExistInTx(this.db, patch.stages.map((stage) => stage.role_id));
         const retained = new Set<string>();
         const existing = this.listWorkflowStages(id);
         const existingIds = new Set(existing.map((stage) => stage.id));
@@ -338,6 +345,7 @@ export class TemplatesStore {
         max_concurrency: stage.max_concurrency ?? null, concurrency_key: stage.concurrency_key ?? null,
         allow_agent_submit_setup_proposal: stage.allow_agent_submit_setup_proposal ?? 0,
         allow_agent_dispatch: stage.allow_agent_dispatch ?? 0,
+        role_id: stage.role_id ?? null,
         id: (preserveIds ? stage.id : undefined) ?? newId("stg"), templateId, timestamp });
     }
   }

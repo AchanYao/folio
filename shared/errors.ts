@@ -7,6 +7,7 @@ import { hostErrors } from "./errors/host.js";
 import { httpErrors } from "./errors/http.js";
 import { paseoErrors } from "./errors/paseo.js";
 import { projectErrors } from "./errors/project.js";
+import { roleErrors } from "./errors/role.js";
 import { scheduleErrors } from "./errors/schedule.js";
 import { serviceErrors } from "./errors/service.js";
 import { setupErrors } from "./errors/setup.js";
@@ -35,6 +36,7 @@ export const ERROR_CATALOG = {
   ...eventErrors,
   ...connectionErrors,
   ...projectErrors,
+  ...roleErrors,
   ...workflowErrors,
   ...templateErrors,
   ...stageErrors,

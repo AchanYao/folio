@@ -84,6 +84,11 @@ const ADMIN_TOOLS = [
   "create_task_type",
   "update_task_type",
   "get_project_metrics",
+  "list_roles",
+  "get_role",
+  "create_role",
+  "update_role",
+  "delete_role",
 ];
 
 describe("agent mcp and admin", () => {

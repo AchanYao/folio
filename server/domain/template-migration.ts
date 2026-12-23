@@ -20,7 +20,7 @@ type Preview = TaskTemplateMigrationPreview;
 type Copy = Record<FolioLanguage, string>;
 const copy = (zh: string, en: string): Copy => ({ "zh-CN": zh, en });
 const COMMON = ["name", "prompt_template", "auto_advance"] as const;
-const AGENT = ["provider", "mode_id", "thinking_option_id", "model_candidates_json", "timeout_seconds", "timeout_escalation", "allow_agent_edit_task", "allow_agent_edit_future_stages", "allow_agent_spawn_tasks", "allow_agent_submit_setup_proposal", "connection_id", "cwd", "isolate_workspace", "max_concurrency", "concurrency_key"] as const;
+const AGENT = ["provider", "mode_id", "thinking_option_id", "model_candidates_json", "timeout_seconds", "timeout_escalation", "allow_agent_edit_task", "allow_agent_edit_future_stages", "allow_agent_spawn_tasks", "allow_agent_submit_setup_proposal", "connection_id", "cwd", "isolate_workspace", "max_concurrency", "concurrency_key", "role_id"] as const;
 const DELAY = ["delay_seconds", "wait_until", "wait_until_time", "wait_timezone"] as const;
 
 type Skip = { code: string; text: Copy };

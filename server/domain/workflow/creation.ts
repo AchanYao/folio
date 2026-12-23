@@ -15,6 +15,12 @@ import { CreationWorkspace } from "./creation-workspace.js";
 import { CreateSwitchFlow } from "./create-switch.js";
 import { CreationBindingFlow, type SpawnBinding } from "./creation-binding.js";
 import { CreationRecoveryFlow } from "./creation-recovery.js";
+import {
+  noteRolePromptFallbackActivity,
+  resolveStageRoleForSpawn,
+  stageRunRolePatch,
+  type FrozenStageRole,
+} from "./role-prompt.js";
 import { workspaceSpawnFields, type WorkspacePlacement } from "./workspace-placement.js";
 
 // Delegated create dispatch: coordinates the launch lock, workspace resolution,
@@ -393,7 +399,7 @@ export class CreationFlow {
       }
       const nonce = randomBytes(16).toString("base64url");
       const armedAt = host.stamp();
-      const frozenPrompt = store.transaction(() => {
+      const armed = store.transaction((): { kind: "armed"; promptTemplate: string; role: FrozenStageRole | null } | { kind: "missing_role"; error: string } | null => {
         const current = store.runs.getStageRun(fresh.id);
         if (!current || current.paseo_agent_id || !host.runIsCurrent(fresh.id, expectedStatus, expectedIndex)) return null;
         const retryCount = current.create_retry_count ?? 0;
@@ -403,10 +409,16 @@ export class CreationFlow {
           host.clearDeferredToken(fresh.id);
           token = host.issueToken(current, stage, armedAt);
         } else if (current.spawn_nonce) return null;
+        const roleResolution = resolveStageRoleForSpawn(store, stage, selected.provider);
+        if (roleResolution.kind === "missing") {
+          return { kind: "missing_role", error: roleResolution.error };
+        }
+        const frozenRole = roleResolution.kind === "ok" ? roleResolution.role : null;
         const promptTemplate = store.workflow.getTaskStage(fresh.task_stage_id)?.prompt_template ?? stage.prompt_template;
         store.runs.updateStageRun(fresh.id, {
           spawn_nonce: nonce,
           ...workspaceSpawnFields(current, placement, nonce, cwd),
+          ...stageRunRolePatch(frozenRole),
           connection_id: connectionId,
           paseo_endpoint_generation: endpointGeneration,
           ...(countRetry ? {
@@ -417,6 +429,12 @@ export class CreationFlow {
           } : {}),
           updated_at: armedAt,
         });
+        noteRolePromptFallbackActivity(
+          (taskId, kind, body) => host.activity(taskId, kind, body),
+          fresh.task_id,
+          frozenRole,
+          selected.provider,
+        );
         if (countRetry) {
           const taskNow = store.tasks.getTask(fresh.task_id);
           if (taskNow && taskNow.current_run_id === fresh.id) {
@@ -431,13 +449,17 @@ export class CreationFlow {
           reconcileInboxNotificationTasks(store, [fresh.task_id], { now: armedAt });
         }
         store.runs.setPendingStagePrompt(fresh.id, stagePromptRecord(promptTemplate), { bodyHash: taskBodyHash(store.tasks.getTask(fresh.task_id) ?? task) });
-        return promptTemplate;
+        return { kind: "armed", promptTemplate, role: frozenRole };
       });
-      if (frozenPrompt === null) return;
+      if (armed === null) return;
+      if (armed.kind === "missing_role") {
+        host.failRun(store.runs.getStageRun(fresh.id) ?? fresh, armed.error);
+        return;
+      }
       const generation = observations.connectionGeneration(connectionId);
       const outcome = await observations.command(() => bridge.createAgent(
           connectionId,
-          this.workspace.agentOptions(stage, fresh, token, selected, false, nonce, connectionId, placement, cwd, frozenPrompt),
+          this.workspace.agentOptions(stage, fresh, token, selected, false, nonce, connectionId, placement, cwd, armed.promptTemplate, armed.role),
           endpointGeneration,
       ));
       if (host.stopped()) return;
@@ -497,8 +519,9 @@ export class CreationFlow {
     placement: WorkspacePlacement,
     cwd: string,
     prompt: string,
+    role: FrozenStageRole | null = null,
   ) {
-    return this.workspace.agentOptions(stage, run, token, model, respawn, nonce, connectionId, placement, cwd, prompt);
+    return this.workspace.agentOptions(stage, run, token, model, respawn, nonce, connectionId, placement, cwd, prompt, role);
   }
 
   injectsFolioMcp(connectionId: string): boolean {

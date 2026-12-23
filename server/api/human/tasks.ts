@@ -287,6 +287,7 @@ function taskDetail(opts: FolioAppOptions, id: string) {
   });
   const secrets = opts.secrets.allValues();
   const redact = (value: string | null) => value == null ? value : redactSensitiveText(value, secrets);
+  const stageRoleNames = store.roles.listRoleNamesByIds([...stages, ...archivedStages].map((stage) => stage.role_id));
   return {
     task: presentTask(task),
     costSummary: summarizeTaskCost(task, runs, [...stages, ...archivedStages], new Date()),
@@ -310,9 +311,9 @@ function taskDetail(opts: FolioAppOptions, id: string) {
     }),
     associations: store.tasks.listAssociations(id).map(presentAssociation),
     dispatches: store.tasks.listDispatches(id).map(presentDispatch),
-    stages: stages.map(presentTaskStage),
+    stages: stages.map((stage) => presentTaskStage(stage, stageRoleNames)),
     commentStageIds: isTaskClosed(task) ? [] : stages.filter((stage) => stage.kind === "agent" && store.runs.latestBoundStageAgent(id, stage.id)).map((stage) => stage.id),
-    archivedStages: archivedStages.map(presentTaskStage),
+    archivedStages: archivedStages.map((stage) => presentTaskStage(stage, stageRoleNames)),
     runs: runs.map((row) => {
       const run = {
         ...presentStageRun(row),
