@@ -10,8 +10,8 @@ case "$(uname -s)" in Darwin|Linux) ;; *) fail 'Supported platforms: macOS and L
 if ! command -v node >/dev/null || ! command -v npm >/dev/null; then
   fail 'Install Node.js and npm first.'
 fi
-node -e 'const [major, minor] = process.versions.node.split(".").map(Number); process.exit(major === 24 || major >= 26 || (major === 22 && minor >= 13) ? 0 : 1)' \
-  || fail 'Use Node.js 22.13 or newer on the 22.x line, 24.x (recommended), or 26+.'
+node -e 'const [major, minor] = process.versions.node.split(".").map(Number); process.exit(major === 24 || major >= 26 || (major === 22 && minor >= 14) ? 0 : 1)' \
+  || fail 'Use Node.js 22.14 or newer on the 22.x line, 24.x (recommended), or 26+.'
 
 install_dir=${FOLIO_INSTALL_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/folio}
 bin_dir=${FOLIO_BIN_DIR:-$HOME/.local/bin}

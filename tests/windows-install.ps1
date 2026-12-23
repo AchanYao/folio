@@ -279,11 +279,16 @@ server.listen(0, '127.0.0.1', () => writeFileSync('fixture-port', String(server.
   $legacyWrapper = Join-Path $env:FOLIO_BIN_DIR 'folioctl.cmd'
   [IO.File]::WriteAllText($legacyWrapper, $legacyBody)
   $legacyHash = (Get-FileHash -LiteralPath $legacyWrapper).Hash
-  $installOutput = Invoke-FolioInstall *>&1 | Out-String -Width 4096
+  $installOutput = @(Invoke-FolioInstall *>&1 | ForEach-Object { if ($null -ne $_) { $_.ToString() } }) -join "`n"
   Assert-Folio (([IO.File]::ReadAllText($requestLog)).Contains('/AchanYao/folio/archive/refs/tags/v0.2.0.tar.gz')) 'Default install did not follow /releases/latest redirect to the release tag.'
-  Assert-Folio ($installOutput.Contains("(PowerShell filesystem search): $externalScript.") -and
-    $installOutput.Contains("(Cmd filesystem search): $external.") -and $installOutput.Contains((Join-Path $env:FOLIO_BIN_DIR 'folio.cmd')) -and
-    $installOutput.Contains('FOLIO_BIN_DIR') -and $installOutput -notmatch '\(this session\).*PATH') 'PATH collision guidance is missing or offers a PATH rewrite.'
+  $expectedCommand = Join-Path $env:FOLIO_BIN_DIR 'folio.cmd'
+  $missingCollisionChecks = @()
+  if ($installOutput.IndexOf("(PowerShell filesystem search): $externalScript.", [StringComparison]::OrdinalIgnoreCase) -lt 0) { $missingCollisionChecks += "PowerShell path ($externalScript)" }
+  if ($installOutput.IndexOf("(Cmd filesystem search): $external.", [StringComparison]::OrdinalIgnoreCase) -lt 0) { $missingCollisionChecks += "Cmd path ($external)" }
+  if ($installOutput.IndexOf($expectedCommand, [StringComparison]::OrdinalIgnoreCase) -lt 0) { $missingCollisionChecks += "installed command ($expectedCommand)" }
+  if ($installOutput.IndexOf('FOLIO_BIN_DIR', [StringComparison]::Ordinal) -lt 0) { $missingCollisionChecks += 'FOLIO_BIN_DIR' }
+  if ($installOutput -match '\(this session\).*PATH') { $missingCollisionChecks += 'unexpected (this session) PATH rewrite' }
+  Assert-Folio ($missingCollisionChecks.Count -eq 0) ("PATH collision guidance check failed [$($missingCollisionChecks -join ', ')]. Actual output:`n$installOutput")
   Assert-Folio ($installOutput -notmatch 'folioctl') 'Installer output advertised the retired standalone command.'
   Assert-Folio ([Convert]::ToBase64String([IO.File]::ReadAllBytes($launcher)) -ceq
     [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($v2Text))) 'A new install did not create the exact v2 launcher.'

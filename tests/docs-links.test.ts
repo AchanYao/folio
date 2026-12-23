@@ -105,7 +105,7 @@ it("keeps package.json metadata clean and synchronized with .release-please-mani
   expect(pkg.private).toBe(true);
   expect(pkg.license).toBe("MIT");
   expect(pkg.author).toBe("Folio contributors");
-  expect((pkg.engines as Record<string, string>).node).toBe(">=22.13.0 <23 || >=24.0.0 <25 || >=26.0.0");
+  expect((pkg.engines as Record<string, string>).node).toBe(">=22.14.0 <23 || >=24.0.0 <25 || >=26.0.0");
   expect(pkg.version).toBe(manifest["."]);
   expect(statSync(path.join(root, ".node-version")).isFile()).toBe(true);
   expect(readFileSync(path.join(root, ".node-version"), "utf8").trim()).toBe("24");

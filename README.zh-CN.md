@@ -18,7 +18,7 @@ Folio（案牍）是本机上的人和多个编码代理共用的任务台。任
 
 ### macOS、Linux 和 WSL2
 
-需要 Bash、`curl`、`tar` 和自带 npm 的 Node.js：22.x 至少 22.13、24.x（推荐）或 26 及以上。若需要补装 Paseo CLI，22.x 至少要 22.16。如果 `better-sqlite3` 没有可用的预编译版本，还需要 C++ 编译工具链与 Python 3（macOS 安装 Xcode Command Line Tools；Linux 安装 `python3`、`make`、`g++`）。
+需要 Bash、`curl`、`tar` 和自带 npm 的 Node.js：22.x 至少 22.14、24.x（推荐）或 26 及以上。若需要补装 Paseo CLI，22.x 至少要 22.16。如果 `better-sqlite3` 没有可用的预编译版本，还需要 C++ 编译工具链与 Python 3（macOS 安装 Xcode Command Line Tools；Linux 安装 `python3`、`make`、`g++`）。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.sh | bash
@@ -34,7 +34,7 @@ curl -fsSL https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install
 
 ### 原生 Windows（无需 WSL）
 
-需要 Windows 10 1809+ 或 Windows 11（x64 或 arm64）、PowerShell 5.1 或 7+，以及自带 npm 的 Node.js：22.x 至少 22.13、24.x（推荐）或 26 及以上。若需要补装 Paseo CLI，22.x 至少要 22.16。`better-sqlite3` 自带 Windows x64/arm64 预编译库；若加载失败，优先试对应架构的 Node.js 24。一键脚本不会编译 SQLite，装好工具再重跑也不会触发编译。如需手动构建，先安装 Visual Studio C++ Build Tools（使用 C++ 的桌面开发）和 Python 3，再在 Folio 源码目录依次运行 `npm ci --include=dev --ignore-scripts`、`npm exec --package=node-gyp -- node-gyp rebuild --directory node_modules/better-sqlite3 --force_build=1`、`npm run build`。使用该目录下的 `npm start` 启动；此操作不会更新一键安装版。
+需要 Windows 10 1809+ 或 Windows 11（x64 或 arm64）、PowerShell 5.1 或 7+，以及自带 npm 的 Node.js：22.x 至少 22.14、24.x（推荐）或 26 及以上。若需要补装 Paseo CLI，22.x 至少要 22.16。`better-sqlite3` 自带 Windows x64/arm64 预编译库；若加载失败，优先试对应架构的 Node.js 24。一键脚本不会编译 SQLite，装好工具再重跑也不会触发编译。如需手动构建，先安装 Visual Studio C++ Build Tools（使用 C++ 的桌面开发）和 Python 3，再在 Folio 源码目录依次运行 `npm ci --include=dev --ignore-scripts`、`npm exec --package=node-gyp -- node-gyp rebuild --directory node_modules/better-sqlite3 --force_build=1`、`npm run build`。使用该目录下的 `npm start` 启动；此操作不会更新一键安装版。
 
 用普通 Windows 用户打开 PowerShell，运行：
 
@@ -159,9 +159,9 @@ npm run check
 
 ## 能跑哪些 Node
 
-`package.json` 的 `engines.node` 已收紧为 `>=22.13.0 <23 || >=24.0.0 <25 || >=26.0.0`，与锁文件中 eslint 10（`^20.19.0 || ^22.13.0 || >=24`）和 vitest 5（`^22.12.0 || ^24.0.0 || >=26.0.0`）去掉 Node 20 后的交集一致；根目录 `.node-version` 固定为 `24`：
+`package.json` 的 `engines.node` 已收紧为 `>=22.14.0 <23 || >=24.0.0 <25 || >=26.0.0`：在 eslint 10（`^20.19.0 || ^22.13.0 || >=24`）和 vitest 5（`^22.12.0 || ^24.0.0 || >=26.0.0`）交集基础上，因 `better-sqlite3` 13 需要 Node-API 10（Node 22.14+）而进一步抬高 22.x 下限；根目录 `.node-version` 固定为 `24`：
 
-- Node 22.13.0 或该分支上更高的 22（不到 23）。22.12 不够：eslint 10 把 22 这条线定在 22.13
+- Node 22.14.0 或该分支上更高的 22（不到 23）。22.13 不够：`better-sqlite3` 13 需要 Node-API 10（Node 22.14+）
 - Node 24（推荐，当前 LTS）
 - Node 26 或更新
 

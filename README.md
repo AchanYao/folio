@@ -18,7 +18,7 @@ The board’s **Finished** column lists done and closed tasks together, shows th
 
 ### macOS, Linux and WSL2
 
-Requires Bash, `curl`, `tar`, and Node.js with npm: 22.13+ on the 22.x line, 24.x (recommended), or 26+. Installing a missing Paseo CLI requires 22.16+ on the 22.x line. If `better-sqlite3` needs to build from source, install a C++ toolchain and Python 3 (Xcode Command Line Tools on macOS; `python3`, `make`, and `g++` on Linux).
+Requires Bash, `curl`, `tar`, and Node.js with npm: 22.14+ on the 22.x line, 24.x (recommended), or 26+. Installing a missing Paseo CLI requires 22.16+ on the 22.x line. If `better-sqlite3` needs to build from source, install a C++ toolchain and Python 3 (Xcode Command Line Tools on macOS; `python3`, `make`, and `g++` on Linux).
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.sh | bash
@@ -34,7 +34,7 @@ When absence is confirmed, it asks on the controlling terminal (`/dev/tty`, defa
 
 ### Native Windows (no WSL)
 
-Use Windows 10 1809+ or Windows 11 (x64 or arm64), PowerShell 5.1 or 7+, and Node.js with npm: 22.13+ on the 22.x line, 24.x (recommended), or 26+. Installing a missing Paseo CLI requires 22.16+ on the 22.x line. `better-sqlite3` ships Windows x64/arm64 prebuilds. If the prebuild fails, try Node 24 of the matching architecture first. The one-line installer does not compile SQLite; installing build tools and rerunning it does not change that. For a manual source build, install Visual Studio C++ Build Tools (Desktop development with C++) and Python 3, then run `npm ci --include=dev --ignore-scripts`, `npm exec --package=node-gyp -- node-gyp rebuild --directory node_modules/better-sqlite3 --force_build=1`, and `npm run build` from a Folio checkout. Use `npm start` from that checkout; this does not update the one-line installation.
+Use Windows 10 1809+ or Windows 11 (x64 or arm64), PowerShell 5.1 or 7+, and Node.js with npm: 22.14+ on the 22.x line, 24.x (recommended), or 26+. Installing a missing Paseo CLI requires 22.16+ on the 22.x line. `better-sqlite3` ships Windows x64/arm64 prebuilds. If the prebuild fails, try Node 24 of the matching architecture first. The one-line installer does not compile SQLite; installing build tools and rerunning it does not change that. For a manual source build, install Visual Studio C++ Build Tools (Desktop development with C++) and Python 3, then run `npm ci --include=dev --ignore-scripts`, `npm exec --package=node-gyp -- node-gyp rebuild --directory node_modules/better-sqlite3 --force_build=1`, and `npm run build` from a Folio checkout. Use `npm start` from that checkout; this does not update the one-line installation.
 
 In PowerShell, run as your normal Windows user:
 
@@ -159,9 +159,9 @@ The order is typecheck, lint, tests, then the frontend build.
 
 ## Which Node versions run
 
-`package.json` declares `engines.node` as `>=22.13.0 <23 || >=24.0.0 <25 || >=26.0.0`, matching the lockfile intersection of eslint 10 (`^20.19.0 || ^22.13.0 || >=24`) and vitest 5 (`^22.12.0 || ^24.0.0 || >=26.0.0`) after dropping Node 20. `.node-version` pins `24`:
+`package.json` declares `engines.node` as `>=22.14.0 <23 || >=24.0.0 <25 || >=26.0.0`, raising the 22.x floor above eslint 10 (`^20.19.0 || ^22.13.0 || >=24`) and vitest 5 (`^22.12.0 || ^24.0.0 || >=26.0.0`) because `better-sqlite3` 13 requires Node-API 10 (Node 22.14+). `.node-version` pins `24`:
 
-- Node 22.13.0 or a newer 22 below 23. 22.12 is not enough: eslint 10 sets the 22 line at 22.13
+- Node 22.14.0 or a newer 22 below 23. 22.13 is not enough: `better-sqlite3` 13 requires Node-API 10 (Node 22.14+)
 - Node 24 (recommended; current LTS)
 - Node 26 or newer
 

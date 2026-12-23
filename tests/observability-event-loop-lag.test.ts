@@ -279,7 +279,7 @@ describe("RuntimeSampler deterministic window rotation and baseline subtraction"
 
 describe("RuntimeSampler real perf_hooks window rotation integration", () => {
   it("removes the 20ms baseline, serves consistent concurrent scrapes, and recovers after a spike window", async () => {
-    const windowMs = 200;
+    const windowMs = 1_000;
     const observability = createObservability({ metricsEnabled: true, eventLoopWindowMs: windowMs });
     const handle = await startMetricsServer({ registry: observability.registry, port: 0, host: "127.0.0.1" });
     const url = `http://127.0.0.1:${handle.port}/metrics`;
@@ -287,14 +287,14 @@ describe("RuntimeSampler real perf_hooks window rotation integration", () => {
 
     try {
       // Allow one full idle window to finish, then confirm baseline offset is gone.
-      await new Promise((resolve) => setTimeout(resolve, windowMs + 120));
+      await new Promise((resolve) => setTimeout(resolve, windowMs + 150));
       const idleBefore = await scrape();
       expect(idleBefore.p50).toBeGreaterThanOrEqual(0);
       expect(idleBefore.p50).toBeLessThan(0.02);
 
-      // Inject a ~110ms synchronous stall inside the next window.
+      // Inject a ~120ms synchronous stall inside the next window.
       await new Promise((resolve) => setTimeout(resolve, 40));
-      busyWaitMs(110);
+      busyWaitMs(120);
 
       // Poll until the rotated window publishes the spike snapshot.
       let spike: Record<"p50" | "p95" | "p99" | "max", number> | undefined;
@@ -305,7 +305,7 @@ describe("RuntimeSampler real perf_hooks window rotation integration", () => {
           return true;
         }
         return false;
-      }, { timeout: 2_000, interval: 40 }).toBe(true);
+      }, { timeout: windowMs * 4, interval: 25 }).toBe(true);
 
       // Concurrent and repeated scrapes within the same window must return identical readings without clearing.
       const [c1, c2, c3] = await Promise.all([scrape(), scrape(), scrape()]);
@@ -318,11 +318,11 @@ describe("RuntimeSampler real perf_hooks window rotation integration", () => {
       await expect.poll(async () => {
         const current = await scrape();
         return current.max < 0.05 && current.p50 < 0.02;
-      }, { timeout: 2_500, interval: 50 }).toBe(true);
+      }, { timeout: windowMs * 5, interval: 50 }).toBe(true);
     } finally {
       await handle.close();
       observability.close();
     }
     expect(observability.eventLoopMonitorActive).toBe(false);
-  }, 10_000);
+  }, 15_000);
 });

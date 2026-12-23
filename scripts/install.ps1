@@ -9,8 +9,8 @@
     if (Get-Variable PSNativeCommandUseErrorActionPreference -ErrorAction SilentlyContinue) { $PSNativeCommandUseErrorActionPreference = $false }
     $node = (Get-Command node.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
     $npm = (Get-Command npm.cmd -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-    & $node -e 'const [major, minor] = process.versions.node.split(''.'').map(Number); process.exit((process.arch === ''x64'' || process.arch === ''arm64'') && process.platform === ''win32'' && (major === 24 || major >= 26 || (major === 22 && minor >= 13)) ? 0 : 1)'
-    if ($LASTEXITCODE -ne 0) { throw 'Use Windows x64/arm64 Node.js 22.13+ on 22.x, 24.x (recommended), or 26+, with npm.' }
+    & $node -e 'const [major, minor] = process.versions.node.split(''.'').map(Number); process.exit((process.arch === ''x64'' || process.arch === ''arm64'') && process.platform === ''win32'' && (major === 24 || major >= 26 || (major === 22 && minor >= 14)) ? 0 : 1)'
+    if ($LASTEXITCODE -ne 0) { throw 'Use Windows x64/arm64 Node.js 22.14+ on 22.x, 24.x (recommended), or 26+, with npm.' }
 
     function Get-FolioFullPath([string]$value) {
       return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($value)

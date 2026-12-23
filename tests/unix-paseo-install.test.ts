@@ -132,7 +132,7 @@ test.each(["opt", "usr bin"])("keeps a complete linux %s install", (kind) => {
     mkdirSync(path.join(systemRoot, "usr", "bin"), { recursive: true });
     symlinkSync(path.join(root, "bundle", "Paseo"), path.join(systemRoot, "usr", "bin", "Paseo"));
   }
-  expect(provision({ platform: "linux", env: { ...env, FOLIO_INSTALL_PASEO: "1" }, nodeVersion: "22.13.0" })).toEqual({ state: "present" });
+  expect(provision({ platform: "linux", env: { ...env, FOLIO_INSTALL_PASEO: "1" }, nodeVersion: "22.14.0" })).toEqual({ state: "present" });
   expect(calls.some((call) => call.args[0] === "install")).toBe(false);
 });
 
