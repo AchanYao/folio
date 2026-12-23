@@ -178,13 +178,31 @@ export function useTaskDetail({
   const currentRunStatus = data?.runs.find((item) => item.id === data.task.currentRunId)?.status ?? "";
   const dynamic = currentRunStatus === "starting" || currentRunStatus === "running" || currentRunStatus === "waiting_timer"
     || data?.task.workflowState === "waiting_dependencies";
+  const hasPendingCommentNotifications = Boolean(
+    data?.comments.some((comment) => comment.notifications?.some((receipt) => receipt.status === "pending")),
+  );
   useEffect(() => {
-    if (!dynamic) return;
+    if (!hasPendingCommentNotifications && !dynamic) return;
+    if (hasPendingCommentNotifications) {
+      let cancelled = false;
+      let timer: number | undefined;
+      const schedule = () => {
+        if (cancelled) return;
+        timer = window.setTimeout(() => {
+          void refreshDetail(false).finally(schedule);
+        }, 1000);
+      };
+      schedule();
+      return () => {
+        cancelled = true;
+        if (timer !== undefined) window.clearTimeout(timer);
+      };
+    }
     const timer = window.setInterval(() => {
       void refreshDetail(false);
     }, 5000);
     return () => window.clearInterval(timer);
-  }, [dynamic, refreshDetail]);
+  }, [hasPendingCommentNotifications, dynamic, refreshDetail]);
 
   useEffect(() => {
     if (!data || focusedOnce.current) return;

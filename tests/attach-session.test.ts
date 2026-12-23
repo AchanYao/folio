@@ -111,7 +111,10 @@ it("notifies, tracks incremental usage, rejects back to a skipped stage, and doe
   const stageId = f.store.workflow.listTaskStages(created.id)[0]!.id;
   const comment = await f.request("POST", `/api/tasks/${created.id}/comments`, { body: "请看一下", notifyStageIds: [stageId] });
   expect(comment.status).toBe(201);
-  expect((await comment.json()).comment.notifications).toMatchObject([{ stageId, status: "sent" }]);
+  expect((await comment.json()).comment.notifications).toMatchObject([{ stageId, status: "pending", phase: "checking" }]);
+  await f.bridge.drain();
+  const detailAfterComment = await (await f.request("GET", `/api/tasks/${created.id}`)).json() as { comments: Array<{ notifications?: unknown[] }> };
+  expect(detailAfterComment.comments.at(-1)?.notifications).toMatchObject([{ stageId, status: "sent" }]);
   expect(f.session.sends).toHaveLength(1);
   expect(f.session.creates).toEqual([]);
 

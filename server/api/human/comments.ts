@@ -1,7 +1,7 @@
 import type { Hono } from "hono";
 import type { CommentMention } from "@shared/dto/collaboration.js";
 import { commentMentionLabel } from "@shared/comment-mentions.js";
-import { notifyCommentStages, pendingCommentReceipt } from "../../domain/comment-notification.js";
+import { planCommentNotifications, scheduleCommentNotifications } from "../../domain/comment-notification.js";
 import { assertTaskNotClosed } from "../../domain/task-closure.js";
 import type { WorkflowEngine } from "../../domain/workflow/engine.js";
 import { httpError } from "../../errors.js";
@@ -45,12 +45,12 @@ export function mountHumanCommentsApi(app: Hono<AppEnv>, opts: { store: FolioSto
     }
     const notifyStageIds = [...new Set(rawTargets.map((id) => text(id, "通知阶段", 1, 120)))];
     const submissionId = body.submissionId == null ? undefined : text(body.submissionId, "提交 ID", 1, 120);
-    const { task, row, stages, replay } = opts.store.transaction(() => {
+    const { task, row, plan, replay } = opts.store.transaction(() => {
       const task = requireTask(opts.store, taskId);
       // Replaying a saved submission only reads its receipt, even if a target is no longer writable.
       if (submissionId) {
         const existing = opts.store.collaboration.getCommentBySubmission(task.id, submissionId);
-        if (existing) return { task, row: existing, stages: [], replay: true };
+        if (existing) return { task, row: existing, plan: null, replay: true };
       }
       assertTaskNotClosed(task);
       const stages = notifyStageIds.map((id) => {
@@ -65,18 +65,19 @@ export function mountHumanCommentsApi(app: Hono<AppEnv>, opts: { store: FolioSto
         ...body, body: commentBody, ...(mentions === undefined ? {} : { mentions }),
       }, { notifySubmissionId: submissionId });
       const row = created.row;
-      if (stages.length || mentions?.length) {
+      const plan = stages.length ? planCommentNotifications(opts, task, stages) : null;
+      if (plan || mentions?.length) {
         opts.store.collaboration.updateCommentSemantics(task.id, row.id, {
-          notification_json: stages.length ? JSON.stringify(stages.map(pendingCommentReceipt)) : null,
+          notification_json: plan ? JSON.stringify(plan.receipts) : null,
           mentions_json: mentions?.length ? JSON.stringify(mentions) : null,
         });
       }
-      return { task, row: opts.store.collaboration.getComment(row.id) ?? row, stages, replay: created.replay };
+      return { task, row: opts.store.collaboration.getComment(row.id) ?? row, plan, replay: created.replay };
     });
     if (replay) return c.json({ comment: presentComment(row) }, 200);
     publishComment(row);
-    const notifications = stages.length ? await notifyCommentStages(opts, task, row, stages) : undefined;
-    return c.json({ comment: { ...presentComment(row), ...(notifications && { notifications }) } }, 201);
+    if (plan && plan.remoteGroups.length > 0) scheduleCommentNotifications(opts, task, row, plan);
+    return c.json({ comment: presentComment(row) }, 201);
   });
 
   app.delete("/api/tasks/:id/comments/:commentId", (c) => {

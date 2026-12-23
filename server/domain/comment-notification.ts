@@ -33,25 +33,39 @@ function skipped(reason: SkippedReason): CommentNotificationResult {
 }
 
 type DeliveryContext = { store: FolioStore; bridge: CommentNotificationPaseoPort; engine: WorkflowEngine };
+type TrackedDeliveryContext = Omit<DeliveryContext, "bridge"> & {
+  bridge: CommentNotificationPaseoPort & { track(work: Promise<void>): void };
+};
 type BoundRun = StageRunRow & { paseo_agent_id: string };
 type BoundStage = { index: number; stage: TaskStageRow; run: BoundRun };
 type ReceiptStatus = CommentNotificationResult | { status: "pending"; phase: "sending" };
+
+export type CommentNotificationPlan = {
+  receipts: CommentNotification[];
+  remoteGroups: BoundStage[][];
+};
+
+function applyReceiptStatus(receipts: CommentNotification[], index: number, status: ReceiptStatus): void {
+  const { stageId, stageName, stagePosition } = receipts[index]!;
+  receipts[index] = { stageId, stageName, stagePosition, ...status };
+}
 
 export function pendingCommentReceipt(stage: TaskStageRow): CommentNotification {
   return { stageId: stage.id, stageName: stage.name, stagePosition: stage.position, status: "pending", phase: "checking" };
 }
 
-export async function notifyCommentStages(ctx: DeliveryContext, task: TaskRow, comment: CommentRow, stages: TaskStageRow[]): Promise<CommentNotification[]> {
+/** Pure local SQLite and in-memory precheck (zero network I/O). */
+export function planCommentNotifications(
+  ctx: Pick<DeliveryContext, "store" | "engine"> & { bridge: Pick<CommentNotificationPaseoPort, "isLive"> },
+  task: TaskRow,
+  stages: TaskStageRow[],
+): CommentNotificationPlan {
   const receipts = stages.map(pendingCommentReceipt);
   const groups = new Map<string, BoundStage[]>();
-  const update = (index: number, status: ReceiptStatus) => {
-    const { stageId, stageName, stagePosition } = receipts[index]!;
-    receipts[index] = { stageId, stageName, stagePosition, ...status };
-  };
   for (const [index, stage] of stages.entries()) {
     const run = ctx.store.runs.latestBoundStageAgent(task.id, stage.id);
     if (!run?.paseo_agent_id) {
-      update(index, skipped("no_agent"));
+      applyReceiptStatus(receipts, index, skipped("no_agent"));
       continue;
     }
     // Distinct workflow runs can reference the same Paseo session. Only that exact endpoint + Agent can share a send.
@@ -61,39 +75,135 @@ export async function notifyCommentStages(ctx: DeliveryContext, task: TaskRow, c
     if (group) group.push(entry);
     else groups.set(key, [entry]);
   }
-  ctx.store.collaboration.setCommentNotifications(comment.id, receipts);
-  await Promise.all([...groups.values()].map(async (group) => {
-    const result = await deliverCommentGroup(ctx, task, comment, group, (entries, status) => {
-      for (const entry of entries) update(entry.index, status);
-      ctx.store.collaboration.setCommentNotifications(comment.id, receipts);
-    });
-    for (const entry of group) {
-      const receipt = receipts[entry.index]!;
-      if (receipt.status === "pending") update(entry.index, result);
+  const current = task.current_run_id ? ctx.store.runs.getStageRun(task.current_run_id) : null;
+  const remoteGroups: BoundStage[][] = [];
+  for (const group of groups.values()) {
+    const { run } = group[0]!;
+    const connection = run.connection_id ? ctx.store.connections.getConnection(run.connection_id) : null;
+    if (!sameEndpoint(run, connection)) {
+      for (const entry of group) applyReceiptStatus(receipts, entry.index, skipped("endpoint_changed"));
+      continue;
     }
-    ctx.store.collaboration.setCommentNotifications(comment.id, receipts);
+    const guardedRun = current && current.paseo_agent_id === run.paseo_agent_id && sameEndpoint(current, connection) ? current : null;
+    if (group.some((entry) => ctx.engine.hasPendingAgentArchive(entry.run.id))
+      || (guardedRun && ctx.engine.hasPendingAgentArchive(guardedRun.id))) {
+      for (const entry of group) applyReceiptStatus(receipts, entry.index, skipped("archiving"));
+      continue;
+    }
+    if (!ctx.bridge.isLive(connection.id)) {
+      for (const entry of group) applyReceiptStatus(receipts, entry.index, skipped("offline"));
+      continue;
+    }
+    remoteGroups.push(group);
+  }
+  return { receipts, remoteGroups };
+}
+
+async function runRemoteGroups(
+  ctx: DeliveryContext,
+  task: TaskRow,
+  comment: CommentRow,
+  plan: CommentNotificationPlan,
+): Promise<void> {
+  const { receipts, remoteGroups } = plan;
+  const stopped = () => ctx.engine.isStopped();
+  const persist = () => {
+    if (!stopped()) ctx.store.collaboration.setCommentNotifications(comment.id, receipts);
+  };
+  await Promise.all(remoteGroups.map(async (group) => {
+    try {
+      const result = await deliverCommentGroup(
+        ctx,
+        task,
+        comment,
+        group,
+        (entries, status) => {
+          if (stopped()) return;
+          for (const entry of entries) applyReceiptStatus(receipts, entry.index, status);
+          ctx.store.collaboration.setCommentNotifications(comment.id, receipts);
+        },
+        (entries, action) => {
+          const snapshot = entries.map((entry) => ({ index: entry.index, receipt: receipts[entry.index]! }));
+          try {
+            action();
+          } catch (error) {
+            for (const item of snapshot) receipts[item.index] = item.receipt;
+            throw error;
+          }
+        },
+      );
+      if (result === null || stopped()) return;
+      for (const entry of group) {
+        if (receipts[entry.index]!.status === "pending") applyReceiptStatus(receipts, entry.index, result);
+      }
+      persist();
+    } catch (error) {
+      console.error("[folio] comment notification failed", error instanceof Error ? error.name : "error");
+      if (stopped()) return;
+      for (const entry of group) {
+        const receipt = receipts[entry.index]!;
+        if (receipt.status === "pending") {
+          applyReceiptStatus(receipts, entry.index, receipt.phase === "sending"
+            ? { status: "unknown", reason: "unconfirmed" }
+            : skipped("inspection_failed"));
+        }
+      }
+      try {
+        persist();
+      } catch (persistError) {
+        console.error("[folio] comment notification persist failed", persistError instanceof Error ? persistError.name : "error");
+      }
+    }
   }));
-  return receipts;
+}
+
+export function scheduleCommentNotifications(
+  ctx: TrackedDeliveryContext,
+  task: TaskRow,
+  comment: CommentRow,
+  plan: CommentNotificationPlan,
+): void {
+  if (plan.remoteGroups.length === 0 || ctx.engine.isStopped()) return;
+  ctx.bridge.track(runRemoteGroups(ctx, task, comment, plan));
+}
+
+export async function notifyCommentStages(ctx: DeliveryContext, task: TaskRow, comment: CommentRow, stages: TaskStageRow[]): Promise<CommentNotification[]> {
+  const plan = planCommentNotifications(ctx, task, stages);
+  if (!ctx.engine.isStopped()) ctx.store.collaboration.setCommentNotifications(comment.id, plan.receipts);
+  if (plan.remoteGroups.length > 0) await runRemoteGroups(ctx, task, comment, plan);
+  return plan.receipts;
 }
 
 async function deliverCommentGroup(
   { store, bridge, engine }: DeliveryContext,
-  task: TaskRow, comment: CommentRow, group: BoundStage[], publish: (entries: BoundStage[], status: ReceiptStatus) => void,
-): Promise<CommentNotificationResult> {
+  task: TaskRow,
+  comment: CommentRow,
+  group: BoundStage[],
+  publish: (entries: BoundStage[], status: ReceiptStatus) => void,
+  withRollback: (entries: BoundStage[], action: () => void) => void,
+): Promise<CommentNotificationResult | null> {
+  const stopped = () => engine.isStopped();
+  if (stopped()) return null;
   const { run } = group[0]!;
   const connection = run.connection_id ? store.connections.getConnection(run.connection_id) : null;
   if (!sameEndpoint(run, connection)) return skipped("endpoint_changed");
-  if (group.some((entry) => engine.hasPendingAgentArchive(entry.run.id))) return skipped("archiving");
+  const preCurrent = task.current_run_id ? store.runs.getStageRun(task.current_run_id) : null;
+  const preGuarded = preCurrent && preCurrent.paseo_agent_id === run.paseo_agent_id && sameEndpoint(preCurrent, connection) ? preCurrent : null;
+  if (group.some((entry) => engine.hasPendingAgentArchive(entry.run.id))
+    || (preGuarded && engine.hasPendingAgentArchive(preGuarded.id))) return skipped("archiving");
   if (!bridge.isLive(connection.id)) return skipped("offline");
 
+  if (stopped()) return null;
   let agent;
   try {
     agent = await bridge.inspectLive(connection.id, run.paseo_agent_id);
   } catch (error) {
+    if (stopped()) return null;
     if (!sameEndpoint(run, store.connections.getConnection(connection.id))) return skipped("endpoint_changed");
     // Nothing was sent, even if the lookup itself had an unknown outcome.
     return skipped(commandFailureKind(error) === "not_sent" ? "offline" : "inspection_failed");
   }
+  if (stopped()) return null;
   if (!agent) return skipped("agent_missing");
   if (agent.archivedAt != null) return skipped("archived");
   if (agent.pendingPermissions.length > 0) return skipped("permissions");
@@ -103,6 +213,7 @@ async function deliverCommentGroup(
   if (agent.id !== run.paseo_agent_id || (taskLabel && taskLabel !== task.id)) return skipped("agent_mismatch");
 
   // The host check awaited I/O. Recheck local eligibility without redirecting the notification.
+  if (stopped()) return null;
   const currentTask = store.tasks.getTask(task.id);
   if (!currentTask || isTaskClosed(currentTask)) return skipped("task_closed");
   if (!store.collaboration.getComment(comment.id)) return skipped("target_changed");
@@ -195,14 +306,20 @@ async function deliverCommentGroup(
   const messageId = `comment:${comment.id}:${eligible[0]!.stage.id}`;
   // Keep the send's identity independently of the visible comment (which can be deleted).
   // The host can publish a turn before it acknowledges the request, or after a restart.
-  store.transaction(() => {
-    publish(eligible, { status: "pending", phase: "sending" });
-    if (guardedRun) store.collaboration.recordCommentTurnDispatch(guardedRun, messageId);
+  if (stopped()) return null;
+  withRollback(eligible, () => {
+    store.transaction(() => {
+      publish(eligible, { status: "pending", phase: "sending" });
+      if (guardedRun) store.collaboration.recordCommentTurnDispatch(guardedRun, messageId);
+    });
   });
+  if (stopped()) return null;
   try {
     await bridge.send(connection.id, run.paseo_agent_id, text, { messageId, activeTurnBehavior: "steer" }, connection.endpoint_generation);
+    if (stopped()) return null;
     return { status: "sent" };
   } catch (error) {
+    if (stopped()) return null;
     // Store only allowlisted reasons, never remote error strings or credentials.
     const outcome = error instanceof Error && error.name === "DaemonProtocolError" ? "unknown" : commandFailureKind(error);
     if (guardedRun && outcome !== "unknown") store.collaboration.removeCommentTurnDispatch(guardedRun.id, messageId);

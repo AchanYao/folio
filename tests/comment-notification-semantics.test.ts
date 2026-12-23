@@ -42,7 +42,10 @@ async function setup() {
   const post = async (data: Record<string, unknown>): Promise<CommentDto> => {
     const response = await request("POST", commentPath, { ...data, notifyStageIds: [stageId] });
     expect(response.status).toBe(201);
-    return (await response.json()).comment;
+    const created = (await response.json()).comment as CommentDto;
+    expect(created.notifications).toMatchObject([{ stageId, status: "pending", phase: "checking" }]);
+    await bridge.drain();
+    return created;
   };
   return { ...desk, id, request, connectionId, commentPath, stageId, post };
 }

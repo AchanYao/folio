@@ -226,6 +226,7 @@ export class WorkflowEngine {
   hasPendingAgentArchive(runId: string): boolean {
     return this.archive.hasPendingAgentArchive(runId);
   }
+  isStopped(): boolean { return this.stopped; }
 
   async start(): Promise<void> {
     if (this.started || this.closed) return;
