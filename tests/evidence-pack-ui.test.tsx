@@ -185,7 +185,7 @@ function makePayload(overrides: Partial<DetailPayload> = {}): DetailPayload {
   };
 }
 
-function computeWarning(payload: DetailPayload): boolean {
+function computeDetailView(payload: DetailPayload) {
   const t = ((key: Parameters<typeof message>[0], ...args: (string | number)[]) => {
     const pair = message(key, ...args);
     return pair.en;
@@ -197,7 +197,11 @@ function computeWarning(payload: DetailPayload): boolean {
     workspaceHold: false,
     language: "en",
     t,
-  }).evidenceWarningVisible;
+  });
+}
+
+function computeWarning(payload: DetailPayload): boolean {
+  return computeDetailView(payload).evidenceWarningVisible;
 }
 
 describe("opt-in EvidencePack and independent AcceptanceChecklist", () => {
@@ -409,5 +413,10 @@ describe("opt-in EvidencePack and independent AcceptanceChecklist", () => {
     for (const [label, payload, expected] of cases) {
       expect(computeWarning(payload), label).toBe(expected);
     }
+
+    const unstagedReview = cases.find(([label]) => label === "unstaged awaiting_review (accept_task)")![1];
+    const backlogIdle = cases.find(([label]) => label === "backlog / idle")![1];
+    expect(computeDetailView(unstagedReview).unbound).toBe(false);
+    expect(computeDetailView(backlogIdle).unbound).toBe(true);
   });
 });

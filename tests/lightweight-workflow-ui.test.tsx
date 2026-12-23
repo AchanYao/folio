@@ -366,18 +366,21 @@ it("starts an out-of-box direct-run project with no configured model candidates"
 
 function mountDetail(options: {
   project: ProjectDto;
+  taskOverrides?: Partial<TaskDto>;
+  acceptanceAction?: { kind: "accept_task"; stageId: null; expectedRunId: null } | null;
   taskTemplateId?: string | null;
   templates?: WorkflowTemplateDto[];
   dispatchEnabled?: boolean;
 }) {
   const currentTask = taskDto({
     projectId: options.project.id, projectName: options.project.name, templateId: options.taskTemplateId ?? null,
+    ...options.taskOverrides,
   });
   const calls: Array<{ method: string; path: string; body: unknown }> = [];
   api.request = (async (path: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     if (path === "/api/tasks/tsk_1" && method === "GET") {
-      return detailPayload(currentTask, []) as never;
+      return { ...detailPayload(currentTask, []), acceptanceAction: options.acceptanceAction ?? null } as never;
     }
     if (path.includes("/branches")) return { branches: [] } as never;
     calls.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : null });
@@ -536,5 +539,31 @@ it("lists the default execution mode in the projects table and saves editor mode
   expect(location.pathname).toBe("/settings");
   expect(location.hash).toBe("#settings-dispatch");
   await until(() => expect(host.querySelector("#settings-dispatch")).not.toBeNull());
+});
+
+it.each([
+  ["direct-run", project({
+    id: "prj_direct_batch", name: "Colab Batch", defaultConnectionId: "con_a", defaultCwd: "/work/colab",
+    worktreeEnabled: false,
+  })],
+  ["auto-dispatch", project({ id: "prj_default", name: "Inbox", isDefault: true })],
+] as const)("hides execution mode badge, optional template disclosure, and start button on unbound awaiting_review (%s)", async (_label, proj) => {
+  const view = mountDetail({
+    project: proj,
+    taskOverrides: { status: "awaiting_review", workflowState: "idle" },
+    acceptanceAction: { kind: "accept_task", stageId: null, expectedRunId: null },
+  });
+  await view.render();
+  expect(document.querySelector(".start-workflow")).toBeNull();
+  expect(document.querySelector(".decision-panel .ui-badge")).toBeNull();
+  expect(document.querySelector(".execution-mode-line")).toBeNull();
+  expect(document.querySelector('.decision-panel details')).toBeNull();
+  expect(document.querySelector('.decision-panel select[name="templateId"]')).toBeNull();
+  expect(document.querySelector(".decision-panel")?.textContent).not.toContain("工程流程模板（可选）");
+  expect(button("启动流程")).toBeUndefined();
+  expect(button("验收通过")).toBeTruthy();
+  expect(button("退回")).toBeTruthy();
+  expect(button("关闭任务")).toBeTruthy();
+  expect(document.querySelector(".decision-status .chip")?.getAttribute("data-kind")).toBe("awaiting_review");
 });
 

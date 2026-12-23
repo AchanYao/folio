@@ -78,7 +78,7 @@ export function buildDetailView({
       t("stageWaitBlocked", quoteTitle(condition.targetTitle, language))).join(language === "en" ? " " : "")
     : null;
   const stages = data.stages;
-  const unbound = !closed && task.status !== "done" && task.workflowState === "idle" && stages.length === 0;
+  const unbound = !closed && task.status !== "done" && task.status !== "awaiting_review" && task.workflowState === "idle" && stages.length === 0;
   const openRuns = data.runs.filter((item) => OPEN_RUN[item.status]);
   const slotOnly = task.workflowState === "waiting_slot" && openRuns.length === 1
     && openRuns[0]?.status === "starting" && !openRuns[0].paseoAgentId && !openRuns[0].spawnNonce && !openRuns[0].unreconciled;

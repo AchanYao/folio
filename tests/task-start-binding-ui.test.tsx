@@ -814,3 +814,128 @@ describe("default immediate start when creating a task", () => {
     ]);
   });
 });
+
+describe("unbound awaiting_review task detail", () => {
+  it("hides workflow start, template picker, deleted-template warning, attach, and worktree controls and uses awaiting_review chip tone", async () => {
+    const calls: Array<{ method: string; path: string; body: unknown }> = [];
+    let current = task({ status: "awaiting_review", workflowState: "idle", templateId: "tpl_gone" });
+    let acceptanceAction: { kind: "accept_task"; stageId: null; expectedRunId: null } | null = {
+      kind: "accept_task", stageId: null, expectedRunId: null,
+    };
+    const agentTemplate = { ...template("tpl_b", "Template B"), stages: [workflowStage("tpl_b", true)] };
+    api.request = (async (path: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : null;
+      calls.push({ method, path, body });
+      if (path === "/api/tasks/tsk_1") return { ...payload(current, []), acceptanceAction };
+      if (path === "/api/tasks/tsk_1/reject" && method === "POST") {
+        current = { ...current, status: "in_progress", workflowState: "idle" };
+        acceptanceAction = null;
+        return { task: current };
+      }
+      return {};
+    }) as typeof api.request;
+    vi.stubGlobal("prompt", vi.fn(() => "还缺验收截图"));
+    localStorage.setItem(LANGUAGE_STORAGE_KEY, "zh-CN");
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(createElement(LanguageProvider, null, createElement(TaskDetail, {
+        taskId: "tsk_1",
+        projects: [project("pro_a", "Project A", "tpl_b")],
+        connections: [],
+        revision: 0,
+        onChanged: () => undefined,
+        onClose: () => undefined,
+        onOpenTask: () => undefined,
+        templates: [template("tpl_a", "Template A"), agentTemplate],
+      })));
+    });
+    await until(() => expect(document.querySelector(".detail h2")).not.toBeNull());
+    expect(document.querySelector(".start-workflow")).toBeNull();
+    expect(templateSelect()).toBeNull();
+    expect(document.querySelector(".decision-panel")?.textContent).not.toContain("原预选模板已删除");
+    expect(document.querySelector(".decision-panel .ui-badge")).toBeNull();
+    expect(document.querySelector('.decision-panel select[aria-label="worktree"]')).toBeNull();
+    expect(button("启动流程")).toBeUndefined();
+    expect(button("关联游离会话到此阶段")).toBeUndefined();
+    expect(button("验收通过")).toBeTruthy();
+    expect(button("退回")).toBeTruthy();
+    expect(button("关闭任务")).toBeTruthy();
+    expect(document.querySelector(".decision-status .chip")?.getAttribute("data-kind")).toBe("awaiting_review");
+    expect(document.querySelector(".task-detail-meta .chip")?.getAttribute("data-kind")).toBe("awaiting_review");
+
+    await click(() => button("退回"));
+    await until(() => expect(calls).toContainEqual(expect.objectContaining({
+      method: "POST", path: "/api/tasks/tsk_1/reject", body: { note: "还缺验收截图" },
+    })));
+    await until(() => expect(document.querySelector(".start-workflow")).not.toBeNull());
+    expect(button("启动流程")).toBeTruthy();
+    expect(templateSelect()).not.toBeNull();
+  });
+
+  it("keeps workflow start hidden after accepting an unbound awaiting_review task", async () => {
+    const calls: Array<{ method: string; path: string; body: unknown }> = [];
+    let current = task({ status: "awaiting_review", workflowState: "idle", templateId: "tpl_b" });
+    let acceptanceAction: { kind: "accept_task"; stageId: null; expectedRunId: null } | null = {
+      kind: "accept_task", stageId: null, expectedRunId: null,
+    };
+    api.request = (async (path: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : null;
+      calls.push({ method, path, body });
+      if (path === "/api/tasks/tsk_1") return { ...payload(current, []), acceptanceAction };
+      if (path === "/api/tasks/tsk_1/accept" && method === "POST") {
+        current = { ...current, status: "done", workflowState: "idle" };
+        acceptanceAction = null;
+        return { task: current };
+      }
+      return {};
+    }) as typeof api.request;
+    localStorage.setItem(LANGUAGE_STORAGE_KEY, "zh-CN");
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(createElement(LanguageProvider, null, createElement(TaskDetail, {
+        taskId: "tsk_1",
+        projects: [project("pro_a", "Project A", "tpl_b")],
+        connections: [],
+        revision: 0,
+        onChanged: () => undefined,
+        onClose: () => undefined,
+        onOpenTask: () => undefined,
+        templates: [template("tpl_a", "Template A"), template("tpl_b", "Template B")],
+      })));
+    });
+    await until(() => expect(button("验收通过")).toBeTruthy());
+    expect(document.querySelector(".start-workflow")).toBeNull();
+    await click(() => button("验收通过"));
+    await until(() => expect(calls).toContainEqual(expect.objectContaining({
+      method: "POST", path: "/api/tasks/tsk_1/accept", body: { expectedRunId: null },
+    })));
+    await until(() => expect(document.querySelector(".task-detail-meta .chip")?.getAttribute("data-kind")).toBe("done"));
+    expect(document.querySelector(".start-workflow")).toBeNull();
+    expect(button("启动流程")).toBeUndefined();
+  });
+
+  it("keeps template preference editing in properties for an unbound awaiting_review task", async () => {
+    localStorage.setItem(LANGUAGE_STORAGE_KEY, "zh-CN");
+    mountDetail(task({ status: "awaiting_review", workflowState: "idle", templateId: "tpl_a" }));
+    await renderDetail();
+    expect(document.querySelector(".start-workflow")).toBeNull();
+    await click(() => button("属性"));
+    await click(() => button("编辑属性"));
+    expect(document.querySelector<HTMLSelectElement>("form select[name='templateId']")?.value).toBe("tpl_a");
+  });
+
+  it.each(["backlog", "in_progress", "blocked"] as const)("still shows workflow start for unbound %s tasks", async (status) => {
+    localStorage.setItem(LANGUAGE_STORAGE_KEY, "zh-CN");
+    mountDetail(task({ status, workflowState: "idle", templateId: null }));
+    await renderDetail();
+    expect(document.querySelector(".start-workflow")).not.toBeNull();
+    expect(templateSelect()?.value).toBe("tpl_b");
+    expect(button("启动流程")).toBeTruthy();
+  });
+});
