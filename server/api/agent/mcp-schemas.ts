@@ -273,7 +273,11 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     maxConcurrency: field("number", "Concurrency limit; 0 means unlimited"),
     expectedMaxConcurrency: field("number", "Last observed concurrency limit. Pass when changing maxConcurrency to receive 409 on conflict instead of silently overwriting."),
   }, ["version"]),
-  list_templates: schema("List workflow templates. Admin only.", {}),
+  list_templates: schema("List workflow templates. Admin only.", {
+    templateId: field("string", "Filter to a single template ID (optional). Returns an empty list when not found."),
+    summary: field("boolean", "Return compact template and stage summaries without long prompt text by default. Defaults to false."),
+    includePrompts: field("boolean", "Include full rejectLimitPrompt and stage promptTemplate text. Defaults to true when summary is false and false when summary is true."),
+  }),
   create_template: schema("Create a workflow template. Admin only. Returns a non-blocking promptCheck with duplicate-paragraph and long-stage reminders.", {
     name: field("string", "Template name"),
     description: field("string", "Description"),
@@ -310,6 +314,9 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     q: field("string", "Search query (matches task ID, title, description, next action, and project name)"),
     priority: field("string", "Priority filter: urgent, high, medium, low, or none. Omit or pass an empty string for all."),
     taskTypeId: field("string", "Task type filter: a task type ID (disabled types allowed), 'none' for unset tasks, or omit/empty for all."),
+    summary: field("boolean", "Return compact task metadata without description, acceptance criteria, or policy text. Search query q still matches descriptions. Defaults to false."),
+    activeOnly: field("boolean", "Exclude tasks whose status is done or closed. Defaults to false."),
+    limit: field("number", "Maximum number of tasks to return, integer 1 to 200. When provided, response includes total and hasMore."),
   }),
   create_task: schema(`Create a task. Admin only. The workflow snapshot is bound when the task starts. ${TASK_CARD_TOOL}`, {
     projectId: field("string", "Project ID. Omit, pass null, or pass blank to place in the default project (initial name: folio-task). Explicit unknown IDs are rejected."),
@@ -401,9 +408,16 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     relation: field("string", "Relation: relates_to, blocks, or parent_of"),
     unlockStageId: field("string", "Unlock stage ID"),
   }, ["taskId", "targetTaskId", "relation"]),
-  list_connections: schema("List Paseo host connections without passwords. Admin only.", {}),
+  list_connections: schema("List Paseo host connections without passwords. Admin only.", {
+    connectionId: field("string", "Filter to a single host connection ID (optional). Returns an empty list when not found."),
+    summary: field("boolean", "Return compact host and agent summaries with agentCounts, omitting URLs, systemPrompt, and retry details. Defaults to false."),
+    includeAgents: field("boolean", "Include the agents list for each host. When false, agents is omitted and agentCounts is included. Defaults to true."),
+    includeClosedAgents: field("boolean", "Include closed agents in each host's agents list. Defaults to true when summary is false and false when summary is true; ignored when includeAgents is false."),
+  }),
   list_schedules: schema("List sanitized Paseo schedules across hosts (read-only). Admin only. Does not create, edit, pause, resume, delete, or trigger schedules.", {
     connectionId: field("string", "Filter to a single host connection ID (optional)"),
+    summary: field("boolean", "Return compact schedule metadata without long prompt text by default. Defaults to false."),
+    includePrompts: field("boolean", "Include full prompt and new-agent systemPrompt text. Defaults to true when summary is false and false when summary is true."),
   }),
   ingest_external_event: schema("Ingest a normalized external event. Admin only.", {
     sourceId: field("string", "Event source ID"),
@@ -646,12 +660,19 @@ export function assertToolArgs(name: string, args: Record<string, unknown>, requ
     }
   }
   for (const [key, prop] of Object.entries(defined.inputSchema.properties)) {
-    if (key === "catalogConnectionId") continue;
+    if (key === "catalogConnectionId" || CUSTOM_LIST_FIELDS[name]?.has(key)) continue;
     const value = args[key];
     if (value === undefined || value === null || value === "") continue;
     if (!typeOk(value, prop.type)) throw httpError(400, "bad_field", "field.wrong_type", { label: key });
   }
 }
+
+const CUSTOM_LIST_FIELDS: Record<string, ReadonlySet<string>> = {
+  list_connections: new Set(["connectionId", "summary", "includeAgents", "includeClosedAgents"]),
+  list_templates: new Set(["templateId", "summary", "includePrompts"]),
+  list_schedules: new Set(["summary", "includePrompts"]),
+  list_tasks: new Set(["summary", "activeOnly", "limit"]),
+};
 
 function presentArg(value: unknown, type: string | string[] | undefined): boolean {
   if (value === undefined) return false;

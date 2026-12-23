@@ -13,7 +13,6 @@ import {
   deleteLink,
   deleteProject,
   deleteTemplate,
-  filteredTasks,
   rejectTaskStage,
   seedTemplates,
   patchTaskForActor,
@@ -26,7 +25,8 @@ import { deleteTask, startTask, updateTask } from "../../domain/tasks/service.js
 import { reconcileInboxNotificationTasks } from "../../domain/inbox-reconcile.js";
 import { mountAgentMcp } from "./mcp.js";
 import { extractStageContextHeaders } from "./stage-attribution.js";
-import { presentAgentConnections } from "./connections.js";
+import { parseConnectionListQuery, presentAgentConnections } from "./connections.js";
+import { queryAgentSchedules, queryAgentTasks, queryAgentTemplates } from "./list-projection.js";
 import { mountAgentDispatchRoutes } from "./dispatch-routes.js";
 import { mountModelSwitchRoutes } from "../shared/model-switch.js";
 import { readSchedulingSettings, saveSchedulingSettings } from "../../scheduling-settings.js";
@@ -42,7 +42,6 @@ import {
   updateCommentStatusForActor,
   deliverForActor,
   linkedTaskContext,
-  listVisibleTasks,
   readStageRuns,
   readTaskComments,
   readTaskContext,
@@ -121,17 +120,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   });
 
   app.get("/api/agent/v1/tasks", (c) => {
-    const actor = actorOf(c);
-    const tasks = actor.kind === "agent"
-      ? filteredTasks(opts.store, {
-          projectId: queryOf(c.req.query("projectId")),
-          status: queryOf(c.req.query("status")),
-          q: queryOf(c.req.query("q")),
-          priority: queryOf(c.req.query("priority")),
-          taskTypeId: queryOf(c.req.query("taskTypeId")),
-        })
-      : listVisibleTasks(opts.store, actor, {});
-    return c.json({ tasks: tasks.map(presentTask) });
+    return c.json(queryAgentTasks(opts.store, actorOf(c), c.req.query(), "rest"));
   });
 
   app.get("/api/agent/v1/tasks/:id/context", (c) => {
@@ -519,7 +508,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
 
   app.get("/api/agent/v1/templates", (c) => {
     requireAdmin(c);
-    return c.json({ templates: opts.store.templates.listWorkflowTemplates().map((row) => presentTemplate(opts.store, row)) });
+    return c.json(queryAgentTemplates(opts.store, c.req.query(), "rest"));
   });
 
   app.post("/api/agent/v1/templates/seed-defaults", (c) => {
@@ -674,7 +663,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
 
   app.get("/api/agent/v1/connections", (c) => {
     requireAdmin(c);
-    return c.json({ connections: presentAgentConnections(opts.bridge, opts.store), suggestedUrl: SUGGESTED_DAEMON_URL });
+    return c.json({ connections: presentAgentConnections(opts.bridge, opts.store, parseConnectionListQuery(c.req.query(), "rest")), suggestedUrl: SUGGESTED_DAEMON_URL });
   });
 
   app.get("/api/agent/v1/connections/:id/catalog", async (c) => {
@@ -692,9 +681,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
 
   app.get("/api/agent/v1/schedules", async (c) => {
     requireAdmin(c);
-    const connectionId = queryOf(c.req.query("connectionId"));
-    if (connectionId && !opts.store.connections.getConnection(connectionId)) throw httpError(404, "not_found", "connection.not_found");
-    return c.json({ hosts: await opts.bridge.listAllSchedules(connectionId, "en") });
+    return c.json(await queryAgentSchedules(opts.store, opts.bridge, c.req.query(), "rest"));
   });
 
   mountEventRoutes(app, "/api/agent/v1", opts, (c) => {
@@ -785,9 +772,4 @@ async function readLoose(c: { req: { raw: Request } }): Promise<Record<string, u
     if (error instanceof HttpError && error.status === 413) throw error;
     return {};
   }
-}
-
-function queryOf(value: string | undefined): string | undefined {
-  const trimmed = value?.trim();
-  return trimmed ? trimmed : undefined;
 }

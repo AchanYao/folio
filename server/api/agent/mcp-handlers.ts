@@ -6,7 +6,6 @@ import {
   createTaskAndMaybeStart,
   createTemplate,
   deleteTemplate,
-  filteredTasks,
   patchTaskForActor,
   rejectTaskStage,
   updateProject,
@@ -29,7 +28,8 @@ import {
 } from "./ops.js";
 import { assertToolArgs } from "./mcp-schemas.js";
 import type { StageContextHeaders } from "./stage-attribution.js";
-import { presentAgentConnections } from "./connections.js";
+import { parseConnectionListQuery, presentAgentConnections } from "./connections.js";
+import { queryAgentSchedules, queryAgentTasks, queryAgentTemplates } from "./list-projection.js";
 import { ingestFromBody } from "../../domain/events.js";
 import { buildInbox } from "../../domain/inbox.js";
 import { assertTaskNotClosed } from "../../domain/task-closure.js";
@@ -202,7 +202,7 @@ export async function callTool(
     const outcome = await createOrReuseSetupTask(opts.store, opts.bridge, opts.engine, { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, args, language);
     return { ...outcome, task: presentTask(outcome.task) };
   }
-  if (name === "list_templates") return { templates: opts.store.templates.listWorkflowTemplates().map((row) => presentTemplate(opts.store, row)) };
+  if (name === "list_templates") return queryAgentTemplates(opts.store, args, "mcp");
   if (name === "create_template") {
     const created = createTemplate(opts.store, args, agentTemplateAudit(actor, "mcp", "mcp"));
     return { template: presentTemplate(opts.store, created), promptCheck: checkTemplatePrompts(opts.store, created) };
@@ -231,17 +231,7 @@ export async function callTool(
     });
     return { ok: true, ...deleted };
   }
-  if (name === "list_tasks") {
-    return {
-      tasks: filteredTasks(opts.store, {
-        projectId: optional(args.projectId),
-        status: optional(args.status),
-        q: optional(args.q),
-        priority: optional(args.priority),
-        taskTypeId: optional(args.taskTypeId),
-      }).map(presentTask),
-    };
-  }
+  if (name === "list_tasks") return queryAgentTasks(opts.store, actor, args, "mcp");
   if (name === "create_task") {
     const created = await createTaskAndMaybeStart(opts, actor, args);
     return {
@@ -250,7 +240,7 @@ export async function callTool(
       ...(created.startError ? { startError: created.startError } : {}),
     };
   }
-  if (name === "list_schedules") return { hosts: await opts.bridge.listAllSchedules(optional(args.connectionId), "en") };
+  if (name === "list_schedules") return queryAgentSchedules(opts.store, opts.bridge, args, "mcp");
   if (name === "get_model_switch_config") return { config: readModelSwitchConfig(opts.store) };
   if (name === "update_model_switch_config") {
     return {
@@ -298,7 +288,9 @@ export async function callTool(
     const row = await createLink(opts, actor, taskIdOf(actor, args), args);
     return { link: presentTaskLink(opts.store, row, row.source_task_id) };
   }
-  if (name === "list_connections") return { connections: presentAgentConnections(opts.bridge, opts.store) };
+  if (name === "list_connections") {
+    return { connections: presentAgentConnections(opts.bridge, opts.store, parseConnectionListQuery(args, "mcp")) };
+  }
   if (name === "ingest_external_event") return presentExternalEventIngest(await ingestFromBody(opts.store, opts.engine, args));
   if (name === "list_external_events") {
     const status = optional(args.status);

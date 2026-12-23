@@ -315,6 +315,7 @@ export class TasksStore {
   listTasks(filter: {
     projectId?: string;
     status?: string;
+    activeOnly?: boolean;
     workflowState?: WorkflowState;
     q?: string;
     priority?: TaskPriority;
@@ -324,6 +325,7 @@ export class TasksStore {
     const args: unknown[] = [];
     if (filter.projectId) { where.push("t.project_id = ?"); args.push(filter.projectId); }
     if (filter.status) { where.push("t.status = ?"); args.push(filter.status); }
+    if (filter.activeOnly) { where.push("t.status NOT IN ('done', 'closed')"); }
     if (filter.priority) { where.push("t.priority = ?"); args.push(filter.priority); }
     if (filter.taskTypeId === "none") { where.push("t.task_type_id IS NULL"); }
     else if (filter.taskTypeId) { where.push("t.task_type_id = ?"); args.push(filter.taskTypeId); }
