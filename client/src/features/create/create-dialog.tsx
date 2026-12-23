@@ -2,8 +2,9 @@ import { display, message, wrapMessage, type DisplayText } from "@/lib/messages"
 import { useLanguage, useTranslator } from "@/lib/language";
 import { ResourceError } from "@/components/ui/feedback";
 import { useEffect, useId, useRef, useState } from "react";
-import type { FormEvent } from "react";
+import type { ClipboardEvent, DragEvent, FormEvent } from "react";
 import { TASK_PRIORITIES, type TaskPriority } from "@shared/vocab";
+import type { AttachmentDto } from "@shared/dto/collaboration";
 import type { ConnectionDto, ModelCandidate } from "@shared/dto/connection";
 import type { ProjectDto, TaskDto, TaskTypeDto } from "@shared/dto/task";
 import type { WorkflowTemplateDto } from "@shared/dto/workflow";
@@ -16,11 +17,13 @@ import { Select } from "@/components/ui/select";
 import { cleanProjectModelCandidates, ModelCandidatesEditor } from "@/components/model-candidates-editor";
 import { WorktreeBaseField } from "@/components/worktree-base-field";
 import { api } from "@/lib/api";
+import { extractClipboardFiles } from "@/lib/clipboard-files";
 import { resolveProjectExecutionMode } from "@/lib/dispatch-settings";
 import { projectOptionText } from "@/lib/project-label";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
 import { errorText, taskPriorityLabel, taskTypeOptionLabel } from "@/lib/labels";
 import type { ModelCatalog, ModelCatalogPayload } from "@/lib/model-catalog";
+import { CreateTaskAttachmentDraftBar, useCreateTaskAttachments } from "./create-task-attachments";
 
 export type CreateResult = { project: ProjectDto } | { taskId: string };
 
@@ -88,6 +91,9 @@ export function CreateDialog({
   const importHint = useId();
   const opened = useRef<string | null>(null);
   const creating = useRef(false);
+  const [descriptionDragging, setDescriptionDragging] = useState(false);
+  const attachments = useCreateTaskAttachments();
+  const clearAttachments = attachments.clear;
 
   useEffect(() => {
     if (kind !== "project") return;
@@ -145,7 +151,11 @@ export function CreateDialog({
 
   useEffect(() => {
     if (kind !== "task") {
-      if (!creating.current) opened.current = null;
+      if (!creating.current) {
+        opened.current = null;
+        clearAttachments();
+        setDescriptionDragging(false);
+      }
       return;
     }
     if (opened.current === "task") return;
@@ -163,7 +173,9 @@ export function CreateDialog({
     setCreatedTask(null);
     setError(null);
     setSubmitting(false);
-  }, [kind, projects, defaultProjectId]);
+    setDescriptionDragging(false);
+    clearAttachments();
+  }, [kind, projects, defaultProjectId, clearAttachments]);
 
   useEffect(() => {
     if (kind !== "task") return;
@@ -216,10 +228,44 @@ export function CreateDialog({
     </Field>
   );
 
+  async function uploadPendingAttachments(taskId: string): Promise<void> {
+    const drafts = attachments.draftsRef.current;
+    for (const draft of drafts) {
+      if (draft.uploadedAttachmentId) continue;
+      const formData = new FormData();
+      formData.set("file", draft.file);
+      const uploaded = await api.upload<{ attachment: AttachmentDto }>(
+        `/api/tasks/${encodeURIComponent(taskId)}/attachments`,
+        formData,
+      );
+      attachments.markUploaded(draft.localId, uploaded.attachment.id);
+    }
+  }
+
+  function handleDescriptionPaste(event: ClipboardEvent<HTMLTextAreaElement>) {
+    if (submitting || creating.current) return;
+    const files = extractClipboardFiles(event.clipboardData);
+    if (files.length === 0) return;
+    event.preventDefault();
+    const issue = attachments.addFiles(files);
+    setError(issue);
+  }
+
+  function handleDescriptionDrop(event: DragEvent<HTMLDivElement>) {
+    setDescriptionDragging(false);
+    if (submitting || creating.current) return;
+    const files = Array.from(event.dataTransfer?.files ?? []);
+    if (files.length === 0) return;
+    event.preventDefault();
+    const issue = attachments.addFiles(files);
+    setError(issue);
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (submitting || creating.current) return;
     creating.current = true;
+    setDescriptionDragging(false);
     const form = new FormData(event.currentTarget);
     setError(null);
     setSubmitting(true);
@@ -252,11 +298,33 @@ export function CreateDialog({
       const startBody = JSON.stringify({ ...(templateId ? { templateId } : {}), ...worktree });
       if (createdTask) {
         const path = `/api/tasks/${createdTask.id}`;
-        if (!templateId && createdTask.templateId) {
-          await api.request(path, { method: "PATCH", body: JSON.stringify({ templateId: null }) });
-          setCreatedTask({ id: createdTask.id, templateId: null });
+        if (attachments.draftsRef.current.some((item) => !item.uploadedAttachmentId)) {
+          try {
+            await uploadPendingAttachments(createdTask.id);
+          } catch (err) {
+            setError(wrapMessage(
+              willStartNow ? "taskCreatedAttachmentsFailedNotStarted" : "taskCreatedAttachmentsFailed",
+              errorText(err),
+            ));
+            return;
+          }
         }
-        await api.request(`${path}/start`, { method: "POST", body: startBody });
+        if (!willStartNow) {
+          clearAttachments();
+          onCreated({ taskId: createdTask.id });
+          return;
+        }
+        try {
+          if (!templateId && createdTask.templateId) {
+            await api.request(path, { method: "PATCH", body: JSON.stringify({ templateId: null }) });
+            setCreatedTask({ id: createdTask.id, templateId: null });
+          }
+          await api.request(`${path}/start`, { method: "POST", body: startBody });
+        } catch (err) {
+          setError(wrapMessage("taskCreatedWithoutStarting", errorText(err)));
+          return;
+        }
+        clearAttachments();
         onCreated({ taskId: createdTask.id });
         return;
       }
@@ -274,6 +342,19 @@ export function CreateDialog({
           ...worktree,
         }),
       });
+      if (attachments.draftsRef.current.some((item) => !item.uploadedAttachmentId)) {
+        try {
+          await uploadPendingAttachments(created.task.id);
+        } catch (err) {
+          setCreatedTask({ id: created.task.id, templateId: created.task.templateId });
+          onRefresh();
+          setError(wrapMessage(
+            willStartNow ? "taskCreatedAttachmentsFailedNotStarted" : "taskCreatedAttachmentsFailed",
+            errorText(err),
+          ));
+          return;
+        }
+      }
       if (willStartNow) {
         try {
           await api.request(`/api/tasks/${created.task.id}/start`, { method: "POST", body: startBody });
@@ -284,6 +365,7 @@ export function CreateDialog({
           return;
         }
       }
+      clearAttachments();
       onCreated({ taskId: created.task.id });
     } catch (err) {
       setError(errorText(err));
@@ -347,8 +429,15 @@ export function CreateDialog({
     }
   }
 
+  const submitLabel = createdTask
+    ? (attachments.hasPendingUploads
+      ? (willStartNow ? t("retryUploadAndStart") : t("retryUploadingAttachments"))
+      : (willStartNow ? t("retryStartingWorkflow") : t("openTask")))
+    : t("save");
+  const showOpenTaskButton = Boolean(createdTask && (attachments.hasPendingUploads || willStartNow));
+
   return (
-    <Dialog open={kind !== null} onOpenChange={(open) => { if (!open && !creating.current) onClose(); }} title={kind === "project" ? t("newProject") : t("newTask")}>
+    <Dialog open={kind !== null} onOpenChange={(open) => { if (!open && !creating.current) { clearAttachments(); setDescriptionDragging(false); onClose(); } }} title={kind === "project" ? t("newProject") : t("newTask")}>
       <form className="form-grid" onSubmit={submit}>
         {!templateResource.loaded && !templateResource.error ? <p className="tiny" role="status">{t("loadingWorkflowTemplates")}</p> : null}
         <ResourceError label={t("workflowTemplates")} resource={templateResource} />
@@ -471,7 +560,32 @@ export function CreateDialog({
                 {TASK_PRIORITIES.map((item) => <option key={item} value={item}>{taskPriorityLabel(item, language)}</option>)}
               </Select>
             </Field>
-            <Field label={t("description")}><textarea name="description" /></Field>
+            <div
+              className={descriptionDragging ? "create-description-field dragging" : "create-description-field"}
+              onDragOver={(event) => {
+                if (submitting || creating.current || !event.dataTransfer?.types?.includes("Files")) return;
+                event.preventDefault();
+                setDescriptionDragging(true);
+              }}
+              onDragLeave={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDescriptionDragging(false);
+              }}
+              onDrop={handleDescriptionDrop}
+            >
+              <Field label={t("description")} hint={t("createTaskDescriptionPasteHint")}>
+                <textarea name="description" onPaste={handleDescriptionPaste} />
+              </Field>
+              {descriptionDragging ? <p className="tiny comment-drop-hint">{t("createTaskDropActive")}</p> : null}
+              <CreateTaskAttachmentDraftBar
+                pendingUploads={attachments.pendingUploads}
+                disabled={submitting}
+                onRemove={(localId) => {
+                  if (submitting || creating.current) return;
+                  setError(null);
+                  attachments.remove(localId);
+                }}
+              />
+            </div>
             {projectWorktree && !dispatchMode ? (
               <>
                 <WorktreeBaseField
@@ -501,8 +615,21 @@ export function CreateDialog({
         )}
         {error ? <p className="note bad">{display(error, language)}</p> : null}
         <div className="detail-actions">
-          <Button type="submit" disabled={submitting}>{createdTask ? t("retryStartingWorkflow") : t("save")}</Button>
-          {createdTask ? <Button type="button" variant="outline" onClick={() => onCreated({ taskId: createdTask.id })}>{t("openTask")}</Button> : null}
+          <Button type="submit" disabled={submitting}>{submitLabel}</Button>
+          {showOpenTaskButton ? (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={submitting}
+              onClick={() => {
+                if (creating.current || !createdTask) return;
+                clearAttachments();
+                onCreated({ taskId: createdTask.id });
+              }}
+            >
+              {t("openTask")}
+            </Button>
+          ) : null}
         </div>
       </form>
     </Dialog>

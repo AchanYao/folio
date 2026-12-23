@@ -23,6 +23,23 @@ img { max-width: 100%; height: auto; }
 .field select, .field input:not([type="checkbox"]):not([type="radio"]), .field textarea { width: 100%; max-width: 100%; min-width: 0; }
 .note, .field-hint { overflow-wrap: anywhere; }
 .form-grid { display: grid; gap: 10px; }
+.create-description-field { display: grid; gap: 6px; min-width: 0; }
+.create-description-field .field-hint { margin-top: 2px; }
+.create-description-field.dragging {
+  outline: 1px solid hsl(var(--primary));
+  outline-offset: 4px;
+  border-radius: var(--radius);
+}
+.create-description-field .comment-draft-pill > svg,
+.create-description-field .comment-draft-pill > .tiny,
+.create-description-field .comment-draft-pill > .ui-badge,
+.create-description-field .comment-draft-remove { flex-shrink: 0; }
+.create-description-field .comment-draft-remove { width: 20px; height: 20px; }
+@media (max-width: 960px), (any-pointer: coarse) {
+  .create-description-field .comment-draft-pill { flex: 1 1 100%; padding-inline: 8px 2px; }
+  .create-description-field .comment-draft-label { flex: 1 1 auto; max-width: none; }
+  .create-description-field .comment-draft-remove { margin-inline-start: auto; min-width: 44px; min-height: 44px; }
+}
 .catalog-projects { display: grid; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
 .catalog-projects legend { font-size: 12px; font-weight: 600; padding: 0; }
 .catalog-project-name, .catalog-project-root { display: block; min-width: 0; overflow-wrap: anywhere; }
