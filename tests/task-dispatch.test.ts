@@ -521,6 +521,7 @@ describe("task dispatch", () => {
     const stages = desk.store.workflow.listTaskStages(taskId);
     expect(stages).toHaveLength(1);
     expect(stages[0]?.allow_agent_dispatch).toBe(1);
+    await desk.bridge.drain();
     const token = session.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
 
     const original = desk.store.tasks.getTask(taskId)!;

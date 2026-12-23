@@ -466,9 +466,14 @@ describe("external events", () => {
     const sourceId = ((await source.json()) as { source: { id: string } }).source.id;
     const raw = JSON.stringify({ externalKey: "inherit-1", eventType: "issue.opened", title: "用项目模板" });
     const created = await hook(desk, sourceId, raw, { "x-folio-signature-256": sign(secret, raw), "x-folio-delivery": "inherit-1" });
-    const body = (await created.json()) as { status: string; event: { startStatus: string }; task: { id: string } };
+    const body = (await created.json()) as { status: string; event: { id: string; startStatus: string }; task: { id: string } };
     expect(body.status).toBe("processed");
-    expect(body.event.startStatus).toBe("started");
+    expect(body.event.startStatus).toBe("launching");
+    await desk.bridge.drain();
+    expect(desk.store.events.getExternalEvent(body.event.id)?.start_status).toBe("started");
+    const savedSummary = JSON.parse(desk.store.events.getExternalEvent(body.event.id)?.run_summary_json ?? "{}") as { summaryText: string; updated?: { startStatus?: string } };
+    expect(savedSummary.updated?.startStatus).toBe("started");
+    expect((desk.store.db.prepare("SELECT body FROM activity WHERE task_id = ? AND kind = 'event_ingested'").all(body.task.id) as Array<{ body: string }>).map((row) => row.body)).toEqual([savedSummary.summaryText]);
     expect(desk.store.tasks.getTask(body.task.id)?.template_id).toBe(templateId);
     expect(desk.store.workflow.listTaskStages(body.task.id).length).toBeGreaterThan(0);
 
@@ -517,10 +522,15 @@ describe("external events", () => {
     const raw = JSON.stringify({ externalKey: "fail-1", eventType: "issue.opened", title: "启动失败" });
     const created = await hook(desk, sourceId, raw, { "x-folio-signature-256": sign(secret, raw), "x-folio-delivery": "fail-1" });
     expect(created.status).toBe(200);
-    const body = (await created.json()) as { event: { startStatus: string; error: string | null; taskId: string | null } };
-    expect(body.event.startStatus).toBe("failed");
+    const body = (await created.json()) as { event: { id: string; startStatus: string; error: string | null; taskId: string | null } };
+    expect(body.event.startStatus).toBe("launching");
+    expect(body.event.error).toBeNull();
     expect(body.event.taskId).toBeTruthy();
+    await desk.bridge.drain();
+    const savedEvent = desk.store.events.getExternalEvent(body.event.id);
+    expect(savedEvent?.start_status).toBe("failed");
     expect(JSON.stringify(body)).not.toContain("SuperSecretToken");
+    expect(JSON.stringify(savedEvent)).not.toContain("SuperSecretToken");
     const runs = desk.store.runs.listStageRuns(body.event.taskId!);
     const activity = desk.store.db.prepare("SELECT body FROM activity WHERE task_id = ?").all(body.event.taskId) as Array<{ body: string }>;
     expect(JSON.stringify(runs)).not.toContain("SuperSecretToken");
@@ -904,9 +914,13 @@ describe("external events", () => {
     expect((await human(desk, auth, "PATCH", `/api/projects/${project}`, { defaultTemplateId: templateId })).status).toBe(200);
 
     const racingEngine = {
-      startWorkflow: async (taskId: string, actor: Parameters<WorkflowEngine["startWorkflow"]>[1]) => {
+      startWorkflow: async (
+        taskId: string,
+        actor: Parameters<WorkflowEngine["startWorkflow"]>[1],
+        options?: Parameters<WorkflowEngine["startWorkflow"]>[2],
+      ) => {
         desk.store.tasks.clearProjectDefaultTemplate(templateId);
-        return desk.engine.startWorkflow(taskId, actor);
+        return desk.engine.startWorkflow(taskId, actor, options);
       },
     } as unknown as WorkflowEngine;
 

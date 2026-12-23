@@ -495,8 +495,10 @@ describe("project direct run", () => {
 
     const ingested = await send(desk, auth, "POST", "/api/events/ingest", input);
     expect(ingested.status).toBe(200);
-    const body = await ingested.json() as { event: { startStatus: string }; task: { id: string } };
-    expect(body.event.startStatus).toBe("started");
+    const body = await ingested.json() as { event: { id: string; startStatus: string }; task: { id: string } };
+    expect(body.event.startStatus).toBe("launching");
+    await desk.bridge.drain();
+    expect(desk.store.events.getExternalEvent(body.event.id)?.start_status).toBe("started");
     expect(desk.store.workflow.listTaskStages(body.task.id)).toEqual([
       expect.objectContaining({ name: "执行", position: 0 }),
     ]);
@@ -625,8 +627,10 @@ describe("project direct run", () => {
       title: "自动模型事件", projectId: project.id, autoStart: true,
     });
     expect(event.status).toBe(200);
-    const eventBody = await event.json() as { event: { startStatus: string }; task: { id: string } };
-    expect(eventBody.event.startStatus).toBe("started");
+    const eventBody = await event.json() as { event: { id: string; startStatus: string }; task: { id: string } };
+    expect(eventBody.event.startStatus).toBe("launching");
+    await desk.bridge.drain();
+    expect(desk.store.events.getExternalEvent(eventBody.event.id)?.start_status).toBe("started");
     expect(desk.store.workflow.listTaskStages(eventBody.task.id)).toEqual([
       expect.objectContaining({ name: "执行", provider: expectedModel.provider, mode_id: "yolo", thinking_option_id: "high" }),
     ]);

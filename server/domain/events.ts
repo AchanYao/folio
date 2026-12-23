@@ -21,7 +21,7 @@ import { classifyStart, type ExternalStartStatus } from "./workflow/rules.js";
 // out of the workflow engine's dependency graph: the engine starts workflows, and
 // this is the whole surface it offers events.
 export type WorkflowStarter = {
-  startWorkflow(taskId: string, actor: { kind: "system"; name: string }): Promise<void>;
+  startWorkflow(taskId: string, actor: { kind: "system"; name: string }, options?: { deferRemote?: boolean }): Promise<void>;
 };
 
 export type { InboundEventInput };
@@ -92,7 +92,7 @@ export async function ingestExternalEvent(store: FolioStore, engine: WorkflowSta
   if (claim.mode === "merged") publishComment(claim.comment);
   if (claim.mode === "created" && claim.pending) {
     try {
-      await engine.startWorkflow(claim.taskId, { kind: "system", name: "Folio" });
+      await engine.startWorkflow(claim.taskId, { kind: "system", name: "Folio" }, { deferRemote: true });
       const outcome = classifyStart(store, claim.taskId);
       settleCreatedStart(store, plan, claim, outcome.status, outcome.error);
     } catch (error) {
