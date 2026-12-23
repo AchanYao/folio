@@ -28,6 +28,7 @@
 .run-result[data-kind=error] { background:hsl(var(--destructive) / .045); border-color:hsl(var(--destructive) / .65); }
 .run-result[data-kind=error] > .chips strong { color:hsl(var(--destructive)); }
 .detail-page .run-result { margin:12px 0; padding:10px 0; background:none; border:0; border-block:1px solid hsl(var(--border)); border-radius:0; }
+.detail-page .run-result[data-highlight="true"] { padding:10px 12px; background:hsl(var(--primary) / .08); border:1px solid hsl(var(--primary)); border-radius:calc(var(--radius) - 2px); box-shadow:inset 2px 0 0 hsl(var(--primary)); }
 .run-result .break { margin:0; }
 .run-result details,.run-info { font-size:12px; color:hsl(var(--muted-foreground)); }
 .workflow-controls { min-width:0; border:0; padding:0; container-type:inline-size; }

@@ -1,5 +1,5 @@
 import type {
-  ActorType, AttachmentStorageBackend, CommentItemKind, CommentItemStatus, CommentKind, CommentScope, CommentStatus,
+  ActorType, AttachmentStorageBackend, CommentEntityRefKind, CommentItemKind, CommentItemStatus, CommentKind, CommentScope, CommentStatus,
   CoverageStatus, EvidenceKind, EvidenceStatus, HumanAgentActorType,
 } from "../vocab.js";
 
@@ -97,6 +97,22 @@ export type CommentItemDto = {
   resolvedByCommentId: string | null;
 };
 
+export type CommentImageAnnotationDto = {
+  id: string;
+  attachmentId: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  note: string;
+};
+
+export type CommentEntityRefDto = {
+  kind: CommentEntityRefKind;
+  id: string;
+  label: string;
+};
+
 export type CommentDto = {
   id: string;
   taskId: string;
@@ -121,6 +137,10 @@ export type CommentDto = {
   supersededByCommentId: string | null;
   notifications?: CommentNotification[];
   mentions?: CommentMention[];
+  attachmentIds?: string[];
+  artifactIds?: string[];
+  imageAnnotations?: CommentImageAnnotationDto[];
+  refs?: CommentEntityRefDto[];
 };
 
 export type AttachmentDto = {

@@ -1,3 +1,4 @@
+import { truncateText } from "@shared/comment-semantics.js";
 import type { CommentNotification, CommentNotificationResult } from "@shared/dto/collaboration.js";
 import type { FolioStore } from "../store/index.js";
 import type { TaskStageRow } from "../store/workflow.js";
@@ -10,6 +11,21 @@ import { redactSensitiveText } from "../redact.js";
 import { isTaskClosed } from "./task-closure.js";
 import type { WorkflowEngine } from "./workflow/engine.js";
 import { commentHasOpenItems } from "./comments.js";
+import {
+  commentArtifactIds,
+  commentAttachmentIds,
+  commentEntityRefs,
+  commentImageAnnotations,
+} from "./comment-attachments.js";
+
+const NOTIFY_MEDIA_MAX = 10;
+const NOTIFY_LABEL_MAX = 120;
+const NOTIFY_HREF_MAX = 200;
+const NOTIFY_ANNOTATION_NOTE_MAX = 200;
+
+function singleLine(value: string, max: number): string {
+  return truncateText(value.replace(/\s+/g, " ").trim(), max);
+}
 
 type SkippedReason = Extract<CommentNotificationResult, { status: "skipped" }>["reason"];
 function skipped(reason: SkippedReason): CommentNotificationResult {
@@ -131,6 +147,49 @@ async function deliverCommentGroup(
     lines.push(connection?.inject_folio_mcp !== 0
       ? `Action: Once addressed, reply and resolve ${ref} (${comment.id}) in Folio (using add_comment resolves or update_comment_status).`
       : `Action: Once addressed, reply and resolve ${ref} (${comment.id}) in Folio.`);
+  }
+  const attachmentIds = commentAttachmentIds(comment);
+  if (attachmentIds.length > 0) {
+    const shown = attachmentIds.slice(0, NOTIFY_MEDIA_MAX).map((id) => {
+      const attachment = store.collaboration.getAttachment(id);
+      return attachment && attachment.task_id === task.id
+        ? `${id} (${singleLine(attachment.filename, NOTIFY_LABEL_MAX)})`
+        : id;
+    });
+    const more = attachmentIds.length > NOTIFY_MEDIA_MAX ? ` (+${attachmentIds.length - NOTIFY_MEDIA_MAX} more)` : "";
+    lines.push(`Attachments: ${shown.join(", ")}${more}`);
+  }
+  const artifactIds = commentArtifactIds(comment);
+  if (artifactIds.length > 0) {
+    const artifactsById = new Map(store.collaboration.listArtifacts(task.id).map((item) => [item.id, item]));
+    const shown = artifactIds.slice(0, NOTIFY_MEDIA_MAX).map((id) => {
+      const artifact = artifactsById.get(id);
+      return artifact
+        ? `${id} (${singleLine(artifact.label, NOTIFY_LABEL_MAX)}: ${singleLine(artifact.href, NOTIFY_HREF_MAX)})`
+        : id;
+    });
+    const more = artifactIds.length > NOTIFY_MEDIA_MAX ? ` (+${artifactIds.length - NOTIFY_MEDIA_MAX} more)` : "";
+    lines.push(`Artifacts: ${shown.join(", ")}${more}`);
+  }
+  const annotations = commentImageAnnotations(comment);
+  if (annotations.length > 0) {
+    const more = annotations.length > NOTIFY_MEDIA_MAX ? ` (+${annotations.length - NOTIFY_MEDIA_MAX} more)` : "";
+    lines.push(`Image annotations:${more}`);
+    for (const annotation of annotations.slice(0, NOTIFY_MEDIA_MAX)) {
+      const attachment = store.collaboration.getAttachment(annotation.attachmentId);
+      const target = attachment && attachment.task_id === task.id
+        ? `${annotation.attachmentId} ${singleLine(attachment.filename, NOTIFY_LABEL_MAX)}`
+        : annotation.attachmentId;
+      const coords = `x=${annotation.x.toFixed(4)}, y=${annotation.y.toFixed(4)}, w=${annotation.width.toFixed(4)}, h=${annotation.height.toFixed(4)}`;
+      const note = singleLine(annotation.note, NOTIFY_ANNOTATION_NOTE_MAX);
+      lines.push(`- #${annotation.id} [${target}] region (${coords}): ${note}`);
+    }
+  }
+  const refs = commentEntityRefs(comment);
+  if (refs.length > 0) {
+    const shown = refs.slice(0, NOTIFY_MEDIA_MAX).map((ref) => `${ref.kind} ${ref.id} (${singleLine(ref.label, NOTIFY_LABEL_MAX)})`);
+    const more = refs.length > NOTIFY_MEDIA_MAX ? ` (+${refs.length - NOTIFY_MEDIA_MAX} more)` : "";
+    lines.push(`References: ${shown.join(", ")}${more}`);
   }
   const text = redactSensitiveText(`${lines.join("\n")}\n\n${comment.body}`, bridge.knownSecrets());
   const messageId = `comment:${comment.id}:${eligible[0]!.stage.id}`;

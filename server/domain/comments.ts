@@ -12,6 +12,13 @@ import { httpError } from "../errors.js";
 import { text } from "../http/validate.js";
 import type { CommentRow } from "../store/collaboration.js";
 import type { FolioStore } from "../store/index.js";
+import {
+  parseCommentArtifactIds,
+  parseCommentAttachmentIds,
+  parseCommentEntityRefs,
+  parseCommentImageAnnotations,
+  serializeJsonArray,
+} from "./comment-attachments.js";
 
 export type CommentActor = {
   /** "agent" is used by both admin tokens and stage run tokens. */
@@ -241,6 +248,10 @@ export function createTaskComment(
     const scopeStageId = parseScopeStageId(store, taskId, scope, input.scopeStageId, actor);
     const summary = parseSummary(input.summary);
     const items = parseItemsInput(input.items);
+    const attachmentIds = parseCommentAttachmentIds(store, taskId, input.attachmentIds);
+    const artifactIds = parseCommentArtifactIds(store, taskId, input.artifactIds);
+    const imageAnnotations = parseCommentImageAnnotations(store, taskId, input.imageAnnotations);
+    const refs = parseCommentEntityRefs(store, taskId, input.refs);
     const parentCommentId = optionalCommentId(input.parentCommentId);
     const targetItemId = optionalCommentId(input.targetItemId);
     if (targetItemId && !parentCommentId) throw httpError(400, "bad_field", "comment.target_requires_parent");
@@ -302,6 +313,10 @@ export function createTaskComment(
       resolved_by_comment_id: null,
       superseded_by_comment_id: null,
       idempotency_key: idempotencyKey,
+      attachment_ids_json: serializeJsonArray(attachmentIds),
+      artifact_ids_json: serializeJsonArray(artifactIds),
+      annotations_json: serializeJsonArray(imageAnnotations),
+      refs_json: serializeJsonArray(refs),
     };
     store.collaboration.insertComment(row, options.notifySubmissionId);
     const saved = store.collaboration.getComment(id) ?? row;

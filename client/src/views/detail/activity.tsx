@@ -1,10 +1,24 @@
 import { display, message, wrapMessage, type DisplayText } from "@/lib/messages";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { notify, usePending } from "@/components/ui/feedback";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { FormEvent } from "react";
-import type { CommentDto, CommentMention, CommentNotification } from "@shared/dto/collaboration";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { ClipboardEvent, DragEvent, FormEvent } from "react";
+import { Link2, Paperclip } from "lucide-react";
+import type {
+  AcceptanceChecklistItemDto,
+  ArtifactDto,
+  AttachmentDto,
+  CommentDto,
+  CommentEntityRefDto,
+  CommentMention,
+  CommentNotification,
+} from "@shared/dto/collaboration";
 import type { StageRunDto, TaskStageDto } from "@shared/dto/workflow";
+import {
+  COMMENT_ARTIFACTS_MAX,
+  COMMENT_ATTACHMENTS_MAX,
+  COMMENT_REFS_MAX,
+} from "@shared/comment-semantics";
 import type { CommentKind } from "@shared/vocab";
 import { COMMENT_KINDS } from "@shared/vocab";
 import { Badge } from "@/components/ui/badge";
@@ -12,15 +26,24 @@ import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
 import { Select } from "@/components/ui/select";
 import { api } from "@/lib/api";
-import { errorText } from "@/lib/labels";
+import { MAX_ATTACHMENT_BYTES, errorText } from "@/lib/labels";
+import { isImageMime, type LightboxOpenRequest } from "./attachment-media";
+import { buildAnnotationStatsByAttachment } from "./comment-attachments-view";
 import { CommentCard, kindLabel } from "./comment-card";
+import {
+  ComposerDraftBar,
+  ComposerMediaTray,
+  ComposerRefsTray,
+  type ComposerTray,
+  type PendingUploadDraft,
+} from "./comment-composer-extras";
 import { buildFollowDraft, resolveFollowStage } from "./comment-outline";
 import { CommentSelectionBar } from "./comment-selection-bar";
 import { CommentStageField } from "./comment-stage-field";
 import { notificationSummary } from "./comment-notifications";
 
 type CommentStage = Pick<TaskStageDto, "id" | "kind" | "name" | "position"> & { status?: TaskStageDto["status"] };
-type CommentRun = Pick<StageRunDto, "id" | "taskStageId">;
+type CommentRun = Pick<StageRunDto, "id" | "taskStageId"> & { attempt?: number };
 const GROUP_WINDOW_MS = 5 * 60 * 1000;
 type Row = {
   rowKey: string;
@@ -48,22 +71,36 @@ export function ActivityPanel({
   taskId,
   comments,
   stages = [],
+  archivedStages = [],
   runs = [],
+  attachments = [],
+  artifacts = [],
+  acceptanceItems = [],
   currentStageId = null,
   commentStageIds,
   readOnly = false,
   externalFocusTick = 0,
+  externalJumpComment = null,
+  onOpenLightbox,
+  onNavigateEntity,
   onDirtyChange,
   onChanged,
 }: {
   taskId: string;
   comments: CommentDto[];
   stages?: CommentStage[];
+  archivedStages?: Pick<TaskStageDto, "id" | "name">[];
   runs?: CommentRun[];
+  attachments?: AttachmentDto[];
+  artifacts?: ArtifactDto[];
+  acceptanceItems?: AcceptanceChecklistItemDto[];
   currentStageId?: string | null;
   commentStageIds?: string[];
   readOnly?: boolean;
   externalFocusTick?: number;
+  externalJumpComment?: { commentId: string; tick: number } | null;
+  onOpenLightbox?: (request: LightboxOpenRequest) => void;
+  onNavigateEntity?: (ref: CommentEntityRefDto) => void;
   onDirtyChange?: (dirty: boolean) => void;
   onChanged: () => void;
 }) {
@@ -73,6 +110,15 @@ export function ActivityPanel({
   const [mentions, setMentions] = useState<CommentMention[]>([]);
   const [intent, setIntent] = useState<CommentKind>("note");
   const [followTarget, setFollowTarget] = useState<{ commentId: string; itemId: string | null } | null>(null);
+  const [pendingUploads, setPendingUploads] = useState<PendingUploadDraft[]>([]);
+  const [selectedAttachmentIds, setSelectedAttachmentIds] = useState<string[]>([]);
+  const [selectedArtifactIds, setSelectedArtifactIds] = useState<string[]>([]);
+  const [selectedRefs, setSelectedRefs] = useState<CommentEntityRefDto[]>([]);
+  const [tray, setTray] = useState<ComposerTray>(null);
+  const [composerDragging, setComposerDragging] = useState(false);
+  const nextUploadSeq = useRef(1);
+  const pendingUploadsRef = useRef<PendingUploadDraft[]>(pendingUploads);
+  pendingUploadsRef.current = pendingUploads;
   const [queueOpen, setQueueOpen] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [highlight, setHighlight] = useState<{ commentId: string; itemId: string | null; section: number | null } | null>(null);
@@ -88,6 +134,11 @@ export function ActivityPanel({
   const revealTarget = useRef<RevealTarget | null>(null);
   const earlierAnchor = useRef<{ height: number; top: number } | null>(null);
   const commentById = useMemo(() => new Map(comments.map((comment) => [comment.id, comment])), [comments]);
+  const attachmentsById = useMemo(() => new Map(attachments.map((item) => [item.id, item])), [attachments]);
+  const artifactsById = useMemo(() => new Map(artifacts.map((item) => [item.id, item])), [artifacts]);
+  const acceptanceKeySet = useMemo(() => new Set(acceptanceItems.map((item) => item.itemKey)), [acceptanceItems]);
+  const runIdSet = useMemo(() => new Set(runs.map((item) => item.id)), [runs]);
+  const annotationStatsByAttachment = useMemo(() => buildAnnotationStatsByAttachment(comments), [comments]);
   const rows = useMemo(() => commentTimeline(comments), [comments]);
   const [windowSize, setWindowSize] = useState(20);
   const hiddenCount = Math.max(0, rows.length - windowSize);
@@ -125,9 +176,13 @@ export function ActivityPanel({
 
   useEffect(() => () => {
     if (highlightTimer.current !== null) window.clearTimeout(highlightTimer.current);
+    for (const draft of pendingUploadsRef.current) {
+      if (draft.previewUrl) URL.revokeObjectURL(draft.previewUrl);
+    }
   }, []);
 
-  const dirty = (!readOnly && (body.trim().length > 0 || followTarget !== null)) || op.pending;
+  const hasDraftExtras = pendingUploads.length > 0 || selectedAttachmentIds.length > 0 || selectedArtifactIds.length > 0 || selectedRefs.length > 0;
+  const dirty = (!readOnly && (body.trim().length > 0 || followTarget !== null || hasDraftExtras)) || op.pending;
   useEffect(() => {
     onDirtyChange?.(dirty);
   }, [dirty, onDirtyChange]);
@@ -141,6 +196,16 @@ export function ActivityPanel({
     appliedExternalFocus.current = externalFocusTick;
     setFocusTick((value) => value + 1);
   }, [externalFocusTick]);
+
+  const appliedExternalJump = useRef(0);
+  const runExternalJump = useEffectEvent((commentId: string) => {
+    locateTarget(commentId, null);
+  });
+  useEffect(() => {
+    if (!externalJumpComment || externalJumpComment.tick === appliedExternalJump.current) return;
+    appliedExternalJump.current = externalJumpComment.tick;
+    runExternalJump(externalJumpComment.commentId);
+  }, [externalJumpComment]);
 
   useLayoutEffect(() => {
     const box = feed.current;
@@ -248,20 +313,162 @@ export function ActivityPanel({
     } finally { op.end(); }
   }
 
+  function addPendingFiles(files: File[]) {
+    if (readOnly || op.pending || files.length === 0) return;
+    setError(null);
+    const additions: PendingUploadDraft[] = [];
+    let remaining = COMMENT_ATTACHMENTS_MAX - selectedAttachmentIds.length - pendingUploads.length;
+    for (const file of files) {
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        setError(message("fileTooLarge", file.name));
+        continue;
+      }
+      if (remaining <= 0) {
+        setError(message("commentAttachmentsCapReached", COMMENT_ATTACHMENTS_MAX));
+        break;
+      }
+      remaining -= 1;
+      const previewUrl = isImageMime(file.type) ? URL.createObjectURL(file) : null;
+      additions.push({
+        localId: `pending-${nextUploadSeq.current++}`,
+        file,
+        previewUrl,
+        uploadedAttachmentId: null,
+      });
+    }
+    if (additions.length) setPendingUploads((current) => [...current, ...additions]);
+  }
+
+  function removePendingUpload(localId: string) {
+    setError(null);
+    setPendingUploads((current) => {
+      const target = current.find((item) => item.localId === localId);
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
+      return current.filter((item) => item.localId !== localId);
+    });
+  }
+
+  function toggleExistingAttachment(id: string) {
+    setError(null);
+    if (selectedAttachmentIds.includes(id)) {
+      setSelectedAttachmentIds((current) => current.filter((item) => item !== id));
+      return;
+    }
+    if (selectedAttachmentIds.length + pendingUploads.length >= COMMENT_ATTACHMENTS_MAX) {
+      setError(message("commentAttachmentsCapReached", COMMENT_ATTACHMENTS_MAX));
+      return;
+    }
+    setSelectedAttachmentIds((current) => (current.includes(id) ? current : [...current, id]));
+  }
+
+  function toggleExistingArtifact(id: string) {
+    setError(null);
+    if (selectedArtifactIds.includes(id)) {
+      setSelectedArtifactIds((current) => current.filter((item) => item !== id));
+      return;
+    }
+    if (selectedArtifactIds.length >= COMMENT_ARTIFACTS_MAX) {
+      setError(message("commentArtifactsCapReached", COMMENT_ARTIFACTS_MAX));
+      return;
+    }
+    setSelectedArtifactIds((current) => (current.includes(id) ? current : [...current, id]));
+  }
+
+  function toggleEntityRef(ref: CommentEntityRefDto) {
+    setError(null);
+    const exists = selectedRefs.some((item) => item.kind === ref.kind && item.id === ref.id);
+    if (exists) {
+      setSelectedRefs((current) => current.filter((item) => !(item.kind === ref.kind && item.id === ref.id)));
+      return;
+    }
+    if (selectedRefs.length >= COMMENT_REFS_MAX) {
+      setError(message("commentRefsCapReached", COMMENT_REFS_MAX));
+      return;
+    }
+    setSelectedRefs((current) => (
+      current.some((item) => item.kind === ref.kind && item.id === ref.id) ? current : [...current, ref]
+    ));
+  }
+
+  function handleComposerPaste(event: ClipboardEvent<HTMLTextAreaElement>) {
+    if (readOnly || op.pending) return;
+    const files: File[] = [];
+    if (event.clipboardData?.files?.length) {
+      files.push(...Array.from(event.clipboardData.files));
+    } else if (event.clipboardData?.items?.length) {
+      for (const item of Array.from(event.clipboardData.items)) {
+        if (item.kind !== "file") continue;
+        const file = item.getAsFile();
+        if (file) files.push(file);
+      }
+    }
+    if (files.length === 0) return;
+    event.preventDefault();
+    addPendingFiles(files);
+  }
+
+  function handleComposerDrop(event: DragEvent<HTMLFormElement>) {
+    setComposerDragging(false);
+    if (readOnly || op.pending) return;
+    const files = Array.from(event.dataTransfer?.files ?? []);
+    if (files.length === 0) return;
+    event.preventDefault();
+    addPendingFiles(files);
+  }
+
   async function send(event: FormEvent) {
     event.preventDefault();
     const draftBody = trimmedDraft(body, mentions);
-    if (readOnly || !draftBody.body) return;
+    if (readOnly) return;
+    if (!draftBody.body) {
+      if (hasDraftExtras) setError(message("commentBodyRequired"));
+      return;
+    }
     if (!op.begin()) return;
     setError(null);
     try {
+      const uploadedIds: string[] = [];
+      let workingDrafts = [...pendingUploads];
+      for (let index = 0; index < workingDrafts.length; index += 1) {
+        const draft = workingDrafts[index]!;
+        if (draft.uploadedAttachmentId) {
+          uploadedIds.push(draft.uploadedAttachmentId);
+          continue;
+        }
+        const formData = new FormData();
+        formData.set("file", draft.file);
+        const uploaded = await api.upload<{ attachment: AttachmentDto }>(`/api/tasks/${taskId}/attachments`, formData);
+        const attachmentId = uploaded.attachment.id;
+        uploadedIds.push(attachmentId);
+        workingDrafts = workingDrafts.map((item, itemIndex) => (
+          itemIndex === index ? { ...item, uploadedAttachmentId: attachmentId } : item
+        ));
+        setPendingUploads(workingDrafts);
+      }
+
+      const attachmentIds = [...new Set([...selectedAttachmentIds, ...uploadedIds])];
+      const artifactIds = [...new Set(selectedArtifactIds)];
+      const refs = selectedRefs.map((ref) => ({ kind: ref.kind, id: ref.id }));
       const notifyStageIds = [...new Set(draftBody.mentions.map((mention) => mention.stageId))];
-      const payload: { body: string; notifyStageIds?: string[]; mentions?: CommentMention[]; kind?: CommentKind; parentCommentId?: string; targetItemId?: string } = {
+      const payload: {
+        body: string;
+        notifyStageIds?: string[];
+        mentions?: CommentMention[];
+        kind?: CommentKind;
+        parentCommentId?: string;
+        targetItemId?: string;
+        attachmentIds?: string[];
+        artifactIds?: string[];
+        refs?: Array<{ kind: CommentEntityRefDto["kind"]; id: string }>;
+      } = {
         body: draftBody.body,
         ...(draftBody.mentions.length ? { notifyStageIds, mentions: draftBody.mentions } : {}),
         ...(intent !== "note" || followTarget ? { kind: intent } : {}),
         ...(followTarget ? { parentCommentId: followTarget.commentId } : {}),
         ...(followTarget?.itemId ? { targetItemId: followTarget.itemId } : {}),
+        ...(attachmentIds.length ? { attachmentIds } : {}),
+        ...(artifactIds.length ? { artifactIds } : {}),
+        ...(refs.length ? { refs } : {}),
       };
       const signature = JSON.stringify(payload);
       let record = submission.current;
@@ -273,11 +480,19 @@ export function ActivityPanel({
       const result = await api.request<{ comment: CommentDto }>(`/api/tasks/${taskId}/comments`, {
         method: "POST", body: JSON.stringify({ ...payload, submissionId: record.id }),
       });
+      for (const draft of workingDrafts) {
+        if (draft.previewUrl) URL.revokeObjectURL(draft.previewUrl);
+      }
       setBody("");
       setMentions([]);
       autoDraft.current = null;
       setIntent("note");
       setFollowTarget(null);
+      setPendingUploads([]);
+      setSelectedAttachmentIds([]);
+      setSelectedArtifactIds([]);
+      setSelectedRefs([]);
+      setTray(null);
       submission.current = null;
       revealTarget.current = {
         id: result.comment?.id ?? null,
@@ -325,6 +540,12 @@ export function ActivityPanel({
                 ? stages.find((item) => item.id === comment.scopeStageId) ?? null : null;
               return (
                 <CommentCard key={row.rowKey} comment={comment} row={{ commentId: row.commentId, at: row.at, actorType: row.actorType, actorName: row.actorName, body: row.body, mentions: row.mentions, notifications: row.notifications }} firstInGroup={index === 0} readOnly={readOnly}
+                  taskId={taskId}
+                  attachmentsById={attachmentsById}
+                  artifactsById={artifactsById}
+                  acceptanceKeySet={acceptanceKeySet}
+                  runIdSet={runIdSet}
+                  annotationStatsByAttachment={annotationStatsByAttachment}
                   expanded={expanded.has(comment.id)}
                   highlight={highlight?.commentId === comment.id && highlight.itemId == null && highlight.section == null}
                   highlightedItemId={highlight?.commentId === comment.id ? highlight.itemId : null}
@@ -339,32 +560,121 @@ export function ActivityPanel({
                   onPatch={(commentId, payload) => { void patchComment(commentId, payload); }}
                   onJump={(parentId, itemId) => locateTarget(parentId, itemId)}
                   onSectionJump={locateSection}
+                  onOpenLightbox={onOpenLightbox}
+                  onNavigateEntity={onNavigateEntity}
                 />
               );
             })}
           </section>
         ))}
       </div>
-      {!readOnly ? <form className="form-grid comment-composer" onSubmit={send}>
-        {followTarget ? (
-          <div className="comment-follow-banner" data-follow-ref={followRefLabel ?? undefined}>
-            <span>{followRefLabel ? t("commentFollowing", followRefLabel) : t("commentFollowDeleted")}</span>
-            <Button type="button" size="sm" variant="outline" onClick={cancelFollow}>
-              {t("commentCancelFollow")}
-            </Button>
+      {!readOnly ? (
+        <form
+          className={composerDragging ? "form-grid comment-composer dragging" : "form-grid comment-composer"}
+          onSubmit={send}
+          onDragOver={(event) => {
+            if (readOnly || op.pending || !event.dataTransfer?.types?.includes("Files")) return;
+            event.preventDefault();
+            setComposerDragging(true);
+          }}
+          onDragLeave={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setComposerDragging(false);
+          }}
+          onDrop={handleComposerDrop}
+        >
+          {followTarget ? (
+            <div className="comment-follow-banner" data-follow-ref={followRefLabel ?? undefined}>
+              <span>{followRefLabel ? t("commentFollowing", followRefLabel) : t("commentFollowDeleted")}</span>
+              <Button type="button" size="sm" variant="outline" onClick={cancelFollow}>
+                {t("commentCancelFollow")}
+              </Button>
+            </div>
+          ) : null}
+          <label className="comment-intent-field">
+            <span className="tiny">{t("commentIntent")}</span>
+            <Select aria-label={t("commentIntent")} value={intent} onChange={(event) => setIntent(event.target.value as CommentKind)}>
+              {COMMENT_KINDS.map((kind) => <option key={kind} value={kind}>{kindLabel(t, kind)}</option>)}
+            </Select>
+          </label>
+          <CommentStageField
+            body={body}
+            mentions={mentions}
+            options={eligible}
+            focusTick={focusTick}
+            onPaste={handleComposerPaste}
+            onChange={(nextBody, nextMentions) => { setBody(nextBody); setMentions(nextMentions); }}
+          />
+          {composerDragging ? <p className="tiny comment-drop-hint">{t("commentDropActive")}</p> : null}
+          <ComposerDraftBar
+            pendingUploads={pendingUploads}
+            selectedAttachmentIds={selectedAttachmentIds}
+            selectedArtifactIds={selectedArtifactIds}
+            selectedRefs={selectedRefs}
+            attachmentsById={attachmentsById}
+            artifactsById={artifactsById}
+            onRemovePending={removePendingUpload}
+            onRemoveAttachment={toggleExistingAttachment}
+            onRemoveArtifact={toggleExistingArtifact}
+            onRemoveRef={(kind, id) => toggleEntityRef({ kind, id, label: "" })}
+          />
+          {tray === "media" ? (
+            <ComposerMediaTray
+              attachments={attachments}
+              artifacts={artifacts}
+              selectedAttachmentIds={selectedAttachmentIds}
+              selectedArtifactIds={selectedArtifactIds}
+              pendingCount={pendingUploads.length}
+              onPickFiles={addPendingFiles}
+              onToggleAttachment={toggleExistingAttachment}
+              onToggleArtifact={toggleExistingArtifact}
+            />
+          ) : null}
+          {tray === "refs" ? (
+            <ComposerRefsTray
+              acceptanceItems={acceptanceItems}
+              stages={stages}
+              archivedStages={archivedStages}
+              runs={runs}
+              artifacts={artifacts}
+              attachments={attachments}
+              selectedRefs={selectedRefs}
+              onToggleRef={toggleEntityRef}
+              onClose={() => setTray(null)}
+            />
+          ) : null}
+          <div className="comment-composer-actions">
+            <Button type="submit">{t("postComment")}</Button>
+            <div className="comment-composer-tools">
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                aria-expanded={tray === "media"}
+                title={t("commentAttachMediaTitle")}
+                onClick={() => setTray((current) => (current === "media" ? null : "media"))}
+              >
+                <Paperclip size={14} aria-hidden="true" />
+                <span>{t("commentAttachMedia")}</span>
+                {pendingUploads.length + selectedAttachmentIds.length + selectedArtifactIds.length > 0 ? (
+                  <Badge tone="neutral">{pendingUploads.length + selectedAttachmentIds.length + selectedArtifactIds.length}</Badge>
+                ) : null}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                aria-expanded={tray === "refs"}
+                title={t("commentAddRefTitle")}
+                onClick={() => setTray((current) => (current === "refs" ? null : "refs"))}
+              >
+                <Link2 size={14} aria-hidden="true" />
+                <span>{t("commentAddRef")}</span>
+                {selectedRefs.length > 0 ? <Badge tone="neutral">{selectedRefs.length}</Badge> : null}
+              </Button>
+            </div>
           </div>
-        ) : null}
-        <label className="comment-intent-field">
-          <span className="tiny">{t("commentIntent")}</span>
-          <Select aria-label={t("commentIntent")} value={intent} onChange={(event) => setIntent(event.target.value as CommentKind)}>
-            {COMMENT_KINDS.map((kind) => <option key={kind} value={kind}>{kindLabel(t, kind)}</option>)}
-          </Select>
-        </label>
-        <CommentStageField body={body} mentions={mentions} options={eligible}
-          focusTick={focusTick}
-          onChange={(nextBody, nextMentions) => { setBody(nextBody); setMentions(nextMentions); }} />
-        <Button type="submit">{t("postComment")}</Button>
-      </form> : null}
+        </form>
+      ) : null}
       <CommentSelectionBar enabled={!readOnly} resetKey={taskId}
         onFollow={(commentId, kind, quote) => startFollow(commentId, null, kind, quote)} />
     </fieldset>

@@ -124,6 +124,9 @@ export type CommentItemKind = (typeof COMMENT_ITEM_KINDS)[number];
 export const COMMENT_ITEM_STATUSES = ["open", "addressed"] as const;
 export type CommentItemStatus = (typeof COMMENT_ITEM_STATUSES)[number];
 
+export const COMMENT_ENTITY_REF_KINDS = ["criterion", "stage_run", "artifact", "attachment"] as const;
+export type CommentEntityRefKind = (typeof COMMENT_ENTITY_REF_KINDS)[number];
+
 function isListed<T extends string>(values: readonly T[], value: string): value is T {
   return (values as readonly string[]).includes(value);
 }
@@ -190,4 +193,8 @@ export function isCommentItemKind(value: string): value is CommentItemKind {
 
 export function isCommentItemStatus(value: string): value is CommentItemStatus {
   return isListed(COMMENT_ITEM_STATUSES, value);
+}
+
+export function isCommentEntityRefKind(value: string): value is CommentEntityRefKind {
+  return isListed(COMMENT_ENTITY_REF_KINDS, value);
 }

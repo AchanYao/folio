@@ -46,6 +46,10 @@ export type CommentRow = {
   resolved_by_comment_id?: string | null;
   superseded_by_comment_id?: string | null;
   idempotency_key?: string | null;
+  attachment_ids_json?: string | null;
+  artifact_ids_json?: string | null;
+  annotations_json?: string | null;
+  refs_json?: string | null;
 };
 
 export type AttachmentRow = {
@@ -226,8 +230,9 @@ export class CollaborationStore {
         `INSERT INTO comments(
            id, task_id, stage_run_id, actor_type, actor_name, body, created_at, notification_json, notify_submission_id,
            mentions_json, seq, kind, status, scope, scope_stage_id, summary, parent_comment_id, target_item_id, items_json,
-           resolved_by, resolved_at, resolved_by_comment_id, superseded_by_comment_id, idempotency_key
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           resolved_by, resolved_at, resolved_by_comment_id, superseded_by_comment_id, idempotency_key,
+           attachment_ids_json, artifact_ids_json, annotations_json, refs_json
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id, row.task_id, row.stage_run_id, row.actor_type, row.actor_name, row.body, row.created_at,
@@ -236,6 +241,8 @@ export class CollaborationStore {
         row.summary ?? null, row.parent_comment_id ?? null, row.target_item_id ?? null, row.items_json ?? null,
         row.resolved_by ?? null, row.resolved_at ?? null, row.resolved_by_comment_id ?? null,
         row.superseded_by_comment_id ?? null, row.idempotency_key ?? null,
+        row.attachment_ids_json ?? null, row.artifact_ids_json ?? null,
+        row.annotations_json ?? null, row.refs_json ?? null,
       );
   }
 

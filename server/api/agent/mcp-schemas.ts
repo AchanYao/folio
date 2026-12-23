@@ -1,4 +1,4 @@
-import { COMMENT_ITEM_KINDS, COMMENT_KINDS, COMMENT_SCOPES, COMMENT_STATUSES, COMMENT_ITEM_STATUSES, COVERAGE_STATUSES, EVIDENCE_KINDS, EVIDENCE_STATUSES } from "@shared/vocab.js";
+import { COMMENT_ENTITY_REF_KINDS, COMMENT_ITEM_KINDS, COMMENT_KINDS, COMMENT_SCOPES, COMMENT_STATUSES, COMMENT_ITEM_STATUSES, COVERAGE_STATUSES, EVIDENCE_KINDS, EVIDENCE_STATUSES } from "@shared/vocab.js";
 import { httpError } from "../../errors.js";
 
 type ToolSchema = {
@@ -126,6 +126,39 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     }, required: ["commentId"] } }),
     supersedesCommentId: field("string", "Mark a previous decision comment as superseded in the same transaction"),
     idempotencyKey: field("string", "Per-task idempotency key, 1 to 120 characters; replays return the saved comment"),
+    attachmentIds: field("array", "Attachment IDs belonging to this task. Up to 20 IDs.", {
+      items: field("string", "Attachment ID on this task"),
+    }),
+    artifactIds: field("array", "Artifact IDs belonging to this task. Up to 20 IDs.", {
+      items: field("string", "Artifact ID on this task"),
+    }),
+    imageAnnotations: field("array", "Normalized rectangular annotations on previewable image attachments belonging to this task. Up to 20 entries.", {
+      items: {
+        type: "object",
+        description: "Image region annotation",
+        properties: {
+          attachmentId: field("string", "Previewable image attachment ID on this task"),
+          x: field("number", "Normalized left offset in [0, 1)"),
+          y: field("number", "Normalized top offset in [0, 1)"),
+          width: field("number", "Normalized width in [0.005, 1]"),
+          height: field("number", "Normalized height in [0.005, 1]"),
+          note: field("string", "Annotation note, 1 to 500 characters"),
+        },
+        required: ["attachmentId", "x", "y", "width", "height", "note"],
+      },
+    }),
+    refs: field("array", "Cross-entity references belonging to this task. Up to 20 entries.", {
+      items: {
+        type: "object",
+        description: "Task entity reference",
+        properties: {
+          kind: { type: "string", enum: [...COMMENT_ENTITY_REF_KINDS], description: "Referenced entity kind: criterion, stage_run, artifact, or attachment" },
+          id: field("string", "Entity ID (or acceptance criterion itemKey)"),
+          index: field("number", "1-based acceptance criterion index when kind is criterion"),
+        },
+        required: ["kind"],
+      },
+    }),
   }, ["body"]),
   update_comment_status: schema("Resolve, reopen, or update the status of comments and their items. Stage tokens may only change status and cannot edit bodies or delete comments.", {
     taskId: field("string", "Task ID. Optional for stage tokens."),

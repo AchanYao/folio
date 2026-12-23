@@ -15,7 +15,7 @@ import { assertTaskNotClosed } from "../../domain/task-closure.js";
 import { summarizeTaskCost } from "../../domain/task-cost.js";
 import { summarizeTaskHierarchy } from "../../domain/task-links.js";
 import { publishComment } from "../../events/bus.js";
-import { redactSensitiveText } from "../../redact.js";
+import { redactCommentInputRecord } from "../../domain/comment-attachments.js";
 import {
   presentArtifact,
   presentAttachment,
@@ -554,6 +554,9 @@ export function addTaskComment(
   const record: Record<string, unknown> = typeof input === "string" ? { body: input } : input && typeof input === "object" && !Array.isArray(input)
     ? { ...(input as Record<string, unknown>) } : (() => { throw httpError(400, "bad_field", "body.not_object"); })();
   const result = store.transaction(() => {
+    const currentTask = store.tasks.getTask(task.id);
+    if (!currentTask) throw httpError(404, "not_found", "task.not_found");
+    assertTaskNotClosed(currentTask);
     if (actor.kind === "run") assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
     const attribution = resolveStageAttribution(store, actor, task, record, {
       surface: "comment",
@@ -561,15 +564,7 @@ export function addTaskComment(
     });
     const stage = attribution.run ? store.workflow.getTaskStage(attribution.run.task_stage_id) : null;
     if (stage?.allow_agent_submit_setup_proposal === 1 || stage?.allow_agent_dispatch === 1) {
-      if (typeof record.body === "string") record.body = redactSensitiveText(record.body, knownSecrets);
-      if (typeof record.summary === "string") record.summary = redactSensitiveText(record.summary, knownSecrets);
-      if (Array.isArray(record.items)) {
-        record.items = record.items.map((item) => (
-          item && typeof item === "object" && !Array.isArray(item) && typeof (item as Record<string, unknown>).text === "string"
-            ? { ...(item as Record<string, unknown>), text: redactSensitiveText((item as Record<string, unknown>).text as string, knownSecrets) }
-            : item
-        ));
-      }
+      redactCommentInputRecord(record, knownSecrets);
     }
     return createTaskComment(store, task.id, {
       kind: "agent",
@@ -593,6 +588,9 @@ export function updateCommentStatusForActor(
   if (!input || typeof input !== "object" || Array.isArray(input)) throw httpError(400, "bad_field", "body.not_object");
   const record = input as Record<string, unknown>;
   return store.transaction(() => {
+    const currentTask = store.tasks.getTask(task.id);
+    if (!currentTask) throw httpError(404, "not_found", "task.not_found");
+    assertTaskNotClosed(currentTask);
     if (actor.kind === "run") assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
     const run = actor.kind === "run" ? store.runs.getStageRun(actor.stageRunId) : null;
     return updateTaskComment(store, task.id, commentId, {

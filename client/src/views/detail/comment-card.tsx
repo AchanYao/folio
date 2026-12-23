@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import type { CommentDto, CommentItemDto, CommentMention, CommentNotification } from "@shared/dto/collaboration";
+import type { ArtifactDto, AttachmentDto, CommentDto, CommentEntityRefDto, CommentItemDto, CommentMention, CommentNotification } from "@shared/dto/collaboration";
 import { commentItemRef, commentRef, defaultCommentStatus } from "@shared/comment-semantics";
 import type { CommentKind, CommentStatus } from "@shared/vocab";
 import { Badge } from "@/components/ui/badge";
@@ -10,7 +10,14 @@ import { notificationText } from "./comment-notifications";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { formatWhen } from "@/lib/format";
 import { ActivityMarkdown } from "./activity-markdown";
+import type { LightboxOpenRequest } from "./attachment-media";
+import { CommentMediaAndRefs, type AttachmentAnnotationStats } from "./comment-attachments-view";
 import { extractCommentOutline, isLongComment, shouldShowCommentOutline, type CommentOutlineHeading } from "./comment-outline";
+
+const EMPTY_ATTACHMENTS = new Map<string, AttachmentDto>();
+const EMPTY_ARTIFACTS = new Map<string, ArtifactDto>();
+const EMPTY_STRINGS = new Set<string>();
+const EMPTY_STATS = new Map<string, AttachmentAnnotationStats>();
 
 export { isLongComment };
 
@@ -40,6 +47,14 @@ export type CommentCardProps = {
   onPatch: (commentId: string, payload: Record<string, unknown>) => void;
   onJump: (commentId: string, itemId: string | null) => void;
   onSectionJump: (commentId: string, section: number) => void;
+  taskId?: string;
+  attachmentsById?: ReadonlyMap<string, AttachmentDto>;
+  artifactsById?: ReadonlyMap<string, ArtifactDto>;
+  acceptanceKeySet?: ReadonlySet<string>;
+  runIdSet?: ReadonlySet<string>;
+  annotationStatsByAttachment?: ReadonlyMap<string, AttachmentAnnotationStats>;
+  onOpenLightbox?: (request: LightboxOpenRequest) => void;
+  onNavigateEntity?: (ref: CommentEntityRefDto) => void;
 };
 
 export function kindLabel(t: ReturnType<typeof useTranslator>, kind: CommentKind): string {
@@ -74,6 +89,14 @@ export function shouldCollapseComment(comment: CommentDto): boolean {
 export function CommentCard({
   comment, row, firstInGroup, readOnly, expanded, highlight, highlightedItemId, highlightedSection = null,
   parentComment, stageName, onToggleExpand, onFollow, onPatch, onJump, onSectionJump,
+  taskId = comment.taskId,
+  attachmentsById = EMPTY_ATTACHMENTS,
+  artifactsById = EMPTY_ARTIFACTS,
+  acceptanceKeySet = EMPTY_STRINGS,
+  runIdSet = EMPTY_STRINGS,
+  annotationStatsByAttachment = EMPTY_STATS,
+  onOpenLightbox,
+  onNavigateEntity,
 }: CommentCardProps) {
   const language = useLanguage();
   const t = useTranslator();
@@ -89,6 +112,20 @@ export function CommentCard({
   const visibleItems = compactFooter ? items.filter((item) => item.status === "open") : items;
   const hiddenResolvedCount = items.length - visibleItems.length;
   const hasVisibleItems = visibleItems.length > 0;
+  const attachmentCount = comment.attachmentIds?.length ?? 0;
+  const artifactCount = comment.artifactIds?.length ?? 0;
+  const annotationCount = comment.imageAnnotations?.length ?? 0;
+  const refCount = comment.refs?.length ?? 0;
+  const hasMediaExtras = attachmentCount > 0 || artifactCount > 0 || annotationCount > 0 || refCount > 0;
+  const collapsedMetaParts: string[] = [];
+  if (hiddenResolvedCount > 0) collapsedMetaParts.push(t("commentResolvedItemsCount", hiddenResolvedCount));
+  if (compactFooter) {
+    if (attachmentCount > 0) collapsedMetaParts.push(t("commentMediaCount", attachmentCount));
+    if (artifactCount > 0) collapsedMetaParts.push(t("commentArtifactCount", artifactCount));
+    if (annotationCount > 0) collapsedMetaParts.push(t("commentAnnotationCount", annotationCount));
+    if (refCount > 0) collapsedMetaParts.push(t("commentRefCount", refCount));
+  }
+  collapsedMetaParts.push(t("commentExpand"));
   const outline = useMemo(() => extractCommentOutline(row.body), [row.body]);
   const showOutline = shouldShowCommentOutline(row.body, outline);
   const showOutlineInCollapsed = showOutline && !settled;
@@ -133,7 +170,7 @@ export function CommentCard({
             summary={<span className="comment-summary">{summary}</span>}
             meta={(
               <span className="tiny comment-collapse-meta">
-                {hiddenResolvedCount > 0 ? `${t("commentResolvedItemsCount", hiddenResolvedCount)} · ${t("commentExpand")}` : t("commentExpand")}
+                {collapsedMetaParts.join(" · ")}
               </span>
             )}>
             {null}
@@ -162,6 +199,19 @@ export function CommentCard({
           <ActivityMarkdown body={row.body} mentions={row.mentions} highlightedSection={highlightedSection} />
         </>
       )}
+      {hasMediaExtras && !compactFooter ? (
+        <CommentMediaAndRefs
+          taskId={taskId}
+          comment={comment}
+          attachmentsById={attachmentsById}
+          artifactsById={artifactsById}
+          acceptanceKeySet={acceptanceKeySet}
+          runIdSet={runIdSet}
+          annotationStatsByAttachment={annotationStatsByAttachment}
+          onOpenLightbox={onOpenLightbox}
+          onNavigateEntity={onNavigateEntity}
+        />
+      ) : null}
       {hasVisibleItems ? (
         <div className="comment-items">
           {visibleItems.map((item) => (

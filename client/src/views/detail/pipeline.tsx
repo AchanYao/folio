@@ -1,7 +1,7 @@
 import { display, message, type DisplayText } from "@/lib/messages";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { copyText, notify, usePending } from "@/components/ui/feedback";
-import { useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { rejectHardLimit } from "@shared/reject-policy";
 import type { StageRunDto, TaskStageDto } from "@shared/dto/workflow";
 import { Button } from "@/components/ui/button";
@@ -29,6 +29,8 @@ export function Pipeline({
   readOnly = false,
   onAttachStage,
   attachStageId = null,
+  focusedRunId = null,
+  focusTick = 0,
 }: {
   currentLabel?: string;
   migrationAction?: ReactNode;
@@ -36,6 +38,8 @@ export function Pipeline({
   readOnly?: boolean;
   onAttachStage?: (stage: TaskStageDto) => void;
   attachStageId?: string | null;
+  focusedRunId?: string | null;
+  focusTick?: number;
   stages: TaskStageDto[];
   archivedStages?: TaskStageDto[];
   runs: StageRunDto[];
@@ -52,6 +56,46 @@ export function Pipeline({
   const language = useLanguage();
   const t = useTranslator();
   const [openId, setOpenId] = useState<string | null>(currentStageId ?? stages[0]?.id ?? null);
+  const [openHistoryRuns, setOpenHistoryRuns] = useState<Set<string>>(() => new Set());
+  const [openArchivedStages, setOpenArchivedStages] = useState<Set<string>>(() => new Set());
+  const frameRef = useRef<HTMLElement>(null);
+  const appliedFocusTick = useRef(0);
+
+  useEffect(() => {
+    if (!focusedRunId || !focusTick || focusTick === appliedFocusTick.current) return;
+    appliedFocusTick.current = focusTick;
+    const run = runs.find((item) => item.id === focusedRunId);
+    if (!run) return;
+    if (stages.some((stage) => stage.id === run.taskStageId)) {
+      setOpenId(run.taskStageId);
+      setOpenHistoryRuns((current) => {
+        if (current.has(run.id)) return current;
+        const next = new Set(current);
+        next.add(run.id);
+        return next;
+      });
+    } else if (archivedStages.some((stage) => stage.id === run.taskStageId)) {
+      setOpenArchivedStages((current) => {
+        if (current.has(run.taskStageId)) return current;
+        const next = new Set(current);
+        next.add(run.taskStageId);
+        return next;
+      });
+      setOpenHistoryRuns((current) => {
+        if (current.has(run.id)) return current;
+        const next = new Set(current);
+        next.add(run.id);
+        return next;
+      });
+    }
+  }, [focusedRunId, focusTick, runs, stages, archivedStages]);
+
+  useLayoutEffect(() => {
+    if (!focusedRunId || !focusTick) return;
+    const node = frameRef.current?.querySelector<HTMLElement>(`[data-stage-run-id="${CSS.escape(focusedRunId)}"]`);
+    node?.scrollIntoView?.({ block: "center", inline: "nearest" });
+  }, [focusedRunId, focusTick, openId, openHistoryRuns, openArchivedStages]);
+
   const open = stages.find((stage) => stage.id === openId) ?? stages.find((stage) => stage.id === currentStageId) ?? stages[0];
   if (!open) return migrationAction ?? null;
   const attempts = runs.filter((run) => run.taskStageId === open.id).sort((a, b) => b.attempt - a.attempt);
@@ -63,7 +107,7 @@ export function Pipeline({
   const target = stages.find((stage) => stage.position === open.defaultRejectPosition);
   const showRejectStatus = autoRejectCount > 0;
   return (
-    <section className="console-frame" aria-label={t("workflowRun")}>
+    <section ref={frameRef} className="console-frame" aria-label={t("workflowRun")}>
       <header className="console-top pipeline-top">
         <div className="chips"><strong>{t("workflowRun")}</strong><span className="tiny">{t("stageCount", stages.length)}</span>{customWorkflow ? <span className="tiny">{t("customWorkflow")}</span> : null}</div>
         {(showRejectStatus || migrationAction) && (
@@ -92,7 +136,7 @@ export function Pipeline({
         <article className="console-body" key={open.id}>
           <p className="console-label">{t("stagePositionAndKind", number(open.position + 1), number(stages.length), stageKindLabel(open.kind, language))}</p>
           <h3>{open.name}</h3>
-          {(!current || featured) && <div className="run-result" data-kind={featured?.status}>
+          {(!current || featured) && <div className="run-result" data-kind={featured?.status} data-stage-run-id={featured?.id} data-highlight={featured && focusedRunId === featured.id ? "true" : undefined}>
             <div className="chips"><strong>{featured ? `${current ? t("currentAttempt") : t("latestRun")} · ${runStatusLabel(featured.status, language)}` : t("notRunYet")}</strong>{featured && <span className="tiny">{t("attemptAndTime", featured.attempt, formatWhen(featured.finishedAt ?? featured.startedAt, language))}</span>}{featured?.paseoAgentUrl ? <a className="linkish run-agent-link" href={featured.paseoAgentUrl} target="_blank" rel="noopener noreferrer" title={t("openPaseoSession")}><ExternalLink size={12} aria-hidden="true" />{t("openPaseoSession")}</a> : null}</div>
             {featured && <>
               {featuredText && <p className="break">{featuredText}</p>}
@@ -101,7 +145,23 @@ export function Pipeline({
           </div>}
           {history.length > 0 && (
             <div className="console-block"><header><h4>{t("runHistory")}</h4><small>{t("attemptCount", history.length)}</small></header>
-              {history.map((run) => <Disclosure className="history-run" key={run.id} summary={<><span className="mono">#{number(run.attempt)}</span>&#x3000;{runStatusLabel(run.status, language)}&#x3000;<span className="tiny">{run.provider}</span></>}><RunInfo run={run} errorShownAbove={run.id === featuredErrorRunId} /></Disclosure>)}
+              {history.map((run) => (
+                <Disclosure
+                  className="history-run"
+                  key={run.id}
+                  open={openHistoryRuns.has(run.id)}
+                  onOpenChange={(nextOpen) => setOpenHistoryRuns((currentSet) => {
+                    const next = new Set(currentSet);
+                    if (nextOpen) next.add(run.id); else next.delete(run.id);
+                    return next;
+                  })}
+                  data-stage-run-id={run.id}
+                  data-highlight={focusedRunId === run.id ? "true" : undefined}
+                  summary={<><span className="mono">#{number(run.attempt)}</span>&#x3000;{runStatusLabel(run.status, language)}&#x3000;<span className="tiny">{run.provider}</span></>}
+                >
+                  <RunInfo run={run} errorShownAbove={run.id === featuredErrorRunId} />
+                </Disclosure>
+              ))}
             </div>
           )}
           {open.kind === "agent" && (
@@ -127,16 +187,38 @@ export function Pipeline({
           {archivedStages.map((stage) => {
             const attempts = runs.filter((run) => run.taskStageId === stage.id).sort((a, b) => b.attempt - a.attempt);
             return (
-              <Disclosure className="history-run" key={stage.id} summary={
-                <>
-                  <strong className="break">{t("previousWorkflowStage", stage.name)}</strong>&#x3000;
-                  <span className="tiny">{t("archivedStageState", attempts.length, stageStatusLabel(stage.status, language))}</span>
-                </>
-              }>
+              <Disclosure
+                className="history-run"
+                key={stage.id}
+                open={openArchivedStages.has(stage.id)}
+                onOpenChange={(nextOpen) => setOpenArchivedStages((currentSet) => {
+                  const next = new Set(currentSet);
+                  if (nextOpen) next.add(stage.id); else next.delete(stage.id);
+                  return next;
+                })}
+                summary={
+                  <>
+                    <strong className="break">{t("previousWorkflowStage", stage.name)}</strong>&#x3000;
+                    <span className="tiny">{t("archivedStageState", attempts.length, stageStatusLabel(stage.status, language))}</span>
+                  </>
+                }
+              >
                 {attempts.length === 0
                   ? <p className="tiny">{t("archivedStageNoRuns")}</p>
                   : attempts.map((run) => (
-                    <Disclosure className="history-run" key={run.id} summary={<><span className="mono">#{number(run.attempt)}</span>&#x3000;{runStatusLabel(run.status, language)}&#x3000;<span className="tiny">{formatWhen(run.finishedAt ?? run.startedAt, language)}</span></>}>
+                    <Disclosure
+                      className="history-run"
+                      key={run.id}
+                      open={openHistoryRuns.has(run.id)}
+                      onOpenChange={(nextOpen) => setOpenHistoryRuns((currentSet) => {
+                        const next = new Set(currentSet);
+                        if (nextOpen) next.add(run.id); else next.delete(run.id);
+                        return next;
+                      })}
+                      data-stage-run-id={run.id}
+                      data-highlight={focusedRunId === run.id ? "true" : undefined}
+                      summary={<><span className="mono">#{number(run.attempt)}</span>&#x3000;{runStatusLabel(run.status, language)}&#x3000;<span className="tiny">{formatWhen(run.finishedAt ?? run.startedAt, language)}</span></>}
+                    >
                       <RunInfo run={run} />
                     </Disclosure>
                   ))}

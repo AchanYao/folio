@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
-import type { ReactNode, Ref } from "react";
+import type { ClipboardEvent, ReactNode, Ref } from "react";
 import type { CommentMention } from "@shared/dto/collaboration";
 import type { TaskStageDto } from "@shared/dto/workflow";
 import { commentMentionLabel } from "@shared/comment-mentions";
@@ -40,12 +40,15 @@ function MentionOverlay({ body, mentions, viewportRef }: { body: string; mention
   return <div ref={viewportRef} className="comment-mention-overlay" aria-hidden="true">{parts}</div>;
 }
 
-export function CommentStageField({ body, mentions, options, onChange, focusTick }: {
+export function CommentStageField({ body, mentions, options, onChange, focusTick, label, placeholder, onPaste }: {
   body: string;
   mentions: CommentMention[];
   options: Stage[];
   onChange: (body: string, mentions: CommentMention[]) => void;
   focusTick?: number;
+  label?: string;
+  placeholder?: string;
+  onPaste?: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
 }) {
   const t = useTranslator();
   const menuId = useId();
@@ -223,12 +226,13 @@ export function CommentStageField({ body, mentions, options, onChange, focusTick
         replacementRange.current = null;
       }
     }}>
-      <Field label={t("comment")} hint={options.length ? t("commentStageHint") : t("commentShortcutHint")}>
+      <Field label={label ?? t("comment")} hint={options.length ? t("commentStageHint") : t("commentShortcutHint")}>
         <div className="comment-editor">
           <MentionOverlay body={body} mentions={mentions} viewportRef={overlay} />
-          <textarea ref={input} value={body} placeholder={t("writeToPeopleInLater")}
+          <textarea ref={input} value={body} placeholder={placeholder ?? t("writeToPeopleInLater")}
             aria-controls={active ? menuId : undefined} aria-activedescendant={activeId} aria-autocomplete={options.length ? "list" : undefined}
             onScroll={syncOverlay}
+            onPaste={onPaste}
             onCompositionStart={alignSelection}
             onCut={(event) => {
               const { selectionStart, selectionEnd } = event.currentTarget;

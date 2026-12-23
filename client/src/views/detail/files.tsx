@@ -1,28 +1,23 @@
 import { display, message, type DisplayText } from "@/lib/messages";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { notify, usePending } from "@/components/ui/feedback";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { DragEvent, FormEvent } from "react";
 import type { ArtifactDto, AttachmentDto } from "@shared/dto/collaboration";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { ApiError, api } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
 import { MAX_ATTACHMENT_BYTES, errorText, formatBytes } from "@/lib/labels";
-
-type AttachmentFailure = { storage: boolean; message: DisplayText };
-
-const IMAGE: Record<string, true> = {
-  "image/png": true,
-  "image/jpeg": true,
-  "image/webp": true,
-  "image/gif": true,
-};
-const PREVIEW_MIME: Record<string, true> = {
-  ...IMAGE,
-  "text/plain": true,
-  "application/pdf": true,
-};
+import {
+  AuthenticatedAttachmentThumb,
+  IMAGE_MIME,
+  PREVIEW_MIME,
+  attachmentUrl,
+  downloadOrOpenAttachment,
+} from "./attachment-media";
+import type { AttachmentAnnotationStats } from "./comment-attachments-view";
 
 export function FilesPanel({
   taskId,
@@ -30,22 +25,38 @@ export function FilesPanel({
   artifacts,
   onChanged,
   readOnly = false,
+  focusedEntity = null,
+  annotationStatsByAttachment,
+  onOpenLightbox,
 }: {
   taskId: string;
   attachments: AttachmentDto[];
   artifacts: ArtifactDto[];
   onChanged: () => void;
   readOnly?: boolean;
+  focusedEntity?: { kind: "artifact" | "attachment"; id: string; tick: number } | null;
+  annotationStatsByAttachment?: ReadonlyMap<string, AttachmentAnnotationStats>;
+  onOpenLightbox?: (attachmentId: string) => void;
 }) {
   const language = useLanguage();
   const t = useTranslator();
   const op = usePending();
+  const panelRef = useRef<HTMLFieldSetElement>(null);
   const [dragging, setDragging] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState<DisplayText | null>(null);
   const [gone, setGone] = useState<Record<string, true>>({});
   const [label, setLabel] = useState("");
   const [href, setHref] = useState("");
+
+  useLayoutEffect(() => {
+    if (!focusedEntity || !focusedEntity.tick) return;
+    const selector = focusedEntity.kind === "attachment"
+      ? `[data-attachment-id="${CSS.escape(focusedEntity.id)}"]`
+      : `[data-artifact-id="${CSS.escape(focusedEntity.id)}"]`;
+    const node = panelRef.current?.querySelector<HTMLElement>(selector);
+    node?.scrollIntoView?.({ block: "center", inline: "nearest" });
+  }, [focusedEntity, attachments, artifacts]);
 
   async function upload(files: File[]) {
     setError(null);
@@ -108,32 +119,14 @@ export function FilesPanel({
 
   async function openAttachment(id: string, filename: string, inline: boolean) {
     setError(null);
-    try {
-      const response = await fetch(`/api/tasks/${taskId}/attachments/${id}${inline ? "?inline=1" : ""}`, { credentials: "same-origin", headers: api.headers() });
-      const failed = await attachmentFailure(response);
-      if (failed) {
-        if (failed.storage) setGone((current) => ({ ...current, [id]: true }));
-        setError(failed.message);
-        return;
-      }
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      if (inline) {
-        window.open(url, "_blank", "noopener");
-      } else {
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = filename;
-        link.click();
-      }
-      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    } catch {
-      setError(message("theAttachmentRequestDidNot"));
-    }
+    const failed = await downloadOrOpenAttachment(taskId, id, filename, inline);
+    if (!failed) return;
+    if (failed.storage) setGone((current) => ({ ...current, [id]: true }));
+    setError(failed.message);
   }
 
   return (
-    <fieldset className="section" disabled={op.pending} aria-busy={op.pending}>
+    <fieldset ref={panelRef} className="section" disabled={op.pending} aria-busy={op.pending}>
       <h3>{t("fileAttachments")}</h3>
       {!readOnly && <><p className="tiny">{t("attachmentHelp")}</p>
       <label className={dragging ? "dropzone active" : "dropzone"} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={onDrop}>
@@ -153,19 +146,23 @@ export function FilesPanel({
       {progress !== null ? <progress max={1} value={progress} aria-label={t("uploadProgress")} /> : null}
       {error ? <p className="note bad">{display(error, language)}</p> : null}
       {attachments.length === 0 ? <p className="tiny">{t("noFileAttachmentsYet")}</p> : attachments.map((item) => {
-        const href = `/api/tasks/${taskId}/attachments/${item.id}`;
+        const isImage = IMAGE_MIME[item.mimeType] === true;
         const preview = PREVIEW_MIME[item.mimeType] === true;
+        const stats = annotationStatsByAttachment?.get(item.id);
+        const focused = focusedEntity?.kind === "attachment" && focusedEntity.id === item.id;
         return (
-          <article key={item.id} className="file-row">
+          <article key={item.id} className="file-row" data-attachment-id={item.id} data-highlight={focused ? "true" : undefined}>
             <div className="break">
               <strong>{item.filename}</strong>
               <div className="tiny">{formatBytes(item.sizeBytes)} · {item.uploadedByName} · {formatWhen(item.createdAt, language)} · {item.mimeType}</div>
             </div>
             {gone[item.id] ? <p className="note bad">{t("attachmentOnPreviousBackend")}</p> : null}
-            {IMAGE[item.mimeType] && !gone[item.id] ? (
-              <AttachmentThumb
-                href={`${href}?inline=1`}
+            {isImage && !gone[item.id] ? (
+              <AuthenticatedAttachmentThumb
+                href={attachmentUrl(taskId, item.id, true)}
                 alt={item.filename}
+                badge={stats && stats.total > 0 ? <Badge tone={stats.open > 0 ? "warning" : "neutral"}>{stats.total}</Badge> : undefined}
+                onOpen={onOpenLightbox ? () => onOpenLightbox(item.id) : undefined}
                 onDownload={() => void openAttachment(item.id, item.filename, false)}
                 onFailure={(failure) => {
                   if (failure.storage) setGone((current) => ({ ...current, [item.id]: true }));
@@ -174,7 +171,19 @@ export function FilesPanel({
               />
             ) : null}
             <div className="detail-actions">
-              {preview ? <Button type="button" size="sm" variant="outline" onClick={() => void openAttachment(item.id, item.filename, true)}>{t("preview")}</Button> : null}
+              {preview ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    if (isImage && onOpenLightbox && !gone[item.id]) onOpenLightbox(item.id);
+                    else void openAttachment(item.id, item.filename, true);
+                  }}
+                >
+                  {t("preview")}
+                </Button>
+              ) : null}
               <Button type="button" size="sm" variant="outline" onClick={() => void openAttachment(item.id, item.filename, false)}>{t("download")}</Button>
               {!readOnly && <Button type="button" size="sm" variant="ghost" onClick={() => void remove(item.id)}>{t("delete")}</Button>}
             </div>
@@ -182,14 +191,17 @@ export function FilesPanel({
         );
       })}
       <h3>{t("linkedArtifacts")}</h3>
-      {artifacts.length === 0 ? <p className="tiny">{t("noExternalLinksYet")}</p> : artifacts.map((artifact) => (
-        <div key={artifact.id}>
-          {/^https?:\/\//i.test(artifact.href)
-            ? <a href={artifact.href} target="_blank" rel="noreferrer noopener">{artifact.label}</a>
-            : <span className="break">{artifact.label} · {artifact.href}</span>}
-          <div className="tiny">{artifact.createdBy} · {formatWhen(artifact.createdAt, language)}</div>
-        </div>
-      ))}
+      {artifacts.length === 0 ? <p className="tiny">{t("noExternalLinksYet")}</p> : artifacts.map((artifact) => {
+        const focused = focusedEntity?.kind === "artifact" && focusedEntity.id === artifact.id;
+        return (
+          <div key={artifact.id} className="artifact-row" data-artifact-id={artifact.id} data-highlight={focused ? "true" : undefined}>
+            {/^https?:\/\//i.test(artifact.href)
+              ? <a href={artifact.href} target="_blank" rel="noreferrer noopener">{artifact.label}</a>
+              : <span className="break">{artifact.label} · {artifact.href}</span>}
+            <div className="tiny">{artifact.createdBy} · {formatWhen(artifact.createdAt, language)}</div>
+          </div>
+        );
+      })}
       {!readOnly && <form className="form-grid" onSubmit={addArtifact}>
         <Field label={t("artifactName")}><input value={label} onChange={(event) => setLabel(event.target.value)} /></Field>
         <Field label={t("uRLOrPath")}><input value={href} onChange={(event) => setHref(event.target.value)} /></Field>
@@ -197,76 +209,4 @@ export function FilesPanel({
       </form>}
     </fieldset>
   );
-}
-
-function AttachmentThumb({ href, alt, onDownload, onFailure }: { href: string; alt: string; onDownload: () => void; onFailure: (failure: AttachmentFailure) => void }) {
-  const t = useTranslator();
-  const [src, setSrc] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  const [decodeError, setDecodeError] = useState(false);
-  const host = useRef<HTMLDivElement>(null);
-  const [active, setActive] = useState(() => typeof IntersectionObserver === "undefined");
-  const report = useRef(onFailure);
-  report.current = onFailure;
-  useEffect(() => {
-    if (active) return;
-    const node = host.current;
-    const box = node?.getBoundingClientRect();
-    const laidOut = Boolean(box && (box.width > 0 || box.height > 0));
-    if (!node || typeof IntersectionObserver === "undefined" || !laidOut) {
-      setActive(true);
-      return;
-    }
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) setActive(true);
-    }, { rootMargin: "200px" });
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [active, href]);
-  useEffect(() => {
-    if (!active) return;
-    let stop = false;
-    let objectUrl = "";
-    setDecodeError(false);
-    setSrc(null);
-    fetch(href, { credentials: "same-origin", headers: api.headers() }).then(async (response) => {
-      const failed = await attachmentFailure(response);
-      if (stop) return;
-      if (failed) {
-        report.current(failed);
-        return;
-      }
-      const blob = await response.blob();
-      objectUrl = URL.createObjectURL(blob);
-      if (!stop) setSrc(objectUrl);
-    }).catch(() => {
-      if (!stop) report.current({ storage: false, message: message("theImageDidNotFinish") });
-    });
-    return () => {
-      stop = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [href, attempt, active]);
-  if (decodeError) {
-    return (
-      <div ref={host} className="thumb-slot">
-        <p className="note bad">{t("theImageCouldNotBe")}</p>
-        <div className="detail-actions">
-          <Button type="button" size="sm" variant="outline" onClick={onDownload}>{t("downloadOriginalFile")}</Button>
-          <Button type="button" size="sm" onClick={() => setAttempt((value) => value + 1)}>{t("retry")}</Button>
-        </div>
-      </div>
-    );
-  }
-  return <div ref={host} className="thumb-slot">{src ? <img className="thumb" src={src} alt={alt} loading="lazy" decoding="async" onError={() => { setDecodeError(true); setSrc(null); }} /> : null}</div>;
-}
-
-async function attachmentFailure(response: Response): Promise<AttachmentFailure | null> {
-  if (response.ok) return null;
-  const body = await response.clone().json().catch(() => ({}));
-  const error = ApiError.fromResponse(response.status, body, message("attachmentRequestFailed", response.status));
-  if (response.status === 410 && error.code === "storage_switched") {
-    return { storage: true, message: message("attachmentOnPreviousBackend") };
-  }
-  return { storage: false, message: error.displayText };
 }

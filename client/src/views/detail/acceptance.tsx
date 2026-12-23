@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, useLayoutEffect, useRef } from "react";
 import { EVIDENCE_KINDS } from "@shared/vocab";
 import type { AcceptanceChecklistItemDto, ArtifactDto, AttachmentDto, EvidenceCriteriaRefDto, EvidencePackDto, TaskEvidenceDto } from "@shared/dto/collaboration";
 import type { StageRunDto, TaskStageDto } from "@shared/dto/workflow";
@@ -19,12 +19,22 @@ export function EvidenceWarning({ pack, items }: { pack: EvidencePackDto; items:
   return warning ? <p className="note evidence-warning" role="status">{warning}</p> : null;
 }
 
-export function AcceptanceChecklist({ items, readOnly, pending = false, showRecheck = false, currentCycleSince = null, onCheck }: {
-  items: AcceptanceChecklistItemDto[]; readOnly: boolean; pending?: boolean; showRecheck?: boolean; currentCycleSince?: string | null; onCheck: (key: string, value: boolean) => void;
+export function AcceptanceChecklist({
+  items, readOnly, pending = false, showRecheck = false, currentCycleSince = null,
+  focusedItemKey = null, focusTick = 0, onCheck,
+}: {
+  items: AcceptanceChecklistItemDto[]; readOnly: boolean; pending?: boolean; showRecheck?: boolean; currentCycleSince?: string | null;
+  focusedItemKey?: string | null; focusTick?: number; onCheck: (key: string, value: boolean) => void;
 }) {
   const t = useTranslator();
   const language = useLanguage();
   const titleId = useId();
+  const listRef = useRef<HTMLOListElement>(null);
+  useLayoutEffect(() => {
+    if (!focusedItemKey || !focusTick) return;
+    const node = listRef.current?.querySelector<HTMLElement>(`[data-criterion-key="${CSS.escape(focusedItemKey)}"]`);
+    node?.scrollIntoView?.({ block: "center", inline: "nearest" });
+  }, [focusedItemKey, focusTick]);
   if (!items.length) return null;
   const checkedCount = items.reduce((count, item) => count + Number(item.checked), 0);
   return <section className="acceptance-checklist" aria-labelledby={titleId} aria-busy={pending}>
@@ -33,8 +43,8 @@ export function AcceptanceChecklist({ items, readOnly, pending = false, showRech
       <span className="acceptance-progress">{t("acceptanceProgress", checkedCount, items.length)}</span>
     </div>
     {showRecheck && currentCycleSince && items.some((item) => !item.checked) && <p className="tiny acceptance-recheck">{t("acceptanceRecheck")}</p>}
-    <ol>
-      {items.map((item) => <li key={item.itemKey}>
+    <ol ref={listRef}>
+      {items.map((item) => <li key={item.itemKey} data-criterion-key={item.itemKey} data-highlight={focusedItemKey === item.itemKey ? "true" : undefined}>
         <label className="acceptance-check-row">
           <input type="checkbox" checked={item.checked} disabled={readOnly} aria-disabled={pending || undefined}
             onChange={(event) => { if (!pending) onCheck(item.itemKey, event.target.checked); }}

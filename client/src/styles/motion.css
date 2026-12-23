@@ -13,6 +13,9 @@
   .task-card, .task-card-shell, .agent-card, .metric, .row-link, .list tbody tr,
   .seg button, .tabs button, .console-index button, .console-index small, .stage-index, .step,
   .comment-outline-item,
+  .comment-ref-item,
+  .thumb-trigger,
+  .lightbox-box,
   input, select, textarea, .dropzone, .search-option {
     transition:
       color var(--motion-feedback) var(--motion-ease),

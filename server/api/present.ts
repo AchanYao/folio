@@ -20,6 +20,12 @@ import type { TokenRow } from "../store/auth.js";
 
 import { stageRunUsage } from "../domain/task-cost.js";
 import { commentItems } from "../domain/comments.js";
+import {
+  commentArtifactIds,
+  commentAttachmentIds,
+  commentEntityRefs,
+  commentImageAnnotations,
+} from "../domain/comment-attachments.js";
 import { commentRef, effectiveCommentSummary } from "@shared/comment-semantics.js";
 
 export function presentTaskType(row: TaskTypeRow): TaskTypeDto {
@@ -304,6 +310,10 @@ export function presentStageRun(row: StageRunRow): Omit<StageRunDto, "paseoWorks
 
 export function presentComment(row: CommentRow): CommentDto {
   const seq = row.seq ?? 0;
+  const attachmentIds = commentAttachmentIds(row);
+  const artifactIds = commentArtifactIds(row);
+  const imageAnnotations = commentImageAnnotations(row);
+  const refs = commentEntityRefs(row);
   return {
     id: row.id,
     taskId: row.task_id,
@@ -328,6 +338,10 @@ export function presentComment(row: CommentRow): CommentDto {
     supersededByCommentId: row.superseded_by_comment_id ?? null,
     ...(row.notification_json ? { notifications: JSON.parse(row.notification_json) } : {}),
     ...(row.mentions_json ? { mentions: JSON.parse(row.mentions_json) } : {}),
+    ...(attachmentIds.length ? { attachmentIds } : {}),
+    ...(artifactIds.length ? { artifactIds } : {}),
+    ...(imageAnnotations.length ? { imageAnnotations } : {}),
+    ...(refs.length ? { refs } : {}),
   };
 }
 

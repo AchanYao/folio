@@ -222,3 +222,233 @@
   .shortcuts-toggle-label { min-height: 44px; align-items: center; }
   .shortcuts-footer .ui-button { min-height: 44px; min-width: 44px; }
 }
+.dialog-content.lightbox-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(1120px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  gap: 10px;
+}
+.lightbox-dialog .dialog-header-row {
+  flex-wrap: nowrap;
+  align-items: center;
+}
+.lightbox-dialog .dialog-title {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
+}
+.lightbox-toolbar-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.lightbox-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 14px;
+  align-items: start;
+  min-width: 0;
+}
+.lightbox-stage-col { display: grid; gap: 8px; min-width: 0; }
+.lightbox-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.lightbox-hint { flex-basis: 100%; color: hsl(var(--muted-foreground)); }
+.lightbox-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 220px;
+  padding: 10px;
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius);
+  background: hsl(var(--muted));
+  overflow: auto;
+}
+.lightbox-state { display: grid; gap: 8px; justify-items: center; text-align: center; padding: 20px; }
+.lightbox-image-frame {
+  position: relative;
+  display: inline-block;
+  line-height: 0;
+  max-width: 100%;
+}
+.lightbox-image {
+  display: block;
+  max-width: 100%;
+  max-height: 62dvh;
+  width: auto;
+  height: auto;
+  user-select: none;
+}
+.lightbox-overlay {
+  position: absolute;
+  inset: 0;
+  touch-action: pan-x pan-y;
+}
+.lightbox-overlay[data-draw-enabled="true"] {
+  cursor: crosshair;
+  touch-action: none;
+}
+.dialog-content .lightbox-box {
+  position: absolute;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 2px solid hsl(var(--primary));
+  background: hsl(var(--primary) / .16);
+  border-radius: 2px;
+  cursor: pointer;
+}
+.lightbox-box[data-tone="warning"] {
+  border-color: hsl(var(--warning));
+  background: hsl(var(--warning) / .16);
+}
+.lightbox-box[data-tone="success"] {
+  border-color: hsl(var(--success));
+  background: hsl(var(--success) / .16);
+}
+.lightbox-box[data-selected="true"] {
+  box-shadow: 0 0 0 2px hsl(var(--background)), 0 0 0 4px hsl(var(--primary));
+}
+.lightbox-box[data-draft="true"] {
+  border-style: dashed;
+  pointer-events: none;
+}
+.lightbox-box:focus-visible { outline: 2px solid hsl(var(--primary)); outline-offset: 2px; }
+.lightbox-box-tag {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: hsl(var(--primary));
+  color: hsl(var(--primary-foreground));
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.lightbox-box[data-tone="warning"] .lightbox-box-tag {
+  background: hsl(var(--warning));
+  color: hsl(var(--primary-foreground));
+}
+.lightbox-box[data-tone="success"] .lightbox-box-tag {
+  background: hsl(var(--success));
+  color: hsl(var(--primary-foreground));
+}
+.lightbox-sidebar {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  align-content: start;
+}
+.lightbox-sidebar h4 { margin: 0; font-size: 13px; font-weight: 650; }
+.lightbox-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.lightbox-draft-form {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius);
+  background: hsl(var(--background));
+}
+.lightbox-draft-list,
+.lightbox-saved-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.lightbox-draft-item {
+  display: grid;
+  gap: 4px;
+  padding: 8px 0 0;
+  border-top: 1px solid hsl(var(--border));
+}
+.lightbox-draft-item:first-child { padding-top: 0; border-top: 0; }
+.lightbox-draft-item-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.lightbox-draft-item-head .mono { font-variant-numeric: tabular-nums; }
+.lightbox-draft-item-head .ui-button { margin-inline-start: auto; }
+.lightbox-draft-item input { width: 100%; min-width: 0; }
+.lightbox-discard-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid hsl(var(--warning));
+  border-radius: var(--radius);
+  background: hsl(var(--warning) / .1);
+}
+.lightbox-discard-actions { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; }
+.lightbox-saved-section { display: grid; gap: 6px; min-width: 0; }
+.lightbox-saved-item {
+  display: grid;
+  gap: 4px;
+  padding: 6px 8px;
+  border: 1px solid hsl(var(--border));
+  border-radius: calc(var(--radius) - 2px);
+  background: hsl(var(--background));
+}
+.lightbox-saved-item[data-selected="true"] {
+  border-color: hsl(var(--primary));
+  background: hsl(var(--primary) / .08);
+}
+.lightbox-saved-trigger {
+  display: grid;
+  gap: 4px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.lightbox-saved-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.lightbox-saved-note { margin: 0; font-size: 13px; }
+.lightbox-saved-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid hsl(var(--border));
+}
+.lightbox-jump-btn { color: hsl(var(--primary)); }
+@media (max-width: 860px) {
+  .lightbox-layout { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  .lightbox-box-tag {
+    top: 1px;
+    left: 1px;
+    padding: 0 3px;
+    line-height: 1.2;
+  }
+}
+@media (max-width: 960px), (any-pointer: coarse) {
+  .lightbox-dialog .dialog-header-row .ui-button,
+  .lightbox-toolbar .ui-button,
+  .lightbox-state .ui-button,
+  .lightbox-discard-actions .ui-button,
+  .lightbox-draft-form button[type="submit"],
+  .lightbox-draft-item-head .ui-button,
+  .lightbox-saved-foot .ui-button { min-height: 44px; min-width: 44px; }
+  .lightbox-draft-form .ui-select,
+  .lightbox-draft-item input,
+  .lightbox-saved-trigger { min-height: 44px; }
+}

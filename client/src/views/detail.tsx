@@ -1,8 +1,10 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ExternalLink } from "lucide-react";
+import type { CommentEntityRefDto } from "@shared/dto/collaboration";
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { ProjectDto, TaskTypeDto } from "@shared/dto/task";
 import type { WorkflowTemplateDto } from "@shared/dto/workflow";
+import type { CommentEntityRefKind } from "@shared/vocab";
 import { PriorityMark } from "@/components/priority-mark";
 import { Button } from "@/components/ui/button";
 import { ResourceError, notify } from "@/components/ui/feedback";
@@ -13,7 +15,9 @@ import { useLanguage, useTranslator } from "@/lib/language";
 import { display, message, type DisplayText } from "@/lib/messages";
 import { AcceptanceChecklist, EvidencePack } from "./detail/acceptance";
 import { ActivityPanel } from "./detail/activity";
+import { AttachmentLightbox, type LightboxOpenRequest } from "./detail/attachment-lightbox";
 import { AttachSessionDialog } from "./detail/attach-session";
+import { buildAnnotationStatsByAttachment } from "./detail/comment-attachments-view";
 import { CloseTaskDialog } from "./detail/close-task";
 import { CostCard } from "./detail/cost-card";
 import { DecisionPanel } from "./detail/decision-panel";
@@ -72,6 +76,12 @@ export function TaskDetail({
   const activeReview = inbox ? null : reviewQueue;
   const detail = useTaskDetail({ taskId, revision, inbox, reviewQueue: activeReview, onBindLeaveGuard, onChanged });
   const [commentFocusTick, setCommentFocusTick] = useState(0);
+  const [entityFocus, setEntityFocus] = useState<{ kind: CommentEntityRefKind; id: string; tick: number } | null>(null);
+  const [lightbox, setLightbox] = useState<LightboxOpenRequest | null>(null);
+  const [jumpComment, setJumpComment] = useState<{ commentId: string; tick: number } | null>(null);
+  const entityFocusTimer = useRef<number | null>(null);
+  const entityFocusTickRef = useRef(0);
+  const jumpCommentTickRef = useRef(0);
   const confirmedLeaveRef = useRef(false);
   const outageDescription = useId();
   const diagnosticLabel = useId();
@@ -84,6 +94,56 @@ export function TaskDetail({
     act, settleQueueAction,
   } = detail;
   const isClosed = Boolean(data && (data.task.status === "closed" || data.task.workflowState === "closed"));
+  useEffect(() => () => {
+    if (entityFocusTimer.current !== null) window.clearTimeout(entityFocusTimer.current);
+  }, []);
+  useEffect(() => {
+    setEntityFocus(null);
+    setLightbox(null);
+    setJumpComment(null);
+    if (entityFocusTimer.current !== null) {
+      window.clearTimeout(entityFocusTimer.current);
+      entityFocusTimer.current = null;
+    }
+  }, [taskId]);
+  const annotationStatsByAttachment = useMemo(
+    () => buildAnnotationStatsByAttachment(data?.comments ?? []),
+    [data?.comments],
+  );
+  function triggerEntityFocus(kind: CommentEntityRefKind, id: string) {
+    const tick = ++entityFocusTickRef.current;
+    setEntityFocus({ kind, id, tick });
+    if (entityFocusTimer.current !== null) window.clearTimeout(entityFocusTimer.current);
+    entityFocusTimer.current = window.setTimeout(() => setEntityFocus(null), 2400);
+  }
+  function navigateEntity(ref: CommentEntityRefDto) {
+    if (ref.kind === "attachment" || ref.kind === "artifact") {
+      if (tab === "files") {
+        triggerEntityFocus(ref.kind, ref.id);
+      } else {
+        guardAction(() => {
+          setTab("files");
+          triggerEntityFocus(ref.kind, ref.id);
+        });
+      }
+      return;
+    }
+    triggerEntityFocus(ref.kind, ref.id);
+  }
+  function jumpToComment(commentId: string) {
+    const trigger = () => {
+      const tick = ++jumpCommentTickRef.current;
+      setJumpComment({ commentId, tick });
+    };
+    if (tab === "activity") {
+      trigger();
+    } else {
+      guardAction(() => {
+        setTab("activity");
+        trigger();
+      });
+    }
+  }
   useEffect(() => {
     if (!onBindFocusComment) return;
     if (!data || isClosed) {
@@ -273,6 +333,8 @@ export function TaskDetail({
           <AcceptanceChecklist items={items} readOnly={closed || checklistRevision === undefined}
             showRecheck={!closed && task.status !== "done" && task.workflowState !== "completed"}
             currentCycleSince={data.evidencePack?.currentCycleSince ?? null}
+            focusedItemKey={entityFocus?.kind === "criterion" ? entityFocus.id : null}
+            focusTick={entityFocus?.kind === "criterion" ? entityFocus.tick : 0}
             pending={checkOperation.pending || workflow.pending || closeOperation.pending}
             onCheck={(itemKey, checked) => { if (checklistRevision !== undefined) void checkItem(itemKey, checked, checklistRevision); }} />
         </div>}
@@ -326,6 +388,8 @@ export function TaskDetail({
         }}
         onAttachStage={canAttach ? setAttachTarget : undefined}
         attachStageId={attachStageId}
+        focusedRunId={entityFocus?.kind === "stage_run" ? entityFocus.id : null}
+        focusTick={entityFocus?.kind === "stage_run" ? entityFocus.tick : 0}
         currentLabel={action.label}
       />
       <div className="tabs task-detail-tabs" role="tablist" aria-label={t("taskSections")}>
@@ -335,8 +399,42 @@ export function TaskDetail({
         <button type="button" role="tab" aria-selected={tab === "props"} onClick={() => switchTab("props")}>{t("properties")}</button>
       </div>
       <div key={tab} className="view-entry">
-        {tab === "activity" ? <ActivityPanel key={task.id} taskId={task.id} comments={data.comments} stages={data.stages} runs={data.runs} currentStageId={task.currentStageId} commentStageIds={data.commentStageIds} readOnly={closed} externalFocusTick={commentFocusTick} onDirtyChange={setActivityDirty} onChanged={onChanged} /> : null}
-        {tab === "files" ? <FilesPanel taskId={task.id} attachments={data.attachments} artifacts={data.artifacts} readOnly={closed} onChanged={onChanged} /> : null}
+        {tab === "activity" ? (
+          <ActivityPanel
+            key={task.id}
+            taskId={task.id}
+            comments={data.comments}
+            stages={data.stages}
+            archivedStages={data.archivedStages}
+            runs={data.runs}
+            attachments={data.attachments}
+            artifacts={data.artifacts}
+            acceptanceItems={items}
+            currentStageId={task.currentStageId}
+            commentStageIds={data.commentStageIds}
+            readOnly={closed}
+            externalFocusTick={commentFocusTick}
+            externalJumpComment={jumpComment}
+            onOpenLightbox={setLightbox}
+            onNavigateEntity={navigateEntity}
+            onDirtyChange={setActivityDirty}
+            onChanged={onChanged}
+          />
+        ) : null}
+        {tab === "files" ? (
+          <FilesPanel
+            taskId={task.id}
+            attachments={data.attachments}
+            artifacts={data.artifacts}
+            readOnly={closed}
+            focusedEntity={entityFocus && (entityFocus.kind === "attachment" || entityFocus.kind === "artifact")
+              ? { kind: entityFocus.kind, id: entityFocus.id, tick: entityFocus.tick }
+              : null}
+            annotationStatsByAttachment={annotationStatsByAttachment}
+            onOpenLightbox={(attachmentId) => setLightbox({ attachmentId, sourceCommentId: null })}
+            onChanged={onChanged}
+          />
+        ) : null}
         {tab === "links" ? <LinksPanel taskId={task.id} links={data.links} stages={stages} childProgress={childProgress} closedUpstreamIds={closedUpstreams.map(({ taskId: upstreamId }) => upstreamId)} onOpen={onOpenTask}
           onChanged={async () => { await refreshDetail(false); onChanged(); }} /> : null}
         {tab === "props" ? (
@@ -358,6 +456,26 @@ export function TaskDetail({
           />
         ) : null}
       </div>
+      {lightbox ? (
+        <AttachmentLightbox
+          request={lightbox}
+          taskId={task.id}
+          attachment={data.attachments.find((item) => item.id === lightbox.attachmentId) ?? null}
+          comments={data.comments}
+          stages={data.stages}
+          runs={data.runs}
+          currentStageId={task.currentStageId}
+          commentStageIds={data.commentStageIds}
+          readOnly={closed}
+          onClose={() => setLightbox(null)}
+          onJumpToComment={jumpToComment}
+          onCreated={(created) => {
+            onChanged();
+            void refreshDetail(false);
+            if (created?.id) jumpToComment(created.id);
+          }}
+        />
+      ) : null}
       {leaveDialog}
     </div>
   );

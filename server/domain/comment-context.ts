@@ -1,8 +1,74 @@
 import { commentItemRef, commentRef, effectiveCommentSummary, truncateText, COMMENT_SUMMARY_MAX } from "@shared/comment-semantics.js";
+import type { CommentEntityRefDto, CommentImageAnnotationDto } from "@shared/dto/collaboration.js";
 import type { CommentScope } from "@shared/vocab.js";
 import type { CommentRow } from "../store/collaboration.js";
 import type { FolioStore } from "../store/index.js";
 import { commentItems, commentHasOpenItems } from "./comments.js";
+import {
+  commentArtifactIds,
+  commentAttachmentIds,
+  commentEntityRefs,
+  commentImageAnnotations,
+} from "./comment-attachments.js";
+
+const STAGE_CONTEXT_MEDIA_MAX = 10;
+const STAGE_CONTEXT_ANNOTATIONS_PER_COMMENT_MAX = 5;
+const STAGE_CONTEXT_ANNOTATIONS_GLOBAL_MAX = 20;
+const STAGE_CONTEXT_ANNOTATION_NOTE_MAX = 120;
+const STAGE_CONTEXT_REFS_MAX = 5;
+const STAGE_CONTEXT_REF_LABEL_MAX = 80;
+
+type BoundedCommentExtras = {
+  attachmentIds?: string[];
+  omittedAttachments?: number;
+  artifactIds?: string[];
+  omittedArtifacts?: number;
+  annotations?: CommentImageAnnotationDto[];
+  omittedAnnotations?: number;
+  refs?: CommentEntityRefDto[];
+  omittedRefs?: number;
+};
+
+function boundedCommentExtras(
+  row: CommentRow,
+  annotationBudget: { remaining: number },
+): BoundedCommentExtras {
+  const result: BoundedCommentExtras = {};
+  const attachments = commentAttachmentIds(row);
+  if (attachments.length > 0) {
+    result.attachmentIds = attachments.slice(0, STAGE_CONTEXT_MEDIA_MAX);
+    const omitted = attachments.length - result.attachmentIds.length;
+    if (omitted > 0) result.omittedAttachments = omitted;
+  }
+  const artifacts = commentArtifactIds(row);
+  if (artifacts.length > 0) {
+    result.artifactIds = artifacts.slice(0, STAGE_CONTEXT_MEDIA_MAX);
+    const omitted = artifacts.length - result.artifactIds.length;
+    if (omitted > 0) result.omittedArtifacts = omitted;
+  }
+  const annotations = commentImageAnnotations(row);
+  if (annotations.length > 0) {
+    const allowed = Math.min(STAGE_CONTEXT_ANNOTATIONS_PER_COMMENT_MAX, annotationBudget.remaining);
+    const shown = annotations.slice(0, allowed).map((item) => ({
+      ...item,
+      note: truncateText(item.note, STAGE_CONTEXT_ANNOTATION_NOTE_MAX),
+    }));
+    annotationBudget.remaining = Math.max(0, annotationBudget.remaining - shown.length);
+    if (shown.length > 0) result.annotations = shown;
+    const omitted = annotations.length - shown.length;
+    if (omitted > 0) result.omittedAnnotations = omitted;
+  }
+  const refs = commentEntityRefs(row);
+  if (refs.length > 0) {
+    result.refs = refs.slice(0, STAGE_CONTEXT_REFS_MAX).map((item) => ({
+      ...item,
+      label: truncateText(item.label, STAGE_CONTEXT_REF_LABEL_MAX),
+    }));
+    const omitted = refs.length - result.refs.length;
+    if (omitted > 0) result.omittedRefs = omitted;
+  }
+  return result;
+}
 
 export function buildStageCommentContext(store: FolioStore, taskId: string, stageId: string | null) {
   const rows = store.collaboration.listComments(taskId);
@@ -14,31 +80,43 @@ export function buildStageCommentContext(store: FolioStore, taskId: string, stag
   type OpenEntry = {
     id: string; ref: string; itemId: string | null; kind: string; summary: string; parentRef: string | null;
     scope: CommentScope; scopeStageId: string | null; actorType: string; actorName: string; createdAt: string;
-  };
+  } & BoundedCommentExtras;
   const decisionCandidates = rows
     .filter((row) => inScope(row) && (row.kind ?? "note") === "decision" && (row.status ?? null) !== "superseded")
     .sort(compareNewestFirst);
-  const openEntries: OpenEntry[] = [];
+  const openRaw: Array<{ entry: Omit<OpenEntry, keyof BoundedCommentExtras>; row: CommentRow }> = [];
   for (const row of rows.filter(inScope).sort(compareNewestFirst)) {
     const seq = row.seq ?? null;
     if ((row.status ?? null) === "open") {
-      openEntries.push({
-        id: row.id, ref: commentRef(seq), itemId: null, kind: row.kind ?? "note",
-        summary: effectiveCommentSummary(row.summary, row.body), parentRef: null,
-        scope: row.scope ?? "task", scopeStageId: row.scope_stage_id ?? null,
-        actorType: row.actor_type, actorName: row.actor_name, createdAt: row.created_at,
+      openRaw.push({
+        row,
+        entry: {
+          id: row.id, ref: commentRef(seq), itemId: null, kind: row.kind ?? "note",
+          summary: effectiveCommentSummary(row.summary, row.body), parentRef: null,
+          scope: row.scope ?? "task", scopeStageId: row.scope_stage_id ?? null,
+          actorType: row.actor_type, actorName: row.actor_name, createdAt: row.created_at,
+        },
       });
     }
     for (const item of commentItems(row)) {
       if (item.status !== "open") continue;
-      openEntries.push({
-        id: row.id, ref: commentItemRef(seq, item.id), itemId: item.id, kind: item.kind,
-        summary: truncateText(item.text, COMMENT_SUMMARY_MAX), parentRef: commentRef(seq),
-        scope: row.scope ?? "task", scopeStageId: row.scope_stage_id ?? null,
-        actorType: row.actor_type, actorName: row.actor_name, createdAt: row.created_at,
+      openRaw.push({
+        row,
+        entry: {
+          id: row.id, ref: commentItemRef(seq, item.id), itemId: item.id, kind: item.kind,
+          summary: truncateText(item.text, COMMENT_SUMMARY_MAX), parentRef: commentRef(seq),
+          scope: row.scope ?? "task", scopeStageId: row.scope_stage_id ?? null,
+          actorType: row.actor_type, actorName: row.actor_name, createdAt: row.created_at,
+        },
       });
     }
   }
+  const annotationBudget = { remaining: STAGE_CONTEXT_ANNOTATIONS_GLOBAL_MAX };
+  const openFollowUps: OpenEntry[] = openRaw.slice(0, 15).map(({ entry, row }) => (
+    entry.itemId === null
+      ? { ...entry, ...boundedCommentExtras(row, annotationBudget) }
+      : entry
+  ));
   const activeDecisions = decisionCandidates.slice(0, 10).map((row) => ({
     id: row.id,
     ref: commentRef(row.seq ?? null),
@@ -48,14 +126,14 @@ export function buildStageCommentContext(store: FolioStore, taskId: string, stag
     actorType: row.actor_type,
     actorName: row.actor_name,
     createdAt: row.created_at,
+    ...boundedCommentExtras(row, annotationBudget),
   }));
-  const openFollowUps = openEntries.slice(0, 15);
   return {
-    openCount: openEntries.length,
+    openCount: openRaw.length,
     activeDecisions,
     openFollowUps,
     omittedDecisions: Math.max(0, decisionCandidates.length - activeDecisions.length),
-    omittedOpenFollowUps: Math.max(0, openEntries.length - openFollowUps.length),
+    omittedOpenFollowUps: Math.max(0, openRaw.length - openFollowUps.length),
     // Neutral boundary wording: stays valid when the host did not inject the Folio server.
     note: "Only active decisions and open follow-ups in the current scope are summarized here. Resolved, superseded, other-scope, and older discussion is omitted; read the full comment list when needed.",
   };
