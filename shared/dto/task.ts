@@ -152,6 +152,7 @@ export type ProjectDto = {
   worktreeBase: string | null;
   worktreeEnabled: boolean;
   version: number;
+  archivedAt: string | null;
   createdAt: string;
   updatedAt: string;
   counts: Record<TaskStatus, number>;

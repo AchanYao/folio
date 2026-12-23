@@ -3,6 +3,7 @@ import { newId } from "../crypto.js";
 import type { FolioStore } from "../store/index.js";
 import type { ExternalEventRow } from "../store/events.js";
 import type { TaskRow } from "../store/tasks.js";
+import { assertProjectActive } from "../default-project.js";
 import { HttpError, httpError } from "../errors.js";
 import { emitFolioEvent, publishComment } from "../events/bus.js";
 import { parseRoutingRules } from "../events/rules.js";
@@ -375,6 +376,9 @@ function claimInbound(
   if (!task && plan.projectId === DEFAULT_PROJECT_ID) task = store.tasks.findTaskByExternalIdentityAnyProject(plan.namespace, plan.externalRef);
   if (!task && plan.action === "comment_only") return { mode: "comment_only" };
   if (!task) {
+    const targetProject = store.tasks.getProject(plan.projectId);
+    if (!targetProject) throw httpError(400, "bad_project", "event.target_project_missing");
+    assertProjectActive(targetProject);
     // 建单只保存经过校验的显式偏好，不固化项目默认模板，也不生成 task_stages 快照。
     const preference = taskTemplatePreference(store, plan.specifiedTemplate);
     try {

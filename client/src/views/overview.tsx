@@ -9,7 +9,9 @@ import type { ProjectDto } from "@shared/dto/task";
 import type { WorkflowTemplateDto } from "@shared/dto/workflow";
 import { TASK_STATUSES } from "@shared/vocab";
 import { buildFleetForest, flattenFleetForest, isCriticalFleetAttention } from "@shared/fleet-tree";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Disclosure } from "@/components/ui/disclosure";
 import { OnboardingBanner } from "@/components/onboarding-banner";
 import { Dialog } from "@/components/ui/dialog";
 import { ApiError, api } from "@/lib/api";
@@ -75,9 +77,13 @@ export function Overview({
   const language = useLanguage();
   const t = useTranslator();
   const [sort, setSort] = useState<InboxSort>("priority");
-  const [editing, setEditing] = useState<ProjectDto | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<ProjectDto | null>(null);
-  const [restoreEditor, setRestoreEditor] = useState<ProjectDto | null>(null);
+  const [restoreEditorId, setRestoreEditorId] = useState<string | null>(null);
+  const editing = editingId ? projects.find((item) => item.id === editingId) ?? null : null;
+  const [archivedOpen, setArchivedOpen] = useState(false);
+  const [archivingId, setArchivingId] = useState<string | null>(null);
+  const archivingIdRef = useRef<string | null>(null);
   const [permission, setPermission] = useState<NotificationPermissionState>(notificationPermission);
   const [notifyEnabled, setNotifyEnabled] = useState(notificationsEnabled);
   const [notifyBusy, setNotifyBusy] = useState(false);
@@ -122,9 +128,37 @@ export function Overview({
     }
   }
   const names = new Map(templates.map((item) => [item.id, item.name]));
+  const activeProjects = projects.filter((project) => !project.archivedAt);
+  const archivedProjects = projects.filter((project) => Boolean(project.archivedAt));
   const inProgress = projects.reduce((sum, project) => sum + project.counts.in_progress, 0);
   const awaiting = projects.reduce((sum, project) => sum + project.counts.awaiting_review, 0);
   const liveHosts = connections.filter((item) => item.freshness === "live").length;
+  async function setProjectArchived(target: ProjectDto, archived: boolean) {
+    if (archivingIdRef.current !== null) return;
+    archivingIdRef.current = target.id;
+    setArchivingId(target.id);
+    try {
+      const { project: saved } = await api.request<{ project: ProjectDto }>(`/api/projects/${target.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ version: target.version, archived }),
+      });
+      onChanged();
+      if (archived) {
+        notify(message("projectArchivedToast", saved.name), {
+          label: message("undo"),
+          onClick: () => { void setProjectArchived(saved, false); },
+        });
+      } else {
+        notify(message("projectRestoredToast", saved.name));
+      }
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) onChanged();
+      notify(err instanceof ApiError ? err.displayText : errorText(err));
+    } finally {
+      archivingIdRef.current = null;
+      setArchivingId(null);
+    }
+  }
   // Stable sort keeps server priority for ties; never mutate the shared inbox.
   const sortedInbox = sortInbox(inbox, sort);
   const entries: InboxListEntry[] = inboxView?.entries ?? sortedInbox.map((item) => ({ item, handled: false, departed: false }));
@@ -233,49 +267,96 @@ export function Overview({
             <p>{t("createAProjectFirstDefine")}</p>
           </div>
         ) : (
-          <div className="table-wrap">
-            <table className="project-table">
-              <thead>
-                <tr>
-                  <th>{t("project")}</th>
-                  <th>{t("defaultExecutionMode")}</th>
-                  <th>{t("concurrency")}</th>
-                  <th>{t("inProgress")}</th>
-                  <th>{t("awaitingAcceptance")}</th>
-                  <th>{t("actions")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {projects.map((project) => {
-                  const mode = resolveProjectExecutionMode(project, dispatchEnabled);
-                  const templateName = project.defaultTemplateId
-                    ? names.get(project.defaultTemplateId) ?? (templatesLoaded ? t("templateWasDeleted") : t("templateNotLoaded"))
-                    : null;
-                  return (
-                  <tr key={project.id}>
-                    <td>
-                      <div className="chips">
-                        <button type="button" onClick={() => onOpenProject(project.id)}>{project.name}</button>
-                        {project.isDefault ? <span className="chip">{t("defaultProjectBadge")}</span> : null}
+          <>
+            {activeProjects.length === 0 ? (
+              <p className="tiny">{t("noActiveProjectsHint")}</p>
+            ) : (
+              <div className="table-wrap">
+                <table className="project-table">
+                  <thead>
+                    <tr>
+                      <th>{t("project")}</th>
+                      <th>{t("defaultExecutionMode")}</th>
+                      <th>{t("concurrency")}</th>
+                      <th>{t("inProgress")}</th>
+                      <th>{t("awaitingAcceptance")}</th>
+                      <th>{t("actions")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {activeProjects.map((project) => {
+                      const mode = resolveProjectExecutionMode(project, dispatchEnabled);
+                      const templateName = project.defaultTemplateId
+                        ? names.get(project.defaultTemplateId) ?? (templatesLoaded ? t("templateWasDeleted") : t("templateNotLoaded"))
+                        : null;
+                      return (
+                      <tr key={project.id}>
+                        <td>
+                          <div className="chips">
+                            <button type="button" onClick={() => onOpenProject(project.id)}>{project.name}</button>
+                            {project.isDefault ? <span className="chip">{t("defaultProjectBadge")}</span> : null}
+                          </div>
+                          <div className="tiny">{project.summary || t("noSummary")}</div>
+                        </td>
+                        <td><span className="project-cell-label">{t("executionMode")} </span>{templateName ?? (mode.kind === "dispatch" ? t("executionModeAutoDispatch") : mode.kind === "direct" ? (mode.model ? t("executionModeDirectWithModel", mode.model) : t("executionModeDirect")) : t("notSet"))}</td>
+                        <td><span className="project-cell-label">{t("concurrency")} </span>{project.maxConcurrency === 0 ? t("unlimited") : project.maxConcurrency}</td>
+                        <td><span className="project-cell-label">{t("inProgress")} </span>{project.counts.in_progress}</td>
+                        <td><span className="project-cell-label">{t("awaitingAcceptance")} </span>{project.counts.awaiting_review}</td>
+                        <td className="row-actions">
+                          <div className="detail-actions">
+                            <Button type="button" size="sm" variant="outline" disabled={archivingId === project.id} onClick={() => setEditingId(project.id)}>{t("edit")}</Button>
+                            {project.isDefault ? null : (
+                              <Button type="button" size="sm" variant="ghost" disabled={archivingId !== null} onClick={() => { void setProjectArchived(project, true); }}>
+                                {archivingId === project.id ? t("archiving") : t("archive")}
+                              </Button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {archivedProjects.length > 0 ? (
+              <Disclosure
+                className="archived-projects-disclosure"
+                open={archivedOpen}
+                onOpenChange={setArchivedOpen}
+                summary={t("archivedProjectsDisclosure", archivedProjects.length)}
+                meta={archivedOpen ? t("archivedProjectsOpenMeta") : t("archivedProjectsFoldMeta")}
+              >
+                <div className="archived-projects-list">
+                  {archivedProjects.map((project) => {
+                    let taskTotal = 0;
+                    for (const status of TASK_STATUSES) taskTotal += project.counts[status];
+                    const archivedDate = project.archivedAt ? project.archivedAt.slice(0, 10) : "";
+                    return (
+                      <div key={project.id} className="archived-project-row">
+                        <div className="archived-project-info">
+                          <button type="button" className="linkish" onClick={() => onOpenProject(project.id)}>{project.name}</button>
+                          {project.counts.in_progress > 0 ? <Badge tone="primary">{t("archivedProjectInProgressBadge", project.counts.in_progress)}</Badge> : null}
+                          <span className="archived-project-meta">
+                            {t("archivedProjectTaskCount", taskTotal)}
+                            {archivedDate ? ` · ${t("archivedProjectArchivedOn", archivedDate)}` : ""}
+                          </span>
+                        </div>
+                        <div className="detail-actions">
+                          <Button type="button" size="sm" variant="outline" disabled={archivingId !== null} onClick={() => { void setProjectArchived(project, false); }}>
+                            {archivingId === project.id ? t("restoring") : t("restore")}
+                          </Button>
+                          <Button type="button" size="sm" variant="ghost" disabled={archivingId === project.id} onClick={() => setEditingId(project.id)}>
+                            {t("edit")}
+                          </Button>
+                        </div>
                       </div>
-                      <div className="tiny">{project.summary || t("noSummary")}</div>
-                    </td>
-                    <td><span className="project-cell-label">{t("executionMode")} </span>{templateName ?? (mode.kind === "dispatch" ? t("executionModeAutoDispatch") : mode.kind === "direct" ? (mode.model ? t("executionModeDirectWithModel", mode.model) : t("executionModeDirect")) : t("notSet"))}</td>
-                    <td><span className="project-cell-label">{t("concurrency")} </span>{project.maxConcurrency === 0 ? t("unlimited") : project.maxConcurrency}</td>
-                    <td><span className="project-cell-label">{t("inProgress")} </span>{project.counts.in_progress}</td>
-                    <td><span className="project-cell-label">{t("awaitingAcceptance")} </span>{project.counts.awaiting_review}</td>
-                    <td className="row-actions">
-                      <div className="detail-actions">
-                        <Button type="button" size="sm" variant="outline" onClick={() => setEditing(project)}>{t("edit")}</Button>
-                        {project.isDefault ? null : <Button type="button" size="sm" variant="ghost" onClick={(event) => { deleteTriggerRef.current = event.currentTarget; setDeleting(project); }}>{t("delete")}</Button>}
-                      </div>
-                    </td>
-                  </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                    );
+                  })}
+                </div>
+              </Disclosure>
+            ) : null}
+          </>
         )}
       </section>
       <section className="panel">
@@ -315,32 +396,32 @@ export function Overview({
         templates={templates}
         templatesLoaded={templatesLoaded}
         connections={connections}
-        focusDeleteButton={restoreEditor !== null && editing?.id === restoreEditor.id}
+        focusDeleteButton={restoreEditorId !== null && editing?.id === restoreEditorId}
         deleteButtonRef={editDeleteTriggerRef}
-        onFocusedDelete={() => setRestoreEditor(null)}
-        onClose={() => setEditing(null)}
-        onSaved={() => { setEditing(null); onChanged(); }}
+        onFocusedDelete={() => setRestoreEditorId(null)}
+        onClose={() => setEditingId(null)}
+        onSaved={() => { setEditingId(null); onChanged(); }}
         onRefresh={onChanged}
         onOpenScheduling={onOpenScheduling}
         onOpenDispatchSettings={onOpenDispatchSettings}
         onRequestDelete={(project, trigger) => {
           deleteTriggerRef.current = trigger;
-          setRestoreEditor(project);
-          setEditing(null);
+          setRestoreEditorId(project.id);
+          setEditingId(null);
           setDeleting(project);
         }}
       />
       <DeleteProjectDialog
         project={deleting}
         triggerRef={deleteTriggerRef}
-        reopenEditor={restoreEditor !== null}
+        reopenEditor={restoreEditorId !== null}
         onClose={() => {
-          const prev = restoreEditor;
+          const prevId = restoreEditorId;
           setDeleting(null);
-          if (prev) setEditing(prev);
+          if (prevId) setEditingId(prevId);
         }}
         onDeleted={(id) => {
-          setRestoreEditor(null);
+          setRestoreEditorId(null);
           setDeleting(null);
           onProjectDeleted?.(id);
           onChanged();

@@ -33,10 +33,18 @@ function concurrencyOf(value: unknown): number {
   return value;
 }
 
+function parseIncludeArchivedQuery(raw: string | undefined, defaultValue: boolean): boolean {
+  if (raw === undefined || raw === "") return defaultValue;
+  if (raw === "true") return true;
+  if (raw === "false") return false;
+  throw httpError(400, "bad_field", "project.include_archived_boolean");
+}
+
 export function mountHumanProjectsApi(app: Hono<AppEnv>, opts: AdminOptions): void {
   app.get("/api/projects", (c) => {
     requireHuman(c, opts.store);
-    return c.json({ projects: presentProjects(opts.store, opts.store.tasks.listProjects()) });
+    const includeArchived = parseIncludeArchivedQuery(c.req.query("includeArchived"), true);
+    return c.json({ projects: presentProjects(opts.store, opts.store.tasks.listProjects({ includeArchived })) });
   });
 
   app.post("/api/projects", async (c) => {
@@ -78,7 +86,7 @@ export function mountHumanProjectsApi(app: Hono<AppEnv>, opts: AdminOptions): vo
           updated_at: now,
         };
         opts.store.tasks.insertProject(created);
-        return opts.store.tasks.getProject(created.id) ?? { ...created, version: 0 };
+        return opts.store.tasks.getProject(created.id) ?? { ...created, version: 0, archived_at: null };
       });
       return c.json({ project: presentProject(opts.store, row), actor: actor.name }, 201);
     }
@@ -98,7 +106,7 @@ export function mountHumanProjectsApi(app: Hono<AppEnv>, opts: AdminOptions): vo
       updated_at: now,
     };
     opts.store.tasks.insertProject(row);
-    const saved = opts.store.tasks.getProject(row.id) ?? { ...row, version: 0 };
+    const saved = opts.store.tasks.getProject(row.id) ?? { ...row, version: 0, archived_at: null };
     return c.json({ project: presentProject(opts.store, saved), actor: actor.name }, 201);
   });
 

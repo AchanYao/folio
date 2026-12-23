@@ -168,7 +168,10 @@ export function Board({
   }
   startRef.current = onStartTask;
   archiveRef.current = onArchiveFreeSession;
-  const projectName = projects.find((project) => project.id === projectId)?.name;
+  const selectedProject = projects.find((project) => project.id === projectId);
+  const projectName = selectedProject
+    ? (selectedProject.archivedAt ? `${selectedProject.name}${t("archivedProjectMark")}` : selectedProject.name)
+    : undefined;
   const selectedType = taskTypeId && taskTypeId !== TASK_TYPE_NONE_FILTER
     ? taskTypes.find((item) => item.id === taskTypeId) ?? null
     : null;

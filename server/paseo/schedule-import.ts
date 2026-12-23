@@ -4,6 +4,7 @@ import { newId } from "../crypto.js";
 import type { FolioStore } from "../store/index.js";
 import type { ScheduleRunImportTask } from "../store/schedule-imports.js";
 import type { TaskRow } from "../store/tasks.js";
+import { assertProjectActive } from "../default-project.js";
 import { HttpError, httpError } from "../errors.js";
 import { presentTask } from "../api/present.js";
 import type { PaseoBridge } from "./bridge.js";
@@ -73,7 +74,9 @@ export async function confirmScheduleRunTask(
   if (existing) return { created: false, deduplicated: true, task: savedTask(opts.store, existing.task_id) };
   const projectId = typeof body.projectId === "string" ? body.projectId.trim() : "";
   if (!projectId) throw httpError(400, "bad_project", "service.project_required");
-  if (!opts.store.tasks.getProject(projectId)) throw httpError(400, "bad_project", "service.project_required");
+  const initialProject = opts.store.tasks.getProject(projectId);
+  if (!initialProject) throw httpError(400, "bad_project", "service.project_required");
+  assertProjectActive(initialProject);
   const loaded = await loadImportableRun(opts.bridge, connectionId, scheduleId, runId);
   const previewToken = typeof body.previewToken === "string" ? body.previewToken : "";
   if (!previewToken) throw httpError(400, "preview_required", "paseo.preview_required");
@@ -89,6 +92,9 @@ export async function confirmScheduleRunTask(
     const outcome = opts.store.transaction(() => {
       const again = opts.store.scheduleImports.getScheduleRunImport(connectionId, scheduleId, runId);
       if (again) return { created: false, taskId: again.task_id };
+      const freshProject = opts.store.tasks.getProject(projectId);
+      if (!freshProject) throw httpError(400, "bad_project", "paseo.project_gone");
+      assertProjectActive(freshProject);
       if (!opts.store.tasks.touchProject(projectId, now)) throw httpError(400, "bad_project", "paseo.project_gone");
       opts.store.tasks.insertTask(opts.buildTaskRow({
         id: taskId,

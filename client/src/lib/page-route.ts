@@ -1,6 +1,7 @@
 const paths = {
   overview: "/",
   board: "/tasks",
+  insights: "/insights",
   templates: "/templates",
   events: "/events",
   schedules: "/schedules",

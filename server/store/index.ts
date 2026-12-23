@@ -9,6 +9,7 @@ import { AuthStore } from "./auth.js";
 import { CollaborationStore } from "./collaboration.js";
 import { ConnectionsStore } from "./connections.js";
 import { EventsStore } from "./events.js";
+import { InsightsStore } from "./insights.js";
 import { ModelSwitchStore } from "./model-switch.js";
 import { OutboundWebhooksStore } from "./outbound-webhooks.js";
 import { ScheduleImportsStore } from "./schedule-imports.js";
@@ -52,6 +53,7 @@ export class FolioStore {
   readonly workflow: WorkflowStore;
   readonly runs: StageRunsStore;
   readonly events: EventsStore;
+  readonly insights: InsightsStore;
   readonly modelSwitch: ModelSwitchStore;
   readonly outboundWebhooks: OutboundWebhooksStore;
   readonly shares: SharesStore;
@@ -110,6 +112,7 @@ export class FolioStore {
     });
     this.collaboration = new CollaborationStore(this.db);
     this.events = new EventsStore(this.db);
+    this.insights = new InsightsStore(this.db);
     this.modelSwitch = new ModelSwitchStore(this.db);
     this.shares = new SharesStore(this.db);
     this.setupProposals = new SetupProposalsStore(this.db);

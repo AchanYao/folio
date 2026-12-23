@@ -24,6 +24,7 @@ export type ProjectRow = {
   default_model_candidates_json: string;
   default_prompt_template: string;
   version: number;
+  archived_at: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -191,7 +192,10 @@ export class TasksStore {
     private readonly hooks: TasksStoreHooks,
   ) {}
 
-  listProjects(): ProjectRow[] {
+  listProjects(options?: { includeArchived?: boolean }): ProjectRow[] {
+    if (options?.includeArchived === false) {
+      return this.db.prepare("SELECT * FROM projects WHERE archived_at IS NULL ORDER BY updated_at DESC").all() as ProjectRow[];
+    }
     return this.db.prepare("SELECT * FROM projects ORDER BY updated_at DESC").all() as ProjectRow[];
   }
 
@@ -254,13 +258,14 @@ export class TasksStore {
       worktree_enabled?: number;
       default_model_candidates_json?: string;
       default_prompt_template?: string;
+      archived_at?: string | null;
     },
   ): void {
     const current = this.getProject(id);
     if (!current) return;
     this.db
       .prepare(
-        `UPDATE projects SET name = ?, summary = ?, default_template_id = ?, default_connection_id = ?, default_cwd = ?, max_concurrency = ?, worktree_base = ?, worktree_enabled = ?, default_model_candidates_json = ?, default_prompt_template = ?, version = version + 1, updated_at = ? WHERE id = ?`,
+        `UPDATE projects SET name = ?, summary = ?, default_template_id = ?, default_connection_id = ?, default_cwd = ?, max_concurrency = ?, worktree_base = ?, worktree_enabled = ?, default_model_candidates_json = ?, default_prompt_template = ?, archived_at = ?, version = version + 1, updated_at = ? WHERE id = ?`,
       )
       .run(
         patch.name,
@@ -273,6 +278,7 @@ export class TasksStore {
         patch.worktree_enabled === undefined ? current.worktree_enabled : patch.worktree_enabled,
         patch.default_model_candidates_json === undefined ? current.default_model_candidates_json : patch.default_model_candidates_json,
         patch.default_prompt_template === undefined ? current.default_prompt_template : patch.default_prompt_template,
+        patch.archived_at === undefined ? current.archived_at : patch.archived_at,
         patch.updated_at,
         id,
       );

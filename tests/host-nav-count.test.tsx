@@ -18,7 +18,7 @@ const copy = {
     sessions: "活跃 0 / 共 0",
     dark: "切换到深色模式",
     light: "切换到明亮模式",
-    menu: ["流程模板", "外部事件", "定时任务", "自动切模型", "宿主机", "设置"],
+    menu: ["质量度量", "流程模板", "外部事件", "定时任务", "自动切模型", "宿主机", "设置"],
   },
   en: {
     overview: "Overview",
@@ -29,7 +29,7 @@ const copy = {
     sessions: "0 active / 0 total",
     dark: "Switch to dark mode",
     light: "Switch to light mode",
-    menu: ["Workflow templates", "External events", "Schedules", "Model switch", "Hosts", "Settings"],
+    menu: ["Insights", "Workflow templates", "External events", "Schedules", "Model switch", "Hosts", "Settings"],
   },
 } as const;
 

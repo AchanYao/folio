@@ -190,6 +190,51 @@
     "通过并推进",
     "Approve & advance"
   ],
+  "archive": [
+    "归档",
+    "Archive"
+  ],
+  "archiveProject": [
+    "归档项目",
+    "Archive project"
+  ],
+  "archivedBadge": [
+    "已归档",
+    "Archived"
+  ],
+  "archivedProjectArchivedOn": [
+    "归档于 {0}",
+    "Archived {0}"
+  ],
+  "archivedProjectInProgressBadge": [
+    "{0} 进行中",
+    "{0} active"
+  ],
+  "archivedProjectMark": [
+    "（已归档）",
+    " (archived)"
+  ],
+  "archivedProjectTaskCount": [
+    "{0} 个任务",
+    "{0} tasks",
+    "{0} task"
+  ],
+  "archivedProjectsDisclosure": [
+    "已归档项目（{0}）",
+    "Archived projects ({0})"
+  ],
+  "archivedProjectsFoldMeta": [
+    "默认折叠 · 保留历史任务与直达访问",
+    "Collapsed by default · History and direct links preserved"
+  ],
+  "archivedProjectsOpenMeta": [
+    "保留历史任务与直达访问",
+    "History and direct links preserved"
+  ],
+  "archivedProjectsSettingsMeta": [
+    "默认折叠",
+    "Collapsed by default"
+  ],
   "archivedStageHistory": [
     "已归档阶段历史",
     "Archived stage history"
@@ -210,6 +255,10 @@
   "archivedUnlockStage": [
     "{0}（已归档）",
     "{0} (archived)"
+  ],
+  "archiving": [
+    "归档中…",
+    "Archiving…"
   ],
   "artifactName": [
     "产物名称",
@@ -3177,6 +3226,326 @@
     "为什么在等你",
     "Why this is waiting"
   ],
+  "insightsActiveFlowSub": [
+    "活跃 {0} · {1}",
+    "Active {0} · {1}"
+  ],
+  "insightsActiveOnlySub": [
+    "活跃 {0}",
+    "Active {0}"
+  ],
+  "insightsActiveProjectsGroup": [
+    "活跃项目",
+    "Active projects"
+  ],
+  "insightsArchivedProjectsGroup": [
+    "已归档项目",
+    "Archived projects"
+  ],
+  "insightsBackToPortfolio": [
+    "返回项目列表",
+    "Back to portfolio"
+  ],
+  "insightsColActive": [
+    "在途",
+    "Active"
+  ],
+  "insightsColAffectedTasks": [
+    "涉及任务",
+    "Tasks"
+  ],
+  "insightsColCloseRate": [
+    "关闭率",
+    "Close rate"
+  ],
+  "insightsColCost": [
+    "费用（覆盖）",
+    "Cost (cov.)"
+  ],
+  "insightsColCostShort": [
+    "费用",
+    "Cost"
+  ],
+  "insightsColCount": [
+    "次数",
+    "Count"
+  ],
+  "insightsColCycle": [
+    "中位周期（总耗时 / 活跃）",
+    "Median cycle (total / active)"
+  ],
+  "insightsColCycleShort": [
+    "中位周期",
+    "Median cycle"
+  ],
+  "insightsColDone": [
+    "已完成",
+    "Done"
+  ],
+  "insightsColFailed": [
+    "失败",
+    "Failed"
+  ],
+  "insightsColFpy": [
+    "一次通过率",
+    "FPY"
+  ],
+  "insightsColProvider": [
+    "提供方",
+    "Provider"
+  ],
+  "insightsColReason": [
+    "触发原因",
+    "Reason"
+  ],
+  "insightsColRejectCount": [
+    "打回数",
+    "Rejects"
+  ],
+  "insightsColRejects": [
+    "打回",
+    "Rejects"
+  ],
+  "insightsColShare": [
+    "占比",
+    "Share"
+  ],
+  "insightsColStageName": [
+    "阶段名称",
+    "Stage"
+  ],
+  "insightsColSwitched": [
+    "成功",
+    "Switched"
+  ],
+  "insightsCompletedUnit": [
+    "已完成",
+    "completed"
+  ],
+  "insightsContextMetric": [
+    "上下文占用（中位 / 峰值）",
+    "Context usage (median / peak)"
+  ],
+  "insightsCostCoverageSub": [
+    "{0} 上报",
+    "{0} reported"
+  ],
+  "insightsCostNoneHint": [
+    "当前窗口暂无费用上报",
+    "No cost reported in this window"
+  ],
+  "insightsCostPartialHint": [
+    "部分覆盖 · 仅含 {0} / {1} 次运行",
+    "Partial coverage · {0} / {1} runs"
+  ],
+  "insightsCostReportedUnit": [
+    "已上报",
+    "reported"
+  ],
+  "insightsCostSub": [
+    "费用 {0} · Token {1} · 上下文 {2}",
+    "Cost {0} · Token {1} · Context {2}"
+  ],
+  "insightsCostTitle": [
+    "费用与遥测覆盖",
+    "Cost & telemetry coverage"
+  ],
+  "insightsCostUnreportedUnit": [
+    "未上报",
+    "unreported"
+  ],
+  "insightsCostZeroRunsUnit": [
+    "0 次运行",
+    "0 runs"
+  ],
+  "insightsCycleSub": [
+    "P90 {0} · 活跃 {1} · 流动效率 {2}",
+    "P90 {0} · Active {1} · Flow {2}"
+  ],
+  "insightsCycleTitle": [
+    "周期与流动效率",
+    "Cycle & flow efficiency"
+  ],
+  "insightsDaysNinety": [
+    "近 90 天",
+    "Last 90 days"
+  ],
+  "insightsDaysSeven": [
+    "近 7 天",
+    "Last 7 days"
+  ],
+  "insightsDaysThirty": [
+    "近 30 天",
+    "Last 30 days"
+  ],
+  "insightsEmptyHintMaxNoActive": [
+    "近 90 天内暂无已完成任务或阶段运行记录，可稍后查看或切换项目范围。",
+    "No completed tasks or stage runs were recorded in the last 90 days. Check back later or switch project scope."
+  ],
+  "insightsEmptyHintMaxWithActive": [
+    "当前范围仍有 {0} 个在途任务，可稍后查看或返回全部活跃项目。",
+    "{0} active tasks remain in this scope. Check back later or return to all active projects.",
+    "{0} active task remains in this scope. Check back later or return to all active projects."
+  ],
+  "insightsEmptyHintNinetyNoActive": [
+    "可扩大时间窗口至近 90 天，或返回全部活跃项目查看。",
+    "Expand the window to 90 days, or return to all active projects."
+  ],
+  "insightsEmptyHintNinetyWithActive": [
+    "当前范围仍有 {0} 个在途任务。可扩大时间窗口至近 90 天，或返回全部活跃项目查看。",
+    "{0} active tasks remain in this scope. Expand the window to 90 days, or return to all active projects.",
+    "{0} active task remains in this scope. Expand the window to 90 days, or return to all active projects."
+  ],
+  "insightsEmptyHintNoActive": [
+    "可扩大时间窗口至近 30 / 90 天，或返回全部活跃项目查看。",
+    "Expand the window to 30 or 90 days, or return to all active projects."
+  ],
+  "insightsEmptyHintWithActive": [
+    "当前范围仍有 {0} 个在途任务。可扩大时间窗口至近 30 / 90 天，或返回全部活跃项目查看。",
+    "{0} active tasks remain in this scope. Expand the window to 30 or 90 days, or return to all active projects.",
+    "{0} active task remains in this scope. Expand the window to 30 or 90 days, or return to all active projects."
+  ],
+  "insightsEmptyTitle": [
+    "近 {0} 天暂无已完成或阶段运行记录",
+    "No completed tasks or stage runs in the last {0} days"
+  ],
+  "insightsFpySub": [
+    "窗口打回 {0} · 涉及 {1}",
+    "{0} in window · {1}"
+  ],
+  "insightsFpyTitle": [
+    "一次通过率 (FPY)",
+    "First-pass yield (FPY)"
+  ],
+  "insightsFpyZeroUnit": [
+    "0 已完成",
+    "0 completed"
+  ],
+  "insightsLoading": [
+    "正在读取质量度量…",
+    "Loading quality insights…"
+  ],
+  "insightsMedianTotalUnit": [
+    "中位总耗时",
+    "median total"
+  ],
+  "insightsModelSwitchTelemetry": [
+    "模型切换与上下文遥测",
+    "Model switches & context telemetry"
+  ],
+  "insightsNoCompletedUnit": [
+    "无完成样本",
+    "no completed"
+  ],
+  "insightsNoRejections": [
+    "当前时间窗口内没有阶段打回记录。",
+    "No stage rejections recorded in this window."
+  ],
+  "insightsNoSwitchEvents": [
+    "当前时间窗口内没有模型切换事件。",
+    "No model switch events in this window."
+  ],
+  "insightsOpenBoardShort": [
+    "看板",
+    "Board"
+  ],
+  "insightsOpenOnBoard": [
+    "在看板查看该项目",
+    "View project on board"
+  ],
+  "insightsProjectComparison": [
+    "项目质量对比",
+    "Project quality comparison"
+  ],
+  "insightsProjectTableMeta": [
+    "{0} 个项目 · 近 {1} 天 · 点击项目名钻取",
+    "{0} projects · Last {1} days · Click project to drill down",
+    "{0} project · Last {1} days · Click project to drill down",
+    0
+  ],
+  "insightsRejectCountLabel": [
+    "{0} 次",
+    "{0} rejects",
+    "{0} reject"
+  ],
+  "insightsRejectionsByStage": [
+    "各阶段打回分布",
+    "Rejections by stage"
+  ],
+  "insightsRejectionsSummary": [
+    "共 {0} · {1}",
+    "{0} · {1}"
+  ],
+  "insightsRunsWithFallback": [
+    "含回退运行 {0} 次",
+    "{0} runs with fallback",
+    "{0} run with fallback"
+  ],
+  "insightsScopeActive": [
+    "全部活跃项目",
+    "All active projects"
+  ],
+  "insightsScopeAll": [
+    "全部项目（含已归档）",
+    "All projects (incl. archived)"
+  ],
+  "insightsScopeLabel": [
+    "项目范围",
+    "Project scope"
+  ],
+  "insightsSubtitle": [
+    "按时间窗口与项目范围查看交付吞吐、流转效率、阶段返工与遥测覆盖（只读）。",
+    "Read-only delivery throughput, flow efficiency, stage rework, and telemetry coverage by window and project scope."
+  ],
+  "insightsSwitchEventsMetric": [
+    "切模型事件（成 / 跳 / 败）",
+    "Switch events (ok / skip / fail)"
+  ],
+  "insightsSwitchWindowNinety": [
+    "切换至近 90 天",
+    "Switch to 90 days"
+  ],
+  "insightsSwitchWindowThirty": [
+    "切换至近 30 天",
+    "Switch to 30 days"
+  ],
+  "insightsTaskCountLabel": [
+    "{0} 个任务",
+    "{0} tasks",
+    "{0} task"
+  ],
+  "insightsThroughputSub": [
+    "关闭 {0}（{1}） · 新建 {2} · 在途 {3}",
+    "Closed {0} ({1}) · Created {2} · Active {3}"
+  ],
+  "insightsThroughputTitle": [
+    "交付吞吐",
+    "Throughput"
+  ],
+  "insightsTokensMetric": [
+    "Token（入 / 缓 / 出）",
+    "Tokens (in / cache / out)"
+  ],
+  "insightsTopProvidersTitle": [
+    "触发提供方",
+    "Trigger providers"
+  ],
+  "insightsTopReasonsTitle": [
+    "主要触发原因",
+    "Top trigger reasons"
+  ],
+  "insightsTruncationNotice": [
+    "事件记录已触及 {0} 条全局保留上限，更早切模型明细已截断；「含回退运行」不受上限影响。",
+    "Event log reached the global {0}-event retention limit, so older switch details are truncated. Runs with fallback are unaffected."
+  ],
+  "insightsUnnamedStage": [
+    "（未命名阶段）",
+    "(unnamed)"
+  ],
+  "insightsWindowLabel": [
+    "时间窗口",
+    "Time window"
+  ],
   "interfaceLanguage": [
     "界面语言",
     "Language"
@@ -4117,6 +4486,10 @@
     "下一步",
     "Next step"
   ],
+  "noActiveProjectsHint": [
+    "当前没有活跃项目，可展开下方已归档项目恢复，或新建项目。",
+    "No active projects. Restore one from archived projects below, or create a new project."
+  ],
   "noConnectionsYetUseWebSocket": [
     "还没有连接。本机填 WebSocket，其他设备粘贴中继配对链接。",
     "No connections yet. Use WebSocket for this machine, or paste a relay pairing link for another device."
@@ -4980,9 +5353,18 @@
     "项目",
     "Project"
   ],
+  "projectArchivedToast": [
+    "已归档「{0}」，历史任务已保留",
+    "Archived “{0}”. Task history is preserved."
+  ],
   "projectCreated": [
     "项目已创建",
     "Project created"
+  ],
+  "projectDangerZoneHint": [
+    "永久删除将移除该项目及全部 {0} 个任务与附件，无法撤销。",
+    "Permanently deleting removes this project and all {0} tasks and attachments. This cannot be undone.",
+    "Permanently deleting removes this project and its {0} task and attachments. This cannot be undone."
   ],
   "projectDefault": [
     "（项目默认）",
@@ -4991,6 +5373,10 @@
   "projectDeleted": [
     "项目已删除",
     "Project deleted"
+  ],
+  "projectRestoredToast": [
+    "已恢复「{0}」",
+    "Restored “{0}”"
   ],
   "projectSaved": [
     "项目已保存",
@@ -5188,6 +5574,10 @@
     "提供方",
     "Provider"
   ],
+  "qualityInsights": [
+    "质量度量",
+    "Insights"
+  ],
   "queued": [
     "排队中",
     "Queued"
@@ -5256,9 +5646,21 @@
     "{0}读取失败。{1} ",
     "Could not load {0}. {1} "
   ],
+  "restore": [
+    "恢复",
+    "Restore"
+  ],
+  "restoreProject": [
+    "恢复项目",
+    "Restore project"
+  ],
   "restoreWorkspaceBeforeSendBack": [
     "如该 Workspace 已在 Paseo 归档，请先在 Paseo 恢复后再打回当前阶段重做。",
     "If this Workspace was archived in Paseo, restore it there before sending back the current stage."
+  ],
+  "restoring": [
+    "恢复中…",
+    "Restoring…"
   ],
   "resumeAtTime": [
     "定时等待至 {0}，到期后会自动继续，无需人工介入。",
@@ -8149,6 +8551,10 @@
   "unboundWorkflowHint": [
     "这项任务还没有流程阶段快照。",
     "This task has no workflow stage snapshot yet."
+  ],
+  "undo": [
+    "撤销",
+    "Undo"
   ],
   "unlimited": [
     "不限",

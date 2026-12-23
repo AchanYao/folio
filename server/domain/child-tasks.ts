@@ -3,6 +3,7 @@ import type { FolioStore } from "../store/index.js";
 import type { TaskStageRow } from "../store/workflow.js";
 import type { TaskRow } from "../store/tasks.js";
 import type { ModelCandidate } from "@shared/dto/connection.js";
+import { assertProjectActive } from "../default-project.js";
 import { httpError } from "../errors.js";
 import { redactSensitiveText } from "../redact.js";
 import { buildTaskRow } from "./tasks/factory.js";
@@ -45,6 +46,7 @@ export function insertSpawnedChildren(
 ): { ids: string[]; commentId: string } {
   const project = store.tasks.getProject(parent.project_id);
   if (!project) throw httpError(404, "not_found", "project.not_found");
+  assertProjectActive(project);
   const ids: string[] = [];
   for (const spec of tasks) {
     const templateId = spec.templateId ?? project.default_template_id;

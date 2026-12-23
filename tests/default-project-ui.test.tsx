@@ -50,7 +50,8 @@ it("marks the default project, keeps it undeletable, and selects it unless a boa
   const defaultRow = rows.find((row) => row.textContent?.includes("兜底"));
   expect(namedRow?.textContent).not.toContain("默认");
   expect(defaultRow?.querySelector(".chip")?.textContent).toBe("默认");
-  expect(namedRow?.textContent).toContain("删除");
+  expect(namedRow?.textContent).toContain("归档");
+  expect(namedRow?.textContent).not.toContain("删除");
   expect([...defaultRow?.querySelectorAll("button") ?? []].map((button) => button.textContent)).toEqual(["folio-task", "编辑"]);
 
   await click("编辑", defaultRow ?? null);

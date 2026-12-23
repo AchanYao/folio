@@ -15,7 +15,7 @@ import type { StageRunDto, TaskStageDto } from "../shared/dto/workflow.js";
 const createdAt = "2026-12-18T00:00:00.000Z";
 const project: ProjectDto = {
   id: "prj_1", name: "Folio", isDefault: false, summary: "", defaultTemplateId: null, defaultConnectionId: null,
-  defaultCwd: "", defaultModelCandidates: [], defaultPromptTemplate: "", maxConcurrency: 0,
+  defaultCwd: "", defaultModelCandidates: [], defaultPromptTemplate: "", archivedAt: null, maxConcurrency: 0,
   worktreeBase: null, worktreeEnabled: false, version: 0, createdAt, updatedAt: createdAt,
   counts: { backlog: 0, in_progress: 0, blocked: 0, awaiting_review: 0, done: 0, closed: 0 },
 };

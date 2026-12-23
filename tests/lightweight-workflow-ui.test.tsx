@@ -32,7 +32,7 @@ const counts = Object.fromEntries(TASK_STATUSES.map((status) => [status, 0])) as
 function project(partial: Partial<ProjectDto> & { id: string; name: string }): ProjectDto {
   return {
     summary: "", isDefault: false, defaultTemplateId: null, defaultConnectionId: null, defaultCwd: "",
-    defaultModelCandidates: [], defaultPromptTemplate: "", maxConcurrency: 0, worktreeBase: null,
+    defaultModelCandidates: [], defaultPromptTemplate: "", archivedAt: null, maxConcurrency: 0, worktreeBase: null,
     worktreeEnabled: true, version: 0, createdAt: date, updatedAt: date, counts, ...partial,
   };
 }

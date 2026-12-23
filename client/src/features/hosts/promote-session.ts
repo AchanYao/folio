@@ -19,9 +19,10 @@ export function defaultProjectForSession(
   connectionId: string,
   cwd: string,
 ): ProjectDto | null {
-  return projectForDirectory(projects, connectionId, cwd)
-    ?? projects.find((project) => project.isDefault)
-    ?? projects[0]
+  const active = projects.filter((project) => !project.archivedAt);
+  return projectForDirectory(active, connectionId, cwd)
+    ?? active.find((project) => project.isDefault)
+    ?? active[0]
     ?? null;
 }
 

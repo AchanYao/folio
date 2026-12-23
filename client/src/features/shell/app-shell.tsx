@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
-import { Clock, GitBranch, Inbox, Keyboard, ListTodo, LogOut, PanelLeftClose, PanelLeftOpen, Radio, Repeat, Server, Settings as SettingsIcon, Settings2 } from "lucide-react";
+import { BarChart3, Clock, GitBranch, Inbox, Keyboard, ListTodo, LogOut, PanelLeftClose, PanelLeftOpen, Radio, Repeat, Server, Settings as SettingsIcon, Settings2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Feedback } from "@/components/ui/feedback";
@@ -9,7 +9,7 @@ import { LanguageSelect, useTranslator, type Translator } from "@/lib/language";
 import type { View } from "@/lib/page-route";
 import { ThemeToggle } from "@/lib/theme";
 
-const management = [["templates", "workflowTemplates", GitBranch], ["events", "externalEvents", Radio], ["schedules", "schedules", Clock], ["modelSwitch", "autoModelSwitch", Repeat], ["agents", "hosts", Server]] as const;
+const management = [["insights", "qualityInsights", BarChart3], ["templates", "workflowTemplates", GitBranch], ["events", "externalEvents", Radio], ["schedules", "schedules", Clock], ["modelSwitch", "autoModelSwitch", Repeat], ["agents", "hosts", Server]] as const;
 
 function NavButton({ current, icon, label, short = label, count, onClick }: { current: boolean; icon: ReactNode; label: string; short?: string; count?: number; onClick: () => void }) {
   return (

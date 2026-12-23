@@ -174,6 +174,7 @@ export function presentProject(
     worktreeBase: row.worktree_base == null || row.worktree_base === "" ? null : row.worktree_base,
     worktreeEnabled: row.worktree_enabled !== 0,
     version: row.version,
+    archivedAt: row.archived_at ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     counts,

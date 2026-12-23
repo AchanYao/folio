@@ -33,6 +33,7 @@ import { Agents } from "./views/agents";
 import { Board } from "./views/board";
 import { TaskDetail } from "./views/detail";
 import { Events } from "./views/events";
+import { Insights } from "./views/insights";
 import { ModelSwitch } from "./views/model-switch";
 import { Schedules } from "./views/schedules";
 import { Settings } from "./views/settings";
@@ -430,6 +431,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           onArchiveFreeSession={archiveFreeSession}
         />
       ) : null}
+      {view === "insights" ? <Insights projects={projects} revision={revision} onOpenProject={board.openProjectOnBoard} onExpired={onExpired} /> : null}
       {view === "agents" ? <Agents connections={connections} tokens={tokens} projects={projects} onChange={() => setRevision((value) => value + 1)} onOpenTask={board.openTask} onboarding={guide.host} /> : null}
       {view === "modelSwitch" ? <ModelSwitch connections={connections} /> : null}
       {view === "templates" ? <Templates connections={connections} onChanged={(deletedTemplateId) => {

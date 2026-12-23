@@ -25,6 +25,7 @@ const projects: ProjectDto[] = [
     worktreeEnabled: true,
     defaultModelCandidates: [],
     defaultPromptTemplate: "",
+    archivedAt: null,
     counts: { backlog: 0, in_progress: 0, awaiting_review: 0, blocked: 0, done: 0, closed: 0 },
     version: 0,
     createdAt: "2026-12-21T00:00:00.000Z",

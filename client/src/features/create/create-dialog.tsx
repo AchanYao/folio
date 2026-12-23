@@ -51,8 +51,14 @@ export function CreateDialog({
 }) {
   const language = useLanguage();
   const t = useTranslator();
+  const activeProjects = projects.filter((item) => !item.archivedAt);
   const [error, setError] = useState<DisplayText | null>(null);
-  const [projectChoice, setProjectChoice] = useState(defaultProjectId || projects.find((item) => item.isDefault)?.id || projects[0]?.id || "");
+  const [projectChoice, setProjectChoice] = useState(
+    (activeProjects.some((item) => item.id === defaultProjectId) ? defaultProjectId : "")
+      || activeProjects.find((item) => item.isDefault)?.id
+      || activeProjects[0]?.id
+      || "",
+  );
   const [templateId, setTemplateId] = useState("");
   const [priorityChoice, setPriorityChoice] = useState<TaskPriority>("none");
   const [taskTypeChoice, setTaskTypeChoice] = useState("");
@@ -144,9 +150,10 @@ export function CreateDialog({
     }
     if (opened.current === "task") return;
     opened.current = "task";
-    const preferred = projects.some((item) => item.id === defaultProjectId)
+    const active = projects.filter((item) => !item.archivedAt);
+    const preferred = active.some((item) => item.id === defaultProjectId)
       ? defaultProjectId
-      : projects.find((item) => item.isDefault)?.id ?? projects[0]?.id ?? "";
+      : active.find((item) => item.isDefault)?.id ?? active[0]?.id ?? "";
     setProjectChoice(preferred);
     setTemplateId("");
     setTemplateOpen(false);
@@ -163,7 +170,7 @@ export function CreateDialog({
     setTaskWorktreeBase("");
   }, [kind, projectChoice]);
 
-  const chosen = projects.find((item) => item.id === projectChoice);
+  const chosen = activeProjects.find((item) => item.id === projectChoice);
   const projectCatalogConnection = connections.find((item) => item.id === projectConnection) ?? null;
   const projectCatalogSnapshot = projectCatalogConnection?.modelCatalog ?? null;
   const liveProjectCatalog = cwdCatalog.connectionId === projectConnection ? cwdCatalog.catalog : null;
@@ -430,7 +437,7 @@ export function CreateDialog({
                 setTemplateId("");
                 setTemplateOpen(false);
               }}>
-                {projects.map((project) => <option key={project.id} value={project.id}>{projectOptionText(project.name, project.isDefault, t("defaultProjectMark"))}</option>)}
+                {activeProjects.map((project) => <option key={project.id} value={project.id}>{projectOptionText(project.name, project.isDefault, t("defaultProjectMark"))}</option>)}
               </Select>
             </Field>
             {chosen?.defaultTemplateId ? templateSelect : (

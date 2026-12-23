@@ -241,7 +241,14 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     expectedRunId: field(["string", "null"], "Current run ID; pass null while waiting"),
   }, ["taskId", "expectedRunId"]),
   get_inbox: schema("Read the inbox. Admin only.", {}),
-  list_projects: schema("List projects. Admin only.", {}),
+  list_projects: schema("List projects. Defaults to active projects only unless includeArchived is true. Admin only.", {
+    includeArchived: field("boolean", "Include archived projects in the list. Defaults to false."),
+  }),
+  get_project_metrics: schema("Read read-only project quality and delivery metrics for a time window, including throughput, cycle time, flow efficiency, first-pass yield, stage rejections, telemetry coverage, and model switches. Admin only.", {
+    days: field("number", "Time window in days: 7, 30, or 90. Defaults to 30."),
+    projectId: field("string", "Optional project ID (including an archived project) to inspect a single project; omit for portfolio metrics."),
+    includeArchived: field("boolean", "Include archived projects in portfolio metrics when projectId is omitted. Defaults to false."),
+  }),
   list_task_types: schema("List global single-select task types, including disabled items and task counts. Admin only.", {}),
   create_task_type: schema("Create a global task type (maximum 50 total types). Admin only.", {
     name: field("string", "Task type display name, 1 to 32 characters after whitespace normalization"),
@@ -305,6 +312,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     worktreeEnabled: field("boolean", "Enable worktree isolation by default. Omit to keep. Disabling does not clear a saved base ref."),
     maxConcurrency: field("number", "Concurrency limit; 0 means unlimited"),
     expectedMaxConcurrency: field("number", "Last observed concurrency limit. Pass when changing maxConcurrency to receive 409 on conflict instead of silently overwriting."),
+    archived: field("boolean", "Archive (true) or restore (false) a non-default project. Omit to keep unchanged. The default project cannot be archived."),
   }, ["version"]),
   list_templates: schema("List workflow templates. Admin only.", {
     templateId: field("string", "Filter to a single template ID (optional). Returns an empty list when not found."),

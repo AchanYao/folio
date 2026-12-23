@@ -20,3 +20,13 @@ export function assertProjectDeletable(id: string): void {
   if (id !== DEFAULT_PROJECT_ID) return;
   throw httpError(409, "default_project_protected", "service.default_project_protected");
 }
+
+export function assertProjectArchivable(id: string): void {
+  if (id !== DEFAULT_PROJECT_ID) return;
+  throw httpError(409, "default_project_protected", "service.default_project_protected");
+}
+
+export function assertProjectActive(project: Pick<ProjectRow, "archived_at">): void {
+  if (project.archived_at === null || project.archived_at === undefined) return;
+  throw httpError(400, "project_archived", "project.archived");
+}

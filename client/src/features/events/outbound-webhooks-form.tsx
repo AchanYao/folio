@@ -150,11 +150,13 @@ export function OutboundWebhookForm({
               <option value={draft.projectId}>{t("outboundProjectDeletedOption")}</option>
             ) : null}
             <option value="">{t("outboundAllProjects")}</option>
-            {projects.map((project) => (
-              <option key={project.id} value={project.id}>
-                {projectOptionText(project.name, project.isDefault, t("defaultProjectMark"))}
-              </option>
-            ))}
+            {projects
+              .filter((project) => !project.archivedAt || project.id === draft.projectId)
+              .map((project) => (
+                <option key={project.id} value={project.id}>
+                  {projectOptionText(project.name, project.isDefault, t("defaultProjectMark"), Boolean(project.archivedAt), t("archivedProjectMark"))}
+                </option>
+              ))}
           </Select>
         </Field>
 

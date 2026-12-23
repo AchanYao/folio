@@ -45,7 +45,7 @@ export type InboundPlan = {
   startMode: "template" | "dispatch" | "direct" | "none";
   error: string | null;
   errorKey: ErrorKey | null;
-  errorCode: "bad_project" | "bad_template" | null;
+  errorCode: "bad_project" | "bad_template" | "project_archived" | null;
 };
 
 export function sourceNamespace(sourceId: string | null, sourceType: string): string {
@@ -130,6 +130,9 @@ export function planInboundEvent(
     if (!project) return projectMissing(matched);
   }
   if (!project) return projectMissing(matched);
+  if (project.archived_at !== null) {
+    return { ...matched, kind: "error", error: renderError("project.archived", "zh"), errorKey: "project.archived", errorCode: "project_archived" };
+  }
   let preference: string | null;
   try {
     preference = taskTemplatePreference(store, specifiedTemplate);

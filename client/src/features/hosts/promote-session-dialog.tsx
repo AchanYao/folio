@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { AgentActivityPreviewDto, AgentViewDto, ConnectionDto } from "@shared/dto/connection";
 import type { ProjectDto, TaskDto } from "@shared/dto/task";
 import { Button } from "@/components/ui/button";
@@ -29,6 +29,7 @@ export function PromoteSessionDialog({
 }) {
   const t = useTranslator();
   const language = useLanguage();
+  const activeProjects = useMemo(() => projects.filter((project) => !project.archivedAt), [projects]);
   const [projectId, setProjectId] = useState("");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -47,8 +48,8 @@ export function PromoteSessionDialog({
   const canBindLive = agent !== null && bindDisabledReason === null;
 
   const agentId = agent?.id;
-  const draftInputsRef = useRef({ connection, agent, projects, language, activityPreview });
-  draftInputsRef.current = { connection, agent, projects, language, activityPreview };
+  const draftInputsRef = useRef({ connection, agent, projects: activeProjects, language, activityPreview });
+  draftInputsRef.current = { connection, agent, projects: activeProjects, language, activityPreview };
 
   useEffect(() => {
     const inputs = draftInputsRef.current;
@@ -71,11 +72,11 @@ export function PromoteSessionDialog({
   }, [agentId, connection.id]);
 
   useEffect(() => {
-    if (!agent || projects.length === 0) return;
-    if (projectId && projects.some((project) => project.id === projectId)) return;
-    const fallback = defaultProjectForSession(projects, connection.id, agent.cwd);
+    if (!agent || activeProjects.length === 0) return;
+    if (projectId && activeProjects.some((project) => project.id === projectId)) return;
+    const fallback = defaultProjectForSession(activeProjects, connection.id, agent.cwd);
     if (fallback) setProjectId(fallback.id);
-  }, [agent, connection.id, projectId, projects]);
+  }, [agent, connection.id, projectId, activeProjects]);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -124,7 +125,7 @@ export function PromoteSessionDialog({
       description={t("promoteDialogDescription")}
       className="hosts-dialog promote-session-dialog"
     >
-      {projects.length === 0 ? (
+      {activeProjects.length === 0 ? (
         <div className="stack">
           <p className="note">{t("promoteNoProjects")}</p>
           <div className="form-actions">
@@ -142,7 +143,7 @@ export function PromoteSessionDialog({
                 onChange={(event) => setProjectId(event.target.value)}
                 required
               >
-                {projects.map((project) => (
+                {activeProjects.map((project) => (
                   <option key={project.id} value={project.id}>{project.name}</option>
                 ))}
               </Select>

@@ -6,8 +6,9 @@ import { isExternalEventStatus } from "@shared/vocab.js";
 import { newId } from "../../crypto.js";
 import { dryRunExternalEvent, ingestFromBody } from "../../domain/events.js";
 import type { WorkflowEngine } from "../../domain/workflow/engine.js";
+import { assertProjectActive } from "../../default-project.js";
 import { httpError } from "../../errors.js";
-import { parseRoutingRules } from "../../events/rules.js";
+import { parseRoutingRules, readRoutingRules } from "../../events/rules.js";
 import { readJsonObject } from "../../http-body.js";
 import { text } from "../../http/validate.js";
 import { presentEventSource, presentExternalEvent, presentExternalEventIngest } from "../present.js";
@@ -102,12 +103,12 @@ function sourceRow(store: FolioStore, current: EventSourceRow | null, body: Reco
   const enabled = body.enabled === undefined ? (current ? current.enabled : 1) : flag(body.enabled, "启用") ;
   const defaultProjectId = body.defaultProjectId === undefined
     ? current?.default_project_id ?? null
-    : refId(store, body.defaultProjectId, "project");
+    : refId(store, body.defaultProjectId, "project", current?.default_project_id ?? null);
   const defaultTemplateId = body.defaultTemplateId === undefined
     ? current?.default_template_id ?? null
     : refId(store, body.defaultTemplateId, "template");
   const autoStart = body.autoStart === undefined ? (current ? current.auto_start : 0) : flag(body.autoStart, "自动启动");
-  const routing = body.routingRules === undefined && current ? current.routing_rules_json : JSON.stringify(checkedRules(store, body.routingRules));
+  const routing = body.routingRules === undefined && current ? current.routing_rules_json : JSON.stringify(checkedRules(store, body.routingRules, current));
   return {
     id: current?.id ?? newId("src"),
     name,
@@ -134,19 +135,34 @@ function revealSecret(body: Record<string, unknown>, create: boolean): { stored:
   return { stored: secret, reveal: secret };
 }
 
-function checkedRules(store: FolioStore, value: unknown): RoutingRule[] {
+function checkedRules(store: FolioStore, value: unknown, current: EventSourceRow | null): RoutingRule[] {
   const rules = parseRoutingRules(value);
+  const retainedProjectIds = new Set(
+    current
+      ? readRoutingRules(current.routing_rules_json)
+        .map((rule) => rule.projectId)
+        .filter((id): id is string => Boolean(id))
+      : [],
+  );
   for (const rule of rules) {
-    if (rule.projectId && !store.tasks.getProject(rule.projectId)) throw httpError(400, "bad_project", "event.routing_project_missing");
+    if (rule.projectId) {
+      const project = store.tasks.getProject(rule.projectId);
+      if (!project) throw httpError(400, "bad_project", "event.routing_project_missing");
+      if (!retainedProjectIds.has(rule.projectId)) assertProjectActive(project);
+    }
     if (rule.templateId && !store.templates.getWorkflowTemplate(rule.templateId)) throw httpError(400, "bad_template", "event.routing_template_missing");
   }
   return rules;
 }
 
-function refId(store: FolioStore, value: unknown, kind: "project" | "template"): string | null {
+function refId(store: FolioStore, value: unknown, kind: "project" | "template", retainedProjectId?: string | null): string | null {
   if (value == null || value === "") return null;
   const id = text(value, kind === "project" ? "默认项目" : "默认模板", 1, 80);
-  if (kind === "project" && !store.tasks.getProject(id)) throw httpError(400, "bad_project", "project.not_found");
+  if (kind === "project") {
+    const project = store.tasks.getProject(id);
+    if (!project) throw httpError(400, "bad_project", "project.not_found");
+    if (id !== retainedProjectId) assertProjectActive(project);
+  }
   if (kind === "template") {
     if (!store.templates.getWorkflowTemplate(id)) throw httpError(400, "bad_template", "template.not_found");
     if (store.templates.listWorkflowStages(id).length === 0) throw httpError(400, "empty_template", "template.no_stages_default");

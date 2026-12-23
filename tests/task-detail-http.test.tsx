@@ -913,9 +913,9 @@ it.each([false, true])("counts closed tasks in project deletion confirmation (mi
   await mount();
   await click(() => {
     const row = [...document.querySelectorAll(".project-table tbody tr")].find((item) => item.querySelector("td button")?.textContent === name);
-    return row?.querySelector<HTMLButtonElement>(mixed ? ".row-actions button:first-child" : ".row-actions button:last-child");
+    return row?.querySelector<HTMLButtonElement>(".row-actions button:first-child");
   });
-  if (mixed) await click(() => button("删除项目"));
+  await click(() => button("删除项目"));
   await until(() => expect(openDialog().querySelector("h2")?.textContent).toBe("删除项目"));
   expect(openDialog().textContent).toContain(mixed ? "共包含 3 个任务" : "共包含 1 个任务");
   expectDialogWithoutPicker();
@@ -1157,8 +1157,8 @@ it("renders every seeded workflow state in the selected language", async () => {
 });
 
 it.each([
-  ["zh-CN", "管理", "选择要查看的管理页面", "取消", ["流程模板", "外部事件", "定时任务", "自动切模型", "宿主机", "设置"], "宿主机与令牌", "自动切模型"],
-  ["en", "Manage", "Choose a management page", "Cancel", ["Workflow templates", "External events", "Schedules", "Model switch", "Hosts", "Settings"], "Hosts and tokens", "Model switch"],
+  ["zh-CN", "管理", "选择要查看的管理页面", "取消", ["质量度量", "流程模板", "外部事件", "定时任务", "自动切模型", "宿主机", "设置"], "宿主机与令牌", "自动切模型"],
+  ["en", "Manage", "Choose a management page", "Cancel", ["Insights", "Workflow templates", "External events", "Schedules", "Model switch", "Hosts", "Settings"], "Hosts and tokens", "Model switch"],
 ] as const)("keeps the mobile Manage dialog for navigation and system utilities (%s)", async (language, manage, description, cancel, labels, hostsHeading, switchHeading) => {
   localStorage.setItem("folio.interface-language", language);
   window.history.replaceState(null, "", "/tasks");
@@ -1177,11 +1177,12 @@ it.each([
   expect(window.location.pathname).toBe("/tasks");
 
   for (const [label, pathname, heading] of [
-    [labels[0], "/templates", language === "en" ? "Workflow templates" : "流程模板"],
-    [labels[1], "/events", language === "en" ? "External events" : "外部事件"],
-    [labels[2], "/schedules", language === "en" ? "Schedules" : "定时任务"],
-    [labels[3], "/model-switch", switchHeading],
-    [labels[4], "/hosts", hostsHeading],
+    [labels[0], "/insights", language === "en" ? "Insights" : "质量度量"],
+    [labels[1], "/templates", language === "en" ? "Workflow templates" : "流程模板"],
+    [labels[2], "/events", language === "en" ? "External events" : "外部事件"],
+    [labels[3], "/schedules", language === "en" ? "Schedules" : "定时任务"],
+    [labels[4], "/model-switch", switchHeading],
+    [labels[5], "/hosts", hostsHeading],
   ]) {
     await click(toggle);
     await click(() => openDialog().querySelector<HTMLButtonElement>(`nav button[aria-label='${label}']`));

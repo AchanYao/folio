@@ -106,8 +106,8 @@
 .project-table th { color: hsl(var(--muted-foreground)); font-size: 12px; font-weight: 600; }
 .project-table th:not(:first-child),
 .project-table td:not(:first-child) { white-space: nowrap; width: 1%; text-align: right; }
-.project-table button { background: none; border: 0; padding: 0; font-weight: 600; }
-.project-table button:hover { color: hsl(var(--primary)); }
+.project-table button:not(.ui-button) { background: none; border: 0; padding: 0; font-weight: 600; }
+.project-table button:not(.ui-button):hover { color: hsl(var(--primary)); }
 .project-table .row-actions { text-align: right; white-space: nowrap; }
 .project-table .row-actions .detail-actions { justify-content: flex-end; flex-wrap: nowrap; }
 .project-table .row-actions button { width: fit-content; padding: 0 8px; }

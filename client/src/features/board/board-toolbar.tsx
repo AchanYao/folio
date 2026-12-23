@@ -44,6 +44,7 @@ export function BoardToolbar({
 }) {
   const language = useLanguage();
   const t = useTranslator();
+  const visibleProjects = projects.filter((item) => !item.archivedAt || item.id === projectId);
   const enabledTypes = taskTypes.filter((item) => item.enabled);
   const historicalDisabledTypes = taskTypes.filter((item) => !item.enabled && ((item.taskCount ?? 0) > 0 || item.id === taskTypeId));
 
@@ -65,9 +66,9 @@ export function BoardToolbar({
       ) : null}
       <Select aria-label={t("project")} value={projectId} onChange={(event) => onProject(event.target.value)}>
         <option value="">{t("allProjects")}</option>
-        {projects.map((project) => (
+        {visibleProjects.map((project) => (
           <option key={project.id} value={project.id}>
-            {projectOptionText(project.name, project.isDefault, t("defaultProjectMark"))}
+            {projectOptionText(project.name, project.isDefault, t("defaultProjectMark"), Boolean(project.archivedAt), t("archivedProjectMark"))}
           </option>
         ))}
       </Select>

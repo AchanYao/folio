@@ -385,6 +385,7 @@ describe("board start request", () => {
     return {
       id: "prj_1", name: "北窗", summary: "", defaultTemplateId: null, defaultConnectionId: null, defaultCwd: "",
       defaultModelCandidates: [], defaultPromptTemplate: "",
+      archivedAt: null,
       maxConcurrency: 1, worktreeBase: null, version: 0, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
       isDefault: false,
       worktreeEnabled: true,

@@ -27,7 +27,7 @@ import { parsePriorityFilter } from "../../priority.js";
 import { parseTaskTypeFilter } from "../../task-types.js";
 import { parseStartCustomization, parseWorkflowPatchBody } from "../../workflow-patch-parse.js";
 import { patchTaskWorkflow } from "../../domain/task-workflow.js";
-import { assertProjectDeletable, resolveTaskProject } from "../../default-project.js";
+import { assertProjectActive, assertProjectArchivable, assertProjectDeletable, resolveTaskProject } from "../../default-project.js";
 
 export { agentTemplateAudit, auditOriginOf } from "../../template-change.js";
 
@@ -57,7 +57,7 @@ export function createProject(store: FolioStore, body: Record<string, unknown>) 
     updated_at: now,
   };
   store.tasks.insertProject(row);
-  return store.tasks.getProject(row.id) ?? { ...row, version: 0 };
+  return store.tasks.getProject(row.id) ?? { ...row, version: 0, archived_at: null };
 }
 
 export async function updateProject(opts: AdminOptions, id: string, body: Record<string, unknown>) {
@@ -75,6 +75,10 @@ export async function updateProject(opts: AdminOptions, id: string, body: Record
   const defaultPromptTemplate = parseProjectPromptTemplate(body.defaultPromptTemplate);
   const expectedMaxConcurrency = parseExpectedMaxConcurrency(body.expectedMaxConcurrency);
   const requestedMaxConcurrency = body.maxConcurrency === undefined ? undefined : concurrencyOf(body.maxConcurrency);
+  if (body.archived !== undefined && typeof body.archived !== "boolean") {
+    throw httpError(400, "bad_field", "project.archived_boolean");
+  }
+  const archived = body.archived;
   const now = new Date().toISOString();
   const saved = store.transaction(() => {
     const fresh = store.tasks.getProject(id);
@@ -82,11 +86,17 @@ export async function updateProject(opts: AdminOptions, id: string, body: Record
     if (fresh.version !== expectedVersion) {
       throw httpError(409, "conflict", "project.version_conflict");
     }
+    if (archived === true) assertProjectArchivable(fresh.id);
     if (expectedMaxConcurrency !== undefined && fresh.max_concurrency !== expectedMaxConcurrency) {
       throw httpError(409, "conflict", "project.concurrency_conflict");
     }
     const defaultTemplateId = defaultTemplateIdInput === undefined ? undefined : verifyProjectRef(store, defaultTemplateIdInput, "template");
     const defaultConnectionId = defaultConnectionIdInput === undefined ? undefined : verifyProjectRef(store, defaultConnectionIdInput, "connection");
+    const archivedAt = archived === true
+      ? (fresh.archived_at ?? now)
+      : archived === false
+        ? null
+        : fresh.archived_at;
     store.tasks.updateProject(fresh.id, {
       name: name === undefined ? fresh.name : name,
       summary: summary === undefined ? fresh.summary : summary,
@@ -98,6 +108,7 @@ export async function updateProject(opts: AdminOptions, id: string, body: Record
       worktree_enabled: worktreeEnabled,
       default_model_candidates_json: defaultModelCandidates === undefined ? fresh.default_model_candidates_json : JSON.stringify(defaultModelCandidates),
       default_prompt_template: defaultPromptTemplate === undefined ? fresh.default_prompt_template : defaultPromptTemplate,
+      archived_at: archivedAt,
       updated_at: now,
     });
     const row = store.tasks.getProject(fresh.id);
@@ -165,6 +176,7 @@ export async function createTaskAndMaybeStart(opts: AdminOptions, actor: DeskAge
   }
   if (custom?.mode === "patches" && !optionalTaskTemplateId(body.templateId)) {
     const project = resolveTaskProject(opts.store, body.projectId);
+    assertProjectActive(project);
     if (!project?.default_template_id) {
       throw httpError(400, "no_template", "template.none_available");
     }

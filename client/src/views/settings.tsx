@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { Disclosure } from "@/components/ui/disclosure";
 import { notify, usePending } from "@/components/ui/feedback";
 import { Select } from "@/components/ui/select";
 import type { MetaDto } from "@shared/dto/common";
@@ -259,6 +260,8 @@ export function Settings({ meta, humanName, projects, connections = [], dispatch
   const describedBy = error ? `${hintId} ${errorId}` : hintId;
   const ruleDescribedBy = ruleError ? `${ruleHintId} ${ruleErrorId}` : ruleHintId;
   const freeDescribedBy = freeError ? `${showFreeHintId} ${showFreeErrorId}` : showFreeHintId;
+  const activeProjects = projects.filter((project) => !project.archivedAt);
+  const archivedProjects = projects.filter((project) => Boolean(project.archivedAt));
   return (
     <div className="settings-page">
       <header className="page-head">
@@ -359,9 +362,24 @@ export function Settings({ meta, humanName, projects, connections = [], dispatch
               <p className="field-label">{t("concurrencyLimit")}</p>
               <p className="field-hint">{t("concurrencyLimitHint")}</p>
             </div>
-            {projects.length === 0 ? <p className="settings-empty">{t("schedulingEmptyProjects")}</p> : projects.map((project) => (
-              <ProjectLimitEditor key={project.id} project={project} onSaved={onProjectsChanged} onExpired={onExpired} />
-            ))}
+            {projects.length === 0 ? <p className="settings-empty">{t("schedulingEmptyProjects")}</p> : (
+              <>
+                {activeProjects.map((project) => (
+                  <ProjectLimitEditor key={project.id} project={project} onSaved={onProjectsChanged} onExpired={onExpired} />
+                ))}
+                {archivedProjects.length > 0 ? (
+                  <Disclosure
+                    className="settings-archived-limits"
+                    summary={t("archivedProjectsDisclosure", archivedProjects.length)}
+                    meta={t("archivedProjectsSettingsMeta")}
+                  >
+                    {archivedProjects.map((project) => (
+                      <ProjectLimitEditor key={project.id} project={project} onSaved={onProjectsChanged} onExpired={onExpired} />
+                    ))}
+                  </Disclosure>
+                ) : null}
+              </>
+            )}
           </div>
         </div>
       </section>

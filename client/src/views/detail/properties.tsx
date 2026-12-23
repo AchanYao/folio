@@ -155,7 +155,13 @@ export function PropertiesPanel({
         <div className="split">
           <Field label={t("project")}>
             <Select name="projectId" value={projectEdit} onChange={(event) => setProjectEdit(event.target.value)}>
-              {projects.map((project) => <option key={project.id} value={project.id}>{projectOptionText(project.name, project.isDefault, t("defaultProjectMark"))}</option>)}
+              {projects
+                .filter((project) => !project.archivedAt || project.id === task.projectId || project.id === projectEdit)
+                .map((project) => (
+                  <option key={project.id} value={project.id}>
+                    {projectOptionText(project.name, project.isDefault, t("defaultProjectMark"), Boolean(project.archivedAt), t("archivedProjectMark"))}
+                  </option>
+                ))}
             </Select>
           </Field>
           {locked ? <p className="tiny">{t("completedWorkflowTasksCannotChange")}</p> : (

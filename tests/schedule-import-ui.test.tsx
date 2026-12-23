@@ -28,6 +28,7 @@ const counts = { backlog: 0, in_progress: 0, blocked: 0, awaiting_review: 0, don
 const project: ProjectDto = {
   id: "prj_follow", name: "跟进项目", summary: "", defaultTemplateId: null, defaultConnectionId: null, defaultCwd: "",
   defaultModelCandidates: [], defaultPromptTemplate: "",
+  archivedAt: null,
   maxConcurrency: 0, worktreeBase: null, worktreeEnabled: true, version: 0, createdAt: now, updatedAt: now, counts,
   isDefault: false,
 };

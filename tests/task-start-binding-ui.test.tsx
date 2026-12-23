@@ -30,6 +30,7 @@ function project(id: string, name: string, defaultTemplateId: string | null): Pr
   return {
     id, name, summary: "", defaultTemplateId, defaultConnectionId: null, defaultCwd: "",
     defaultModelCandidates: [], defaultPromptTemplate: "",
+    archivedAt: null,
     maxConcurrency: 0, worktreeBase: null, version: 0, createdAt, updatedAt: createdAt,
     isDefault: false,
     worktreeEnabled: true,

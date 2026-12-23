@@ -32,6 +32,7 @@ import { parseConnectionListQuery, presentAgentConnections } from "./connections
 import { queryAgentSchedules, queryAgentTasks, queryAgentTemplates } from "./list-projection.js";
 import { ingestFromBody } from "../../domain/events.js";
 import { buildInbox } from "../../domain/inbox.js";
+import { computeProjectInsights, parseIncludeArchivedFlag, parseInsightsParams } from "../../domain/insights.js";
 import { assertTaskNotClosed } from "../../domain/task-closure.js";
 import { migrateTaskTemplate, previewTaskTemplateMigration } from "../../domain/template-migration.js";
 import { migrateTemplateTasks } from "../../domain/template-batch-migration.js";
@@ -180,7 +181,17 @@ export async function callTool(
     throw httpError(403, "forbidden", "agent.tool_forbidden");
   }
   if (name === "get_inbox") return { items: buildInbox(opts.store, "en", { includeTranslations: false }) };
-  if (name === "list_projects") return { projects: presentProjects(opts.store, opts.store.tasks.listProjects()) };
+  if (name === "list_projects") {
+    const includeArchived = parseIncludeArchivedFlag(args.includeArchived, false);
+    return { projects: presentProjects(opts.store, opts.store.tasks.listProjects({ includeArchived })) };
+  }
+  if (name === "get_project_metrics") {
+    return computeProjectInsights(opts.store, parseInsightsParams({
+      days: args.days,
+      projectId: args.projectId,
+      includeArchived: args.includeArchived,
+    }));
+  }
   if (name === "list_task_types") return { taskTypes: opts.store.taskTypes.list().map(presentTaskType) };
   if (name === "create_task_type") return { taskType: presentTaskType(createTaskType(opts.store, args)) };
   if (name === "update_task_type") {

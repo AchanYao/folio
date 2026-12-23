@@ -100,6 +100,7 @@ function ImportPreview({
   const preview = importing.preview;
   const t = useTranslator();
   if (!preview) return null;
+  const activeProjects = projects.filter((project) => !project.archivedAt);
   const existing = preview.existingTask;
   return (
     <>
@@ -112,10 +113,10 @@ function ImportPreview({
             <span className="field-label">{t("project")}</span>
             <Select aria-label={t("scheduleSelectProject")} value={importing.projectId} onChange={(event) => onProject(event.target.value)}>
               <option value="">{t("scheduleChooseProject")}</option>
-              {projects.map((project) => <option key={project.id} value={project.id}>{projectOptionText(project.name, project.isDefault, t("defaultProjectMark"))}</option>)}
+              {activeProjects.map((project) => <option key={project.id} value={project.id}>{projectOptionText(project.name, project.isDefault, t("defaultProjectMark"))}</option>)}
             </Select>
           </label>
-          {projects.length === 0 ? <p className="note">{t("scheduleNoProjects")}</p> : null}
+          {activeProjects.length === 0 ? <p className="note">{t("scheduleNoProjects")}</p> : null}
           <label className="field">
             <span className="field-label">{t("title")}</span>
             <input aria-label={t("scheduleTaskTitle")} value={importing.title} onChange={(event) => onTitle(event.target.value)} />

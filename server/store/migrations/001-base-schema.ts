@@ -141,6 +141,8 @@ export const STAGE_INDEXES: Record<"workflow_stages" | "task_stages" | "stage_ru
     "CREATE INDEX IF NOT EXISTS idx_stage_runs_stage ON stage_runs(task_stage_id, attempt)",
     "CREATE INDEX IF NOT EXISTS idx_stage_runs_timer ON stage_runs(status, wake_at)",
     "CREATE INDEX IF NOT EXISTS idx_stage_runs_open_agent ON stage_runs(connection_id, paseo_endpoint_generation, paseo_agent_id)",
+    "CREATE INDEX IF NOT EXISTS idx_stage_runs_started_at ON stage_runs(started_at)",
+    "CREATE INDEX IF NOT EXISTS idx_stage_runs_rejected_at ON stage_runs(finished_at) WHERE status = 'rejected'",
   ],
 };
 
@@ -163,6 +165,7 @@ export function applyBaseSchema(db: Database.Database): void {
         default_model_candidates_json TEXT NOT NULL DEFAULT '[]',
         default_prompt_template TEXT NOT NULL DEFAULT '',
         version INTEGER NOT NULL DEFAULT 0,
+        archived_at TEXT DEFAULT NULL,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );

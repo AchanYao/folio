@@ -28,6 +28,7 @@ import { extractStageContextHeaders } from "./stage-attribution.js";
 import { parseConnectionListQuery, presentAgentConnections } from "./connections.js";
 import { queryAgentSchedules, queryAgentTasks, queryAgentTemplates } from "./list-projection.js";
 import { mountAgentDispatchRoutes } from "./dispatch-routes.js";
+import { mountAgentInsightsRoutes, parseAgentProjectsIncludeArchived } from "./insights.js";
 import { mountModelSwitchRoutes } from "../shared/model-switch.js";
 import { readSchedulingSettings, saveSchedulingSettings } from "../../scheduling-settings.js";
 import { declareFromAgent, eventStreamResponse, listEvents, readEventFilter, workflowActorFromAgent } from "../../task-event-http.js";
@@ -459,7 +460,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
 
   app.get("/api/agent/v1/projects", (c) => {
     requireAdmin(c);
-    return c.json({ projects: presentProjects(opts.store, opts.store.tasks.listProjects()) });
+    return c.json({ projects: presentProjects(opts.store, opts.store.tasks.listProjects({ includeArchived: parseAgentProjectsIncludeArchived(c.req.query("includeArchived")) })) });
   });
 
   app.get("/api/agent/v1/task-types", (c) => {
@@ -692,6 +693,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     return { actorType: "agent", actorName: actor.name, actorTokenId: actor.tokenId, entry: "admin_rest" };
   });
   mountAgentDispatchRoutes(app, opts);
+  mountAgentInsightsRoutes(app, opts);
   mountAgentMcp(app, opts);
 }
 

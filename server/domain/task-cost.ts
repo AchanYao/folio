@@ -6,9 +6,9 @@ import type { StageRunRow } from "../store/stage-runs.js";
 import type { TaskRow } from "../store/tasks.js";
 
 const totals = ["inputTokens", "cachedInputTokens", "outputTokens", "totalCostUsd"] as const;
-type TotalField = (typeof totals)[number];
+export type UsageTotalField = (typeof totals)[number];
 
-type UsageSegment = {
+export type UsageSegment = {
   paseoAgentId: string;
   endpoint: string;
   segmentSeq: number;
@@ -18,7 +18,7 @@ type UsageSegment = {
   snapshotUpdatedAt: string | null;
   observedAt: string | null;
   /** Previous range totals. Subtract only while the new counters continue that range. */
-  carry?: Partial<Pick<AgentUsageDto, TotalField>> | null;
+  carry?: Partial<Pick<AgentUsageDto, UsageTotalField>> | null;
   openedScopeKey?: string | null;
   usageScopeKey?: string | null;
 };
@@ -27,9 +27,18 @@ type UsageHistory = { usage_segments: UsageSegment[] };
 type CostRun = Pick<StageRunRow, "id" | "kind" | "status" | "task_stage_id" | "started_at" | "finished_at" | "usage_json">;
 type CostTask = Pick<TaskRow, "current_run_id" | "completed_at" | "closed_at" | "auto_reject_count" | "max_rejects">;
 
-function readUsage(json: string | null | undefined): UsageSegment[] {
+export function readUsageSegments(json: string | null | undefined): UsageSegment[] {
   if (!json) return [];
-  return (JSON.parse(json) as UsageHistory).usage_segments;
+  try {
+    const parsed = JSON.parse(json) as Partial<UsageHistory> | null;
+    return Array.isArray(parsed?.usage_segments) ? parsed.usage_segments : [];
+  } catch {
+    return [];
+  }
+}
+
+function readUsage(json: string | null | undefined): UsageSegment[] {
+  return readUsageSegments(json);
 }
 
 export function reuseUsageBaseline(
@@ -138,14 +147,14 @@ export function openUsageRange(run: Pick<StageRunRow, "paseo_agent_id" | "connec
   return JSON.stringify({ usage_segments: segments } satisfies UsageHistory);
 }
 
-function carryFrom(latest: AgentUsageDto | null | undefined): Partial<Pick<AgentUsageDto, TotalField>> | null {
+function carryFrom(latest: AgentUsageDto | null | undefined): Partial<Pick<AgentUsageDto, UsageTotalField>> | null {
   if (!latest) return null;
-  const carry: Partial<Pick<AgentUsageDto, TotalField>> = {};
+  const carry: Partial<Pick<AgentUsageDto, UsageTotalField>> = {};
   for (const key of totals) if (latest[key] != null) carry[key] = latest[key];
   return totals.some((key) => carry[key] != null) ? carry : null;
 }
 
-function netUsage(segment: UsageSegment, key: TotalField): number | null {
+function netUsage(segment: UsageSegment, key: UsageTotalField): number | null {
   const latest = segment.latest?.[key];
   if (latest == null) return null;
   const baseline = segment.baseline?.[key];
@@ -186,7 +195,20 @@ export function stageRunUsage(run: StageRunRow): StageRunUsageDto | null {
   return summarizeRun(readUsage(run.usage_json));
 }
 
-function taskTotal(sessions: Iterable<UsageSegment[]>, key: TotalField): number | null {
+export function latestContextWindowRatio(segments: readonly UsageSegment[]): number | null {
+  let context: AgentUsageDto | null = null;
+  for (const segment of segments) {
+    if (segment.latest?.contextWindowUsedTokens != null || segment.latest?.contextWindowMaxTokens != null) {
+      context = segment.latest;
+    }
+  }
+  const used = context?.contextWindowUsedTokens ?? null;
+  const max = context?.contextWindowMaxTokens ?? null;
+  if (used == null || max == null || !Number.isFinite(used) || !Number.isFinite(max) || max <= 0) return null;
+  return used / max;
+}
+
+export function sumUsageSessions(sessions: Iterable<UsageSegment[]>, key: UsageTotalField): number | null {
   let sum: number | null = null;
   for (const segments of sessions) {
     // One missing baseline for this counter makes per-run addition unsafe for the entire session.
@@ -199,6 +221,10 @@ function taskTotal(sessions: Iterable<UsageSegment[]>, key: TotalField): number 
     if (subtotal !== null) sum = sum === null ? subtotal : sum + subtotal;
   }
   return sum;
+}
+
+function taskTotal(sessions: Iterable<UsageSegment[]>, key: UsageTotalField): number | null {
+  return sumUsageSessions(sessions, key);
 }
 
 export function summarizeTaskCost(

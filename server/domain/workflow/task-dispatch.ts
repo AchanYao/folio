@@ -1,6 +1,7 @@
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import { renderError, renderErrorHint } from "@shared/errors.js";
 import { newId } from "../../crypto.js";
+import { assertProjectActive } from "../../default-project.js";
 import { ExternalHttpError, HttpError, httpError } from "../../errors.js";
 import { AGENT_LANGUAGE, errorBody } from "../../i18n.js";
 import { emitFolioEvent, publishComment } from "../../events/bus.js";
@@ -193,6 +194,7 @@ export class TaskDispatchFlow {
     if (request.projectId === DEFAULT_PROJECT_ID) throw httpError(400, "bad_field", "workflow.dispatch_route_default");
     const target = store.tasks.getProject(request.projectId);
     if (!target) throw httpError(400, "bad_project", "project.not_found");
+    assertProjectActive(target);
     const templateId = request.templateId ?? target.default_template_id;
     if (!templateId) throw httpError(400, "no_template", "template.none_available");
     const { template, stages: templateStages } = store.workflow.requireTaskTemplate(templateId);
@@ -249,6 +251,7 @@ export class TaskDispatchFlow {
     const { store } = this;
     const target = request.projectId ? store.tasks.getProject(request.projectId) : store.tasks.getProject(task.project_id);
     if (!target) throw httpError(400, "bad_project", "project.not_found");
+    assertProjectActive(target);
     if (target.id !== task.project_id) this.assertExternalIdentityFree(task, target.id);
     const offset = stage.position + 1;
     const projectModels = projectDefaultModelCandidates(target);
@@ -483,6 +486,7 @@ export class TaskDispatchFlow {
     const { store } = this;
     const project = spec.projectId ? store.tasks.getProject(spec.projectId) : store.tasks.getProject(task.project_id);
     if (!project) throw httpError(400, "bad_project", "project.not_found");
+    assertProjectActive(project);
     let templateId = spec.templateId;
     let templateStages: WorkflowStageRow[] | null = null;
     let directRun = false;

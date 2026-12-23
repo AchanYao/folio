@@ -234,7 +234,13 @@ export function Events({
             <Field label={t("eventDefaultProject")}>
               <Select value={draft.defaultProjectId} onChange={(event) => setDraft({ ...draft, defaultProjectId: event.target.value })}>
                 <option value="">{t("none")}</option>
-                {projects.map((item) => <option key={item.id} value={item.id}>{projectOptionText(item.name, item.isDefault, t("defaultProjectMark"))}</option>)}
+                {projects
+                  .filter((item) => !item.archivedAt || item.id === draft.defaultProjectId)
+                  .map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {projectOptionText(item.name, item.isDefault, t("defaultProjectMark"), Boolean(item.archivedAt), t("archivedProjectMark"))}
+                    </option>
+                  ))}
               </Select>
             </Field>
             <Field label={t("defaultTemplate")}>
@@ -268,7 +274,13 @@ export function Events({
                 <Field label={t("eventTargetProject")}>
                   <Select value={rule.projectId} onChange={(event) => updateRule(setDraft, rule.key, { projectId: event.target.value })}>
                     <option value="">{t("eventUseSourceDefault")}</option>
-                    {projects.map((item) => <option key={item.id} value={item.id}>{projectOptionText(item.name, item.isDefault, t("defaultProjectMark"))}</option>)}
+                    {projects
+                      .filter((item) => !item.archivedAt || item.id === rule.projectId)
+                      .map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {projectOptionText(item.name, item.isDefault, t("defaultProjectMark"), Boolean(item.archivedAt), t("archivedProjectMark"))}
+                        </option>
+                      ))}
                   </Select>
                 </Field>
                 <Field label={t("eventTargetTemplate")}>
@@ -504,7 +516,7 @@ function IngestForm({
           <Field label={t("project")}>
             <Select name="projectId" defaultValue="">
               <option value="">{t("eventFromRuleOrSource")}</option>
-              {projects.map((item) => <option key={item.id} value={item.id}>{projectOptionText(item.name, item.isDefault, t("defaultProjectMark"))}</option>)}
+              {projects.filter((item) => !item.archivedAt).map((item) => <option key={item.id} value={item.id}>{projectOptionText(item.name, item.isDefault, t("defaultProjectMark"))}</option>)}
             </Select>
           </Field>
           <Field label={t("eventTemplate")}>

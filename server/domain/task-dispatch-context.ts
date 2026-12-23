@@ -15,7 +15,7 @@ export function dispatchContext(store: FolioStore, connectionStatus: (connection
   const templates = store.templates.listWorkflowTemplates();
   const templateNames = new Map(templates.map((template) => [template.id, template.name]));
   return {
-    projects: store.tasks.listProjects().map((project) => ({
+    projects: store.tasks.listProjects({ includeArchived: false }).map((project) => ({
       id: project.id,
       name: project.name,
       summary: project.summary,

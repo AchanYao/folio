@@ -91,6 +91,7 @@ function project(): ProjectDto {
     defaultCwd: "",
     defaultModelCandidates: [],
     defaultPromptTemplate: "",
+    archivedAt: null,
     maxConcurrency: 0,
     isDefault: false,
     worktreeBase: null,
@@ -239,13 +240,25 @@ describe("dashboard resources", () => {
       const { pathname } = new URL(path, window.location.origin);
       if (pathname === "/api/event-sources") return Response.json({ sources: [] });
       if (pathname === "/api/schedules") return Response.json({ hosts: [] });
+      if (pathname === "/api/insights") {
+        return Response.json({
+          window: { days: 30, from: "2026-11-23T00:00:00.000Z", to: "2026-12-23T00:00:00.000Z" },
+          scope: { projectId: null, projectName: null, includeArchived: false, projectCount: 0, activeProjectCount: 0, archivedProjectCount: 0 },
+          throughput: { createdCount: 0, completedCount: 0, closedCount: 0, terminalCount: 0, closeRate: null, currentActiveCount: 0 },
+          cycle: { wallClockMs: { medianMs: null, p90Ms: null, sampleSize: 0 }, activeRunMs: { medianMs: null, p90Ms: null, sampleSize: 0 }, flowEfficiency: { median: null, p25: null, sampleSize: 0 } },
+          quality: { workflowCompletedCount: 0, firstPassCount: 0, firstPassRate: null, avgRejectsPerCompletedTask: null, windowRejectCount: 0, windowRejectedTaskCount: 0, rejectionsByStage: [] },
+          telemetry: { totalAgentRuns: 0, tokenReportedRuns: 0, costReportedRuns: 0, contextReportedRuns: 0, tokenCoverageRate: null, costCoverageRate: null, contextCoverageRate: null, inputTokens: null, cachedInputTokens: null, outputTokens: null, totalCostUsd: null, contextRatioMedian: null, contextRatioMax: null },
+          modelSwitches: { totalEvents: 0, switchedCount: 0, skippedCount: 0, failedCount: 0, runsWithFallbackCount: 0, retentionLimit: 500, truncated: false, byReason: [], byProvider: [] },
+          projects: [],
+        });
+      }
       return resourceResponse(pathname);
     });
     mount(<App />);
     await tick();
 
     const destinations = [
-      ["/", "总览", "Overview"], ["/tasks", "任务", "Tasks"], ["/templates", "流程模板", "Workflow templates"],
+      ["/", "总览", "Overview"], ["/tasks", "任务", "Tasks"], ["/insights", "质量度量", "Insights"], ["/templates", "流程模板", "Workflow templates"],
       ["/events", "外部事件", "External events"], ["/schedules", "定时任务", "Schedules"],
       ["/model-switch", "自动切模型", "Model switch"], ["/hosts", "宿主机", "Hosts"],
     ] as const;

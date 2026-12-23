@@ -1,10 +1,12 @@
 import type { ConnectionDto, ModelCandidate } from "@shared/dto/connection";
 import type { ProjectDto } from "@shared/dto/task";
 import type { SchedulingPolicy } from "@shared/vocab";
+import { TASK_STATUSES } from "@shared/vocab";
 import type { WorkflowTemplateDto } from "@shared/dto/workflow";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { display, message, type DisplayText } from "@/lib/messages";
 import { notify, usePending } from "@/components/ui/feedback";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Disclosure } from "@/components/ui/disclosure";
@@ -75,32 +77,23 @@ export function ProjectEditor({
   const catalogSeq = useRef(0);
   const previousCatalogConnection = useRef<string | null>(null);
   const keepCwd = useRef(true);
+  const projectId = project?.id;
+  const projectRef = useRef(project);
+  projectRef.current = project;
   useEffect(() => {
+    const current = projectRef.current;
     setError(null);
-  }, [project?.id]);
-  useEffect(() => {
-    setTemplateId(project?.defaultTemplateId ?? "");
-  }, [project?.id, project?.defaultTemplateId]);
-  useEffect(() => {
-    setConnectionId(project?.defaultConnectionId ?? "");
-    setDefaultCwd(project?.defaultCwd ?? "");
-    setModelCandidates(project?.defaultModelCandidates ?? []);
-    setDefaultPromptTemplate(project?.defaultPromptTemplate ?? "");
-    setWorktreeBase(project?.worktreeBase ?? "");
-    setWorktreeEnabled(project?.worktreeEnabled !== false);
+    setTemplateId(current?.defaultTemplateId ?? "");
+    setConnectionId(current?.defaultConnectionId ?? "");
+    setDefaultCwd(current?.defaultCwd ?? "");
+    setModelCandidates(current?.defaultModelCandidates ?? []);
+    setDefaultPromptTemplate(current?.defaultPromptTemplate ?? "");
+    setWorktreeBase(current?.worktreeBase ?? "");
+    setWorktreeEnabled(current?.worktreeEnabled !== false);
     worktreeBaseTouched.current = false;
     worktreeEnabledTouched.current = false;
     keepCwd.current = true;
-  }, [
-    project?.id,
-    project?.defaultConnectionId,
-    project?.defaultCwd,
-    project?.defaultModelCandidates,
-    project?.defaultPromptTemplate,
-    project?.worktreeBase,
-    project?.worktreeEnabled,
-  ]);
-  const projectId = project?.id;
+  }, [projectId]);
   const connectionsRef = useRef(connections);
   connectionsRef.current = connections;
   useEffect(() => {
@@ -199,6 +192,27 @@ export function ProjectEditor({
       }
     } finally { op.end(); }
   }
+  async function toggleArchive() {
+    if (!project || project.isDefault || !op.begin()) return;
+    setError(null);
+    const nextArchived = !project.archivedAt;
+    try {
+      await api.request(`/api/projects/${project.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ version: project.version, archived: nextArchived }),
+      });
+      notify(nextArchived ? message("projectArchivedToast", project.name) : message("projectRestoredToast", project.name));
+      onSaved();
+    } catch (err) {
+      setError(errorText(err));
+      if (err instanceof ApiError && err.status === 409) {
+        onRefresh?.();
+      }
+    } finally { op.end(); }
+  }
+  const projectTaskTotal = project
+    ? TASK_STATUSES.reduce((sum, status) => sum + project.counts[status], 0)
+    : 0;
   useEffect(() => {
     if (!error) return;
     (actionsRef.current ?? errorRef.current)?.scrollIntoView?.({ block: "nearest" });
@@ -218,6 +232,12 @@ export function ProjectEditor({
     >
       {project ? (
         <form className="form-grid" onSubmit={submit}>
+          {project.archivedAt ? (
+            <div className="project-editor-status">
+              <Badge tone="neutral">{t("archivedBadge")}</Badge>
+              <span className="tiny">{t("archivedProjectArchivedOn", project.archivedAt.slice(0, 10))}</span>
+            </div>
+          ) : null}
           <ConstraintField label={t("name")}><input name="name" required defaultValue={project.name} /></ConstraintField>
           <Field label={t("summary")}><input name="summary" defaultValue={project.summary} /></Field>
           <Field label={t("defaultPaseoConnection")}>
@@ -296,8 +316,22 @@ export function ProjectEditor({
           {error ? <p ref={errorRef} className="note bad" role="alert">{display(error, language)}</p> : null}
           <div ref={actionsRef} className="detail-actions">
             <Button type="submit" disabled={op.pending}>{op.pending ? t("saving") : t("saveProject")}</Button>
-            {project.isDefault ? <p className="tiny ml-auto">{t("defaultProjectProtected")}</p> : (
-              <Button disabled={op.pending} ref={deleteButtonRef} type="button" variant="quiet-danger" size="sm" className="ml-auto" onClick={(event) => onRequestDelete(project, event.currentTarget)}>{t("deleteProject")}</Button>
+            {project.isDefault ? null : (
+              <Button type="button" variant="outline" disabled={op.pending} onClick={() => { void toggleArchive(); }}>
+                {!project.archivedAt ? t("archiveProject") : t("restoreProject")}
+              </Button>
+            )}
+          </div>
+          <div className="project-editor-danger">
+            {project.isDefault ? (
+              <p className="tiny">{t("defaultProjectProtected")}</p>
+            ) : (
+              <>
+                <p className="tiny">{t("projectDangerZoneHint", projectTaskTotal)}</p>
+                <Button disabled={op.pending} ref={deleteButtonRef} type="button" variant="quiet-danger" size="sm" onClick={(event) => onRequestDelete(project, event.currentTarget)}>
+                  {t("deleteProject")}
+                </Button>
+              </>
             )}
           </div>
         </form>

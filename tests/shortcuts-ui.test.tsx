@@ -27,6 +27,7 @@ const project: ProjectDto = {
   defaultCwd: "/tmp/folio",
   defaultModelCandidates: [],
   defaultPromptTemplate: "",
+  archivedAt: null,
   worktreeEnabled: true,
   worktreeBase: null,
   maxConcurrency: 2,

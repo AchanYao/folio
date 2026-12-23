@@ -238,6 +238,7 @@ function projectFixture(): ProjectDto {
   return {
     id: "prj_1", name: "Folio", summary: "", defaultTemplateId: "tpl_a", defaultConnectionId: null, defaultCwd: "/repo",
     defaultModelCandidates: [], defaultPromptTemplate: "",
+    archivedAt: null,
     maxConcurrency: 0, worktreeEnabled: true, worktreeBase: null, version: 0, createdAt: "2026-12-07T00:00:00.000Z", updatedAt: "2026-12-07T00:00:00.000Z",
     isDefault: false,
     counts: Object.fromEntries(TASK_STATUSES.map((status) => [status, 0])) as ProjectDto["counts"],

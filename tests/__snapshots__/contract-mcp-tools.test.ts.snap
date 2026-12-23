@@ -22,6 +22,7 @@ exports[`mcp tool contract > snapshots tool names for each real actor and condit
     "get_inbox",
     "get_linked_task",
     "get_model_switch_config",
+    "get_project_metrics",
     "get_scheduling_settings",
     "get_setup_context",
     "get_stage_runs",

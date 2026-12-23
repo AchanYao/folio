@@ -82,6 +82,7 @@ export function projectForDirectory(projects: readonly ProjectDto[], connectionI
   if (!target) return null;
   let best: { project: ProjectDto; length: number } | null = null;
   for (const project of projects) {
+    if (project.archivedAt) continue;
     if (project.defaultConnectionId !== connectionId) continue;
     const dir = normalizeDirectory(project.defaultCwd);
     if (!dir) continue;

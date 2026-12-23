@@ -1,7 +1,7 @@
 import { newId } from "../../crypto.js";
 import type { FolioStore } from "../../store/index.js";
 import type { TaskRow } from "../../store/tasks.js";
-import { resolveTaskProject } from "../../default-project.js";
+import { assertProjectActive, resolveTaskProject } from "../../default-project.js";
 import { httpError } from "../../errors.js";
 import { parseStatus, text } from "../../http/validate.js";
 import { priorityForCreate, priorityForPatch } from "../../priority.js";
@@ -51,6 +51,7 @@ export type TaskWriteDeps = {
 /** One atomic create: validate, insert the row, record「建立了任务。」, and refresh the project timestamp. */
 export function createTask(store: FolioStore, actor: TaskWriteActor, body: Record<string, unknown>): TaskRow {
   const project = resolveTaskProject(store, body.projectId);
+  assertProjectActive(project);
   const status = body.status ? parseStatus(body.status, "patch") : undefined;
   const now = new Date().toISOString();
   const taskTypeId = taskTypeForCreate(store, body.taskTypeId);
@@ -109,6 +110,11 @@ export async function updateTask(deps: TaskWriteDeps, actor: TaskWriteActor, id:
     const nextProjectId = body.projectId === undefined ? undefined : text(body.projectId, "项目", 1, 80);
     const hasStages = store.workflow.taskHasStages(current.id);
     const projectChanged = nextProjectId !== undefined && nextProjectId !== current.project_id;
+    if (projectChanged && nextProjectId !== undefined) {
+      const targetProject = store.tasks.getProject(nextProjectId);
+      if (!targetProject) throw httpError(400, "bad_project", "project.not_found");
+      assertProjectActive(targetProject);
+    }
     if (hasStages && projectChanged && body.keepBoundWorkflow !== true) {
       throw httpError(409, "workflow_project_locked", "workflow.project_locked");
     }
