@@ -184,11 +184,11 @@ test("EOF and Ctrl+C do not install", () => {
 test("the prompt releases the lock and a yes rechecks before installing", () => {
   const terminal: PaseoTerminal = { ask: () => {
     expect(provisionWindowsPaseo({
-      env: { ...env, FOLIO_INSTALL_PASEO: "1", FOLIO_INSTALL_DIR: path.join(root, "second") }, run, terminal: noConsole,
+      env: { ...env, FOLIO_INSTALL_PASEO: "1", FOLIO_INSTALL_DIR: path.join(root, "second") }, run, nodeVersion: "24.0.0", terminal: noConsole,
     }).state).toBe("installed-cli");
     return { kind: "line", text: "y" };
   } };
-  expect(provisionWindowsPaseo({ env, run, terminal }).state).toBe("present");
+  expect(provisionWindowsPaseo({ env, run, nodeVersion: "24.0.0", terminal }).state).toBe("present");
   expect(calls.filter((line) => /"install"/.test(line))).toHaveLength(1);
 });
 

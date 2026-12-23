@@ -23,6 +23,10 @@ function Assert-Folio([bool]$condition, [string]$message) {
   if (-not $condition) { throw $message }
 }
 
+function Write-FolioStep([string]$label) {
+  Write-Host ("[windows-install {0}] {1}" -f (Get-Date -Format 'HH:mm:ss'), $label)
+}
+
 function Get-Sha256([string]$text) {
   $sha = [Security.Cryptography.SHA256]::Create()
   try { return [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($text))).Replace('-', '').ToLowerInvariant() }
@@ -279,6 +283,7 @@ server.listen(0, '127.0.0.1', () => writeFileSync('fixture-port', String(server.
   $legacyWrapper = Join-Path $env:FOLIO_BIN_DIR 'folioctl.cmd'
   [IO.File]::WriteAllText($legacyWrapper, $legacyBody)
   $legacyHash = (Get-FileHash -LiteralPath $legacyWrapper).Hash
+  Write-FolioStep 'first install with PATH conflict and legacy folioctl.cmd'
   $installOutput = @(Invoke-FolioInstall *>&1 | ForEach-Object { if ($null -ne $_) { $_.ToString() } }) -join "`n"
   Assert-Folio (([IO.File]::ReadAllText($requestLog)).Contains('/AchanYao/folio/archive/refs/tags/v0.2.0.tar.gz')) 'Default install did not follow /releases/latest redirect to the release tag.'
   $expectedCommand = Join-Path $env:FOLIO_BIN_DIR 'folio.cmd'
@@ -304,6 +309,7 @@ server.listen(0, '127.0.0.1', () => writeFileSync('fixture-port', String(server.
   if (-not $VerifyUserPath) {
     Assert-Folio ($pathBefore -ceq [Environment]::GetEnvironmentVariable('Path', 'User')) 'User PATH changed with the skip flag.'
   }
+  Write-FolioStep 'first install checks passed; testing repeat install fallback to main'
   $v2Hash = (Get-FileHash -LiteralPath $launcher).Hash
   $env:FOLIO_RELEASES_LATEST_URL = "$fixtureOrigin/latest-empty"
   Invoke-FolioInstall
@@ -326,6 +332,7 @@ server.listen(0, '127.0.0.1', () => writeFileSync('fixture-port', String(server.
     Assert-Folio (-not (Test-Path -LiteralPath (Join-Path $env:DESK_DATA_DIR 'desk.sqlite'))) 'A port conflict opened the daily database.'
   } finally { $occupied.Stop() }
 
+  Write-FolioStep 'starting site and verifying health/passphrase/login'
   folio start
   Assert-Folio ($LASTEXITCODE -eq 0) 'PowerShell start failed.'
   & $env:ComSpec /d /c 'folio status'
@@ -341,6 +348,7 @@ server.listen(0, '127.0.0.1', () => writeFileSync('fixture-port', String(server.
   $null = $passphrase | folio passphrase set --stdin
   Assert-Folio ($LASTEXITCODE -eq 0) 'Could not set a private site passphrase.'
   $null = Connect-Folio $origin $passphrase
+  Write-FolioStep 'testing failed upgrade rollback with missing source'
   $oldRelease = [IO.File]::ReadAllText($current)
   # Seed the exact old pair and prove a failed upgrade leaves it untouched.
   [IO.File]::WriteAllText($launcher, $v1Text)
@@ -356,6 +364,7 @@ server.listen(0, '127.0.0.1', () => writeFileSync('fixture-port', String(server.
 
   # Deny delete while allowing the installer to check the exact wrapper bytes.
   # A failed cleanup after publication must restore both the pointer and v1.
+  Write-FolioStep 'testing held legacy wrapper cleanup rollback'
   $held = [IO.File]::Open($legacyWrapper, 'Open', 'Read', 'Read')
   try {
     $failure = $null
@@ -366,6 +375,7 @@ server.listen(0, '127.0.0.1', () => writeFileSync('fixture-port', String(server.
       (Get-FileHash -LiteralPath $legacyWrapper).Hash -eq $legacyHash) 'Failed cleanup did not restore the old installation.'
   } finally { $held.Dispose() }
 
+  Write-FolioStep 'testing v1-to-v2 launcher upgrade'
   Invoke-FolioInstall
   Assert-Folio ($oldRelease -ne [IO.File]::ReadAllText($current)) 'Successful upgrade did not switch the pointer.'
   Assert-Folio ([Convert]::ToBase64String([IO.File]::ReadAllBytes($launcher)) -ceq
@@ -380,11 +390,13 @@ server.listen(0, '127.0.0.1', () => writeFileSync('fixture-port', String(server.
   $v2Hash = (Get-FileHash -LiteralPath $launcher).Hash
   # v1 was observed and its wrapper was removed. A later run must not adopt a
   # new third-party wrapper that happens to have the exact legacy bytes.
+  Write-FolioStep 'testing repeat upgrade preserves third-party wrapper'
   [IO.File]::WriteAllText($legacyWrapper, $legacyBody)
   Invoke-FolioInstall
   Assert-Folio ($v2Hash -eq (Get-FileHash -LiteralPath $launcher).Hash -and
     (Get-FileHash -LiteralPath $legacyWrapper).Hash -eq $legacyHash) 'A repeated upgrade changed the v2 launcher or adopted the third-party wrapper.'
   [IO.File]::Delete($legacyWrapper)
+  Write-FolioStep 'testing cmd stop/start and PowerShell stop'
   & $env:ComSpec /d /c 'folio stop'
   Assert-Folio ($LASTEXITCODE -eq 0) 'cmd stop failed.'
   folio status | Out-Null
@@ -396,6 +408,7 @@ server.listen(0, '127.0.0.1', () => writeFileSync('fixture-port', String(server.
   folio stop
   Assert-Folio ($LASTEXITCODE -eq 0) 'PowerShell stop failed.'
 
+  Write-FolioStep 'testing failed install preserves active release'
   $active = [IO.File]::ReadAllText($current)
   $activeLauncher = (Get-FileHash -LiteralPath $launcher).Hash
   $env:FOLIO_SOURCE_DIR = Join-Path $root 'missing-source'

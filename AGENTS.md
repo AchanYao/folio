@@ -4,7 +4,7 @@ Repo constraints and pointers for **Folio（案牍）** (global rules: agent's g
 
 ## Runtime & Commands
 
-- **Node**: lockfile intersection (`24`, `>=22.14 <23`, or `>=26`; not `23`/`25`).
+- **Node**: `24`, `>=22.14 <23` (`better-sqlite3` 13 needs Node-API 10), or `>=26`; not `23`/`25`.
 - **Imports**: `.js` extensions in `server/`, `shared/`, `cli/`, `tests/`; omit in `client/src/`.
 - **Checks**: `npx vitest run <file>`, `npm run check:arch`; finish non-trivial changes with `npm run check` (scripts in [package.json](package.json)).
 

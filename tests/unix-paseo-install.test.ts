@@ -3,11 +3,12 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sy
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { type PaseoTerminal, PaseoPromptInterrupted } from "../cli/paseo-setup.js";
+import { nodeSupportsPaseoCli, type PaseoTerminal, PaseoPromptInterrupted } from "../cli/paseo-setup.js";
 import { provisionUnixPaseo, type UnixCommandRunner } from "../cli/unix-paseo-install.js";
 
 const source = path.resolve(import.meta.dirname, "..");
 const hostDesktop = ["/Applications/Paseo.app", "/opt/Paseo", "/usr/bin/Paseo"].some((file) => existsSync(file));
+const hostSupportsPaseoCli = nodeSupportsPaseoCli(process.versions.node);
 const noConsole: PaseoTerminal = { ask: () => ({ kind: "unavailable" }) };
 
 let root: string;
@@ -338,10 +339,17 @@ test.skipIf(hostDesktop)("real terminal: the controlling terminal, not stdin, de
   expect(readFileSync(path.join(root, "npm-log"), "utf8")).not.toContain("install -g");
   rmSync(path.join(root, "npm-log"));
   const accepted = runCli({ mode: "pty", answer: "  YES \n" });
-  expect(accepted.status, accepted.stdout).toBe(0);
-  expect(accepted.stdout).toContain("Installed the official Paseo CLI");
-  expect(accepted.stdout).toContain(path.join(prefix, "bin"));
-  expect(readFileSync(path.join(root, "npm-log"), "utf8")).toContain("install -g");
+  if (hostSupportsPaseoCli) {
+    expect(accepted.status, accepted.stdout).toBe(0);
+    expect(accepted.stdout).toContain("Installed the official Paseo CLI");
+    expect(accepted.stdout).toContain(path.join(prefix, "bin"));
+    expect(readFileSync(path.join(root, "npm-log"), "utf8")).toContain("install -g");
+  } else {
+    expect(accepted.status, accepted.stdout + accepted.stderr).toBe(1);
+    expect(accepted.stdout + accepted.stderr).toContain("paseo-install");
+    expect(accepted.stdout + accepted.stderr).toContain("22.16+");
+    expect(readFileSync(path.join(root, "npm-log"), "utf8")).not.toContain("install -g");
+  }
   expect(accepted.stdout).not.toContain("leak-token");
 }, 25_000);
 
@@ -353,10 +361,17 @@ test.skipIf(hostDesktop)("real terminal: Ctrl+C cancels without installing", () 
 
 test.skipIf(hostDesktop)("FOLIO_INSTALL_PASEO=1 installs without a terminal", () => {
   const outcome = runCli({ mode: "setsid", stdin: "n\n", env: { FOLIO_INSTALL_PASEO: "1" } });
-  expect(outcome.status, outcome.stderr).toBe(0);
-  expect(outcome.stdout).toContain("Installed the official Paseo CLI");
+  if (hostSupportsPaseoCli) {
+    expect(outcome.status, outcome.stderr).toBe(0);
+    expect(outcome.stdout).toContain("Installed the official Paseo CLI");
+    expect(readFileSync(path.join(root, "npm-log"), "utf8")).toContain("install -g");
+  } else {
+    expect(outcome.status, outcome.stdout + outcome.stderr).toBe(1);
+    expect(outcome.stdout + outcome.stderr).toContain("paseo-install");
+    expect(outcome.stdout + outcome.stderr).toContain("22.16+");
+    expect(readFileSync(path.join(root, "npm-log"), "utf8")).not.toContain("install -g");
+  }
   expect(outcome.stdout).not.toContain("[y/N]");
-  expect(readFileSync(path.join(root, "npm-log"), "utf8")).toContain("install -g");
   expect(readFileSync(path.join(root, "npm-log"), "utf8")).not.toContain("leaked");
 }, 25_000);
 

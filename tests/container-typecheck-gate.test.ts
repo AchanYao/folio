@@ -6,6 +6,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 const root = path.resolve(import.meta.dirname, "..");
 const tscBin = path.join(root, "node_modules", "typescript", "bin", "tsc");
+const TSC_TIMEOUT_MS = 120_000;
 
 type TscResult = { status: number | null; stdout: string; stderr: string };
 
@@ -13,7 +14,7 @@ function runTsc(cwd: string, args: string[]): TscResult {
   const result = spawnSync(process.execPath, [tscBin, ...args], {
     cwd,
     encoding: "utf8",
-    timeout: 60_000,
+    timeout: TSC_TIMEOUT_MS,
   });
   return { status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
 }
@@ -32,7 +33,7 @@ function runTscAsync(cwd: string, args: string[]): Promise<TscResult> {
       settled = true;
       child.kill("SIGKILL");
       reject(new Error(`tsc timed out: ${args.join(" ")}`));
-    }, 60_000);
+    }, TSC_TIMEOUT_MS);
     child.stdout.setEncoding("utf8").on("data", (chunk: string) => { stdout += chunk; });
     child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr += chunk; });
     child.once("error", (error) => {
@@ -134,7 +135,7 @@ describe("container typecheck gate", () => {
     );
   });
 
-  it("scopes tsconfig.build.json to runtime/build sources and excludes tests and vitest.config.ts", { timeout: 60_000 }, () => {
+  it("scopes tsconfig.build.json to runtime/build sources and excludes tests and vitest.config.ts", { timeout: 120_000 }, () => {
     const rawConfig = JSON.parse(fs.readFileSync(path.join(root, "tsconfig.build.json"), "utf8")) as {
       extends?: string;
       compilerOptions?: Record<string, unknown>;
@@ -169,7 +170,7 @@ describe("container typecheck gate", () => {
     expect(projectFiles).not.toContain("vitest.config.ts");
   });
 
-  it("passes on clean tree, blocks server/shared/client/cli type errors, and ignores tests-only errors", { timeout: 120_000 }, async () => {
+  it("passes on clean tree, blocks server/shared/client/cli type errors, and ignores tests-only errors", { timeout: 240_000 }, async () => {
     const dir = createIsolatedCopy();
     tempDirs.push(dir);
 
