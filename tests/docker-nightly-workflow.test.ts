@@ -36,6 +36,16 @@ interface WorkflowDoc {
   jobs: Record<string, WorkflowJob>;
 }
 
+const ACTION_REF_PATTERN = /^(?:v\d+(?:\.\d+)*|[0-9a-fA-F]{40})$/;
+
+function usesAction(step: WorkflowStep, action: string): boolean {
+  if (typeof step.uses !== "string") return false;
+  const parts = step.uses.split("@");
+  if (parts.length !== 2) return false;
+  const [name, ref] = parts;
+  return name === action && ref !== undefined && ACTION_REF_PATTERN.test(ref);
+}
+
 function readWorkflow(file: string): WorkflowDoc {
   const raw = readFileSync(path.join(root, ".github", "workflows", file), "utf8");
   return parse(raw) as WorkflowDoc;
@@ -69,7 +79,7 @@ describe("docker-nightly workflow contract", () => {
     const guardIndex = steps.findIndex(
       (step) => step.run?.includes("refs/heads/main") && step.env?.GITHUB_REF === "${{ github.ref }}",
     );
-    const buildIndex = steps.findIndex((step) => step.uses === "docker/build-push-action@v6");
+    const buildIndex = steps.findIndex((step) => usesAction(step, "docker/build-push-action"));
     expect(guardIndex).toBeGreaterThanOrEqual(0);
     expect(guardIndex).toBeLessThan(buildIndex);
   });
@@ -84,7 +94,8 @@ describe("docker-nightly workflow contract", () => {
       { platform: "linux/arm64", arch: "arm64", runner: "ubuntu-24.04-arm" },
     ]);
 
-    const buildPushSteps = build?.steps.filter((step) => step.uses === "docker/build-push-action@v6") ?? [];
+    const buildPushSteps =
+      build?.steps.filter((step) => usesAction(step, "docker/build-push-action")) ?? [];
     expect(buildPushSteps).toHaveLength(2);
     for (const step of buildPushSteps) {
       expect(step.with?.platforms).toBe("${{ matrix.platform }}");
@@ -104,13 +115,13 @@ describe("docker-nightly workflow contract", () => {
     const smokeIndex = steps.findIndex(
       (step) => step.run?.includes("/health") && step.run?.includes("version mismatch"),
     );
-    const loginIndex = steps.findIndex((step) => step.uses === "docker/login-action@v3");
+    const loginIndex = steps.findIndex((step) => usesAction(step, "docker/login-action"));
     const pushIndex = steps.findIndex(
       (step) =>
-        step.uses === "docker/build-push-action@v6"
+        usesAction(step, "docker/build-push-action")
         && String(step.with?.outputs ?? "").includes("push-by-digest=true"),
     );
-    const uploadIndex = steps.findIndex((step) => step.uses === "actions/upload-artifact@v4");
+    const uploadIndex = steps.findIndex((step) => usesAction(step, "actions/upload-artifact"));
 
     expect(smokeIndex).toBeGreaterThanOrEqual(0);
     expect(loginIndex).toBeGreaterThan(smokeIndex);
@@ -158,14 +169,14 @@ describe("docker-nightly workflow contract", () => {
     expect(merge?.["runs-on"]).toBe("ubuntu-latest");
     expect(merge?.["timeout-minutes"]).toBe(10);
 
-    const downloadStep = merge?.steps.find((step) => step.uses === "actions/download-artifact@v4");
+    const downloadStep = merge?.steps.find((step) => usesAction(step, "actions/download-artifact"));
     expect(downloadStep?.with?.pattern).toBe("digest-*");
     expect(downloadStep?.with?.path).toBe("/tmp/digests");
     expect(downloadStep?.with?.["merge-multiple"]).toBe(true);
 
     for (const jobName of ["build", "merge"] as const) {
       const metaStep = workflow.jobs[jobName]?.steps.find(
-        (step) => step.uses === "docker/metadata-action@v5",
+        (step) => usesAction(step, "docker/metadata-action"),
       );
       const tags = String(metaStep?.with?.tags ?? "");
       expect(tags).toContain("type=raw,value=nightly");
@@ -201,5 +212,89 @@ describe("docker-nightly workflow contract", () => {
     expect(dockerfile).toContain("FROM node:24-bookworm-slim AS build");
     expect(dockerfile).toContain("USER node");
     expect(dockerfile).toContain("HEALTHCHECK");
+  });
+
+  it("matches exact action names with canonical version tags or commit SHAs only", () => {
+    const action = "docker/build-push-action";
+    const validRefs = [
+      `${action}@v6`,
+      `${action}@v7`,
+      `${action}@v7.1.0`,
+      `${action}@0123456789abcdef0123456789abcdef01234567`,
+      `${action}@0123456789ABCDEF0123456789ABCDEF01234567`,
+    ];
+    for (const uses of validRefs) {
+      expect(usesAction({ uses }, action), uses).toBe(true);
+    }
+
+    const invalidUses: Array<string | undefined> = [
+      undefined,
+      action,
+      `${action}@`,
+      `${action}@main`,
+      `${action}@master`,
+      `${action}@latest`,
+      `${action}@V7`,
+      `${action}@v7.`,
+      `${action}@v7-beta`,
+      `${action}@v7@extra`,
+      `${action}@0123456789abcdef0123456789abcdef0123456`,
+      `${action}@0123456789abcdef0123456789abcdef012345678`,
+      `${action}@${"g".repeat(40)}`,
+      `${action}@v7 `,
+      ` ${action}@v7`,
+      `${action}-evil@v7`,
+      `evil/build-push-action@v7`,
+      `${action}/sub@v7`,
+    ];
+    for (const uses of invalidUses) {
+      expect(usesAction({ uses }, action), String(uses)).toBe(false);
+    }
+  });
+
+  it("preserves build-push step detection and ordering when docker/build-push-action is bumped", () => {
+    const workflow = readWorkflow("docker-nightly.yml");
+    const baseSteps = workflow.jobs.build?.steps ?? [];
+
+    for (const nextRef of ["v7", "0123456789abcdef0123456789abcdef01234567"]) {
+      const upgradedSteps = baseSteps.map((step) =>
+        usesAction(step, "docker/build-push-action")
+          ? { ...step, uses: `docker/build-push-action@${nextRef}` }
+          : step,
+      );
+
+      const guardIndex = upgradedSteps.findIndex(
+        (step) =>
+          step.run?.includes("refs/heads/main") && step.env?.GITHUB_REF === "${{ github.ref }}",
+      );
+      const buildIndex = upgradedSteps.findIndex((step) =>
+        usesAction(step, "docker/build-push-action"),
+      );
+      const buildPushSteps = upgradedSteps.filter((step) =>
+        usesAction(step, "docker/build-push-action"),
+      );
+      const smokeIndex = upgradedSteps.findIndex(
+        (step) => step.run?.includes("/health") && step.run?.includes("version mismatch"),
+      );
+      const loginIndex = upgradedSteps.findIndex((step) =>
+        usesAction(step, "docker/login-action"),
+      );
+      const pushIndex = upgradedSteps.findIndex(
+        (step) =>
+          usesAction(step, "docker/build-push-action")
+          && String(step.with?.outputs ?? "").includes("push-by-digest=true"),
+      );
+      const uploadIndex = upgradedSteps.findIndex((step) =>
+        usesAction(step, "actions/upload-artifact"),
+      );
+
+      expect(guardIndex).toBeGreaterThanOrEqual(0);
+      expect(guardIndex).toBeLessThan(buildIndex);
+      expect(buildPushSteps).toHaveLength(2);
+      expect(smokeIndex).toBeGreaterThanOrEqual(0);
+      expect(loginIndex).toBeGreaterThan(smokeIndex);
+      expect(pushIndex).toBeGreaterThan(loginIndex);
+      expect(uploadIndex).toBeGreaterThan(pushIndex);
+    }
   });
 });
