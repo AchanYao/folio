@@ -16,6 +16,7 @@ Node.js 23 and 25 are unsupported. Installing a missing Paseo CLI requires **Nod
 
 - **macOS, Linux, and WSL2:** Bash, `curl`, `tar`, and Node.js with npm. If `better-sqlite3` needs to build from source, install a C++ toolchain and Python 3 (Xcode Command Line Tools on macOS; `python3`, `make`, and `g++` on Linux).
 - **Native Windows:** Windows 10 1809+ or Windows 11 (x64 or arm64), PowerShell 5.1 or 7+, and Node.js with npm.
+- **CLI-only mode (`FOLIO_CLI_ONLY=1`):** Requires only Node.js (matching `engines.node` above); skips npm, native SQLite/Windows modules, the frontend build, and local Paseo setup.
 
 ## macOS, Linux, and WSL2
 
@@ -23,6 +24,13 @@ Node.js 23 and 25 are unsupported. Installing a missing Paseo CLI requires **Nod
 curl -fsSL https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.sh | bash
 ```
 
+To install only the zero-dependency remote CLI (`folio tool`, `folio attachment`, `--version`, `--help`) without `node_modules`, native builds, frontend builds, or Paseo checks:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.sh | FOLIO_CLI_ONLY=1 bash
+```
+
+- **CLI-only mode:** Only the exact value `FOLIO_CLI_ONLY=1` enables it; it installs only `package.json`, `cli/folio.mjs`, and `cli/folio`, ignores `FOLIO_INSTALL_PASEO=1`, and prints full-install guidance when local-site commands (`start`, `status`, `stop`, `passphrase`) are called. Rerun the installer without `FOLIO_CLI_ONLY` to switch to a full local site install (and vice versa).
 - **Version pinning:** Defaults to the latest published [GitHub Release](https://github.com/AchanYao/folio/releases) (falling back to `main` if none is published yet). Set `FOLIO_VERSION=v1.0.0` (or `1.0.0`) to pin a release tag (fails without fallback if the tag does not exist), or set `FOLIO_REF` / `FOLIO_ARCHIVE_URL` to install from a branch or archive URL.
 - **Paths and upgrades:** Builds Folio under `~/.local/share/folio` (`$XDG_DATA_HOME/folio` if set) and links `folio` into `~/.local/bin` (`FOLIO_BIN_DIR`). If there is no conflict and the directory is not on `PATH`, the installer prints how to append it in the current shell without editing shell profiles. Rerun the installer to upgrade or reinstall without deleting user data; stop and start the running site to load the new version.
 - **Local Paseo detection:** After installing Folio, the script checks for an existing Paseo without executing any binary it finds:
@@ -52,6 +60,13 @@ In PowerShell, run as your normal Windows user:
 irm https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.ps1 | iex
 ```
 
+To install only the zero-dependency remote CLI (`folio tool`, `folio attachment`, `--version`, `--help`) without npm, `node_modules`, native builds, frontend builds, or Paseo checks:
+
+```powershell
+$env:FOLIO_CLI_ONLY='1'; irm https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.ps1 | iex
+```
+
+- **CLI-only mode:** Only the exact value `FOLIO_CLI_ONLY=1` enables it; it stages only `package.json`, `cli\folio.mjs`, and `cli\windows-launch.mjs`, keeps the same `folio.cmd` conflict and `HKCU` user `PATH` rules, and ignores `FOLIO_INSTALL_PASEO=1`. Clear `FOLIO_CLI_ONLY` and rerun the installer to switch to a full local site install.
 - **Paths and upgrades:** Defaults to the latest published [GitHub Release](https://github.com/AchanYao/folio/releases) (falling back to `main` if none is published yet) and honors `FOLIO_VERSION`, `FOLIO_REF`, and `FOLIO_ARCHIVE_URL`. Builds under `%LOCALAPPDATA%\Folio` (`FOLIO_INSTALL_DIR`), with `folio.cmd` in `%LOCALAPPDATA%\Folio\bin` (`FOLIO_BIN_DIR`). Appends only to the current **user** `PATH` (never machine `PATH` or a shell profile); open a new terminal from Start or use the printed PowerShell/cmd hint. Set `FOLIO_SKIP_USER_PATH=1` to skip the write.
 - **Data directory:** Daily data lives in `%USERPROFILE%\.folio\data`, independent of the installation. `--data-dir` overrides `DESK_DATA_DIR`, which overrides `FOLIO_HOME\data`. Use a private local NTFS directory for overrides; the CLI refuses unsafe ACLs instead of modifying existing permissions. Rerun the installer to upgrade or reinstall: a running site keeps using the old release until `folio stop` and `folio start`, and database, passphrase, connections, and attachments are preserved.
 - **Local Paseo detection:** Checks `PATH`, the npm global prefix, known Desktop locations and uninstall entries, and local Paseo homes (`%USERPROFILE%\.paseo` and `PASEO_HOME` if set) without executing any binary it finds. Existing Desktop or CLI installs (running or stopped) are left unchanged even when `FOLIO_INSTALL_PASEO=1`. A partial install or home trace (for example, a damaged `paseo.pid`) exits nonzero with `paseo-detect`, asks nothing, and leaves Folio installed. When absence is confirmed, it prompts on the real console (`CONIN$` / `CONOUT$`, default **No**) before `npm install -g @getpaseo/cli`. Answer `y` or `yes`; empty input, `n`, `no`, other text, or EOF skips and exits `0`. Piped input (`irm ... | iex` or `echo y |`) is not an answer. With no console, it does not wait or install unless `FOLIO_INSTALL_PASEO=1` (only non-interactive yes, after absence is confirmed). `FOLIO_SKIP_PASEO_SETUP=1` skips everything and wins over `FOLIO_INSTALL_PASEO=1`. Node.js 22.16+ (on 22.x), 24.x, or 26+ is checked only when installing. Failures exit nonzero naming `paseo-detect` or `paseo-install`, hide raw npm output, and leave Folio installed. Ctrl+C installs nothing and exits nonzero. It never starts or reconfigures Paseo or adds a Folio host. Follow the printed hint if npm's global directory is not on `PATH`.

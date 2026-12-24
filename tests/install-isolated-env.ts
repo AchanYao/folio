@@ -2,6 +2,7 @@ export const INSTALL_ISOLATED_ENV_KEYS = [
   "PASEO_HOME",
   "XDG_DATA_HOME",
   "FOLIO_INSTALL_PASEO",
+  "FOLIO_CLI_ONLY",
 ] as const;
 
 /**

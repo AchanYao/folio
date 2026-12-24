@@ -5,16 +5,64 @@ import { closeSync, constants, existsSync, fchmodSync, mkdirSync, openSync, real
 import { homedir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { hasDemoDataSegment } from "../server/data-dir.js";
-import { readSitePassphraseStatus } from "../server/site-passphrase.js";
-import { dataFingerprint, dataFlag, hasSiteRuntime, instanceFlag, instanceHeader, lockSite, readSite, removeSite, requestSiteControl, siteLog, siteUrl, type SiteState } from "../server/site-instance.js";
-import { resolveListenHost } from "../server/url.js";
-import { readAppVersion } from "../server/version.js";
-import { ensurePrivateWindowsDataDir } from "../server/windows-private.js";
+import type { SiteState } from "../server/site-instance.js";
 import { DEFAULT_BASE_URL, DEFAULT_PORT } from "../shared/env-contract.js";
-import { runAttachmentCommand } from "./folioctl.js";
 import { runToolCommand } from "./agent-tool.js";
-import { runPassphraseCommand } from "./site-passphrase.js";
+import { readCliAppVersion } from "./app-version.js";
+import { runAttachmentCommand } from "./folioctl.js";
+
+const MISSING_SERVER_MESSAGE =
+  "当前环境缺少 Folio 服务端模块（可能是仅远程轻量 CLI 安装，FOLIO_CLI_ONLY=1）。如需运行本机站点命令，请不设置 FOLIO_CLI_ONLY 重新运行安装脚本以执行完整安装。";
+
+function rethrowIfMissingServer(error: unknown): never {
+  if (error && typeof error === "object" && "code" in error) {
+    if (error.code === "ERR_MODULE_NOT_FOUND" || error.code === "MODULE_NOT_FOUND") {
+      throw new Error(MISSING_SERVER_MESSAGE, { cause: error });
+    }
+  }
+  throw error;
+}
+
+async function loadLocalSiteModules() {
+  try {
+    const [dataDir, sitePassphrase, siteInstance, url, windowsPrivate] = await Promise.all([
+      import("../server/data-dir.js"),
+      import("../server/site-passphrase.js"),
+      import("../server/site-instance.js"),
+      import("../server/url.js"),
+      import("../server/windows-private.js"),
+    ]);
+    return {
+      hasDemoDataSegment: dataDir.hasDemoDataSegment,
+      readSitePassphraseStatus: sitePassphrase.readSitePassphraseStatus,
+      dataFingerprint: siteInstance.dataFingerprint,
+      dataFlag: siteInstance.dataFlag,
+      hasSiteRuntime: siteInstance.hasSiteRuntime,
+      instanceFlag: siteInstance.instanceFlag,
+      instanceHeader: siteInstance.instanceHeader,
+      lockSite: siteInstance.lockSite,
+      readSite: siteInstance.readSite,
+      removeSite: siteInstance.removeSite,
+      requestSiteControl: siteInstance.requestSiteControl,
+      siteLog: siteInstance.siteLog,
+      siteUrl: siteInstance.siteUrl,
+      resolveListenHost: url.resolveListenHost,
+      ensurePrivateWindowsDataDir: windowsPrivate.ensurePrivateWindowsDataDir,
+    };
+  } catch (error) {
+    rethrowIfMissingServer(error);
+  }
+}
+
+type LocalSiteModules = Awaited<ReturnType<typeof loadLocalSiteModules>>;
+
+async function loadPassphraseCli() {
+  try {
+    return await import("./site-passphrase.js");
+  } catch (error) {
+    rethrowIfMissingServer(error);
+  }
+}
 
 const root = path.resolve(import.meta.dirname, "..");
 const entry = path.join(root, "server/main.ts");
@@ -51,10 +99,11 @@ async function main(): Promise<number> {
     return 0;
   }
   if (["--version", "-v"].includes(command)) {
-    console.log(readAppVersion());
+    console.log(readCliAppVersion(import.meta.url));
     return 0;
   }
   if (command === "passphrase") {
+    const { runPassphraseCommand } = await loadPassphraseCli();
     await runPassphraseCommand(args, resolveDataDir);
     return 0;
   }
@@ -66,41 +115,42 @@ async function main(): Promise<number> {
   if (command !== "start" && (values.port !== undefined || values.host !== undefined || values.foreground)) {
     throw new Error("status / stop 只接受 --data-dir。");
   }
+  const site = await loadLocalSiteModules();
   let dataDir = resolveDataDir(values["data-dir"]);
   if (command === "start") {
     if (process.env.DESK_DEMO === "1") throw new Error("folio start 只启动日常站点。请在源码仓运行 npm run demo 启动示例模式。");
-    const listen = resolveListenHost({ ...process.env, DESK_BIND: values.host ?? process.env.DESK_BIND });
+    const listen = site.resolveListenHost({ ...process.env, DESK_BIND: values.host ?? process.env.DESK_BIND });
     if (!listen.ok) throw new Error(listen.message);
     const portText = values.port ?? process.env.DESK_PORT ?? String(DEFAULT_PORT);
     const port = Number(portText);
     if (!/^\d+$/.test(portText) || port < 1 || port > 65535) throw new Error("端口必须是 1 到 65535 之间的整数。");
-    if (hasDemoDataSegment(dataDir)) throw new Error("日常模式不能使用带 demo 的数据目录。");
-    ensurePrivateWindowsDataDir(dataDir, true);
+    if (site.hasDemoDataSegment(dataDir)) throw new Error("日常模式不能使用带 demo 的数据目录。");
+    site.ensurePrivateWindowsDataDir(dataDir, true);
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     dataDir = realpathSync(dataDir);
-    if (hasDemoDataSegment(dataDir)) throw new Error("日常模式不能使用带 demo 的数据目录。");
-    const current = await manageSite(dataDir, "status");
+    if (site.hasDemoDataSegment(dataDir)) throw new Error("日常模式不能使用带 demo 的数据目录。");
+    const current = await manageSite(site, dataDir, "status");
     if (current) {
       if (((values.port !== undefined || process.env.DESK_PORT !== undefined) && port !== current.port) ||
           ((values.host !== undefined || process.env.DESK_BIND !== undefined) && listen.host !== current.host)) {
-        throw new Error(`该数据目录的 Folio 已在 ${siteUrl(current.host, current.port)} 运行。请先停止，或使用其他 --data-dir。`);
+        throw new Error(`该数据目录的 Folio 已在 ${site.siteUrl(current.host, current.port)} 运行。请先停止，或使用其他 --data-dir。`);
       }
-      if (!await healthy(current)) throw new Error(`Folio 进程仍在运行，但健康检查失败。日志：${current.logFile}`);
-      show("Folio 已在运行", current, true);
+      if (!await healthy(site, current)) throw new Error(`Folio 进程仍在运行，但健康检查失败。日志：${current.logFile}`);
+      show(site, "Folio 已在运行", current, true);
       return 0;
     }
     if (!existsSync(path.join(root, "dist/client/index.html"))) throw new Error("缺少前端构建产物。请重新安装 Folio；源码仓可运行 npm run build。");
-    return launch(dataDir, listen.host, port, values.foreground === true);
+    return launch(site, dataDir, listen.host, port, values.foreground === true);
   }
 
   if (existsSync(dataDir)) {
-    ensurePrivateWindowsDataDir(dataDir, false);
+    site.ensurePrivateWindowsDataDir(dataDir, false);
     dataDir = realpathSync(dataDir);
   }
-  const state = await manageSite(dataDir, command);
+  const state = await manageSite(site, dataDir, command);
   if (command === "status") {
     if (state) {
-      show("Folio 运行中", state, await healthy(state));
+      show(site, "Folio 运行中", state, await healthy(site, state));
       return 0;
     }
     console.log(`Folio 未运行。数据目录：${dataDir}`);
@@ -111,7 +161,7 @@ async function main(): Promise<number> {
     console.log(`Folio 未运行。数据目录：${dataDir}`);
     return 0;
   }
-  console.log(`Folio 已停止。保留数据目录：${dataDir}\n站点口令：${readSitePassphraseStatus(dataDir) ? "已启用" : "未设置"}`);
+  console.log(`Folio 已停止。保留数据目录：${dataDir}\n站点口令：${site.readSitePassphraseStatus(dataDir) ? "已启用" : "未设置"}`);
   return 0;
 }
 
@@ -122,16 +172,16 @@ function resolveDataDir(flag?: string): string {
   return path.resolve(configuredDir);
 }
 
-async function launch(dataDir: string, host: string, port: number, foreground: boolean): Promise<number> {
+async function launch(site: LocalSiteModules, dataDir: string, host: string, port: number, foreground: boolean): Promise<number> {
   const instanceId = randomUUID();
-  const logFile = siteLog(dataDir);
+  const logFile = site.siteLog(dataDir);
   const fd = openSync(logFile, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND |
     (process.platform === "win32" ? 0 : constants.O_NOFOLLOW), 0o600);
   let child: ChildProcess;
   try {
     if (process.platform !== "win32") fchmodSync(fd, 0o600);
     child = spawn(process.execPath, ["--import", import.meta.resolve("tsx"), entry,
-      `${instanceFlag}${instanceId}`, `${dataFlag}${dataFingerprint(dataDir)}`], {
+      `${site.instanceFlag}${instanceId}`, `${site.dataFlag}${site.dataFingerprint(dataDir)}`], {
       detached: !foreground, windowsHide: true, stdio: ["ignore", fd, fd, "ipc"],
       env: { ...process.env, TSX_TSCONFIG_PATH: path.join(root, "tsconfig.json"),
         DESK_DATA_DIR: dataDir, DESK_BIND: host, DESK_PORT: String(port), DESK_DEMO: "0", DESK_DEV: "0" },
@@ -170,9 +220,9 @@ async function launch(dataDir: string, host: string, port: number, foreground: b
   try {
     await started.promise;
     if (interrupted) return await closed.promise;
-    const state = readSite(dataDir);
+    const state = site.readSite(dataDir);
     if (!state || state.instanceId !== instanceId || state.pid !== child.pid ||
-        !await healthy(state) || !await requestSiteControl(state, "status")) {
+        !await healthy(site, state) || !await site.requestSiteControl(state, "status")) {
       throw new Error("站点未通过健康检查。");
     }
     if (!foreground) {
@@ -183,14 +233,14 @@ async function launch(dataDir: string, host: string, port: number, foreground: b
       if (child.connected) child.disconnect();
       child.unref();
     }
-    show(foreground ? "Folio 前台运行（Ctrl+C 停止）" : "Folio 已启动", state, true);
+    show(site, foreground ? "Folio 前台运行（Ctrl+C 停止）" : "Folio 已启动", state, true);
     return foreground ? await closed.promise : 0;
   } catch (error) {
     stopChild();
     const forced = setTimeout(() => child.kill("SIGKILL"), 2_000);
     const code = await closed.promise;
     clearTimeout(forced);
-    siteIdle(dataDir, true);
+    siteIdle(site, dataDir, true);
     // SIGINT/SIGTERM can arrive after the site answers but before our readiness probe ends.
     if (interrupted && code === 0) return 0;
     throw new Error(`${error instanceof Error ? error.message : "启动失败。"} 日志：${logFile}`, { cause: error });
@@ -201,12 +251,12 @@ async function launch(dataDir: string, host: string, port: number, foreground: b
   }
 }
 
-async function healthy(state: SiteState): Promise<boolean> {
+async function healthy(site: LocalSiteModules, state: SiteState): Promise<boolean> {
   try {
-    const response = await fetch(`${siteUrl(state.host, state.port)}/health`, {
+    const response = await fetch(`${site.siteUrl(state.host, state.port)}/health`, {
       signal: AbortSignal.timeout(1_500), redirect: "error",
     });
-    if (!response.ok || response.headers.get(instanceHeader) !== state.instanceId) {
+    if (!response.ok || response.headers.get(site.instanceHeader) !== state.instanceId) {
       await response.body?.cancel();
       return false;
     }
@@ -217,35 +267,35 @@ async function healthy(state: SiteState): Promise<boolean> {
   }
 }
 
-async function manageSite(dataDir: string, action: "status" | "stop"): Promise<SiteState | undefined> {
+async function manageSite(site: LocalSiteModules, dataDir: string, action: "status" | "stop"): Promise<SiteState | undefined> {
   const cleanup = action === "stop";
-  if (siteIdle(dataDir, cleanup)) return;
-  const state = readSite(dataDir);
-  if (state && await requestSiteControl(state, action)) {
+  if (siteIdle(site, dataDir, cleanup)) return;
+  const state = site.readSite(dataDir);
+  if (state && await site.requestSiteControl(state, action)) {
     // The verified Windows stop receipt proves the request was accepted, not
     // that a pipe disconnect released the data directory. Check both.
-    if (process.platform !== "win32" || action === "status" || siteIdle(dataDir, true)) return state;
-    throw new Error(`Folio 正在停止。请稍后运行 folio status。日志：${siteLog(dataDir)}`);
+    if (process.platform !== "win32" || action === "status" || siteIdle(site, dataDir, true)) return state;
+    throw new Error(`Folio 正在停止。请稍后运行 folio status。日志：${site.siteLog(dataDir)}`);
   }
   // The instance may have exited while the command was checking its channel.
-  if (!siteIdle(dataDir, cleanup)) {
-    throw new Error(`Folio 正在启动或停止，或实例控制不可用。请稍后重试。日志：${siteLog(dataDir)}`);
+  if (!siteIdle(site, dataDir, cleanup)) {
+    throw new Error(`Folio 正在启动或停止，或实例控制不可用。请稍后重试。日志：${site.siteLog(dataDir)}`);
   }
 }
 
-function siteIdle(dataDir: string, cleanup: boolean): boolean {
-  if (!hasSiteRuntime(dataDir)) return true;
-  const release = lockSite(dataDir);
+function siteIdle(site: LocalSiteModules, dataDir: string, cleanup: boolean): boolean {
+  if (!site.hasSiteRuntime(dataDir)) return true;
+  const release = site.lockSite(dataDir);
   if (!release) return false; // A current or newer start owns this directory.
-  try { if (cleanup) removeSite(dataDir); } finally { release(); }
+  try { if (cleanup) site.removeSite(dataDir); } finally { release(); }
   return true;
 }
 
-function show(message: string, state: SiteState, ok: boolean): void {
-  const enabled = readSitePassphraseStatus(state.dataDir);
+function show(site: LocalSiteModules, message: string, state: SiteState, ok: boolean): void {
+  const enabled = site.readSitePassphraseStatus(state.dataDir);
   const legacyFile = path.join(state.dataDir, "owner-passphrase.txt");
   console.log(`${message} · 日常模式 · PID ${state.pid}\n` +
-    `访问 ${siteUrl(state.host, state.port)}（健康检查：${ok ? "正常" : "不可达"}）\n` +
+    `访问 ${site.siteUrl(state.host, state.port)}（健康检查：${ok ? "正常" : "不可达"}）\n` +
     `数据目录 ${state.dataDir}\n站点口令：${enabled ? "已启用" : "未设置"}\n` +
     (enabled && existsSync(legacyFile) ? `旧口令文件 ${legacyFile}\n` : "") + `日志 ${state.logFile}`);
 }

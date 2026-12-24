@@ -7,10 +7,17 @@
       throw 'Use native Windows 10 1809 or later and PowerShell 5.1 or later.'
     }
     if (Get-Variable PSNativeCommandUseErrorActionPreference -ErrorAction SilentlyContinue) { $PSNativeCommandUseErrorActionPreference = $false }
+    $cliOnly = $env:FOLIO_CLI_ONLY -ceq '1'
     $node = (Get-Command node.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-    $npm = (Get-Command npm.cmd -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    $npm = $null
+    if (-not $cliOnly) {
+      $npm = (Get-Command npm.cmd -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    }
     & $node -e 'const [major, minor] = process.versions.node.split(''.'').map(Number); process.exit((process.arch === ''x64'' || process.arch === ''arm64'') && process.platform === ''win32'' && (major === 24 || major >= 26 || (major === 22 && minor >= 14)) ? 0 : 1)'
-    if ($LASTEXITCODE -ne 0) { throw 'Use Windows x64/arm64 Node.js 22.14+ on 22.x, 24.x (recommended), or 26+, with npm.' }
+    if ($LASTEXITCODE -ne 0) {
+      if ($cliOnly) { throw 'Use Windows x64/arm64 Node.js 22.14+ on 22.x, 24.x (recommended), or 26+.' }
+      throw 'Use Windows x64/arm64 Node.js 22.14+ on 22.x, 24.x (recommended), or 26+, with npm.'
+    }
 
     function Get-FolioFullPath([string]$value) {
       return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($value)
@@ -176,6 +183,7 @@
       v2 = '0d8bc8e9909d0762d8dfcb549e12891930ce0715dd03e89c1ccb4ff4757d2836'
     }
     $archive = $null
+    $extractDir = $null
     $binLock = $null
     $created = @()
     $active = $false
@@ -202,8 +210,21 @@
 
       [void][IO.Directory]::CreateDirectory($release)
       if ($env:FOLIO_SOURCE_DIR -and (Test-Path -LiteralPath $env:FOLIO_SOURCE_DIR -PathType Container)) {
-        foreach ($item in @('package.json', 'package-lock.json', 'tsconfig.json', 'vite.config.ts', 'client', 'server', 'shared', 'cli')) {
-          Copy-Item -LiteralPath (Join-Path $env:FOLIO_SOURCE_DIR $item) -Destination $release -Recurse
+        if ($cliOnly) {
+          $pkgSrc = Join-Path $env:FOLIO_SOURCE_DIR 'package.json'
+          $thinSrc = Join-Path $env:FOLIO_SOURCE_DIR 'cli\dist\folio-thin.mjs'
+          $launchSrc = Join-Path $env:FOLIO_SOURCE_DIR 'cli\windows-launch.mjs'
+          if (-not (Test-Path -LiteralPath $pkgSrc -PathType Leaf)) { throw 'Missing package.json in FOLIO_SOURCE_DIR.' }
+          if (-not (Test-Path -LiteralPath $thinSrc -PathType Leaf)) { throw 'Missing cli/dist/folio-thin.mjs in FOLIO_SOURCE_DIR. Run npm run build:cli first, or install without FOLIO_CLI_ONLY=1.' }
+          if (-not (Test-Path -LiteralPath $launchSrc -PathType Leaf)) { throw 'This source revision does not support the Windows installer.' }
+          [void][IO.Directory]::CreateDirectory((Join-Path $release 'cli'))
+          Copy-Item -LiteralPath $pkgSrc -Destination (Join-Path $release 'package.json')
+          Copy-Item -LiteralPath $thinSrc -Destination (Join-Path $release 'cli\folio.mjs')
+          Copy-Item -LiteralPath $launchSrc -Destination (Join-Path $release 'cli\windows-launch.mjs')
+        } else {
+          foreach ($item in @('package.json', 'package-lock.json', 'tsconfig.json', 'vite.config.ts', 'client', 'server', 'shared', 'cli')) {
+            Copy-Item -LiteralPath (Join-Path $env:FOLIO_SOURCE_DIR $item) -Destination $release -Recurse
+          }
         }
       } else {
         $tar = (Get-Command tar.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
@@ -225,33 +246,58 @@
         $files = & $tar -tf $source
         if ($LASTEXITCODE -ne 0) { throw 'Could not read the Folio source archive.' }
         $strip = if ($files -contains 'package.json' -or $files -contains './package.json') { 0 } else { 1 }
-        & $tar -xf $source "--strip-components=$strip" -C $release
-        if ($LASTEXITCODE -ne 0) { throw 'Could not extract the Folio source archive.' }
+        if ($cliOnly) {
+          $extractDir = Join-Path $installDir ('.extract.' + $releaseName)
+          [void][IO.Directory]::CreateDirectory($extractDir)
+          & $tar -xf $source "--strip-components=$strip" -C $extractDir
+          if ($LASTEXITCODE -ne 0) { throw 'Could not extract the Folio source archive.' }
+          $pkgSrc = Join-Path $extractDir 'package.json'
+          $thinSrc = Join-Path $extractDir 'cli\dist\folio-thin.mjs'
+          $launchSrc = Join-Path $extractDir 'cli\windows-launch.mjs'
+          if (-not (Test-Path -LiteralPath $pkgSrc -PathType Leaf)) { throw 'Missing package.json in the Folio source archive.' }
+          if (-not (Test-Path -LiteralPath $thinSrc -PathType Leaf)) { throw 'Missing cli/dist/folio-thin.mjs in the Folio source archive. Choose a revision that includes the prebuilt thin CLI or run a full install without FOLIO_CLI_ONLY=1.' }
+          if (-not (Test-Path -LiteralPath $launchSrc -PathType Leaf)) { throw 'This source revision does not support the Windows installer.' }
+          [void][IO.Directory]::CreateDirectory((Join-Path $release 'cli'))
+          Copy-Item -LiteralPath $pkgSrc -Destination (Join-Path $release 'package.json')
+          Copy-Item -LiteralPath $thinSrc -Destination (Join-Path $release 'cli\folio.mjs')
+          Copy-Item -LiteralPath $launchSrc -Destination (Join-Path $release 'cli\windows-launch.mjs')
+        } else {
+          & $tar -xf $source "--strip-components=$strip" -C $release
+          if ($LASTEXITCODE -ne 0) { throw 'Could not extract the Folio source archive.' }
+        }
       }
 
-      Push-Location -LiteralPath $release
-      try {
-        # Windows PowerShell 5.1 can turn captured native stderr (for example,
-        # a Vite warning inside Start-Job) into a terminating error. Keep it
-        # visible, but use each native command's exit code to decide success.
+      if ($cliOnly) {
         $ErrorActionPreference = 'Continue'
-        # npm can synthesize `node-gyp rebuild` from the lock even for the
-        # prebuilt-only SQLite package. Vite/tsx use bundled platform binaries.
-        & $npm ci --include=dev --include=optional --ignore-scripts
-        if ($LASTEXITCODE -ne 0) { throw 'npm ci failed. Check npm access and retry.' }
-        # Invoke the same Vite build as `npm run build` without npm's cmd shim,
-        # which can parse legal metacharacters from the working directory.
-        & $node (Join-Path $release 'node_modules\vite\bin\vite.js') build
-        if ($LASTEXITCODE -ne 0) { throw 'Folio build failed.' }
-        & $node -e 'const db = new (require(''better-sqlite3''))('':memory:''); db.close()'
-        if ($LASTEXITCODE -ne 0) { throw 'SQLite could not load its prebuild. Try matching-architecture Node.js 24. The one-line installer does not compile SQLite; see the README for a manual source build.' }
-        & $node -e 'const native = require(''@koromix/koffi-win32-'' + process.arch); if (typeof native.load !== ''function'') process.exit(1)'
-        if ($LASTEXITCODE -ne 0) { throw 'The packaged Windows security module could not load. Check npm access and matching-architecture Node.js, then retry.' }
-      } finally {
+        & $node (Join-Path $release 'cli\folio.mjs') --version | Out-Null
+        $smokeExit = $LASTEXITCODE
         $ErrorActionPreference = 'Stop'
-        Pop-Location
+        if ($smokeExit -ne 0) { throw 'Thin CLI smoke check failed.' }
+      } else {
+        Push-Location -LiteralPath $release
+        try {
+          # Windows PowerShell 5.1 can turn captured native stderr (for example,
+          # a Vite warning inside Start-Job) into a terminating error. Keep it
+          # visible, but use each native command's exit code to decide success.
+          $ErrorActionPreference = 'Continue'
+          # npm can synthesize `node-gyp rebuild` from the lock even for the
+          # prebuilt-only SQLite package. Vite/tsx use bundled platform binaries.
+          & $npm ci --include=dev --include=optional --ignore-scripts
+          if ($LASTEXITCODE -ne 0) { throw 'npm ci failed. Check npm access and retry.' }
+          # Invoke the same Vite build as `npm run build` without npm's cmd shim,
+          # which can parse legal metacharacters from the working directory.
+          & $node (Join-Path $release 'node_modules\vite\bin\vite.js') build
+          if ($LASTEXITCODE -ne 0) { throw 'Folio build failed.' }
+          & $node -e 'const db = new (require(''better-sqlite3''))('':memory:''); db.close()'
+          if ($LASTEXITCODE -ne 0) { throw 'SQLite could not load its prebuild. Try matching-architecture Node.js 24. The one-line installer does not compile SQLite; see the README for a manual source build.' }
+          & $node -e 'const native = require(''@koromix/koffi-win32-'' + process.arch); if (typeof native.load !== ''function'') process.exit(1)'
+          if ($LASTEXITCODE -ne 0) { throw 'The packaged Windows security module could not load. Check npm access and matching-architecture Node.js, then retry.' }
+        } finally {
+          $ErrorActionPreference = 'Stop'
+          Pop-Location
+        }
+        if ((Get-Item -LiteralPath (Join-Path $release 'dist\client\index.html')).Length -le 0) { throw 'Build did not produce dist/client/index.html.' }
       }
-      if ((Get-Item -LiteralPath (Join-Path $release 'dist\client\index.html')).Length -le 0) { throw 'Build did not produce dist/client/index.html.' }
       $launcherSource = Join-Path $release 'cli\windows-launch.mjs'
       if (-not (Test-Path -LiteralPath $launcherSource -PathType Leaf)) { throw 'This source revision does not support the Windows installer.' }
       $template = [IO.File]::ReadAllText($launcherSource).Replace("`r`n", "`n")
@@ -310,6 +356,9 @@
           } finally { [IO.File]::Replace($launcherBackup, $launcher, [NullString]::Value) }
         }
         if ($archive) { Remove-Item -LiteralPath $archive -Force -ErrorAction SilentlyContinue }
+        if ($extractDir) {
+          & $node -e 'require(''node:fs'').rmSync(process.argv[1], { recursive: true, force: true, maxRetries: 3 })' -- $extractDir
+        }
         Remove-Item -LiteralPath $next, $currentBackup, $nextLauncher, $launcherBackup -Force -ErrorAction SilentlyContinue
         if (-not $active) {
           foreach ($file in $created) { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }
@@ -325,8 +374,14 @@
 
     $installedCommand = Join-Path $bin 'folio.cmd'
     Write-Host "Folio is installed. Commands: $installedCommand"
-    Write-Host ('Next (PowerShell): & ''' + $installedCommand.Replace("'", "''") + ''' start')
-    Write-Host 'Reinstalling preserves your data. To load the new version, stop and start it using the installed command above.'
+    if ($cliOnly) {
+      $quotedCmd = $installedCommand.Replace("'", "''")
+      Write-Host ("Next (PowerShell, CLI-only mode): & '$quotedCmd' --version; & '$quotedCmd' tool --help; & '$quotedCmd' attachment --help")
+      Write-Host 'To run a local Folio site, rerun the installer without FOLIO_CLI_ONLY.'
+    } else {
+      Write-Host ('Next (PowerShell): & ''' + $installedCommand.Replace("'", "''") + ''' start')
+      Write-Host 'Reinstalling preserves your data. To load the new version, stop and start it using the installed command above.'
+    }
     $processConflict = Find-FolioPathConflict $bin $env:Path $env:PATHEXT
     # These reads already expand REG_EXPAND_SZ values, but not REG_SZ values.
     $newTerminalPath = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
@@ -387,6 +442,14 @@
       if ($bin -notmatch '[%!]') { Write-Host ('cmd (this session): set "PATH=%PATH%;' + $bin + '"') }
     }
 
+    if ($cliOnly) {
+      if ($env:FOLIO_INSTALL_PASEO -eq '1') {
+        Write-Host 'Paseo installation check was skipped (CLI-only mode ignores FOLIO_INSTALL_PASEO=1).'
+      } else {
+        Write-Host 'Paseo installation check was skipped (CLI-only mode).'
+      }
+      return
+    }
     if ($env:FOLIO_SKIP_PASEO_SETUP -eq '1') { Write-Host 'Paseo installation check was skipped.'; return }
     # Close stdin so irm | iex or `echo y |` cannot be consumed or treated as consent.
     # The question is read from the real console (CONIN$/CONOUT$), not this pipe.

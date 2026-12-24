@@ -64,6 +64,7 @@ jobs:
           tests/contract-routes.test.ts
           tests/env-contract.test.ts
           tests/mcp-stdio.test.ts
+          tests/cli-thin.test.ts
           tests/app-version.test.ts
       - run: pwsh -NoProfile -File tests/windows-command-conflicts.ps1
       - run: powershell -NoProfile -File tests/windows-install.ps1

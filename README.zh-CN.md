@@ -69,7 +69,7 @@ folio stop
 npm ci && npm run demo
 ```
 
-版本固定、Windows 手动编译 SQLite、本机 Paseo 静默探测、relay 配对、口令管理与同名 `folio` 共存详见[安装与 Paseo 接入](docs/setup.zh-CN.md)。
+仅装远程 CLI（`FOLIO_CLI_ONLY=1`）、版本固定、Windows 手动编译 SQLite、本机 Paseo 静默探测、relay 配对、口令管理与同名 `folio` 共存详见[安装与 Paseo 接入](docs/setup.zh-CN.md)。
 
 ## 工作流一览
 

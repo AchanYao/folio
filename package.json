@@ -12,6 +12,7 @@
     "demo": "DESK_DEV=1 DESK_DEMO=1 DESK_DATA_DIR=data/demo tsx server/main.ts",
     "start": "tsx server/main.ts",
     "build": "vite build",
+    "build:cli": "node scripts/build-cli.mjs",
     "typecheck": "tsc --noEmit",
     "typecheck:build": "tsc -p tsconfig.build.json --noEmit",
     "lint": "eslint .",

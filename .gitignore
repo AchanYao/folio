@@ -1,5 +1,8 @@
 node_modules
 dist
+!cli/dist/
+cli/dist/*
+!cli/dist/folio-thin.mjs
 data/**
 !data/.gitkeep
 *.log

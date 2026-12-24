@@ -69,7 +69,7 @@ Try the isolated demo from source (passphrase `demo-owner`, no Paseo required, n
 npm ci && npm run demo
 ```
 
-See [Setup & Paseo Integration](docs/setup.md) for version pinning, manual SQLite builds, local Paseo detection, relay pairing, passphrases, and coexisting with another `folio` binary.
+See [Setup & Paseo Integration](docs/setup.md) for CLI-only remote installation (`FOLIO_CLI_ONLY=1`), version pinning, manual SQLite builds, local Paseo detection, relay pairing, passphrases, and coexisting with another `folio` binary.
 
 ## How It Works
 

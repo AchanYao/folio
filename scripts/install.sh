@@ -7,7 +7,11 @@ caller_umask=$(umask)
 fail() { printf 'Folio: %s\n' "$*" >&2; exit 1; }
 
 case "$(uname -s)" in Darwin|Linux) ;; *) fail 'Supported platforms: macOS and Linux (including WSL2).' ;; esac
-if ! command -v node >/dev/null || ! command -v npm >/dev/null; then
+cli_only=0
+if [[ "${FOLIO_CLI_ONLY-}" == "1" ]]; then cli_only=1; fi
+if [[ "$cli_only" = 1 ]]; then
+  command -v node >/dev/null || fail 'Install Node.js first.'
+elif ! command -v node >/dev/null || ! command -v npm >/dev/null; then
   fail 'Install Node.js and npm first.'
 fi
 node -e 'const [major, minor] = process.versions.node.split(".").map(Number); process.exit(major === 24 || major >= 26 || (major === 22 && minor >= 14) ? 0 : 1)' \
@@ -46,9 +50,11 @@ fi
 umask 077
 release=$(mktemp -d "$install_dir/release.XXXXXXXX")
 scratch=
+extract_dir=
 activated=0
 cleanup() {
   if [[ -n "$scratch" ]]; then rm -rf -- "$scratch"; fi
+  if [[ -n "$extract_dir" ]]; then rm -rf -- "$extract_dir"; fi
   if [[ "$activated" = 0 && $(readlink "$install_dir/app" 2>/dev/null || true) != "$release" ]]; then
     rm -rf -- "$release"
   fi
@@ -96,10 +102,20 @@ resolve_archive_url() {
 }
 
 if [[ -d "$source_path" ]]; then
-  # Copy only build/runtime inputs, not the checkout, untracked data or .env files.
-  for item in package.json package-lock.json tsconfig.json vite.config.ts client server shared cli; do
-    cp -R -- "$source_path/$item" "$release/"
-  done
+  if [[ "$cli_only" = 1 ]]; then
+    [[ -f "$source_path/package.json" ]] || fail 'Missing package.json in FOLIO_SOURCE_DIR.'
+    [[ -f "$source_path/cli/dist/folio-thin.mjs" ]] || fail 'Missing cli/dist/folio-thin.mjs in FOLIO_SOURCE_DIR. Run npm run build:cli first, or install without FOLIO_CLI_ONLY=1.'
+    [[ -f "$source_path/cli/folio" ]] || fail 'Missing cli/folio in FOLIO_SOURCE_DIR.'
+    mkdir -p -- "$release/cli"
+    cp -- "$source_path/package.json" "$release/package.json"
+    cp -- "$source_path/cli/dist/folio-thin.mjs" "$release/cli/folio.mjs"
+    cp -- "$source_path/cli/folio" "$release/cli/folio"
+  else
+    # Copy only build/runtime inputs, not the checkout, untracked data or .env files.
+    for item in package.json package-lock.json tsconfig.json vite.config.ts client server shared cli; do
+      cp -R -- "$source_path/$item" "$release/"
+    done
+  fi
 else
   if [[ -z "$source_path" ]]; then
     scratch=$(mktemp -d)
@@ -112,15 +128,39 @@ else
       fail 'Could not download the Folio source archive.'
     fi
   fi
-  tar -xzf "$source_path" --strip-components=1 -C "$release" || fail 'Could not extract the Folio source archive.'
+  if [[ "$cli_only" = 1 ]]; then
+    tar_entries=$(tar -tzf "$source_path") || fail 'Could not read the Folio source archive.'
+    strip=1
+    case $'\n'$tar_entries$'\n' in
+      *$'\npackage.json\n'*|*$'\n./package.json\n'*) strip=0 ;;
+    esac
+    extract_dir=$(mktemp -d "$install_dir/.extract.XXXXXXXX")
+    tar -xzf "$source_path" --strip-components="$strip" -C "$extract_dir" || fail 'Could not extract the Folio source archive.'
+    [[ -f "$extract_dir/package.json" ]] || fail 'Missing package.json in the Folio source archive.'
+    [[ -f "$extract_dir/cli/dist/folio-thin.mjs" ]] || fail 'Missing cli/dist/folio-thin.mjs in the Folio source archive. Choose a revision that includes the prebuilt thin CLI or run a full install without FOLIO_CLI_ONLY=1.'
+    [[ -f "$extract_dir/cli/folio" ]] || fail 'Missing cli/folio in the Folio source archive.'
+    mkdir -p -- "$release/cli"
+    cp -- "$extract_dir/package.json" "$release/package.json"
+    cp -- "$extract_dir/cli/dist/folio-thin.mjs" "$release/cli/folio.mjs"
+    cp -- "$extract_dir/cli/folio" "$release/cli/folio"
+    rm -rf -- "$extract_dir"
+    extract_dir=
+  else
+    tar -xzf "$source_path" --strip-components=1 -C "$release" || fail 'Could not extract the Folio source archive.'
+  fi
 fi
 
-if ! (cd -- "$release" && npm ci --include=dev && npm run build && \
-  node -e 'const db = new (require("better-sqlite3"))(":memory:"); db.close()'); then
-  fail 'Build failed. If better-sqlite3 has no prebuilt binary, install Xcode Command Line Tools (macOS) or python3, make and g++ (Linux).'
+if [[ "$cli_only" = 1 ]]; then
+  chmod +x "$release/cli/folio"
+  node "$release/cli/folio.mjs" --version >/dev/null || fail 'Thin CLI smoke check failed.'
+else
+  if ! (cd -- "$release" && npm ci --include=dev && npm run build && \
+    node -e 'const db = new (require("better-sqlite3"))(":memory:"); db.close()'); then
+    fail 'Build failed. If better-sqlite3 has no prebuilt binary, install Xcode Command Line Tools (macOS) or python3, make and g++ (Linux).'
+  fi
+  [[ -s "$release/dist/client/index.html" ]] || fail 'Build did not produce dist/client/index.html.'
+  chmod +x "$release/cli/folio"
 fi
-[[ -s "$release/dist/client/index.html" ]] || fail 'Build did not produce dist/client/index.html.'
-chmod +x "$release/cli/folio"
 
 # Do not overwrite unrelated CLI links. Existing managed links already point at app.
 if [[ ! -L "$link" && ! -e "$link" ]]; then ln -s -- "$target" "$link"; fi
@@ -199,11 +239,21 @@ if [[ -n "$external_folio" ]]; then
 elif [[ "$bin_on_path" = 0 ]]; then
   printf 'To append this directory to PATH for the current shell:\n  export PATH="$PATH":%q\n' "$bin_dir"
 fi
-printf 'Next: %q start\nReinstalling leaves user data intact. To load the new version, stop and start it using the installed command above.\n' "$bin_dir/folio"
+if [[ "$cli_only" = 1 ]]; then
+  printf 'Next (CLI-only mode): %q --version, %q tool --help, %q attachment --help\nTo run a local Folio site, rerun the installer without FOLIO_CLI_ONLY.\n' "$bin_dir/folio" "$bin_dir/folio" "$bin_dir/folio"
+else
+  printf 'Next: %q start\nReinstalling leaves user data intact. To load the new version, stop and start it using the installed command above.\n' "$bin_dir/folio"
+fi
 
 # Folio is already active. Paseo detection never reads the installer pipe:
 # curl | bash must not lose the rest of this script to npm or the prompt.
-if [[ "${FOLIO_SKIP_PASEO_SETUP-}" == "1" ]]; then
+if [[ "$cli_only" = 1 ]]; then
+  if [[ "${FOLIO_INSTALL_PASEO-}" == "1" ]]; then
+    printf 'Paseo installation check was skipped (CLI-only mode ignores FOLIO_INSTALL_PASEO=1).\n'
+  else
+    printf 'Paseo installation check was skipped (CLI-only mode).\n'
+  fi
+elif [[ "${FOLIO_SKIP_PASEO_SETUP-}" == "1" ]]; then
   printf 'Paseo installation check was skipped.\n'
 else
   umask "$caller_umask"

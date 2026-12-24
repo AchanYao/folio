@@ -151,7 +151,7 @@ $env:FOLIO_HOME = Join-Path $root 'home'
 $env:DESK_DATA_DIR = Join-Path $env:FOLIO_HOME 'data'
 $env:DESK_BIND = '127.0.0.1'
 $env:DESK_DEMO = '0'
-Remove-Item Env:FOLIO_TASK_ID, Env:FOLIO_STAGE_RUN_ID -ErrorAction SilentlyContinue
+Remove-Item Env:FOLIO_TASK_ID, Env:FOLIO_STAGE_RUN_ID, Env:FOLIO_CLI_ONLY -ErrorAction SilentlyContinue
 $env:FOLIO_SKIP_USER_PATH = if ($VerifyUserPath) { '0' } else { '1' }
 $env:FOLIO_SKIP_PASEO_SETUP = '1'
 $env:PASEO_HOME = Join-Path $root 'paseo-home'
@@ -536,6 +536,78 @@ server.listen(0, '127.0.0.1', () => writeFileSync('fixture-port', String(server.
     folio stop | Out-Null
     Assert-Folio ($LASTEXITCODE -eq 0) 'Folio stop failed after the manual host check.'
     Write-Output 'PASS: stopped and running Paseo unchanged; no installer database writes; manual test/catalog and source-entry upgrade persistence.'
+  }
+  Write-FolioStep 'testing FOLIO_CLI_ONLY=1 thin install mode'
+  $thinInstall = Join-Path $root 'thin-install'
+  $thinBin = Join-Path $root 'thin-bin'
+  $savedInstall = $env:FOLIO_INSTALL_DIR
+  $savedBin = $env:FOLIO_BIN_DIR
+  $savedArchive = $env:FOLIO_ARCHIVE_URL
+  $savedSource = $env:FOLIO_SOURCE_DIR
+  $savedSkipPaseo = $env:FOLIO_SKIP_PASEO_SETUP
+  $savedInstallPaseo = $env:FOLIO_INSTALL_PASEO
+  try {
+    $env:FOLIO_INSTALL_DIR = $thinInstall
+    $env:FOLIO_BIN_DIR = $thinBin
+    $env:FOLIO_CLI_ONLY = '1'
+    $env:FOLIO_INSTALL_PASEO = '1'
+    Remove-Item Env:FOLIO_SKIP_PASEO_SETUP, Env:FOLIO_ARCHIVE_URL -ErrorAction SilentlyContinue
+    $env:FOLIO_SOURCE_DIR = $sourceDir
+    $thinOut = @(Invoke-FolioInstall *>&1 | ForEach-Object { if ($null -ne $_) { $_.ToString() } }) -join "`n"
+    Assert-Folio ($thinOut.Contains('CLI-only mode') -and $thinOut.Contains('Paseo installation check was skipped')) 'Thin install did not report skipping Paseo in CLI-only mode.'
+    $thinCurrent = [IO.File]::ReadAllText((Join-Path $thinInstall 'current')).Trim()
+    $thinRelease = Join-Path $thinInstall ('releases\' + $thinCurrent)
+    Assert-Folio (-not (Test-Path -LiteralPath (Join-Path $thinRelease 'node_modules'))) 'Thin install created node_modules.'
+    Assert-Folio (-not (Test-Path -LiteralPath (Join-Path $thinRelease 'server'))) 'Thin install copied server/.'
+    Assert-Folio (Test-Path -LiteralPath (Join-Path $thinRelease 'cli\folio.mjs') -PathType Leaf) 'Thin install is missing cli/folio.mjs.'
+    Assert-Folio (Test-Path -LiteralPath (Join-Path $thinRelease 'cli\windows-launch.mjs') -PathType Leaf) 'Thin install is missing cli/windows-launch.mjs.'
+    $thinCmd = Join-Path $thinBin 'folio.cmd'
+    $thinVer = (& $thinCmd --version | Out-String).Trim()
+    $expectedVer = (Get-Content -LiteralPath (Join-Path $sourceDir 'package.json') -Raw | ConvertFrom-Json).version
+    Assert-Folio ($LASTEXITCODE -eq 0 -and $thinVer -eq $expectedVer) "Thin folio.cmd --version mismatch: $thinVer vs $expectedVer"
+    $thinToolHelp = & $thinCmd tool --help | Out-String
+    Assert-Folio ($LASTEXITCODE -eq 0 -and $thinToolHelp.Contains('folio tool')) 'Thin folio tool --help failed.'
+    $thinAttachHelp = & $thinCmd attachment --help | Out-String
+    Assert-Folio ($LASTEXITCODE -eq 0 -and $thinAttachHelp.Contains('folio attachment')) 'Thin folio attachment --help failed.'
+    $savedEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+      $thinStartOut = @(& $thinCmd start 2>&1 | ForEach-Object { if ($null -ne $_) { $_.ToString() } }) -join "`n"
+      $thinStartExit = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $savedEap }
+    Assert-Folio ($thinStartExit -eq 1 -and $thinStartOut.Contains('FOLIO_CLI_ONLY=1')) "Thin folio start did not fail with FOLIO_CLI_ONLY=1 guidance. Output: $thinStartOut"
+
+    Remove-Item Env:FOLIO_SOURCE_DIR -ErrorAction SilentlyContinue
+    $env:FOLIO_ARCHIVE_URL = "$fixtureOrigin/source.tar.gz"
+    Invoke-FolioInstall | Out-Null
+    $thinArchiveCurrent = [IO.File]::ReadAllText((Join-Path $thinInstall 'current')).Trim()
+    $thinArchiveRelease = Join-Path $thinInstall ('releases\' + $thinArchiveCurrent)
+    Assert-Folio ($thinArchiveCurrent -ne $thinCurrent) 'Thin archive reinstall did not publish a new release.'
+    Assert-Folio (-not (Test-Path -LiteralPath (Join-Path $thinArchiveRelease 'node_modules'))) 'Thin archive install created node_modules.'
+    Assert-Folio (-not (Test-Path -LiteralPath (Join-Path $thinArchiveRelease 'server'))) 'Thin archive install copied server/.'
+    Assert-Folio (Test-Path -LiteralPath (Join-Path $thinArchiveRelease 'cli\folio.mjs') -PathType Leaf) 'Thin archive install is missing cli/folio.mjs.'
+    Assert-Folio (Test-Path -LiteralPath (Join-Path $thinArchiveRelease 'cli\windows-launch.mjs') -PathType Leaf) 'Thin archive install is missing cli/windows-launch.mjs.'
+
+    $missingThinDir = Join-Path $root 'thin-missing'
+    [void][IO.Directory]::CreateDirectory((Join-Path $missingThinDir 'cli'))
+    Copy-Item -LiteralPath (Join-Path $sourceDir 'package.json') -Destination (Join-Path $missingThinDir 'package.json')
+    Copy-Item -LiteralPath (Join-Path $sourceDir 'cli\windows-launch.mjs') -Destination (Join-Path $missingThinDir 'cli\windows-launch.mjs')
+    Remove-Item Env:FOLIO_ARCHIVE_URL -ErrorAction SilentlyContinue
+    $env:FOLIO_SOURCE_DIR = $missingThinDir
+    $missingThinErr = $null
+    try { Invoke-FolioInstall | Out-Null } catch { $missingThinErr = $_.Exception.Message }
+    Assert-Folio ($missingThinErr -and $missingThinErr.Contains('folio-thin.mjs')) 'Missing folio-thin.mjs did not fail cleanly.'
+    Assert-Folio ([IO.File]::ReadAllText((Join-Path $thinInstall 'current')).Trim() -ceq $thinArchiveCurrent) 'Failed thin upgrade changed current pointer.'
+
+    Write-Output 'PASS: FOLIO_CLI_ONLY=1 thin install verified (dir + archive, no node_modules, commands work, start fails cleanly, missing artifact rejected).'
+  } finally {
+    $env:FOLIO_INSTALL_DIR = $savedInstall
+    $env:FOLIO_BIN_DIR = $savedBin
+    if ($null -ne $savedArchive) { $env:FOLIO_ARCHIVE_URL = $savedArchive } else { Remove-Item Env:FOLIO_ARCHIVE_URL -ErrorAction SilentlyContinue }
+    if ($null -ne $savedSource) { $env:FOLIO_SOURCE_DIR = $savedSource } else { Remove-Item Env:FOLIO_SOURCE_DIR -ErrorAction SilentlyContinue }
+    if ($null -ne $savedSkipPaseo) { $env:FOLIO_SKIP_PASEO_SETUP = $savedSkipPaseo } else { Remove-Item Env:FOLIO_SKIP_PASEO_SETUP -ErrorAction SilentlyContinue }
+    if ($null -ne $savedInstallPaseo) { $env:FOLIO_INSTALL_PASEO = $savedInstallPaseo } else { Remove-Item Env:FOLIO_INSTALL_PASEO -ErrorAction SilentlyContinue }
+    Remove-Item Env:FOLIO_CLI_ONLY -ErrorAction SilentlyContinue
   }
   if ($VerifyBinCollision) {
     $sharedBin = Join-Path $root 'shared-bin'

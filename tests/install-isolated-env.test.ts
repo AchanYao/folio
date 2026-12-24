@@ -14,7 +14,7 @@ afterEach(() => {
   }
 });
 
-test("strips PASEO_HOME, XDG_DATA_HOME, and FOLIO_INSTALL_PASEO case-insensitively", () => {
+test("strips PASEO_HOME, XDG_DATA_HOME, FOLIO_INSTALL_PASEO, and FOLIO_CLI_ONLY case-insensitively", () => {
   const hostEnv: NodeJS.ProcessEnv = {
     PASEO_HOME: "/host/paseo",
     paseo_home: "/host/paseo-lower",
@@ -22,6 +22,8 @@ test("strips PASEO_HOME, XDG_DATA_HOME, and FOLIO_INSTALL_PASEO case-insensitive
     Xdg_Data_Home: "/host/xdg-data-mixed",
     FOLIO_INSTALL_PASEO: "1",
     folio_install_paseo: "1",
+    FOLIO_CLI_ONLY: "1",
+    folio_cli_only: "1",
     XDG_CACHE_HOME: "/host/xdg-cache",
     UNRELATED_KEY: "keep",
   };

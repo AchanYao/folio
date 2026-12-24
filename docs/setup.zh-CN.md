@@ -16,6 +16,7 @@
 
 - **macOS、Linux 和 WSL2：** 需要 Bash、`curl`、`tar` 和自带 npm 的 Node.js。如果 `better-sqlite3` 没有可用预编译库，还需 C++ 编译工具链与 Python 3（macOS 安装 Xcode Command Line Tools；Linux 安装 `python3`、`make`、`g++`）。
 - **原生 Windows：** Windows 10 1809+ 或 Windows 11（x64 或 arm64）、PowerShell 5.1 或 7+，以及自带 npm 的 Node.js。
+- **仅装 CLI 模式（`FOLIO_CLI_ONLY=1`）：** 仅需符合上表 `engines.node` 的 Node.js，跳过 npm、SQLite/Windows 原生模块、前端构建与本机 Paseo 探测安装。
 
 ## macOS、Linux 和 WSL2
 
@@ -23,6 +24,13 @@
 curl -fsSL https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.sh | bash
 ```
 
+仅安装零依赖远程命令行（`folio tool`、`folio attachment`、`--version`、`--help`），跳过 `node_modules`、原生编译、前端构建与 Paseo 检查：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.sh | FOLIO_CLI_ONLY=1 bash
+```
+
+- **仅装 CLI 模式：** 仅精确值 `FOLIO_CLI_ONLY=1` 生效；只落盘 `package.json`、`cli/folio.mjs` 与 `cli/folio`，即使设置 `FOLIO_INSTALL_PASEO=1` 亦跳过 Paseo 检查，调用 `start`/`status`/`stop`/`passphrase` 时给出清晰中文提示并指引完整安装。去掉 `FOLIO_CLI_ONLY` 重跑安装器即可与完整本机站点版双向切换。
 - **版本固定：** 默认安装最新正式 [GitHub Release](https://github.com/AchanYao/folio/releases)（尚无正式发布时自动回退到 `main`）。可设置 `FOLIO_VERSION=v1.0.0`（或 `1.0.0`）指定版本标签（标签不存在时直接报错不回退），或通过 `FOLIO_REF` / `FOLIO_ARCHIVE_URL` 指定分支或归档地址。
 - **路径与升级：** 脚本在 `~/.local/share/folio`（若设置了 `XDG_DATA_HOME` 则为 `$XDG_DATA_HOME/folio`）下构建 Folio，并将 `folio` 链接到 `~/.local/bin`（`FOLIO_BIN_DIR`）。没有冲突且该目录不在 `PATH` 时，会提示如何在当前终端末尾追加目录，不会修改 shell 配置。重跑同一安装器即可升级或重装，不删除用户数据；停止并重启运行中的站点即可切换版本。
 - **本机 Paseo 探测：** 安装 Folio 后，脚本只探测、不执行任何找到的二进制：
@@ -52,6 +60,13 @@ npm start
 irm https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.ps1 | iex
 ```
 
+仅安装零依赖远程命令行（`folio tool`、`folio attachment`、`--version`、`--help`），跳过 npm、`node_modules`、原生编译、前端构建与 Paseo 检查：
+
+```powershell
+$env:FOLIO_CLI_ONLY='1'; irm https://raw.githubusercontent.com/AchanYao/folio/main/scripts/install.ps1 | iex
+```
+
+- **仅装 CLI 模式：** 仅精确值 `FOLIO_CLI_ONLY=1` 生效；只落盘 `package.json`、`cli\folio.mjs` 与 `cli\windows-launch.mjs`，完整保留 `folio.cmd` 冲突保护与 `HKCU` 用户 `PATH` 追加规则，并忽略 `FOLIO_INSTALL_PASEO=1`。清除 `FOLIO_CLI_ONLY` 后重跑安装器即可切换回完整本机站点版。
 - **路径与升级：** 默认安装最新正式 [GitHub Release](https://github.com/AchanYao/folio/releases)（尚无正式发布时回退到 `main`），同样支持 `FOLIO_VERSION`、`FOLIO_REF` 与 `FOLIO_ARCHIVE_URL`。构建在 `%LOCALAPPDATA%\Folio`（`FOLIO_INSTALL_DIR`），`folio.cmd` 放在 `%LOCALAPPDATA%\Folio\bin`（`FOLIO_BIN_DIR`）。仅追加到当前**用户** `PATH`，不改机器 `PATH` 或 shell 配置；从「开始」菜单新开终端，或按提示追加到当前 PowerShell/cmd。设置 `FOLIO_SKIP_USER_PATH=1` 可跳过写入。
 - **数据目录：** 日常数据独立保存在 `%USERPROFILE%\.folio\data`。`--data-dir` 优先于 `DESK_DATA_DIR`，再到 `FOLIO_HOME\data`。自定义目录请使用当前用户专用的本地 NTFS 目录；CLI 会拒绝不安全的 ACL 且不修改既有权限。重复运行安装器即可升级或重装：运行中的站点继续用旧版本，直到执行 `folio stop` 和 `folio start`；数据库、口令、连接和附件全部保留。
 - **本机 Paseo 探测：** 检查 `PATH`、npm 全局目录、已知 Desktop 安装位置与卸载记录，以及本机 Paseo 数据目录（`%USERPROFILE%\.paseo` 和设置的 `PASEO_HOME`），不执行找到的程序。已安装的 Desktop 或 CLI（运行或停止）原样保留，即使设置了 `FOLIO_INSTALL_PASEO=1`。残缺安装或数据痕迹（例如损坏的 `paseo.pid`）以 `paseo-detect` 非零退出，不提问，保留已装 Folio。确认未安装后，在真实控制台（`CONIN$` / `CONOUT$`，默认**不装**）询问是否执行 `npm install -g @getpaseo/cli`；回答 `y` 或 `yes` 才安装，空回车、`n`、`no`、其他文本或 EOF 跳过并退出 `0`。管道输入（`irm ... | iex` 或 `echo y |`）不算回答。无控制台时不挂起、不安装，除非 `FOLIO_INSTALL_PASEO=1`（仅在确认未安装后生效）。`FOLIO_SKIP_PASEO_SETUP=1` 跳过全部探测与安装并优先于前者。22.x 的 22.16、24.x 或 26+ 仅在补装时要求。失败时标明 `paseo-detect` 或 `paseo-install` 非零退出，隐藏 npm 原始输出，保留 Folio。Ctrl+C 不安装并非零退出。不会启动或改写 Paseo 或添加 Folio 宿主机。npm 全局目录不在 `PATH` 时按提示添加。

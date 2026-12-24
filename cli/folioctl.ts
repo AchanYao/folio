@@ -185,6 +185,7 @@ async function upload(
   const body = Readable.toWeb(multipartBody(preamble, filePath, closing)) as ReadableStream<Uint8Array>;
   const response = await request(deps, endpoint(config.baseUrl, taskId), {
     method: "POST",
+    redirect: "error",
     headers: {
       authorization: `Bearer ${config.token}`,
       "content-type": `multipart/form-data; boundary=${boundary}`,
@@ -402,7 +403,7 @@ type DownloadBody = {
 
 async function openDownload(deps: CliDeps, url: string, token: string): Promise<DownloadBody> {
   if (deps.fetchImpl) {
-    const response = await request(deps, url, { method: "GET", headers: { authorization: `Bearer ${token}` } });
+    const response = await request(deps, url, { method: "GET", redirect: "error", headers: { authorization: `Bearer ${token}` } });
     let node: Readable | null = null;
     return {
       ok: response.ok,
