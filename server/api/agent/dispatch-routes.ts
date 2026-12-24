@@ -4,6 +4,7 @@ import { dispatchContext } from "../../domain/task-dispatch-context.js";
 import { readDispatchConfig, saveDispatchConfig } from "../../dispatch-settings.js";
 import { httpError } from "../../errors.js";
 import { readJsonObject } from "../../http-body.js";
+import { responseFinished } from "../../response-finished.js";
 import { MAX_JSON_BYTES } from "@shared/dto/common.js";
 import { presentTask } from "../present.js";
 import type { AdminOptions } from "./admin.js";
@@ -34,7 +35,7 @@ export function mountAgentDispatchRoutes<E extends { Variables: FolioVariables }
     const taskId = c.req.param("id");
     gateDispatchActor(opts.store, actor, taskId);
     const body = await readJsonObject(c.req.raw, MAX_JSON_BYTES);
-    const result = await opts.engine.dispatchTask(taskId, workflowActorFromAgent(actor), body);
+    const result = await opts.engine.dispatchTask(taskId, workflowActorFromAgent(actor), body, responseFinished(c.env));
     return c.json({ ...result, task: presentTask(result.task) });
   });
 }

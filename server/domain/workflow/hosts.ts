@@ -290,6 +290,8 @@ export function buildHosts(deps: HostDeps): Hosts {
     content: { stamp: () => core.stamp() },
 
     taskDispatch: {
+      stopped: () => core.stopped(),
+      track: (work) => core.track(work),
       stamp: () => core.stamp(),
       knownSecrets: () => knownSecrets(),
       captureCachedUsage: (run) => flows().observationsCommit.captureCachedUsage(run),
@@ -298,13 +300,14 @@ export function buildHosts(deps: HostDeps): Hosts {
       adoptCachedSpawn: (runId) => flows().creation.adoptCachedSpawn(runId),
       materializeStage: (task, stage, project, actor, now, queueWithoutRun) =>
         flows().scheduling.materializeStage(task, stage, project, actor, now, queueWithoutRun),
-      deliverDueDelay: (taskId, runId) => core.deliverDueDelay(taskId, runId),
+      deliverDueDelay: (taskId, runId, responseFinished) => core.deliverDueDelay(taskId, runId, responseFinished),
       spawnAgent: (run, token) => flows().creation.spawnAgent(run, token),
-      startWorkflow: (taskId, actor) => core.startWorkflow(taskId, actor),
+      startWorkflow: (taskId, actor, options) => core.startWorkflow(taskId, actor, options),
       evaluateBlockedDependents: (taskId) => flows().scheduling.evaluateBlockedDependents(taskId),
       flushReadyWaits: () => core.flushReadyWaits(),
-      drainWaitingSlots: (projectId) => flows().scheduling.drainWaitingSlots(projectId),
-      enqueueArchive: (taskId, deliveredRunId, completionId) => archive.enqueue(taskId, deliveredRunId, completionId),
+      drainWaitingSlots: (projectId, options) => flows().scheduling.drainWaitingSlots(projectId, options),
+      enqueueArchive: (taskId, deliveredRunId, completionId, response, nextLaunch) =>
+        archive.enqueue(taskId, deliveredRunId, completionId, response, nextLaunch),
       enqueueClose: (taskId) => archive.enqueueClose(taskId),
       activity: (taskId, actor, kind, body, at) => activity(taskId, actor, kind, body, at),
       resolveProjectModels: (project, connectionId) => resolveProjectModels(project, connectionId),

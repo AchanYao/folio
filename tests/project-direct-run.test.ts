@@ -638,18 +638,21 @@ describe("project direct run", () => {
     const admin = await adminToken(desk, auth);
     const parent = await agent(desk, admin, "POST", "/api/agent/v1/tasks", { title: "自动模型分发", autoStart: true });
     const parentId = (await parent.json() as { task: { id: string } }).task.id;
+    await desk.bridge.drain();
     const token = session.creates.at(-1)?.options.env?.FOLIO_TOKEN ?? "";
     const direct = await callMcp(desk, token, "dispatch_task", {
       action: "run_direct", projectId: project.id, reason: "auto model",
       stages: [{ name: "执行", kind: "agent" }],
     });
     expect(direct).toMatchObject({ action: "run_direct", projectId: project.id });
+    await desk.bridge.drain();
     const directStage = desk.store.workflow.listTaskStages(parentId).find((stage) => stage.name === "执行")!;
     expect(directStage).toMatchObject({ provider: expectedModel.provider, mode_id: "yolo", thinking_option_id: "high" });
     expect(JSON.parse(directStage.model_candidates_json)).toEqual([expectedModel]);
 
     const splitParent = await agent(desk, admin, "POST", "/api/agent/v1/tasks", { title: "自动模型拆单", autoStart: true });
     expect(splitParent.status).toBe(201);
+    await desk.bridge.drain();
     const splitToken = session.creates.at(-1)?.options.env?.FOLIO_TOKEN ?? "";
     const split = await callMcp(desk, splitToken, "dispatch_task", {
       action: "split", reason: "auto split children",

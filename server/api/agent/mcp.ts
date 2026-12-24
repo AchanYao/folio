@@ -195,7 +195,14 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
           }
           const contextHeaders = extractStageContextHeaders((headerName) => c.req.header(headerName));
           try {
-            const payload = await callTool(opts, actor, name, args, name === "deliver_stage" ? responseFinished(c.env) : undefined, contextHeaders);
+            const payload = await callTool(
+              opts,
+              actor,
+              name,
+              args,
+              name === "deliver_stage" || name === "dispatch_task" ? responseFinished(c.env) : undefined,
+              contextHeaders,
+            );
             outcome = "ok";
             return c.json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(payload) }] } });
           } catch (error) {

@@ -215,7 +215,7 @@ export async function callTool(
     if (actor.kind === "run") assertDispatchRunActor(opts.store, actor);
     else assertDispatchAdminActor(opts.store, taskId);
     if (name === "get_dispatch_context") return dispatchContext(opts.store, dispatchConnectionStatus(opts.bridge));
-    const result = await opts.engine.dispatchTask(taskId, workflowActor(actor), args);
+    const result = await opts.engine.dispatchTask(taskId, workflowActor(actor), args, deliveryResponse);
     return { ...result, task: presentTask(result.task) };
   }
   if (actor.kind !== "agent") {

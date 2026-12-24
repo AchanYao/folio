@@ -278,6 +278,7 @@ describe("task dispatch", () => {
       reason: "belongs to engineering",
     });
     expect(result).toMatchObject({ action: "route_project_template", projectId: project.id, templateId: template.id });
+    await desk.bridge.drain();
 
     const task = desk.store.tasks.getTask(taskId)!;
     expect(task.project_id).toBe(project.id);
@@ -354,6 +355,7 @@ describe("task dispatch", () => {
       stages: [{ name: "执行", promptTemplate: "do it", connectionId: host, cwd: "/work/app", modelCandidates: [MODEL] }],
     });
     expect(result).toMatchObject({ action: "run_direct", projectId: DEFAULT_PROJECT_ID });
+    await desk.bridge.drain();
     const task = desk.store.tasks.getTask(taskId)!;
     expect(task.template_id).toBeNull();
     expect(task.worktree_frozen).toBe(1);
@@ -457,6 +459,7 @@ describe("task dispatch", () => {
       ],
     });
     expect(split).toMatchObject({ action: "split", closed: true });
+    await desk.bridge.drain();
     const childResults = split.tasks as Array<{ id: string; projectId: string; started: boolean; startError?: string }>;
     expect(childResults).toHaveLength(2);
     expect(childResults.every((item) => item.started)).toBe(true);
@@ -483,6 +486,7 @@ describe("task dispatch", () => {
 
     const parentTwo = await agent(desk, admin, "POST", "/api/agent/v1/tasks", { title: "多诉求二", autoStart: true });
     const parentTwoId = ((await parentTwo.json()) as { task: { id: string } }).task.id;
+    await desk.bridge.drain();
     const tokenTwo = session.creates.at(-1)?.options.env?.FOLIO_TOKEN ?? "";
     const parkedSplit = await callMcp(desk, tokenTwo, "dispatch_task", {
       action: "split", reason: "leave parent for review", closeParent: false,
@@ -777,6 +781,7 @@ describe("task dispatch", () => {
       ],
     });
     expect(result).toMatchObject({ action: "run_direct", projectId: DEFAULT_PROJECT_ID });
+    await desk.bridge.drain();
     const stages = desk.store.workflow.listTaskStages(taskId);
     expect(stages.map((stage) => stage.position)).toEqual([0, 1, 2]);
     expect(stages[2]).toMatchObject({ name: "第二步", default_reject_position: 1, allow_agent_dispatch: 0, status: "pending" });

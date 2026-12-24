@@ -608,8 +608,8 @@ export class WorkflowEngine {
     return this.flows.stageControls.spawnChildTasks(taskId, actor, body);
   }
 
-  async dispatchTask(taskId: string, actor: WorkflowActor, body: Record<string, unknown>) {
-    return this.flows.taskDispatch.run(taskId, actor, body);
+  async dispatchTask(taskId: string, actor: WorkflowActor, body: Record<string, unknown>, responseFinished?: Promise<boolean>) {
+    return this.flows.taskDispatch.run(taskId, actor, body, responseFinished);
   }
 
   async snoozeTimeout(taskId: string, stageId: string, actor: WorkflowActor, input: { expectedRunId: string; extendSeconds?: number }): Promise<void> {

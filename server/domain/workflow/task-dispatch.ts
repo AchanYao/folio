@@ -37,6 +37,8 @@ import {
 } from "./rules.js";
 
 export type TaskDispatchHost = {
+  stopped(): boolean;
+  track(work: Promise<void>): void;
   stamp(): string;
   knownSecrets(): string[];
   captureCachedUsage(run: StageRunRow): void;
@@ -44,13 +46,13 @@ export type TaskDispatchHost = {
   forgetRun(runId: string): void;
   adoptCachedSpawn(runId: string): void;
   materializeStage(task: TaskRow, stage: TaskStageRow, project: ProjectRow, actor: WorkflowActor, now: string, queueWithoutRun: boolean): StageMaterial | null;
-  deliverDueDelay(taskId: string, runId: string): Promise<void>;
+  deliverDueDelay(taskId: string, runId: string, responseFinished?: Promise<boolean>): Promise<void>;
   spawnAgent(run: StageRunRow, token: string): Promise<void>;
-  startWorkflow(taskId: string, actor: WorkflowActor): Promise<void>;
+  startWorkflow(taskId: string, actor: WorkflowActor, options?: { deferRemote?: boolean }): Promise<void>;
   evaluateBlockedDependents(taskId: string): Promise<void>;
   flushReadyWaits(): Promise<void>;
-  drainWaitingSlots(projectId: string): Promise<void>;
-  enqueueArchive(taskId: string, deliveredRunId: string | null, completionId: string | null): void;
+  drainWaitingSlots(projectId: string, options?: { deferRemote?: boolean }): Promise<void>;
+  enqueueArchive(taskId: string, deliveredRunId: string | null, completionId: string | null, response?: Promise<boolean>, nextLaunch?: Promise<void>): void;
   enqueueClose(taskId: string): void;
   activity(taskId: string, actor: WorkflowActor, kind: string, body: string, at?: string): void;
   resolveProjectModels(project: ProjectRow, connectionId?: string | null): Promise<ModelCandidate[]>;
@@ -96,7 +98,7 @@ export class TaskDispatchFlow {
     return this.deps.host;
   }
 
-  async run(taskId: string, actor: WorkflowActor, body: Record<string, unknown>): Promise<DispatchOutcome> {
+  async run(taskId: string, actor: WorkflowActor, body: Record<string, unknown>, responseFinished?: Promise<boolean>): Promise<DispatchOutcome> {
     const request = parseDispatchRequest(body, this.host.knownSecrets());
     if (actor.kind === "agent" && !actor.stageRunId && actor.tokenPermissions) {
       if (request.action === "complete") {
@@ -118,7 +120,7 @@ export class TaskDispatchFlow {
       reconcileInboxNotificationTasks(this.store, [taskId], { includeDependents: next.follow.closed || next.follow.completed !== null, now });
       return next;
     });
-    const outcome = await this.settle(prepared);
+    const outcome = await this.settle(prepared, responseFinished);
     return outcome;
   }
 
@@ -623,7 +625,7 @@ export class TaskDispatchFlow {
     if (existing && existing.id !== task.id) throw httpError(409, "external_identity_conflict", "workflow.external_identity_conflict");
   }
 
-  private async settle(prepared: Prepared): Promise<DispatchOutcome> {
+  private async settle(prepared: Prepared, responseFinished?: Promise<boolean>): Promise<DispatchOutcome> {
     const { store, host } = this;
     const follow = prepared.follow;
     publishComment(follow.comment);
@@ -634,27 +636,15 @@ export class TaskDispatchFlow {
       at: follow.comment.created_at,
       payload: { summary: follow.summary },
     });
+    const launch = follow.launch && !host.stopped() ? host.spawnAgent(follow.launch.run, follow.launch.token) : undefined;
     if (follow.completed) {
       emitFolioEvent({ type: "workflow.completed", taskId: follow.taskId, at: follow.comment.created_at });
-      host.enqueueArchive(follow.taskId, follow.stageRunId, follow.completed.completionId);
-      await host.evaluateBlockedDependents(follow.taskId);
+      host.enqueueArchive(follow.taskId, follow.stageRunId, follow.completed.completionId, responseFinished);
     } else if (follow.closed) {
       emitFolioEvent({ type: "task.closed", taskId: follow.taskId, at: follow.comment.created_at });
       host.enqueueClose(follow.taskId);
-      await host.evaluateBlockedDependents(follow.taskId);
     } else {
-      host.enqueueArchive(follow.taskId, follow.stageRunId, null);
-    }
-    if (follow.launch) await host.spawnAgent(follow.launch.run, follow.launch.token);
-    if (follow.dueDelayRunId) {
-      const delayRun = store.runs.getStageRun(follow.dueDelayRunId);
-      if (delayRun?.status === "waiting_timer") {
-        try {
-          await host.deliverDueDelay(delayRun.task_id, delayRun.id);
-        } catch (error) {
-          if (!(error instanceof HttpError) || error.status !== 409 || error.code !== "workflow_blocked") throw error;
-        }
-      }
+      host.enqueueArchive(follow.taskId, follow.stageRunId, null, responseFinished, launch);
     }
     let childResults: Array<Record<string, unknown>> | undefined;
     if (follow.splitChildren) {
@@ -665,7 +655,7 @@ export class TaskDispatchFlow {
           continue;
         }
         try {
-          await host.startWorkflow(child.id, { kind: "system", name: "Folio" });
+          await host.startWorkflow(child.id, { kind: "system", name: "Folio" }, { deferRemote: true });
           childResults.push({ id: child.id, projectId: child.projectId, started: true });
         } catch (error) {
           let message = error instanceof Error ? error.message : renderError("workflow.start_failed", "en");
@@ -677,11 +667,41 @@ export class TaskDispatchFlow {
         }
       }
     }
-    await host.flushReadyWaits();
-    const drained = new Set<string>([follow.originalProjectId]);
-    if (follow.targetProjectId) drained.add(follow.targetProjectId);
-    for (const child of follow.splitChildren ?? []) drained.add(child.projectId);
-    for (const projectId of drained) await host.drainWaitingSlots(projectId);
+    if (!host.stopped()) {
+      const drained = new Set<string>([follow.originalProjectId]);
+      if (follow.targetProjectId) drained.add(follow.targetProjectId);
+      for (const child of follow.splitChildren ?? []) drained.add(child.projectId);
+      host.track((async () => {
+        if (launch) {
+          try {
+            await launch;
+          } catch (error: unknown) {
+            console.error("[folio] launch", error instanceof Error ? error.name : "error");
+          }
+        }
+        if (host.stopped()) return;
+        if (follow.dueDelayRunId) {
+          const delayRun = store.runs.getStageRun(follow.dueDelayRunId);
+          if (delayRun?.status === "waiting_timer") {
+            try {
+              await host.deliverDueDelay(delayRun.task_id, delayRun.id, responseFinished);
+            } catch (error: unknown) {
+              if (!(error instanceof HttpError) || error.status !== 409) throw error;
+              console.error("[folio] timer", `${error.status} ${error.code}`);
+            }
+          }
+        }
+        if (host.stopped()) return;
+        await host.evaluateBlockedDependents(follow.taskId);
+        if (host.stopped()) return;
+        await host.flushReadyWaits();
+        if (host.stopped()) return;
+        for (const projectId of drained) {
+          if (host.stopped()) return;
+          await host.drainWaitingSlots(projectId, { deferRemote: true });
+        }
+      })());
+    }
     const fresh = store.tasks.getTask(follow.taskId);
     const task = fresh ?? requireTask(store, follow.taskId);
     return {
