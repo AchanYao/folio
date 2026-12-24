@@ -118,7 +118,7 @@ export const templateMessages = messageCatalog({
   templateTimeoutThreshold: ["超时升级阈值", "Timeout threshold"],
   templateTimeoutRange: ["填写 1 分钟至 30 天内的整秒时长。", "Enter a duration from 1 minute to 30 days, down to a whole second."],
   templateTimeoutUnit: ["单位", "Unit"],
-  templateTimeoutDisabled: ["不启用", "Disabled"],
+  templateTimeoutDisabled: ["留空沿用站点全局默认", "Leave empty to use site default"],
   templateTimeoutMinutes: ["分钟", "minutes"],
   templateTimeoutHours: ["小时", "hours"],
   templateTimeoutDays: ["天", "days"],

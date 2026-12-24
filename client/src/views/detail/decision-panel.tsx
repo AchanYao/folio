@@ -2,6 +2,7 @@ import { useId } from "react";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { ExternalLink } from "lucide-react";
 import type { RuntimeInterruptedCause, StageStopReasonDto, StageWaitDto, WorkflowTemplateDto } from "@shared/dto/workflow";
+import type { TimeoutTriageStatus } from "@shared/stage-timeout";
 import { EvidenceWarning } from "./acceptance";
 import { Button } from "@/components/ui/button";
 import { elapsedMs, formatDuration, formatWhen, quoteTitle } from "@/lib/format";
@@ -88,6 +89,16 @@ const STAGE_WAIT_EVENT: Record<StageWaitDto["conditions"][number]["eventType"], 
   "task.done": "stageWaitDone",
   "task.closed": "stageWaitClosed",
   "task.terminal": "stageWaitTerminal",
+};
+
+const TRIAGE_STATUS_LABEL: Record<TimeoutTriageStatus, MessageKey> = {
+  pending: "stageTimeoutTriagePending",
+  launching: "stageTimeoutTriageLaunching",
+  running: "stageTimeoutTriageRunning",
+  delivered: "stageTimeoutTriageDelivered",
+  failed: "stageTimeoutTriageFailed",
+  skipped: "stageTimeoutTriageSkipped",
+  canceled: "stageTimeoutTriageCanceled",
 };
 
 function StageWaitNotice({ taskId, expectedRunId, wait, pending, onCancel }: {
@@ -203,38 +214,73 @@ export function DecisionPanel({
       </div>}
       {showMcpOff ? <p>{mcpOffCopy}</p> : null}
       {stop ? <StopReasonBlock reason={stop} t={t} /> : null}
-      {timeoutActive && run && current && (
-        <div className="timeout-warning" role="alert">
-          <strong>{t("stageTimeoutTitle")}</strong>
-          <p>{t("stageTimeoutBody",
-            formatDuration(elapsedMs(run.startedAt, run.finishedAt)),
-            current.timeoutSeconds === null ? t("notSpecified") : formatDuration(current.timeoutSeconds * 1000))}</p>
+      {data.timeoutTriage?.role === "triage" && (
+        <div className="timeout-warning" role="status">
+          <strong>{t("stageTimeoutTriageBannerTitle")}</strong>
           <p className="tiny">
-            {t("stageTimeoutEscalatedAt", formatWhen(run.timeoutEscalatedAt!, language, "absolute"))}
-            {" · "}{t("runTimeoutCount", run.timeoutEscalationCount)}
+            {t(
+              "stageTimeoutTriageSourceLine",
+              data.timeoutTriage.sourceStageName || data.timeoutTriage.sourceStageId,
+              t(data.timeoutTriage.sourceTimeoutSource === "site_default" ? "stageTimeoutSourceDefault" : "stageTimeoutSourceStage"),
+            )}
+            {" · "}
+            <button type="button" className="linkish" onClick={() => onOpenTask(data.timeoutTriage!.role === "triage" ? data.timeoutTriage!.sourceTaskId : task.id)}>
+              {data.timeoutTriage.sourceTaskTitle || data.timeoutTriage.sourceTaskId}
+            </button>
           </p>
-          <div className="detail-actions">
-            <Button type="button" size="sm" variant="outline" className="timeout-continue" disabled={workflowPending || posting || decisionsLocked}
-              onClick={() => void onAct(`/api/tasks/${task.id}/stages/${current.id}/timeout/snooze`, { expectedRunId: run.id })}>
-              {t("stageTimeoutSnooze")}
-            </Button>
-            {showReject ? (
-              <Button type="button" size="sm" variant="outline" aria-expanded={Boolean(rejectDraft)}
-                disabled={workflowPending || closePending || decisionsLocked}
-                onClick={() => rejectDraft && targetStageId === current.id ? setRejectDraft(null) : openRejectDraft(true)}>
-                {t("stageTimeoutReroute")}
-              </Button>
-            ) : null}
-            {workspace ? (
-              <Button size="sm" variant="ghost" asChild>
-                <a href={workspace.url} target="_blank" rel="noreferrer noopener" title={t("openWorkspaceForHost", workspace.connectionName)}>
-                  <ExternalLink size={14} aria-hidden="true" />{t("openPaseoWorkspace")}
-                </a>
-              </Button>
-            ) : null}
-          </div>
         </div>
       )}
+      {timeoutActive && run && current && (() => {
+        const effectiveSeconds = run.timeoutEffectiveSeconds ?? current.timeoutSeconds;
+        const timeoutSource = run.timeoutSource ?? (current.timeoutSeconds !== null ? "stage" : "site_default");
+        const sourceTriage = data.timeoutTriage?.role === "source" ? data.timeoutTriage : null;
+        return (
+          <div className="timeout-warning" role="alert">
+            <strong>{t("stageTimeoutTitle")}</strong>
+            <p className="tabular-nums">{t("stageTimeoutBodyWithSource",
+              formatDuration(elapsedMs(run.startedAt, run.finishedAt)),
+              effectiveSeconds === null ? t("notSpecified") : formatDuration(effectiveSeconds * 1000),
+              t(timeoutSource === "site_default" ? "stageTimeoutSourceDefault" : "stageTimeoutSourceStage"))}</p>
+            <p className="tiny tabular-nums">
+              {t("stageTimeoutEscalatedAt", formatWhen(run.timeoutEscalatedAt!, language, "absolute"))}
+              {" · "}{t("runTimeoutCount", run.timeoutEscalationCount)}
+            </p>
+            {sourceTriage ? (
+              <p className="tiny">
+                {t(TRIAGE_STATUS_LABEL[sourceTriage.status])}
+                {sourceTriage.triageTaskId ? (
+                  <>
+                    {" · "}
+                    <button type="button" className="linkish" onClick={() => onOpenTask(sourceTriage.triageTaskId!)}>
+                      {sourceTriage.triageTaskTitle || sourceTriage.triageTaskId}
+                    </button>
+                  </>
+                ) : null}
+              </p>
+            ) : null}
+            <div className="detail-actions">
+              <Button type="button" size="sm" variant="outline" className="timeout-continue" disabled={workflowPending || posting || decisionsLocked}
+                onClick={() => void onAct(`/api/tasks/${task.id}/stages/${current.id}/timeout/snooze`, { expectedRunId: run.id })}>
+                {t("stageTimeoutSnooze")}
+              </Button>
+              {showReject ? (
+                <Button type="button" size="sm" variant="outline" aria-expanded={Boolean(rejectDraft)}
+                  disabled={workflowPending || closePending || decisionsLocked}
+                  onClick={() => rejectDraft && targetStageId === current.id ? setRejectDraft(null) : openRejectDraft(true)}>
+                  {t("stageTimeoutReroute")}
+                </Button>
+              ) : null}
+              {workspace ? (
+                <Button size="sm" variant="ghost" asChild>
+                  <a href={workspace.url} target="_blank" rel="noreferrer noopener" title={t("openWorkspaceForHost", workspace.connectionName)}>
+                    <ExternalLink size={14} aria-hidden="true" />{t("openPaseoWorkspace")}
+                  </a>
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        );
+      })()}
       {mcpDisabled && <p>{t("finalAgentMcpDisabled")}</p>}
       {waitingOn.length > 0 && <ul className="waiting-dependencies" aria-label={action.label}>
         {waitingOn.map((link) => <li key={link.id}>

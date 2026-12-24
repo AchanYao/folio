@@ -1,0 +1,22 @@
+table timeout_triage_runs
+
+[columns]
+created_at TEXT NOT NULL
+escalation_count INTEGER NOT NULL
+id TEXT PRIMARY KEY
+skip_reason TEXT DEFAULT NULL
+source_run_id TEXT NOT NULL REFERENCES stage_runs(id) ON DELETE CASCADE
+source_stage_id TEXT NOT NULL REFERENCES task_stages(id) ON DELETE CASCADE
+source_task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE
+source_timeout_source TEXT NOT NULL CHECK(source_timeout_source IN ('stage', 'site_default'))
+status TEXT NOT NULL CHECK(status IN ('pending', 'launching', 'running', 'delivered', 'failed', 'skipped', 'canceled'))
+triage_task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL
+updated_at TEXT NOT NULL
+
+[constraints]
+UNIQUE(source_run_id, escalation_count)
+
+[indexes]
+CREATE INDEX idx_timeout_triage_source ON timeout_triage_runs(source_task_id, created_at DESC)
+CREATE INDEX idx_timeout_triage_status ON timeout_triage_runs(status)
+CREATE UNIQUE INDEX idx_timeout_triage_task ON timeout_triage_runs(triage_task_id) WHERE triage_task_id IS NOT NULL

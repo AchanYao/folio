@@ -13,6 +13,7 @@ import type {
 } from "../store/inbox-queries.js";
 import type { ReviewBriefRow } from "../store/review-briefs.js";
 import type { TaskRow } from "../store/tasks.js";
+import type { InboxTriageState } from "../store/timeout-triage.js";
 import {
   createInboxBatchContext,
   ensureCurrentStagesLoaded,
@@ -154,6 +155,8 @@ function createSingleRowLookup(store: FolioStore): InboxReadLookup {
       typeof store.workflow.activeStageWait === "function" ? store.workflow.activeStageWait(taskId) : null,
     getStageWaitConditions: (waitId) => store.workflow.stageWaitConditions(waitId),
     getObservedPermissions: (run) => observedPermissions(store, run as Parameters<typeof observedPermissions>[1]),
+    getInboxTriageState: (runId, escalationCount) =>
+      store.timeoutTriage ? store.timeoutTriage.getInboxTriageState(runId, escalationCount) : null,
     getPendingBrief: (taskId, taskStageId) => store.reviewBriefs?.getPendingBriefForTask(taskId, taskStageId) ?? null,
     getBlockingBrief: (taskId, taskStageId) => store.reviewBriefs?.getBlockingBriefForTask(taskId, taskStageId) ?? null,
     getUnreconciledBody: (taskId) =>
@@ -292,12 +295,17 @@ function evaluateTaskInboxWithLookup(
     && currentRun.task_stage_id === task.current_stage_id) {
     const stage = lookup.getActiveTaskStage(currentRun.task_stage_id);
     const escalationCount = currentRun.timeout_escalation_count ?? 0;
-    candidates.push({ ...item(task, "stage_timeout", {
-      "zh-CN": "阶段运行已超过设定阈值。Folio 未取消、重跑或通过。可去 Paseo 检查，也可继续等待或打回重派。",
-      en: "The stage exceeded its configured time limit. Folio did not cancel, restart, or approve it. Check Paseo, keep waiting, or send it back.",
-    }, `stage_timeout|${currentRun.id}|${escalationCount}|${currentRun.timeout_escalated_at}`), timeout: {
-      runId: currentRun.id, escalatedAt: currentRun.timeout_escalated_at, mode: stage?.timeout_escalation ?? "inbox",
-    } });
+    const timeoutSource = currentRun.timeout_source ?? "stage";
+    const suppressed = timeoutSource === "site_default"
+      && isSiteDefaultTimeoutSuppressed(lookup.getInboxTriageState(currentRun.id, escalationCount));
+    if (!suppressed) {
+      candidates.push({ ...item(task, "stage_timeout", {
+        "zh-CN": "阶段运行已超过设定阈值。Folio 未取消、重跑或通过。可去 Paseo 检查，也可继续等待或打回重派。",
+        en: "The stage exceeded its configured time limit. Folio did not cancel, restart, or approve it. Check Paseo, keep waiting, or send it back.",
+      }, `stage_timeout|${currentRun.id}|${escalationCount}|${currentRun.timeout_escalated_at}`), timeout: {
+        runId: currentRun.id, escalatedAt: currentRun.timeout_escalated_at, mode: stage?.timeout_escalation ?? "inbox",
+      } });
+    }
   }
   if (!unreachable && task.workflow_state !== "failed" && task.workflow_state !== "blocked" && task.status === "blocked") {
     candidates.push(item(task, "blocked", { "zh-CN": "任务受阻。", en: "The task is blocked." }, `blocked|${currentRun?.id ?? "none"}`));
@@ -728,6 +736,42 @@ function stageWaitBlockedDetail(conditions: readonly StageWaitConditionDto[]): L
     "zh-CN": `阶段等待的${zhParts.join("；")}。这次等待不会完成。`,
     en: `Stage-wait ${enParts.join("; ")}. This wait will not finish.`,
   };
+}
+
+function isSiteDefaultTimeoutSuppressed(state: InboxTriageState | null): boolean {
+  if (!state) return false;
+  const { row, triageTaskStatus, triageTaskWorkflowState, triageTaskHasPendingBrief } = state;
+  if (row.status === "pending") return true;
+  if (row.status === "launching") {
+    if (row.triage_task_id === null) return true;
+    return triageTaskStatus !== null
+      && triageTaskStatus !== "closed"
+      && triageTaskWorkflowState !== "closed"
+      && triageTaskWorkflowState !== "failed";
+  }
+  if (row.status === "running") {
+    return row.triage_task_id !== null
+      && triageTaskStatus !== null
+      && triageTaskStatus !== "closed"
+      && triageTaskWorkflowState !== "closed"
+      && triageTaskWorkflowState !== "failed"
+      && (triageTaskWorkflowState !== "awaiting_delivery" || triageTaskHasPendingBrief);
+  }
+  if (row.status === "delivered") {
+    return row.triage_task_id !== null
+      && triageTaskStatus !== null
+      && triageTaskStatus !== "closed"
+      && triageTaskWorkflowState !== "closed"
+      && triageTaskWorkflowState !== "failed"
+      && (
+        triageTaskStatus === "awaiting_review"
+        || triageTaskWorkflowState === "waiting_human"
+        || triageTaskStatus === "done"
+        || triageTaskWorkflowState === "completed"
+        || triageTaskHasPendingBrief
+      );
+  }
+  return false;
 }
 
 function item(

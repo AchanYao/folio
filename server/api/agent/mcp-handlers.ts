@@ -73,6 +73,7 @@ import type { ConnectionSecrets } from "../../secrets.js";
 import { newId } from "../../crypto.js";
 import type { FolioStore } from "../../store/index.js";
 import { readSchedulingSettings, saveSchedulingSettings } from "../../scheduling-settings.js";
+import { readTimeoutPolicy, saveTimeoutPolicy } from "../../timeout-settings.js";
 import { assertStageRunCurrent } from "../../domain/stage-run-guard.js";
 import {
   diagnoseModelSwitch,
@@ -267,6 +268,8 @@ export async function callTool(
   }
   if (name === "get_scheduling_settings") return readSchedulingSettings(opts.store);
   if (name === "update_scheduling_settings") return saveSchedulingSettings(opts.store, args, new Date().toISOString());
+  if (name === "get_timeout_settings") return readTimeoutPolicy(opts.store);
+  if (name === "update_timeout_settings") return saveTimeoutPolicy(opts.store, args, new Date().toISOString());
   if (name === "get_dispatch_config") return readDispatchConfig(opts.store);
   if (name === "update_dispatch_config") return saveDispatchConfig(opts.store, args, new Date().toISOString());
   if (name === "create_setup_task") {

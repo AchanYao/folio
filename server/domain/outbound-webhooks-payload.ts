@@ -176,7 +176,8 @@ export function buildOutboundEventEnvelope(
   const task = store.tasks.getTask(event.taskId);
   const project = store.tasks.getProject(event.projectId) ?? (task ? store.tasks.getProject(task.project_id) : null);
   const stage = event.stageId ? store.workflow.getTaskStage(event.stageId) : null;
-  const data = buildBoundedEventData(eventType, event.payload, secrets);
+  const isTriageTask = Boolean(store.timeoutTriage?.isTriageTask(event.taskId));
+  const data = buildBoundedEventData(eventType, event.payload, secrets, isTriageTask);
   const title = task?.title ?? event.taskId;
   const summary = clipSingleLine(buildEventSummary(eventType, title, stage?.name ?? null, data), secrets);
 
@@ -225,6 +226,7 @@ function buildBoundedEventData(
   eventType: OutboundWebhookEventType,
   payload: Record<string, unknown>,
   secrets: readonly string[],
+  isTriageTask = false,
 ): Record<string, unknown> {
   switch (eventType) {
     case "inbox.entered":
@@ -233,14 +235,14 @@ function buildBoundedEventData(
         previousReason: typeof payload.previousReason === "string" ? payload.previousReason : null,
         stageName: clipField(payload.stageName, secrets),
         stageKind: typeof payload.stageKind === "string" ? payload.stageKind : null,
-        ...(typeof payload.detail === "string" ? { detail: clipSingleLine(payload.detail, secrets) } : {}),
+        ...(!isTriageTask && typeof payload.detail === "string" ? { detail: clipSingleLine(payload.detail, secrets) } : {}),
       };
     case "stage.rejected":
       return {
         stageName: clipField(payload.stageName, secrets),
         targetStageId: typeof payload.targetStageId === "string" ? payload.targetStageId : null,
         targetStageName: clipField(payload.targetStageName, secrets),
-        reason: clipField(payload.reason, secrets),
+        reason: isTriageTask ? null : clipField(payload.reason, secrets),
       };
     case "stage.timeout_escalated":
       return {
@@ -253,12 +255,12 @@ function buildBoundedEventData(
       return {};
     case "task.closed":
       return {
-        closeReason: clipField(payload.closeReason, secrets),
+        closeReason: isTriageTask ? null : clipField(payload.closeReason, secrets),
       };
     case "stage.delivered":
       return {
         stageName: clipField(payload.stageName, secrets),
-        summary: clipField(payload.summary, secrets),
+        summary: isTriageTask ? null : clipField(payload.summary, secrets),
       };
     case "stage.entered":
       return {

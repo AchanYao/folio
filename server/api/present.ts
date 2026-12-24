@@ -404,6 +404,8 @@ export function presentStageRun(row: StageRunRow): Omit<StageRunDto, "paseoWorks
     timeoutEscalatedAt: row.timeout_escalated_at ?? null,
     timeoutSnoozedUntil: row.timeout_snoozed_until ?? null,
     timeoutEscalationCount: row.timeout_escalation_count ?? 0,
+    ...(row.timeout_source ? { timeoutSource: row.timeout_source } : {}),
+    ...(row.timeout_effective_seconds != null ? { timeoutEffectiveSeconds: row.timeout_effective_seconds } : {}),
     ...(row.external_session === 1 ? { externalSession: true } : {}),
     roleId: row.role_id ?? null,
     roleName: row.role_name ?? null,

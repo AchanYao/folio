@@ -24,6 +24,7 @@ async function mount(pathname: string, signedIn = true, authRequired = true) {
     if (url.startsWith("/api/tasks?")) return Response.json({ tasks: [] });
     if (url === "/api/inbox") return Response.json({ items: [] });
     if (url === "/api/settings/free-sessions") return Response.json({ showOnBoard: false, version: 0, updatedAt: null });
+    if (url === "/api/settings/timeout") return Response.json({ defaultTimeoutSeconds: 3600, triageEnabled: true, triagePrompt: "", version: 0, updatedAt: null });
     if (url === "/api/settings/paseo-workspace-labels") return Response.json({ enabled: true, rules: [{ id: "source", builtin: true, enabled: true, labelName: "Folio", labelColor: "indigo", trigger: { kind: "source" } }, { id: "attention", builtin: true, enabled: true, labelName: "Needs you", labelColor: "pink", trigger: { kind: "inbox_attention" } }], version: 0, updatedAt: null });
     if (url === "/api/settings/dispatch") return Response.json({ enabled: true, connectionId: null, cwd: "", modelCandidates: [], promptTemplate: "", version: 0, updatedAt: null });
     if (url === "/api/event-sources") return Response.json({ sources: [] });
@@ -148,8 +149,9 @@ it("opens settings from the address, the rail, and the manage menu, including a 
   expect(footer?.getAttribute("aria-current")).toBe("page");
   expect(host.querySelector(".settings-page")?.textContent).toContain("个人资料");
   expect(host.querySelector(".settings-page .language-select")).toBeNull();
-  expect(host.querySelectorAll(".settings-page section")).toHaveLength(8);
+  expect(host.querySelectorAll(".settings-page section")).toHaveLength(9);
   expect(host.querySelector("#settings-scheduling")).not.toBeNull();
+  expect(host.querySelector("#settings-timeout")).not.toBeNull();
   expect(host.querySelector("#settings-task-types")).not.toBeNull();
   expect(host.querySelector("#settings-paseo-workspace-labels")).not.toBeNull();
   expect(host.querySelector("#settings-dispatch")).not.toBeNull();

@@ -109,7 +109,8 @@
 #settings-scheduling { scroll-margin-top: 12px; }
 #settings-task-types { scroll-margin-top: 12px; }
 #settings-paseo-workspace-labels { scroll-margin-top: 12px; }
-#settings-dispatch { scroll-margin-top: 12px; }
+#settings-dispatch,
+#settings-timeout { scroll-margin-top: 12px; }
 #settings-about { scroll-margin-top: 12px; }
 .settings-about-meta { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 12px; min-width: 0; }
 .settings-about-value { font-family: var(--mono); font-size: 13px; font-variant-numeric: tabular-nums; color: hsl(var(--foreground)); overflow-wrap: anywhere; }
@@ -278,6 +279,16 @@
 .settings-dispatch-row .settings-control { width: 100%; justify-content: flex-end; }
 .settings-dispatch-row .settings-control input:not([type="radio"]):not([type="checkbox"]) { width: 100%; }
 .settings-dispatch-row .settings-control > .ui-select { width: 100%; max-width: 100%; }
+.settings-dispatch-row .settings-control.settings-timeout-duration {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(7rem, 9rem);
+  gap: 8px;
+  align-items: center;
+}
+.settings-dispatch-row .settings-control.settings-timeout-duration > :is(input, .ui-select) {
+  width: 100%;
+  min-width: 0;
+}
 .settings-dispatch-row .model-candidate-row .ui-select { width: 100%; max-width: 100%; }
 .settings-dispatch-row .model-candidates { width: 100%; }
 .settings-dispatch-row .model-candidates > .tiny { text-align: left; }
@@ -352,6 +363,9 @@
   .settings-page #settings-paseo-workspace-labels .ui-disclosure-summary,
   .settings-page #settings-dispatch textarea,
   .settings-page #settings-dispatch .ui-disclosure-summary,
+  .settings-page #settings-timeout textarea,
+  .settings-page #settings-timeout .ui-select,
+  .settings-page #settings-timeout .ui-disclosure-summary,
   .settings-page #settings-dispatch .model-candidate-row button,
   .settings-page #settings-dispatch .model-candidates-actions button,
   .settings-page #settings-about .settings-about-link { min-height: 44px; }

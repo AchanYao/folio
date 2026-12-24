@@ -30,6 +30,7 @@ import { parseConnectionListQuery, presentAgentConnections } from "./connections
 import { queryAgentSchedules, queryAgentTasks, queryAgentTemplates } from "./list-projection.js";
 import { mountAgentAttachRoutes } from "./attach-routes.js";
 import { mountAgentDispatchRoutes } from "./dispatch-routes.js";
+import { mountAgentTimeoutRoutes } from "./timeout-routes.js";
 import { mountAgentInsightsRoutes, parseAgentProjectsIncludeArchived } from "./insights.js";
 import { mountAgentReviewBriefRoutes, presentAgentTaskDetailExtensions } from "./review-brief-routes.js";
 import { mountAgentRoleRoutes } from "./roles-routes.js";
@@ -702,6 +703,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   });
   mountAgentAttachRoutes(app, opts);
   mountAgentDispatchRoutes(app, opts);
+  mountAgentTimeoutRoutes(app, opts);
   mountAgentInsightsRoutes(app, opts);
   mountAgentRoleRoutes(app, opts);
   mountAgentMcp(app, opts);

@@ -1,4 +1,5 @@
 import type { StageKind, StageRunStatus, TaskStageStatus, TimeoutEscalationMode } from "../vocab.js";
+import type { TimeoutSource } from "../stage-timeout.js";
 import type { FolioLanguage } from "./common.js";
 import type { AgentUsageDto, ModelCandidate, ModelSwitchEvent } from "./connection.js";
 import type { RolePromptDelivery } from "./role.js";
@@ -177,6 +178,8 @@ export type StageRunDto = {
   timeoutEscalatedAt: string | null;
   timeoutSnoozedUntil: string | null;
   timeoutEscalationCount: number;
+  timeoutSource?: TimeoutSource | null;
+  timeoutEffectiveSeconds?: number | null;
   externalSession?: boolean;
   roleId?: string | null;
   roleName?: string | null;

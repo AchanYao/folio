@@ -34,6 +34,7 @@ async function mount(language: "zh-CN" | "en" = "zh-CN", profile?: () => Promise
     }
     if (url === "/api/profile" && method === "PATCH" && profile) return profile();
     if (url === "/api/settings/scheduling") return Response.json({ schedulingPolicy: "continue_current", version: 0, updatedAt: null });
+    if (url === "/api/settings/timeout") return Response.json({ defaultTimeoutSeconds: 3600, triageEnabled: true, triagePromptTemplate: "", version: 0, updatedAt: null });
     if (url === "/api/settings/free-sessions") return Response.json({ showOnBoard: false, version: 0, updatedAt: null });
     if (url === "/api/settings/paseo-workspace-labels") return Response.json({ enabled: true, rules: [{ id: "source", builtin: true, enabled: true, labelName: "Folio", labelColor: "indigo", trigger: { kind: "source" } }, { id: "attention", builtin: true, enabled: true, labelName: "Needs you", labelColor: "pink", trigger: { kind: "inbox_attention" } }], version: 0, updatedAt: null });
     if (url === "/api/settings/dispatch") return Response.json({ enabled: true, connectionId: null, cwd: "", modelCandidates: [], promptTemplate: "", version: 0, updatedAt: null });
@@ -73,7 +74,8 @@ it.each(["zh-CN", "en"] as const)("shows one profile group in %s and keeps langu
   const { host } = await mount(language);
   const page = host.querySelector(".settings-page");
   expect(page).not.toBeNull();
-  expect(page?.querySelectorAll("section")).toHaveLength(8);
+  expect(page?.querySelectorAll("section")).toHaveLength(9);
+  expect(page?.querySelector("#settings-timeout")).not.toBeNull();
   expect(page?.querySelector("#settings-task-types")).not.toBeNull();
   expect(page?.querySelector(".language-select")).toBeNull();
   expect(page?.textContent).toContain(language === "zh-CN" ? "个人资料" : "Profile");

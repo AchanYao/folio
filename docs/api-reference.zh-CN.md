@@ -61,7 +61,7 @@ FOLIO_BASE_URL=http://127.0.0.1:47321 FOLIO_TOKEN=desk_... npm run mcp
 | 任务关联 | `POST /tasks/:id/links`、`PATCH/DELETE /tasks/:id/links/:linkId` | 管理 |
 | 项目、度量与流程模板 | `GET/POST /projects`、`PATCH/DELETE /projects/:id`、`GET /insights`、`GET/POST /templates`、`POST /templates/seed-defaults`、`GET/PATCH/DELETE /templates/:id`、`GET /templates/:id/references`、`GET /templates/:id/audits` | 管理 |
 | 全局角色 | `GET/POST /roles`、`GET/PATCH/DELETE /roles/:id`、`GET /roles/:id/references` | 管理 |
-| 调度、分发与换模型 | `GET/PATCH /settings/scheduling`、`GET/PATCH /settings/dispatch`、`GET /tasks/:id/dispatch/context`、`POST /tasks/:id/dispatch`、`GET/PUT /model-switch/config`、`POST /model-switch/config/reset-builtins`、`GET/DELETE /model-switch/cooldowns`、`POST /model-switch/test`、`GET /model-switch/events` | 管理（分发上下文/派发也对授权阶段开放） |
+| 调度、超时、分发与换模型 | `GET/PATCH /settings/scheduling`、`GET/PATCH /settings/timeout`、`GET/PATCH /settings/dispatch`、`GET /tasks/:id/dispatch/context`、`POST /tasks/:id/dispatch`、`GET/PUT /model-switch/config`、`POST /model-switch/config/reset-builtins`、`GET/DELETE /model-switch/cooldowns`、`POST /model-switch/test`、`GET /model-switch/events` | 管理（分发上下文/派发也对授权阶段开放） |
 | 初始化提案 | `POST /setup-task`、`GET /tasks/:id/setup-proposal/context`、`POST /tasks/:id/setup-proposal`、`POST /tasks/:id/setup-proposal/history/sessions`、`POST /tasks/:id/setup-proposal/history/session` | 管理 / 初始化阶段 |
 | 宿主机、定时任务与事件 | `GET /connections`、`GET /connections/:id/catalog`、`GET /schedules`、`GET /task-events`、`GET /task-events/stream`（SSE）、`GET/POST /event-sources`、`PATCH/DELETE /event-sources/:id`、`GET /events`、`POST /events/dry-run`、`POST /events/ingest` | 管理 |
 

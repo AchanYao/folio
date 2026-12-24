@@ -11,6 +11,7 @@ import { hashSecret, hashToken, newId } from "../server/crypto.js";
 import type { DeskSession, BranchSuggestions, CreateAgentOptions, CreatedAgent, HistoryAgentListing, HistoryAgentRecord, ProviderSwitchCall, TimelineExcerptLimits, WaitReceipt } from "../server/paseo/official.js";
 import { IncompleteArchiveDirectory, type ClosedTurnInspection, type CreationInspectResult, type PaseoCatalog, type PromptTurn, type SetWorkspaceLabelResult, type SetWorkspaceTitleResult, type SwitchAgentModelOptions, type SwitchAgentProviderOptions, type TimelineExcerpt, type WorkspaceLabelsInspection, type WorkspaceLabelSpec, type WorkspaceTitleInspection } from "../server/domain/ports/paseo.js";
 import { conversationMessages, takeConversationExcerpt } from "../server/paseo/history-excerpt.js";
+import { projectTriageTimeline, type RawTriageTimelineItem, type TriageTimelineProjection } from "../server/paseo/triage-snapshot.js";
 import type { ScheduleCreateInput, ScheduleRecordRaw, ScheduleRunRaw, ScheduleUpdateInput } from "../server/paseo/schedule-session.js";
 import { normalizeNewAgentConfig, splitProviderModel } from "../server/paseo/schedule-session.js";
 
@@ -142,7 +143,7 @@ export class FakeSession implements DeskSession {
   /** When set, history listing uses these records instead of `agents`. */
   historyRecords: HistoryAgentRecord[] | null = null;
   failHistory: unknown = null;
-  timelineItems = new Map<string, Array<{ type?: string; text?: string; timestamp?: string | null }>>();
+  timelineItems = new Map<string, Array<{ type?: string; text?: string; timestamp?: string | null } & RawTriageTimelineItem>>();
 
   async listHistoryAgents(options: { includeArchived: boolean; includeBackground: boolean; maxPages: number }): Promise<HistoryAgentListing> {
     if (this.failHistory) throw this.failHistory;
@@ -158,6 +159,14 @@ export class FakeSession implements DeskSession {
     const messages = conversationMessages((this.timelineItems.get(agentId) ?? []).map((item) => ({ item, timestamp: item.timestamp })));
     const taken = takeConversationExcerpt(messages, limits);
     return { agent, entries: taken.entries, truncated: taken.truncated };
+  }
+
+  async readTriageTimeline(agentId: string): Promise<TriageTimelineProjection | null> {
+    const agent = this.historyRecords?.find((item) => item.agent.id === agentId)?.agent ?? this.agents.find((item) => item.id === agentId);
+    if (!agent) return null;
+    const raw = (this.timelineItems.get(agentId) ?? []).map((item) => ({ item, timestamp: item.timestamp ?? null }));
+    const projected = projectTriageTimeline(raw, []);
+    return { agent, toolCalls: projected.toolCalls, assistantSnippets: projected.assistantSnippets };
   }
 
   async inspectCreationLive(idempotencyKey: string, expectedServerId: string | null): Promise<CreationInspectResult> {

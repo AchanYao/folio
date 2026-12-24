@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
 import type { RolePromptDelivery } from "@shared/dto/role.js";
 import type { PaseoSessionFailure } from "@shared/dto/workflow.js";
+import type { TimeoutSource } from "@shared/stage-timeout.js";
 import type { StageKind, StageRunStatus } from "@shared/vocab.js";
 import type * as vocab from "@shared/vocab.js";
 import type { WorkflowStore } from "./workflow.js";
@@ -60,6 +61,8 @@ export type StageRunRow = {
   timeout_escalated_at?: string | null;
   timeout_snoozed_until?: string | null;
   timeout_escalation_count?: number;
+  timeout_source?: TimeoutSource | null;
+  timeout_effective_seconds?: number | null;
   external_session?: number;
   role_id?: string | null;
   role_name?: string | null;
@@ -430,6 +433,8 @@ export class StageRunsStore {
         | "timeout_escalated_at"
         | "timeout_snoozed_until"
         | "timeout_escalation_count"
+        | "timeout_source"
+        | "timeout_effective_seconds"
         | "role_id"
         | "role_name"
         | "role_version"
@@ -471,7 +476,7 @@ export class StageRunsStore {
          fallback_history_json = ?, spawn_nonce = ?, unreconciled_nonce = ?, create_retry_count = ?, pending_switch_json = ?, handoff_json = ?, reuse_dispatch_json = ?, reuse_baseline_json = ?, agent_token_id = ?, connection_id = ?, cwd = ?,
          paseo_workspace_id = ?, paseo_endpoint_generation = ?, delivery_summary = ?, delivered_by = ?, last_message = ?, error = ?, started_at = ?, finished_at = ?, updated_at = ?,
          auto_reject_parked = ?, paseo_unreachable_at = ?, paseo_unreachable_reason = ?, outage_delivery_blocked_at = ?, runtime_interrupted_json = ?, interrupted_resume_count = ?, interrupted_resume_snapshot_at = ?, workspace_created_by_folio = ?, workspace_creation_nonce = ?, workspace_creation_cwd = ?, workspace_restore_suggested = ?, paseo_session_failure = ?, paseo_runtime_collected = ?,
-         usage_json = ?, timeout_escalated_at = ?, timeout_snoozed_until = ?, timeout_escalation_count = ?,
+         usage_json = ?, timeout_escalated_at = ?, timeout_snoozed_until = ?, timeout_escalation_count = ?, timeout_source = ?, timeout_effective_seconds = ?,
          role_id = ?, role_name = ?, role_version = ?, role_prompt_hash = ?, role_prompt_delivery = ? WHERE id = ?`,
       )
       .run(
@@ -517,6 +522,8 @@ export class StageRunsStore {
         next.timeout_escalated_at ?? null,
         next.timeout_snoozed_until ?? null,
         next.timeout_escalation_count ?? 0,
+        next.timeout_source ?? null,
+        next.timeout_effective_seconds ?? null,
         next.role_id ?? null,
         next.role_name ?? null,
         next.role_version ?? null,
@@ -587,7 +594,22 @@ export class StageRunsStore {
       .all(nowIso) as StageRunRow[];
   }
 
-  listStageTimeoutCandidates(nowIso: string): StageRunRow[] {
+  listStageTimeoutCandidates(nowIso: string, defaultTimeoutSeconds: number | null = null): StageRunRow[] {
+    if (defaultTimeoutSeconds !== null) {
+      return this.db.prepare(`SELECT r.* FROM stage_runs r
+        JOIN tasks t ON t.id = r.task_id AND t.current_run_id = r.id AND t.current_stage_id = r.task_stage_id
+        JOIN task_stages s ON s.id = r.task_stage_id AND s.kind = 'agent' AND s.archived_at IS NULL
+        WHERE r.kind = 'agent' AND r.status = 'running' AND t.workflow_state = 'running'
+          AND r.paseo_unreachable_at IS NULL
+          AND r.auto_reject_parked = 0 AND r.timeout_escalated_at IS NULL
+          AND (
+            s.timeout_seconds IS NOT NULL
+            OR NOT EXISTS (SELECT 1 FROM timeout_triage_runs tr WHERE tr.triage_task_id = t.id)
+          )
+          AND (r.timeout_snoozed_until IS NULL OR r.timeout_snoozed_until <= ?)
+          AND unixepoch(r.started_at) + COALESCE(s.timeout_seconds, ?) <= unixepoch(?)`)
+        .all(nowIso, defaultTimeoutSeconds, nowIso) as StageRunRow[];
+    }
     return this.db.prepare(`SELECT r.* FROM stage_runs r
       JOIN tasks t ON t.id = r.task_id AND t.current_run_id = r.id AND t.current_stage_id = r.task_stage_id
       JOIN task_stages s ON s.id = r.task_stage_id AND s.kind = 'agent' AND s.archived_at IS NULL
@@ -657,6 +679,9 @@ export class StageRunsStore {
              AND r.unreconciled_nonce IS NOT NULL
              AND r.spawn_nonce IS NOT NULL
              AND r.unreconciled_nonce = r.spawn_nonce
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM timeout_triage_runs tr WHERE tr.triage_task_id = t.id
            )${exceptTaskId ? " AND t.id <> ?" : ""}`,
       )
       .get(...(exceptTaskId ? [projectId, exceptTaskId] : [projectId])) as { n: number };
@@ -693,6 +718,9 @@ export class StageRunsStore {
            AND r.unreconciled_nonce IS NOT NULL
            AND r.spawn_nonce IS NOT NULL
            AND r.unreconciled_nonce = r.spawn_nonce
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM timeout_triage_runs tr WHERE tr.triage_task_id = t.id
          )${exceptTaskId ? " AND t.id <> ?" : ""}`,
     ).all(...(exceptTaskId ? [projectId, exceptTaskId] : [projectId])) as Array<{
       task_id: string;

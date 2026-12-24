@@ -8,6 +8,7 @@ import { AboutSection } from "@/features/settings/about-section";
 import { DispatchSettingsSection } from "@/features/settings/dispatch-settings";
 import { PaseoWorkspaceLabelsSettingsSection } from "@/features/settings/paseo-workspace-labels-settings";
 import { TaskTypesSettingsSection } from "@/features/settings/task-types-settings";
+import { TimeoutSettingsSection } from "@/features/settings/timeout-settings";
 import { ApiError, api } from "@/lib/api";
 import { isFreeSessionSettings, type FreeSessionSettings } from "@/lib/free-session-settings";
 import { useLanguage, useTranslator } from "@/lib/language";
@@ -104,7 +105,7 @@ export function Settings({ meta, humanName, projects, connections = [], dispatch
 
   useEffect(() => {
     const hash = window.location.hash;
-    if (hash !== "#settings-scheduling" && hash !== "#settings-task-types" && hash !== "#settings-paseo-workspace-labels" && hash !== "#settings-dispatch") return;
+    if (hash !== "#settings-scheduling" && hash !== "#settings-timeout" && hash !== "#settings-task-types" && hash !== "#settings-paseo-workspace-labels" && hash !== "#settings-dispatch") return;
     document.getElementById(hash.slice(1))?.scrollIntoView?.({ block: "nearest" });
   }, []);
 
@@ -384,6 +385,7 @@ export function Settings({ meta, humanName, projects, connections = [], dispatch
           </div>
         </div>
       </section>
+      <TimeoutSettingsSection onExpired={onExpired} />
       <section className="settings-section" id="settings-free-sessions" aria-labelledby={freeSessionId}>
         <header className="settings-section-head">
           <h3 id={freeSessionId}>{t("freeSessionSection")}</h3>

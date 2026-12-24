@@ -238,7 +238,17 @@ export class TerminalCommit {
         updated_at: now,
       });
       host.activity(current.task_id, activityKind, runtimeInterruptedText(info));
-      reconcileInboxNotificationTasks(store, [current.task_id], { now });
+      const parkedTriage = store.timeoutTriage?.markFailedByTriageTask(
+        current.task_id,
+        now,
+        "triage_runtime_interrupted",
+        { respectPendingBrief: true },
+      );
+      reconcileInboxNotificationTasks(
+        store,
+        parkedTriage ? [current.task_id, parkedTriage.source_task_id] : [current.task_id],
+        { now },
+      );
     });
     void host.drainWaitingSlots(task.project_id);
   }
@@ -419,7 +429,17 @@ export class TerminalCommit {
       } else if (!collected) {
         host.activity(run.task_id, "awaiting_delivery", "代理已停下，但没有调用交付。可以在 Paseo 里继续对话，或在 Folio 里通过或打回。");
       }
-      reconcileInboxNotificationTasks(store, [run.task_id], { now });
+      const parkedTriage = store.timeoutTriage?.markFailedByTriageTask(
+        run.task_id,
+        now,
+        "triage_stopped_without_delivery",
+        { respectPendingBrief: true },
+      );
+      reconcileInboxNotificationTasks(
+        store,
+        parkedTriage ? [run.task_id, parkedTriage.source_task_id] : [run.task_id],
+        { now },
+      );
     });
     if (task && !alreadyParked) void host.drainWaitingSlots(task.project_id);
   }
@@ -437,7 +457,17 @@ export class TerminalCommit {
       store.runs.updateStageRun(run.id, { status: "awaiting_delivery", error: safe, updated_at: now });
       store.tasks.updateTask(task.id, { workflow_state: "awaiting_delivery", ...(host.humanBlockHeld(task) ? {} : { status: "in_progress" as const }), updated_at: now });
       host.activity(task.id, "execution_error", safe);
-      reconcileInboxNotificationTasks(store, [task.id], { now });
+      const parkedTriage = store.timeoutTriage?.markFailedByTriageTask(
+        task.id,
+        now,
+        "triage_execution_error",
+        { respectPendingBrief: true },
+      );
+      reconcileInboxNotificationTasks(
+        store,
+        parkedTriage ? [task.id, parkedTriage.source_task_id] : [task.id],
+        { now },
+      );
     });
     void host.drainWaitingSlots(task.project_id);
   }
@@ -556,9 +586,15 @@ export class TerminalCommit {
         paseo_session_failure: sessionFailure ?? null, reuse_baseline_json: null, pending_switch_json: null, finished_at: now, updated_at: now });
       host.advanceTurnGeneration(current.id);
       store.auth.revokeRunTokens(current.id, now);
+      store.timeoutTriage?.cancelPendingForRun(current.id, now, "source_failed");
+      const failedTriage = store.timeoutTriage?.markFailedByTriageTask(current.task_id, now, "triage_run_failed");
       store.tasks.updateTask(current.task_id, { workflow_state: "failed", status: "blocked", updated_at: now });
       host.activity(current.task_id, "stage_failed", safe);
-      reconcileInboxNotificationTasks(store, [current.task_id], { now });
+      reconcileInboxNotificationTasks(
+        store,
+        failedTriage ? [current.task_id, failedTriage.source_task_id] : [current.task_id],
+        { now },
+      );
       failedTaskProjectId = task?.project_id ?? null;
       return current.id;
     });

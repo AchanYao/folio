@@ -25,6 +25,8 @@ export const ADMIN_TOOLS = [
   "update_project",
   "get_scheduling_settings",
   "update_scheduling_settings",
+  "get_timeout_settings",
+  "update_timeout_settings",
   "list_templates",
   "create_template",
   "update_template",

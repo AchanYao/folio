@@ -33,6 +33,7 @@ exports[`mcp tool contract > snapshots tool names for each real actor and condit
     "get_stage_runs",
     "get_task_comments",
     "get_task_context",
+    "get_timeout_settings",
     "ingest_external_event",
     "link_tasks",
     "list_connections",
@@ -66,6 +67,7 @@ exports[`mcp tool contract > snapshots tool names for each real actor and condit
     "update_task",
     "update_task_type",
     "update_template",
+    "update_timeout_settings",
     "wait_for_task_events",
   ],
   "run_all_enabled": [

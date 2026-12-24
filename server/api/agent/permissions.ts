@@ -49,7 +49,7 @@ const any = (...permissions: TokenPermission[]): { kind: "any"; permissions: rea
 });
 
 /**
- * Single authoritative default-deny permission policy table for all 102 Agent HTTP routes.
+ * Single authoritative default-deny permission policy table for all 104 Agent HTTP routes.
  * Any route under /api/agent/v1/* absent from this table is denied by default.
  */
 export const AGENT_ROUTE_POLICIES: Readonly<Record<string, RoutePermissionPolicy>> = {
@@ -141,6 +141,7 @@ export const AGENT_ROUTE_POLICIES: Readonly<Record<string, RoutePermissionPolicy
   "GET /api/agent/v1/connections/:id/catalog": all("config:read"),
   "GET /api/agent/v1/schedules": all("config:read"),
   "GET /api/agent/v1/settings/scheduling": all("config:read"),
+  "GET /api/agent/v1/settings/timeout": all("config:read"),
   "GET /api/agent/v1/settings/dispatch": all("config:read"),
   "GET /api/agent/v1/model-switch/config": all("config:read"),
   "GET /api/agent/v1/model-switch/cooldowns": all("config:read"),
@@ -168,6 +169,7 @@ export const AGENT_ROUTE_POLICIES: Readonly<Record<string, RoutePermissionPolicy
   "POST /api/agent/v1/task-types": all("config:write"),
   "PATCH /api/agent/v1/task-types/:id": all("config:write"),
   "PATCH /api/agent/v1/settings/scheduling": all("config:write"),
+  "PATCH /api/agent/v1/settings/timeout": all("config:write"),
   "PATCH /api/agent/v1/settings/dispatch": all("config:write"),
   "PUT /api/agent/v1/model-switch/config": all("config:write"),
   "POST /api/agent/v1/model-switch/config/reset-builtins": all("config:write"),
@@ -179,7 +181,7 @@ export const AGENT_ROUTE_POLICIES: Readonly<Record<string, RoutePermissionPolicy
 };
 
 /**
- * Single authoritative default-deny permission policy table for all 64 client MCP tools.
+ * Single authoritative default-deny permission policy table for all 66 client MCP tools.
  */
 export const AGENT_MCP_TOOL_POLICIES: Readonly<Record<string, McpToolPermissionPolicy>> = {
   // STAGE_TOOLS (12)
@@ -209,13 +211,15 @@ export const AGENT_MCP_TOOL_POLICIES: Readonly<Record<string, McpToolPermissionP
   get_dispatch_context: all("tasks:read", "config:read"),
   dispatch_task: all("workflow:write"),
 
-  // ADMIN_TOOLS (44)
+  // ADMIN_TOOLS (46)
   get_inbox: all("tasks:read"),
   list_projects: all("config:read"),
   create_project: all("config:write"),
   update_project: all("config:write"),
   get_scheduling_settings: all("config:read"),
   update_scheduling_settings: all("config:write"),
+  get_timeout_settings: all("config:read"),
+  update_timeout_settings: all("config:write"),
   list_templates: all("config:read"),
   create_template: all("config:write"),
   update_template: all("config:write"),

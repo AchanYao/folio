@@ -17,6 +17,7 @@ import { relayPlace } from "./target.js";
 import { DEFAULT_OBSERVATION_FLUSH_MS, latestObservedAt, ObservationSync, redactAgentSnapshot } from "./observation-sync.js";
 import { presentAgentFleetMetadata } from "./normalize.js";
 import { readLiveAgentActivityPreview, type LiveActivitySessionHandle } from "./agent-activity.js";
+import { readLiveTriageDiagnosticSnapshot, type TriageDiagnosticSnapshot } from "./triage-snapshot.js";
 import type { CreateAgentOptions, CreatedAgent, CreationInspectResult, PaseoCatalog, PaseoPort, PromptTurn, ProviderSwitchCall, SetupHistoryListing, SetWorkspaceLabelResult, SetWorkspaceTitleResult, SwitchAgentModelOptions, SwitchAgentProviderOptions, TimelineExcerpt, WaitReceipt, WorkflowConnectionState, WorkspaceLabelsInspection, WorkspaceLabelSpec, WorkspaceTitleInspection } from "../domain/ports/paseo.js";
 import type { ConnectionRuntimeView } from "./bridge-types.js";
 
@@ -843,13 +844,10 @@ export class PaseoBridge implements PaseoPort {
   }
 
   readAgentActivityPreview(connectionId: string, agentId: string, limit = 8): Promise<AgentActivityPreviewDto> {
-    return readLiveAgentActivityPreview({
-      connectionId,
-      agentId,
-      limit,
-      getLiveHandle: () => this.strictLiveHandle(connectionId),
-      knownSecrets: () => this.knownSecrets(),
-    });
+    return readLiveAgentActivityPreview({ connectionId, agentId, limit, getLiveHandle: () => this.strictLiveHandle(connectionId), knownSecrets: () => this.knownSecrets() });
+  }
+  readTriageDiagnosticSnapshot(input: { connectionId: string; agentId: string; runStartedAt: string; now: Date; expectedEndpointGeneration: number }): Promise<TriageDiagnosticSnapshot | null> {
+    return readLiveTriageDiagnosticSnapshot({ ...input, getLiveHandle: () => this.strictLiveHandle(input.connectionId), knownSecrets: () => this.knownSecrets() });
   }
 
   async pollOnce(connectionId: string): Promise<void> { await this.sync(connectionId); }

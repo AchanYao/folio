@@ -7,6 +7,7 @@ import { LEGACY_LANGUAGE } from "../../i18n.js";
 import { readFreeSessionSettings, saveFreeSessionSettings } from "../../free-session-settings.js";
 import { readPaseoWorkspaceLabelSettings, savePaseoWorkspaceLabelSettings } from "../../paseo-workspace-label-settings.js";
 import { readSchedulingSettings, saveSchedulingSettings } from "../../scheduling-settings.js";
+import { readTimeoutPolicy, saveTimeoutPolicy } from "../../timeout-settings.js";
 import { readDispatchConfig, saveDispatchConfig } from "../../dispatch-settings.js";
 import type { FolioStore } from "../../store/index.js";
 import { readBody, requireHuman, type AppEnv } from "./context.js";
@@ -50,6 +51,17 @@ export function mountHumanSettingsApi(
     requireHuman(c, opts.store);
     const body = await readBody(c);
     return c.json(saveSchedulingSettings(opts.store, body, new Date().toISOString()));
+  });
+
+  app.get("/api/settings/timeout", (c) => {
+    requireHuman(c, opts.store);
+    return c.json(readTimeoutPolicy(opts.store));
+  });
+
+  app.patch("/api/settings/timeout", async (c) => {
+    requireHuman(c, opts.store);
+    const body = await readBody(c);
+    return c.json(saveTimeoutPolicy(opts.store, body, new Date().toISOString()));
   });
 
   app.get("/api/settings/free-sessions", (c) => {

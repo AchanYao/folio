@@ -114,6 +114,7 @@ describe("hosts account acceptance", () => {
       "get_dispatch_context", "dispatch_task",
       "get_inbox", "list_projects", "create_project", "update_project", "list_templates", "create_template", "update_template",
       "get_scheduling_settings", "update_scheduling_settings",
+      "get_timeout_settings", "update_timeout_settings",
       "delete_template",
       "list_tasks", "create_task", "update_task", "close_task", "start_workflow", "attach_session", "approve_stage", "reject_stage", "reset_reject_count",
       "patch_task_workflow",

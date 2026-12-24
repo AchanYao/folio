@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import type { DispatchState } from "@shared/dto/connection.js";
 import type { PaseoSessionFailure } from "@shared/dto/workflow.js";
+import type { TimeoutSource } from "@shared/stage-timeout.js";
 import {
   TASK_STATUSES,
   type SetupProposalStatus,
@@ -89,6 +90,8 @@ export type InboxRunRow = {
   auto_reject_parked: number;
   timeout_escalated_at: string | null;
   timeout_escalation_count: number;
+  timeout_source?: TimeoutSource | null;
+  timeout_effective_seconds?: number | null;
 };
 
 export type InboxDispatchRow = {
@@ -183,7 +186,8 @@ export class InboxQueriesStore {
                   spawn_nonce, unreconciled_nonce, error, paseo_session_failure,
                   paseo_unreachable_at, paseo_unreachable_reason,
                   runtime_interrupted_json, started_at, finished_at, updated_at,
-                  auto_reject_parked, timeout_escalated_at, timeout_escalation_count
+                  auto_reject_parked, timeout_escalated_at, timeout_escalation_count,
+                  timeout_source, timeout_effective_seconds
              FROM stage_runs
             WHERE id IN (${marks})`,
         )

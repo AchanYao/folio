@@ -1,3 +1,4 @@
+import type { TaskTimeoutTriageDto } from "@shared/stage-timeout.js";
 import type { Hono } from "hono";
 import { isTaskStatus, isWorkflowState } from "@shared/vocab.js";
 import type { TaskCurrentAgentDto, TaskListSort } from "@shared/dto/task.js";
@@ -26,6 +27,7 @@ import { parseTaskTypeFilter } from "../../task-types.js";
 import { redactSensitiveText } from "../../redact.js";
 import { isUnreconciledRun } from "../../store/stage-runs.js";
 import type { FolioStore } from "../../store/index.js";
+import type { StageRunRow } from "../../store/stage-runs.js";
 import type { ConnectionRow } from "../../store/connections.js";
 import type { TaskRow } from "../../store/tasks.js";
 import type { StageRunListSummary, TaskLinkListRow, TaskStageListSummary, TaskStageUnlockSummary, TaskWaitingSummary } from "../../store/task-list-queries.js";
@@ -333,6 +335,7 @@ function taskDetail(opts: FolioAppOptions, id: string) {
     task: presentTask(task),
     costSummary: summarizeTaskCost(task, runs, [...stages, ...archivedStages], new Date()),
     stageStopReason: readStageStopReason(store, task, currentStage, currentRun, opts.secrets.allValues()),
+    timeoutTriage: readTaskTimeoutTriage(store, id, currentRun),
     ...(currentRun?.timeout_escalated_at ? { paseoPermissionPending: observedPermissions(store, currentRun).length > 0 } : {}),
     closePreview: opts.engine.closePreview(task, runs),
     closedUpstreams: closedUpstreamTasks(store, id).map((source) => ({ taskId: source.id, title: source.title })),
@@ -515,4 +518,50 @@ function insertArtifact(store: FolioStore, taskId: string, artifact: { label: st
   };
   store.collaboration.insertArtifact(row);
   return row;
+}
+
+function readTaskTimeoutTriage(
+  store: FolioStore,
+  taskId: string,
+  currentRun: StageRunRow | null,
+): TaskTimeoutTriageDto | null {
+  const asTriage = store.timeoutTriage.getByTriageTaskId(taskId);
+  if (asTriage) {
+    const sourceTask = store.tasks.getTask(asTriage.source_task_id);
+    const sourceStage = store.workflow.getTaskStage(asTriage.source_stage_id);
+    return {
+      role: "triage",
+      triageRunId: asTriage.id,
+      sourceTaskId: asTriage.source_task_id,
+      sourceTaskTitle: sourceTask?.title ?? null,
+      sourceStageId: asTriage.source_stage_id,
+      sourceStageName: sourceStage?.name ?? null,
+      sourceRunId: asTriage.source_run_id,
+      escalationCount: asTriage.escalation_count,
+      sourceTimeoutSource: asTriage.source_timeout_source,
+      status: asTriage.status,
+      createdAt: asTriage.created_at,
+      updatedAt: asTriage.updated_at,
+    };
+  }
+  if (!currentRun?.timeout_escalated_at) return null;
+  const escalationCount = currentRun.timeout_escalation_count ?? 0;
+  const asSource = escalationCount > 0
+    ? store.timeoutTriage.getBySourceRunEscalation(currentRun.id, escalationCount)
+    : store.timeoutTriage.getLatestBySourceRun(currentRun.id);
+  if (!asSource) return null;
+  const triageTask = asSource.triage_task_id ? store.tasks.getTask(asSource.triage_task_id) : null;
+  return {
+    role: "source",
+    triageRunId: asSource.id,
+    sourceRunId: asSource.source_run_id,
+    escalationCount: asSource.escalation_count,
+    sourceTimeoutSource: asSource.source_timeout_source,
+    status: asSource.status,
+    skipReason: asSource.skip_reason,
+    triageTaskId: triageTask ? triageTask.id : null,
+    triageTaskTitle: triageTask?.title ?? null,
+    createdAt: asSource.created_at,
+    updatedAt: asSource.updated_at,
+  };
 }

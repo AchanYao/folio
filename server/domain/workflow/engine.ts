@@ -77,7 +77,7 @@ export class WorkflowEngine {
     private bridge: WorkflowPaseoPort,
     agentBaseUrl: string,
     private waitTimeoutMs = 10 * 60 * 1000,
-    options?: { now?: () => Date; timerPollMs?: number; connectionGraceMs?: number; directoryRetryMs?: number; missingStartRetries?: number; createConfirmDelaysMs?: number[]; onPaseoReconnect?: () => void },
+    options?: { now?: () => Date; timerPollMs?: number; connectionGraceMs?: number; directoryRetryMs?: number; missingStartRetries?: number; createConfirmDelaysMs?: number[]; demo?: boolean; onPaseoReconnect?: () => void },
   ) {
     this.clock = options?.now ?? (() => new Date());
     this.archive = new WorkflowArchive(store, bridge, () => this.stamp());
@@ -143,6 +143,7 @@ export class WorkflowEngine {
       store,
       clock: this.clock,
       timerPollMs: options?.timerPollMs ?? 15_000,
+      demo: options?.demo,
       host: this.hosts.timers,
     });
     this.flows.rejections = new Rejections({ store, host: this.hosts.rejections });
@@ -560,17 +561,17 @@ export class WorkflowEngine {
   }
 
   async reconcileAfterConnect(): Promise<void> {
-    this.flows.timers.arm();
     this.store.transaction(() => this.store.workflow.refreshStageWaitStates(this.stamp()));
-    await this.flows.timers.processDueTimers();
-    this.flows.timers.settleLaunchingEvents();
-    await this.flows.timers.resumePendingExternalStarts();
     for (const run of this.store.runs.listStageRunsByStatus(["starting", "running"])) {
       if (this.stopped) return;
       if (this.flows.observationsCommit.isTracked(run.id)) continue;
       await this.reconcileRun(run.id);
     }
     this.flows.timers.settleLaunchingEvents();
+    if (this.stopped) return;
+    await this.flows.timers.processDueTimers();
+    this.flows.timers.arm();
+    await this.flows.timers.resumePendingExternalStarts();
     if (this.stopped) return;
     for (const task of this.store.tasks.listTasksByWorkflowState("waiting_dependencies")) {
       if (this.stopped) return;

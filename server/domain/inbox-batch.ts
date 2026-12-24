@@ -10,6 +10,7 @@ import type {
 } from "../store/inbox-queries.js";
 import type { ReviewBriefRow } from "../store/review-briefs.js";
 import type { TaskLinkRow } from "../store/tasks.js";
+import type { InboxTriageState } from "../store/timeout-triage.js";
 import type { StageWaitConditionRow, StageWaitRow } from "../store/workflow.js";
 import { sameEndpoint } from "./ports/paseo-helpers.js";
 import type { BriefSummaryPrefetch } from "./review-brief-validation.js";
@@ -38,6 +39,7 @@ export type InboxReadLookup = {
   getActiveStageWait(taskId: string): StageWaitRow | null;
   getStageWaitConditions(waitId: string): StageWaitConditionRow[];
   getObservedPermissions(run: InboxRunRow): string[];
+  getInboxTriageState(runId: string, escalationCount: number): InboxTriageState | null;
   getPendingBrief(taskId: string, taskStageId: string | null): ReviewBriefRow | null;
   getBlockingBrief(taskId: string, taskStageId: string | null): ReviewBriefRow | null;
   getUnreconciledBody(taskId: string): string;
@@ -104,6 +106,7 @@ export function createInboxBatchContext(
   const connIds = new Set<string>();
   const waitingTaskIds: string[] = [];
   const phase1StageIds = new Set<string>();
+  const siteDefaultTimeoutRunIds: string[] = [];
   const unreconciledTaskIds: string[] = [];
 
   for (const task of tasks) {
@@ -135,6 +138,7 @@ export function createInboxBatchContext(
       && run.task_stage_id === task.current_stage_id
     ) {
       phase1StageIds.add(run.task_stage_id);
+      if (run.timeout_source === "site_default") siteDefaultTimeoutRunIds.push(run.id);
     }
     if (
       task.workflow_state !== "waiting_slot"
@@ -205,6 +209,9 @@ export function createInboxBatchContext(
   const unreconciledBodyByTask = unreconciledTaskIds.length > 0
     ? store.inbox.listLatestActivityBodies(unreconciledTaskIds, UNRECONCILED_SPAWN_KIND)
     : new Map<string, string>();
+  const triageStatesByRunEscalation = siteDefaultTimeoutRunIds.length > 0 && store.timeoutTriage
+    ? store.timeoutTriage.listInboxTriageStatesByRunIds(siteDefaultTimeoutRunIds)
+    : new Map<string, InboxTriageState>();
 
   const activeStagesByTask = new Map<string, InboxStageRow[]>();
   const outgoingBlocksBySource = new Map<string, TaskLinkRow[]>();
@@ -239,6 +246,7 @@ export function createInboxBatchContext(
     getActiveStageWait: (taskId) => activeWaitsByTask.get(taskId) ?? null,
     getStageWaitConditions: (waitId) => waitConditionsByWait.get(waitId) ?? [],
     getObservedPermissions: (run) => permissionTitlesByRun.get(run.id) ?? [],
+    getInboxTriageState: (runId, escalationCount) => triageStatesByRunEscalation.get(`${runId}\0${escalationCount}`) ?? null,
     getPendingBrief: (taskId, taskStageId) => selectPendingBrief(liveBriefsByTask.get(taskId) ?? [], taskStageId),
     getBlockingBrief: (taskId, taskStageId) => selectBlockingBrief(liveBriefsByTask.get(taskId) ?? [], taskStageId),
     getUnreconciledBody: (taskId) => unreconciledBodyByTask.get(taskId) ?? "",
