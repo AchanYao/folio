@@ -1,5 +1,5 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import type { ReactNode } from "react";
+import type { KeyboardEventHandler, ReactNode } from "react";
 export function Dialog({
   open,
   onOpenChange,
@@ -11,6 +11,7 @@ export function Dialog({
   className,
   onOpenAutoFocus,
   onCloseAutoFocus,
+  onKeyDown,
   lang,
 }: {
   open: boolean;
@@ -23,13 +24,14 @@ export function Dialog({
   className?: string;
   onOpenAutoFocus?: (event: Event) => void;
   onCloseAutoFocus?: (event: Event) => void;
+  onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
   lang?: string;
 }) {
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="dialog-overlay" />
-        <DialogPrimitive.Content lang={lang} {...(description ? {} : { "aria-describedby": undefined })} className={className ? `dialog-content ${className}` : "dialog-content"} onOpenAutoFocus={onOpenAutoFocus} onCloseAutoFocus={onCloseAutoFocus}>
+        <DialogPrimitive.Content lang={lang} {...(description ? {} : { "aria-describedby": undefined })} className={className ? `dialog-content ${className}` : "dialog-content"} onOpenAutoFocus={onOpenAutoFocus} onCloseAutoFocus={onCloseAutoFocus} onKeyDown={onKeyDown}>
           {titleExtra ? (
             <div className="dialog-header-row">
               <DialogPrimitive.Title className="dialog-title" title={titleTooltip}>{title}</DialogPrimitive.Title>

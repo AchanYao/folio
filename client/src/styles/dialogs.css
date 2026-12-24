@@ -32,6 +32,8 @@
 .dialog-title { margin: 0 0 4px; font-size: 15px; font-weight: 650; }
 .dialog-title:not(:has(+ .dialog-desc)) { margin-bottom: 12px; }
 .dialog-desc { margin: 0 0 12px; color: hsl(var(--muted-foreground)); font-size: 13px; }
+.dialog-content .detail-actions:has(> .create-submit-hint) { align-items: center; }
+.create-submit-hint { margin: 0; line-height: 1.4; min-width: 0; overflow-wrap: anywhere; }
 .dialog-content > .note:not(:last-child) { margin-bottom: 12px; }
 .dialog-content > .secret { margin-bottom: 12px; }
 .closure-reason { white-space: pre-wrap; overflow-wrap: anywhere; }

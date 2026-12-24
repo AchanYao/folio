@@ -63,10 +63,22 @@ export function isSearchModShortcut(event: KeyboardEvent, platform: ShortcutPlat
     : event.ctrlKey && !event.metaKey;
 }
 
+export function isSubmitModShortcut(event: KeyboardEvent): boolean {
+  return event.key === "Enter"
+    && (event.ctrlKey || event.metaKey)
+    && !event.altKey
+    && !event.shiftKey
+    && !hasUnexpectedAltGraph(event);
+}
+
 export function isPlainModifierFree(event: KeyboardEvent): boolean {
   return !event.metaKey && !event.ctrlKey && !event.altKey && !hasUnexpectedAltGraph(event);
 }
 
 export function searchAriaKeyShortcuts(platform: ShortcutPlatform): string {
   return platform === "apple" ? "Meta+k /" : "Control+k /";
+}
+
+export function submitAriaKeyShortcuts(platform: ShortcutPlatform): string {
+  return platform === "apple" ? "Meta+Enter" : "Control+Enter";
 }

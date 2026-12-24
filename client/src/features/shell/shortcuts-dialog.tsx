@@ -195,6 +195,7 @@ export function ShortcutsDialog({
               <div className="shortcuts-list">
                 <ShortcutRow label={t("shortcutsCloseLayer")} keys={<KeyCap>Esc</KeyCap>} />
                 <ShortcutRow label={t("shortcutsPostComment")} keys={modEnterKeys} />
+                <ShortcutRow label={t("shortcutsSubmitNewTask")} keys={modEnterKeys} />
                 <ShortcutRow
                   label={t("shortcutsSearchNav")}
                   keys={(

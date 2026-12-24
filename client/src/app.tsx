@@ -291,6 +291,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
         <>
           <CreateDialog
             kind={creating}
+            platform={shortcuts.platform}
             projects={projects}
             taskTypes={taskTypes}
             defaultProjectId={view === "board" && board.projectId ? board.projectId : projects.find((item) => item.isDefault)?.id ?? projects[0]?.id ?? ""}

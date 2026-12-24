@@ -1183,6 +1183,14 @@
     "没有人工门禁时，最后一段交付后直接完成。",
     "Without a human gate, final delivery completes the task."
   ],
+  "createTaskSubmitHintApple": [
+    "按 ⌘Enter 提交",
+    "⌘Enter to submit"
+  ],
+  "createTaskSubmitHintOther": [
+    "按 Ctrl+Enter 提交",
+    "Ctrl+Enter to submit"
+  ],
   "creatingSetupTask": [
     "正在生成…",
     "Creating…"
@@ -7382,11 +7390,11 @@
     "Navigate & open search results"
   ],
   "shortcutsSingleKeyHintApple": [
-    "关闭后停用单键与 G 组合键，仍保留 ⌘K 搜索、⌘Enter 发评论与 Esc 逐层关闭。",
+    "关闭后停用单键与 G 组合键，仍保留 ⌘K 搜索、⌘Enter 提交与 Esc 逐层关闭。",
     "Turn off to disable single-key and G shortcuts while keeping ⌘K, ⌘Enter, and Esc."
   ],
   "shortcutsSingleKeyHintOther": [
-    "关闭后停用单键与 G 组合键，仍保留 Ctrl+K 搜索、Ctrl+Enter 发评论与 Esc 逐层关闭。",
+    "关闭后停用单键与 G 组合键，仍保留 Ctrl+K 搜索、Ctrl+Enter 提交与 Esc 逐层关闭。",
     "Turn off to disable single-key and G shortcuts while keeping Ctrl+K, Ctrl+Enter, and Esc."
   ],
   "shortcutsSingleKeyLabel": [
@@ -7396,6 +7404,10 @@
   "shortcutsSingleKeyOffBadge": [
     "单键已停用",
     "Single-key off"
+  ],
+  "shortcutsSubmitNewTask": [
+    "提交新建任务（新建弹窗内）",
+    "Submit new task (in dialog)"
   ],
   "shortcutsToggleBoardView": [
     "切换看板 / 列表（任务页）",

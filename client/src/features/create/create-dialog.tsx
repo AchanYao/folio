@@ -2,7 +2,7 @@ import { display, message, wrapMessage, type DisplayText } from "@/lib/messages"
 import { useLanguage, useTranslator } from "@/lib/language";
 import { ResourceError } from "@/components/ui/feedback";
 import { useEffect, useId, useRef, useState } from "react";
-import type { ClipboardEvent, DragEvent, FormEvent } from "react";
+import type { ClipboardEvent, DragEvent, FormEvent, KeyboardEvent as ReactKeyboardEvent } from "react";
 import { TASK_PRIORITIES, type TaskPriority } from "@shared/vocab";
 import type { AttachmentDto } from "@shared/dto/collaboration";
 import type { ConnectionDto, ModelCandidate } from "@shared/dto/connection";
@@ -23,12 +23,20 @@ import { projectOptionText } from "@/lib/project-label";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
 import { errorText, taskPriorityLabel, taskTypeOptionLabel } from "@/lib/labels";
 import type { ModelCatalog, ModelCatalogPayload } from "@/lib/model-catalog";
+import {
+  detectPlatform,
+  isComposingEvent,
+  isSubmitModShortcut,
+  submitAriaKeyShortcuts,
+  type ShortcutPlatform,
+} from "@/lib/shortcuts";
 import { CreateTaskAttachmentDraftBar, useCreateTaskAttachments } from "./create-task-attachments";
 
 export type CreateResult = { project: ProjectDto } | { taskId: string };
 
 export function CreateDialog({
   kind,
+  platform,
   projects,
   taskTypes = [],
   defaultProjectId,
@@ -41,6 +49,7 @@ export function CreateDialog({
   onCreated,
 }: {
   kind: "project" | "task" | null;
+  platform?: ShortcutPlatform;
   projects: ProjectDto[];
   taskTypes?: TaskTypeDto[];
   defaultProjectId: string;
@@ -54,6 +63,7 @@ export function CreateDialog({
 }) {
   const language = useLanguage();
   const t = useTranslator();
+  const effectivePlatform = platform ?? detectPlatform();
   const activeProjects = projects.filter((item) => !item.archivedAt);
   const [error, setError] = useState<DisplayText | null>(null);
   const [projectChoice, setProjectChoice] = useState(
@@ -91,6 +101,7 @@ export function CreateDialog({
   const importHint = useId();
   const opened = useRef<string | null>(null);
   const creating = useRef(false);
+  const formRef = useRef<HTMLFormElement | null>(null);
   const [descriptionDragging, setDescriptionDragging] = useState(false);
   const attachments = useCreateTaskAttachments();
   const clearAttachments = attachments.clear;
@@ -429,6 +440,16 @@ export function CreateDialog({
     }
   }
 
+  function handleDialogKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (kind !== "task") return;
+    const nativeEvent = event.nativeEvent;
+    if (nativeEvent.defaultPrevented || isComposingEvent(nativeEvent)) return;
+    if (!isSubmitModShortcut(nativeEvent)) return;
+    event.preventDefault();
+    if (nativeEvent.repeat || submitting || creating.current) return;
+    formRef.current?.requestSubmit();
+  }
+
   const submitLabel = createdTask
     ? (attachments.hasPendingUploads
       ? (willStartNow ? t("retryUploadAndStart") : t("retryUploadingAttachments"))
@@ -437,8 +458,13 @@ export function CreateDialog({
   const showOpenTaskButton = Boolean(createdTask && (attachments.hasPendingUploads || willStartNow));
 
   return (
-    <Dialog open={kind !== null} onOpenChange={(open) => { if (!open && !creating.current) { clearAttachments(); setDescriptionDragging(false); onClose(); } }} title={kind === "project" ? t("newProject") : t("newTask")}>
-      <form className="form-grid" onSubmit={submit}>
+    <Dialog
+      open={kind !== null}
+      onOpenChange={(open) => { if (!open && !creating.current) { clearAttachments(); setDescriptionDragging(false); onClose(); } }}
+      title={kind === "project" ? t("newProject") : t("newTask")}
+      onKeyDown={kind === "task" ? handleDialogKeyDown : undefined}
+    >
+      <form ref={formRef} className="form-grid" onSubmit={submit}>
         {!templateResource.loaded && !templateResource.error ? <p className="tiny" role="status">{t("loadingWorkflowTemplates")}</p> : null}
         <ResourceError label={t("workflowTemplates")} resource={templateResource} />
         {kind === "project" ? (
@@ -615,7 +641,13 @@ export function CreateDialog({
         )}
         {error ? <p className="note bad">{display(error, language)}</p> : null}
         <div className="detail-actions">
-          <Button type="submit" disabled={submitting}>{submitLabel}</Button>
+          <Button
+            type="submit"
+            disabled={submitting}
+            aria-keyshortcuts={kind === "task" ? submitAriaKeyShortcuts(effectivePlatform) : undefined}
+          >
+            {submitLabel}
+          </Button>
           {showOpenTaskButton ? (
             <Button
               type="button"
@@ -629,6 +661,11 @@ export function CreateDialog({
             >
               {t("openTask")}
             </Button>
+          ) : null}
+          {kind === "task" ? (
+            <span className="tiny create-submit-hint">
+              {t(effectivePlatform === "apple" ? "createTaskSubmitHintApple" : "createTaskSubmitHintOther")}
+            </span>
           ) : null}
         </div>
       </form>
