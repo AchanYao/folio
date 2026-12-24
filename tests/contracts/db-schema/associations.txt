@@ -1,0 +1,12 @@
+table associations
+
+[columns]
+agent_id TEXT NOT NULL
+agent_title TEXT NOT NULL
+connection_id TEXT NOT NULL
+created_at TEXT NOT NULL
+id TEXT PRIMARY KEY
+task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE
+
+[constraints]
+UNIQUE(task_id, connection_id, agent_id)

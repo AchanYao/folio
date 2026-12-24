@@ -1,0 +1,13 @@
+table admin_audit_logs
+
+[columns]
+action TEXT NOT NULL
+actor_name TEXT NOT NULL
+actor_token_id TEXT
+actor_type TEXT NOT NULL CHECK(actor_type IN ('human', 'agent'))
+affected_json TEXT NOT NULL
+created_at TEXT NOT NULL
+entry TEXT NOT NULL CHECK(entry IN ('human_rest', 'admin_rest', 'mcp'))
+id TEXT PRIMARY KEY
+subject_id TEXT NOT NULL
+subject_name TEXT NOT NULL

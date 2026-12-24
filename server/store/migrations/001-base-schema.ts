@@ -1,3 +1,9 @@
+/**
+ * FROZEN BASELINE SCHEMA (historical 001 baseline).
+ * Do NOT add new tables, columns, or indexes here — including STAGE_COLUMNS,
+ * STAGE_INDEXES, or applyBaseSchema. Put every new schema change in a standalone
+ * timestamped migration file (YYYYMMDDHHMMSS-<slug>.ts) under this directory.
+ */
 import type Database from "better-sqlite3";
 import { OUTBOUND_WEBHOOK_DELIVERY_STATUSES } from "@shared/dto/outbound-webhooks.js";
 import * as vocab from "@shared/vocab.js";

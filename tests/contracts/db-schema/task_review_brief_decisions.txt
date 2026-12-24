@@ -1,0 +1,15 @@
+table task_review_brief_decisions
+
+[columns]
+actor_type TEXT NOT NULL CHECK(actor_type IN ('human', 'agent'))
+brief_id TEXT NOT NULL REFERENCES task_review_briefs(id) ON DELETE CASCADE
+chosen_by TEXT NOT NULL
+decision_id TEXT NOT NULL
+note TEXT NOT NULL DEFAULT ''
+option_id TEXT NOT NULL
+rev INTEGER NOT NULL
+task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE
+updated_at TEXT NOT NULL
+
+[constraints]
+PRIMARY KEY (brief_id, rev, decision_id)

@@ -1,0 +1,25 @@
+table task_review_brief_revisions
+
+[columns]
+actor_name TEXT NOT NULL
+actor_type TEXT NOT NULL CHECK(actor_type IN ('human', 'agent'))
+addressed_annotation_ids_json TEXT NOT NULL DEFAULT '[]'
+approval_effect TEXT CHECK(approval_effect IS NULL OR approval_effect IN ('complete_stage', 'continue_stage'))
+bottom_line TEXT NOT NULL
+brief_id TEXT NOT NULL REFERENCES task_review_briefs(id) ON DELETE CASCADE
+change_summary TEXT NOT NULL DEFAULT ''
+created_at TEXT NOT NULL
+decisions_json TEXT NOT NULL
+outcome TEXT CHECK(outcome IS NULL OR outcome IN ('approved', 'revision_requested', 'superseded', 'informational'))
+outcome_at TEXT
+outcome_by TEXT
+outcome_comment_id TEXT
+outcome_note TEXT NOT NULL DEFAULT ''
+rev INTEGER NOT NULL
+sections_json TEXT NOT NULL
+stage_run_id TEXT REFERENCES stage_runs(id) ON DELETE SET NULL
+task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE
+title TEXT NOT NULL
+
+[constraints]
+PRIMARY KEY (brief_id, rev)

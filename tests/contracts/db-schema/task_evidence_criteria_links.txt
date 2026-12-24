@@ -1,0 +1,9 @@
+table task_evidence_criteria_links
+
+[columns]
+evidence_id TEXT NOT NULL REFERENCES task_evidences(id) ON DELETE CASCADE
+item_key TEXT
+ref_position INTEGER NOT NULL
+
+[constraints]
+PRIMARY KEY(evidence_id, ref_position)

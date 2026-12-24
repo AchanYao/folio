@@ -1,0 +1,53 @@
+table tasks
+
+[columns]
+acceptance_checklist_revision INTEGER NOT NULL DEFAULT 0
+acceptance_criteria TEXT NOT NULL DEFAULT ''
+archive_agent_on_stage_deliver INTEGER NOT NULL DEFAULT 0
+archive_workspace_on_workflow_complete INTEGER NOT NULL DEFAULT 0
+auto_reject_count INTEGER NOT NULL DEFAULT 0
+auto_reject_source_stage_id TEXT
+close_reason TEXT
+closed_at TEXT
+closed_by TEXT
+completed_at TEXT
+created_at TEXT NOT NULL
+current_run_id TEXT
+current_stage_id TEXT
+description TEXT NOT NULL DEFAULT ''
+external_namespace TEXT
+external_ref TEXT
+external_source_id TEXT
+external_url TEXT NOT NULL DEFAULT ''
+id TEXT PRIMARY KEY
+max_rejects INTEGER NOT NULL DEFAULT 3
+next_action TEXT NOT NULL DEFAULT ''
+next_comment_seq INTEGER NOT NULL DEFAULT 1
+owner_agent_key TEXT
+owner_name TEXT NOT NULL
+owner_type TEXT NOT NULL
+pending_stage_rejection_json TEXT
+priority TEXT NOT NULL DEFAULT 'none'
+project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE
+reject_limit_prompt TEXT NOT NULL DEFAULT ''
+reuse_stage_agent INTEGER NOT NULL DEFAULT 0
+reviewer_name TEXT NOT NULL
+status TEXT NOT NULL
+task_type_id TEXT REFERENCES task_types(id) ON DELETE RESTRICT
+template_id TEXT
+title TEXT NOT NULL
+updated_at TEXT NOT NULL
+workflow_state TEXT NOT NULL DEFAULT 'idle'
+worktree_base TEXT
+worktree_enabled INTEGER
+worktree_frozen INTEGER NOT NULL DEFAULT 0
+
+[indexes]
+CREATE INDEX idx_tasks_completed_at ON tasks(completed_at) WHERE completed_at IS NOT NULL
+CREATE INDEX idx_tasks_external_ref ON tasks(external_ref)
+CREATE INDEX idx_tasks_project ON tasks(project_id)
+CREATE INDEX idx_tasks_project_ext ON tasks(project_id, external_namespace, external_ref)
+CREATE INDEX idx_tasks_project_status ON tasks(project_id, status)
+CREATE INDEX idx_tasks_status ON tasks(status)
+CREATE INDEX idx_tasks_task_type_id ON tasks(task_type_id)
+CREATE UNIQUE INDEX idx_tasks_unique_external ON tasks(project_id, external_namespace, external_ref) WHERE external_namespace IS NOT NULL AND external_ref IS NOT NULL

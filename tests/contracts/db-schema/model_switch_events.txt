@@ -1,0 +1,19 @@
+table model_switch_events
+
+[columns]
+created_at TEXT NOT NULL
+error_excerpt TEXT NOT NULL DEFAULT ''
+from_provider TEXT NOT NULL DEFAULT ''
+id TEXT PRIMARY KEY
+mode TEXT
+outcome TEXT NOT NULL CHECK(outcome IN ('switched', 'skipped', 'failed'))
+reason_code TEXT NOT NULL
+rule_id TEXT
+rule_name TEXT
+source TEXT
+stage_name TEXT NOT NULL DEFAULT ''
+task_id TEXT
+to_provider TEXT
+
+[indexes]
+CREATE INDEX idx_model_switch_events_created ON model_switch_events(created_at, id)

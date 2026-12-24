@@ -1,0 +1,29 @@
+table task_review_brief_annotations
+
+[columns]
+actor_name TEXT NOT NULL
+actor_type TEXT NOT NULL CHECK(actor_type IN ('human', 'agent'))
+addressed_at TEXT
+addressed_by TEXT
+addressed_in_rev INTEGER
+anchor_type TEXT NOT NULL CHECK(anchor_type IN ('section', 'excerpt'))
+body TEXT NOT NULL
+brief_id TEXT NOT NULL REFERENCES task_review_briefs(id) ON DELETE CASCADE
+created_at TEXT NOT NULL
+id TEXT PRIMARY KEY
+quote TEXT NOT NULL DEFAULT ''
+rev INTEGER NOT NULL
+section_heading TEXT NOT NULL DEFAULT ''
+section_id TEXT
+short_id TEXT NOT NULL
+status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open', 'addressed', 'dismissed'))
+submitted_comment_id TEXT
+submitted_mode TEXT NOT NULL CHECK(submitted_mode IN ('reject', 'ask'))
+task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE
+updated_at TEXT NOT NULL
+
+[constraints]
+UNIQUE (brief_id, short_id)
+
+[indexes]
+CREATE INDEX idx_review_brief_annotations_brief ON task_review_brief_annotations(brief_id, status, rev)

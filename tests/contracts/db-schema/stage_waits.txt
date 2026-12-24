@@ -1,0 +1,18 @@
+table stage_waits
+
+[columns]
+canceled_at TEXT
+created_after_seq INTEGER NOT NULL
+created_at TEXT NOT NULL
+id TEXT PRIMARY KEY
+reason TEXT NOT NULL DEFAULT ''
+resumed_run_id TEXT
+satisfied_at TEXT
+stage_run_id TEXT NOT NULL
+status TEXT NOT NULL CHECK(status IN ('active', 'satisfied', 'canceled'))
+task_id TEXT NOT NULL
+task_stage_id TEXT NOT NULL
+updated_at TEXT NOT NULL
+
+[indexes]
+CREATE INDEX idx_stage_waits_task_status ON stage_waits(task_id, status)

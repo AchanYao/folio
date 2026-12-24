@@ -1,0 +1,14 @@
+table task_share_links
+
+[columns]
+created_at TEXT NOT NULL
+expires_at TEXT NOT NULL
+id TEXT PRIMARY KEY
+include_comments INTEGER NOT NULL CHECK(include_comments IN (0, 1))
+include_workflow INTEGER NOT NULL CHECK(include_workflow IN (0, 1))
+revoked_at TEXT
+task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE
+token_hash TEXT NOT NULL UNIQUE
+
+[indexes]
+CREATE INDEX idx_task_share_links_task ON task_share_links(task_id, created_at)

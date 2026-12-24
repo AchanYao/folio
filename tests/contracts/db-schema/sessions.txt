@@ -1,0 +1,7 @@
+table sessions
+
+[columns]
+created_at TEXT NOT NULL
+csrf TEXT NOT NULL
+expires_at TEXT NOT NULL
+id TEXT PRIMARY KEY

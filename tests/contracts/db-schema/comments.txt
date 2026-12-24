@@ -1,0 +1,38 @@
+table comments
+
+[columns]
+actor_name TEXT NOT NULL
+actor_type TEXT NOT NULL CHECK(actor_type IN ('human', 'agent', 'system'))
+annotations_json TEXT
+artifact_ids_json TEXT
+attachment_ids_json TEXT
+body TEXT NOT NULL
+created_at TEXT NOT NULL
+id TEXT PRIMARY KEY
+idempotency_key TEXT
+internal_brief_id TEXT
+items_json TEXT
+kind TEXT NOT NULL DEFAULT 'note'
+mentions_json TEXT
+notification_json TEXT
+notify_submission_id TEXT
+parent_comment_id TEXT
+refs_json TEXT
+resolved_at TEXT
+resolved_by TEXT
+resolved_by_comment_id TEXT
+scope TEXT NOT NULL DEFAULT 'task'
+scope_stage_id TEXT
+seq INTEGER
+stage_run_id TEXT REFERENCES stage_runs(id) ON DELETE SET NULL
+status TEXT
+summary TEXT
+superseded_by_comment_id TEXT
+target_item_id TEXT
+task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE
+
+[indexes]
+CREATE UNIQUE INDEX idx_comments_idempotency ON comments(task_id, idempotency_key) WHERE idempotency_key IS NOT NULL
+CREATE UNIQUE INDEX idx_comments_notify_submission ON comments(task_id, notify_submission_id) WHERE notify_submission_id IS NOT NULL
+CREATE INDEX idx_comments_task ON comments(task_id, created_at)
+CREATE UNIQUE INDEX idx_comments_task_seq ON comments(task_id, seq) WHERE seq IS NOT NULL

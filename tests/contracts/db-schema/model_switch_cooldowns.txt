@@ -1,0 +1,8 @@
+table model_switch_cooldowns
+
+[columns]
+expires_at TEXT NOT NULL
+failed_at TEXT NOT NULL
+provider TEXT PRIMARY KEY
+reason TEXT NOT NULL
+rule_id TEXT

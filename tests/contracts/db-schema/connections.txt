@@ -1,0 +1,15 @@
+table connections
+
+[columns]
+created_at TEXT NOT NULL
+endpoint_generation INTEGER NOT NULL DEFAULT 0
+id TEXT PRIMARY KEY
+inject_folio_mcp INTEGER NOT NULL DEFAULT 1
+name TEXT NOT NULL
+relay_security TEXT
+server_id TEXT
+system_prompt TEXT NOT NULL DEFAULT ''
+transport TEXT NOT NULL DEFAULT 'direct'
+updated_at TEXT NOT NULL
+url TEXT NOT NULL
+watch_enabled INTEGER NOT NULL DEFAULT 0

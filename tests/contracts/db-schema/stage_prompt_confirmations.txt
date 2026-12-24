@@ -1,0 +1,17 @@
+table stage_prompt_confirmations
+
+[columns]
+agent_id TEXT NOT NULL
+connection_id TEXT NOT NULL
+created_at TEXT NOT NULL
+endpoint_generation INTEGER NOT NULL
+id INTEGER PRIMARY KEY
+prompt TEXT NOT NULL
+stage_run_id TEXT NOT NULL
+task_body_hash TEXT
+task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE
+task_stage_id TEXT NOT NULL
+
+[indexes]
+CREATE INDEX idx_stage_prompt_confirmations_lookup ON stage_prompt_confirmations(task_id, agent_id, id)
+CREATE INDEX idx_stage_prompt_confirmations_run ON stage_prompt_confirmations(stage_run_id, agent_id, id)

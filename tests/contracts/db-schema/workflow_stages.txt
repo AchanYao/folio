@@ -1,0 +1,39 @@
+table workflow_stages
+
+[columns]
+allow_agent_dispatch INTEGER NOT NULL DEFAULT 0
+allow_agent_edit_future_stages INTEGER NOT NULL DEFAULT 0
+allow_agent_edit_task INTEGER NOT NULL DEFAULT 0
+allow_agent_spawn_tasks INTEGER NOT NULL DEFAULT 0
+allow_agent_submit_setup_proposal INTEGER NOT NULL DEFAULT 0
+archived_at TEXT
+auto_advance INTEGER NOT NULL DEFAULT 1
+concurrency_key TEXT
+connection_id TEXT
+created_at TEXT NOT NULL
+cwd TEXT
+default_reject_position INTEGER
+delay_seconds INTEGER
+id TEXT PRIMARY KEY
+isolate_workspace INTEGER NOT NULL DEFAULT 0
+kind TEXT NOT NULL CHECK(kind IN ('agent', 'human_only', 'delay'))
+max_concurrency INTEGER
+mode_id TEXT
+model_candidates_json TEXT NOT NULL DEFAULT '[]'
+name TEXT NOT NULL
+position INTEGER NOT NULL
+prompt_template TEXT NOT NULL DEFAULT ''
+provider TEXT
+role_id TEXT
+template_id TEXT NOT NULL REFERENCES workflow_templates(id) ON DELETE CASCADE
+thinking_option_id TEXT
+timeout_escalation TEXT
+timeout_seconds INTEGER
+updated_at TEXT NOT NULL
+wait_timezone TEXT
+wait_until TEXT
+wait_until_time TEXT
+
+[indexes]
+CREATE INDEX idx_workflow_stages_role ON workflow_stages(role_id) WHERE role_id IS NOT NULL AND archived_at IS NULL
+CREATE INDEX idx_workflow_stages_template ON workflow_stages(template_id, position)

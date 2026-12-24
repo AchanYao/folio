@@ -1,0 +1,15 @@
+table task_events
+
+[columns]
+at TEXT NOT NULL
+id TEXT NOT NULL UNIQUE
+payload_json TEXT NOT NULL
+project_id TEXT NOT NULL
+seq INTEGER PRIMARY KEY AUTOINCREMENT
+stage_id TEXT
+stage_run_id TEXT
+task_id TEXT NOT NULL
+type TEXT NOT NULL
+
+[indexes]
+CREATE INDEX idx_task_events_task_seq ON task_events(task_id, seq)

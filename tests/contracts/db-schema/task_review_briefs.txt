@@ -1,0 +1,18 @@
+table task_review_briefs
+
+[columns]
+active_run_id TEXT REFERENCES stage_runs(id) ON DELETE SET NULL
+approval_effect TEXT CHECK(approval_effect IS NULL OR approval_effect IN ('complete_stage', 'continue_stage'))
+created_at TEXT NOT NULL
+id TEXT PRIMARY KEY
+kind TEXT NOT NULL DEFAULT 'decision' CHECK(kind IN ('decision', 'plan', 'review', 'handoff', 'retro'))
+latest_rev INTEGER NOT NULL DEFAULT 1
+next_annotation_seq INTEGER NOT NULL DEFAULT 1
+status TEXT NOT NULL DEFAULT 'pending_review' CHECK(status IN ('pending_review', 'revision_requested', 'approved', 'informational', 'superseded'))
+task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE
+task_stage_id TEXT REFERENCES task_stages(id) ON DELETE SET NULL
+updated_at TEXT NOT NULL
+
+[indexes]
+CREATE UNIQUE INDEX idx_review_briefs_stage_live ON task_review_briefs(task_id, task_stage_id) WHERE task_stage_id IS NOT NULL AND status IN ('pending_review', 'revision_requested')
+CREATE INDEX idx_review_briefs_task ON task_review_briefs(task_id, updated_at)

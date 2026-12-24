@@ -1,0 +1,27 @@
+table outbound_webhook_deliveries
+
+[columns]
+attempt_count INTEGER NOT NULL DEFAULT 0
+config_generation INTEGER NOT NULL
+created_at TEXT NOT NULL
+duration_ms INTEGER
+error_summary TEXT
+event_id TEXT
+event_seq INTEGER
+event_type TEXT NOT NULL
+id TEXT PRIMARY KEY
+last_attempt_at TEXT
+lease_until TEXT
+max_attempts INTEGER NOT NULL DEFAULT 4
+next_attempt_at TEXT
+payload_json TEXT NOT NULL
+response_status INTEGER
+status TEXT NOT NULL CHECK(status IN ('pending', 'in_flight', 'retrying', 'delivered', 'failed', 'canceled'))
+task_id TEXT
+updated_at TEXT NOT NULL
+webhook_id TEXT NOT NULL REFERENCES outbound_webhooks(id) ON DELETE CASCADE
+
+[indexes]
+CREATE INDEX idx_outbound_deliveries_due ON outbound_webhook_deliveries(status, next_attempt_at)
+CREATE INDEX idx_outbound_deliveries_webhook_created ON outbound_webhook_deliveries(webhook_id, created_at DESC, id DESC)
+CREATE UNIQUE INDEX idx_outbound_deliveries_webhook_seq ON outbound_webhook_deliveries(webhook_id, event_seq) WHERE event_seq IS NOT NULL

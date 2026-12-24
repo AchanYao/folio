@@ -1,0 +1,12 @@
+table task_types
+
+[columns]
+builtin_key TEXT UNIQUE
+created_at TEXT NOT NULL
+disabled_at TEXT
+id TEXT PRIMARY KEY
+is_custom_name INTEGER NOT NULL DEFAULT 0
+name TEXT NOT NULL
+name_key TEXT NOT NULL UNIQUE
+sort_order INTEGER NOT NULL DEFAULT 0
+updated_at TEXT NOT NULL

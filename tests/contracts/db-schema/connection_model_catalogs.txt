@@ -1,0 +1,10 @@
+table connection_model_catalogs
+
+[columns]
+connection_id TEXT PRIMARY KEY REFERENCES connections(id) ON DELETE CASCADE
+endpoint_generation INTEGER NOT NULL
+fetched_at TEXT
+issued_seq INTEGER NOT NULL DEFAULT 0
+profiles_json TEXT
+providers_json TEXT
+source_seq INTEGER NOT NULL DEFAULT 0

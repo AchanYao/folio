@@ -39,8 +39,8 @@ Repo constraints and pointers for **Folio（案牍）** (global rules: agent's g
    - `local`/`s3` keep 410 switch protection and pending-delete queue. Credential precedence: `shared/env-contract.ts`; never read site credentials, guess local site, retry with another token, or log bearer tokens.
 
 5. **DB, Contracts, UI & Containers**
-   - DDL/idempotent migrations only in `server/store/migrations/` (preserve data, transactional multi-step mutations).
-   - **Never raise `scripts/arch-baseline.json` ceilings** or weaken/regenerate `tests/contract-{routes,mcp-tools,db-schema}.test.ts`.
+   - DDL/idempotent migrations only in `server/store/migrations/` (preserve data, no skip table, transactional multi-step mutations). Historical `001`–`021` and `001-base-schema.ts` are frozen; add new migrations only as `YYYYMMDDHHMMSS-<slug>.ts` exporting `const migration: IncrementalMigration` (auto-discovered in ASCII order; never edit `index.ts` or add `022+`).
+   - **Never raise `scripts/arch-baseline.json` ceilings** or weaken `tests/contract-{routes,mcp-tools,db-schema}.test.ts`. DB schema contracts live per-table under `tests/contracts/db-schema/<table>.txt` (1-to-1 with `sqlite_master` tables; see [store](server/store/README.md)).
    - Freeze: `desk_`/`folio_run_`, `folio_session`/`x-desk-csrf`/`x-folio-language`, port `47321`, `desk.sqlite`/`.folio-runtime.sqlite`/`secrets.json`/`attachments`, deprecated (`npm run desk`, `DESK_URL`/`DESK_TOKEN`, `/progress`, `/submit`; remove separately).
    - UI: `docs/DESIGN.md`, `docs/ui-review-checklist.md`; tokens only in `client/src/styles/tokens.css`; `happy-dom` tests + desktop/narrow check.
    - Containers: `Dockerfile` + `docker-compose.yml`, `tunnel` net, no host ports. No deploy/push/touching running containers unless asked.

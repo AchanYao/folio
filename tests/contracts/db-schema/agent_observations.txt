@@ -1,0 +1,10 @@
+table agent_observations
+
+[columns]
+agent_id TEXT NOT NULL
+connection_id TEXT NOT NULL REFERENCES connections(id) ON DELETE CASCADE
+observed_at TEXT NOT NULL
+payload_json TEXT NOT NULL
+
+[constraints]
+PRIMARY KEY (connection_id, agent_id)

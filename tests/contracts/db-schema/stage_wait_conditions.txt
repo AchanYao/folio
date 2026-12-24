@@ -1,0 +1,16 @@
+table stage_wait_conditions
+
+[columns]
+event_at TEXT
+event_seq INTEGER
+event_type TEXT NOT NULL
+id TEXT PRIMARY KEY
+satisfied_at TEXT
+summary_json TEXT
+target_stage_id TEXT
+target_task_id TEXT NOT NULL
+target_title TEXT NOT NULL DEFAULT ''
+wait_id TEXT NOT NULL REFERENCES stage_waits(id) ON DELETE CASCADE
+
+[indexes]
+CREATE INDEX idx_stage_wait_conditions_target ON stage_wait_conditions(target_task_id, satisfied_at)

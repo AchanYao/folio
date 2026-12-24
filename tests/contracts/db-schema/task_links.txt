@@ -1,0 +1,18 @@
+table task_links
+
+[columns]
+created_at TEXT NOT NULL
+created_by TEXT NOT NULL
+id TEXT PRIMARY KEY
+relation TEXT NOT NULL CHECK(relation IN ('relates_to', 'blocks', 'parent_of'))
+source_task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE
+target_task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE
+unlock_stage_id TEXT REFERENCES task_stages(id) ON DELETE SET NULL
+
+[constraints]
+CHECK(source_task_id <> target_task_id)
+UNIQUE(source_task_id, target_task_id, relation)
+
+[indexes]
+CREATE INDEX idx_task_links_source ON task_links(source_task_id)
+CREATE INDEX idx_task_links_target ON task_links(target_task_id)

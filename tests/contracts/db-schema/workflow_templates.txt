@@ -1,0 +1,15 @@
+table workflow_templates
+
+[columns]
+archive_agent_on_stage_deliver INTEGER NOT NULL DEFAULT 0
+archive_workspace_on_workflow_complete INTEGER NOT NULL DEFAULT 0
+catalog_connection_id TEXT
+created_at TEXT NOT NULL
+description TEXT NOT NULL DEFAULT ''
+id TEXT PRIMARY KEY
+max_rejects INTEGER NOT NULL DEFAULT 3
+name TEXT NOT NULL
+reject_limit_prompt TEXT NOT NULL DEFAULT ''
+reuse_stage_agent INTEGER NOT NULL DEFAULT 0
+updated_at TEXT NOT NULL
+version INTEGER NOT NULL DEFAULT 0

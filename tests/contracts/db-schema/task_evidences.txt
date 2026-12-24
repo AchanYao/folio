@@ -1,0 +1,16 @@
+table task_evidences
+
+[columns]
+actor_name TEXT NOT NULL
+actor_type TEXT NOT NULL CHECK(actor_type IN ('human', 'agent', 'system'))
+created_at TEXT NOT NULL
+id TEXT PRIMARY KEY
+kind TEXT NOT NULL CHECK(kind IN ('diff', 'check', 'review', 'note'))
+payload_json TEXT NOT NULL
+stage_run_id TEXT
+status TEXT NOT NULL CHECK(status IN ('pass', 'fail', 'warn', 'skipped', 'info'))
+task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE
+task_stage_id TEXT
+
+[indexes]
+CREATE INDEX idx_task_evidences_task ON task_evidences(task_id, created_at)

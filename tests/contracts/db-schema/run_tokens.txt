@@ -1,0 +1,13 @@
+table run_tokens
+
+[columns]
+actor_name TEXT NOT NULL
+created_at TEXT NOT NULL
+id TEXT PRIMARY KEY
+revoked_at TEXT
+stage_run_id TEXT NOT NULL REFERENCES stage_runs(id) ON DELETE CASCADE
+task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE
+token_hash TEXT NOT NULL UNIQUE
+
+[indexes]
+CREATE INDEX idx_run_tokens_run ON run_tokens(stage_run_id)

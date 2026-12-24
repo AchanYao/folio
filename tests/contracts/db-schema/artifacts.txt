@@ -1,0 +1,9 @@
+table artifacts
+
+[columns]
+created_at TEXT NOT NULL
+created_by TEXT NOT NULL
+href TEXT NOT NULL
+id TEXT PRIMARY KEY
+label TEXT NOT NULL
+task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE

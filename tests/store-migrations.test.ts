@@ -62,12 +62,12 @@ describe("store migrations", () => {
       ]);
 
       expect(tableNames(store.db)).toEqual(tableNames(fresh.db));
-      // Rebuild copies STAGE_COLUMNS after ensureColumn has added
-      // paseo_unreachable_* and outage_delivery_blocked_at. Those columns are
-      // not in STAGE_COLUMNS, so the first upgrade drops them. The next open
-      // adds them back and then stops.
-      expect(columnCatalog(store.db)).toEqual(withoutRebuildDroppedColumns(columnCatalog(fresh.db)));
+      // Phase B migrations (005+ and timestamped migrations) run after Phase A (004)
+      // legacy stage rebuild, so first open must match fresh schema and support
+      // runtime queries such as timeout candidate scanning immediately.
+      expect(columnCatalog(store.db)).toEqual(columnCatalog(fresh.db));
       expect(indexNames(store.db)).toEqual(indexNames(fresh.db));
+      expect(store.runs.listStageTimeoutCandidates(new Date().toISOString())).toEqual([]);
       store.close();
 
       const again = new FolioStore(file);
@@ -258,7 +258,7 @@ CREATE TABLE blockers (
 `;
 
 function tableNames(db: Database.Database): string[] {
-  return (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as Array<{ name: string }>)
+  return (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*' ORDER BY name").all() as Array<{ name: string }>)
     .map((row) => row.name);
 }
 
@@ -283,18 +283,8 @@ function columnCatalog(db: Database.Database): string[] {
   });
 }
 
-function withoutRebuildDroppedColumns(catalog: string[]): string[] {
-  return catalog.map((line) => line
-    .replace("paseo_unreachable_at:TEXT:0::0,", "")
-    .replace("paseo_unreachable_reason:TEXT:0::0,", "")
-    .replace("outage_delivery_blocked_at:TEXT:0::0,", "")
-    .replace("runtime_interrupted_json:TEXT:0::0,", "")
-    .replace("interrupted_resume_count:INTEGER:1:0:0,", "")
-    .replace("interrupted_resume_snapshot_at:TEXT:0::0,", ""));
-}
-
 function indexNames(db: Database.Database): string[] {
-  return (db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as Array<{ name: string }>)
+  return (db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT GLOB 'sqlite_*' ORDER BY name").all() as Array<{ name: string }>)
     .map((row) => row.name);
 }
 
@@ -302,7 +292,7 @@ function schemaText(db: Database.Database): string {
   const rows = db.prepare(
     `SELECT type, name, tbl_name, sql
      FROM sqlite_master
-     WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'
+     WHERE sql IS NOT NULL AND name NOT GLOB 'sqlite_*'
      ORDER BY type ASC, name ASC`,
   ).all() as Array<{ type: string; name: string; tbl_name: string; sql: string }>;
   return rows.map((row) => `[${row.type}] ${row.name} (on ${row.tbl_name}):\n${normalizeSql(row.sql)}`).join("\n\n");

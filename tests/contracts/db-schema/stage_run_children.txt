@@ -1,0 +1,9 @@
+table stage_run_children
+
+[columns]
+child_task_id TEXT NOT NULL
+created_at TEXT NOT NULL
+stage_run_id TEXT NOT NULL
+
+[constraints]
+PRIMARY KEY (stage_run_id, child_task_id)

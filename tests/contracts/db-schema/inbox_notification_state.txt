@@ -1,0 +1,8 @@
+table inbox_notification_state
+
+[columns]
+cycle_key TEXT NOT NULL
+reason TEXT NOT NULL
+run_id TEXT
+task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE
+updated_at TEXT NOT NULL

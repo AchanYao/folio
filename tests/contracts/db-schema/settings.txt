@@ -1,0 +1,5 @@
+table settings
+
+[columns]
+key TEXT PRIMARY KEY
+value TEXT NOT NULL

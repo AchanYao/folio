@@ -1,6 +1,12 @@
 import type Database from "better-sqlite3";
 import { ensureColumn } from "./helpers.js";
 
+/** Combined Phase B entry point for project soft-archive and insights read indexes. */
+export function ensureProjectArchiveAndInsightsIndexes(db: Database.Database): void {
+  ensureProjectArchiveColumn(db);
+  ensureInsightsReadIndexes(db);
+}
+
 /** Idempotent project soft-archive column. */
 export function ensureProjectArchiveColumn(db: Database.Database): void {
   ensureColumn(db, "projects", "archived_at", "archived_at TEXT DEFAULT NULL");

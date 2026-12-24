@@ -1,0 +1,11 @@
+table comment_turn_dispatches WITHOUT ROWID
+
+[columns]
+agent_id TEXT NOT NULL
+connection_id TEXT NOT NULL
+endpoint_generation INTEGER NOT NULL
+message_id TEXT NOT NULL
+run_id TEXT NOT NULL REFERENCES stage_runs(id) ON DELETE CASCADE
+
+[constraints]
+PRIMARY KEY (run_id, connection_id, endpoint_generation, agent_id, message_id)

@@ -1,0 +1,27 @@
+table external_events
+
+[columns]
+author TEXT NOT NULL DEFAULT ''
+body TEXT NOT NULL DEFAULT ''
+created_at TEXT NOT NULL
+delivery_id TEXT
+error TEXT
+event_type TEXT NOT NULL
+external_key TEXT NOT NULL
+external_url TEXT NOT NULL DEFAULT ''
+id TEXT PRIMARY KEY
+labels_json TEXT NOT NULL DEFAULT '[]'
+payload_json TEXT NOT NULL DEFAULT '{}'
+run_summary_json TEXT
+source_id TEXT REFERENCES event_sources(id) ON DELETE SET NULL
+source_namespace TEXT NOT NULL DEFAULT ''
+source_type TEXT NOT NULL
+start_status TEXT
+status TEXT NOT NULL CHECK(status IN ('processed', 'deduplicated', 'ignored', 'error'))
+task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL
+title TEXT NOT NULL
+
+[indexes]
+CREATE UNIQUE INDEX idx_external_events_delivery ON external_events(source_id, delivery_id) WHERE delivery_id IS NOT NULL
+CREATE INDEX idx_external_events_key ON external_events(source_type, external_key)
+CREATE UNIQUE INDEX idx_external_events_ns_delivery ON external_events(source_namespace, delivery_id) WHERE delivery_id IS NOT NULL

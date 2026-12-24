@@ -1,0 +1,13 @@
+table activity
+
+[columns]
+actor_name TEXT NOT NULL
+actor_type TEXT NOT NULL
+body TEXT NOT NULL
+created_at TEXT NOT NULL
+id TEXT PRIMARY KEY
+kind TEXT NOT NULL
+task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE
+
+[indexes]
+CREATE INDEX idx_activity_task ON activity(task_id, created_at)

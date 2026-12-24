@@ -1,0 +1,18 @@
+table attachments
+
+[columns]
+created_at TEXT NOT NULL
+filename TEXT NOT NULL
+id TEXT PRIMARY KEY
+mime_type TEXT NOT NULL
+sha256 TEXT NOT NULL
+size_bytes INTEGER NOT NULL
+stage_run_id TEXT REFERENCES stage_runs(id) ON DELETE SET NULL
+storage_backend TEXT NOT NULL CHECK(storage_backend IN ('local', 's3'))
+storage_key TEXT NOT NULL
+task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE
+uploaded_by_name TEXT NOT NULL
+uploaded_by_type TEXT NOT NULL CHECK(uploaded_by_type IN ('human', 'agent'))
+
+[indexes]
+CREATE INDEX idx_attachments_task ON attachments(task_id, created_at)

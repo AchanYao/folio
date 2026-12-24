@@ -1,0 +1,24 @@
+table task_setup_proposals
+
+[columns]
+applied_at TEXT
+applied_by_name TEXT
+created_at TEXT NOT NULL
+id TEXT PRIMARY KEY
+payload_json TEXT NOT NULL
+results_json TEXT
+revision INTEGER NOT NULL
+selection_json TEXT
+stage_run_id TEXT REFERENCES stage_runs(id) ON DELETE SET NULL
+status TEXT NOT NULL CHECK(status IN ('pending_confirmation', 'applying', 'partial_failed', 'applied', 'superseded'))
+submitted_by_name TEXT NOT NULL
+submitted_by_type TEXT NOT NULL
+summary TEXT NOT NULL DEFAULT ''
+task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE
+updated_at TEXT NOT NULL
+
+[constraints]
+UNIQUE(task_id, revision)
+
+[indexes]
+CREATE INDEX idx_task_setup_proposals_task ON task_setup_proposals(task_id, revision DESC)
