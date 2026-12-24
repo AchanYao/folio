@@ -25,6 +25,7 @@ export type ReviewBriefRevisionRow = {
   bottom_line: string;
   sections_json: string;
   decisions_json: string;
+  attachment_ids_json: string | null;
   change_summary: string;
   addressed_annotation_ids_json: string;
   outcome: vocab.ReviewBriefRevisionOutcome | null;
@@ -239,14 +240,14 @@ export class ReviewBriefsStore {
       .prepare(
         `INSERT INTO task_review_brief_revisions(
            brief_id, rev, task_id, stage_run_id, approval_effect,
-           title, bottom_line, sections_json, decisions_json, change_summary,
+           title, bottom_line, sections_json, decisions_json, attachment_ids_json, change_summary,
            addressed_annotation_ids_json, outcome, outcome_by, outcome_at,
            outcome_note, outcome_comment_id, actor_type, actor_name, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.brief_id, row.rev, row.task_id, row.stage_run_id, row.approval_effect,
-        row.title, row.bottom_line, row.sections_json, row.decisions_json, row.change_summary,
+        row.title, row.bottom_line, row.sections_json, row.decisions_json, row.attachment_ids_json ?? null, row.change_summary,
         row.addressed_annotation_ids_json, row.outcome, row.outcome_by, row.outcome_at,
         row.outcome_note, row.outcome_comment_id, row.actor_type, row.actor_name, row.created_at,
       );

@@ -149,6 +149,14 @@ export function TaskDetail({
     setBriefConflict(null);
     setBriefReceipt(next);
   }, []);
+  const markAttachmentGone = useCallback((id: string) => {
+    setGoneAttachmentIds((current) => {
+      if (current.has(id)) return current;
+      const next = new Set(current);
+      next.add(id);
+      return next;
+    });
+  }, []);
   const annotationStatsByAttachment = useMemo(
     () => buildAnnotationStatsByAttachment(data?.comments ?? []),
     [data?.comments],
@@ -334,6 +342,12 @@ export function TaskDetail({
         await settleQueueAction("approve", false, true, task.id, task.title, prevStageId, refreshed, captured);
       }}
       onRefresh={async () => Boolean(await refreshDetail(false))}
+      annotationStatsByAttachment={annotationStatsByAttachment}
+      goneAttachmentIds={goneAttachmentIds}
+      onStorageSwitched={markAttachmentGone}
+      onOpenLightbox={setLightbox}
+      onOpenHtmlPreview={setHtmlPreviewId}
+      onLocateAttachment={(id) => navigateEntity({ kind: "attachment", id, label: id })}
       onActionSettled={async (briefAction, completedStage) => {
         setBriefConflict(null);
         const prevStageId = task.currentStageId ?? null;
@@ -517,6 +531,12 @@ export function TaskDetail({
         onChanged={async () => Boolean(await refreshDetail(false))}
         onReceipt={handleBriefReceipt}
         onDirtyChange={handleHistoryBriefDirty}
+        annotationStatsByAttachment={annotationStatsByAttachment}
+        goneAttachmentIds={goneAttachmentIds}
+        onStorageSwitched={markAttachmentGone}
+        onOpenLightbox={setLightbox}
+        onOpenHtmlPreview={setHtmlPreviewId}
+        onLocateAttachment={(id) => navigateEntity({ kind: "attachment", id, label: id })}
       />
       <Pipeline
         stages={stages}
@@ -655,14 +675,7 @@ export function TaskDetail({
             taskId={task.id}
             attachment={htmlAttachment}
             onClose={() => setHtmlPreviewId(null)}
-            onStorageSwitched={(id) => {
-              setGoneAttachmentIds((current) => {
-                if (current.has(id)) return current;
-                const next = new Set(current);
-                next.add(id);
-                return next;
-              });
-            }}
+            onStorageSwitched={markAttachmentGone}
           />
         ) : null;
       })() : null}

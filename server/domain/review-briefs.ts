@@ -14,6 +14,10 @@ import type { TaskRow } from "../store/tasks.js";
 import type { TaskStageRow } from "../store/workflow.js";
 import { reconcileInboxNotificationTasks } from "./inbox-reconcile.js";
 import {
+  assertReviewBriefAttachmentsBelongToTask,
+  serializeReviewBriefAttachmentIds,
+} from "./review-brief-attachments.js";
+import {
   decideReviewBrief,
   type BriefDecisionActor,
   type DecideBriefDomainResult,
@@ -181,6 +185,7 @@ export function submitReviewBrief(
 
     const existing = store.reviewBriefs.getReusableStageBrief(taskId, freshStage.id);
     const newRev = existing ? existing.latest_rev + 1 : 1;
+    assertReviewBriefAttachmentsBelongToTask(store, taskId, payload.attachmentIds);
     const toResolve = resolveAddressedAnnotations(store, existing, newRev, payload.addressedAnnotationIds);
     const addressedShortIds = toResolve.map((item) => item.short_id);
     const briefId = existing ? existing.id : newId("brf");
@@ -227,6 +232,7 @@ export function submitReviewBrief(
       bottom_line: payload.bottomLine,
       sections_json: JSON.stringify(payload.sections),
       decisions_json: JSON.stringify(payload.decisions),
+      attachment_ids_json: serializeReviewBriefAttachmentIds(payload.attachmentIds),
       change_summary: payload.changeSummary,
       addressed_annotation_ids_json: JSON.stringify(addressedShortIds),
       outcome: null,
@@ -292,6 +298,7 @@ export function recordInformationalDeliveryBriefInTx(
 ): ReviewBriefDetailDto {
   const existing = store.reviewBriefs.getReusableStageBrief(ctx.task.id, ctx.stage.id);
   const newRev = existing ? existing.latest_rev + 1 : 1;
+  assertReviewBriefAttachmentsBelongToTask(store, ctx.task.id, payload.attachmentIds);
   const toResolve = resolveAddressedAnnotations(store, existing, newRev, payload.addressedAnnotationIds);
   const addressedShortIds = toResolve.map((item) => item.short_id);
   const briefId = existing ? existing.id : newId("brf");
@@ -331,6 +338,7 @@ export function recordInformationalDeliveryBriefInTx(
     bottom_line: payload.bottomLine,
     sections_json: JSON.stringify(payload.sections),
     decisions_json: "[]",
+    attachment_ids_json: serializeReviewBriefAttachmentIds(payload.attachmentIds),
     change_summary: payload.changeSummary,
     addressed_annotation_ids_json: JSON.stringify(addressedShortIds),
     outcome: "informational",

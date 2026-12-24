@@ -1,25 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Download, X } from "lucide-react";
 import type { AttachmentDto } from "@shared/dto/collaboration";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { notify } from "@/components/ui/feedback";
-import { api } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
 import { formatBytes } from "@/lib/labels";
 import { useLanguage, useTranslator } from "@/lib/language";
-import { display, message, type DisplayText } from "@/lib/messages";
-import { useTheme } from "@/lib/theme";
-import { attachmentFailure, attachmentUrl, downloadOrOpenAttachment } from "./attachment-media";
-import {
-  HTML_PREVIEW_ALLOW,
-  HTML_PREVIEW_SANDBOX,
-  MAX_HTML_PREVIEW_BYTES,
-  buildSandboxedHtml,
-  decodeHtmlBytes,
-  readBoundedBytes,
-} from "./html-preview-sandbox";
+import { display } from "@/lib/messages";
+import { downloadOrOpenAttachment } from "./attachment-media";
+import { HTML_PREVIEW_ALLOW, HTML_PREVIEW_SANDBOX } from "./html-preview-sandbox";
+import { useSandboxedHtmlPreview } from "./use-html-preview";
 
 type ViewportPreset = "fit" | "desktop" | "tablet" | "narrow";
 
@@ -28,15 +20,6 @@ const VIEWPORT_TARGETS: Record<Exclude<ViewportPreset, "fit">, number> = {
   tablet: 768,
   narrow: 375,
 };
-
-type PreviewState =
-  | { status: "loading" }
-  | { status: "ready" }
-  | { status: "too_large"; sizeBytes: number }
-  | { status: "invalid_text" }
-  | { status: "empty" }
-  | { status: "storage_switched" }
-  | { status: "network_error"; message: DisplayText };
 
 export function HtmlPreviewDialog({
   taskId,
@@ -51,19 +34,15 @@ export function HtmlPreviewDialog({
 }) {
   const language = useLanguage();
   const t = useTranslator();
-  const theme = useTheme();
   const [preset, setPreset] = useState<ViewportPreset>("fit");
-  const [attempt, setAttempt] = useState(0);
-  const [rawHtml, setRawHtml] = useState<string | null>(null);
-  const [state, setState] = useState<PreviewState>(() =>
-    attachment.sizeBytes > MAX_HTML_PREVIEW_BYTES
-      ? { status: "too_large", sizeBytes: attachment.sizeBytes }
-      : { status: "loading" },
-  );
   const [stageWidth, setStageWidth] = useState(0);
   const stageRef = useRef<HTMLDivElement>(null);
-  const reportSwitched = useRef(onStorageSwitched);
-  reportSwitched.current = onStorageSwitched;
+  const { state, srcDoc, retry, markStorageSwitched } = useSandboxedHtmlPreview({
+    taskId,
+    attachment,
+    active: true,
+    onStorageSwitched,
+  });
 
   useEffect(() => {
     const node = stageRef.current;
@@ -80,73 +59,12 @@ export function HtmlPreviewDialog({
     return () => observer.disconnect();
   }, [state.status]);
 
-  useEffect(() => {
-    setRawHtml(null);
-    if (attachment.sizeBytes > MAX_HTML_PREVIEW_BYTES) {
-      setState({ status: "too_large", sizeBytes: attachment.sizeBytes });
-      return;
-    }
-
-    const controller = new AbortController();
-    let cancelled = false;
-    setState({ status: "loading" });
-
-    fetch(attachmentUrl(taskId, attachment.id, false), {
-      credentials: "same-origin",
-      headers: api.headers(),
-      signal: controller.signal,
-    })
-      .then(async (response) => {
-        if (cancelled) return;
-        const failed = await attachmentFailure(response);
-        if (cancelled) return;
-        if (failed) {
-          if (failed.storage) {
-            setState({ status: "storage_switched" });
-            reportSwitched.current?.(attachment.id);
-          } else {
-            setState({ status: "network_error", message: failed.message });
-          }
-          return;
-        }
-        const bounded = await readBoundedBytes(response, controller, MAX_HTML_PREVIEW_BYTES);
-        if (cancelled) return;
-        if (!bounded.ok) {
-          setState({ status: "too_large", sizeBytes: bounded.sizeBytes });
-          return;
-        }
-        const decoded = decodeHtmlBytes(bounded.bytes);
-        if (cancelled) return;
-        if (!decoded.ok) {
-          setState({ status: decoded.reason });
-          return;
-        }
-        setRawHtml(decoded.html);
-        setState({ status: "ready" });
-      })
-      .catch(() => {
-        if (cancelled || controller.signal.aborted) return;
-        setState({ status: "network_error", message: message("theAttachmentRequestDidNot") });
-      });
-
-    return () => {
-      cancelled = true;
-      controller.abort();
-      setRawHtml(null);
-    };
-  }, [taskId, attachment.id, attachment.sizeBytes, attempt]);
-
-  const srcDoc = useMemo(
-    () => (rawHtml === null ? null : buildSandboxedHtml(rawHtml, theme)),
-    [rawHtml, theme],
-  );
-
   async function handleDownload() {
     const failed = await downloadOrOpenAttachment(taskId, attachment.id, attachment.filename, false);
     if (!failed) return;
     if (failed.storage) {
-      setState({ status: "storage_switched" });
-      reportSwitched.current?.(attachment.id);
+      markStorageSwitched();
+      onStorageSwitched?.(attachment.id);
       return;
     }
     notify(failed.message);
@@ -291,7 +209,7 @@ export function HtmlPreviewDialog({
                 <Download size={14} aria-hidden="true" />
                 {t("downloadOriginalFile")}
               </Button>
-              <Button type="button" size="sm" onClick={() => setAttempt((value) => value + 1)}>
+              <Button type="button" size="sm" onClick={retry}>
                 {t("retry")}
               </Button>
             </div>

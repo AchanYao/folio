@@ -9,6 +9,7 @@ import {
   REVIEW_BRIEF_MAX_PROS_CONS,
   REVIEW_BRIEF_MAX_SECTIONS,
   type ReviewBriefAnnotationDto,
+  type ReviewBriefAttachmentDto,
   type ReviewBriefDecisionChoiceDto,
   type ReviewBriefDecisionDto,
   type ReviewBriefDecisionOptionDto,
@@ -32,6 +33,11 @@ import {
 } from "@shared/vocab.js";
 import { httpError } from "../errors.js";
 import { redactSensitiveText } from "../redact.js";
+import {
+  parseReviewBriefAttachmentIds,
+  parseReviewBriefAttachmentIdsJson,
+  resolveReviewBriefAttachments,
+} from "./review-brief-attachments.js";
 import type { FolioStore } from "../store/index.js";
 import type {
   ReviewBriefAnnotationRow,
@@ -51,6 +57,7 @@ export type NormalizedBriefPayload = {
   approvalEffect: ReviewBriefApprovalEffect | null;
   sections: ReviewBriefSectionDto[];
   decisions: ReviewBriefDecisionDto[];
+  attachmentIds: string[];
   changeSummary: string;
   addressedAnnotationIds: string[];
 };
@@ -150,6 +157,7 @@ export function normalizeBriefPayload(
       bottomLine: raw.bottomLine ?? "",
       sections: raw.sections ?? [],
       decisions: raw.decisions ?? [],
+      attachmentIds: raw.attachmentIds ?? [],
       changeSummary: raw.changeSummary ?? "",
     }),
     "utf8",
@@ -295,6 +303,8 @@ export function normalizeBriefPayload(
     }
   }
 
+  const attachmentIds = parseReviewBriefAttachmentIds(raw.attachmentIds);
+
   let changeSummary = "";
   if (raw.changeSummary !== undefined && raw.changeSummary !== null) {
     if (typeof raw.changeSummary !== "string" || raw.changeSummary.trim().length > 400) {
@@ -322,7 +332,7 @@ export function normalizeBriefPayload(
   }
 
   const serializedBytes = Buffer.byteLength(
-    JSON.stringify({ title, bottomLine, sections, decisions, changeSummary }),
+    JSON.stringify({ title, bottomLine, sections, decisions, attachmentIds, changeSummary }),
     "utf8",
   );
   if (serializedBytes > REVIEW_BRIEF_MAX_BYTES) {
@@ -336,6 +346,7 @@ export function normalizeBriefPayload(
     approvalEffect,
     sections,
     decisions,
+    attachmentIds,
     changeSummary,
     addressedAnnotationIds,
   };
@@ -606,6 +617,8 @@ export function presentBriefChoice(row: ReviewBriefDecisionRow): ReviewBriefDeci
 export function presentBriefRevision(
   row: ReviewBriefRevisionRow,
   choices: ReviewBriefDecisionRow[],
+  attachmentIds: string[],
+  attachments: ReviewBriefAttachmentDto[],
 ): ReviewBriefRevisionDto {
   return {
     briefId: row.brief_id,
@@ -616,6 +629,8 @@ export function presentBriefRevision(
     bottomLine: row.bottom_line,
     sections: parseSectionsJson(row.sections_json),
     decisions: parseDecisionsJson(row.decisions_json),
+    attachmentIds,
+    attachments,
     changeSummary: row.change_summary,
     addressedAnnotationIds: parseAddressedIdsJson(row.addressed_annotation_ids_json),
     outcome: row.outcome,
@@ -637,7 +652,7 @@ function stageMeta(store: FolioStore, stageId: string | null): { stageName: stri
 }
 
 export type BriefSummaryPrefetch = {
-  latest: Pick<ReviewBriefRevisionRow, "title" | "bottom_line" | "decisions_json"> | null;
+  latest: Pick<ReviewBriefRevisionRow, "title" | "bottom_line" | "decisions_json" | "attachment_ids_json"> | null;
   counts: { open: number; total: number };
   stageMeta: { stageName: string | null; stagePosition: number | null };
 };
@@ -651,6 +666,7 @@ export function presentBriefSummary(
   const counts = prefetched ? prefetched.counts : store.reviewBriefs.countAnnotations(row.id);
   const { stageName, stagePosition } = prefetched ? prefetched.stageMeta : stageMeta(store, row.task_stage_id);
   const decisions = latest ? parseDecisionsJson(latest.decisions_json) : [];
+  const attachmentCount = latest ? parseReviewBriefAttachmentIdsJson(latest.attachment_ids_json).length : 0;
   return {
     id: row.id,
     taskId: row.task_id,
@@ -667,6 +683,7 @@ export function presentBriefSummary(
     decisionCount: decisions.length,
     openAnnotationCount: counts.open,
     totalAnnotationCount: counts.total,
+    attachmentCount,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -684,11 +701,13 @@ export function presentBriefDetail(
   const revisions = store.reviewBriefs.listRevisions(row.id);
   const choices = store.reviewBriefs.listDecisions(row.id, rev);
   const annotations = store.reviewBriefs.listAnnotations(row.id, annotationFilter);
+  const attachmentIds = parseReviewBriefAttachmentIdsJson(revisionRow.attachment_ids_json);
+  const attachments = resolveReviewBriefAttachments(store, row.task_id, attachmentIds);
   const summary = presentBriefSummary(store, row);
   return {
     ...summary,
     rev,
-    revision: presentBriefRevision(revisionRow, choices),
+    revision: presentBriefRevision(revisionRow, choices, attachmentIds, attachments),
     revisions: revisions.map((item) => ({
       rev: item.rev,
       stageRunId: item.stage_run_id,
@@ -700,6 +719,7 @@ export function presentBriefDetail(
       actorType: item.actor_type,
       actorName: item.actor_name,
       createdAt: item.created_at,
+      attachmentCount: parseReviewBriefAttachmentIdsJson(item.attachment_ids_json).length,
     })),
     annotations: annotations.map(presentBriefAnnotation),
   };
@@ -729,5 +749,6 @@ export function buildStageContextReviewBrief(
     decisionCount: decisions.length,
     openAnnotationCount: openAnnotations.length,
     openAnnotationRefs: openAnnotations.slice(0, 15).map((item) => item.short_id),
+    attachmentCount: parseReviewBriefAttachmentIdsJson(latest.attachment_ids_json).length,
   };
 }

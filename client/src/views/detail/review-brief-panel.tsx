@@ -17,6 +17,9 @@ import { errorText } from "@/lib/labels";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { display, message, type DisplayText, type MessageKey } from "@/lib/messages";
 import { ReviewBriefDecisions, type LocalChoiceMap } from "./review-brief-decisions";
+import { ReviewBriefAttachments } from "./review-brief-attachments";
+import type { LightboxOpenRequest } from "./attachment-media";
+import type { AttachmentAnnotationStats } from "./comment-attachments-view";
 import {
   ReviewBriefSections,
   type ActiveAnnotationComposer,
@@ -42,6 +45,12 @@ type Props = {
   onConflict: (error: DisplayText) => Promise<void>;
   onActionSettled: (action: "approve" | "reject" | "ask", completedStage: boolean) => Promise<void>;
   onRefresh: () => Promise<boolean>;
+  annotationStatsByAttachment?: ReadonlyMap<string, AttachmentAnnotationStats>;
+  goneAttachmentIds?: ReadonlySet<string>;
+  onStorageSwitched?: (attachmentId: string) => void;
+  onOpenLightbox?: (request: LightboxOpenRequest) => void;
+  onOpenHtmlPreview?: (attachmentId: string) => void;
+  onLocateAttachment?: (attachmentId: string) => void;
 };
 
 export function ReviewBriefReceiptBanner({ banner }: { banner: BriefReceiptBanner }) {
@@ -113,6 +122,12 @@ export function ReviewBriefPanel({
   onConflict,
   onActionSettled,
   onRefresh,
+  annotationStatsByAttachment,
+  goneAttachmentIds,
+  onStorageSwitched,
+  onOpenLightbox,
+  onOpenHtmlPreview,
+  onLocateAttachment,
 }: Props) {
   const language = useLanguage();
   const t = useTranslator();
@@ -512,6 +527,20 @@ export function ReviewBriefPanel({
           </p>
         ) : null}
       </div>
+
+      <ReviewBriefAttachments
+        key={`${viewedBrief.id}:${viewedBrief.rev}`}
+        taskId={task.id}
+        attachmentIds={viewedBrief.revision.attachmentIds ?? []}
+        attachments={viewedBrief.revision.attachments ?? []}
+        defaultExpandHtml={!isHistorical}
+        annotationStatsByAttachment={annotationStatsByAttachment}
+        goneIds={goneAttachmentIds}
+        onStorageSwitched={onStorageSwitched}
+        onOpenLightbox={onOpenLightbox}
+        onOpenHtmlPreview={onOpenHtmlPreview}
+        onLocateAttachment={onLocateAttachment}
+      />
 
       <ReviewBriefSections
         sections={viewedBrief.revision.sections}

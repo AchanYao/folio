@@ -762,3 +762,394 @@ progress { width: 100%; }
   }
   .rb-section-annotate-btn { top: 4px; }
 }
+.rb-history-item .ui-disclosure-meta {
+  font-variant-numeric: tabular-nums;
+}
+.rb-att {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  container: rb-att / inline-size;
+}
+.rb-att-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.rb-att-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: hsl(var(--muted-foreground));
+}
+.rb-att-summary {
+  font-variant-numeric: tabular-nums;
+  color: hsl(var(--muted-foreground));
+}
+.rb-att-icon {
+  flex: none;
+  color: hsl(var(--muted-foreground));
+}
+.rb-att-size {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: hsl(var(--muted-foreground));
+  white-space: nowrap;
+}
+.rb-html-card {
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius);
+  background: hsl(var(--background));
+  overflow: hidden;
+  min-width: 0;
+}
+.rb-html-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 6px 10px;
+  background: hsl(var(--muted));
+  min-width: 0;
+}
+.rb-html-bar-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.rb-html-tabs {
+  display: inline-flex;
+  align-items: stretch;
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius);
+  background: hsl(var(--muted));
+  scrollbar-width: thin;
+}
+.rb-html-tab {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: hsl(var(--muted-foreground));
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+  max-width: 220px;
+}
+.rb-html-tab + .rb-html-tab {
+  border-left: 1px solid hsl(var(--border));
+}
+.rb-html-tab[aria-pressed="true"] {
+  background: hsl(var(--background));
+  color: hsl(var(--foreground));
+  font-weight: 600;
+}
+:root[data-theme="dark"] .rb-html-tab[aria-pressed="true"] {
+  background: hsl(var(--accent));
+  color: hsl(var(--foreground));
+}
+.rb-html-tab:focus-visible {
+  outline: 2px solid hsl(var(--primary));
+  outline-offset: -2px;
+}
+.rb-html-tab-label {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rb-html-name-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.rb-html-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: hsl(var(--foreground));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.rb-html-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.rb-html-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+}
+.rb-html-stage {
+  border-top: 1px solid hsl(var(--border));
+  background: hsl(var(--background));
+  min-width: 0;
+}
+.rb-html-stage[data-state="ready"] {
+  height: clamp(320px, 44dvh, 520px);
+}
+.rb-html-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: hsl(var(--background));
+}
+.rb-html-state {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 8px;
+  min-height: 134px;
+  padding: 20px 16px;
+  text-align: center;
+}
+.rb-html-state p {
+  margin: 0;
+  max-width: 520px;
+}
+.rb-html-state-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.rb-gallery {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.rb-gallery[data-count="single"] {
+  grid-template-columns: minmax(0, 440px);
+}
+.rb-gallery[data-count="pair"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.rb-gallery[data-count="multi"] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.rb-gallery-card {
+  margin: 0;
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius);
+  background: hsl(var(--background));
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.rb-gallery-card .thumb-slot {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  border-radius: 0;
+  background: hsl(var(--muted));
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+}
+.rb-gallery-card .thumb-slot:has(.note) {
+  min-height: 134px;
+  padding: 16px 12px;
+  gap: 8px;
+  text-align: center;
+}
+.rb-gallery-card .thumb-slot:has(.note) .detail-actions {
+  justify-content: center;
+}
+.rb-gallery-card .thumb-trigger {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.rb-gallery-card .thumb-trigger:focus-visible {
+  outline: 2px solid hsl(var(--primary));
+  outline-offset: -2px;
+}
+.rb-gallery-card .thumb-frame {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  position: relative;
+  overflow: hidden;
+  background: hsl(var(--muted));
+}
+.rb-gallery-card .thumb {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  object-fit: contain;
+  display: block;
+}
+.rb-gallery-card .thumb-badge {
+  position: absolute;
+  top: 6px;
+  inset-inline-end: 6px;
+}
+.rb-gallery-gone-body {
+  display: grid;
+  place-items: center;
+  min-height: 134px;
+  padding: 16px 12px;
+  background: hsl(var(--muted));
+  text-align: center;
+}
+.rb-gallery-gone-body p {
+  margin: 0;
+}
+.rb-gallery-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-top: 1px solid hsl(var(--border));
+  background: hsl(var(--background));
+  min-width: 0;
+}
+.rb-gallery-name {
+  font-size: 12px;
+  color: hsl(var(--foreground));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.rb-file-list {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.rb-file-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 6px 10px;
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius);
+  background: hsl(var(--background));
+  min-width: 0;
+}
+.rb-file-bar[data-deleted="true"] {
+  background: hsl(var(--muted));
+  color: hsl(var(--muted-foreground));
+}
+.rb-file-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 180px;
+  font-size: 12px;
+}
+.rb-file-name {
+  font-weight: 500;
+  color: hsl(var(--foreground));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.rb-file-deleted-id {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: hsl(var(--muted-foreground));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.rb-file-gone-text {
+  font-size: 12px;
+  color: hsl(var(--destructive));
+}
+.rb-file-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+@container rb-att (max-width: 719px) {
+  .rb-gallery[data-count="multi"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container rb-att (max-width: 680px) {
+  .rb-html-bar[data-multi="true"] {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .rb-html-bar[data-multi="true"] .rb-html-bar-left {
+    flex: 1 1 auto;
+  }
+  .rb-html-bar[data-multi="true"] .rb-html-actions {
+    justify-content: flex-start;
+  }
+}
+@container rb-att (max-width: 559px) {
+  .rb-html-stage[data-state="ready"] {
+    height: clamp(260px, 42dvh, 400px);
+  }
+}
+@container rb-att (max-width: 500px) {
+  .rb-html-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .rb-html-bar-left {
+    flex: 1 1 auto;
+  }
+  .rb-html-actions {
+    justify-content: flex-start;
+  }
+}
+@container rb-att (max-width: 439px) {
+  .rb-gallery[data-count="pair"],
+  .rb-gallery[data-count="multi"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container rb-att (max-width: 420px) {
+  .rb-html-tab {
+    max-width: 148px;
+  }
+  .rb-html-bar-left {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+@media (max-width: 960px), (any-pointer: coarse) {
+  .rb-html-tab,
+  .rb-html-actions .ui-button,
+  .rb-html-state .ui-button,
+  .rb-gallery-card .detail-actions .ui-button,
+  .rb-file-actions .ui-button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}

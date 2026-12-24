@@ -18,6 +18,15 @@ export const REVIEW_BRIEF_MAX_OPTIONS = 8;
 export const REVIEW_BRIEF_MAX_PROS_CONS = 8;
 export const REVIEW_BRIEF_MAX_ANNOTATIONS_PER_OP = 30;
 export const REVIEW_BRIEF_MAX_OP_ANNOTATIONS_BYTES = 32 * 1024;
+export const REVIEW_BRIEF_MAX_ATTACHMENTS = 20;
+
+export type ReviewBriefAttachmentDto = {
+  id: string;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  createdAt: string;
+};
 
 export type ReviewBriefSectionDto = {
   id: string;
@@ -86,6 +95,7 @@ export type ReviewBriefRevisionSummaryDto = {
   actorType: HumanAgentActorType;
   actorName: string;
   createdAt: string;
+  attachmentCount?: number;
 };
 
 export type ReviewBriefRevisionDto = {
@@ -97,6 +107,8 @@ export type ReviewBriefRevisionDto = {
   bottomLine: string;
   sections: ReviewBriefSectionDto[];
   decisions: ReviewBriefDecisionDto[];
+  attachmentIds: string[];
+  attachments: ReviewBriefAttachmentDto[];
   changeSummary: string;
   addressedAnnotationIds: string[];
   outcome: ReviewBriefRevisionOutcome | null;
@@ -126,6 +138,7 @@ export type ReviewBriefSummaryDto = {
   decisionCount: number;
   openAnnotationCount: number;
   totalAnnotationCount: number;
+  attachmentCount?: number;
   createdAt: string;
   updatedAt: string;
 };
@@ -182,4 +195,5 @@ export type StageContextReviewBriefDto = {
   decisionCount: number;
   openAnnotationCount: number;
   openAnnotationRefs: string[];
+  attachmentCount: number;
 };

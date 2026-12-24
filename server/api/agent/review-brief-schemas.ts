@@ -64,6 +64,10 @@ const DECISIONS_SCHEMA: PropertySchema = field("array", "Optional 0 to 10 struct
   },
 });
 
+const ATTACHMENT_IDS_SCHEMA: PropertySchema = field("array", "Optional up to 20 attachment IDs belonging to this task, pinned to this revision in order (deduplicated). Omitting sets an empty list without inheriting prior revisions.", {
+  items: field("string", "Task attachment ID (1 to 120 characters)"),
+});
+
 export const INFORMATIONAL_DELIVERY_BRIEF_SCHEMA: PropertySchema = {
   type: "object",
   description: "Optional informational-only delivery brief with no pending decisions or approvalEffect. Use submit_review_brief when human approval or decisions are required.",
@@ -74,6 +78,7 @@ export const INFORMATIONAL_DELIVERY_BRIEF_SCHEMA: PropertySchema = {
     title: field("string", "Optional brief title, 1 to 200 characters; defaults to the task title"),
     bottomLine: field("string", "One-sentence bottom-line summary, 1 to 400 characters"),
     sections: SECTIONS_SCHEMA,
+    attachmentIds: ATTACHMENT_IDS_SCHEMA,
     changeSummary: field("string", "Optional revision summary, up to 400 characters"),
     addressedAnnotationIds: field("array", "Optional open annotation short IDs (e.g. a1, a2) addressed by this brief", {
       items: field("string", "Annotation short ID or ID"),
@@ -97,6 +102,7 @@ export const REVIEW_BRIEF_TOOL_SCHEMAS: Record<string, ToolDef> = {
         bottomLine: field("string", "Required one-sentence bottom-line conclusion, 1 to 400 characters"),
         sections: SECTIONS_SCHEMA,
         decisions: DECISIONS_SCHEMA,
+        attachmentIds: ATTACHMENT_IDS_SCHEMA,
         approvalEffect: field("string", "Required workflow effect when approved: complete_stage advances/completes this stage; continue_stage records decisions and resumes this stage.", {
           enum: [...REVIEW_BRIEF_APPROVAL_EFFECTS],
         }),

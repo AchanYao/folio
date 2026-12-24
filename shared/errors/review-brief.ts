@@ -146,6 +146,14 @@ export const reviewBriefErrors = {
     zh: "待核销的批注编号不存在、不属于同一简报、不是未闭环状态，或不属于更早版本。",
     en: "An addressedAnnotationId is invalid, belongs to another brief, is not open, or is not from an earlier revision.",
   },
+  "review_brief.bad_attachments": {
+    zh: "简报附件清单格式无效：最多挂载 20 个附件，每项须为 1–120 字符的非空附件 ID。",
+    en: "Invalid review brief attachmentIds: provide an array of at most 20 non-empty attachment IDs (1–120 chars each).",
+  },
+  "review_brief.attachment_not_found": {
+    zh: "所挂载的附件不存在或不属于当前任务。",
+    en: "One or more attached files do not exist or do not belong to this task.",
+  },
   "review_brief.bad_annotation_status": {
     zh: "批注状态无效，须为 open、addressed 或 dismissed。",
     en: "Invalid annotation status. Must be open, addressed, or dismissed.",

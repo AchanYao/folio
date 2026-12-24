@@ -49,6 +49,7 @@ export type MetaDto = {
   suggestedUrl: string;
   capabilities?: {
     reviewBriefs?: number;
+    reviewBriefAttachments?: number;
     adminAccept?: boolean;
     fineGrainedTokens?: number;
   };

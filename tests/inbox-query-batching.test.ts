@@ -299,6 +299,7 @@ function insertReviewBrief(
     bottom_line: input.bottomLine ?? `Summary for ${input.id}`,
     sections_json: JSON.stringify([{ id: "s1", heading: "H1", body: "b".repeat(1000) }]),
     decisions_json: JSON.stringify([{ id: "d1", prompt: "Pick", options: [{ id: "o1", label: "A", pros: [], cons: [] }, { id: "o2", label: "B", pros: [], cons: [] }] }]),
+    attachment_ids_json: null,
     change_summary: "",
     addressed_annotation_ids_json: "[]",
     outcome: null,

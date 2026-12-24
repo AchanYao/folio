@@ -168,6 +168,7 @@ export function AuthenticatedAttachmentThumb({
   onFailure,
   badge,
   overlays,
+  triggerAriaLabel,
 }: {
   href: string;
   alt: string;
@@ -177,6 +178,7 @@ export function AuthenticatedAttachmentThumb({
   onFailure?: (failure: AttachmentFailure) => void;
   badge?: ReactNode;
   overlays?: readonly ThumbOverlayBox[];
+  triggerAriaLabel?: string;
 }) {
   const language = useLanguage();
   const t = useTranslator();
@@ -274,7 +276,7 @@ export function AuthenticatedAttachmentThumb({
     <div ref={host} className="thumb-slot">
       {image ? (
         onOpen ? (
-          <button type="button" className="thumb-trigger" onClick={onOpen} aria-label={`${t("commentOpenPreview")}: ${alt}`}>
+          <button type="button" className="thumb-trigger" onClick={onOpen} aria-label={triggerAriaLabel ?? `${t("commentOpenPreview")}: ${alt}`}>
             {image}
           </button>
         ) : image

@@ -87,7 +87,7 @@ export function createApp(opts: FolioAppOptions): Hono<AppEnv> {
 
   const appVersion = opts.appVersion ?? readAppVersion();
 
-  const capabilities = { reviewBriefs: 1, adminAccept: true, fineGrainedTokens: 1 };
+  const capabilities = { reviewBriefs: 1, reviewBriefAttachments: 1, adminAccept: true, fineGrainedTokens: 1 };
 
   app.get("/health", (c) => c.json({
     ok: true,

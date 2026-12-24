@@ -193,6 +193,8 @@ function makeBriefDetail(overrides: Partial<ReviewBriefDetailDto> = {}): ReviewB
       approvalEffect,
       title: "奏折式结构化审阅方案",
       bottomLine: "采用双模式拍板与单一事务提交，保证插件与 Web 端状态一致。",
+      attachmentIds: [],
+      attachments: [],
       changeSummary: rev > 1 ? "收紧插件端权限边界并补充离线回执" : "",
       addressedAnnotationIds: rev > 1 ? ["rba_done"] : [],
       sections: [

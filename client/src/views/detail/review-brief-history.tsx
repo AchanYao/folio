@@ -18,6 +18,9 @@ import { errorText } from "@/lib/labels";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { display, message, type DisplayText } from "@/lib/messages";
 import { ReviewBriefDecisions } from "./review-brief-decisions";
+import { ReviewBriefAttachments } from "./review-brief-attachments";
+import type { LightboxOpenRequest } from "./attachment-media";
+import type { AttachmentAnnotationStats } from "./comment-attachments-view";
 import {
   briefKindMessageKey,
   briefStatusMeta,
@@ -34,9 +37,29 @@ type Props = {
   onChanged: () => Promise<boolean>;
   onReceipt: (banner: BriefReceiptBanner | null) => void;
   onDirtyChange: (dirty: boolean) => void;
+  annotationStatsByAttachment?: ReadonlyMap<string, AttachmentAnnotationStats>;
+  goneAttachmentIds?: ReadonlySet<string>;
+  onStorageSwitched?: (attachmentId: string) => void;
+  onOpenLightbox?: (request: LightboxOpenRequest) => void;
+  onOpenHtmlPreview?: (attachmentId: string) => void;
+  onLocateAttachment?: (attachmentId: string) => void;
 };
 
-export function ReviewBriefHistory({ task, briefs, excludeBriefId, readOnly, onChanged, onReceipt, onDirtyChange }: Props) {
+export function ReviewBriefHistory({
+  task,
+  briefs,
+  excludeBriefId,
+  readOnly,
+  onChanged,
+  onReceipt,
+  onDirtyChange,
+  annotationStatsByAttachment,
+  goneAttachmentIds,
+  onStorageSwitched,
+  onOpenLightbox,
+  onOpenHtmlPreview,
+  onLocateAttachment,
+}: Props) {
   const language = useLanguage();
   const t = useTranslator();
   const items = useMemo(
@@ -217,9 +240,14 @@ export function ReviewBriefHistory({ task, briefs, excludeBriefId, readOnly, onC
         const statusMeta = briefStatusMeta(item.status);
         const detail = detailsById[item.id];
         const canAsk = !readOnly && (item.status === "approved" || item.status === "informational");
+        const attCount = item.attachmentCount ?? 0;
         const metaText = item.decisionCount > 0 || item.totalAnnotationCount > 0
-          ? t("rbHistoryMetaCounts", item.decisionCount, item.totalAnnotationCount)
-          : t("rbHistoryNoDecisions");
+          ? attCount > 0
+            ? t("rbHistoryMetaCountsWithAtt", item.decisionCount, item.totalAnnotationCount, attCount)
+            : t("rbHistoryMetaCounts", item.decisionCount, item.totalAnnotationCount)
+          : attCount > 0
+            ? t("rbHistoryNoDecisionsWithAtt", attCount)
+            : t("rbHistoryNoDecisions");
 
         const choiceSummary = detail && detail.revision.choices.length > 0
           ? detail.revision.choices.map((choice) => {
@@ -258,6 +286,20 @@ export function ReviewBriefHistory({ task, briefs, excludeBriefId, readOnly, onC
                   <div className="rb-bottom-line-label">{t("rbBottomLineLabel")}</div>
                   <p className="rb-bottom-line-text break">{detail.revision.bottomLine}</p>
                 </div>
+
+                <ReviewBriefAttachments
+                  key={`${detail.id}:${detail.rev}`}
+                  taskId={task.id}
+                  attachmentIds={detail.revision.attachmentIds ?? []}
+                  attachments={detail.revision.attachments ?? []}
+                  defaultExpandHtml={false}
+                  annotationStatsByAttachment={annotationStatsByAttachment}
+                  goneIds={goneAttachmentIds}
+                  onStorageSwitched={onStorageSwitched}
+                  onOpenLightbox={onOpenLightbox}
+                  onOpenHtmlPreview={onOpenHtmlPreview}
+                  onLocateAttachment={onLocateAttachment}
+                />
 
                 {detail.revisions.length > 1 ? (
                   <div className="rb-history-rev-bar">

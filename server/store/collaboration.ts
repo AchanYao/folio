@@ -265,6 +265,14 @@ export class CollaborationStore {
     return this.db.prepare("SELECT * FROM attachments WHERE task_id = ? ORDER BY created_at ASC LIMIT ?").all(taskId, limit) as AttachmentRow[];
   }
 
+  listAttachmentsByIds(taskId: string, ids: readonly string[]): AttachmentRow[] {
+    if (ids.length === 0) return [];
+    const marks = ids.map(() => "?").join(", ");
+    return this.db
+      .prepare(`SELECT * FROM attachments WHERE task_id = ? AND id IN (${marks})`)
+      .all(taskId, ...ids) as AttachmentRow[];
+  }
+
   countAttachments(taskId: string): number {
     const row = this.db.prepare("SELECT COUNT(*) AS count FROM attachments WHERE task_id = ?").get(taskId) as { count: number };
     return row.count;

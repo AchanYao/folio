@@ -6142,6 +6142,74 @@
     "正在加载简报详情…",
     "Loading brief details…"
   ],
+  "rbAttCollapsePreview": [
+    "收起",
+    "Collapse"
+  ],
+  "rbAttCountDeleted": [
+    "{0} 已删",
+    "{0} deleted"
+  ],
+  "rbAttCountFiles": [
+    "{0} 个文件",
+    "{0} files",
+    "{0} file"
+  ],
+  "rbAttCountHtml": [
+    "{0} 份原型",
+    "{0} prototypes",
+    "{0} prototype"
+  ],
+  "rbAttCountImages": [
+    "{0} 张图片",
+    "{0} images",
+    "{0} image"
+  ],
+  "rbAttDeletedPrefix": [
+    "附件已删除 ·",
+    "Attachment deleted ·"
+  ],
+  "rbAttDownloadFile": [
+    "下载 {0}",
+    "Download {0}"
+  ],
+  "rbAttExpandPreview": [
+    "展开内联预览",
+    "Expand inline preview"
+  ],
+  "rbAttFullscreenViewport": [
+    "全屏 / 视口",
+    "Fullscreen / viewport"
+  ],
+  "rbAttHeading": [
+    "附带附件",
+    "Attachments"
+  ],
+  "rbAttHtmlTabsAria": [
+    "切换 HTML 原型预览",
+    "Switch HTML prototype preview"
+  ],
+  "rbAttLocateFile": [
+    "在附件页定位 {0}",
+    "Locate {0} in files"
+  ],
+  "rbAttOpenImageWithAnnotations": [
+    "查看大图预览：{0}（{1} 处标注）",
+    "Open preview: {0} ({1} annotations)",
+    "Open preview: {0} ({1} annotation)",
+    1
+  ],
+  "rbHistoryMetaCountsWithAtt": [
+    "{0} 项拍板 · {1} 条批注 · {2} 个附件",
+    "{0} decisions · {1} annotations · {2} attachments",
+    "{0} decisions · {1} annotations · {2} attachment",
+    2
+  ],
+  "rbHistoryNoDecisionsWithAtt": [
+    "无待拍项 · 已交付 · {0} 个附件",
+    "No decisions · Delivered · {0} attachments",
+    "No decisions · Delivered · {0} attachment"
+  ],
   "rbHistoryMetaCounts": [
     "{0} 项拍板 · {1} 条批注",
     "{0} decisions · {1} annotations"

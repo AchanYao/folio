@@ -58,6 +58,8 @@ function makeBriefDetail(taskId: string, rev: number, stageId: string, runId: st
       bottomLine: `第 ${rev} 版`,
       sections: [{ id: "sec_1", heading: `简报正文 v${rev}`, body: `内容第 ${rev} 版` }],
       decisions: [],
+      attachmentIds: [],
+      attachments: [],
       changeSummary: `第 ${rev} 版`,
       addressedAnnotationIds: [],
       outcome: null,

@@ -112,6 +112,7 @@ export type InboxBriefRevisionSummary = {
   title: string;
   bottom_line: string;
   decisions_json: string;
+  attachment_ids_json: string | null;
 };
 
 function chunkUniqueIds(ids: readonly string[]): string[][] {
@@ -434,7 +435,7 @@ export class InboxQueriesStore {
       const marks = batch.map(() => "?").join(", ");
       const rows = this.db
         .prepare(
-          `SELECT brief_id, rev, title, bottom_line, decisions_json
+          `SELECT brief_id, rev, title, bottom_line, decisions_json, attachment_ids_json
              FROM task_review_brief_revisions
             WHERE brief_id IN (${marks})`,
         )

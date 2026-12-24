@@ -5,6 +5,7 @@ actor_name TEXT NOT NULL
 actor_type TEXT NOT NULL CHECK(actor_type IN ('human', 'agent'))
 addressed_annotation_ids_json TEXT NOT NULL DEFAULT '[]'
 approval_effect TEXT CHECK(approval_effect IS NULL OR approval_effect IN ('complete_stage', 'continue_stage'))
+attachment_ids_json TEXT
 bottom_line TEXT NOT NULL
 brief_id TEXT NOT NULL REFERENCES task_review_briefs(id) ON DELETE CASCADE
 change_summary TEXT NOT NULL DEFAULT ''
