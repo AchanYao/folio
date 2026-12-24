@@ -23,6 +23,7 @@ import { TaskTypesStore } from "./task-types.js";
 import { StageRunsStore } from "./stage-runs.js";
 import { TemplatesStore } from "./templates.js";
 import { WorkspaceLabelStateStore, type DeletedTaskMountedLabel } from "./workspace-label-state.js";
+import { WorkspaceTitleStateStore } from "./workspace-title-state.js";
 import { WorkflowStore } from "./workflow.js";
 import { runMigrations } from "./migrations/index.js";
 import { presentTaskEvent, type TaskEventDto, type TaskEventRow } from "../domain/task-events.js";
@@ -64,6 +65,7 @@ export class FolioStore {
   readonly setupProposals: SetupProposalsStore;
   readonly scheduleImports: ScheduleImportsStore;
   readonly workspaceLabelState: WorkspaceLabelStateStore;
+  readonly workspaceTitleState: WorkspaceTitleStateStore;
   private knownSecretSource: () => readonly string[] = () => [];
   private inboxReconciler: ((taskIds: readonly string[], options?: { includeDependents?: boolean; now?: string }) => void) | null = null;
   private commitLayers: Array<{ events: TaskEventRow[]; readyTaskIds: string[]; changedTaskIds: string[]; deletedLabels: DeletedTaskMountedLabel[] }> = [];
@@ -123,6 +125,7 @@ export class FolioStore {
     this.setupProposals = new SetupProposalsStore(this.db);
     this.scheduleImports = new ScheduleImportsStore(this.db);
     this.workspaceLabelState = new WorkspaceLabelStateStore(this.db);
+    this.workspaceTitleState = new WorkspaceTitleStateStore(this.db);
     this.taskTypes = new TaskTypesStore(this.db);
     this.roles = new RolesStore(this.db);
     this.tasks = new TasksStore(this.db, this.collaboration, {
@@ -135,6 +138,7 @@ export class FolioStore {
       },
       onBeforeTaskDelete: (taskId) => {
         this.noteDeletedTaskLabels(this.workspaceLabelState.takeMountedForDeletedTask(taskId));
+        this.workspaceTitleState.deleteByTask(taskId);
       },
       onProjectDeleted: (projectId) => {
         this.outboundWebhooks.handleProjectDeleted(projectId, new Date().toISOString());
@@ -273,7 +277,7 @@ export class FolioStore {
     };
   }
 
-  private noteTaskChange(taskId: string): void {
+  noteTaskChange(taskId: string): void {
     if (!taskId) return;
     const layer = this.commitLayers.at(-1);
     if (layer) {

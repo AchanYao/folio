@@ -17,6 +17,16 @@ export type SetWorkspaceLabelResult = {
   workspaceLabels: string[];
 };
 
+export type WorkspaceTitleInspection = {
+  found: boolean;
+  title: string | null;
+};
+
+export type SetWorkspaceTitleResult = {
+  found: boolean;
+  title: string | null;
+};
+
 export type HistoryProject = { projectName: string | null; rootPath: string | null };
 
 export type HistoryAgentRecord = { agent: NormalizedAgent; project: HistoryProject | null };
@@ -301,5 +311,18 @@ export type WorkspaceLabelSyncPaseoPort = {
   ): Promise<SetWorkspaceLabelResult>;
 };
 
+/** Methods workspace-title-sync actually calls. */
+export type WorkspaceTitleSyncPaseoPort = {
+  isLive(connectionId: string): boolean;
+  knownSecrets(): string[];
+  track(work: Promise<void>): void;
+  cachedAgents(connectionId: string): NormalizedAgent[];
+  onWorkflowConnectionState(listener: (connectionId: string, state: WorkflowConnectionState) => void): () => void;
+  onAgentsUpdate(listener: (connectionId: string, agents: NormalizedAgent[]) => void): () => void;
+  workflowConnectionState(connectionId: string): WorkflowConnectionState;
+  inspectWorkspaceTitle(connectionId: string, workspaceId: string, expectedEndpointGeneration: number): Promise<WorkspaceTitleInspection>;
+  setWorkspaceTitle(connectionId: string, workspaceId: string, title: string, expectedEndpointGeneration: number): Promise<SetWorkspaceTitleResult>;
+};
+
 /** Full port implemented by the Paseo bridge and injected at the composition root. */
-export type PaseoPort = WorkflowPaseoPort & SetupHistoryPaseoPort & WorkspaceLabelSyncPaseoPort;
+export type PaseoPort = WorkflowPaseoPort & SetupHistoryPaseoPort & WorkspaceLabelSyncPaseoPort & WorkspaceTitleSyncPaseoPort;

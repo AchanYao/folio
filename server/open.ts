@@ -15,6 +15,7 @@ import type { DeskSession, OpenConfig } from "./paseo/official.js";
 import { openLiveSession } from "./paseo/official.js";
 import { WorkflowEngine } from "./domain/workflow/engine.js";
 import { WorkspaceLabelSync } from "./domain/workspace-label-sync.js";
+import { WorkspaceTitleSync } from "./domain/workspace-title-sync.js";
 import { ConnectionSecrets } from "./secrets.js";
 import { readInstalledSdkVersion } from "./sdk.js";
 import { readAppVersion } from "./version.js";
@@ -29,6 +30,7 @@ export type OpenedFolio = {
   bridge: PaseoBridge;
   engine: WorkflowEngine;
   workspaceLabelSync: WorkspaceLabelSync;
+  workspaceTitleSync: WorkspaceTitleSync;
   outboundWebhooks: OutboundWebhookDispatcher;
   secrets: ConnectionSecrets;
   observability: Observability;
@@ -63,6 +65,7 @@ export function openFolio(
     walIdleMs?: number;
     beforeShareWrite?: () => void | Promise<void>;
     workspaceLabelSyncDebounceMs?: number;
+    workspaceTitleSyncDebounceMs?: number;
     outboundWebhookSender?: OutboundWebhookSender;
     outboundWebhookLookup?: OutboundWebhookLookup;
     outboundWebhookTimeoutMs?: number;
@@ -132,6 +135,10 @@ export function openFolio(
   const workspaceLabelSync = new WorkspaceLabelSync(store, bridge, {
     now: extras?.now,
     debounceMs: extras?.workspaceLabelSyncDebounceMs,
+  });
+  const workspaceTitleSync = new WorkspaceTitleSync(store, bridge, {
+    now: extras?.now,
+    debounceMs: extras?.workspaceTitleSyncDebounceMs ?? extras?.workspaceLabelSyncDebounceMs,
   });
   const selfPorts: number[] = [];
   const parsedPort = Number(config.portText);
@@ -203,17 +210,19 @@ export function openFolio(
     bridge,
     engine,
     workspaceLabelSync,
+    workspaceTitleSync,
     outboundWebhooks,
     secrets,
     observability,
     dataDir,
     demo,
-    start: () => startFolio(bridge, engine, workspaceLabelSync, outboundWebhooks),
+    start: () => startFolio(bridge, engine, workspaceLabelSync, workspaceTitleSync, outboundWebhooks),
     close: async () => {
       if (walMaintenanceTimer) clearInterval(walMaintenanceTimer);
       stopPassphraseObserver?.();
       await outboundWebhooks.close();
       await engine.close();
+      await workspaceTitleSync.close();
       await workspaceLabelSync.close();
       stopPendingAttachmentDeleteDrain(storage);
       await bridge.shutdown();
@@ -227,6 +236,7 @@ async function startFolio(
   bridge: PaseoBridge,
   engine: WorkflowEngine,
   workspaceLabelSync: WorkspaceLabelSync,
+  workspaceTitleSync: WorkspaceTitleSync,
   outboundWebhooks: OutboundWebhookDispatcher,
 ): Promise<void> {
   try {
@@ -236,6 +246,7 @@ async function startFolio(
   }
   await engine.start();
   workspaceLabelSync.start();
+  workspaceTitleSync.start();
   outboundWebhooks.start();
 }
 

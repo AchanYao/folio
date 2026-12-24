@@ -566,6 +566,7 @@ describe("MCP and Admin REST compact list modes and filters", () => {
     expect(Object.keys(restDefault)).toEqual(["tasks"]);
     expect((restDefault.tasks as unknown[]).length).toBe(5);
     expect((restDefault.tasks as Array<Record<string, unknown>>)[0]).toHaveProperty("description");
+    expect((restDefault.tasks as Array<Record<string, unknown>>)[0]).toMatchObject({ currentStageName: null, currentStageKind: null });
 
     // summary: true omits body fields while q still matches description
     const restSummaryRaw = await (await agent(desk, admin, "GET", `/api/agent/v1/tasks?projectId=${projectId}&summary=true`)).text();
@@ -580,9 +581,12 @@ describe("MCP and Admin REST compact list modes and filters", () => {
       expect(t.id).toBe(ids[1]);
       expect(Object.keys(t).sort()).toEqual([
         "closedAt", "completedAt", "createdAt", "currentRunId", "currentStageId",
+        "currentStageKind", "currentStageName",
         "id", "nextAction", "priority", "projectId", "projectName", "status",
         "taskType", "taskTypeId", "templateId", "title", "updatedAt", "workflowState",
       ].sort());
+      expect(t.currentStageName).toBeNull();
+      expect(t.currentStageKind).toBeNull();
       expect(t).not.toHaveProperty("description");
       expect(t).not.toHaveProperty("acceptanceCriteria");
       expect(t).not.toHaveProperty("rejectLimitPrompt");
@@ -625,6 +629,19 @@ describe("MCP and Admin REST compact list modes and filters", () => {
     expect(runView.hasMore).toBe(false);
     expect(runView.tasks.map((t) => t.id)).toEqual([ownTaskId]);
     expect(runView.tasks[0]).not.toHaveProperty("description");
+    expect(runView.tasks[0]).toMatchObject({ currentStageName: "Run", currentStageKind: "agent" });
+
+    // Full and summary views project currentStageName and currentStageKind for agent and human_only stages in one batch query
+    const fullOwnView = await restJson<{ tasks: Array<Record<string, unknown>> }>(
+      desk, admin, `/api/agent/v1/tasks?q=own_task_scope`,
+    );
+    expect(fullOwnView.tasks).toHaveLength(1);
+    expect(fullOwnView.tasks[0]).toMatchObject({ id: ownTaskId, currentStageName: "Run", currentStageKind: "agent" });
+    const mcpOwnSummary = await callMcpJson<{ tasks: Array<Record<string, unknown>> }>(
+      desk, admin, "list_tasks", { q: "own_task_scope", summary: true },
+    );
+    expect(mcpOwnSummary.tasks).toHaveLength(1);
+    expect(mcpOwnSummary.tasks[0]).toMatchObject({ id: ownTaskId, currentStageName: "Run", currentStageKind: "agent" });
 
     const runInvalid = await agent(desk, runToken, "GET", "/api/agent/v1/tasks?limit=0");
     expect(runInvalid.status).toBe(400);

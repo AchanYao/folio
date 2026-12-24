@@ -9,7 +9,7 @@ import {
   WorkspaceLabelAssignmentSetRequestSchema,
   WorkspaceLabelListRequestSchema,
 } from "@getpaseo/protocol/messages";
-import type { PaseoWorkspaceLabelColor } from "@shared/paseo-workspace-labels.js";
+import { DEFAULT_ATTENTION_RULE, DEFAULT_SOURCE_RULE, type PaseoWorkspaceLabelColor } from "@shared/paseo-workspace-labels.js";
 import { openLiveSession, type DeskSession } from "../server/paseo/official.js";
 import { openFolio, type OpenedFolio } from "../server/open.js";
 import { newId } from "../server/crypto.js";
@@ -262,7 +262,7 @@ describe("Paseo SDK workspace-label wire adapter", () => {
 });
 
 describe("WorkspaceLabelSync end-to-end rules", () => {
-  it("mounts only persistent source label on active workspaces, never mounts dynamic attention labels, and keeps source on done/closed", async () => {
+  it("mounts persistent source label on active workspaces, mounts inbox attention on inbox entry and clears it on done/closed while keeping source", async () => {
     const desk = await bootSync();
     const connectionId = await addLiveConnection(desk);
 
@@ -286,26 +286,20 @@ describe("WorkspaceLabelSync end-to-end rules", () => {
     expect(ledger).toHaveLength(1);
     expect(ledger[0]).toMatchObject({ slot: "source", label_name: "Folio", mounted_by_folio: 1, attention_cycle_key: null });
 
-    // Enters awaiting_delivery or pending permission -> still ONLY source label (no attention label!)
+    // Enters awaiting_delivery -> reconcileInbox writes inbox_notification_state and mounts "Needs you"
     desk.store.tasks.updateTask(taskId, { status: "in_progress", workflow_state: "awaiting_delivery", updated_at: "2026-12-21T07:03:00.000Z" });
     desk.store.runs.updateStageRun(runId, { status: "awaiting_delivery", updated_at: "2026-12-21T07:03:00.000Z" });
-    desk.session.agents = [sampleAgent({
-      id: "agt_1",
-      workspaceId: "ws_1",
-      status: "running",
-      labels: { "folio.task_id": taskId },
-      pendingPermissions: [{ id: "perm_1", name: "bash", kind: "exec", title: "Approve command", description: null }],
-    })];
-    desk.session.emitAgents();
+    desk.store.reconcileInbox([taskId]);
     await desk.workspaceLabelSync.flush();
-    expect(desk.session.workspaceLabels.get("ws_1")).toEqual(["Folio"]);
-    expect(desk.store.workspaceLabelState.listByTask(taskId).every((r) => r.slot === "source")).toBe(true);
+    expect(desk.session.workspaceLabels.get("ws_1")).toEqual(["Folio", "Needs you"]);
+    expect(desk.session.workspaceLabelCatalog.find((l) => l.name === "Needs you")?.color).toBe("pink");
 
-    // Task completes (workspace still unarchived) -> keeps Folio source label
+    // Task completes (workspace still unarchived) -> removes dynamic "Needs you", keeps persistent "Folio"
     desk.session.agents = [sampleAgent({ id: "agt_1", workspaceId: "ws_1", status: "idle", labels: { "folio.task_id": taskId } })];
     desk.session.emitAgents();
     desk.store.tasks.updateTask(taskId, { status: "done", workflow_state: "completed", completed_at: "2026-12-21T07:05:00.000Z", updated_at: "2026-12-21T07:05:00.000Z" });
     desk.store.runs.updateStageRun(runId, { status: "delivered", updated_at: "2026-12-21T07:05:00.000Z" });
+    desk.store.reconcileInbox([taskId]);
     await desk.workspaceLabelSync.flush();
     expect(desk.session.workspaceLabels.get("ws_1")).toEqual(["Folio"]);
   });
@@ -438,8 +432,10 @@ describe("WorkspaceLabelSync end-to-end rules", () => {
     // Rename source label via PATCH /api/settings/paseo-workspace-labels
     expect((await patch({
       enabled: true,
-      sourceLabelName: "Managed",
-      sourceLabelColor: "blue",
+      rules: [
+        { ...DEFAULT_SOURCE_RULE, labelName: "Managed", labelColor: "blue" },
+        DEFAULT_ATTENTION_RULE,
+      ],
       version: 0,
     })).status).toBe(200);
     await desk.workspaceLabelSync.flush();
@@ -449,8 +445,10 @@ describe("WorkspaceLabelSync end-to-end rules", () => {
     // Disable master switch -> removes Folio-mounted source label, keeps "保留手动"
     expect((await patch({
       enabled: false,
-      sourceLabelName: "Managed",
-      sourceLabelColor: "blue",
+      rules: [
+        { ...DEFAULT_SOURCE_RULE, labelName: "Managed", labelColor: "blue" },
+        DEFAULT_ATTENTION_RULE,
+      ],
       version: 1,
     })).status).toBe(200);
     await desk.workspaceLabelSync.flush();
@@ -460,8 +458,7 @@ describe("WorkspaceLabelSync end-to-end rules", () => {
     // Re-enable -> mounts again, then archive workspace (workspace_not_found) -> silently clears ledger
     expect((await patch({
       enabled: true,
-      sourceLabelName: "Folio",
-      sourceLabelColor: "indigo",
+      rules: [DEFAULT_SOURCE_RULE, DEFAULT_ATTENTION_RULE],
       version: 2,
     })).status).toBe(200);
     await desk.workspaceLabelSync.flush();
@@ -481,6 +478,7 @@ describe("WorkspaceLabelSync end-to-end rules", () => {
       position: 0,
       connectionId,
       workspaceId: "ws_reconnect",
+      agentId: "agt_reconnect",
       status: "running",
       createdByFolio: true,
     });
@@ -492,8 +490,16 @@ describe("WorkspaceLabelSync end-to-end rules", () => {
     await desk.close();
     const reopenedSession = new FakeSession();
     reopenedSession.workspaceLabelsSupported = true;
+    reopenedSession.holdWaits = true;
+    reopenedSession.agents = [
+      sampleAgent({ id: "agt_reconnect", workspaceId: "ws_reconnect", status: "running", labels: { "folio.task_id": tOffline.taskId } }),
+    ];
     const reopened = await bootSync({ session: reopenedSession, dataDir, root });
     await reopened.start();
+    // Wait for engine reconnect recovery to clear paseo_unreachable before asserting converged labels
+    for (let i = 0; i < 40 && reopened.store.outboundWebhooks.getInboxState(tOffline.taskId) !== null; i += 1) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
     await reopened.workspaceLabelSync.flush();
     expect(reopenedSession.workspaceLabels.get("ws_reconnect")).toEqual(["Folio"]);
   });
@@ -559,8 +565,10 @@ describe("WorkspaceLabelSync end-to-end rules", () => {
 
     expect((await patch({
       enabled: true,
-      sourceLabelName: "Antou",
-      sourceLabelColor: "sky",
+      rules: [
+        { ...DEFAULT_SOURCE_RULE, labelName: "Antou", labelColor: "sky" },
+        DEFAULT_ATTENTION_RULE,
+      ],
       version: 0,
     })).status).toBe(200);
     await desk.workspaceLabelSync.flush();
@@ -570,8 +578,10 @@ describe("WorkspaceLabelSync end-to-end rules", () => {
     // Disabling enabled removes source even on closed/done active workspace
     expect((await patch({
       enabled: false,
-      sourceLabelName: "Antou",
-      sourceLabelColor: "sky",
+      rules: [
+        { ...DEFAULT_SOURCE_RULE, labelName: "Antou", labelColor: "sky" },
+        DEFAULT_ATTENTION_RULE,
+      ],
       version: 1,
     })).status).toBe(200);
     await desk.workspaceLabelSync.flush();
@@ -580,8 +590,7 @@ describe("WorkspaceLabelSync end-to-end rules", () => {
     // 4) Remote failure degrades silently without mutating task state or inserting activity noise
     expect((await patch({
       enabled: true,
-      sourceLabelName: "Folio",
-      sourceLabelColor: "indigo",
+      rules: [DEFAULT_SOURCE_RULE, DEFAULT_ATTENTION_RULE],
       version: 2,
     })).status).toBe(200);
     desk.session.failWorkspaceLabelInspect = new Error("transient daemon failure");

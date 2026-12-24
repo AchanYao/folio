@@ -31,6 +31,7 @@ import { ensureCommentMediaAnnotationsAndRefs } from "./017-comment-media-annota
 import { ensureInsightsReadIndexes, ensureProjectArchiveColumn } from "./018-project-archive-and-insights-indexes.js";
 import { ensureRoles } from "./019-roles.js";
 import { ensureReviewBriefTables } from "./020-review-briefs.js";
+import { ensurePaseoWorkspaceLabelDynamicSlotsAndTitleState } from "./021-paseo-workspace-labels-rules-and-titles.js";
 
 export function runMigrations(db: Database.Database, options: { schedulingSettingKey: string }): void {
   const apply = db.transaction(() => {
@@ -60,6 +61,7 @@ export function runMigrations(db: Database.Database, options: { schedulingSettin
     ensureProjectArchiveColumn(db);
     ensureRoles(db);
     ensureReviewBriefTables(db);
+    ensurePaseoWorkspaceLabelDynamicSlotsAndTitleState(db);
   });
   apply();
   // foreign_keys cannot change inside a transaction, so the stage rebuild stays outside.

@@ -1,10 +1,15 @@
 import { WORKSPACE_LABEL_COLORS, normalizeWorkspaceLabelName as protocolNormalize, workspaceLabelKey as protocolKey } from "@getpaseo/protocol/workspace-labels";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  DEFAULT_ATTENTION_RULE,
   DEFAULT_PASEO_WORKSPACE_LABEL_SETTINGS,
+  DEFAULT_SOURCE_RULE,
+  MAX_PASEO_WORKSPACE_LABEL_RULES,
   PASEO_WORKSPACE_LABEL_COLORS,
   normalizeWorkspaceLabelName,
   workspaceLabelKey,
+  type PaseoWorkspaceLabelRule,
+  type PaseoWorkspaceLabelSettings,
 } from "@shared/paseo-workspace-labels.js";
 import { openFolio } from "../server/open.js";
 import { PASEO_WORKSPACE_LABELS_SETTING_KEY, readPaseoWorkspaceLabelSettings } from "../server/paseo-workspace-label-settings.js";
@@ -30,7 +35,7 @@ describe("Paseo workspace label settings", () => {
     }
   });
 
-  it("defaults safely, reads legacy trial JSON compatibly, validates 5-field inputs, and enforces optimistic locking across restarts", async () => {
+  it("defaults to builtin source + attention rules, upgrades legacy JSON seamlessly, validates dynamic rules & disabled task types, and enforces optimistic locking across restarts", async () => {
     const desk = await boot();
     opened.push({ root: desk.root, close: () => desk.close() });
     const auth = await login(desk.app, desk.passphrase);
@@ -40,7 +45,7 @@ describe("Paseo workspace label settings", () => {
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       }));
 
-    // Unset -> defaults
+    // Unset -> defaults (2 builtins: Folio / indigo, Needs you / pink)
     const fresh = await request("GET");
     expect(fresh.status).toBe(200);
     expect(await fresh.json()).toEqual(DEFAULT_PASEO_WORKSPACE_LABEL_SETTINGS);
@@ -50,67 +55,118 @@ describe("Paseo workspace label settings", () => {
       "{bad json",
       JSON.stringify({ enabled: "yes" }),
       JSON.stringify({ enabled: true, sourceLabelEnabled: "bad", sourceLabelName: "Folio", sourceLabelColor: "indigo" }),
-      JSON.stringify({ ...DEFAULT_PASEO_WORKSPACE_LABEL_SETTINGS, sourceLabelColor: "magenta" }),
-      JSON.stringify({ ...DEFAULT_PASEO_WORKSPACE_LABEL_SETTINGS, sourceLabelName: "   " }),
+      JSON.stringify({ enabled: true, sourceLabelName: "Folio", sourceLabelColor: "magenta" }),
+      JSON.stringify({ enabled: true, sourceLabelName: "   ", sourceLabelColor: "indigo" }),
+      JSON.stringify({ enabled: true, rules: [DEFAULT_SOURCE_RULE], version: 0, updatedAt: null }),
     ]) {
       desk.store.settings.setSetting(PASEO_WORKSPACE_LABELS_SETTING_KEY, corrupted);
       expect(readPaseoWorkspaceLabelSettings(desk.store)).toEqual(DEFAULT_PASEO_WORKSPACE_LABEL_SETTINGS);
       expect(await (await request("GET")).json()).toEqual(DEFAULT_PASEO_WORKSPACE_LABEL_SETTINGS);
     }
 
-    // Legacy trial JSON read compatibility: folds enabled && sourceLabelEnabled !== false and strips attentionLabel* keys
+    // Legacy 5-field JSON read-side upgrade (preserves source name/color + adds default attention)
+    desk.store.settings.setSetting(PASEO_WORKSPACE_LABELS_SETTING_KEY, JSON.stringify({
+      enabled: true,
+      sourceLabelName: "  Legacy   Folio ",
+      sourceLabelColor: "teal",
+      version: 3,
+      updatedAt: "2026-12-21T07:00:00.000Z",
+    }));
+    expect(await (await request("GET")).json()).toEqual({
+      enabled: true,
+      rules: [
+        { id: "source", builtin: true, enabled: true, labelName: "Legacy Folio", labelColor: "teal", trigger: { kind: "source" } },
+        DEFAULT_ATTENTION_RULE,
+      ],
+      version: 3,
+      updatedAt: "2026-12-21T07:00:00.000Z",
+    });
+
+    // Legacy 5-field JSON where sourceLabelName collides with "Needs you" -> attention auto-renamed to avoid conflict
+    desk.store.settings.setSetting(PASEO_WORKSPACE_LABELS_SETTING_KEY, JSON.stringify({
+      enabled: true,
+      sourceLabelName: "Needs You",
+      sourceLabelColor: "sky",
+      version: 1,
+      updatedAt: null,
+    }));
+    const upgradedCollision = (await (await request("GET")).json()) as PaseoWorkspaceLabelSettings;
+    expect(upgradedCollision.rules[0]).toMatchObject({ id: "source", labelName: "Needs You", labelColor: "sky" });
+    expect(upgradedCollision.rules[1]).toMatchObject({ id: "attention", labelName: "Needs attention", labelColor: "pink" });
+
+    // Older trial JSON with sourceLabelEnabled / attentionLabel* fields
     desk.store.settings.setSetting(PASEO_WORKSPACE_LABELS_SETTING_KEY, JSON.stringify({
       enabled: true,
       sourceLabelEnabled: false,
-      sourceLabelName: "  Legacy   Folio ",
+      sourceLabelName: "  Trial   Tag ",
       sourceLabelColor: "teal",
       attentionLabelEnabled: true,
-      attentionLabelName: "Needs You",
-      attentionLabelColor: "pink",
+      attentionLabelName: "Action Needed",
+      attentionLabelColor: "amber",
       version: 4,
       updatedAt: "2026-12-21T07:00:00.000Z",
     }));
     expect(await (await request("GET")).json()).toEqual({
-      enabled: false,
-      sourceLabelName: "Legacy Folio",
-      sourceLabelColor: "teal",
+      enabled: true,
+      rules: [
+        { id: "source", builtin: true, enabled: false, labelName: "Trial Tag", labelColor: "teal", trigger: { kind: "source" } },
+        { id: "attention", builtin: true, enabled: true, labelName: "Action Needed", labelColor: "amber", trigger: { kind: "inbox_attention" } },
+      ],
       version: 4,
       updatedAt: "2026-12-21T07:00:00.000Z",
     });
 
-    desk.store.settings.setSetting(PASEO_WORKSPACE_LABELS_SETTING_KEY, JSON.stringify({
-      enabled: true,
-      sourceLabelEnabled: true,
-      sourceLabelName: "Folio",
-      sourceLabelColor: "indigo",
-      attentionLabelEnabled: true,
-      attentionLabelName: "Folio",
-      attentionLabelColor: "pink",
-      version: 0,
-      updatedAt: null,
-    }));
-    expect(await (await request("GET")).json()).toEqual(DEFAULT_PASEO_WORKSPACE_LABEL_SETTINGS);
+    // Reset to clean default state
+    desk.store.settings.setSetting(PASEO_WORKSPACE_LABELS_SETTING_KEY, JSON.stringify(DEFAULT_PASEO_WORKSPACE_LABEL_SETTINGS));
 
-    const basePayload = {
-      enabled: true,
-      sourceLabelName: "Folio",
-      sourceLabelColor: "indigo",
-      version: 0,
-    };
+    const baseRules = [DEFAULT_SOURCE_RULE, DEFAULT_ATTENTION_RULE];
 
-    // Invalid field payloads -> 400 bad_field
+    // Invalid payloads -> 400 bad_field
     const invalidBodies: Array<Record<string, unknown>> = [
-      { ...basePayload, enabled: "true" },
-      { ...basePayload, sourceLabelName: 123 },
-      { ...basePayload, sourceLabelName: "   " },
-      { ...basePayload, sourceLabelName: "a".repeat(41) },
-      { ...basePayload, sourceLabelName: "Folio\nNext" },
-      { ...basePayload, sourceLabelName: "Folio\u0007Bell" },
-      { ...basePayload, sourceLabelName: "Folio\u007fDel" },
-      { ...basePayload, sourceLabelColor: "purple" },
-      { ...basePayload, sourceLabelColor: "#ff00aa" },
-      { ...basePayload, version: -1 },
-      { ...basePayload, version: 1.5 },
+      { enabled: "true", rules: baseRules, version: 0 },
+      { enabled: true, rules: "not-a-list", version: 0 },
+      { enabled: true, rules: [DEFAULT_SOURCE_RULE], version: 0 }, // missing attention builtin
+      { enabled: true, rules: [DEFAULT_ATTENTION_RULE], version: 0 }, // missing source builtin
+      { enabled: true, rules: [{ ...DEFAULT_SOURCE_RULE, labelName: 123 }, DEFAULT_ATTENTION_RULE], version: 0 },
+      { enabled: true, rules: [{ ...DEFAULT_SOURCE_RULE, labelName: "   " }, DEFAULT_ATTENTION_RULE], version: 0 },
+      { enabled: true, rules: [{ ...DEFAULT_SOURCE_RULE, labelName: "a".repeat(41) }, DEFAULT_ATTENTION_RULE], version: 0 },
+      { enabled: true, rules: [{ ...DEFAULT_SOURCE_RULE, labelName: "Folio\nNext" }, DEFAULT_ATTENTION_RULE], version: 0 },
+      { enabled: true, rules: [{ ...DEFAULT_SOURCE_RULE, labelName: "Folio\u0007Bell" }, DEFAULT_ATTENTION_RULE], version: 0 },
+      { enabled: true, rules: [{ ...DEFAULT_SOURCE_RULE, labelName: "Folio\u007fDel" }, DEFAULT_ATTENTION_RULE], version: 0 },
+      { enabled: true, rules: [{ ...DEFAULT_SOURCE_RULE, labelColor: "purple" }, DEFAULT_ATTENTION_RULE], version: 0 },
+      { enabled: true, rules: [{ ...DEFAULT_SOURCE_RULE, labelColor: "#ff00aa" }, DEFAULT_ATTENTION_RULE], version: 0 },
+      // Duplicate label name (case-insensitive)
+      { enabled: true, rules: [DEFAULT_SOURCE_RULE, { ...DEFAULT_ATTENTION_RULE, labelName: "  folio " }], version: 0 },
+      // Duplicate trigger
+      {
+        enabled: true,
+        rules: [
+          ...baseRules,
+          { builtin: false, enabled: true, labelName: "Urgent 1", labelColor: "orange", trigger: { kind: "priority", priority: "urgent" } },
+          { builtin: false, enabled: true, labelName: "Urgent 2", labelColor: "red", trigger: { kind: "priority", priority: "urgent" } },
+        ],
+        version: 0,
+      },
+      // Invalid custom trigger
+      {
+        enabled: true,
+        rules: [
+          ...baseRules,
+          { builtin: false, enabled: true, labelName: "None", labelColor: "sky", trigger: { kind: "priority", priority: "none" } },
+        ],
+        version: 0,
+      },
+      // Invalid custom ID / builtin spoof
+      {
+        enabled: true,
+        rules: [
+          ...baseRules,
+          { id: "bad id!", builtin: false, enabled: true, labelName: "Urgent", labelColor: "orange", trigger: { kind: "priority", priority: "urgent" } },
+        ],
+        version: 0,
+      },
+      { enabled: true, rules: baseRules, version: -1 },
+      { enabled: true, rules: baseRules, version: 1.5 },
     ];
     for (const body of invalidBodies) {
       const rejected = await request("PATCH", body);
@@ -118,50 +174,91 @@ describe("Paseo workspace label settings", () => {
       expect(await rejected.json()).toMatchObject({ error: { code: "bad_field" } });
     }
 
-    // Valid save writes clean 5-field JSON object -> version 1
+    // Rule limit (> 20) -> 400 bad_field
+    const tooManyRules = [
+      ...baseRules,
+      ...Array.from({ length: MAX_PASEO_WORKSPACE_LABEL_RULES - 1 }, (_, i) => ({
+        builtin: false,
+        enabled: true,
+        labelName: `Rule ${i}`,
+        labelColor: "sky",
+        trigger: { kind: "task_type", taskTypeId: `tt_${i}` },
+      })),
+    ];
+    const overLimit = await request("PATCH", { enabled: true, rules: tooManyRules, version: 0 });
+    expect(overLimit.status).toBe(400);
+    expect(await overLimit.json()).toMatchObject({ error: { code: "bad_field" } });
+
+    // Unknown task_type -> 400 bad_task_type
+    const unknownType = await request("PATCH", {
+      enabled: true,
+      rules: [
+        ...baseRules,
+        { builtin: false, enabled: true, labelName: "Ghost", labelColor: "sky", trigger: { kind: "task_type", taskTypeId: "tt_missing" } },
+      ],
+      version: 0,
+    });
+    expect(unknownType.status).toBe(400);
+    expect(await unknownType.json()).toMatchObject({ error: { code: "bad_task_type" } });
+
+    // Disable a task type (tt_chore) -> adding NEW rule referencing it returns 400 task_type_disabled
+    const disableRes = await desk.app.request("http://localhost/api/task-types/tt_chore", authed(auth, {
+      method: "PATCH",
+      body: JSON.stringify({ enabled: false }),
+    }));
+    expect(disableRes.status).toBe(200);
+    const disabledNew = await request("PATCH", {
+      enabled: true,
+      rules: [
+        ...baseRules,
+        { builtin: false, enabled: true, labelName: "Chore", labelColor: "teal", trigger: { kind: "task_type", taskTypeId: "tt_chore" } },
+      ],
+      version: 0,
+    });
+    expect(disabledNew.status).toBe(400);
+    expect(await disabledNew.json()).toMatchObject({ error: { code: "task_type_disabled" } });
+
+    // Valid save with custom rules (omitting id generates wlr_*) -> version 1
     const saved1Res = await request("PATCH", {
-      enabled: false,
-      sourceLabelName: "  Custom   Tag  ",
-      sourceLabelColor: "sky",
+      enabled: true,
+      rules: [
+        { id: "source", builtin: true, enabled: true, labelName: "  Custom   Folio  ", labelColor: "sky", trigger: { kind: "source" } },
+        { id: "attention", builtin: true, enabled: true, labelName: "Needs you", labelColor: "pink", trigger: { kind: "inbox_attention" } },
+        { builtin: false, enabled: true, labelName: "Bug", labelColor: "red", trigger: { kind: "task_type", taskTypeId: "tt_bug" } },
+        { builtin: false, enabled: true, labelName: "Urgent", labelColor: "orange", trigger: { kind: "priority", priority: "urgent" } },
+        { builtin: false, enabled: false, labelName: "Timed wait", labelColor: "violet", trigger: { kind: "workflow_state", workflowState: "waiting_timer" } },
+      ],
       version: 0,
     });
     expect(saved1Res.status).toBe(200);
-    const saved1 = await saved1Res.json();
-    expect(Object.keys(saved1).sort()).toEqual(["enabled", "sourceLabelColor", "sourceLabelName", "updatedAt", "version"]);
-    expect(saved1).toMatchObject({
-      enabled: false,
-      sourceLabelName: "Custom Tag",
-      sourceLabelColor: "sky",
-      version: 1,
-    });
-    expect(typeof saved1.updatedAt).toBe("string");
-    const storedRaw = JSON.parse(desk.store.settings.getSetting(PASEO_WORKSPACE_LABELS_SETTING_KEY)!) as Record<string, unknown>;
-    expect(Object.keys(storedRaw).sort()).toEqual(["enabled", "sourceLabelColor", "sourceLabelName", "updatedAt", "version"]);
+    const saved1 = (await saved1Res.json()) as PaseoWorkspaceLabelSettings;
+    expect(Object.keys(saved1).sort()).toEqual(["enabled", "rules", "updatedAt", "version"]);
+    expect(saved1.version).toBe(1);
+    expect(saved1.rules).toHaveLength(5);
+    expect(saved1.rules[0]).toMatchObject({ id: "source", builtin: true, labelName: "Custom Folio", labelColor: "sky" });
+    expect(saved1.rules[2]!.id).toMatch(/^wlr_/);
+    expect(saved1.rules[2]!.builtin).toBe(false);
+
+    // Disable tt_bug AFTER saving rule -> existing saved rule referencing disabled tt_bug CAN still be edited/saved!
+    expect((await desk.app.request("http://localhost/api/task-types/tt_bug", authed(auth, {
+      method: "PATCH",
+      body: JSON.stringify({ enabled: false }),
+    }))).status).toBe(200);
 
     // Stale version -> 409 conflict
-    const stale = await request("PATCH", {
-      ...basePayload,
-      sourceLabelName: "Antou",
-      version: 0,
-    });
+    const stale = await request("PATCH", { enabled: false, rules: saved1.rules, version: 0 });
     expect(stale.status).toBe(409);
     expect(await stale.json()).toMatchObject({ error: { code: "conflict" } });
 
-    // Valid 40-char name + custom color -> version 2
-    const maxName = `  ${"a".repeat(40)}  `;
-    const saved2Res = await request("PATCH", {
-      enabled: true,
-      sourceLabelName: maxName,
-      sourceLabelColor: "teal",
-      version: 1,
-    });
+    // Edit labelName/color on already-saved disabled task_type rule -> succeeds (version 2)
+    const updatedRules: PaseoWorkspaceLabelRule[] = saved1.rules.map((r) => (
+      r.trigger.kind === "task_type" ? { ...r, labelName: "Defect", labelColor: "amber" } : r
+    ));
+    const saved2Res = await request("PATCH", { enabled: true, rules: updatedRules, version: 1 });
     expect(saved2Res.status).toBe(200);
-    expect(await saved2Res.json()).toMatchObject({
-      enabled: true,
-      sourceLabelName: "a".repeat(40),
-      sourceLabelColor: "teal",
-      version: 2,
-    });
+    const saved2 = (await saved2Res.json()) as PaseoWorkspaceLabelSettings;
+    expect(saved2.version).toBe(2);
+    expect(saved2.rules.find((r) => r.trigger.kind === "task_type")).toMatchObject({ labelName: "Defect", labelColor: "amber" });
 
     // Persists across Folio restart
     await desk.close();
@@ -176,12 +273,7 @@ describe("Paseo workspace label settings", () => {
       authed(reopenedAuth),
     );
     expect(persisted.status).toBe(200);
-    expect(await persisted.json()).toMatchObject({
-      enabled: true,
-      sourceLabelName: "a".repeat(40),
-      sourceLabelColor: "teal",
-      version: 2,
-    });
+    expect(await persisted.json()).toEqual(saved2);
   });
 
   it("requires human session + CSRF/Origin and rejects bearer tokens", async () => {

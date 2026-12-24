@@ -2,6 +2,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { DEFAULT_ATTENTION_RULE, DEFAULT_SOURCE_RULE } from "@shared/paseo-workspace-labels.js";
 import { newId } from "../server/crypto.js";
 import { openFolio, type OpenedFolio } from "../server/open.js";
 import { authed, cleanup, FakeSession, fixturePassphrase, login, sampleAgent } from "./helpers.js";
@@ -440,7 +441,7 @@ describe("WorkspaceLabelSync lifecycle, race safety & legacy retirement", () => 
     const auth = await login(desk.app, desk.passphrase);
     const connectionId = await addLiveConnection(desk);
 
-    // 1) Pure status / heartbeat / permission ticks trigger ZERO workspace label RPCs
+    // 1) Pure status / heartbeat ticks without inbox state changes trigger ZERO workspace label RPCs
     const t1 = seedTask(desk, { status: "in_progress", workflowState: "running" });
     const t2 = seedTask(desk, { status: "in_progress", workflowState: "running" });
     addStageRun(desk, { taskId: t1.taskId, position: 0, connectionId, workspaceId: "ws_b1", agentId: "agt_1", status: "running", createdByFolio: true });
@@ -462,7 +463,6 @@ describe("WorkspaceLabelSync lifecycle, race safety & legacy retirement", () => 
         status: "running",
         updatedAt: "2026-12-21T07:09:00.000Z",
         labels: { "folio.task_id": t1.taskId },
-        pendingPermissions: [{ id: "perm_1", name: "bash", kind: "exec", title: "Cmd", description: null }],
       }),
       sampleAgent({ id: "agt_2", workspaceId: "ws_b2", status: "running", updatedAt: "2026-12-21T07:09:00.000Z", labels: { "folio.task_id": t2.taskId } }),
     ];
@@ -471,13 +471,29 @@ describe("WorkspaceLabelSync lifecycle, race safety & legacy retirement", () => 
     expect(desk.session.workspaceLabelCalls).toEqual([]);
 
     // 2) In-process reconnect recovery via unwatch -> watch (no Folio restart)
+    desk.session.holdWaits = true;
     await desk.bridge.unwatch(connectionId, false);
     const tReconn = seedTask(desk, { status: "in_progress", workflowState: "running" });
-    addStageRun(desk, { taskId: tReconn.taskId, position: 0, connectionId, workspaceId: "ws_inproc", status: "running", createdByFolio: true });
+    addStageRun(desk, {
+      taskId: tReconn.taskId,
+      position: 0,
+      connectionId,
+      workspaceId: "ws_inproc",
+      agentId: "agt_inproc",
+      status: "running",
+      createdByFolio: true,
+    });
+    desk.session.agents = [
+      ...desk.session.agents,
+      sampleAgent({ id: "agt_inproc", workspaceId: "ws_inproc", status: "running", labels: { "folio.task_id": tReconn.taskId } }),
+    ];
     await desk.workspaceLabelSync.flush();
     expect(desk.session.workspaceLabels.get("ws_inproc")).toBeUndefined();
 
     await desk.bridge.watch(connectionId);
+    for (let i = 0; i < 40 && desk.store.outboundWebhooks.getInboxState(tReconn.taskId) !== null; i += 1) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
     await desk.workspaceLabelSync.flush();
     expect(desk.session.workspaceLabels.get("ws_inproc")).toEqual(["Folio"]);
 
@@ -518,14 +534,14 @@ describe("WorkspaceLabelSync lifecycle, race safety & legacy retirement", () => 
         method: "PATCH",
         body: JSON.stringify(body),
       }));
-    expect((await patch({ enabled: false, sourceLabelName: "Folio", sourceLabelColor: "indigo", version: 0 })).status).toBe(200);
+    expect((await patch({ enabled: false, rules: [DEFAULT_SOURCE_RULE, DEFAULT_ATTENTION_RULE], version: 0 })).status).toBe(200);
     await desk.workspaceLabelSync.flush();
     expect(desk.session.workspaceLabels.get("ws_intrude_live")).toEqual(["Folio"]);
     expect(desk.session.workspaceLabels.get("ws_man_src")).toEqual(["Folio"]);
     expect(desk.session.workspaceLabels.get("ws_arch_out")).toEqual([]);
 
     // Re-enable for mid-set workspace_not_found test
-    expect((await patch({ enabled: true, sourceLabelName: "Folio", sourceLabelColor: "indigo", version: 1 })).status).toBe(200);
+    expect((await patch({ enabled: true, rules: [DEFAULT_SOURCE_RULE, DEFAULT_ATTENTION_RULE], version: 1 })).status).toBe(200);
     await desk.workspaceLabelSync.flush();
 
     // 4) setWorkspaceLabel returning found:false mid-apply silently cleans ledger

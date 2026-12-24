@@ -8,6 +8,7 @@ import type { DeletedTaskMountedLabel } from "../store/workspace-label-state.js"
 import type { WorkspaceLabelSyncPaseoPort } from "./ports/paseo.js";
 import {
   buildSlotPlans,
+  collectActiveMountSlotsByKey,
   diffAgentSnapshots,
   hasFolioCreatedWorkspace,
   slotNeedsInspection,
@@ -28,9 +29,9 @@ export type WorkspaceLabelSyncOptions = {
 };
 
 /**
- * Independent async collaborator that maintains Folio's persistent source label
- * on exclusively Folio-owned active Paseo workspaces, and safely retires any
- * legacy `slot = "attention"` rows left over from earlier trial databases.
+ * Independent async collaborator that maintains Folio's configured dynamic
+ * labels on exclusively Folio-owned Paseo workspaces without duplicating
+ * inbox state machines or disturbing user-managed labels.
  */
 export class WorkspaceLabelSync {
   private readonly now: () => Date;
@@ -357,6 +358,7 @@ export class WorkspaceLabelSync {
   private async reconcileDeletedLabels(items: readonly DeletedTaskMountedLabel[]): Promise<void> {
     if (this.closed || !this.store.db.open || items.length === 0) return;
     const settings = readPaseoWorkspaceLabelSettings(this.store);
+    const colorBySlot = new Map(settings.rules.map((rule) => [rule.id, rule.labelColor]));
     const byKey = new Map<string, DeletedTaskMountedLabel[]>();
     for (const item of items) {
       const k = `${item.connectionId}\u0000${item.endpointGeneration}\u0000${item.workspaceId}\u0000${item.taskId}`;
@@ -388,7 +390,7 @@ export class WorkspaceLabelSync {
           this.bridge.setWorkspaceLabel(
             ref.connectionId,
             ref.workspaceId,
-            { name: present, color: settings.sourceLabelColor },
+            { name: present, color: colorBySlot.get(item.slot) ?? "indigo" },
             false,
             ref.endpointGeneration,
           ),
@@ -402,27 +404,12 @@ export class WorkspaceLabelSync {
   private async reconcileWorkspace(target: WorkspaceTarget): Promise<void> {
     if (this.closed || !this.store.db.open) return;
 
-    // Legacy `slot = "attention"` rows with mounted_by_folio = 0 never touch remote; retire them locally right away.
-    const legacyAttention = this.store.workspaceLabelState.get(
-      target.connectionId,
-      target.endpointGeneration,
-      target.workspaceId,
-      "attention",
-    );
-    if (legacyAttention && legacyAttention.mounted_by_folio === 0) {
-      this.store.workspaceLabelState.deleteSlot(
-        target.connectionId,
-        target.endpointGeneration,
-        target.workspaceId,
-        "attention",
-      );
-    }
-
-    if (!this.passesOwnershipGuard(target)) return;
+    const runs = this.store.runs.listStageRuns(target.taskId);
+    if (!this.passesOwnershipGuard(target, runs)) return;
 
     const settings = readPaseoWorkspaceLabelSettings(this.store);
     const task = this.store.tasks.getTask(target.taskId);
-    const plans = buildSlotPlans(this.store, target, settings, task);
+    const plans = buildSlotPlans(this.store, target, settings, task, runs);
 
     const needsWork = plans.some((plan) => slotNeedsInspection(plan, target.probeInactive));
     if (!needsWork) return;
@@ -438,9 +425,21 @@ export class WorkspaceLabelSync {
 
     let remoteLabels = inspected.labels;
     const now = this.now().toISOString();
+    const activeMountByKey = collectActiveMountSlotsByKey(plans);
+    const transferredKeys = new Set<string>();
 
+    const transferRemovals: SlotPlan[] = [];
+    const regularRemovals: SlotPlan[] = [];
     for (const plan of plans) {
-      const outcome = await this.applyRemovalPhase(target, plan, remoteLabels);
+      if (this.isTransferRemoval(plan, remoteLabels, activeMountByKey)) {
+        transferRemovals.push(plan);
+      } else {
+        regularRemovals.push(plan);
+      }
+    }
+
+    for (const plan of regularRemovals) {
+      const outcome = await this.applyRemovalPhase(target, plan, remoteLabels, activeMountByKey, transferredKeys);
       if (outcome.missing) {
         this.store.workspaceLabelState.deleteWorkspace(target.connectionId, target.endpointGeneration, target.workspaceId);
         return;
@@ -449,8 +448,27 @@ export class WorkspaceLabelSync {
       if (outcome.aborted) return;
     }
 
-    for (const plan of plans) {
-      const outcome = await this.applyMountPhase(target, plan, remoteLabels, now);
+    // Complete same-workspace label name transfers locally (zero remote RPCs) before Phase 2 remote calls,
+    // so a partial RPC failure in Phase 1 or Phase 2 never drops Folio ownership of a transferred label.
+    for (const plan of transferRemovals) {
+      const outcome = await this.applyRemovalPhase(target, plan, remoteLabels, activeMountByKey, transferredKeys);
+      if (outcome.missing) {
+        this.store.workspaceLabelState.deleteWorkspace(target.connectionId, target.endpointGeneration, target.workspaceId);
+        return;
+      }
+      remoteLabels = outcome.labels;
+      if (outcome.aborted) return;
+    }
+
+    const orderedMountPlans = transferredKeys.size > 0
+      ? [
+          ...plans.filter((plan) => plan.shouldMount && transferredKeys.has(workspaceLabelKey(plan.labelName))),
+          ...plans.filter((plan) => !(plan.shouldMount && transferredKeys.has(workspaceLabelKey(plan.labelName)))),
+        ]
+      : plans;
+
+    for (const plan of orderedMountPlans) {
+      const outcome = await this.applyMountPhase(target, plan, remoteLabels, now, transferredKeys);
       if (outcome.missing) {
         this.store.workspaceLabelState.deleteWorkspace(target.connectionId, target.endpointGeneration, target.workspaceId);
         return;
@@ -460,10 +478,28 @@ export class WorkspaceLabelSync {
     }
   }
 
+  private isTransferRemoval(
+    plan: SlotPlan,
+    remoteLabels: readonly string[],
+    activeMountByKey: ReadonlyMap<string, string>,
+  ): boolean {
+    if (plan.preserveExistingOnInactive || !plan.row || plan.row.mounted_by_folio !== 1) return false;
+    const oldKey = workspaceLabelKey(plan.row.label_name);
+    if (plan.shouldMount && oldKey === workspaceLabelKey(plan.labelName)) return false;
+    const receivingSlot = activeMountByKey.get(oldKey);
+    return Boolean(
+      receivingSlot
+      && receivingSlot !== plan.slot
+      && remoteLabels.some((item) => workspaceLabelKey(item) === oldKey),
+    );
+  }
+
   private async applyRemovalPhase(
     target: WorkspaceRef,
     plan: SlotPlan,
     remoteLabels: string[],
+    activeMountByKey: ReadonlyMap<string, string>,
+    transferredKeys: Set<string>,
   ): Promise<{ labels: string[]; missing?: boolean; aborted?: boolean }> {
     const { row, shouldMount, preserveExistingOnInactive, labelName, labelColor, slot } = plan;
     if (preserveExistingOnInactive || !row) return { labels: remoteLabels };
@@ -476,19 +512,25 @@ export class WorkspaceLabelSync {
     if (row.mounted_by_folio === 1) {
       const present = labels.find((item) => workspaceLabelKey(item) === oldKey);
       if (present) {
-        if (!this.passesOwnershipGuard(target)) return { labels, aborted: true };
-        const result = await this.withTimeout(
-          this.bridge.setWorkspaceLabel(
-            target.connectionId,
-            target.workspaceId,
-            { name: present, color: labelColor },
-            false,
-            target.endpointGeneration,
-          ),
-        );
-        if (this.closed || !this.store.db.open) return { labels, aborted: true };
-        if (!result.found) return { labels, missing: true };
-        labels = result.workspaceLabels;
+        const receivingSlot = activeMountByKey.get(oldKey);
+        if (receivingSlot && receivingSlot !== slot) {
+          // Same-workspace label name transfer: skip remote remove to prevent flicker and hand ownership to Phase 2.
+          transferredKeys.add(oldKey);
+        } else {
+          if (!this.passesOwnershipGuard(target)) return { labels, aborted: true };
+          const result = await this.withTimeout(
+            this.bridge.setWorkspaceLabel(
+              target.connectionId,
+              target.workspaceId,
+              { name: present, color: labelColor },
+              false,
+              target.endpointGeneration,
+            ),
+          );
+          if (this.closed || !this.store.db.open) return { labels, aborted: true };
+          if (!result.found) return { labels, missing: true };
+          labels = result.workspaceLabels;
+        }
       }
     }
 
@@ -502,34 +544,41 @@ export class WorkspaceLabelSync {
     plan: SlotPlan,
     remoteLabels: string[],
     now: string,
+    transferredKeys: ReadonlySet<string>,
   ): Promise<{ labels: string[]; missing?: boolean; aborted?: boolean }> {
     const { row, shouldMount, labelName, labelColor, cycleKey, slot } = plan;
-    if (!shouldMount || !cycleKey || slot !== "source") return { labels: remoteLabels };
+    if (!shouldMount || !cycleKey) return { labels: remoteLabels };
 
     const desiredKey = workspaceLabelKey(labelName);
-    if (row && row.suppressed_cycle_key === cycleKey) return { labels: remoteLabels };
+    if (row && workspaceLabelKey(row.label_name) === desiredKey && row.suppressed_cycle_key === cycleKey) {
+      return { labels: remoteLabels };
+    }
 
     const matched = remoteLabels.find((item) => workspaceLabelKey(item) === desiredKey);
-    const sameCycle = row !== null && workspaceLabelKey(row.label_name) === desiredKey;
+    const persistedCycleKey = slot === "source" ? null : cycleKey;
+    const sameCycle = row !== null
+      && workspaceLabelKey(row.label_name) === desiredKey
+      && (slot === "source" ? true : row.attention_cycle_key === cycleKey);
 
     if (row && row.mounted_by_folio === 1) {
       if (matched) {
-        if (row.label_name !== matched || row.attention_cycle_key !== null || row.suppressed_cycle_key !== null) {
-          if (!this.persistSourceSlot(target, matched, 1, null, now)) return { labels: remoteLabels, aborted: true };
+        if (row.label_name !== matched || row.attention_cycle_key !== persistedCycleKey || row.suppressed_cycle_key !== null) {
+          if (!this.persistSlot(target, slot, matched, 1, persistedCycleKey, null, now)) return { labels: remoteLabels, aborted: true };
         }
         return { labels: remoteLabels };
       }
       if (sameCycle) {
-        if (!this.persistSourceSlot(target, labelName, 0, cycleKey, now)) return { labels: remoteLabels, aborted: true };
+        if (!this.persistSlot(target, slot, labelName, 0, persistedCycleKey, cycleKey, now)) return { labels: remoteLabels, aborted: true };
         return { labels: remoteLabels };
       }
     } else if (matched) {
-      if (!row || row.mounted_by_folio !== 0 || row.label_name !== matched || row.attention_cycle_key !== null || row.suppressed_cycle_key !== null) {
-        if (!this.persistSourceSlot(target, matched, 0, null, now)) return { labels: remoteLabels, aborted: true };
+      const nextMounted: 0 | 1 = transferredKeys.has(desiredKey) ? 1 : 0;
+      if (!row || row.mounted_by_folio !== nextMounted || row.label_name !== matched || row.attention_cycle_key !== persistedCycleKey || row.suppressed_cycle_key !== null) {
+        if (!this.persistSlot(target, slot, matched, nextMounted, persistedCycleKey, null, now)) return { labels: remoteLabels, aborted: true };
       }
       return { labels: remoteLabels };
     } else if (row && sameCycle) {
-      if (!this.persistSourceSlot(target, labelName, 0, cycleKey, now)) return { labels: remoteLabels, aborted: true };
+      if (!this.persistSlot(target, slot, labelName, 0, persistedCycleKey, cycleKey, now)) return { labels: remoteLabels, aborted: true };
       return { labels: remoteLabels };
     }
 
@@ -547,7 +596,7 @@ export class WorkspaceLabelSync {
     if (!result.found) return { labels: remoteLabels, missing: true };
 
     const mountedName = result.label?.name ?? labelName;
-    if (!this.persistSourceSlot(target, mountedName, 1, null, now)) {
+    if (!this.persistSlot(target, slot, mountedName, 1, persistedCycleKey, null, now)) {
       if (!this.store.tasks.getTask(target.taskId) && this.passesDeletedWorkspaceGuard(target)) {
         await this.withTimeout(
           this.bridge.setWorkspaceLabel(
@@ -565,10 +614,12 @@ export class WorkspaceLabelSync {
     return { labels: result.workspaceLabels };
   }
 
-  private persistSourceSlot(
+  private persistSlot(
     target: WorkspaceRef,
+    slot: string,
     labelName: string,
     mountedByFolio: 0 | 1,
+    attentionCycleKey: string | null,
     suppressedCycleKey: string | null,
     updatedAt: string,
   ): boolean {
@@ -577,11 +628,11 @@ export class WorkspaceLabelSync {
       connection_id: target.connectionId,
       endpoint_generation: target.endpointGeneration,
       workspace_id: target.workspaceId,
-      slot: "source",
+      slot,
       task_id: target.taskId,
       label_name: labelName,
       mounted_by_folio: mountedByFolio,
-      attention_cycle_key: null,
+      attention_cycle_key: attentionCycleKey,
       suppressed_cycle_key: suppressedCycleKey,
       updated_at: updatedAt,
     });
@@ -612,13 +663,13 @@ export class WorkspaceLabelSync {
     return this.hasExclusiveLiveAgents(target);
   }
 
-  private passesOwnershipGuard(target: WorkspaceRef): boolean {
+  private passesOwnershipGuard(target: WorkspaceRef, preloadedRuns?: readonly ReturnType<FolioStore["runs"]["listStageRuns"]>[number][]): boolean {
     if (!this.canPersistLedger(target)) return false;
     if (!this.bridge.isLive(target.connectionId)) return false;
     if (!this.bridge.workflowConnectionState(target.connectionId).ready) return false;
     if (this.bridge.supportsWorkspaceLabels(target.connectionId) !== true) return false;
 
-    const runs = this.store.runs.listStageRuns(target.taskId);
+    const runs = preloadedRuns ?? this.store.runs.listStageRuns(target.taskId);
     if (!hasFolioCreatedWorkspace(runs, target)) return false;
     if (this.store.runs.workspaceUsedByOtherTask(
       target.taskId,

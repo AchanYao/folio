@@ -14,6 +14,7 @@ import {
   SendAgentMessageRequestSchema,
   SetAgentModelRequestMessageSchema,
   SetAgentThinkingRequestMessageSchema,
+  WorkspaceTitleSetRequestSchema,
 } from "@getpaseo/protocol/messages";
 import {
   ScheduleCreateRequestSchema,
@@ -747,6 +748,28 @@ describe("locked Paseo SDK wire contract", () => {
     await invalid.close();
     await waiting.close();
   }, 20_000);
+
+  it("inspects and sets workspace titles over the wire using WorkspaceTitleSetRequestSchema", async () => {
+    const daemon = await host(true);
+    const session = open(daemon.url);
+    try {
+      await expect(session.inspectWorkspaceTitle("ws_contract")).rejects.toMatchObject({ code: "not_live" });
+      await expect(session.setWorkspaceTitle("ws_contract", "Synced Title")).rejects.toMatchObject({ code: "not_live" });
+
+      await session.connect();
+      await expect(session.inspectWorkspaceTitle("ws_contract")).resolves.toEqual({ found: true, title: "Existing Title" });
+      await expect(session.inspectWorkspaceTitle("ws_missing")).resolves.toEqual({ found: false, title: null });
+
+      await expect(session.setWorkspaceTitle("ws_contract", "Synced Task Title")).resolves.toEqual({ found: true, title: "Synced Task Title" });
+      const request = WorkspaceTitleSetRequestSchema.parse(message(daemon.inbound, "workspace.title.set.request"));
+      expect(request).toMatchObject({ workspaceId: "ws_contract", title: "Synced Task Title" });
+
+      await expect(session.setWorkspaceTitle("ws_missing", "Ghost Title")).resolves.toEqual({ found: false, title: null });
+    } finally {
+      await session.close();
+      await daemon.close();
+    }
+  });
 });
 
 function open(url: string): DeskSession {
@@ -894,6 +917,7 @@ async function host(allowApply: boolean, directory?: (hasCursor: boolean) => {
           projectKind: "git",
           workspaceKind: "worktree",
           name: "folio",
+          title: "Existing Title",
           status: "running",
           activityAt: null,
           archivingAt: null,
@@ -907,6 +931,23 @@ async function host(allowApply: boolean, directory?: (hasCursor: boolean) => {
               requestId,
               entries: [active],
               pageInfo: { nextCursor: null, prevCursor: null, hasMore: false },
+            },
+          },
+        });
+        return;
+      }
+      if (inner.type === "workspace.title.set.request") {
+        const missing = inner.workspaceId === "ws_missing";
+        reply({
+          type: "session",
+          message: {
+            type: "workspace.title.set.response",
+            payload: {
+              requestId,
+              workspaceId: String(inner.workspaceId ?? ""),
+              accepted: !missing,
+              title: missing ? null : (typeof inner.title === "string" ? inner.title : null),
+              error: missing ? "workspace_not_found" : null,
             },
           },
         });

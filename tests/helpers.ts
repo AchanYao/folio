@@ -9,7 +9,7 @@ import { openFolio } from "../server/open.js";
 import { FolioStore } from "../server/store/index.js";
 import { hashSecret, hashToken, newId } from "../server/crypto.js";
 import type { DeskSession, BranchSuggestions, CreateAgentOptions, CreatedAgent, HistoryAgentListing, HistoryAgentRecord, ProviderSwitchCall, TimelineExcerptLimits, WaitReceipt } from "../server/paseo/official.js";
-import { IncompleteArchiveDirectory, type ClosedTurnInspection, type CreationInspectResult, type PaseoCatalog, type PromptTurn, type SetWorkspaceLabelResult, type SwitchAgentModelOptions, type SwitchAgentProviderOptions, type TimelineExcerpt, type WorkspaceLabelsInspection, type WorkspaceLabelSpec } from "../server/domain/ports/paseo.js";
+import { IncompleteArchiveDirectory, type ClosedTurnInspection, type CreationInspectResult, type PaseoCatalog, type PromptTurn, type SetWorkspaceLabelResult, type SetWorkspaceTitleResult, type SwitchAgentModelOptions, type SwitchAgentProviderOptions, type TimelineExcerpt, type WorkspaceLabelsInspection, type WorkspaceLabelSpec, type WorkspaceTitleInspection } from "../server/domain/ports/paseo.js";
 import { conversationMessages, takeConversationExcerpt } from "../server/paseo/history-excerpt.js";
 import type { ScheduleCreateInput, ScheduleRecordRaw, ScheduleRunRaw, ScheduleUpdateInput } from "../server/paseo/schedule-session.js";
 import { normalizeNewAgentConfig, splitProviderModel } from "../server/paseo/schedule-session.js";
@@ -54,6 +54,12 @@ export class FakeSession implements DeskSession {
   failWorkspaceLabelSet: unknown = null;
   workspaceLabelInspectGate: Promise<void> | null = null;
   workspaceLabelSetGate: Promise<void> | null = null;
+  workspaceTitles = new Map<string, string | null>();
+  workspaceTitleCalls: Array<{ op: "inspect" | "set"; workspaceId: string; title?: string }> = [];
+  failWorkspaceTitleInspect: unknown = null;
+  failWorkspaceTitleSet: unknown = null;
+  workspaceTitleInspectGate: Promise<void> | null = null;
+  workspaceTitleSetGate: Promise<void> | null = null;
   providerSwitchScript: Array<"accept" | "accepted-idle" | "accept-detached" | "reject" | "busy" | "permission" | "unknown" | "unknown-landed" | "unknown-finished" | "unknown-idle" | "unknown-human" | "unknown-permission" | "not_sent"> = [];
   providerSwitches: Array<{ agentId: string; provider: string; text: string; messageId: string }> = [];
   providerSwitchGate: Promise<void> | null = null;
@@ -341,6 +347,29 @@ export class FakeSession implements DeskSession {
     const next = assigned ? [...filtered, definition.name] : filtered;
     this.workspaceLabels.set(workspaceId, next);
     return { found: true, label: { ...definition }, workspaceLabels: [...next] };
+  }
+
+  async inspectWorkspaceTitle(workspaceId: string): Promise<WorkspaceTitleInspection> {
+    this.workspaceTitleCalls.push({ op: "inspect", workspaceId });
+    if (this.workspaceTitleInspectGate) await this.workspaceTitleInspectGate;
+    if (this.state.status !== "connected") throw Object.assign(new Error("not connected"), { code: "not_live" });
+    if (this.failWorkspaceTitleInspect) throw this.failWorkspaceTitleInspect;
+    if (this.missingWorkspaces.has(workspaceId) || this.archivedWorkspaces.includes(workspaceId)) {
+      return { found: false, title: null };
+    }
+    return { found: true, title: this.workspaceTitles.get(workspaceId) ?? null };
+  }
+
+  async setWorkspaceTitle(workspaceId: string, title: string): Promise<SetWorkspaceTitleResult> {
+    this.workspaceTitleCalls.push({ op: "set", workspaceId, title });
+    if (this.workspaceTitleSetGate) await this.workspaceTitleSetGate;
+    if (this.state.status !== "connected") throw Object.assign(new Error("not connected"), { code: "not_live" });
+    if (this.failWorkspaceTitleSet) throw this.failWorkspaceTitleSet;
+    if (this.missingWorkspaces.has(workspaceId) || this.archivedWorkspaces.includes(workspaceId)) {
+      return { found: false, title: null };
+    }
+    this.workspaceTitles.set(workspaceId, title);
+    return { found: true, title };
   }
 
   async switchAgentProvider(agentId: string, options: SwitchAgentProviderOptions): Promise<ProviderSwitchCall> {

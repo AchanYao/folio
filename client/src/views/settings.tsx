@@ -90,6 +90,7 @@ export function Settings({ meta, humanName, projects, connections = [], dispatch
   const [freeConfig, setFreeConfig] = useState<FreeSessionSettings | null>(null);
   const [showOnBoard, setShowOnBoard] = useState(false);
   const [freeError, setFreeError] = useState<string | null>(null);
+  const [taskTypesVersion, setTaskTypesVersion] = useState(0);
 
   useEffect(() => {
     const sync = () => setAfterAction(readInboxAfterAction());
@@ -421,8 +422,14 @@ export function Settings({ meta, humanName, projects, connections = [], dispatch
           </form>
         </div>
       </section>
-      <TaskTypesSettingsSection onExpired={onExpired} onChanged={onTaskTypesChanged} />
-      <PaseoWorkspaceLabelsSettingsSection onExpired={onExpired} />
+      <TaskTypesSettingsSection
+        onExpired={onExpired}
+        onChanged={() => {
+          setTaskTypesVersion((value) => value + 1);
+          onTaskTypesChanged?.();
+        }}
+      />
+      <PaseoWorkspaceLabelsSettingsSection onExpired={onExpired} taskTypesVersion={taskTypesVersion} />
       <DispatchSettingsSection
         connections={connections}
         dispatchEnabled={dispatchEnabled}

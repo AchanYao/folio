@@ -17,7 +17,7 @@ import { relayPlace } from "./target.js";
 import { DEFAULT_OBSERVATION_FLUSH_MS, latestObservedAt, ObservationSync, redactAgentSnapshot } from "./observation-sync.js";
 import { presentAgentFleetMetadata } from "./normalize.js";
 import { readLiveAgentActivityPreview, type LiveActivitySessionHandle } from "./agent-activity.js";
-import type { CreateAgentOptions, CreatedAgent, CreationInspectResult, PaseoCatalog, PaseoPort, PromptTurn, ProviderSwitchCall, SetupHistoryListing, SetWorkspaceLabelResult, SwitchAgentModelOptions, SwitchAgentProviderOptions, TimelineExcerpt, WaitReceipt, WorkflowConnectionState, WorkspaceLabelsInspection, WorkspaceLabelSpec } from "../domain/ports/paseo.js";
+import type { CreateAgentOptions, CreatedAgent, CreationInspectResult, PaseoCatalog, PaseoPort, PromptTurn, ProviderSwitchCall, SetupHistoryListing, SetWorkspaceLabelResult, SetWorkspaceTitleResult, SwitchAgentModelOptions, SwitchAgentProviderOptions, TimelineExcerpt, WaitReceipt, WorkflowConnectionState, WorkspaceLabelsInspection, WorkspaceLabelSpec, WorkspaceTitleInspection } from "../domain/ports/paseo.js";
 import type { ConnectionRuntimeView } from "./bridge-types.js";
 
 type Runtime = {
@@ -856,15 +856,15 @@ export class PaseoBridge implements PaseoPort {
     });
   }
 
-  async pollOnce(connectionId: string): Promise<void> {
-    await this.sync(connectionId);
-  }
+  async pollOnce(connectionId: string): Promise<void> { await this.sync(connectionId); }
 
   isLive(connectionId: string): boolean { const runtime = this.runtimes.get(connectionId); return Boolean(runtime?.session && runtime.connection === "connected"); }
   ensureDefaultTaskDirectory(connectionId: string): Promise<string | null> { return liveSessionDefaultTaskDirectory(this.isLive(connectionId) ? this.runtimes.get(connectionId) : undefined); }
   supportsWorkspaceLabels(connectionId: string): boolean | null { return this.liveHistorySession(connectionId)?.supportsWorkspaceLabels() ?? null; }
   inspectWorkspaceLabels(connectionId: string, workspaceId: string, expectedEndpointGeneration: number): Promise<WorkspaceLabelsInspection> { return this.requireLiveEndpoint(connectionId, expectedEndpointGeneration).inspectWorkspaceLabels(workspaceId); }
   setWorkspaceLabel(connectionId: string, workspaceId: string, label: WorkspaceLabelSpec, assigned: boolean, expectedEndpointGeneration: number): Promise<SetWorkspaceLabelResult> { return this.requireLiveEndpoint(connectionId, expectedEndpointGeneration).setWorkspaceLabel(workspaceId, label, assigned); }
+  inspectWorkspaceTitle(connectionId: string, workspaceId: string, expectedEndpointGeneration: number): Promise<WorkspaceTitleInspection> { return this.requireLiveEndpoint(connectionId, expectedEndpointGeneration).inspectWorkspaceTitle(workspaceId); }
+  setWorkspaceTitle(connectionId: string, workspaceId: string, title: string, expectedEndpointGeneration: number): Promise<SetWorkspaceTitleResult> { return this.requireLiveEndpoint(connectionId, expectedEndpointGeneration).setWorkspaceTitle(workspaceId, title); }
 
   private requireLive(connectionId: string): DeskSession {
     const runtime = this.runtimes.get(connectionId);

@@ -670,6 +670,37 @@ export function applyBaseSchema(db: Database.Database): void {
           created_at TEXT NOT NULL,
           PRIMARY KEY (brief_id, idempotency_key)
         );
+        CREATE TABLE IF NOT EXISTS paseo_workspace_label_state (
+          connection_id TEXT NOT NULL,
+          endpoint_generation INTEGER NOT NULL,
+          workspace_id TEXT NOT NULL,
+          slot TEXT NOT NULL CHECK(length(trim(slot)) > 0),
+          task_id TEXT NOT NULL,
+          label_name TEXT NOT NULL,
+          mounted_by_folio INTEGER NOT NULL DEFAULT 0 CHECK(mounted_by_folio IN (0, 1)),
+          attention_cycle_key TEXT,
+          suppressed_cycle_key TEXT,
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (connection_id, endpoint_generation, workspace_id, slot)
+        );
+        CREATE INDEX IF NOT EXISTS idx_paseo_workspace_label_state_task
+          ON paseo_workspace_label_state(task_id);
+        CREATE INDEX IF NOT EXISTS idx_paseo_workspace_label_state_connection
+          ON paseo_workspace_label_state(connection_id, endpoint_generation);
+        CREATE TABLE IF NOT EXISTS paseo_workspace_title_state (
+          connection_id TEXT NOT NULL,
+          endpoint_generation INTEGER NOT NULL,
+          workspace_id TEXT NOT NULL,
+          task_id TEXT NOT NULL,
+          applied_title TEXT NOT NULL,
+          user_overridden INTEGER NOT NULL DEFAULT 0 CHECK(user_overridden IN (0, 1)),
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (connection_id, endpoint_generation, workspace_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_paseo_workspace_title_state_task
+          ON paseo_workspace_title_state(task_id);
+        CREATE INDEX IF NOT EXISTS idx_paseo_workspace_title_state_connection
+          ON paseo_workspace_title_state(connection_id, endpoint_generation);
       `);
 }
 

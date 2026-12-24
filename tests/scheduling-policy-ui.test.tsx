@@ -47,7 +47,7 @@ it.each([
     }
     if (url === "/api/settings/scheduling") return Response.json(scheduling);
     if (url === "/api/settings/free-sessions") return Response.json({ showOnBoard: false, version: 0, updatedAt: null });
-    if (url === "/api/settings/paseo-workspace-labels") return Response.json({ enabled: true, sourceLabelName: "Folio", sourceLabelColor: "indigo", version: 0, updatedAt: null });
+    if (url === "/api/settings/paseo-workspace-labels") return Response.json({ enabled: true, rules: [{ id: "source", builtin: true, enabled: true, labelName: "Folio", labelColor: "indigo", trigger: { kind: "source" } }, { id: "attention", builtin: true, enabled: true, labelName: "Needs you", labelColor: "pink", trigger: { kind: "inbox_attention" } }], version: 0, updatedAt: null });
     if (url === "/api/projects" && init?.method === "POST") {
       const created = { ...projects[0], id: "pro_new", name: "新项目", maxConcurrency: 0 };
       projects.unshift(created);

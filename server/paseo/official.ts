@@ -11,44 +11,22 @@ import {
   type FinalActivity,
   type HistoryAgentRecord,
   type PaseoCatalog,
-  type PromptTurn, type ProviderSwitchCall, type SetWorkspaceLabelResult,
+  type PromptTurn, type ProviderSwitchCall, type SetWorkspaceLabelResult, type SetWorkspaceTitleResult,
   type SwitchAgentModelOptions, type SwitchAgentProviderOptions,
   type TimelineExcerpt, type TimelineMessage, type WaitReceipt,
-  type WorkspaceLabelsInspection, type WorkspaceLabelSpec,
+  type WorkspaceLabelsInspection, type WorkspaceLabelSpec, type WorkspaceTitleInspection,
 } from "../domain/ports/paseo.js";
 import { commandFailureKind, isTempWorktreePath } from "../domain/ports/paseo-helpers.js";
 import { explainConnectError, isCapabilityError, type ExplainedError } from "./explain.js";
 import { buildCatalogProviders } from "./catalog-profiles.js";
 import { ensureDefaultTaskDirectory } from "./default-task-dir.js";
 import { daemonSupportsWorkspaceLabels, inspectDaemonWorkspaceLabels, setDaemonWorkspaceLabel } from "./workspace-labels.js";
+import { inspectDaemonWorkspaceTitle, setDaemonWorkspaceTitle } from "./workspace-title.js";
 import { mergePreservedAgentMetadata, normalizeAgent, type RawAgentProject, type RawAgentSnapshot } from "./normalize.js";
 import { conversationMessages, inspectClosedTurnTail, takeConversationExcerpt, type TimelineExcerptLimits } from "./history-excerpt.js";
-import {
-  createDaemonSchedule,
-  daemonScheduleLogs,
-  deleteDaemonSchedule,
-  inspectDaemonSchedule,
-  listDaemonSchedules,
-  pauseDaemonSchedule,
-  resumeDaemonSchedule,
-  runDaemonScheduleOnce,
-  updateDaemonSchedule,
-  type ScheduleCreateInput,
-  type ScheduleRecordRaw,
-  type ScheduleRunOnceResult,
-  type ScheduleRunRaw,
-  type ScheduleUpdateInput,
-} from "./schedule-session.js";
+import { createDaemonSchedule, daemonScheduleLogs, deleteDaemonSchedule, inspectDaemonSchedule, listDaemonSchedules, pauseDaemonSchedule, resumeDaemonSchedule, runDaemonScheduleOnce, updateDaemonSchedule, type ScheduleCreateInput, type ScheduleRecordRaw, type ScheduleRunOnceResult, type ScheduleRunRaw, type ScheduleUpdateInput } from "./schedule-session.js";
 
-export type {
-  CatalogProject,
-  CreateAgentOptions,
-  CreatedAgent,
-  CreationLedgerSnapshot,
-  HistoryAgentRecord,
-  ProviderSwitchCall,
-  WaitReceipt,
-};
+export type { CatalogProject, CreateAgentOptions, CreatedAgent, CreationLedgerSnapshot, HistoryAgentRecord, ProviderSwitchCall, WaitReceipt };
 
 /**
  * Official-client adapter. Agent, catalog, and turn calls go through the public
@@ -98,6 +76,8 @@ export type DeskSession = {
   supportsWorkspaceLabels(): boolean | null;
   inspectWorkspaceLabels(workspaceId: string): Promise<WorkspaceLabelsInspection>;
   setWorkspaceLabel(workspaceId: string, label: WorkspaceLabelSpec, assigned: boolean): Promise<SetWorkspaceLabelResult>;
+  inspectWorkspaceTitle(workspaceId: string): Promise<WorkspaceTitleInspection>;
+  setWorkspaceTitle(workspaceId: string, title: string): Promise<SetWorkspaceTitleResult>;
   listCatalog(): Promise<PaseoCatalog>;
   ensureDefaultTaskDirectory?(): Promise<string | null>;
   getBranchSuggestions(options: { cwd: string; limit: number }): Promise<BranchSuggestions>;
@@ -645,6 +625,8 @@ export class OfficialSession implements DeskSession {
   supportsWorkspaceLabels(): boolean | null { return daemonSupportsWorkspaceLabels(this.getConnectionState().status === "connected", this.daemon); }
   inspectWorkspaceLabels(workspaceId: string): Promise<WorkspaceLabelsInspection> { return inspectDaemonWorkspaceLabels(this.getConnectionState().status === "connected", this.daemon, workspaceId); }
   setWorkspaceLabel(workspaceId: string, label: WorkspaceLabelSpec, assigned: boolean): Promise<SetWorkspaceLabelResult> { return setDaemonWorkspaceLabel(this.getConnectionState().status === "connected", this.daemon, workspaceId, label, assigned); }
+  inspectWorkspaceTitle(workspaceId: string): Promise<WorkspaceTitleInspection> { return inspectDaemonWorkspaceTitle(this.getConnectionState().status === "connected", this.daemon, workspaceId); }
+  setWorkspaceTitle(workspaceId: string, title: string): Promise<SetWorkspaceTitleResult> { return setDaemonWorkspaceTitle(this.getConnectionState().status === "connected", this.daemon, workspaceId, title); }
 
   async switchAgentProvider(agentId: string, options: SwitchAgentProviderOptions): Promise<ProviderSwitchCall> {
     const daemon = this.daemon;

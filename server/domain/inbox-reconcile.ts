@@ -58,21 +58,29 @@ export function reconcileInboxNotificationTasks(
       const existing = store.outboundWebhooks.getInboxState(taskId);
       const evaluated = evaluateTaskInbox(store, taskId);
       if (!evaluated) {
-        if (existing) store.outboundWebhooks.deleteInboxState(taskId);
+        if (existing) {
+          store.outboundWebhooks.deleteInboxState(taskId);
+          store.noteTaskChange?.(taskId);
+        }
         continue;
       }
       const nextReason = evaluated.chosen.reason;
       const nextCycleKey = evaluated.cycleKey;
-      if (existing && existing.reason === nextReason && existing.cycle_key === nextCycleKey) {
+      const nextRunId = evaluated.currentRun?.id ?? null;
+      if (existing && existing.reason === nextReason && existing.cycle_key === nextCycleKey && existing.run_id === nextRunId) {
         continue;
       }
       store.outboundWebhooks.upsertInboxState({
         task_id: taskId,
         reason: nextReason,
-        run_id: evaluated.currentRun?.id ?? null,
+        run_id: nextRunId,
         cycle_key: nextCycleKey,
         updated_at: nowIso,
       });
+      store.noteTaskChange?.(taskId);
+      if (existing && existing.reason === nextReason && existing.cycle_key === nextCycleKey) {
+        continue;
+      }
       // E2 mutual exclusion: `stage_timeout` is recorded in ledger for transition
       // tracking, but notifications are emitted solely by `stage.timeout_escalated`.
       if (nextReason === "stage_timeout") continue;

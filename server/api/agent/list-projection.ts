@@ -5,6 +5,7 @@ import type { FolioActor } from "../../actors.js";
 import { httpError } from "../../errors.js";
 import type { PaseoBridge } from "../../paseo/bridge.js";
 import type { FolioStore } from "../../store/index.js";
+import type { TaskStageListSummary } from "../../store/task-list-queries.js";
 import type { TaskRow } from "../../store/tasks.js";
 import { presentTask, presentTemplates } from "../present.js";
 import { filteredTasks } from "./admin.js";
@@ -248,21 +249,54 @@ export function queryAgentTasks(
         taskTypeId: query.taskTypeId,
       })
     : listVisibleTasks(store, actor, {}).filter((task) => !query.activeOnly || (task.status !== "done" && task.status !== "closed"));
+  const sliced = query.limit === undefined ? rows : rows.slice(0, query.limit);
+  const currentStageByTask = loadCurrentStagesByTask(store, sliced);
+  const tasks = sliced.map((row) => projectTask(row, query.summary, currentStageByTask.get(row.id) ?? null));
   if (query.limit === undefined) {
-    return { tasks: rows.map((row) => projectTask(row, query.summary)) };
+    return { tasks };
   }
   const total = rows.length;
-  const sliced = rows.slice(0, query.limit);
   return {
-    tasks: sliced.map((row) => projectTask(row, query.summary)),
+    tasks,
     total,
     hasMore: total > sliced.length,
   };
 }
 
-function projectTask(row: TaskRow, summary: boolean): TaskDto | Record<string, unknown> {
+function loadCurrentStagesByTask(store: FolioStore, rows: readonly TaskRow[]): Map<string, TaskStageListSummary> {
+  const byTask = new Map<string, TaskStageListSummary>();
+  const taskById = new Map<string, TaskRow>();
+  const taskIds: string[] = [];
+  for (const row of rows) {
+    if (!row.current_stage_id) continue;
+    taskById.set(row.id, row);
+    taskIds.push(row.id);
+  }
+  if (taskIds.length === 0) return byTask;
+  for (const stage of store.workflow.listActiveTaskStageSummaries(taskIds)) {
+    const owner = taskById.get(stage.task_id);
+    if (owner && owner.current_stage_id === stage.id) {
+      byTask.set(stage.task_id, stage);
+    }
+  }
+  return byTask;
+}
+
+function projectTask(
+  row: TaskRow,
+  summary: boolean,
+  currentStage: TaskStageListSummary | null,
+): TaskDto | Record<string, unknown> {
   const dto = presentTask(row);
-  if (!summary) return dto;
+  const currentStageName = currentStage?.name ?? null;
+  const currentStageKind = currentStage?.kind ?? null;
+  if (!summary) {
+    return {
+      ...dto,
+      currentStageName,
+      currentStageKind,
+    };
+  }
   return {
     id: dto.id,
     projectId: dto.projectId,
@@ -274,6 +308,8 @@ function projectTask(row: TaskRow, summary: boolean): TaskDto | Record<string, u
     taskType: dto.taskType,
     workflowState: dto.workflowState,
     currentStageId: dto.currentStageId,
+    currentStageName,
+    currentStageKind,
     currentRunId: dto.currentRunId,
     templateId: dto.templateId,
     nextAction: dto.nextAction,
