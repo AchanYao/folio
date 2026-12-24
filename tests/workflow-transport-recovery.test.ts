@@ -2259,9 +2259,9 @@ describe("Paseo workflow transport recovery", () => {
     const fixture = await startAgentTask(desk);
     const run = desk.store.runs.getStageRun(fixture.runId)!;
     expect(desk.bridge.workflowConnectionState(fixture.connectionId)).toMatchObject({ phase: "connected", ready: true });
+    await desk.workspaceLabelSync.close();
+    await desk.workspaceTitleSync.close();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const scheduled = vi.spyOn(globalThis, "setTimeout");
-    const delays = () => scheduled.mock.calls.map((call) => call[1]).filter((ms): ms is number => typeof ms === "number" && ms >= 25);
     try {
       desk.session.rejectWait(new Error("Transport closed (code 1006)"));
       await vi.advanceTimersByTimeAsync(0);
@@ -2270,21 +2270,22 @@ describe("Paseo workflow transport recovery", () => {
       });
       const expected = [25, 50, 100, 200, 400, 800];
       for (const delay of expected) {
-        expect(delays().at(-1)).toBe(delay);
         expect(desk.session.pendingCheckCount()).toBe(0);
-        await vi.advanceTimersByTimeAsync(delay);
+        await vi.advanceTimersByTimeAsync(delay - 1);
+        expect(desk.session.pendingCheckCount()).toBe(0);
+        await vi.advanceTimersByTimeAsync(1);
         expect(desk.session.pendingCheckCount()).toBe(1);
         expect(desk.bridge.workflowConnectionState(fixture.connectionId).ready).toBe(true);
         desk.session.rejectCheck(new Error("Transport closed (code 1006)"));
         await vi.advanceTimersByTimeAsync(0);
       }
-      expect(delays().slice(0, expected.length)).toEqual(expected);
-      expect(delays().at(-1)).toBe(1600);
       expect(snapshot(fixture)).toMatchObject({
         currentRunId: fixture.runId, agentId: run.paseo_agent_id, task: ["blocked", "blocked"],
         run: ["running", null], creates: 1, checks: 0, waits: 0, tokens: 1,
       });
-      await vi.advanceTimersByTimeAsync(1600);
+      await vi.advanceTimersByTimeAsync(1599);
+      expect(desk.session.pendingCheckCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(1);
       expect(desk.session.pendingCheckCount()).toBe(1);
       desk.session.resolveCheck(sampleAgent({ id: run.paseo_agent_id!, status: "running" }));
       await vi.advanceTimersByTimeAsync(0);
@@ -2292,9 +2293,11 @@ describe("Paseo workflow transport recovery", () => {
         currentRunId: fixture.runId, agentId: run.paseo_agent_id, task: ["in_progress", "running"],
         run: ["running", null], blocker: null, slots: 1, tokens: 1, creates: 1, waits: 1, checks: 0,
       });
-      expect(delays().some((ms) => ms > 1600)).toBe(false);
+      const refreshesAfterRecovery = desk.session.refreshCalls;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(desk.session.pendingCheckCount()).toBe(0);
+      expect(desk.session.refreshCalls).toBe(refreshesAfterRecovery);
     } finally {
-      scheduled.mockRestore();
       vi.useRealTimers();
     }
   });
