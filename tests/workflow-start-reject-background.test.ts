@@ -774,6 +774,7 @@ describe("Scheduling and Rejections background failure isolation", () => {
           },
           auth: { revokeRunTokens: () => undefined },
           collaboration: { insertComment: () => undefined },
+          reviewBriefs: { supersedeLiveBriefsForStages: () => 0 },
           transaction: <T>(fn: () => T) => fn(),
         },
         host: {

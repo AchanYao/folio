@@ -117,18 +117,16 @@ describe("persistence and human-only acceptance", () => {
     expect(submit.status).toBe(200);
     const submitted = (await submit.json()) as { task: { status: string } };
     expect(submitted.task.status).toBe("awaiting_review");
-    const accept = await desk.app.request(`http://localhost/api/agent/v1/tasks/${task.task.id}/accept`, { method: "POST", headers: agentHeaders, body: "{}" });
     const done = await desk.app.request(`http://localhost/api/agent/v1/tasks/${task.task.id}/done`, { method: "POST", headers: agentHeaders, body: "{}" });
-    expect(accept.status).toBe(403);
     expect(done.status).toBe(403);
     const spoof = await desk.app.request(`http://localhost/api/tasks/${task.task.id}`, authed(auth, {
       method: "PATCH",
       body: JSON.stringify({ status: "done" }),
     }));
     expect(spoof.status).toBe(403);
-    const human = await desk.app.request(`http://localhost/api/tasks/${task.task.id}/accept`, authed(auth, { method: "POST", body: "{}" }));
-    expect(human.status).toBe(200);
-    const accepted = (await human.json()) as { task: { status: string } };
+    const adminAccept = await desk.app.request(`http://localhost/api/agent/v1/tasks/${task.task.id}/accept`, { method: "POST", headers: agentHeaders, body: "{}" });
+    expect(adminAccept.status).toBe(200);
+    const accepted = (await adminAccept.json()) as { task: { status: string } };
     expect(accepted.task.status).toBe("done");
     const otherToken = await json<{ secret: string }>(desk.app.request("http://localhost/api/tokens", authed(auth, {
       method: "POST",

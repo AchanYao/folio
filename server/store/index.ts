@@ -12,6 +12,7 @@ import { EventsStore } from "./events.js";
 import { InsightsStore } from "./insights.js";
 import { ModelSwitchStore } from "./model-switch.js";
 import { OutboundWebhooksStore } from "./outbound-webhooks.js";
+import { ReviewBriefsStore } from "./review-briefs.js";
 import { RolesStore } from "./roles.js";
 import { ScheduleImportsStore } from "./schedule-imports.js";
 import { SCHEDULING_SETTING_KEY, SettingsStore } from "./settings.js";
@@ -58,6 +59,7 @@ export class FolioStore {
   readonly insights: InsightsStore;
   readonly modelSwitch: ModelSwitchStore;
   readonly outboundWebhooks: OutboundWebhooksStore;
+  readonly reviewBriefs: ReviewBriefsStore;
   readonly shares: SharesStore;
   readonly setupProposals: SetupProposalsStore;
   readonly scheduleImports: ScheduleImportsStore;
@@ -101,6 +103,7 @@ export class FolioStore {
     this.audit = new AdminAuditStore(this.db);
     this.auth = new AuthStore(this.db);
     this.outboundWebhooks = new OutboundWebhooksStore(this.db);
+    this.reviewBriefs = new ReviewBriefsStore(this.db);
     this.connections = new ConnectionsStore(this.db, {
       transaction: (fn) => this.transaction(fn),
       reconcileConnectionObservations: (connectionId, agentIds) => {

@@ -445,10 +445,13 @@ function InboxRow({ item, now, onOpenTask, handled = false, departed = false, se
   const wait = formatWaitDuration(since, language, now);
   const stage = item.stageName?.trim();
   const legacyReviewer = item.waitingActor?.kind === "reviewer";
-  const actor = legacyReviewer ? null : item.waitingActor?.label?.trim();
-  const detail = legacyReviewer && item.reason === "awaiting_review"
-    ? t("detailPlainReview")
-    : item.detailByLanguage?.[language] ?? item.detail;
+  const briefBottomLine = item.briefSummary?.bottomLine?.trim();
+  const actor = legacyReviewer || briefBottomLine ? null : item.waitingActor?.label?.trim();
+  const detail = briefBottomLine
+    ? t("inboxBriefBottomLine", briefBottomLine)
+    : legacyReviewer && item.reason === "awaiting_review"
+      ? t("detailPlainReview")
+      : item.detailByLanguage?.[language] ?? item.detail;
   const stageActor = stage && actor && stage !== actor ? `${stage} · ${actor}` : stage || actor;
   const risk = item.rejectRisk;
   const riskLabel = risk?.level === "hard_limit"

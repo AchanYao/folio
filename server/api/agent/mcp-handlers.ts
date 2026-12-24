@@ -39,6 +39,7 @@ import { migrateTemplateTasks } from "../../domain/template-batch-migration.js";
 import { checkTemplatePrompts } from "../../domain/templates/prompt-check.js";
 import { drainTaskProjects } from "../../domain/stage-slot.js";
 import { presentSetupProposal, setupContext, submitSetupProposal } from "../../domain/setup-proposal.js";
+import { getTaskReviewBrief, submitReviewBrief } from "../../domain/review-briefs.js";
 import { listSetupHistory, readSetupHistorySession } from "../../domain/setup-history.js";
 import { createOrReuseSetupTask } from "../../domain/setup-task.js";
 import { dispatchContext } from "../../domain/task-dispatch-context.js";
@@ -137,7 +138,40 @@ export async function callTool(
   }
   if (name === "add_artifact") return addArtifact(opts.store, actor, taskIdOf(actor, args), args);
   if (name === "add_evidence") return addEvidenceForActor(opts.store, actor, taskIdOf(actor, args), args, opts.bridge.knownSecrets(), contextHeaders);
-  if (name === "deliver_stage") return { task: presentTask(await deliverForActor(opts.store, opts.engine, actor, taskIdOf(actor, args), args, deliveryResponse)) };
+  if (name === "submit_review_brief") {
+    const secrets = [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()];
+    return submitReviewBrief(opts.store, taskIdOf(actor, args), actor, args, secrets);
+  }
+  if (name === "get_review_brief") {
+    const taskId = taskIdOf(actor, args);
+    requireTaskAccess(opts.store, taskId, actor);
+    let briefId: string | undefined;
+    if (args.briefId !== undefined && args.briefId !== null && args.briefId !== "") {
+      if (typeof args.briefId !== "string" || !args.briefId.trim()) {
+        throw httpError(400, "bad_field", "review_brief.not_found");
+      }
+      briefId = args.briefId.trim();
+    }
+    let rev: number | undefined;
+    if (args.rev !== undefined && args.rev !== null) {
+      if (typeof args.rev !== "number" || !Number.isSafeInteger(args.rev) || args.rev < 1) {
+        throw httpError(400, "bad_field", "review_brief.bad_rev");
+      }
+      rev = args.rev;
+    }
+    let annotationFilter: "all" | "open" | "addressed" | undefined;
+    if (args.annotationFilter !== undefined && args.annotationFilter !== null && args.annotationFilter !== "") {
+      if (args.annotationFilter !== "all" && args.annotationFilter !== "open" && args.annotationFilter !== "addressed") {
+        throw httpError(400, "bad_field", "review_brief.bad_filter");
+      }
+      annotationFilter = args.annotationFilter;
+    }
+    return { brief: getTaskReviewBrief(opts.store, taskId, { briefId, rev, annotationFilter }) };
+  }
+  if (name === "deliver_stage") {
+    const secrets = [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()];
+    return { task: presentTask(await deliverForActor(opts.store, opts.engine, actor, taskIdOf(actor, args), args, deliveryResponse, secrets)) };
+  }
   if (name === "wait_for_task_events") return opts.engine.declareStageWait(taskIdOf(actor, args), workflowActor(actor), args);
   if (name === "spawn_child_tasks") return opts.engine.spawnChildTasks(taskIdOf(actor, args), workflowActor(actor), args);
   if (name === "patch_task_workflow" && actor.kind === "run") {

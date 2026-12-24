@@ -55,10 +55,12 @@ export function useTaskDetail({
   summaryRef.current = summary;
   const activityDirtyRef = useRef(false);
   const propertiesDirtyRef = useRef(false);
+  const briefDirtyRef = useRef(false);
   const postingRef = useRef(posting);
   postingRef.current = posting;
   const setActivityDirty = useCallback((dirty: boolean) => { activityDirtyRef.current = dirty; }, []);
   const setPropertiesDirty = useCallback((dirty: boolean) => { propertiesDirtyRef.current = dirty; }, []);
+  const setBriefDirty = useCallback((dirty: boolean) => { briefDirtyRef.current = dirty; }, []);
   const suppressWorkspace = useRef(false);
   const [workspaceHold, setWorkspaceHold] = useState(false);
   const backRef = useRef<HTMLButtonElement | null>(null);
@@ -157,6 +159,7 @@ export function useTaskDetail({
     if (switching) {
       activityDirtyRef.current = false;
       propertiesDirtyRef.current = false;
+      briefDirtyRef.current = false;
       setError(null);
       setTab("activity");
       setSummary("");
@@ -229,7 +232,7 @@ export function useTaskDetail({
     const draft = draftRef.current;
     const rejectDirty = Boolean(draft && draft !== "stale" && draft.reason.trim().length > 0);
     const summaryDirty = summaryRef.current.trim().length > 0;
-    const dirty = rejectDirty || summaryDirty || activityDirtyRef.current || propertiesDirtyRef.current || inFlightRef.current;
+    const dirty = rejectDirty || summaryDirty || activityDirtyRef.current || propertiesDirtyRef.current || briefDirtyRef.current || inFlightRef.current;
     if (dirty) {
       leaveReturnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setPendingLeave(() => action);
@@ -408,6 +411,7 @@ export function useTaskDetail({
     guardAction,
     setActivityDirty,
     setPropertiesDirty,
+    setBriefDirty,
     workspaceHold,
     backRef,
     closeRef,

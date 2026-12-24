@@ -48,6 +48,25 @@ export type RejectionsHost = {
 
 export type RejectionsDeps = { store: FolioStore; host: RejectionsHost };
 
+export type RejectStageInput = {
+  reason: string;
+  nextAction?: string;
+  expectedRunId?: string | null;
+  expectedUnreconciled?: boolean;
+  candidateIndex?: number;
+  commentBody?: string;
+  internalBriefId?: string | null;
+  commentStageRunId?: string | null;
+  skipSupersedeStageId?: string | null;
+};
+
+export type PreparedRejectFollowUp = {
+  projectId: string;
+  comment: CommentRow;
+  rejectedRunId: string | null;
+  prepared: StageMaterial | null;
+};
+
 export class Rejections {
   constructor(private readonly deps: RejectionsDeps) {}
 
@@ -59,12 +78,12 @@ export class Rejections {
     return this.deps.host;
   }
 
-  async rejectStage(
+  rejectStageInTx(
     taskId: string,
     targetStageId: string,
     actor: WorkflowActor,
-    input: { reason: string; nextAction?: string; expectedRunId?: string | null; expectedUnreconciled?: boolean; candidateIndex?: number },
-  ): Promise<void> {
+    input: RejectStageInput,
+  ): PreparedRejectFollowUp {
     if (actor.kind !== "human" && actor.allowWorkflowAdmin !== true) {
       throw httpError(403, "forbidden", "workflow.reject_human_only");
     }
@@ -87,18 +106,19 @@ export class Rejections {
     assertPaseoAction(pointed, actor);
     const run = pointed && pointed.task_stage_id === current.id && OPEN_RUN_STATUS[pointed.status] === true ? pointed : null;
     const now = this.host.stamp();
-    const comment = {
+    const comment: CommentRow & { actor_type: "human" | "agent" } = {
       id: newId("cmt"),
       task_id: taskId,
-      stage_run_id: run?.id ?? null,
+      stage_run_id: input.commentStageRunId !== undefined ? input.commentStageRunId : (run?.id ?? null),
       actor_type: actor.kind === "agent" ? "agent" as const : "human" as const,
       actor_name: actor.name,
-      body: reason,
+      body: input.commentBody ?? reason,
       created_at: now,
       kind: "review" as const,
       status: null,
       scope: "stage" as const,
       scope_stage_id: current.id,
+      ...(input.internalBriefId ? { internal_brief_id: input.internalBriefId } : {}),
     };
     const prepared = store.transaction(() => {
       const freshTask = store.tasks.getTask(taskId);
@@ -126,6 +146,10 @@ export class Rejections {
         throw httpError(409, "stale_reject_context", "workflow.reject_context_stale");
       }
       store.workflow.cancelActiveStageWaits(taskId, now);
+      const resetStageIds = store.workflow.listTaskStages(taskId)
+        .filter((stage) => stage.position >= freshTarget.position && stage.id !== input.skipSupersedeStageId)
+        .map((stage) => stage.id);
+      store.reviewBriefs.supersedeLiveBriefsForStages(taskId, resetStageIds, now, actor.name);
       if (run) {
         this.host.captureCachedUsage(run);
         store.auth.revokeRunTokens(run.id, now);
@@ -163,9 +187,23 @@ export class Rejections {
       reconcileInboxNotificationTasks(store, [taskId], { now });
       return prepared;
     });
-    publishComment(comment);
-    if (run) this.host.forgetRun(run.id);
-    this.settleBackground(task.project_id, prepared);
+    return { projectId: task.project_id, comment, rejectedRunId: run?.id ?? null, prepared };
+  }
+
+  settleReject(follow: PreparedRejectFollowUp): void {
+    publishComment(follow.comment);
+    if (follow.rejectedRunId) this.host.forgetRun(follow.rejectedRunId);
+    this.settleBackground(follow.projectId, follow.prepared);
+  }
+
+  async rejectStage(
+    taskId: string,
+    targetStageId: string,
+    actor: WorkflowActor,
+    input: RejectStageInput,
+  ): Promise<void> {
+    const follow = this.rejectStageInTx(taskId, targetStageId, actor, input);
+    this.settleReject(follow);
   }
 
   async rejectByRunToken(
@@ -246,6 +284,10 @@ export class Rejections {
         return { kind: "parked" as const, comment: parked, prepared: null };
       }
       store.workflow.cancelActiveStageWaits(task.id, now);
+      const resetStageIds = store.workflow.listTaskStages(task.id)
+        .filter((item) => item.position >= target.position)
+        .map((item) => item.id);
+      store.reviewBriefs.supersedeLiveBriefsForStages(task.id, resetStageIds, now, actor.name);
       const comment = {
         id: newId("cmt"),
         task_id: task.id,

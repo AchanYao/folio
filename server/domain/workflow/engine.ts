@@ -36,7 +36,8 @@ import { Rejections } from "./rejections.js";
 import {
   assertCanDeliver,
   assertExpectedRun,
-  assertSetupProposalSettled,
+  assertPaseoAction,
+  assertStageDecisionGates,
   assertStageRunAligned,
   humanBlockHeld,
   markWaiting,
@@ -477,7 +478,7 @@ export class WorkflowEngine {
     };
   }
 
-  async deliverStage(taskId: string, stageRunId: string, actor: WorkflowActor, input: { summary: string; nextAction?: string; responseFinished?: Promise<boolean> }): Promise<void> {
+  async deliverStage(taskId: string, stageRunId: string, actor: WorkflowActor, input: { summary: string; nextAction?: string; responseFinished?: Promise<boolean>; onDeliveredInTx?: (ctx: { task: TaskRow; run: StageRunRow; stage: import("../../store/workflow.js").TaskStageRow; now: string }) => void }): Promise<void> {
     const task = requireTask(this.store, taskId);
     assertTaskNotClosed(task);
     const run = this.store.runs.getStageRun(stageRunId);
@@ -500,7 +501,7 @@ export class WorkflowEngine {
       return;
     }
     const advance = stage.kind === "delay" ? Boolean(next) : stage.auto_advance === 1 || passesHumanGate;
-    const follow = this.flows.delivery.commit(task, run, stage, next ?? null, advance, actor, input.summary.trim(), input.nextAction ?? "");
+    const follow = this.flows.delivery.commit(task, run, stage, next ?? null, advance, actor, input.summary.trim(), input.nextAction ?? "", { onDeliveredInTx: input.onDeliveredInTx });
     this.flows.delivery.settle(follow, input.responseFinished);
   }
 
@@ -540,15 +541,20 @@ export class WorkflowEngine {
   }
 
   async acceptTask(taskId: string, actor: WorkflowActor, expectedRunId: string | null): Promise<void> {
-    if (actor.kind !== "human") throw httpError(403, "human_accept_required", "workflow.accept_human_only");
-    assertSetupProposalSettled(this.store, taskId);
+    if (actor.kind !== "human" && (actor.kind !== "agent" || actor.allowWorkflowAdmin !== true || actor.stageRunId)) {
+      throw httpError(403, "human_accept_required", "workflow.accept_human_only");
+    }
+    const task = requireTask(this.store, taskId);
+    assertPaseoAction(task.current_run_id ? this.store.runs.getStageRun(task.current_run_id) : null, actor);
+    assertStageDecisionGates(this.store, taskId);
     this.flows.delivery.completeWorkflowTask(taskId, actor, { expectedRunId });
   }
 
   async approveStage(taskId: string, stageId: string, actor: WorkflowActor, input: { summary: string; nextAction?: string; expectedRunId?: string | null }): Promise<void> {
     const task = requireTask(this.store, taskId);
     assertTaskNotClosed(task);
-    assertSetupProposalSettled(this.store, taskId);
+    assertPaseoAction(task.current_run_id ? this.store.runs.getStageRun(task.current_run_id) : null, actor);
+    assertStageDecisionGates(this.store, taskId, stageId);
     assertExpectedRun(task, input.expectedRunId);
     const stage = this.store.workflow.getActiveTaskStage(stageId);
     if (!stage || stage.task_id !== taskId) throw httpError(404, "not_found", "stage.not_found");
@@ -650,21 +656,15 @@ export class WorkflowEngine {
     return this.flows.content.updateTaskContentByRun(actor, body);
   }
 
+  briefDecisionFlows(): { delivery: DeliveryCommit; rejections: Rejections; stamp: () => string } { return { delivery: this.flows.delivery, rejections: this.flows.rejections, stamp: () => this.stamp() }; }
+
   async evaluateBlockedDependents(sourceTaskId: string): Promise<void> {
     return this.flows.scheduling.evaluateBlockedDependents(sourceTaskId);
   }
 
-  dependentTaskIds(sourceTaskId: string): string[] {
-    return this.flows.scheduling.dependentTaskIds(sourceTaskId);
-  }
-
-  async wakeTasks(taskIds: string[]): Promise<void> {
-    return this.flows.scheduling.wakeTasks(taskIds);
-  }
-
-  async drainWaitingSlots(projectId: string, options?: { deferRemote?: boolean }): Promise<void> {
-    return this.flows.scheduling.drainWaitingSlots(projectId, options);
-  }
+  dependentTaskIds(sourceTaskId: string): string[] { return this.flows.scheduling.dependentTaskIds(sourceTaskId); }
+  async wakeTasks(taskIds: string[]): Promise<void> { return this.flows.scheduling.wakeTasks(taskIds); }
+  async drainWaitingSlots(projectId: string, options?: { deferRemote?: boolean }): Promise<void> { return this.flows.scheduling.drainWaitingSlots(projectId, options); }
 
   settleAcceptedTask(taskId: string, projectId: string): void {
     this.track((async () => {

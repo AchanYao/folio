@@ -157,12 +157,14 @@ export function presentShareView(task: TaskRow, stages: TaskStageRow[], runs: St
     stages: stageViews,
   };
   if (includeComments) {
-    view.comments = comments.map((comment): ShareCommentView => ({
-      actorType: comment.actor_type,
-      actorName: comment.actor_name,
-      body: comment.body,
-      createdAt: comment.created_at,
-    }));
+    view.comments = comments
+      .filter((comment) => !comment.internal_brief_id)
+      .map((comment): ShareCommentView => ({
+        actorType: comment.actor_type,
+        actorName: comment.actor_name,
+        body: comment.body,
+        createdAt: comment.created_at,
+      }));
   }
   return view;
 }

@@ -9,6 +9,7 @@ import { hostErrors } from "../shared/errors/host.js";
 import { httpErrors } from "../shared/errors/http.js";
 import { paseoErrors } from "../shared/errors/paseo.js";
 import { projectErrors } from "../shared/errors/project.js";
+import { reviewBriefErrors } from "../shared/errors/review-brief.js";
 import { roleErrors } from "../shared/errors/role.js";
 import { scheduleErrors } from "../shared/errors/schedule.js";
 import { serviceErrors } from "../shared/errors/service.js";
@@ -29,6 +30,7 @@ const shards: Record<string, Record<string, ErrorEntry>> = {
   event: eventErrors,
   connection: connectionErrors,
   project: projectErrors,
+  reviewBrief: reviewBriefErrors,
   role: roleErrors,
   workflow: workflowErrors,
   template: templateErrors,

@@ -125,4 +125,5 @@ export const overviewMessages = messageCatalog({
   inboxLoadEarlier: ["加载更早记录（还有 {0} 条）", "Load earlier records ({0} more)"],
   inboxDecisionHold: ["正在打开下一条，请稍候再操作。", "Opening the next item. Wait before acting."],
   inboxBackToList: ["返回收件箱", "Back to inbox"],
+  inboxBriefBottomLine: ["核心结论：{0}", "Bottom line: {0}"],
 });

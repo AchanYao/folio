@@ -101,6 +101,7 @@ export class Closure {
       }
       store.auth.revokeTaskRunTokens(taskId, now);
       store.workflow.cancelActiveStageWaits(taskId, now);
+      store.reviewBriefs.supersedeAllLiveBriefsForTask(taskId, now, actor.name);
       const stage = task.current_stage_id ? store.workflow.getActiveTaskStage(task.current_stage_id) : null;
       if (stage?.status === "active") store.workflow.updateTaskStage(stage.id, { status: "skipped", updated_at: now });
       store.tasks.updateTask(taskId, {

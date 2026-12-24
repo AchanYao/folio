@@ -6,6 +6,8 @@ import type { TaskRow } from "../../store/tasks.js";
 import type { CommentRow } from "../../store/collaboration.js";
 import { rejectLimitGuidance } from "../../domain/reject-guidance.js";
 import { buildChecklist, evidenceSummary, insertEvidence, listEvidence } from "../../domain/acceptance.js";
+import { parseInformationalDeliveryBrief, recordInformationalDeliveryBriefInTx } from "../../domain/review-briefs.js";
+import { buildStageContextReviewBrief } from "../../domain/review-brief-validation.js";
 import { setupProposalSummary } from "../../domain/setup-proposal.js";
 import { pageAscending, previewText, PROMPT_HISTORY_LIMIT } from "../../domain/task-history.js";
 import type { WorkflowEngine } from "../../domain/workflow/engine.js";
@@ -172,6 +174,7 @@ function buildStageContext(
     : null;
   const evSummary = evidenceSummary(store, task.id);
   const stageRoleName = stage?.role_id ? store.roles.getRole(stage.role_id)?.name ?? null : null;
+  const reviewBrief = buildStageContextReviewBrief(store, task.id, stageId);
   return {
     task: {
       id: task.id, projectId: task.project_id, projectName: task.project_name ?? "", title: task.title,
@@ -240,6 +243,7 @@ function buildStageContext(
       availableActions: workflowAvailableActions(store, actor, task),
     },
     setupProposal: setupProposalSummary(store.setupProposals.latestSetupProposal(task.id)),
+    reviewBrief,
     rejection: run?.rejection_json ? JSON.parse(run.rejection_json) as StageRejection : null,
     handoff,
     commentContext: buildStageCommentContext(store, task.id, stageId),
@@ -247,6 +251,7 @@ function buildStageContext(
     evidenceSummary: evSummary,
     readMore: {
       comments: "get_task_comments", runs: "get_stage_runs", linkedTask: "get_linked_task",
+      ...(reviewBrief ? { brief: "get_review_brief" } : {}),
       ...(evSummary.total > 0 ? { evidences: "Use mode=full or GET /api/agent/v1/tasks/{taskId}/evidences to read evidence." } : {}),
       ...(attachmentsReadMore ? { attachments: attachmentsReadMore } : {}),
       ...(hasOmittedFields ? { omitted: "Re-read omitted prompt or task body fields with includeOmitted=true (mode=stage) or mode=full." } : {}),
@@ -262,7 +267,8 @@ function buildStageContext(
 function buildTaskContext(store: FolioStore, task: TaskRow, full: boolean, actor: FolioActor, linkedFrom?: { taskId: string; allowEvidence: boolean }) {
   const taskId = task.id;
   const source = task.external_source_id ? store.events.getEventSource(task.external_source_id) : null;
-  const commentRows = store.collaboration.listComments(taskId);
+  const allCommentRows = store.collaboration.listComments(taskId);
+  const commentRows = linkedFrom ? allCommentRows.filter((row) => !row.internal_brief_id) : allCommentRows;
   const runRows = store.runs.listStageRuns(taskId);
   const stages = store.workflow.listTaskStages(taskId);
   const comments = selectContextComments(commentRows, PROMPT_HISTORY_LIMIT).map((row) => commentView(store, row, false));
@@ -636,6 +642,7 @@ export async function deliverForActor(
   taskId: string,
   body: Record<string, unknown>,
   responseFinished?: Promise<boolean>,
+  knownSecrets: readonly string[] = [],
 ): Promise<TaskRow> {
   const task = requireTaskAccess(store, taskId, actor);
   const summary = body.summary === undefined ? "" : text(body.summary, "交付摘要", 0, 20000);
@@ -645,11 +652,19 @@ export async function deliverForActor(
   const requested = typeof body.stageRunId === "string" && body.stageRunId.trim() ? body.stageRunId.trim() : undefined;
   if (actor.kind === "run") {
     if (requested && requested !== actor.stageRunId) throw httpError(403, "forbidden", "agent.stage_token_deliver");
-    await engine.deliverStage(task.id, actor.stageRunId, { kind: "agent", name: actor.name, stageRunId: actor.stageRunId, tokenId: actor.tokenId }, { summary, nextAction, responseFinished });
+    const run = store.runs.getStageRun(actor.stageRunId);
+    const stage = run ? store.workflow.getTaskStage(run.task_stage_id) : null;
+    const parsedBrief = body.brief === undefined ? null : parseInformationalDeliveryBrief(body.brief, task, stage, knownSecrets);
+    await engine.deliverStage(task.id, actor.stageRunId, { kind: "agent", name: actor.name, stageRunId: actor.stageRunId, tokenId: actor.tokenId }, {
+      summary, nextAction, responseFinished,
+      ...(parsedBrief ? { onDeliveredInTx: (ctx) => { recordInformationalDeliveryBriefInTx(store, ctx, { type: "agent", name: actor.name }, parsedBrief); } } : {}),
+    });
     return store.tasks.getTask(task.id) ?? task;
   }
   const run = requested ? store.runs.getStageRun(requested) : activeRun(store, task.id);
   if (!run || run.task_id !== task.id) throw httpError(404, "not_found", "stage_run.not_found");
+  const stage = store.workflow.getTaskStage(run.task_stage_id);
+  const parsedBrief = body.brief === undefined ? null : parseInformationalDeliveryBrief(body.brief, task, stage, knownSecrets);
   try {
     await engine.deliverStage(task.id, run.id, {
       kind: "agent",
@@ -657,7 +672,10 @@ export async function deliverForActor(
       stageRunId: run.id,
       allowWorkflowAdmin: true,
       allowHumanStage: actor.canApproveHumanStages,
-    }, { summary, nextAction, responseFinished });
+    }, {
+      summary, nextAction, responseFinished,
+      ...(parsedBrief ? { onDeliveredInTx: (ctx) => { recordInformationalDeliveryBriefInTx(store, ctx, { type: "agent", name: actor.name }, parsedBrief); } } : {}),
+    });
   } catch (error) {
     if (requested && task.current_run_id === run.id && error instanceof HttpError && error.code === "paseo_unreachable") {
       engine.noteOutageDeliveryBlocked(run.id);

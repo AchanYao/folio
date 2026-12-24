@@ -29,6 +29,7 @@ import { parseConnectionListQuery, presentAgentConnections } from "./connections
 import { queryAgentSchedules, queryAgentTasks, queryAgentTemplates } from "./list-projection.js";
 import { mountAgentDispatchRoutes } from "./dispatch-routes.js";
 import { mountAgentInsightsRoutes, parseAgentProjectsIncludeArchived } from "./insights.js";
+import { mountAgentReviewBriefRoutes, presentAgentTaskDetailExtensions } from "./review-brief-routes.js";
 import { mountAgentRoleRoutes } from "./roles-routes.js";
 import { mountModelSwitchRoutes } from "../shared/model-switch.js";
 import { readSchedulingSettings, saveSchedulingSettings } from "../../scheduling-settings.js";
@@ -247,7 +248,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   app.get("/api/agent/v1/tasks/:id", (c) => {
     const actor = actorOf(c);
     const task = requireTaskAccess(opts.store, c.req.param("id"), actor);
-    return c.json(taskDetail(opts.store, task.id));
+    return c.json(taskDetail(opts, task.id));
   });
 
   app.post("/api/agent/v1/tasks/:id/comments", async (c) => {
@@ -314,7 +315,8 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const actor = actorOf(c);
     const body = await readJson(c);
     recheckRun(opts.store, actor);
-    const task = await deliverForActor(opts.store, opts.engine, actor, c.req.param("id"), body, responseFinished(c.env));
+    const secrets = [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()];
+    const task = await deliverForActor(opts.store, opts.engine, actor, c.req.param("id"), body, responseFinished(c.env), secrets);
     return c.json({ task: presentTask(task) });
   });
 
@@ -439,16 +441,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     return c.json({ task: presentTask(opts.store.tasks.getTask(taskId)!) });
   });
 
-  app.post("/api/agent/v1/tasks/:id/accept", (c) => {
-    const actor = actorOf(c);
-    if (actor.kind === "agent") {
-      const runId = opts.store.tasks.getTask(c.req.param("id"))?.current_run_id;
-      if (runId && opts.store.runs.getStageRun(runId)?.paseo_unreachable_at) {
-        throw httpError(409, "paseo_unreachable", "paseo.unreachable");
-      }
-    }
-    throw httpError(403, "human_accept_required", "agent.accept_human_only");
-  });
+  mountAgentReviewBriefRoutes(app, opts);
 
   app.post("/api/agent/v1/tasks/:id/done", (c) => {
     actorOf(c);
@@ -722,17 +715,21 @@ function requireAdmin<E extends { Variables: FolioVariables }>(c: Context<E>, er
   return actor;
 }
 
-function taskDetail(store: FolioStore, id: string) {
+function taskDetail(opts: AgentApiOptions, id: string) {
+  const store = opts.store;
   const task = store.tasks.getTask(id);
   if (!task) throw httpError(404, "not_found", "task.not_found");
   const evidences = listEvidence(store, id);
   const stages = store.workflow.listTaskStages(id);
   const archivedStages = store.workflow.listArchivedTaskStages(id);
   const runs = store.runs.listStageRuns(id);
+  const currentRun = runs.find((run) => run.id === task.current_run_id) ?? null;
+  const currentStage = stages.find((stage) => stage.id === task.current_stage_id) ?? null;
   const linkRows = store.tasks.listTaskLinks(id);
   const roleNames = store.roles.listRoleNamesByIds([...stages, ...archivedStages].map((stage) => stage.role_id));
   return {
     task: presentTask(task),
+    ...presentAgentTaskDetailExtensions(opts, task, stages, currentStage, currentRun),
     evidences,
     acceptanceChecklist: buildChecklist(store, task, evidences),
     costSummary: summarizeTaskCost(task, runs, [...stages, ...archivedStages], new Date()),

@@ -15,6 +15,7 @@ import { mountHumanOutboundWebhooksApi } from "./api/human/outbound-webhooks.js"
 import { mountHumanLinksApi } from "./api/human/links.js";
 import { mountHumanModelSwitchApi } from "./api/human/model-switch.js";
 import { mountHumanProjectsApi } from "./api/human/projects.js";
+import { mountHumanReviewBriefsApi } from "./api/human/review-briefs.js";
 import { mountHumanRolesApi } from "./api/human/roles.js";
 import { mountHumanSchedulesApi } from "./api/human/schedules.js";
 import { mountHumanSettingsApi } from "./api/human/settings.js";
@@ -86,7 +87,13 @@ export function createApp(opts: FolioAppOptions): Hono<AppEnv> {
 
   const appVersion = opts.appVersion ?? readAppVersion();
 
-  app.get("/health", (c) => c.json({ ok: true, demo: opts.demo, sdk: opts.sdkVersion, version: appVersion }));
+  app.get("/health", (c) => c.json({
+    ok: true,
+    demo: opts.demo,
+    sdk: opts.sdkVersion,
+    version: appVersion,
+    capabilities: { reviewBriefs: 1, adminAccept: true },
+  }));
 
   app.get("/api/meta", (c) =>
     c.json({
@@ -107,6 +114,7 @@ export function createApp(opts: FolioAppOptions): Hono<AppEnv> {
   mountHumanProjectsApi(app, opts);
   mountHumanInsightsApi(app, opts);
   mountHumanTasksApi(app, opts, waitTimeoutMs);
+  mountHumanReviewBriefsApi(app, opts);
   mountHumanTaskTypesApi(app, opts);
   mountHumanWorkflowApi(app, opts);
   mountHumanTemplatesApi(app, opts);

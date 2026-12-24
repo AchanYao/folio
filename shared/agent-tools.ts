@@ -12,6 +12,8 @@ export const STAGE_TOOLS = [
   "update_comment_status",
   "add_artifact",
   "add_evidence",
+  "submit_review_brief",
+  "get_review_brief",
   "deliver_stage",
   "wait_for_task_events",
 ] as const;

@@ -9,6 +9,7 @@ import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import type { WorkflowArchive } from "../workflow-archive.js";
 import type { CreationFlow } from "./creation.js";
 import {
+  assertNoBlockingReviewBrief,
   assertPaseoAction,
   ownUnreachableRun,
   requireTask,
@@ -62,6 +63,16 @@ export type CompleteWorkflowInput = {
   stageRunId?: string;
   expectedRunId?: string | null;
   responseFinished?: Promise<boolean>;
+  bypassReviewBriefGate?: boolean;
+  onDeliveredInTx?: (ctx: { task: TaskRow; run: StageRunRow; stage: TaskStageRow; now: string }) => void;
+};
+
+export type CompleteWorkflowFollowUp = {
+  taskId: string;
+  projectId: string;
+  now: string;
+  completionId: string;
+  emittedStage: { stageRunId: string; summary: string } | null;
 };
 
 export type DeliveryCommitDeps = {
@@ -83,6 +94,10 @@ export class DeliveryCommit {
     actor: WorkflowActor,
     summary: string,
     nextAction: string,
+    options?: {
+      bypassReviewBriefGate?: boolean;
+      onDeliveredInTx?: (ctx: { task: TaskRow; run: StageRunRow; stage: TaskStageRow; now: string }) => void;
+    },
   ): DeliveryFollowUp {
     const { store, host } = this.deps;
     this.deps.creation.adoptCachedSpawn(run.id);
@@ -101,6 +116,9 @@ export class DeliveryCommit {
         }
       }
       assertTaskNotClosed(freshTask);
+      if (!options?.bypassReviewBriefGate) {
+        assertNoBlockingReviewBrief(store, freshTask.id, stage.id);
+      }
       host.assertCanDeliver(freshRun, actor);
       // 末段停靠要在写入和 forgetRun 之前拒绝。事务回滚盖不住内存里的跟踪。
       const ownOutageDelivery = ownUnreachableRun(freshRun, actor) && !store.collaboration.humanBlockMarked(task.id);
@@ -120,6 +138,7 @@ export class DeliveryCommit {
       });
       store.auth.revokeRunTokens(freshRun.id, now);
       store.workflow.updateTaskStage(stage.id, { status: "delivered", updated_at: now });
+      options?.onDeliveredInTx?.({ task: freshTask, run: freshRun, stage, now });
       host.activity(task.id, actor, "stage_delivered", `${stage.name} 已交付。${summary ? ` ${summary}` : ""}`.trim());
       store.workflow.appendTaskEvent({
         type: "stage.delivered",
@@ -130,7 +149,6 @@ export class DeliveryCommit {
         at: now,
         payload: { stageName: stage.name, summary },
       });
-      host.forgetRun(freshRun.id);
       store.events.markLaunchingEventsStarted(task.id, "started");
       let launch: DeliveryFollowUp["launch"] = null;
       let dueDelayRunId: string | null = null;
@@ -177,12 +195,12 @@ export class DeliveryCommit {
   // straight to done/completed, and an explicit human acceptance lands here too.
   // Every terminal write, the token revocation and the stage event are one
   // transaction; archive, dependents and slots run after it commits.
-  completeWorkflowTask(
+  completeWorkflowTaskInTx(
     taskId: string,
     actor: WorkflowActor,
     input: CompleteWorkflowInput,
-  ): void {
-    const { store, archive, host } = this.deps;
+  ): CompleteWorkflowFollowUp {
+    const { store, host } = this.deps;
     const task = requireTask(store, taskId);
     assertTaskNotClosed(task);
     if (!store.workflow.taskHasStages(taskId)) throw httpError(400, "no_stages", "workflow.no_stages");
@@ -202,6 +220,9 @@ export class DeliveryCommit {
         throw httpError(409, "stale_run", "workflow.run_not_current");
       }
       assertPaseoAction(freshTask.current_run_id ? store.runs.getStageRun(freshTask.current_run_id) : null, actor);
+      if (!input.bypassReviewBriefGate) {
+        assertNoBlockingReviewBrief(store, freshTask.id, freshTask.current_stage_id);
+      }
       const close = resolveWorkflowClose(store, freshTask, store.workflow.listTaskStages(taskId), { stageRunId: input.stageRunId, actor });
       if (close.kind !== "ready") {
         if (close.kind === "workflow_blocked") {
@@ -234,7 +255,7 @@ export class DeliveryCommit {
         });
         host.advanceTurnGeneration(candidate.id);
         store.workflow.updateTaskStage(last.id, { status: "delivered", updated_at: now });
-        host.forgetRun(candidate.id);
+        input.onDeliveredInTx?.({ task: freshTask, run: candidate, stage: last, now });
         host.activity(taskId, actor, "stage_delivered", `${last.name} 已交付。${summary ? ` ${summary}` : ""}`.trim());
         store.workflow.appendTaskEvent({
           type: "stage.delivered",
@@ -274,25 +295,41 @@ export class DeliveryCommit {
       reconcileInboxNotificationTasks(store, [taskId], { now });
       return id;
     });
-    if (emitted.stage) {
-      emitFolioEvent({ type: "stage_delivered", taskId, stageRunId: emitted.stage.stageRunId, at: now, payload: { summary: emitted.stage.summary } });
+    return { taskId, projectId: task.project_id, now, completionId, emittedStage: emitted.stage };
+  }
+
+  settleCompletion(follow: CompleteWorkflowFollowUp, responseFinished?: Promise<boolean>): void {
+    const { archive, host } = this.deps;
+    if (follow.emittedStage) {
+      host.forgetRun(follow.emittedStage.stageRunId);
+      emitFolioEvent({ type: "stage_delivered", taskId: follow.taskId, stageRunId: follow.emittedStage.stageRunId, at: follow.now, payload: { summary: follow.emittedStage.summary } });
     }
-    emitFolioEvent({ type: "workflow.completed", taskId, at: now });
-    archive.enqueue(taskId, emitted.stage?.stageRunId ?? null, completionId, input.responseFinished);
+    emitFolioEvent({ type: "workflow.completed", taskId: follow.taskId, at: follow.now });
+    archive.enqueue(follow.taskId, follow.emittedStage?.stageRunId ?? null, follow.completionId, responseFinished);
     const followUp = async () => {
       if (host.stopped()) return;
-      await host.evaluateBlockedDependents(taskId);
+      await host.evaluateBlockedDependents(follow.taskId);
       if (host.stopped()) return;
       await host.flushReadyWaits();
       if (host.stopped()) return;
-      await host.drainWaitingSlots(task.project_id);
+      await host.drainWaitingSlots(follow.projectId);
     };
     host.track(followUp());
+  }
+
+  completeWorkflowTask(
+    taskId: string,
+    actor: WorkflowActor,
+    input: CompleteWorkflowInput,
+  ): void {
+    const follow = this.completeWorkflowTaskInTx(taskId, actor, input);
+    this.settleCompletion(follow, input.responseFinished);
   }
 
   settle(follow: DeliveryFollowUp, responseFinished?: Promise<boolean>): void {
     const { store, archive, creation, host } = this.deps;
     if (follow.stageEvent) {
+      host.forgetRun(follow.stageEvent.stageRunId);
       emitFolioEvent({
         type: "stage_delivered",
         taskId: follow.taskId,

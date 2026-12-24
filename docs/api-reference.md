@@ -9,7 +9,7 @@ This index summarizes Folio's external interfaces for integrations, automation, 
 - **Human Web API (`/api/*`, excluding `/api/agent/*` and `/api/hooks/*`)**: Authenticated via HttpOnly `folio_session` cookie. Mutating requests also require `x-desk-csrf` and a same-host `Origin` header. Language negotiation uses `x-folio-language` (`en` or `zh-CN`).
 - **Agent API (`/api/agent/v1/*`)**: Accepts `Authorization: Bearer <token>` only (never session cookies). All agent REST and MCP schemas and responses are standardized in English.
   - **Stage token (`folio_run_...`)**: Scoped to one open stage run (`STAGE_TOOLS` plus any conditional capabilities enabled on that stage).
-  - **Admin client token (`desk_...`)**: Global management scope across `/api/agent/v1/*` and `POST /api/agent/v1/mcp`, including approving `human_only` stages. Cannot read secrets, change site passphrases, or accept/complete tasks without a workflow.
+  - **Admin client token (`desk_...`)**: Global management scope across `/api/agent/v1/*` and `POST /api/agent/v1/mcp`, including approving `human_only` stages, deciding structured review briefs (`POST /api/agent/v1/tasks/:id/briefs/:briefId/decide`), and accepting/rejecting unstaged tasks as well as accepting delivered `auto_advance=0` final workflow stages over REST (`POST /api/agent/v1/tasks/:id/accept`, `POST /api/agent/v1/tasks/:id/reject-unstaged`, without exposing `accept_task` in MCP). Cannot read secrets, change site passphrases, or call `POST /api/agent/v1/tasks/:id/done`.
 - **Read-only task progress share links**: Public `/share#<token>` links pass the token in the `X-Folio-Share-Token` request header (never in query parameters) when calling `GET /api/share`.
 - **Host allowlist**: Requests must arrive on loopback (`127.0.0.1`, `localhost`, `::1`) or a hostname explicitly listed in `DESK_ALLOWED_HOSTS` (wildcard `*` is forbidden).
 
@@ -17,7 +17,7 @@ This index summarizes Folio's external interfaces for integrations, automation, 
 
 | Method & Path | Auth | Key fields |
 | --- | --- | --- |
-| `GET /health` | None | `ok`, `demo`, `sdk`, `version` (running Folio version from `package.json`) |
+| `GET /health` | None | `ok`, `demo`, `sdk`, `version` (running Folio version from `package.json`), `capabilities` (`reviewBriefs`, `adminAccept`) |
 | `GET /api/meta` | None | `name`, `demo`, `authRequired`, `dataDirName`, `appVersion`, `sdkVersion`, `sdkPin`, `sdkOk`, `suggestedUrl` |
 
 ## Agent MCP
@@ -34,7 +34,7 @@ This index summarizes Folio's external interfaces for integrations, automation, 
 
 | Group | Tools |
 | --- | --- |
-| Stage base (`STAGE_TOOLS`) | `get_task_context`, `get_task_comments`, `get_stage_runs`, `get_linked_task`, `add_comment`, `update_comment_status`, `add_artifact`, `add_evidence`, `deliver_stage`, `wait_for_task_events` |
+| Stage base (`STAGE_TOOLS`) | `get_task_context`, `get_task_comments`, `get_stage_runs`, `get_linked_task`, `add_comment`, `update_comment_status`, `add_artifact`, `add_evidence`, `submit_review_brief`, `get_review_brief`, `deliver_stage`, `wait_for_task_events` |
 | Conditional stage tools | `reject_stage` (when an earlier stage exists), `update_task` (when `allowAgentEditTask` is enabled), `spawn_child_tasks` (when `allowAgentSpawnTasks` is enabled), `patch_task_workflow` (when `allowAgentEditFutureStages` is enabled) |
 | Setup (`SETUP_TOOLS`) | `get_setup_context`, `list_setup_history`, `read_setup_history_session`, `submit_setup_proposal` |
 | Dispatch (`DISPATCH_TOOLS`) | `get_dispatch_context`, `dispatch_task` |
@@ -54,7 +54,8 @@ Proxies `tools/list` and `tools/call` to `POST /api/agent/v1/mcp` and exposes th
 | --- | --- | --- |
 | Tasks & context | `GET /tasks`, `POST /tasks`, `GET /tasks/:id`, `PATCH /tasks/:id`, `DELETE /tasks/:id`, `GET /tasks/:id/context` (`mode=stage\|full`, `includeOmitted=true`), `GET /tasks/:id/linked/:linkedTaskId`, `GET /inbox` | Stage (own task read/context/edit if enabled) / Admin |
 | Comments, runs, artifacts & evidence | `GET/POST /tasks/:id/comments`, `GET/PATCH/DELETE /tasks/:id/comments/:commentId` (`DELETE` returns `403 forbidden`; comments are append-only), `GET /tasks/:id/runs`, `GET /tasks/:id/runs/:runId`, `POST /tasks/:id/artifacts`, `GET/POST /tasks/:id/evidences` | Stage (own task) / Admin |
-| Workflow & stage control | `POST /tasks/:id/start`, `POST /tasks/:id/deliver`, `POST /tasks/:id/reject` (run token), `POST /tasks/:id/stages/:stageId/approve`, `POST /tasks/:id/stages/:stageId/reject`, `POST /tasks/:id/reject-count/reset`, `POST /tasks/:id/workflow/patch`, `POST /tasks/:id/close`, `POST /tasks/:id/child-tasks`, `POST /tasks/:id/stage-wait`, `POST /tasks/:id/stage-wait/cancel`, `GET /tasks/:id/template-migration/preview`, `POST /tasks/:id/template-migration` | Stage (permitted actions) / Admin |
+| Structured review briefs | `GET/POST /tasks/:id/briefs`, `GET /tasks/:id/briefs/:briefId`, `POST /tasks/:id/briefs/:briefId/decide`, `PATCH /tasks/:id/briefs/:briefId/annotations/:annId` | Stage (read & submit briefs) / Admin (all, including decide & annotation status) |
+| Workflow & stage control | `POST /tasks/:id/start`, `POST /tasks/:id/deliver`, `POST /tasks/:id/reject` (run token), `POST /tasks/:id/accept` (admin REST), `POST /tasks/:id/reject-unstaged` (admin REST), `POST /tasks/:id/stages/:stageId/approve`, `POST /tasks/:id/stages/:stageId/reject`, `POST /tasks/:id/reject-count/reset`, `POST /tasks/:id/workflow/patch`, `POST /tasks/:id/close`, `POST /tasks/:id/child-tasks`, `POST /tasks/:id/stage-wait`, `POST /tasks/:id/stage-wait/cancel`, `GET /tasks/:id/template-migration/preview`, `POST /tasks/:id/template-migration` | Stage (permitted actions) / Admin |
 | Task types | `GET/POST /task-types`, `PATCH /task-types/:id` | Stage (read-only `GET`) / Admin |
 | Task links | `POST /tasks/:id/links`, `PATCH/DELETE /tasks/:id/links/:linkId` | Admin |
 | Projects, insights & templates | `GET/POST /projects`, `PATCH/DELETE /projects/:id`, `GET /insights`, `GET/POST /templates`, `POST /templates/seed-defaults`, `GET/PATCH/DELETE /templates/:id`, `GET /templates/:id/references`, `GET /templates/:id/audits` | Admin |
@@ -63,7 +64,7 @@ Proxies `tools/list` and `tools/call` to `POST /api/agent/v1/mcp` and exposes th
 | Setup proposals | `POST /setup-task`, `GET /tasks/:id/setup-proposal/context`, `POST /tasks/:id/setup-proposal`, `POST /tasks/:id/setup-proposal/history/sessions`, `POST /tasks/:id/setup-proposal/history/session` | Admin / Setup stage |
 | Connections, schedules & events | `GET /connections`, `GET /connections/:id/catalog`, `GET /schedules`, `GET /task-events`, `GET /task-events/stream` (SSE), `GET/POST /event-sources`, `PATCH/DELETE /event-sources/:id`, `GET /events`, `POST /events/dry-run`, `POST /events/ingest` | Admin |
 
-Note: `POST /api/agent/v1/tasks/:id/accept` and `POST /api/agent/v1/tasks/:id/done` reject agent acceptance with `403 human_accept_required` (for `desk_` admin tokens, `/accept` returns `409 paseo_unreachable` first if the task's current run is marked unreachable); human acceptance is restricted to the human API.
+Note: `POST /api/agent/v1/tasks/:id/done` always rejects agent calls with `403 human_accept_required`, and `folio_run_` stage tokens are forbidden from `POST /api/agent/v1/tasks/:id/accept`, `POST /api/agent/v1/tasks/:id/reject-unstaged`, `POST /api/agent/v1/tasks/:id/briefs/:briefId/decide`, and `PATCH /api/agent/v1/tasks/:id/briefs/:briefId/annotations/:annId`. Admin `desk_` tokens with `canApproveHumanStages` may call `/accept` (covering both unstaged `awaiting_review` tasks and delivered `auto_advance=0` final workflow stages), `/reject-unstaged`, and `/briefs/:briefId/decide` over REST (with `actor_type = "agent"` attribution and `409 paseo_unreachable` / `409 review_brief_pending` guards).
 
 ## Streaming task attachments
 

@@ -12,6 +12,7 @@ import { closedUpstreamTasks, CREATE_RETRY_EXHAUSTED, humanAcceptanceAction, isB
 import { blockedStageWait } from "./stage-waits.js";
 import { isTaskClosed } from "./task-closure.js";
 import { parseRuntimeInterrupted, runtimeInterruptedText } from "./runtime-interrupted.js";
+import { presentBriefSummary } from "./review-brief-validation.js";
 
 type InboxReason = InboxItemDto["reason"];
 
@@ -20,6 +21,10 @@ type LocalizedDetail = { "zh-CN": string; en: string };
 const AWAITING_DELIVERY_DETAIL: LocalizedDetail = {
   "zh-CN": "代理已经停下，但没有调用交付。可以在 Paseo 里继续对话，或在 Folio 里通过或打回；不会自动进入下一阶段。",
   en: "The agent stopped without delivering. Continue the conversation in Paseo, or approve or send back in Folio; it will not advance on its own.",
+};
+const REVIEW_BRIEF_PENDING_DETAIL: LocalizedDetail = {
+  "zh-CN": "已提交待审决策简报，等待人工审阅并拍板。",
+  en: "A structured review brief has been submitted and awaits human decision.",
 };
 const RUNTIME_INTERRUPTED_DETAIL: LocalizedDetail = {
   "zh-CN": "运行中回合被宿主机重启或进程回收打断，未自动续跑。可在 Paseo 继续对话，或在 Folio 里通过或打回。",
@@ -234,6 +239,7 @@ export function evaluateTaskInboxForRow(store: FolioStore, task: TaskRow): Evalu
     && task.workflow_state === "awaiting_delivery"
     && currentRun?.status === "awaiting_delivery"
     && currentRun.runtime_interrupted_json != null;
+  const pendingBrief = store.reviewBriefs?.getPendingBriefForTask(task.id, task.current_stage_id) ?? null;
   if (executionError) {
     candidates.push(item(task, "execution_error", {
       "zh-CN": `执行报错：${currentRun.error}。${EXECUTION_ERROR_HELP["zh-CN"]}`,
@@ -245,14 +251,23 @@ export function evaluateTaskInboxForRow(store: FolioStore, task: TaskRow): Evalu
       "zh-CN": runtimeInterruptedText(info, "zh-CN", true),
       en: runtimeInterruptedText(info, "en", true),
     } : RUNTIME_INTERRUPTED_DETAIL, `runtime_interrupted|${currentRun.id}`));
-  } else if (task.workflow_state === "awaiting_delivery") {
+  } else if (task.workflow_state === "awaiting_delivery" && !pendingBrief) {
     candidates.push(item(task, "awaiting_delivery", AWAITING_DELIVERY_DETAIL, `awaiting_delivery|${currentRun?.id ?? "none"}`));
   }
   const legacyAgentIdle = currentRun?.kind === "agent"
     && currentRun.status === "waiting_human"
-    && currentRun.auto_reject_parked !== 1;
+    && currentRun.auto_reject_parked !== 1
+    && !pendingBrief;
   if (legacyAgentIdle) {
     candidates.push(item(task, "awaiting_delivery", AWAITING_DELIVERY_DETAIL, `awaiting_delivery|${currentRun.id}`));
+  }
+  if (pendingBrief) {
+    candidates.push(item(
+      task,
+      "awaiting_review",
+      REVIEW_BRIEF_PENDING_DETAIL,
+      `awaiting_review|brief:${pendingBrief.id}|rev:${pendingBrief.latest_rev}`,
+    ));
   }
   const reviewCycleKey = `awaiting_review|${task.current_stage_id ?? "none"}|${currentRun?.id ?? "none"}|${rejectRisk.parked ? "parked" : "normal"}`;
   // waiting_timer 是正常的定时等待，不是失败或阻塞，不进收件箱。
@@ -368,6 +383,8 @@ function enrich(
   const deliveredFinal = chosen.reason === "awaiting_review"
     && stages.at(-1)?.status === "delivered"
     && humanAcceptanceAction(store, task, stages, null)?.kind === "accept_task";
+  const pendingBrief = store.reviewBriefs?.getPendingBriefForTask(task.id, task.current_stage_id) ?? null;
+  const briefSummary = pendingBrief ? presentBriefSummary(store, pendingBrief) : null;
   const detail = deliveredFinal
     ? { "zh-CN": "最后阶段已交付，等待人工验收。", en: "The final stage has been delivered and awaits human acceptance." }
     : chosen.detail;
@@ -384,8 +401,11 @@ function enrich(
     ...(language === undefined || !includeTranslations ? {} : { detailByLanguage: detail }),
     stageKind: current?.kind ?? null,
     stageName: current?.name ?? null,
+    currentStageId: task.current_stage_id,
+    currentRunId: task.current_run_id,
+    briefSummary,
     workflowState: task.workflow_state,
-    waitingSince: waitingStart(store, task, chosen.reason, run, current, dispatch, upstreams, unstaged, dispatches),
+    waitingSince: waitingStart(store, task, chosen.reason, run, current, dispatch, upstreams, unstaged, dispatches, pendingBrief?.updated_at ?? null),
     ...blockedImpact(store, task.id),
     rejectRisk,
     waitingActor: waitingActor(run, current, dispatch),
@@ -395,6 +415,7 @@ function enrich(
 function waitingStart(
   store: FolioStore, task: TaskRow, reason: InboxReason, run: StageRunRow | null, stage: TaskStageRow | null,
   dispatch: DispatchRow | null, upstreams: TaskRow[], unstaged: boolean, dispatches: DispatchRow[],
+  pendingBriefUpdatedAt: string | null = null,
 ): string {
   const activityAt = (kinds: string[], since?: string) => {
     const floor = since ? Date.parse(since) : -Infinity;
@@ -435,6 +456,7 @@ function waitingStart(
     case "awaiting_delivery": return activityAt(["awaiting_delivery", "paseo_runtime_collected"], run?.started_at) ?? runUpdate;
     case "blocked": return activityAt(["human_blocked"]) ?? task.updated_at;
     case "awaiting_review": {
+      if (pendingBriefUpdatedAt) return pendingBriefUpdatedAt;
       if (run?.auto_reject_parked === 1) return activityAt(["auto_reject_limited"], run.started_at) ?? runUpdate;
       if (run?.status === "waiting_human" && (stage?.kind ?? run.kind) === "human_only") return run.started_at ?? runUpdate;
       if (!unstaged) return activityAt(["awaiting_review", "stage_delivered"], run?.started_at) ?? run?.finished_at ?? task.updated_at;

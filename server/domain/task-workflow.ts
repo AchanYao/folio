@@ -80,6 +80,14 @@ export function patchTaskWorkflow(
     if ((task.current_stage_id ?? null) !== request.expectedStageId || (task.current_run_id ?? null) !== request.expectedRunId) {
       throw httpError(409, "not_current", "stage.workflow_moved");
     }
+    if (task.current_stage_id && store.reviewBriefs?.getPendingBriefForTask(taskId, task.current_stage_id)) {
+      const touchesCurrent = request.ops.some((op) =>
+        (op.op === "update_stage" && op.stageId === task.current_stage_id)
+        || (op.op === "remove_stage" && op.stageId === task.current_stage_id)
+        || op.op === "update_policy",
+      );
+      if (touchesCurrent) throw httpError(409, "review_brief_pending", "review_brief.patch_blocked_by_pending");
+    }
     if (caller.kind === "run") {
       if (caller.taskId !== taskId) throw httpError(403, "forbidden", "agent.stage_token_modify_own_task");
       assertOpenRun(store, taskId, caller.stageRunId, caller.tokenId);

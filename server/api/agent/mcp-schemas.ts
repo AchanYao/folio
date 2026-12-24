@@ -1,6 +1,7 @@
 import { COMMENT_ENTITY_REF_KINDS, COMMENT_ITEM_KINDS, COMMENT_KINDS, COMMENT_SCOPES, COMMENT_STATUSES, COMMENT_ITEM_STATUSES, COVERAGE_STATUSES, EVIDENCE_KINDS, EVIDENCE_STATUSES } from "@shared/vocab.js";
 import { httpError } from "../../errors.js";
 import { ROLE_TOOL_SCHEMAS } from "./mcp-role-schemas.js";
+import { INFORMATIONAL_DELIVERY_BRIEF_SCHEMA, REVIEW_BRIEF_TOOL_SCHEMAS } from "./review-brief-schemas.js";
 
 type ToolSchema = {
   type: "object";
@@ -196,7 +197,8 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     artifactIds: { type: "array", items: field("string", "Artifact ID on this task"), description: "Up to 20 IDs" },
     attachmentIds: { type: "array", items: field("string", "Attachment ID on this task"), description: "Up to 20 IDs" },
   }, ["kind", "title"]),
-  deliver_stage: schema("Declare this stage delivered. The workflow engine completes the task when the final stage allows automatic completion; human_only stages are not marked done unless the token is authorized.", { taskId: field("string", "Task ID"), stageRunId: field("string", "Stage run ID"), summary: field("string", "Delivery summary"), nextAction: field("string", "Next action guidance, up to 500 characters; clears the field when omitted") }),
+  ...REVIEW_BRIEF_TOOL_SCHEMAS,
+  deliver_stage: schema("Declare this stage delivered. The workflow engine completes the task when the final stage allows automatic completion; human_only stages are not marked done unless the token is authorized.", { taskId: field("string", "Task ID"), stageRunId: field("string", "Stage run ID"), summary: field("string", "Delivery summary"), nextAction: field("string", "Next action guidance, up to 500 characters; clears the field when omitted"), brief: INFORMATIONAL_DELIVERY_BRIEF_SCHEMA }),
   wait_for_task_events: schema("Pause the current agent stage until all listed task events occur. Does not mark the stage delivered and does not stop Paseo remotely.", {
     taskId: field("string", "Task ID. Optional for stage tokens."),
     expectedRunId: field("string", "Current run ID. Required for human and admin tokens."),

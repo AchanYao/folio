@@ -11,6 +11,7 @@ import { HttpError, httpError } from "../errors.js";
 import { ENGLISH_REQUEST, errorBody } from "../i18n.js";
 import { isTaskClosed } from "./task-closure.js";
 import { reconcileInboxNotificationTasks } from "./inbox-reconcile.js";
+import { hasPendingReviewBrief } from "./workflow/rules.js";
 import {
   applyWorkflowPatch, isolationField, partitionTaskStages, plannedStageId, tryCompileWorkflowPatch,
   type PatchActor, type StageFieldPatch, type WorkflowPatchOp,
@@ -57,7 +58,7 @@ export function migrateTaskTemplate(
       if (!tpl || tpl.version !== options.expectedTemplateVersion) throw stalePlan();
     }
     const plan = planMigration(store, taskId, "zh-CN");
-    const hard = plan.preview.blockingReasons.find((reason) => reason.code === "migration_task_closed" || reason.code === "migration_task_completed" || reason.code === "migration_not_bound" || reason.code === "migration_template_unavailable");
+    const hard = plan.preview.blockingReasons.find((reason) => reason.code === "migration_task_closed" || reason.code === "migration_task_completed" || reason.code === "migration_not_bound" || reason.code === "migration_template_unavailable" || reason.code === "review_brief_pending");
     if (hard) throw new HttpError(409, hard.code, hard.message, undefined, hard.messageByLanguage?.en ?? hard.message);
     if (plan.token !== planToken) throw stalePlan();
     if (!plan.preview.canMigrate) {
@@ -97,6 +98,7 @@ function planMigration(store: FolioStore, taskId: string, language?: FolioLangua
   if (isTaskClosed(task)) blocking.push({ code: "migration_task_closed", text: copy("任务已关闭，不能迁移流程模板。", "This task is closed and cannot migrate workflow templates.") });
   else if (completed) blocking.push({ code: "migration_task_completed", text: copy("已完成任务不能直接迁移。可先打回重开并等到安全切换点，或新建任务。", "Completed tasks cannot migrate directly. Send the task back and reach a safe stopping point, or create a new task.") });
   else if (!previous.length) blocking.push({ code: "migration_not_bound", text: copy("任务尚未绑定流程，启动时将直接使用最新模板。", "This task has no workflow snapshot yet. Starting it uses the latest template.") });
+  else if (hasPendingReviewBrief(store, task.id, task.current_stage_id)) blocking.push({ code: "review_brief_pending", text: copy("当前阶段有待审阅的结构化简报，请先完成拍板后再迁移流程模板。", "This stage has a review brief awaiting human decision. Decide the brief before migrating the workflow template.") });
   if (previous.length > 0 && (!template || next.length === 0)) {
     blocking.push({ code: "migration_template_unavailable", text: !task.template_id
       ? copy("任务没有绑定流程模板。", "This task has no workflow template.")

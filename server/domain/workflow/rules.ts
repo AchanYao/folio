@@ -80,6 +80,31 @@ export function assertSetupProposalSettled(store: FolioStore, taskId: string): v
   throw httpError(409, "setup_proposal_open", "workflow.setup_proposal_open");
 }
 
+export function hasPendingReviewBrief(store: FolioStore, taskId: string, stageId?: string | null): boolean {
+  return Boolean(store.reviewBriefs?.getPendingBriefForTask(taskId, stageId));
+}
+
+export function assertNoBlockingReviewBrief(
+  store: FolioStore,
+  taskId: string,
+  stageId?: string | null,
+  options?: { blockRevisionRequested?: boolean },
+): void {
+  const brief = store.reviewBriefs?.getBlockingBriefForTask(taskId, stageId);
+  if (!brief) return;
+  if (brief.status === "pending_review") {
+    throw httpError(409, "review_brief_pending", "review_brief.pending");
+  }
+  if (options?.blockRevisionRequested !== false && brief.status === "revision_requested") {
+    throw httpError(409, "review_brief_revision_required", "review_brief.revision_required");
+  }
+}
+
+export function assertStageDecisionGates(store: FolioStore, taskId: string, stageId?: string | null): void {
+  assertSetupProposalSettled(store, taskId);
+  assertNoBlockingReviewBrief(store, taskId, stageId);
+}
+
 export type WorkflowActor = {
   kind: "human" | "agent" | "system";
   name: string;
@@ -105,6 +130,7 @@ export function humanAcceptanceAction(
 ): AcceptanceAction | null {
   if (isTaskClosed(task)) return null;
   if (setupProposalStillOpen(store, task.id)) return null;
+  if (store.reviewBriefs.getBlockingBriefForTask(task.id, task.current_stage_id)) return null;
   if (stages.length === 0) {
     return canAcceptUnstagedTask(task) ? { kind: "accept_task", stageId: null, expectedRunId: null } : null;
   }

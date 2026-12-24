@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ExternalLink } from "lucide-react";
 import type { CommentEntityRefDto } from "@shared/dto/collaboration";
 import type { ConnectionDto } from "@shared/dto/connection";
@@ -30,6 +30,8 @@ import { childProgressBreakdown, LinksPanel } from "./detail/links";
 import { TemplateMigration } from "./detail/migration";
 import { Pipeline } from "./detail/pipeline";
 import { PropertiesPanel } from "./detail/properties";
+import { ReviewBriefHistory } from "./detail/review-brief-history";
+import { ReviewBriefPanel, ReviewBriefReceiptBanner, type BriefReceiptBanner } from "./detail/review-brief-panel";
 import { SetupProposalPanel } from "./detail/setup-proposal";
 import { ShareLinks } from "./detail/share-links";
 import type { InboxDetailBridge } from "./detail/types";
@@ -82,6 +84,10 @@ export function TaskDetail({
   const [htmlPreviewId, setHtmlPreviewId] = useState<string | null>(null);
   const [goneAttachmentIds, setGoneAttachmentIds] = useState<Set<string>>(() => new Set());
   const [jumpComment, setJumpComment] = useState<{ commentId: string; tick: number } | null>(null);
+  const [briefReceipt, setBriefReceipt] = useState<BriefReceiptBanner | null>(null);
+  const [briefConflict, setBriefConflict] = useState<{ taskId: string; text: DisplayText } | null>(null);
+  const panelBriefDirtyRef = useRef(false);
+  const historyBriefDirtyRef = useRef(false);
   const entityFocusTimer = useRef<number | null>(null);
   const entityFocusTickRef = useRef(0);
   const jumpCommentTickRef = useRef(0);
@@ -91,7 +97,7 @@ export function TaskDetail({
   const {
     data, error, tab, setTab, posting, summary, setSummary, handoffStageId, rejectDraft, setRejectDraft,
     targetStageId, setTargetStageId, idempotencyKey, embedRef, dockRef, pendingLeave, setPendingLeave,
-    leaveReturnFocusRef, guardAction, setActivityDirty, setPropertiesDirty,
+    leaveReturnFocusRef, guardAction, setActivityDirty, setPropertiesDirty, setBriefDirty,
     workspaceHold, backRef, closeRef, closeDraft, setCloseDraft, attachTarget, setAttachTarget,
     workflow, closeOperation, checkOperation, refreshDetail, checkItem, submitClose, resetRejectCount,
     act, settleQueueAction,
@@ -106,11 +112,27 @@ export function TaskDetail({
     setHtmlPreviewId(null);
     setGoneAttachmentIds(new Set());
     setJumpComment(null);
+    setBriefReceipt(null);
+    setBriefConflict(null);
+    panelBriefDirtyRef.current = false;
+    historyBriefDirtyRef.current = false;
     if (entityFocusTimer.current !== null) {
       window.clearTimeout(entityFocusTimer.current);
       entityFocusTimer.current = null;
     }
   }, [taskId]);
+  const handlePanelBriefDirty = useCallback((dirty: boolean) => {
+    panelBriefDirtyRef.current = dirty;
+    setBriefDirty(panelBriefDirtyRef.current || historyBriefDirtyRef.current);
+  }, [setBriefDirty]);
+  const handleHistoryBriefDirty = useCallback((dirty: boolean) => {
+    historyBriefDirtyRef.current = dirty;
+    setBriefDirty(panelBriefDirtyRef.current || historyBriefDirtyRef.current);
+  }, [setBriefDirty]);
+  const handleBriefReceipt = useCallback((next: BriefReceiptBanner | null) => {
+    setBriefConflict(null);
+    setBriefReceipt(next);
+  }, []);
   const annotationStatsByAttachment = useMemo(
     () => buildAnnotationStatsByAttachment(data?.comments ?? []),
     [data?.comments],
@@ -237,10 +259,77 @@ export function TaskDetail({
       ? t("subtaskCountDone", childProgress.done, childProgress.total)
       : [t("subtaskCountSummary", childProgress.done, childProgress.total), ...childProgressBreakdown(childProgress, t)].join(" · ")
     : "";
+  const activeBrief = !closed && data.activeBrief ? data.activeBrief : null;
+  const hasFaultNeedingDecisionPanel = view.paseoUnreachable
+    || view.permissionPending
+    || timeoutActive
+    || Boolean(view.run?.unreconciled)
+    || Boolean(data.stageWait)
+    || task.workflowState === "failed"
+    || task.workflowState === "waiting_dependencies"
+    || task.workflowState === "waiting_slot"
+    || task.status === "blocked"
+    || Boolean(view.stop && (view.stop.kind === "execution_error" || view.stop.kind === "runtime_interrupted" || view.stop.kind === "permission"));
+  const agentActivelyRunning = Boolean(
+    view.run
+    && view.run.status === "running"
+    && task.workflowState === "running"
+    && !hasFaultNeedingDecisionPanel
+    && !view.stop,
+  );
+  const revisionNeedsDecisionPanel = Boolean(
+    activeBrief?.status === "revision_requested"
+    && (!agentActivelyRunning || task.workflowState === "awaiting_delivery" || Boolean(view.stop)),
+  );
+  const replaceDecisionWithBrief = Boolean(
+    activeBrief
+    && (activeBrief.status === "pending_review" || activeBrief.status === "revision_requested")
+    && !hasFaultNeedingDecisionPanel
+    && !revisionNeedsDecisionPanel,
+  );
+  const scopedBriefReceipt = briefReceipt && briefReceipt.taskId === task.id ? briefReceipt : null;
+  const scopedBriefConflict = briefConflict && briefConflict.taskId === task.id ? briefConflict.text : null;
+  const briefPanelElement = activeBrief ? (
+    <ReviewBriefPanel
+      key={activeBrief.id}
+      task={task}
+      stages={stages}
+      brief={activeBrief}
+      disabled={decisionsLocked || workflow.pending || posting || closeOperation.pending}
+      agentActivelyRunning={agentActivelyRunning}
+      onDirtyChange={handlePanelBriefDirty}
+      onReceipt={handleBriefReceipt}
+      onConflict={async (errDisplay) => {
+        const prevStageId = task.currentStageId ?? null;
+        const refreshed = await refreshDetail(false, { fromAction: true });
+        const next = message(refreshed ? "stateReloaded" : "stateReloadFailed");
+        setBriefReceipt(null);
+        setBriefConflict({
+          taskId: task.id,
+          text: {
+            "zh-CN": `${display(errDisplay, "zh-CN")} ${next["zh-CN"]}`,
+            en: `${display(errDisplay, "en")} ${next.en}`,
+          },
+        });
+        await settleQueueAction("approve", false, true, task.id, task.title, prevStageId, refreshed);
+      }}
+      onRefresh={async () => Boolean(await refreshDetail(false))}
+      onActionSettled={async (briefAction, completedStage) => {
+        setBriefConflict(null);
+        const prevStageId = task.currentStageId ?? null;
+        const shouldSettleQueue = briefAction === "reject" || (briefAction === "approve" && completedStage);
+        const refreshed = await refreshDetail(false, { fromAction: shouldSettleQueue });
+        onChanged();
+        if (shouldSettleQueue) {
+          await settleQueueAction(briefAction, true, false, task.id, task.title, prevStageId, refreshed);
+        }
+      }}
+    />
+  ) : null;
   return (
     <div ref={embedRef} className={detailClass} data-inbox-narrow={narrowInbox ? "true" : undefined} data-task-id={task.id}>
       {inbox ? <InboxChrome inbox={inbox} onClose={onClose} backRef={backRef} /> : activeReview ? <ReviewChrome review={activeReview} onClose={onClose} backRef={backRef} /> : null}
-      {inbox ? <InboxContext inbox={inbox} /> : activeReview ? <ReviewContext review={activeReview} /> : null}
+      {inbox && (!replaceDecisionWithBrief || inbox.handled || inbox.departed) ? <InboxContext inbox={inbox} /> : activeReview ? <ReviewContext review={activeReview} /> : null}
       <header className="task-detail-heading">
         <div className="chips">
           {hasChrome ? null : <Button ref={backRef} type="button" variant="ghost" size="sm" onClick={onClose}><ArrowLeft size={14} aria-hidden="true" />{t("backToTasks")}</Button>}
@@ -275,53 +364,75 @@ export function TaskDetail({
         ) : null}
       </header>
       {templateResource ? <ResourceError label={t("workflowTemplates")} resource={templateResource} /> : null}
-      <div className="task-detail-overview">
+      <div className="task-detail-overview" data-review-brief={replaceDecisionWithBrief ? "active" : undefined}>
         <div className="task-detail-actions">
-          <DecisionPanel
-            data={data}
-            view={view}
-            posting={posting}
-            workflowPending={workflow.pending}
-            closePending={closeOperation.pending}
-            decisionsLocked={decisionsLocked}
-            inboxDock={Boolean(inbox)}
-            dockRef={dockRef}
-            closeRef={closeRef}
-            outageDescription={outageDescription}
-            diagnosticLabel={diagnosticLabel}
-            summary={summary}
-            setSummary={setSummary}
-            rejectDraft={rejectDraft}
-            setRejectDraft={setRejectDraft}
-            targetStageId={targetStageId}
-            setTargetStageId={setTargetStageId}
-            handoffStageId={handoffStageId}
-            error={error}
-            templates={templates}
-            templateResource={templateResource}
-            dispatchEnabled={dispatchEnabled}
-            onAct={act}
-            openRejectDraft={openRejectDraft}
-            onOpenTask={onOpenTask}
-            onCloseDraft={() => setCloseDraft({ task, preview: data.closePreview })}
-            onIdleAttach={canAttach && view.unbound ? (templateId, worktree) => setAttachTarget({ templateId, ...worktree }) : undefined}
-          />
-          {workspace && !timeoutActive ? (
-            <div className="chips workspace-link">
-              <Button variant="outline" size="sm" asChild>
-                <a href={workspace.url} target="_blank" rel="noreferrer noopener" title={t("openWorkspaceForHost", workspace.connectionName)}>
-                  <ExternalLink size={14} aria-hidden="true" />{t("openPaseoWorkspace")}</a>
-              </Button>
-              <span className="tiny workspace-host">{workspace.connectionName}</span>
-            </div>
-          ) : null}
-          {historicalAgent && !workspace && !timeoutActive ? (
-            <div className="chips workspace-link">
-              <Button variant="outline" size="sm" asChild>
-                <a href={historicalAgent.url} target="_blank" rel="noreferrer noopener" title={historicalCaption ? `${historicalCaption} · ${t("openPaseoSession")}` : t("openPaseoSession")}>
-                  <ExternalLink size={14} aria-hidden="true" />{t("openPaseoSession")}</a>
-              </Button>
-              <span className="tiny workspace-host">{historicalCaption}</span>
+          {scopedBriefReceipt ? <ReviewBriefReceiptBanner banner={scopedBriefReceipt} /> : null}
+          {scopedBriefConflict ? <div className="rb-error" role="alert">{display(scopedBriefConflict, language)}</div> : null}
+          {replaceDecisionWithBrief ? briefPanelElement : (
+            <>
+              <DecisionPanel
+                data={data}
+                view={view}
+                posting={posting}
+                workflowPending={workflow.pending}
+                closePending={closeOperation.pending}
+                decisionsLocked={decisionsLocked}
+                inboxDock={Boolean(inbox)}
+                dockRef={dockRef}
+                closeRef={closeRef}
+                outageDescription={outageDescription}
+                diagnosticLabel={diagnosticLabel}
+                summary={summary}
+                setSummary={setSummary}
+                rejectDraft={rejectDraft}
+                setRejectDraft={setRejectDraft}
+                targetStageId={targetStageId}
+                setTargetStageId={setTargetStageId}
+                handoffStageId={handoffStageId}
+                error={error}
+                templates={templates}
+                templateResource={templateResource}
+                dispatchEnabled={dispatchEnabled}
+                onAct={act}
+                openRejectDraft={openRejectDraft}
+                onOpenTask={onOpenTask}
+                onCloseDraft={() => setCloseDraft({ task, preview: data.closePreview })}
+                onIdleAttach={canAttach && view.unbound ? (templateId, worktree) => setAttachTarget({ templateId, ...worktree }) : undefined}
+              />
+              {briefPanelElement}
+            </>
+          )}
+          {(workspace && !timeoutActive) || (historicalAgent && !workspace && !timeoutActive) || (replaceDecisionWithBrief && view.canClose) ? (
+            <div className="rb-utility-bar">
+              {workspace && !timeoutActive ? (
+                <div className="chips workspace-link">
+                  <Button variant="outline" size="sm" asChild>
+                    <a href={workspace.url} target="_blank" rel="noreferrer noopener" title={t("openWorkspaceForHost", workspace.connectionName)}>
+                      <ExternalLink size={14} aria-hidden="true" />{t("openPaseoWorkspace")}</a>
+                  </Button>
+                  <span className="tiny workspace-host">{workspace.connectionName}</span>
+                </div>
+              ) : historicalAgent && !workspace && !timeoutActive ? (
+                <div className="chips workspace-link">
+                  <Button variant="outline" size="sm" asChild>
+                    <a href={historicalAgent.url} target="_blank" rel="noreferrer noopener" title={historicalCaption ? `${historicalCaption} · ${t("openPaseoSession")}` : t("openPaseoSession")}>
+                      <ExternalLink size={14} aria-hidden="true" />{t("openPaseoSession")}</a>
+                  </Button>
+                  <span className="tiny workspace-host">{historicalCaption}</span>
+                </div>
+              ) : <span />}
+              {replaceDecisionWithBrief && view.canClose ? (
+                <Button
+                  ref={closeRef}
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={decisionsLocked || workflow.pending || posting || closeOperation.pending}
+                  onClick={() => setCloseDraft({ task, preview: data.closePreview })}
+                >
+                  {t("closeTask")}
+                </Button>
+              ) : null}
             </div>
           ) : null}
           {data.setupProposal ? <SetupProposalPanel key={`${data.setupProposal.id}:${data.setupProposal.revision}`} taskId={task.id} expectedRunId={task.currentRunId} proposal={data.setupProposal}
@@ -369,6 +480,16 @@ export function TaskDetail({
       {data.evidencePack && data.evidencePack.evidences.length > 0 && <EvidencePack pack={data.evidencePack} taskId={task.id} items={items}
         runs={data.runs} stages={[...stages, ...data.archivedStages ?? []]} artifacts={data.artifacts} attachments={data.attachments} />}
       <CostCard summary={data.costSummary} currentRunId={task.currentRunId} />
+      <ReviewBriefHistory
+        key={task.id}
+        task={task}
+        briefs={data.briefs ?? []}
+        excludeBriefId={activeBrief?.id ?? null}
+        readOnly={closed}
+        onChanged={async () => Boolean(await refreshDetail(false))}
+        onReceipt={handleBriefReceipt}
+        onDirtyChange={handleHistoryBriefDirty}
+      />
       <Pipeline
         stages={stages}
         reuseStageAgent={task.reuseStageAgent}

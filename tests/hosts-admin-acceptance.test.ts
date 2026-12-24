@@ -97,7 +97,7 @@ describe("hosts account acceptance", () => {
     const listed = await rpc(desk, secret, ++id, "tools/list", {});
     expect(listed.status).toBe(200);
     expect(listed.body.result?.tools?.map((tool) => tool.name).sort()).toEqual([
-      "get_task_context", "get_task_comments", "get_stage_runs", "get_linked_task", "add_comment", "update_comment_status", "add_artifact", "add_evidence", "deliver_stage", "wait_for_task_events", "spawn_child_tasks",
+      "get_task_context", "get_task_comments", "get_stage_runs", "get_linked_task", "add_comment", "update_comment_status", "add_artifact", "add_evidence", "submit_review_brief", "get_review_brief", "deliver_stage", "wait_for_task_events", "spawn_child_tasks",
       "get_setup_context", "list_setup_history", "read_setup_history_session", "submit_setup_proposal",
       "get_dispatch_context", "dispatch_task",
       "get_inbox", "list_projects", "create_project", "update_project", "list_templates", "create_template", "update_template",
@@ -150,11 +150,19 @@ describe("hosts account acceptance", () => {
     ]));
 
     const plain = await call<{ task: { id: string } }>("create_task", { projectId: project.id, title: "无流程" });
-    for (const action of ["accept", "done"]) {
-      const denied = await rest("POST", `/tasks/${plain.task.id}/${action}`, { role: "human" });
-      expect(denied.status).toBe(403);
-      expect(await denied.json()).toMatchObject({ error: { code: "human_accept_required" } });
-    }
+    const deniedDone = await rest("POST", `/tasks/${plain.task.id}/done`, { role: "human" });
+    expect(deniedDone.status).toBe(403);
+    expect(await deniedDone.json()).toMatchObject({ error: { code: "human_accept_required" } });
+    // Admin REST /accept respects state guards and keeps real agent attribution (never trusting body.role)
+    const prematureAccept = await rest("POST", `/tasks/${plain.task.id}/accept`, { role: "human" });
+    expect(prematureAccept.status).toBe(409);
+    await call("update_task", { taskId: plain.task.id, status: "awaiting_review" });
+    const acceptedPlain = await rest("POST", `/tasks/${plain.task.id}/accept`, { role: "human", summary: "管理端确认验收" });
+    expect(acceptedPlain.status).toBe(200);
+    expect(await acceptedPlain.json()).toMatchObject({ task: { status: "done" } });
+    expect(desk.store.collaboration.listActivity(plain.task.id)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "accepted", actor_type: "agent", actor_name: name }),
+    ]));
     for (const [method, route] of [["GET", "/api/tokens"], ["POST", "/api/tokens"], ["DELETE", "/api/tokens/nonexistent"], ["GET", "/api/auth/me"]]) {
       const denied = await desk.app.request(`http://localhost${route}`, { method, headers: { ...headers, origin: "http://localhost" } });
       expect(denied.status).toBe(401);

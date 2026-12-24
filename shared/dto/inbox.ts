@@ -1,4 +1,5 @@
 import type { StageKind, TaskPriority, TaskStatus, TimeoutEscalationMode, WorkflowState } from "../vocab.js";
+import type { ReviewBriefSummaryDto } from "./review-brief.js";
 
 type InboxBlockedDependentDto = {
   taskId: string;
@@ -33,6 +34,9 @@ export type InboxItemDto = {
   updatedAt: string;
   stageKind: StageKind | null;
   stageName: string | null;
+  currentStageId?: string | null;
+  currentRunId?: string | null;
+  briefSummary?: ReviewBriefSummaryDto | null;
   workflowState: WorkflowState;
   waitingSince: string;
   blockedDependentsCount: number;

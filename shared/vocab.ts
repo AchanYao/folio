@@ -127,6 +127,41 @@ export type CommentItemStatus = (typeof COMMENT_ITEM_STATUSES)[number];
 export const COMMENT_ENTITY_REF_KINDS = ["criterion", "stage_run", "artifact", "attachment"] as const;
 export type CommentEntityRefKind = (typeof COMMENT_ENTITY_REF_KINDS)[number];
 
+export const REVIEW_BRIEF_KINDS = ["decision", "plan", "review", "handoff", "retro"] as const;
+export type ReviewBriefKind = (typeof REVIEW_BRIEF_KINDS)[number];
+
+export const REVIEW_BRIEF_STATUSES = [
+  "pending_review",
+  "revision_requested",
+  "approved",
+  "informational",
+  "superseded",
+] as const;
+export type ReviewBriefStatus = (typeof REVIEW_BRIEF_STATUSES)[number];
+
+export const REVIEW_BRIEF_REVISION_OUTCOMES = [
+  "approved",
+  "revision_requested",
+  "superseded",
+  "informational",
+] as const;
+export type ReviewBriefRevisionOutcome = (typeof REVIEW_BRIEF_REVISION_OUTCOMES)[number];
+
+export const REVIEW_BRIEF_APPROVAL_EFFECTS = ["complete_stage", "continue_stage"] as const;
+export type ReviewBriefApprovalEffect = (typeof REVIEW_BRIEF_APPROVAL_EFFECTS)[number];
+
+export const REVIEW_BRIEF_ANNOTATION_ANCHORS = ["section", "excerpt"] as const;
+export type ReviewBriefAnnotationAnchor = (typeof REVIEW_BRIEF_ANNOTATION_ANCHORS)[number];
+
+export const REVIEW_BRIEF_ANNOTATION_STATUSES = ["open", "addressed", "dismissed"] as const;
+export type ReviewBriefAnnotationStatus = (typeof REVIEW_BRIEF_ANNOTATION_STATUSES)[number];
+
+export const REVIEW_BRIEF_ANNOTATION_MODES = ["reject", "ask"] as const;
+export type ReviewBriefAnnotationMode = (typeof REVIEW_BRIEF_ANNOTATION_MODES)[number];
+
+export const REVIEW_BRIEF_ACTIONS = ["approve", "reject", "ask"] as const;
+export type ReviewBriefAction = (typeof REVIEW_BRIEF_ACTIONS)[number];
+
 function isListed<T extends string>(values: readonly T[], value: string): value is T {
   return (values as readonly string[]).includes(value);
 }
@@ -197,4 +232,28 @@ export function isCommentItemStatus(value: string): value is CommentItemStatus {
 
 export function isCommentEntityRefKind(value: string): value is CommentEntityRefKind {
   return isListed(COMMENT_ENTITY_REF_KINDS, value);
+}
+
+export function isReviewBriefKind(value: string): value is ReviewBriefKind {
+  return isListed(REVIEW_BRIEF_KINDS, value);
+}
+
+export function isReviewBriefStatus(value: string): value is ReviewBriefStatus {
+  return isListed(REVIEW_BRIEF_STATUSES, value);
+}
+
+export function isReviewBriefApprovalEffect(value: string): value is ReviewBriefApprovalEffect {
+  return isListed(REVIEW_BRIEF_APPROVAL_EFFECTS, value);
+}
+
+export function isReviewBriefAnnotationAnchor(value: string): value is ReviewBriefAnnotationAnchor {
+  return isListed(REVIEW_BRIEF_ANNOTATION_ANCHORS, value);
+}
+
+export function isReviewBriefAnnotationStatus(value: string): value is ReviewBriefAnnotationStatus {
+  return isListed(REVIEW_BRIEF_ANNOTATION_STATUSES, value);
+}
+
+export function isReviewBriefAction(value: string): value is ReviewBriefAction {
+  return isListed(REVIEW_BRIEF_ACTIONS, value);
 }

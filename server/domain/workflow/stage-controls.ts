@@ -11,6 +11,7 @@ import { assertTaskNotClosed } from "../task-closure.js";
 import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import {
   assertExpectedRun,
+  assertNoBlockingReviewBrief,
   assertPaseoAction,
   humanBlockHeld,
   OPEN_RUN_STATUS,
@@ -78,6 +79,7 @@ export class StageControls {
       if (run.status === "starting" && this.deps.host.isLaunching(run.id)) {
         throw httpError(409, "already_starting", "workflow.wait_stage_starting");
       }
+      assertNoBlockingReviewBrief(store, task.id, stage.id, { blockRevisionRequested: false });
       if (store.workflow.activeStageWait(task.id)) {
         throw httpError(409, "wait_active", "workflow.wait_active");
       }

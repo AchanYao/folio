@@ -22,6 +22,7 @@ import { buildTaskRow } from "../tasks/factory.js";
 import { buildDirectRunStageInput, directRunIsolateWorkspace, hasProjectDirectRunEnv, projectDefaultModelCandidates } from "../project-direct-run.js";
 import {
   assertExpectedRun,
+  assertNoBlockingReviewBrief,
   assertPaseoAction,
   markWaiting,
   OPEN_RUN_STATUS,
@@ -176,6 +177,7 @@ export class TaskDispatchFlow {
     if (store.workflow.listTaskStages(task.id).some((item) => item.position > stage.position)) {
       throw httpError(409, "dispatch_not_last", "workflow.dispatch_not_last");
     }
+    assertNoBlockingReviewBrief(store, task.id, stage.id);
     if (request.action === "route_project_template") return this.prepareRoute(task, stage, run, actor, request, now);
     if (request.action === "run_direct") return this.prepareDirect(task, stage, run, actor, request, now, autoModels);
     if (request.action === "complete") return this.prepareComplete(task, stage, run, actor, request, now);
@@ -427,6 +429,7 @@ export class TaskDispatchFlow {
     if (request.closeParent) {
       const closeReason = redact(`已拆分为子任务 ${childIds.join("、")}：${request.reason}`, this.host.knownSecrets());
       store.workflow.cancelActiveStageWaits(task.id, now);
+      store.reviewBriefs.supersedeAllLiveBriefsForTask(task.id, now);
       store.tasks.updateTask(task.id, {
         status: "closed",
         workflow_state: "closed",

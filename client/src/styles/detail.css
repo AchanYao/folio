@@ -914,6 +914,12 @@ button.comment-ref-item:focus-visible { outline: 2px solid hsl(var(--primary)); 
   }
   .task-detail-overview:has(.task-detail-body) > .task-detail-actions { grid-area: actions; }
   .task-detail-body { grid-area: body; }
+  .task-detail-overview[data-review-brief="active"]:has(.task-detail-body) {
+    grid-template-columns: minmax(0, 68fr) minmax(260px, 30fr);
+    grid-template-areas: "actions body";
+    gap: 20px;
+  }
+  .task-detail-overview[data-review-brief="active"] > .task-detail-actions { max-width: none; }
 }
 @media (max-width: 960px), (any-pointer: coarse) {
   .comment-intent-field .ui-select { min-height: 44px; }

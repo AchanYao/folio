@@ -43,16 +43,18 @@ export function workflowAvailableActions(store: FolioStore, actor: FolioActor, t
   const currentRunId = task.current_run_id;
   const setupStatus = store.setupProposals.latestSetupProposal(task.id)?.status;
   const setupOpen = setupStatus === "pending_confirmation" || setupStatus === "partial_failed" || setupStatus === "applying";
+  const blockingBrief = store.reviewBriefs.getBlockingBriefForTask(task.id, stage?.id ?? task.current_stage_id);
+  const briefBlocking = Boolean(blockingBrief);
   const hasNextStage = Boolean(stage && stages.some(({ position }) => position > stage.position));
   const finalStage = Boolean(stage && stages.at(-1)?.id === stage.id);
   const ownOutage = actor.kind === "run" && Boolean(run?.paseo_unreachable_at) && !store.collaboration.humanBlockMarked(task.id);
-  const finalDeliveryBlocked = Boolean(run && finalStage && !ownOutage && (
+  const finalDeliveryBlocked = briefBlocking || Boolean(run && finalStage && !ownOutage && (
     task.status === "blocked" || task.workflow_state === "blocked" || task.workflow_state === "failed"
     || task.workflow_state === "waiting_slot"
     || Boolean(run.paseo_unreachable_at) || observedPermissions(store, run).length > 0
   ));
   const rejectLimitReached = task.auto_reject_count >= rejectHardLimit(task.max_rejects);
-  const finalApprovalBlocked = Boolean(stage && finalStage && workflowCloseBlocked(store, task, run ?? undefined));
+  const finalApprovalBlocked = briefBlocking || Boolean(stage && finalStage && workflowCloseBlocked(store, task, run ?? undefined));
 
   if (task.status === "done" || state === "completed") {
     if (actor.kind !== "agent" || !bound || !stage) return [];
@@ -119,19 +121,22 @@ export function workflowAvailableActions(store: FolioStore, actor: FolioActor, t
     if (!open) return [];
     if (state === "waiting_timer") return [];
     if (stage?.allow_agent_dispatch === 1) {
-      return [
+      const dispatchActions: AvailableAction[] = [
         {
           tool: "get_dispatch_context",
           when: "Read sanitized projects, hosts, and templates before routing.",
           note: "Read-only; no secrets are returned.",
         },
-        {
+      ];
+      if (!briefBlocking) {
+        dispatchActions.push({
           tool: "dispatch_task",
           when: "Route this task in place and deliver the dispatch stage.",
           required: { action: null, reason: null },
           note: "Route with an action and reason; do not call deliver_stage.",
-        },
-      ];
+        });
+      }
+      return dispatchActions;
     }
     const actions: AvailableAction[] = [];
     if (!finalDeliveryBlocked) {
@@ -222,7 +227,7 @@ export function workflowAvailableActions(store: FolioStore, actor: FolioActor, t
   }
   const deliveredFinalStage = state === "waiting_human" && Boolean(stage && stage.status === "delivered" && !hasNextStage);
   const deliveredFinalBlocked = deliveredFinalStage && workflowCloseBlocked(store, task);
-  if (deliveredFinalStage && !setupOpen && !deliveredFinalBlocked) {
+  if (deliveredFinalStage && !setupOpen && !deliveredFinalBlocked && !briefBlocking) {
     actions.unshift({
       tool: "accept_task",
       when: "Human acceptance is required to complete the delivered final stage; approve_stage cannot complete it.",

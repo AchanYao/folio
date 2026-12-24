@@ -10,7 +10,7 @@ import { HttpError, httpError } from "../errors.js";
 import { text } from "../http/validate.js";
 import { redactSensitiveText } from "../redact.js";
 import { assertTaskNotClosed } from "./task-closure.js";
-import type { WorkflowActor } from "./workflow/rules.js";
+import { assertNoBlockingReviewBrief, type WorkflowActor } from "./workflow/rules.js";
 import { maxRejectsOf, parseCatalogConnectionId, parseStages, parseWorkflowFlag, rejectLimitPromptOf, templateNeedsCatalogConnection } from "./templates/stages.js";
 import { assertRoleIdsExist } from "../roles.js";
 import { completeSetupConfirmation, type SetupProposalAdvanceEngine as AdvanceEngine } from "./setup-proposal-complete.js";
@@ -183,6 +183,7 @@ export function submitSetupProposal(
     if (fresh.status === "done" || fresh.workflow_state === "completed") {
       throw httpError(409, "already_done", "setup.proposal_task_done");
     }
+    assertNoBlockingReviewBrief(store, taskId, fresh.current_stage_id, { blockRevisionRequested: false });
     const latest = store.setupProposals.latestSetupProposal(taskId);
     if (latest?.status === "applying") {
       throw httpError(409, "proposal_applying", "setup.proposal_applying_submit");

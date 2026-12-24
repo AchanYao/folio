@@ -13,7 +13,8 @@ import { presentSlotWait } from "../../domain/stage-slot.js";
 import { readStageStopReason } from "../../domain/stage-stop.js";
 import { presentStageWait } from "../../domain/stage-waits.js";
 import { presentSetupProposal } from "../../domain/setup-proposal.js";
-import { canAcceptUnstagedTask, closedUpstreamTasks, humanAcceptanceAction, observedPermissions } from "../../domain/workflow/rules.js";
+import { getActiveTaskReviewBriefDetail, listTaskReviewBriefSummaries } from "../../domain/review-briefs.js";
+import { assertStageDecisionGates, canAcceptUnstagedTask, closedUpstreamTasks, humanAcceptanceAction, observedPermissions } from "../../domain/workflow/rules.js";
 import { httpError } from "../../errors.js";
 import { artifactHref, optionalId, requiredRunId, text } from "../../http/validate.js";
 import { presentActivity, presentArtifact, presentAssociation, presentAttachSession, presentAttachment, presentCloseTaskResult, presentComment, presentDispatch, presentStageRun, presentTask, presentTaskStage } from "../present.js";
@@ -129,6 +130,7 @@ export function mountHumanTasksApi(app: Hono<AppEnv>, opts: FolioAppOptions, wai
       if (!canAcceptUnstagedTask(fresh)) {
         throw httpError(409, "not_awaiting", "task.accept_awaiting_only");
       }
+      assertStageDecisionGates(opts.store, fresh.id);
       opts.store.tasks.updateTask(task.id, { status: "done", completed_at: now, auto_reject_count: 0, auto_reject_source_stage_id: null, updated_at: now });
       record(opts.store, task.id, actor, "accepted", `${actor.name} 验收通过。`, now);
       reconcileInboxNotificationTasks(opts.store, [task.id], { now });
@@ -300,6 +302,8 @@ function taskDetail(opts: FolioAppOptions, id: string) {
       const proposal = store.setupProposals.latestSetupProposal(id);
       return proposal ? presentSetupProposal(store, proposal) : null;
     })(),
+    activeBrief: getActiveTaskReviewBriefDetail(store, id),
+    briefs: listTaskReviewBriefSummaries(store, id),
     slotWait: presentSlotWait(store, task),
     evidencePack,
     acceptanceChecklist: buildChecklist(store, task, evidencePack.evidences),
