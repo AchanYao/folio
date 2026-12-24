@@ -609,7 +609,7 @@ export class TaskDispatchFlow {
 
   private assertExternalIdentityFree(task: TaskRow, targetProjectId: string): void {
     if (!task.external_namespace || !task.external_ref) return;
-    const existing = this.store.tasks.findTaskByExternalIdentity(targetProjectId, task.external_namespace, task.external_ref);
+    const existing = this.store.tasks.findActiveTaskByExternalIdentity(targetProjectId, task.external_namespace, task.external_ref);
     if (existing && existing.id !== task.id) throw httpError(409, "external_identity_conflict", "workflow.external_identity_conflict");
   }
 

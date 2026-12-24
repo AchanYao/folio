@@ -15,6 +15,7 @@ export const eventErrors = {
   "event.query_types": { zh: "事件类型筛选不合法。", en: "The event type filter is invalid." },
   "event.query_cursor": { zh: "{label} 必须是非负整数。", en: "{label} must be a non-negative integer." },
   "event.target_project_missing": { zh: "目标项目不存在。", en: "Target project not found." },
+  "event.ambiguous_external_target": { zh: "同一外部键存在多个已分发的活跃任务（{taskIds}），无法自动归并。", en: "Multiple active dispatched tasks ({taskIds}) match the same external key; cannot merge automatically." },
   "event.unhandled": { zh: "无法处理外部事件。", en: "The external event could not be processed." },
 
   // Child tasks spawned by a stage run.
@@ -50,6 +51,14 @@ export const eventErrors = {
   "event_route.github_repo_missing": { zh: "GitHub 事件缺少仓库名。", en: "The GitHub event is missing the repository name." },
   "event_route.github_issue_missing": { zh: "GitHub 评论缺少 issue。", en: "The GitHub comment is missing an issue." },
   "event_route.github_number_missing": { zh: "GitHub 事件缺少编号。", en: "The GitHub event is missing a number." },
+  "event_route.github_pr_missing": { zh: "GitHub 事件缺少 pull_request 编号。", en: "The GitHub event is missing the pull request number." },
+  "event_route.github_review_missing": { zh: "GitHub 评审事件缺少 review 对象。", en: "The GitHub pull request review event is missing the review payload." },
+  "event_route.github_comment_missing": { zh: "GitHub 评论事件缺少 comment 对象。", en: "The GitHub comment event is missing the comment payload." },
+  "event_route.github_workflow_run_missing": { zh: "GitHub 工作流事件缺少 workflow_run 编号。", en: "The GitHub workflow_run event is missing the workflow run ID." },
+  "event_route.github_check_suite_missing": { zh: "GitHub 检查套件事件缺少 check_suite 编号。", en: "The GitHub check_suite event is missing the check suite ID." },
+  "event_route.github_check_run_missing": { zh: "GitHub 检查运行事件缺少 check_run 编号。", en: "The GitHub check_run event is missing the check run ID." },
+  "event_route.github_release_missing": { zh: "GitHub 发版事件缺少 release 标识。", en: "The GitHub release event is missing the release identifier." },
+  "event_route.github_alert_missing": { zh: "GitHub 安全告警事件缺少告警编号。", en: "The GitHub security alert event is missing the alert number." },
   "event_route.jira_payload_object": { zh: "Jira 事件需要是 JSON 对象。", en: "A Jira event must be a JSON object." },
   "event_route.jira_key_missing": { zh: "Jira 事件缺少 issue key。", en: "The Jira event is missing the issue key." },
 

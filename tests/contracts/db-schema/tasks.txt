@@ -16,6 +16,7 @@ current_run_id TEXT
 current_stage_id TEXT
 description TEXT NOT NULL DEFAULT ''
 external_namespace TEXT
+external_namespace_archived TEXT
 external_ref TEXT
 external_source_id TEXT
 external_url TEXT NOT NULL DEFAULT ''

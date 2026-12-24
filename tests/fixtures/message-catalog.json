@@ -1713,6 +1713,14 @@
     "入站审计日志",
     "Inbound audit log"
   ],
+  "eventAuthorOptional": [
+    "作者（选填）",
+    "Author (optional)"
+  ],
+  "eventAuthorsAny": [
+    "作者任一命中",
+    "Any author matches"
+  ],
   "eventAutoStart": [
     "自动启动",
     "Auto-start"
@@ -1864,6 +1872,54 @@
   "eventFromRuleOrSource": [
     "按规则或事件源",
     "Use the rule or event source"
+  ],
+  "eventGithubGuideDryRunNote": [
+    "试运行校验规范化事件的路由与归并，不含原始 Webhook 验签与载荷归一化。",
+    "Dry run validates routing and merge behavior for normalized events only; it does not run raw webhook signature verification or payload normalization."
+  ],
+  "eventGithubGuideEventsCi": [
+    "持续集成：",
+    "CI / Checks: "
+  ],
+  "eventGithubGuideEventsIssuesPr": [
+    "工单 / PR：",
+    "Issues / PRs: "
+  ],
+  "eventGithubGuideEventsLabel": [
+    "常用规范事件类型（eventTypes）",
+    "Normalized event types (eventTypes)"
+  ],
+  "eventGithubGuideEventsReleaseSecurity": [
+    "发版与安全：",
+    "Releases & security: "
+  ],
+  "eventGithubGuideEventsReview": [
+    "评审与行评：",
+    "Reviews: "
+  ],
+  "eventGithubGuideMeta": [
+    "12 类原生事件",
+    "12 native events"
+  ],
+  "eventGithubGuideMetaCiSecurity": [
+    "CI 与安全：",
+    "CI & security: "
+  ],
+  "eventGithubGuideMetaCommon": [
+    "上下文与分支：",
+    "Context & branches: "
+  ],
+  "eventGithubGuideMetaLabel": [
+    "保留只读匹配路径（payloadEquals）",
+    "Reserved match paths (payloadEquals)"
+  ],
+  "eventGithubGuideMetaState": [
+    "状态与机器人：",
+    "State & bots: "
+  ],
+  "eventGithubGuideTitle": [
+    "GitHub 常用事件与 folio.* 速查",
+    "GitHub events & folio.* reference"
   ],
   "eventHideIngest": [
     "收起手动模拟投递",

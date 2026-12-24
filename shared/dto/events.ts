@@ -5,6 +5,7 @@ export type RoutingRule = {
   match?: {
     eventTypes?: string[];
     labelsAny?: string[];
+    authors?: string[];
     titleContains?: string;
     priorities?: string[];
     payloadEquals?: Record<string, string | number | boolean>;

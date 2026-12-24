@@ -476,6 +476,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     eventType: field("string", "Event type"),
     title: field("string", "Title"),
     body: field("string", "Body"),
+    author: field("string", "Author"),
     projectId: field("string", "Project ID"),
     templateId: field("string", "Template ID"),
     autoStart: field("boolean", "Whether to start automatically"),

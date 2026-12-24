@@ -117,7 +117,26 @@ POST <当前源>/api/hooks/events/<sourceId>
 X-Folio-Signature-256: sha256=<原始请求体的 hmac-sha256>
 ```
 
-同时支持 `X-Hub-Signature-256` 与 `Authorization: Bearer <secret>`；签名不通过返回 `401`。人登录后可用 `POST /api/events/ingest` 试路由；管理员代理可调 `POST /api/agent/v1/events/ingest` 或 MCP `ingest_external_event`。同一外部键会归并到已有任务，规则可指定项目、模板与是否自动启动流程。
+同时支持 `X-Hub-Signature-256` 与 `Authorization: Bearer <secret>`；签名不通过返回 `401`。人登录后可用 `POST /api/events/ingest` 或 `POST /api/events/dry-run` 试路由；管理员代理可调 `POST /api/agent/v1/events/ingest`、`POST /api/agent/v1/events/dry-run` 或 MCP `ingest_external_event`。同一外部键会归并到活跃任务，规则可指定项目、模板与是否自动启动流程。
+
+### 终态归并释放与路由规则
+
+- 活跃任务按 `(project_id, external_namespace, external_ref)` 占用归并键；任务进入 `done` 或 `closed` 时自动归档并释放活跃占用（保留 `externalRef` / `externalUrl` / `externalSourceId` 供溯源），后续新 CI 失败、重开工单或长期复用 PR 可正常新建任务而不撞车；`comment_only` 在无活跃任务时返回 `ignored`，不再向已结单任务追加评论。
+- 路由至默认项目 `prj_folio_task` 时，先查默认项目内活跃任务，未命中再查找带分发阶段溯源证据的跨项目活跃任务；遇多个候选冲突返回 `409 ambiguous_external_target`，不按时间猜测。
+- 路由匹配 `match` 支持 `eventTypes`、`labelsAny`、`authors`（精确匹配内容作者）、`titleContains`、`priorities`（仅用于路由筛选，不覆写任务 `priority`）及 `payloadEquals`（点路径标量相等）。
+
+### 原生 GitHub Webhook 事件（`sourceType: "github"`）
+
+GitHub 适配器原生支持 12 类 `X-GitHub-Event`，未命中规则时按事件语义执行保守默认动作：
+
+- **握手校验**：`ping` → `webhook.ping`（HTTP `200`、`status: "processed"`、`task: null`、`runSummary.outcome: "acknowledged"`，不走路由不建单，兼容无 `repository` 的组织级 Webhook）。
+- **工单与 PR**：`issues`（`issue.opened` / `issue.reopened` / `issue.updated`，`issue.closed` / `issue.deleted` 默认 `comment_only`）、`pull_request`（`mr.opened` / `mr.ready_for_review` / `mr.reopened` / `mr.updated`，`mr.converted_to_draft` / `mr.merged` / `mr.closed` 默认 `comment_only`）、`issue_comment`（`issue.commented`，`deleted` 降噪忽略）。
+- **代码评审**：`pull_request_review`（`mr.review_changes_requested` 默认 `create_or_update`；`mr.review_approved` / `mr.review_commented` / `mr.review_submitted` / `mr.review_dismissed` / `mr.review_edited` 默认 `comment_only`；空正文 `commented` 降噪忽略）、`pull_request_review_comment`（`mr.review_comment` / `mr.review_comment_edited` 默认 `comment_only`，`deleted` 降噪忽略）。
+- **持续集成与检查**：`workflow_run`（失败白名单 `failure`/`timed_out`/`startup_failure`/`action_required` → `ci.workflow_failed`；`success` → `ci.workflow_succeeded` 默认 `comment_only`）、`check_suite`（`ci.check_suite_failed` 默认 `ignore` 防与 `workflow_run` 重复建单，可配 `folio.appSlug` 显式接第三方 CI；`ci.check_suite_succeeded` 默认 `comment_only`）、`check_run`（`ci.check_run_failed` 默认 `ignore`；`ci.check_run_succeeded` 默认 `comment_only`）。排队中、运行中及 `cancelled`/`skipped`/`neutral`/`stale` 均自动降噪且 `error: null`。
+- **发版与安全告警**：`release`（`release.published` / `release.prereleased` 默认 `ignore`；`release.edited` / `release.unpublished` / `release.deleted` 默认 `comment_only`；草稿发版及 `created`/`released`/`prereleased` 动作自动降噪——预发布转正式版的 `released` 本期不单独建单以避免直接发布双发）、`dependabot_alert`（`security.dependabot_opened` / `security.dependabot_reopened`；`security.dependabot_fixed` / `security.dependabot_dismissed` 默认 `comment_only`）、`code_scanning_alert`（`security.code_scanning_opened` / `security.code_scanning_reopened`；`security.code_scanning_fixed` / `security.code_scanning_dismissed` 默认 `comment_only`）。
+- **保留只读匹配视图 `folio.*`**：规则求值时自动提供防伪造的 `folio.*` 标量视图（`folio.repo`、`folio.event`、`folio.action`、`folio.sender`、`folio.sha`、`folio.branch`、`folio.headBranch`、`folio.baseBranch`、`folio.draft`、`folio.merged`、`folio.isPullRequest`、`folio.authorIsBot`、`folio.senderIsBot`、`folio.isBot`、`folio.conclusion`、`folio.workflow`、`folio.workflowId`、`folio.appSlug`、`folio.appId`、`folio.severity`），强制覆盖原始载荷同名顶层 `folio` 字段且不污染落库 `payload_json`。
+
+### 出站通知 Webhook
 
 在「外部事件」页头切换到「出站通知」（`/events?tab=outbound`），可配置带 `X-Folio-Signature-256` 签名的标准 JSON（`schemaVersion: 1`）出站任务事件通知，通过轻量中继对接飞书、企微、Telegram 机器人或外部工单回写。目标地址与签名密钥保存在 `secrets.json`（`0600`），保存或轮换后不再明文回显；默认仅允许公开 HTTPS 并拦截内网、云元数据、重定向与自环，对接本机或内网中继须显式配置 `FOLIO_WEBHOOK_ALLOWED_ORIGINS`。出站通知仅限已登录人类工作台管理（公网暴露前请启用站点口令），示例模式禁止任何真实外呼。
 

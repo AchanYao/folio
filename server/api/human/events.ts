@@ -4,6 +4,7 @@ import { newId } from "../../crypto.js";
 import {
   existingDelivery,
   ingestExternalEvent,
+  recordAcknowledgedInbound,
   recordIgnoredInbound,
   sourceNamespace,
   type InboundEventInput,
@@ -66,6 +67,25 @@ export function mountHumanEventApi(app: Hono<AppEnv>, opts: EventApiOptions): vo
     const deliveryId = normalized.deliveryId;
     const replay = existingDelivery(opts.store, sourceNamespace(source.id, source.source_type), deliveryId);
     if (replay) return c.json(presentExternalEventIngest(replay));
+    if ("acknowledged" in normalized) {
+      return c.json(presentExternalEventIngest(recordAcknowledgedInbound(opts.store, {
+        sourceId: source.id,
+        sourceType: source.source_type,
+        externalKey: normalized.externalKey,
+        deliveryId,
+        eventType: normalized.eventType,
+        title: normalized.title,
+        body: normalized.body,
+        externalUrl: normalized.externalUrl,
+        author: normalized.author,
+        labels: [],
+        priority: null,
+        projectId: null,
+        templateId: null,
+        autoStart: null,
+        payload: normalized.payload,
+      })));
+    }
     if ("ignored" in normalized) {
       return c.json(presentExternalEventIngest(recordIgnoredInbound(opts.store, {
         sourceId: source.id,
@@ -100,6 +120,8 @@ export function mountHumanEventApi(app: Hono<AppEnv>, opts: EventApiOptions): vo
       projectId: normalized.projectId ?? null,
       templateId: normalized.templateId ?? null,
       autoStart: normalized.autoStart ?? null,
+      defaultAction: normalized.defaultAction,
+      derivedMeta: normalized.derivedMeta,
       payload: normalized.payload,
     };
     return c.json(presentExternalEventIngest(await ingestExternalEvent(opts.store, opts.engine, input)));

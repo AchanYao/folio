@@ -199,7 +199,7 @@ it("keeps an already delivered unlock satisfied after closure", async () => {
   expect(f.store.tasks.getTask(target)?.workflow_state).toBe("waiting_human");
 });
 
-it("settles pending external starts and merges redelivery without reopening the task", async () => {
+it("settles pending external starts, releases external identity on close, and creates a fresh task on redelivery", async () => {
   const f = await fixture();
   const templateId = await f.template([agent]);
   const input = { projectId: f.projectId, templateId, sourceType: "test", externalKey: "vendor-1", eventType: "updated", title: "Vendor item", autoStart: false };
@@ -210,11 +210,22 @@ it("settles pending external starts and merges redelivery without reopening the 
   f.store.events.setExternalEventStart(launchEvent.id, "launching", null);
   expect((await f.close(id, { reason: "Replaced", expectedRunId: null })).status).toBe(200);
   for (const eventId of [event.id, launchEvent.id]) expect(f.store.events.getExternalEvent(eventId)?.start_status).toBe("failed");
+  expect(f.store.tasks.getTask(id)).toMatchObject({
+    status: "closed",
+    workflow_state: "closed",
+    external_namespace: null,
+    external_namespace_archived: "direct:test",
+    external_ref: "test:vendor-1",
+  });
   await f.engine.start();
-  const merged = await ingestFromBody(f.store, f.engine, { ...input, autoStart: true, deliveryId: "after", body: "New external fact" });
-  expect(merged.task).toMatchObject({ id, status: "closed", workflow_state: "closed", close_reason: "Replaced" });
-  expect(f.store.collaboration.listComments(id).map((row) => row.body).join("\n")).toContain("New external fact");
-  expect(f.store.tasks.listTasks({ projectId: f.projectId })).toHaveLength(1);
+  const commentsBefore = f.store.collaboration.listComments(id).length;
+  const created = await ingestFromBody(f.store, f.engine, { ...input, autoStart: false, deliveryId: "after", body: "New external fact" });
+  expect(created.status).toBe("processed");
+  expect(created.task?.id).not.toBe(id);
+  expect(created.task).toMatchObject({ status: "backlog", external_namespace: "direct:test", external_ref: "test:vendor-1" });
+  expect(f.store.tasks.getTask(id)).toMatchObject({ id, status: "closed", workflow_state: "closed", close_reason: "Replaced" });
+  expect(f.store.collaboration.listComments(id)).toHaveLength(commentsBefore);
+  expect(f.store.tasks.listTasks({ projectId: f.projectId })).toHaveLength(2);
   expect(f.store.runs.listStageRuns(id)).toEqual([]);
   expect(f.session.creates).toEqual([]);
 });

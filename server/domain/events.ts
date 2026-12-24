@@ -14,7 +14,7 @@ import { dispatchEnabled } from "../dispatch-settings.js";
 import { hasProjectDirectRunEnv } from "./project-direct-run.js";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import { buildTaskRow } from "./tasks/factory.js";
-import { dryRunFromPlan, planInboundEvent, sourceNamespace, type InboundEventInput, type InboundPlan } from "./event-plan.js";
+import { dryRunFromPlan, planInboundEvent, resolveActiveExternalTarget, sourceNamespace, type InboundEventInput, type InboundPlan } from "./event-plan.js";
 import { classifyStart, type ExternalStartStatus } from "./workflow/rules.js";
 
 // The only engine action an external event takes. Naming it here keeps this module
@@ -39,11 +39,11 @@ export async function ingestExternalEvent(store: FolioStore, engine: WorkflowSta
   if (plan.kind === "ignored") return finish(store, input, "ignored", null, null, runSummary(plan, {}));
   if (plan.kind === "error") {
     finish(store, input, "error", null, plan.error, runSummary(plan, { error: plan.error }));
-    throw httpError(400, plan.errorCode ?? "bad_event", plan.errorKey ?? "event.unhandled");
+    throw httpError(plan.errorStatus ?? 400, plan.errorCode ?? "bad_event", plan.errorKey ?? "event.unhandled", plan.errorParams ?? undefined);
   }
   const source = input.sourceId ? store.events.getEventSource(input.sourceId) : null;
   const namespace = plan.namespace;
-  const projectId = plan.projectId ?? "";
+  const projectId = plan.routedProjectId ?? plan.projectId ?? "";
   const specifiedTemplate = plan.specifiedTemplate;
   const autoStart = plan.autoStart;
   const externalRef = plan.externalRef;
@@ -84,7 +84,14 @@ export async function ingestExternalEvent(store: FolioStore, engine: WorkflowSta
   } catch (error) {
     const again = replay(store, input, error);
     if (again) return again;
-    if (error instanceof HttpError) finish(store, input, "error", null, error.message, runSummary(plan, { error: error.message }));
+    if (error instanceof HttpError) {
+      finish(store, input, "error", null, error.message, buildEventRunSummary({
+        outcome: "error",
+        matchedRuleIndex: plan.matchedRuleIndex,
+        matchedRuleAction: plan.action,
+        error: error.message,
+      }));
+    }
     throw error;
   }
   if (claim.mode === "dedup") return duplicated(store, claim.existing);
@@ -119,7 +126,22 @@ export function existingDelivery(store: FolioStore, namespace: string, deliveryI
 }
 
 export function recordIgnoredInbound(store: FolioStore, input: InboundEventInput, reason: string): IngestResult {
-  return finish(store, input, "ignored", null, reason);
+  const summary = buildEventRunSummary({
+    outcome: "ignored",
+    matchedRuleIndex: null,
+    matchedRuleAction: null,
+    reason,
+  });
+  return finish(store, input, "ignored", null, null, summary);
+}
+
+export function recordAcknowledgedInbound(store: FolioStore, input: InboundEventInput): IngestResult {
+  const summary = buildEventRunSummary({
+    outcome: "acknowledged",
+    matchedRuleIndex: null,
+    matchedRuleAction: null,
+  });
+  return finish(store, input, "processed", null, null, summary);
 }
 
 export function dryRunExternalEvent(store: FolioStore, body: Record<string, unknown>) {
@@ -165,13 +187,13 @@ function inboundFromBody(store: FolioStore, body: Record<string, unknown>): Inbo
 function finish(
   store: FolioStore,
   input: InboundEventInput,
-  status: "ignored" | "error",
+  status: "processed" | "ignored" | "error",
   task: TaskRow | null,
   error: string | null,
   summary?: EventRunSummary,
 ): IngestResult {
   const stored = summary ?? buildEventRunSummary({
-    outcome: status === "error" ? "error" : "ignored",
+    outcome: status === "error" ? "error" : status === "processed" ? "acknowledged" : "ignored",
     matchedRuleIndex: null,
     matchedRuleAction: null,
     error,
@@ -372,8 +394,13 @@ function claimInbound(
     const existing = store.events.findExternalEventByNamespace(plan.namespace, input.deliveryId);
     if (existing) return { mode: "dedup", existing };
   }
-  let task = store.tasks.findTaskByExternalIdentity(plan.projectId, plan.namespace, plan.externalRef);
-  if (!task && plan.projectId === DEFAULT_PROJECT_ID) task = store.tasks.findTaskByExternalIdentityAnyProject(plan.namespace, plan.externalRef);
+  const resolved = resolveActiveExternalTarget(store, plan.projectId, plan.namespace, plan.externalRef);
+  if (resolved.kind === "ambiguous") {
+    throw httpError(409, "ambiguous_external_target", "event.ambiguous_external_target", {
+      taskIds: resolved.taskIds.join(", "),
+    });
+  }
+  let task = resolved.kind === "match" ? resolved.task : null;
   if (!task && plan.action === "comment_only") return { mode: "comment_only" };
   if (!task) {
     const targetProject = store.tasks.getProject(plan.projectId);
@@ -385,7 +412,13 @@ function claimInbound(
       store.tasks.insertTask({ ...plan.row, template_id: preference });
     } catch (error) {
       if (!isTaskMergeConflict(error)) throw error;
-      task = store.tasks.findTaskByExternalIdentity(plan.projectId, plan.namespace, plan.externalRef);
+      const retried = resolveActiveExternalTarget(store, plan.projectId, plan.namespace, plan.externalRef);
+      if (retried.kind === "ambiguous") {
+        throw httpError(409, "ambiguous_external_target", "event.ambiguous_external_target", {
+          taskIds: retried.taskIds.join(", "),
+        });
+      }
+      task = retried.kind === "match" ? retried.task : null;
       if (!task) throw error;
     }
     if (!task) {

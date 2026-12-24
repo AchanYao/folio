@@ -8,6 +8,7 @@ import { newId } from "../crypto.js";
 import { httpError } from "../errors.js";
 import type { CollaborationStore } from "./collaboration.js";
 import * as listQ from "./task-list-queries.js";
+import * as extId from "./task-external-identity.js";
 import { TASK_ROW_SELECT, type TaskTypeJoinedFields } from "./task-types.js";
 
 export type ProjectRow = {
@@ -56,6 +57,7 @@ export type TaskRow = {
   external_url: string;
   external_source_id: string | null;
   external_namespace: string | null;
+  external_namespace_archived?: string | null;
   next_comment_seq?: number;
   created_at: string;
   updated_at: string;
@@ -151,6 +153,7 @@ export type TaskInsert = {
   external_url?: string;
   external_source_id?: string | null;
   external_namespace?: string | null;
+  external_namespace_archived?: string | null;
   worktree_enabled?: number | null;
   worktree_base?: string | null;
   worktree_frozen?: number;
@@ -348,24 +351,25 @@ export class TasksStore {
     return (this.db.prepare(`${TASK_ROW_SELECT} WHERE t.id = ?`).get(id) as TaskRow | undefined) ?? null;
   }
 
-  findTaskByExternalIdentity(projectId: string, namespace: string, externalRef: string): TaskRow | null {
-    return (this.db.prepare(`${TASK_ROW_SELECT} WHERE t.project_id = ? AND t.external_namespace = ? AND t.external_ref = ? ORDER BY t.updated_at DESC, t.id DESC LIMIT 1`).get(projectId, namespace, externalRef) as TaskRow | undefined) ?? null;
-  }
-
-  findTaskByExternalIdentityAnyProject(namespace: string, externalRef: string): TaskRow | null {
-    return (this.db.prepare(`${TASK_ROW_SELECT} WHERE t.external_namespace = ? AND t.external_ref = ? ORDER BY t.updated_at DESC LIMIT 1`).get(namespace, externalRef) as TaskRow | undefined) ?? null;
-  }
+  findTaskByExternalIdentity(projectId: string, namespace: string, externalRef: string): TaskRow | null { return extId.queryActiveTaskByExternalIdentity<TaskRow>(this.db, projectId, namespace, externalRef); }
+  findActiveTaskByExternalIdentity(projectId: string, namespace: string, externalRef: string): TaskRow | null { return this.findTaskByExternalIdentity(projectId, namespace, externalRef); }
+  listActiveDispatchedTasksByExternalIdentity(namespace: string, externalRef: string): TaskRow[] { return extId.queryActiveDispatchedTasksByExternalIdentity<TaskRow>(this.db, namespace, externalRef); }
 
   insertTask(row: TaskInsert): void {
+    const terminal = extId.isTerminalTaskStatus(row.status);
+    const activeNamespace = terminal ? null : row.external_namespace ?? null;
+    const archivedNamespace = terminal && row.external_namespace != null
+      ? row.external_namespace
+      : row.external_namespace_archived ?? null;
     this.db
       .prepare(
         `INSERT INTO tasks(
           id, project_id, title, description, status, priority, owner_type, owner_name, owner_agent_key,
           reviewer_name, next_action, acceptance_criteria, template_id, current_stage_id, workflow_state,
-          external_ref, external_url, external_source_id, external_namespace, max_rejects, reject_limit_prompt, created_at, updated_at,
+          external_ref, external_url, external_source_id, external_namespace, external_namespace_archived, max_rejects, reject_limit_prompt, created_at, updated_at,
           archive_agent_on_stage_deliver, archive_workspace_on_workflow_complete, reuse_stage_agent, completed_at,
           worktree_enabled, worktree_base, worktree_frozen, task_type_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id,
@@ -386,7 +390,8 @@ export class TasksStore {
         row.external_ref ?? null,
         row.external_url ?? "",
         row.external_source_id ?? null,
-        row.external_namespace ?? null,
+        activeNamespace,
+        archivedNamespace,
         row.max_rejects ?? 3,
         row.reject_limit_prompt ?? "",
         row.created_at,
@@ -409,7 +414,22 @@ export class TasksStore {
     }
     const current = this.getTask(id);
     if (!current) return;
-    const next = { ...current, ...patch };
+    if (!this.db.inTransaction && extId.needsExternalIdentityTransaction(current, patch)) {
+      this.hooks.transaction(() => this.updateTask(id, patch));
+      return;
+    }
+    const next: TaskRow = {
+      ...current,
+      ...patch,
+      external_namespace_archived: patch.external_namespace_archived !== undefined
+        ? patch.external_namespace_archived
+        : (current.external_namespace_archived ?? null),
+    };
+    const { detachedHolderId } = extId.reconcileExternalIdentityOnUpdate(
+      current,
+      next,
+      (projectId, namespace, externalRef) => this.findActiveTaskByExternalIdentity(projectId, namespace, externalRef),
+    );
     // A pending rejection belongs only to the queued entry into this stage.
     const waitingToEnter = next.current_run_id === null && next.current_stage_id !== null
       && (next.workflow_state === "waiting_slot" || next.workflow_state === "waiting_dependencies");
@@ -423,6 +443,7 @@ export class TasksStore {
          workflow_state = ?, current_run_id = ?, auto_reject_count = ?, auto_reject_source_stage_id = ?, max_rejects = ?, reject_limit_prompt = ?,
          archive_agent_on_stage_deliver = ?, archive_workspace_on_workflow_complete = ?, reuse_stage_agent = ?,
          completed_at = ?, closed_at = ?, closed_by = ?, close_reason = ?, pending_stage_rejection_json = ?,
+         external_namespace = ?, external_namespace_archived = ?,
          worktree_enabled = ?, worktree_base = ?, worktree_frozen = ?, task_type_id = ?, updated_at = ? WHERE id = ?`,
       )
       .run(
@@ -453,6 +474,8 @@ export class TasksStore {
         next.closed_by,
         next.close_reason,
         waitingToEnter ? pendingRejection ?? null : null,
+        next.external_namespace ?? null,
+        next.external_namespace_archived ?? null,
         next.worktree_enabled ?? null,
         next.worktree_base ?? null,
         next.worktree_frozen ?? 0,
@@ -460,6 +483,17 @@ export class TasksStore {
         next.updated_at,
         id,
       );
+    if (detachedHolderId) {
+      this.collaboration.insertActivity({
+        id: newId("act"),
+        task_id: id,
+        actor_type: "system",
+        actor_name: "Folio",
+        kind: "external_identity_detached",
+        body: `任务已重开，但外部归并键已由活跃任务 ${detachedHolderId} 占用，当前任务保持解绑，不抢占后续外部事件。`,
+        created_at: next.updated_at,
+      });
+    }
     this.recordTaskChanges(current, next);
     this.hooks.noteTaskChange?.(id);
     if (current.status === "blocked" && next.status !== "blocked" && this.collaboration.humanBlockMarked(id)) {

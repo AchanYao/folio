@@ -24,7 +24,7 @@ describe("loose inbound event text", () => {
       priority: "  high  ",
       labels: [" a ", { name: " b " }, "", "  ", { name: "   " }, 3, { name: 1 }, null],
     });
-    if ("ignored" in event) throw new Error("expected a normalized event");
+    if ("ignored" in event || "acknowledged" in event) throw new Error("expected a normalized event");
     expect(event.labels).toEqual(["a", "b"]);
     expect(event.priority).toBe("high");
     expect(event.body).toBe("");
@@ -39,7 +39,7 @@ describe("loose inbound event text", () => {
       title: "标题",
       labels: "bug",
     });
-    if ("ignored" in event) throw new Error("expected a normalized event");
+    if ("ignored" in event || "acknowledged" in event) throw new Error("expected a normalized event");
     expect(event.labels).toEqual([]);
     expect(event.priority).toBeUndefined();
   });

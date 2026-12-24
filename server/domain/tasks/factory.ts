@@ -24,6 +24,7 @@ type TaskRowDefaultKey =
   | "external_url"
   | "external_source_id"
   | "external_namespace"
+  | "external_namespace_archived"
   | "current_run_id"
   | "max_rejects"
   | "reject_limit_prompt"
@@ -67,6 +68,7 @@ export function buildTaskRow(input: TaskRowInput): TaskRow {
     external_url: input.external_url ?? "",
     external_source_id: input.external_source_id ?? null,
     external_namespace: input.external_namespace ?? null,
+    external_namespace_archived: input.external_namespace_archived ?? null,
     created_at: input.created_at,
     updated_at: input.updated_at,
     current_run_id: input.current_run_id ?? null,

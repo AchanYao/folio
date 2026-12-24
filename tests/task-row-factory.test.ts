@@ -54,6 +54,7 @@ const TASK_COLUMNS = [
   "auto_reject_count",
   "auto_reject_source_stage_id",
   "next_comment_seq",
+  "external_namespace_archived",
 ] as const;
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
@@ -488,6 +489,7 @@ describe("buildTaskRow", () => {
       external_url: "",
       external_source_id: null,
       external_namespace: null,
+      external_namespace_archived: null,
       current_run_id: null,
       max_rejects: 3,
       reject_limit_prompt: "",
@@ -599,6 +601,7 @@ function fresh(overrides: Record<string, unknown>): Record<string, unknown> {
     external_url: "",
     external_source_id: null,
     external_namespace: null,
+    external_namespace_archived: null,
     worktree_enabled: null,
     worktree_base: null,
     worktree_frozen: 0,

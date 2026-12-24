@@ -1,27 +1,16 @@
 import { httpError } from "../errors.js";
+import type { EventAdapter } from "./adapter-types.js";
+import { githubAdapter } from "./github.js";
 
-type NormalizedInboundEvent = {
-  externalKey: string;
-  deliveryId: string | null;
-  eventType: string;
-  title: string;
-  body: string;
-  externalUrl: string;
-  author: string;
-  labels: string[];
-  projectId?: string;
-  templateId?: string;
-  autoStart?: boolean;
-  priority?: string;
-  payload: unknown;
-};
-
-type AdapterResult = NormalizedInboundEvent | { ignored: true; reason: string; deliveryId: string | null };
-
-type EventAdapter = {
-  type: string;
-  normalize(headers: Headers, rawBody: string, parsedJson: unknown): AdapterResult;
-};
+export type {
+  AcknowledgedInboundEvent,
+  AdapterResult,
+  DerivedMeta,
+  EventAdapter,
+  IgnoredInboundEvent,
+  InboundDefaultAction,
+  NormalizedInboundEvent,
+} from "./adapter-types.js";
 
 const adapters = new Map<string, EventAdapter>();
 
@@ -56,59 +45,6 @@ const genericAdapter: EventAdapter = {
       templateId: trimmedOrNull(record.templateId) ?? undefined,
       autoStart: typeof record.autoStart === "boolean" ? record.autoStart : undefined,
       payload: record.payload ?? record,
-    };
-  },
-};
-
-const githubAdapter: EventAdapter = {
-  type: "github",
-  normalize(headers, _rawBody, parsedJson) {
-    const event = headers.get("x-github-event") ?? "";
-    const deliveryId = headers.get("x-github-delivery");
-    const record = asRecord(parsedJson);
-    if (!record) throw httpError(400, "bad_event", "event_route.github_payload_object");
-    if (event !== "issues" && event !== "pull_request" && event !== "issue_comment") {
-      return { ignored: true, reason: event ? `未处理的 GitHub 事件 ${event}` : "缺少 X-GitHub-Event", deliveryId };
-    }
-    const repository = asRecord(record.repository);
-    const repo = typeof repository?.full_name === "string" ? repository.full_name : "";
-    if (!repo) throw httpError(400, "bad_event", "event_route.github_repo_missing");
-    if (event === "issue_comment") {
-      const issue = asRecord(record.issue);
-      const comment = asRecord(record.comment);
-      const number = issueNumber(issue?.number);
-      if (!issue || number == null) throw httpError(400, "bad_event", "event_route.github_issue_missing");
-      const user = asRecord(comment?.user);
-      return {
-        externalKey: `github:${repo}#${number}`,
-        deliveryId,
-        eventType: "issue.commented",
-        title: textOr(issue.title, `GitHub #${number}`),
-        body: textOr(comment?.body, ""),
-        externalUrl: textOr(issue.html_url, ""),
-        author: textOr(user?.login, ""),
-        labels: labelNames(issue.labels),
-        payload: record,
-      };
-    }
-    const subject = asRecord(event === "pull_request" ? record.pull_request : record.issue);
-    const number = issueNumber(subject?.number);
-    if (!subject || number == null) throw httpError(400, "bad_event", "event_route.github_number_missing");
-    const action = textOr(record.action, "updated");
-    const user = asRecord(subject.user);
-    const eventType = event === "pull_request"
-      ? action === "opened" ? "mr.opened" : "mr.updated"
-      : action === "opened" ? "issue.opened" : "issue.updated";
-    return {
-      externalKey: `github:${repo}#${number}`,
-      deliveryId,
-      eventType,
-      title: textOr(subject.title, `GitHub #${number}`),
-      body: textOr(subject.body, ""),
-      externalUrl: textOr(subject.html_url, ""),
-      author: textOr(user?.login, ""),
-      labels: labelNames(subject.labels),
-      payload: record,
     };
   },
 };
@@ -188,8 +124,4 @@ function labelNames(value: unknown): string[] {
     }
   }
   return labels;
-}
-
-function issueNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isInteger(value) ? value : null;
 }

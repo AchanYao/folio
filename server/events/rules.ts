@@ -6,6 +6,7 @@ const RULE_KEYS: Record<string, true> = { match: true, action: true, projectId: 
 const MATCH_KEYS: Record<string, true> = {
   eventTypes: true,
   labelsAny: true,
+  authors: true,
   titleContains: true,
   priorities: true,
   payloadEquals: true,
@@ -19,9 +20,11 @@ function forbiddenPath(part: string): boolean {
 type RuleEvent = {
   eventType: string;
   title: string;
+  author?: string;
   labels: string[];
   priority: string | null;
   payload: unknown;
+  derivedMeta?: Record<string, string | number | boolean>;
 };
 
 export function parseRoutingRules(value: unknown): RoutingRule[] {
@@ -55,6 +58,10 @@ export function ruleMatches(rule: RoutingRule, event: RuleEvent): boolean {
   if (!match) return true;
   if (match.eventTypes && match.eventTypes.length > 0 && !match.eventTypes.includes(event.eventType)) return false;
   if (match.labelsAny && match.labelsAny.length > 0 && !match.labelsAny.some((label) => event.labels.includes(label))) return false;
+  if (match.authors && match.authors.length > 0) {
+    const author = event.author ?? "";
+    if (!author || !match.authors.includes(author)) return false;
+  }
   if (match.titleContains && !event.title.includes(match.titleContains)) return false;
   if (match.priorities && match.priorities.length > 0) {
     const fromPayload = payloadPriority(event.payload);
@@ -62,8 +69,9 @@ export function ruleMatches(rule: RoutingRule, event: RuleEvent): boolean {
     if (!hit) return false;
   }
   if (match.payloadEquals) {
+    const matchPayload = buildMatchPayload(event.payload, event.derivedMeta);
     for (const [path, expected] of Object.entries(match.payloadEquals)) {
-      if (!Object.is(readPayloadPath(event.payload, path), expected)) return false;
+      if (!Object.is(readPayloadPath(matchPayload, path), expected)) return false;
     }
   }
   return true;
@@ -96,6 +104,7 @@ function parseMatch(value: unknown, strict: boolean): NonNullable<RoutingRule["m
   const match: NonNullable<RoutingRule["match"]> = {};
   if (record.eventTypes !== undefined) match.eventTypes = ruleStringList(record.eventTypes, "事件类型", strict);
   if (record.labelsAny !== undefined) match.labelsAny = ruleStringList(record.labelsAny, "标签", strict);
+  if (record.authors !== undefined) match.authors = ruleStringList(record.authors, "作者", strict);
   if (record.titleContains !== undefined) match.titleContains = boundedText(record.titleContains, "标题包含", 1, 200, strict);
   if (record.priorities !== undefined) match.priorities = ruleStringList(record.priorities, "优先级", strict);
   if (record.payloadEquals !== undefined) match.payloadEquals = payloadEquals(record.payloadEquals, strict);
@@ -162,6 +171,17 @@ function payloadPriority(payload: unknown): string | null {
   const nested = asRecord(value);
   const name = nested?.name;
   return typeof name === "string" && name.trim() ? name.trim() : null;
+}
+
+function buildMatchPayload(
+  payload: unknown,
+  derivedMeta?: Record<string, string | number | boolean>,
+): unknown {
+  if (!derivedMeta) return payload;
+  const folio = Object.assign(Object.create(null) as Record<string, string | number | boolean>, derivedMeta);
+  const base = asRecord(payload);
+  if (!base) return { folio };
+  return { ...base, folio };
 }
 
 function readPayloadPath(payload: unknown, path: string): unknown {

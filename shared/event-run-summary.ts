@@ -1,4 +1,4 @@
-export type EventRunOutcome = "created_task" | "appended_comment" | "ignored" | "deduplicated" | "error";
+export type EventRunOutcome = "created_task" | "appended_comment" | "ignored" | "deduplicated" | "error" | "acknowledged";
 
 export type EventRunSummary = {
   outcome: EventRunOutcome;
@@ -34,12 +34,16 @@ export function buildEventRunSummary(input: {
   startStatus?: string | null;
   templateId?: string | null;
   error?: string | null;
+  reason?: string | null;
 }): EventRunSummary {
   const outcome = input.outcome;
-  const rule = input.matchedRuleIndex == null ? "未命中路由规则" : `命中规则 ${input.matchedRuleIndex + 1}（${input.matchedRuleAction ?? "默认"}）`;
+  const rule = input.matchedRuleIndex == null
+    ? input.matchedRuleAction ? `未命中路由规则，使用默认策略（${input.matchedRuleAction}）` : "未命中路由规则"
+    : `命中规则 ${input.matchedRuleIndex + 1}（${input.matchedRuleAction ?? "默认"}）`;
   let summaryText: string;
-  if (outcome === "deduplicated") summaryText = `投递号重复，未再次创建任务或评论。${rule}。`;
-  else if (outcome === "ignored") summaryText = `已忽略，未创建任务。${rule}。`;
+  if (outcome === "acknowledged") summaryText = "Webhook 握手校验通过，未创建任务。";
+  else if (outcome === "deduplicated") summaryText = `投递号重复，未再次创建任务或评论。${rule}。`;
+  else if (outcome === "ignored") summaryText = input.reason ? `已忽略（${input.reason}），未创建任务。` : `已忽略，未创建任务。${rule}。`;
   else if (outcome === "error") summaryText = `未写入成功结果：${input.error ?? "失败"}。${rule}。`;
   else if (outcome === "appended_comment") summaryText = `已向任务 ${input.taskId ?? ""} 追加评论。${rule}。`;
   else {

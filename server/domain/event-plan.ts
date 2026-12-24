@@ -3,7 +3,8 @@ import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import type { EventDryRun, EventRunOutcome } from "@shared/event-run-summary.js";
 import type { FolioStore } from "../store/index.js";
 import type { ExternalEventRow } from "../store/events.js";
-import { renderError, type ErrorKey } from "@shared/errors.js";
+import type { TaskRow } from "../store/tasks.js";
+import { renderError, type ErrorKey, type ErrorParams } from "@shared/errors.js";
 import { HttpError, httpError } from "../errors.js";
 import { readRoutingRules, ruleMatches } from "../events/rules.js";
 import { taskTemplatePreference } from "./templates/preference.js";
@@ -25,8 +26,15 @@ export type InboundEventInput = {
   projectId: string | null;
   templateId: string | null;
   autoStart: boolean | null;
+  defaultAction?: "create_or_update" | "comment_only" | "ignore";
+  derivedMeta?: Record<string, string | number | boolean>;
   payload: unknown;
 };
+
+export type ActiveExternalTarget =
+  | { kind: "none" }
+  | { kind: "match"; task: TaskRow }
+  | { kind: "ambiguous"; taskIds: string[] };
 
 export type InboundPlan = {
   kind: "dedup" | "ignored" | "error" | "append" | "create";
@@ -36,6 +44,7 @@ export type InboundPlan = {
   matchedRuleIndex: number | null;
   action: "create_or_update" | "comment_only" | "ignore" | null;
   projectId: string | null;
+  routedProjectId: string | null;
   specifiedTemplate: string | undefined;
   autoStart: boolean;
   preference: string | null;
@@ -45,11 +54,28 @@ export type InboundPlan = {
   startMode: "template" | "dispatch" | "direct" | "none";
   error: string | null;
   errorKey: ErrorKey | null;
-  errorCode: "bad_project" | "bad_template" | "project_archived" | null;
+  errorParams: ErrorParams | null;
+  errorCode: "bad_project" | "bad_template" | "project_archived" | "ambiguous_external_target" | null;
+  errorStatus: number | null;
 };
 
 export function sourceNamespace(sourceId: string | null, sourceType: string): string {
   return sourceId ? `src:${sourceId}` : `direct:${sourceType}`;
+}
+
+export function resolveActiveExternalTarget(
+  store: FolioStore,
+  projectId: string,
+  namespace: string,
+  externalRef: string,
+): ActiveExternalTarget {
+  const local = store.tasks.findActiveTaskByExternalIdentity(projectId, namespace, externalRef);
+  if (local) return { kind: "match", task: local };
+  if (projectId !== DEFAULT_PROJECT_ID) return { kind: "none" };
+  const dispatched = store.tasks.listActiveDispatchedTasksByExternalIdentity(namespace, externalRef);
+  if (dispatched.length === 0) return { kind: "none" };
+  if (dispatched.length === 1) return { kind: "match", task: dispatched[0]! };
+  return { kind: "ambiguous", taskIds: dispatched.map((item) => item.id) };
 }
 
 export function planInboundEvent(
@@ -69,6 +95,7 @@ export function planInboundEvent(
     matchedRuleIndex: null as number | null,
     action: null as InboundPlan["action"],
     projectId: null as string | null,
+    routedProjectId: null as string | null,
     specifiedTemplate: undefined as string | undefined,
     autoStart: false,
     preference: null as string | null,
@@ -78,7 +105,9 @@ export function planInboundEvent(
     startMode: "none" as "template" | "dispatch" | "direct" | "none",
     error: null as string | null,
     errorKey: null as ErrorKey | null,
+    errorParams: null as ErrorParams | null,
     errorCode: null as InboundPlan["errorCode"],
+    errorStatus: null as number | null,
   };
   if (input.deliveryId) {
     const existing = store.events.findExternalEventByNamespace(namespace, input.deliveryId);
@@ -88,12 +117,14 @@ export function planInboundEvent(
   const matchedRuleIndex = rules.findIndex((item) => ruleMatches(item, {
     eventType: input.eventType,
     title: input.title,
+    author: input.author,
     labels: input.labels,
     priority: input.priority,
     payload: input.payload,
+    derivedMeta: input.derivedMeta,
   }));
   const rule = matchedRuleIndex >= 0 ? rules[matchedRuleIndex] : null;
-  const action = rule?.action ?? "create_or_update";
+  const action = rule ? (rule.action ?? "create_or_update") : (input.defaultAction ?? "create_or_update");
   const dispatchOn = dispatchEnabled(store);
   const explicitProjectId = rule?.projectId ?? input.projectId ?? source?.default_project_id ?? null;
   const dispatchFallback = !explicitProjectId && dispatchOn;
@@ -105,6 +136,7 @@ export function planInboundEvent(
     matchedRuleIndex: matchedRuleIndex >= 0 ? matchedRuleIndex : null,
     action,
     projectId,
+    routedProjectId: projectId,
     specifiedTemplate,
     autoStart,
   };
@@ -113,15 +145,29 @@ export function planInboundEvent(
   if (explicitProjectId && !explicitProject) return projectMissing(matched);
   let project = explicitProject ?? (dispatchFallback ? store.tasks.getDefaultProject() : null);
   if (!projectId) return projectMissing(matched);
-  let task = store.tasks.findTaskByExternalIdentity(projectId, namespace, externalRef);
-  if (!task && dispatchFallback) task = store.tasks.findTaskByExternalIdentityAnyProject(namespace, externalRef);
+  const resolved = resolveActiveExternalTarget(store, projectId, namespace, externalRef);
+  if (resolved.kind === "ambiguous") {
+    const errorParams = { taskIds: resolved.taskIds.join(", ") };
+    return {
+      ...matched,
+      kind: "error",
+      error: renderError("event.ambiguous_external_target", "zh", errorParams),
+      errorKey: "event.ambiguous_external_target",
+      errorParams,
+      errorCode: "ambiguous_external_target",
+      errorStatus: 409,
+    };
+  }
+  const task = resolved.kind === "match" ? resolved.task : null;
   if (!task && action === "comment_only") return { ...matched, kind: "ignored", projectDefaultTemplateId: project?.default_template_id ?? null };
   if (task) {
+    const targetProject = task.project_id === project?.id ? project : store.tasks.getProject(task.project_id);
     return {
       ...matched,
       kind: "append",
+      projectId: task.project_id,
       targetTaskId: task.id,
-      projectDefaultTemplateId: project?.default_template_id ?? null,
+      projectDefaultTemplateId: targetProject?.default_template_id ?? null,
       preference: task.template_id,
     };
   }
@@ -181,7 +227,9 @@ function dryOutcome(plan: InboundPlan): EventRunOutcome {
 }
 
 function drySummary(plan: InboundPlan, outcome: EventRunOutcome, autoStart: EventDryRun["autoStart"]): string {
-  const rule = plan.matchedRuleIndex == null ? "未命中路由规则，使用默认策略" : `命中规则 ${plan.matchedRuleIndex + 1}（${plan.action}）`;
+  const rule = plan.matchedRuleIndex == null
+    ? `未命中路由规则，使用默认策略（${plan.action ?? "create_or_update"}）`
+    : `命中规则 ${plan.matchedRuleIndex + 1}（${plan.action}）`;
   if (outcome === "deduplicated") return `会去重：投递号已处理。${rule}。不会创建任务、评论或启动流程。`;
   if (outcome === "error") return `不会写入：${(plan.error ?? "无法处理").replace(/。$/, "")}。${rule}。`;
   if (outcome === "ignored") return `会忽略：${rule}。不会创建任务或评论。`;
