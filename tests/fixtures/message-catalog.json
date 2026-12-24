@@ -7786,6 +7786,22 @@
     "等待不会完成",
     "Wait will not finish"
   ],
+  "stageWaitBlockedClosed": [
+    "{0} 已关闭，等待条件不会再满足，这次等待不会完成。",
+    "{0} was closed, so this wait condition can no longer be satisfied. This wait will not finish."
+  ],
+  "stageWaitBlockedDeleted": [
+    "{0} 已删除，这次等待不会完成。",
+    "{0} was deleted. This wait will not finish."
+  ],
+  "stageWaitBlockedDone": [
+    "{0} 已完成，等待的「任务关闭」不会再发生，这次等待不会完成。",
+    "{0} already completed, so task.closed will not occur. This wait will not finish."
+  ],
+  "stageWaitBlockedStageMissing": [
+    "{0} 的目标阶段已移除或不存在，这次等待不会完成。",
+    "The target stage for {0} was removed or is gone. This wait will not finish."
+  ],
   "stageWaitCanceled": [
     "已取消等待，当前阶段会继续。",
     "The wait was canceled and this stage will continue."
@@ -7813,6 +7829,10 @@
   "stageWaitTarget": [
     "{0} · {1}",
     "{0} · {1}"
+  ],
+  "stageWaitTerminal": [
+    "任务完成或关闭",
+    "Task completed or closed"
   ],
   "standardTemplateReady": [
     "标准研发模板已就绪",

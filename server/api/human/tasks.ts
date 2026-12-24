@@ -133,7 +133,7 @@ export function mountHumanTasksApi(app: Hono<AppEnv>, opts: FolioAppOptions, wai
       assertStageDecisionGates(opts.store, fresh.id);
       opts.store.tasks.updateTask(task.id, { status: "done", completed_at: now, auto_reject_count: 0, auto_reject_source_stage_id: null, updated_at: now });
       record(opts.store, task.id, actor, "accepted", `${actor.name} 验收通过。`, now);
-      reconcileInboxNotificationTasks(opts.store, [task.id], { now });
+      reconcileInboxNotificationTasks(opts.store, [task.id], { includeDependents: true, now });
     });
     opts.engine.settleAcceptedTask(task.id, task.project_id);
     return c.json({ task: presentTask(opts.store.tasks.getTask(task.id)!) });

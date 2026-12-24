@@ -1,16 +1,9 @@
 import Database from "better-sqlite3";
+import { STAGE_WAIT_EVENT_TYPES, type StageWaitEventType } from "@shared/dto/workflow.js";
 import { renderError, type ErrorKey, type ErrorParams } from "@shared/errors.js";
 import { redactSensitiveText } from "../redact.js";
 
-export const STAGE_WAIT_EVENT_TYPES = [
-  "stage.delivered",
-  "stage.entered",
-  "stage.rejected",
-  "task.done",
-  "task.closed",
-] as const;
-
-export type StageWaitEventType = (typeof STAGE_WAIT_EVENT_TYPES)[number];
+export { STAGE_WAIT_EVENT_TYPES, type StageWaitEventType };
 
 export type TaskEventRow = {
   seq: number;
@@ -148,16 +141,18 @@ export function matchStageWaitEvent(db: Database.Database, event: TaskEventRow):
   );
   for (const condition of conditions) {
     if (!conditionMatches(condition, event)) continue;
-    const stageName = event.stage_id
+    const isTerminal = condition.event_type === "task.terminal";
+    const stageName = !isTerminal && event.stage_id
       ? (db.prepare("SELECT name FROM task_stages WHERE id = ?").get(event.stage_id) as { name: string } | undefined)?.name ?? null
       : null;
-    const summary = {
+    const summary: Record<string, unknown> = {
       targetTaskId: condition.target_task_id,
       targetStageId: condition.target_stage_id,
       stageName,
       eventType: condition.event_type,
       eventSeq: event.seq,
       at: event.at,
+      ...(isTerminal ? { outcome: terminalOutcomeFromEvent(event) } : {}),
     };
     const info = mark.run(event.at, event.seq, event.at, JSON.stringify(summary), condition.id);
     if (info.changes !== 1) continue;
@@ -208,26 +203,42 @@ function conditionMatches(condition: WaitConditionRow, event: TaskEventRow): boo
   if (condition.event_type === "task.closed") {
     return event.type === "task.closed" || (event.type === "task.status_changed" && statusTo === "closed");
   }
+  if (condition.event_type === "task.terminal") {
+    return event.type === "workflow.completed"
+      || event.type === "task.closed"
+      || (event.type === "task.status_changed" && (statusTo === "done" || statusTo === "closed"));
+  }
   return false;
 }
 
+function terminalOutcomeFromEvent(event: TaskEventRow): "done" | "closed" {
+  const payload = parsePayload(event.payload_json);
+  const statusTo = typeof payload.to === "string" ? payload.to : null;
+  return event.type === "task.closed" || statusTo === "closed" ? "closed" : "done";
+}
+
 function currentWaitState(db: Database.Database, condition: WaitConditionRow): { at: string; eventSeq: number | null; summary: Record<string, unknown> } | null {
-  const task = db.prepare("SELECT status, updated_at FROM tasks WHERE id = ?").get(condition.target_task_id) as { status: string; updated_at: string } | undefined;
+  const task = db.prepare("SELECT status, workflow_state, updated_at FROM tasks WHERE id = ?").get(condition.target_task_id) as { status: string; workflow_state: string; updated_at: string } | undefined;
   if (!task) return null;
   const stage = condition.target_stage_id
     ? db.prepare("SELECT name, status, updated_at, archived_at, task_id FROM task_stages WHERE id = ?").get(condition.target_stage_id) as { name: string; status: string; updated_at: string; archived_at: string | null; task_id: string } | undefined
     : undefined;
   if (stage && stage.task_id !== condition.target_task_id) return null;
+  const done = task.status === "done" || task.workflow_state === "completed";
+  const closed = task.status === "closed" || task.workflow_state === "closed";
   const satisfied = condition.event_type === "task.done"
-    ? task.status === "done"
+    ? done
     : condition.event_type === "task.closed"
-      ? task.status === "closed"
-      : condition.event_type === "stage.delivered"
-        ? stage != null && stage.archived_at == null && stage.status === "delivered"
-        : condition.event_type === "stage.entered"
-          ? stage != null && stage.archived_at == null && (stage.status === "active" || stage.status === "delivered")
-          : false;
+      ? closed
+      : condition.event_type === "task.terminal"
+        ? done || closed
+        : condition.event_type === "stage.delivered"
+          ? stage != null && stage.archived_at == null && stage.status === "delivered"
+          : condition.event_type === "stage.entered"
+            ? stage != null && stage.archived_at == null && (stage.status === "active" || stage.status === "delivered")
+            : false;
   if (!satisfied) return null;
+  const isTerminal = condition.event_type === "task.terminal";
   const at = stage && condition.event_type.startsWith("stage.") ? stage.updated_at : task.updated_at;
   return {
     at,
@@ -235,10 +246,11 @@ function currentWaitState(db: Database.Database, condition: WaitConditionRow): {
     summary: {
       targetTaskId: condition.target_task_id,
       targetStageId: condition.target_stage_id,
-      stageName: stage?.name ?? null,
+      stageName: isTerminal ? null : stage?.name ?? null,
       eventType: condition.event_type,
       eventSeq: null,
       at,
+      ...(isTerminal ? { outcome: closed ? "closed" : "done" } : {}),
     },
   };
 }

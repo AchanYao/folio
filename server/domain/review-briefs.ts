@@ -440,7 +440,7 @@ export async function acceptTaskByAdmin(
       updated_at: now,
     });
     recordActivity(store, task.id, { kind: actorType, name: actor.name }, "accepted", `${actor.name} 验收通过。`, now);
-    reconcileInboxNotificationTasks(store, [task.id], { now });
+    reconcileInboxNotificationTasks(store, [task.id], { includeDependents: true, now });
   });
   engine.settleAcceptedTask(task.id, task.project_id);
   return store.tasks.getTask(task.id)!;

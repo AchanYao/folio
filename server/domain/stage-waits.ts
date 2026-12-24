@@ -1,4 +1,4 @@
-import type { StageWaitDto } from "@shared/dto/workflow.js";
+import { STAGE_WAIT_EVENT_TYPES, type StageWaitBlockedReason, type StageWaitDto, type StageWaitEventType } from "@shared/dto/workflow.js";
 import { newId } from "../crypto.js";
 import type { FolioStore } from "../store/index.js";
 import type { TaskStageRow, StageWaitConditionRow, StageWaitRow } from "../store/workflow.js";
@@ -6,7 +6,7 @@ import type { TaskLinkRow, TaskRow } from "../store/tasks.js";
 import { httpError } from "../errors.js";
 import { redactSensitiveText } from "../redact.js";
 import { isTaskClosed } from "./task-closure.js";
-import { STAGE_WAIT_EVENT_TYPES, type StageWaitEventType } from "./task-events.js";
+import { workflowAlreadyDone } from "./workflow/rules.js";
 
 const MAX_CONDITIONS = 20;
 const MAX_REASON = 2000;
@@ -29,6 +29,16 @@ export function parseStageWaitBody(body: Record<string, unknown>, secrets: reado
   }
   const reason = body.reason === undefined || body.reason === null ? "" : textReason(body.reason);
   const conditions = rawConditions.map((item) => parseCondition(item));
+  const terminalsByTarget = new Map<string, Set<StageWaitEventType>>();
+  for (const condition of conditions) {
+    if (condition.eventType !== "task.done" && condition.eventType !== "task.closed") continue;
+    const seen = terminalsByTarget.get(condition.targetTaskId) ?? new Set<StageWaitEventType>();
+    seen.add(condition.eventType);
+    if (seen.has("task.done") && seen.has("task.closed")) {
+      throw httpError(400, "bad_field", "stage.wait_terminal_conflict");
+    }
+    terminalsByTarget.set(condition.targetTaskId, seen);
+  }
   return { reason: redactSensitiveText(reason, secrets), conditions };
 }
 
@@ -91,21 +101,33 @@ function assessCondition(store: FolioStore, condition: WaitConditionInput, at: s
     event_at: null as string | null,
     summary_json: null as string | null,
   };
-  if (condition.eventType === "stage.rejected") {
+  const done = workflowAlreadyDone(target);
+  const closed = isTaskClosed(target);
+  const already = condition.eventType === "stage.rejected"
+    ? false
+    : condition.eventType === "task.done"
+      ? done
+      : condition.eventType === "task.closed"
+        ? closed
+        : condition.eventType === "task.terminal"
+          ? done || closed
+          : condition.eventType === "stage.delivered"
+            ? stage?.status === "delivered"
+            : stage?.status === "active" || stage?.status === "delivered";
+  if (!already) {
+    if (condition.eventType === "task.closed" && done) {
+      throw httpError(409, "wait_condition_impossible", "stage.wait_target_already_done");
+    }
+    if (condition.eventType !== "task.closed" && condition.eventType !== "task.terminal" && closed) {
+      throw httpError(409, "wait_condition_impossible", "stage.wait_target_already_closed");
+    }
     return { row: rowBase, already: false, trigger: null };
   }
-  const already = condition.eventType === "task.done"
-    ? target.status === "done"
-    : condition.eventType === "task.closed"
-      ? target.status === "closed"
-      : condition.eventType === "stage.delivered"
-        ? stage?.status === "delivered"
-        : stage?.status === "active" || stage?.status === "delivered";
-  if (!already) return { row: rowBase, already: false, trigger: null };
-  const summary = minimalSummary(target, stage, condition, null, at);
+  const outcome = condition.eventType === "task.terminal" ? (closed ? "closed" : "done") : undefined;
+  const summary = minimalSummary(target, stage, condition, null, at, outcome);
   return {
     already: true,
-    trigger: toConditionDto(store, { ...rowBase, satisfied_at: at, summary_json: JSON.stringify(summary) }, false),
+    trigger: toConditionDto(store, { ...rowBase, satisfied_at: at, summary_json: JSON.stringify(summary) }, null),
     row: { ...rowBase, satisfied_at: at, event_at: at, summary_json: JSON.stringify(summary) },
   };
 }
@@ -151,8 +173,8 @@ export function buildWaitRows(
 
 export function presentStageWait(store: FolioStore, wait: StageWaitRow): StageWaitDto {
   const conditions = store.workflow.stageWaitConditions(wait.id).map((row) => {
-    const blocked = conditionBlocked(store, row);
-    return toConditionDto(store, row, blocked);
+    const blockedReason = conditionBlockedReason(store, row);
+    return toConditionDto(store, row, blockedReason);
   });
   return {
     id: wait.id,
@@ -174,7 +196,13 @@ export function waitResumeText(store: FolioStore, runId: string): string | null 
   if (!wait || wait.status !== "satisfied") return null;
   const lines = store.workflow.stageWaitConditions(wait.id).map((row) => {
     const summary = parseSummary(row.summary_json);
-    return `- ${summary.eventType ?? row.event_type} task ${summary.targetTaskId ?? row.target_task_id} stage ${summary.targetStageId ?? row.target_stage_id ?? "-"} ${summary.stageName ? `(${summary.stageName}) ` : ""}seq ${summary.eventSeq ?? row.event_seq ?? "-"} at ${summary.at ?? row.event_at ?? row.satisfied_at ?? ""}`;
+    const isTerminal = row.event_type === "task.terminal";
+    const outcome = isTerminal && (summary.outcome === "done" || summary.outcome === "closed")
+      ? ` (${summary.outcome})`
+      : "";
+    const stageId = isTerminal ? "-" : (summary.targetStageId ?? row.target_stage_id ?? "-");
+    const stageLabel = !isTerminal && summary.stageName ? `(${summary.stageName}) ` : "";
+    return `- ${summary.eventType ?? row.event_type}${outcome} task ${summary.targetTaskId ?? row.target_task_id} stage ${stageId} ${stageLabel}seq ${summary.eventSeq ?? row.event_seq ?? "-"} at ${summary.at ?? row.event_at ?? row.satisfied_at ?? ""}`;
   });
   return [
     "This stage was waiting and can continue now.",
@@ -184,41 +212,56 @@ export function waitResumeText(store: FolioStore, runId: string): string | null 
   ].filter(Boolean).join("\n");
 }
 
-function conditionBlocked(store: FolioStore, row: StageWaitConditionRow): boolean {
-  if (row.satisfied_at) return false;
+function conditionBlockedReason(store: FolioStore, row: StageWaitConditionRow): StageWaitBlockedReason | null {
+  if (row.satisfied_at) return null;
   const target = store.tasks.getTask(row.target_task_id);
-  if (!target) return true;
-  if (row.event_type === "task.closed") return false;
-  if (isTaskClosed(target)) return true;
-  if (!row.target_stage_id) return false;
+  if (!target) return "target_deleted";
+  if (row.event_type === "task.terminal") return null;
+  if (row.event_type === "task.closed") return workflowAlreadyDone(target) ? "target_done" : null;
+  if (isTaskClosed(target)) return "target_closed";
+  if (!row.target_stage_id) return null;
   const stage = store.workflow.getActiveTaskStage(row.target_stage_id);
-  return !stage || stage.task_id !== target.id;
+  return !stage || stage.task_id !== target.id ? "stage_missing" : null;
 }
 
-function toConditionDto(store: FolioStore, row: StageWaitConditionRow, blocked: boolean): StageWaitDto["conditions"][number] {
+function toConditionDto(store: FolioStore, row: StageWaitConditionRow, blockedReason: StageWaitBlockedReason | null): StageWaitDto["conditions"][number] {
   const target = store.tasks.getTask(row.target_task_id);
   const stage = row.target_stage_id ? store.workflow.getTaskStage(row.target_stage_id) : null;
   const summary = parseSummary(row.summary_json);
   const storedTitle = row.target_title.trim();
+  const isTerminal = row.event_type === "task.terminal";
+  const outcome = isTerminal && row.satisfied_at != null && (summary.outcome === "done" || summary.outcome === "closed")
+    ? summary.outcome
+    : undefined;
   return {
     targetTaskId: row.target_task_id,
     targetTitle: target?.title ?? (storedTitle || row.target_task_id),
     targetStageId: row.target_stage_id,
-    stageName: typeof summary.stageName === "string" ? summary.stageName : stage?.name ?? null,
+    stageName: isTerminal ? null : typeof summary.stageName === "string" ? summary.stageName : stage?.name ?? null,
     eventType: row.event_type as StageWaitEventType,
     satisfied: row.satisfied_at != null,
-    blocked,
+    blocked: blockedReason !== null,
+    blockedReason,
+    ...(outcome ? { outcome } : {}),
   };
 }
 
-function minimalSummary(target: TaskRow, stage: TaskStageRow | null, condition: WaitConditionInput, eventSeq: number | null, at: string) {
+function minimalSummary(
+  target: TaskRow,
+  stage: TaskStageRow | null,
+  condition: WaitConditionInput,
+  eventSeq: number | null,
+  at: string,
+  outcome?: "done" | "closed",
+) {
   return {
     targetTaskId: target.id,
     targetStageId: condition.targetStageId,
-    stageName: stage?.name ?? null,
+    stageName: condition.eventType === "task.terminal" ? null : stage?.name ?? null,
     eventType: condition.eventType,
     eventSeq,
     at,
+    ...(outcome ? { outcome } : {}),
   };
 }
 
@@ -247,7 +290,7 @@ function parseCondition(value: unknown): WaitConditionInput {
   if (stageEvents && !targetStageId) {
     throw httpError(400, "bad_field", "stage.wait_stage_required");
   }
-  if ((eventType === "task.done" || eventType === "task.closed") && targetStageId) {
+  if ((eventType === "task.done" || eventType === "task.closed" || eventType === "task.terminal") && targetStageId) {
     throw httpError(400, "bad_field", "stage.wait_task_level_no_stage");
   }
   return { targetTaskId, eventType: eventType as StageWaitEventType, targetStageId };

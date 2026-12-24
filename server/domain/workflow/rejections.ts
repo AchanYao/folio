@@ -184,7 +184,7 @@ export class Rejections {
         updated_at: now,
       });
       const prepared = this.host.prepareStageInTx(taskId, target.id, actor, { rejectionJson: stageRejectionJson(comment, current, index) });
-      reconcileInboxNotificationTasks(store, [taskId], { now });
+      reconcileInboxNotificationTasks(store, [taskId], { includeDependents: reopening, now });
       return prepared;
     });
     return { projectId: task.project_id, comment, rejectedRunId: run?.id ?? null, prepared };

@@ -87,6 +87,7 @@ const STAGE_WAIT_EVENT: Record<StageWaitDto["conditions"][number]["eventType"], 
   "stage.rejected": "stageWaitRejected",
   "task.done": "stageWaitDone",
   "task.closed": "stageWaitClosed",
+  "task.terminal": "stageWaitTerminal",
 };
 
 function StageWaitNotice({ taskId, expectedRunId, wait, pending, onCancel }: {

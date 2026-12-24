@@ -276,14 +276,29 @@ export type TemplateTaskMigrationReport = {
   results: TemplateTaskMigrationResult[];
 };
 
-type StageWaitConditionDto = {
+export const STAGE_WAIT_EVENT_TYPES = [
+  "stage.delivered",
+  "stage.entered",
+  "stage.rejected",
+  "task.done",
+  "task.closed",
+  "task.terminal",
+] as const;
+
+export type StageWaitEventType = (typeof STAGE_WAIT_EVENT_TYPES)[number];
+
+export type StageWaitBlockedReason = "target_deleted" | "target_closed" | "target_done" | "stage_missing";
+
+export type StageWaitConditionDto = {
   targetTaskId: string;
   targetTitle: string;
   targetStageId: string | null;
   stageName: string | null;
-  eventType: "stage.delivered" | "stage.entered" | "stage.rejected" | "task.done" | "task.closed";
+  eventType: StageWaitEventType;
   satisfied: boolean;
   blocked: boolean;
+  blockedReason?: StageWaitBlockedReason | null;
+  outcome?: "done" | "closed";
 };
 
 export type StageWaitDto = {

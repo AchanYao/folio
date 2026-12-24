@@ -2,7 +2,7 @@ import { parseAcceptanceChecklist } from "@shared/acceptance-checklist";
 import type { AcceptanceAction, ProjectDto, TaskDto, TaskLinkDto } from "@shared/dto/task";
 import type { AcceptanceChecklistItemDto } from "@shared/dto/collaboration";
 import type { ConnectionDto, CurrentWorkspaceDto, HistoricalAgentDto } from "@shared/dto/connection";
-import type { StageRunDto, StageStopReasonDto, TaskStageDto } from "@shared/dto/workflow";
+import type { StageRunDto, StageStopReasonDto, StageWaitBlockedReason, TaskStageDto } from "@shared/dto/workflow";
 import type { Translator } from "@/lib/language";
 import { quoteTitle } from "@/lib/format";
 import type { Language, MessageKey } from "@/lib/messages";
@@ -53,6 +53,13 @@ export type DetailView = {
   permissionPending: boolean;
 };
 
+const BLOCKED_WAIT_MESSAGE: Record<StageWaitBlockedReason, MessageKey> = {
+  target_done: "stageWaitBlockedDone",
+  target_closed: "stageWaitBlockedClosed",
+  target_deleted: "stageWaitBlockedDeleted",
+  stage_missing: "stageWaitBlockedStageMissing",
+};
+
 export function buildDetailView({
   data,
   projects,
@@ -74,8 +81,10 @@ export function buildDetailView({
   const closedUpstreams = !closed ? data.closedUpstreams ?? [] : [];
   const blockedWait = !closed && data.stageWait?.blocked ? data.stageWait : null;
   const blockedWaitDetail = blockedWait
-    ? blockedWait.conditions.filter((condition) => condition.blocked).map((condition) =>
-      t("stageWaitBlocked", quoteTitle(condition.targetTitle, language))).join(language === "en" ? " " : "")
+    ? blockedWait.conditions.filter((condition) => condition.blocked).map((condition) => {
+      const key = condition.blockedReason ? BLOCKED_WAIT_MESSAGE[condition.blockedReason] : "stageWaitBlocked";
+      return t(key, quoteTitle(condition.targetTitle, language));
+    }).join(language === "en" ? " " : "")
     : null;
   const stages = data.stages;
   const unbound = !closed && task.status !== "done" && task.status !== "awaiting_review" && task.workflowState === "idle" && stages.length === 0;

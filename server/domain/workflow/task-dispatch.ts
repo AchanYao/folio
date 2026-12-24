@@ -108,7 +108,7 @@ export class TaskDispatchFlow {
     const autoModels = await this.resolveDirectModels(preTask, request);
     const prepared = this.store.transaction(() => {
       const next = this.prepare(taskId, actor, request, expectedRunId, now, autoModels);
-      reconcileInboxNotificationTasks(this.store, [taskId], { includeDependents: next.follow.closed, now });
+      reconcileInboxNotificationTasks(this.store, [taskId], { includeDependents: next.follow.closed || next.follow.completed !== null, now });
       return next;
     });
     const outcome = await this.settle(prepared);

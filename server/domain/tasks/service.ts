@@ -159,7 +159,8 @@ export async function updateTask(deps: TaskWriteDeps, actor: TaskWriteActor, id:
     } else {
       record(store, current.id, actor, "updated", "更新了任务。");
     }
-    reconcileInboxNotificationTasks(store, [current.id], { now });
+    const doneChanged = !hasStages && patch.status !== undefined && (current.status === "done") !== (patch.status === "done");
+    reconcileInboxNotificationTasks(store, [current.id], { includeDependents: doneChanged, now });
     return store.tasks.getTask(current.id) ?? current;
   });
   if (saved.project_id !== previousProjectId) await engine.noteProjectMove(saved.id, previousProjectId, saved.project_id);

@@ -71,6 +71,18 @@ export const stageErrors = {
   "stage.wait_event_unsupported": { zh: "等待事件类型不支持。", en: "That wait event type is not supported." },
   "stage.wait_stage_required": { zh: "这个等待事件必须指定阶段。", en: "This wait event requires a stage." },
   "stage.wait_task_level_no_stage": { zh: "任务级等待不接受阶段。", en: "A task-level wait does not take a stage." },
+  "stage.wait_terminal_conflict": {
+    zh: "同一目标任务不能同时等待「任务完成」和「任务关闭」（ALL 语义下互斥且永不同时满足），请改用单一条件 task.terminal。",
+    en: "A wait cannot require both task.done and task.closed for the same target task (they are mutually exclusive under ALL semantics). Use a single task.terminal condition instead.",
+  },
+  "stage.wait_target_already_done": {
+    zh: "目标任务已经完成，等待的「任务关闭」不会再发生。若只需等待任一终态，请改用 task.terminal。",
+    en: "The target task is already completed, so task.closed will never occur. Use task.terminal if you only need either terminal state.",
+  },
+  "stage.wait_target_already_closed": {
+    zh: "目标任务已经关闭，该等待条件不会再满足。若只需等待任一终态，请改用 task.terminal。",
+    en: "The target task is already closed, so this wait condition can never be satisfied. Use task.terminal if you only need either terminal state.",
+  },
   "stage.wait_id_invalid": { zh: "{label}不正确。", en: "{label} is invalid." },
   "stage.wait_reason_too_long": { zh: "等待说明不能超过 2000 字符。", en: "The wait reason must be at most 2000 characters." },
   "stage.patch_stage_missing": { zh: "stagePatches 引用了模板里不存在的阶段。", en: "stagePatches names a stage that is not in the template." },

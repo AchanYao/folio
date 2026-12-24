@@ -2,7 +2,7 @@ import { rejectHardLimit } from "@shared/reject-policy.js";
 import type { FolioLanguage } from "@shared/dto/common.js";
 import type { InboxItemDto, InboxRejectRiskDto, InboxWaitingActorDto } from "@shared/dto/inbox.js";
 import { TASK_PRIORITY_RANK } from "@shared/dto/task.js";
-import type { PaseoSessionFailure } from "@shared/dto/workflow.js";
+import type { PaseoSessionFailure, StageWaitConditionDto } from "@shared/dto/workflow.js";
 import { isTaskPriority, type TaskStatus } from "@shared/vocab.js";
 import type { FolioStore } from "../store/index.js";
 import type { TaskStageRow } from "../store/workflow.js";
@@ -151,13 +151,9 @@ export function evaluateTaskInboxForRow(store: FolioStore, task: TaskRow): Evalu
     ? blockedStageWait(store, task.id)
     : null;
   const blockedWaitConditions = waited?.conditions.filter((condition) => condition.blocked) ?? [];
-  const waitTitles = blockedWaitConditions.map((condition) => condition.targetTitle);
-  if (waited && waitTitles.length > 0) {
-    const targetIds = blockedWaitConditions.map((condition) => condition.targetTaskId).sort().join(",");
-    candidates.push(item(task, "stage_wait_blocked", {
-      "zh-CN": `阶段等待的目标 ${waitTitles.map((title) => `「${title}」`).join("、")} 已关闭、删除或目标阶段不存在。这次等待不会完成。`,
-      en: `Stage-wait targets ${waitTitles.map((title) => `“${title}”`).join(", ")} were closed, deleted, or the stage is gone. This wait will not be satisfied.`,
-    }, `stage_wait_blocked|${waited.id}|${targetIds}`));
+  if (waited && blockedWaitConditions.length > 0) {
+    const targetIds = [...new Set(blockedWaitConditions.map((condition) => condition.targetTaskId))].sort().join(",");
+    candidates.push(item(task, "stage_wait_blocked", stageWaitBlockedDetail(blockedWaitConditions), `stage_wait_blocked|${waited.id}|${targetIds}`));
   }
   if (unreachable) {
     const reason = currentRun.paseo_unreachable_reason;
@@ -529,6 +525,48 @@ function timeOrLast(iso: string | null): number {
 
 function compareId(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function stageWaitBlockedDetail(conditions: readonly StageWaitConditionDto[]): LocalizedDetail {
+  const uniqueTitles = (items: readonly StageWaitConditionDto[]) => [...new Set(items.map((c) => c.targetTitle))];
+  const zhQuote = (titles: readonly string[]) => titles.map((title) => `「${title}」`).join("、");
+  const enQuote = (titles: readonly string[]) => titles.map((title) => `“${title}”`).join(", ");
+  const groups = {
+    target_done: uniqueTitles(conditions.filter((c) => c.blockedReason === "target_done")),
+    target_closed: uniqueTitles(conditions.filter((c) => c.blockedReason === "target_closed")),
+    target_deleted: uniqueTitles(conditions.filter((c) => c.blockedReason === "target_deleted")),
+    stage_missing: uniqueTitles(conditions.filter((c) => c.blockedReason === "stage_missing")),
+    unknown: uniqueTitles(conditions.filter((c) => !c.blockedReason)),
+  };
+  const zhParts: string[] = [];
+  const enParts: string[] = [];
+  if (groups.target_done.length > 0) {
+    const plural = groups.target_done.length > 1;
+    zhParts.push(`目标 ${zhQuote(groups.target_done)} 已完成，等待的「任务关闭」不会再发生`);
+    enParts.push(`target${plural ? "s" : ""} ${enQuote(groups.target_done)} already completed, so task.closed will not occur`);
+  }
+  if (groups.target_closed.length > 0) {
+    const plural = groups.target_closed.length > 1;
+    zhParts.push(`目标 ${zhQuote(groups.target_closed)} 已关闭，等待条件不会再满足`);
+    enParts.push(`target${plural ? "s" : ""} ${enQuote(groups.target_closed)} ${plural ? "were" : "was"} closed, so the wait condition can no longer be satisfied`);
+  }
+  if (groups.target_deleted.length > 0) {
+    const plural = groups.target_deleted.length > 1;
+    zhParts.push(`目标 ${zhQuote(groups.target_deleted)} 已删除`);
+    enParts.push(`target${plural ? "s" : ""} ${enQuote(groups.target_deleted)} ${plural ? "were" : "was"} deleted`);
+  }
+  if (groups.stage_missing.length > 0) {
+    zhParts.push(`目标 ${zhQuote(groups.stage_missing)} 的目标阶段已移除或不存在`);
+    enParts.push(`the target stage for ${enQuote(groups.stage_missing)} was removed or is gone`);
+  }
+  if (groups.unknown.length > 0) {
+    zhParts.push(`目标 ${zhQuote(groups.unknown)} 已关闭、删除或目标阶段不存在`);
+    enParts.push(`targets ${enQuote(groups.unknown)} were closed, deleted, or the stage is gone`);
+  }
+  return {
+    "zh-CN": `阶段等待的${zhParts.join("；")}。这次等待不会完成。`,
+    en: `Stage-wait ${enParts.join("; ")}. This wait will not finish.`,
+  };
 }
 
 function item(

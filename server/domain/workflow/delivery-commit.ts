@@ -292,7 +292,7 @@ export class DeliveryCommit {
         payload: {},
       });
       host.settleLaunchingExternalEvents(taskId, "started");
-      reconcileInboxNotificationTasks(store, [taskId], { now });
+      reconcileInboxNotificationTasks(store, [taskId], { includeDependents: true, now });
       return id;
     });
     return { taskId, projectId: task.project_id, now, completionId, emittedStage: emitted.stage };

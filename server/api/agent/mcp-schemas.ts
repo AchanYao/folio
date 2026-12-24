@@ -1,3 +1,4 @@
+import { STAGE_WAIT_EVENT_TYPES } from "@shared/dto/workflow.js";
 import { COMMENT_ENTITY_REF_KINDS, COMMENT_ITEM_KINDS, COMMENT_KINDS, COMMENT_SCOPES, COMMENT_STATUSES, COMMENT_ITEM_STATUSES, COVERAGE_STATUSES, EVIDENCE_KINDS, EVIDENCE_STATUSES } from "@shared/vocab.js";
 import { httpError } from "../../errors.js";
 import { ROLE_TOOL_SCHEMAS } from "./mcp-role-schemas.js";
@@ -199,18 +200,18 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
   }, ["kind", "title"]),
   ...REVIEW_BRIEF_TOOL_SCHEMAS,
   deliver_stage: schema("Declare this stage delivered. The workflow engine completes the task when the final stage allows automatic completion; human_only stages are not marked done unless the token is authorized.", { taskId: field("string", "Task ID"), stageRunId: field("string", "Stage run ID"), summary: field("string", "Delivery summary"), nextAction: field("string", "Next action guidance, up to 500 characters; clears the field when omitted"), brief: INFORMATIONAL_DELIVERY_BRIEF_SCHEMA }),
-  wait_for_task_events: schema("Pause the current agent stage until all listed task events occur. Does not mark the stage delivered and does not stop Paseo remotely.", {
+  wait_for_task_events: schema("Pause the current agent stage until all listed task events occur (ALL/AND semantics). Does not mark the stage delivered and does not stop Paseo remotely. Use task.terminal to wait for either task completion or closure; do not pass both task.done and task.closed for the same target task.", {
     taskId: field("string", "Task ID. Optional for stage tokens."),
     expectedRunId: field("string", "Current run ID. Required for human and admin tokens."),
     reason: field("string", "Wait reason, up to 2000 characters"),
-    conditions: field("array", "1 to 20 wait conditions; all must be satisfied to resume this stage", {
+    conditions: field("array", "1 to 20 wait conditions; all must be satisfied (AND) to resume this stage", {
       items: {
         type: "object",
         description: "Wait condition",
         properties: {
           targetTaskId: { type: "string", description: "Target task ID" },
-          targetStageId: { type: "string", description: "Target stage ID. Required for stage.delivered and stage.entered." },
-          eventType: { type: "string", description: "stage.delivered, stage.entered, stage.rejected, task.done, or task.closed" },
+          targetStageId: { type: "string", description: "Target stage ID. Required for stage.delivered and stage.entered; optional for stage.rejected; forbidden for task-level events (task.done, task.closed, task.terminal)." },
+          eventType: { type: "string", enum: [...STAGE_WAIT_EVENT_TYPES], description: "Event matcher: stage.delivered, stage.entered, stage.rejected, task.done, task.closed, or task.terminal (wakes on either done or closed). Do not combine task.done and task.closed on the same targetTaskId." },
         },
         required: ["targetTaskId", "eventType"],
       },
