@@ -22,6 +22,7 @@ import { buildCatalogProviders } from "./catalog-profiles.js";
 import { ensureDefaultTaskDirectory } from "./default-task-dir.js";
 import { daemonSupportsWorkspaceLabels, inspectDaemonWorkspaceLabels, setDaemonWorkspaceLabel } from "./workspace-labels.js";
 import { inspectDaemonWorkspaceTitle, setDaemonWorkspaceTitle } from "./workspace-title.js";
+import { updateDaemonAgentLabels } from "./agent-labels.js";
 import { mergePreservedAgentMetadata, normalizeAgent, type RawAgentProject, type RawAgentSnapshot } from "./normalize.js";
 import { conversationMessages, inspectClosedTurnTail, takeConversationExcerpt, type TimelineExcerptLimits } from "./history-excerpt.js";
 import { createDaemonSchedule, daemonScheduleLogs, deleteDaemonSchedule, inspectDaemonSchedule, listDaemonSchedules, pauseDaemonSchedule, resumeDaemonSchedule, runDaemonScheduleOnce, updateDaemonSchedule, type ScheduleCreateInput, type ScheduleRecordRaw, type ScheduleRunOnceResult, type ScheduleRunRaw, type ScheduleUpdateInput } from "./schedule-session.js";
@@ -78,6 +79,7 @@ export type DeskSession = {
   setWorkspaceLabel(workspaceId: string, label: WorkspaceLabelSpec, assigned: boolean): Promise<SetWorkspaceLabelResult>;
   inspectWorkspaceTitle(workspaceId: string): Promise<WorkspaceTitleInspection>;
   setWorkspaceTitle(workspaceId: string, title: string): Promise<SetWorkspaceTitleResult>;
+  updateAgentLabels?(agentId: string, labels: Record<string, string>): Promise<void>;
   listCatalog(): Promise<PaseoCatalog>;
   ensureDefaultTaskDirectory?(): Promise<string | null>;
   getBranchSuggestions(options: { cwd: string; limit: number }): Promise<BranchSuggestions>;
@@ -627,6 +629,7 @@ export class OfficialSession implements DeskSession {
   setWorkspaceLabel(workspaceId: string, label: WorkspaceLabelSpec, assigned: boolean): Promise<SetWorkspaceLabelResult> { return setDaemonWorkspaceLabel(this.getConnectionState().status === "connected", this.daemon, workspaceId, label, assigned); }
   inspectWorkspaceTitle(workspaceId: string): Promise<WorkspaceTitleInspection> { return inspectDaemonWorkspaceTitle(this.getConnectionState().status === "connected", this.daemon, workspaceId); }
   setWorkspaceTitle(workspaceId: string, title: string): Promise<SetWorkspaceTitleResult> { return setDaemonWorkspaceTitle(this.getConnectionState().status === "connected", this.daemon, workspaceId, title); }
+  updateAgentLabels(agentId: string, labels: Record<string, string>): Promise<void> { return updateDaemonAgentLabels(this.getConnectionState().status === "connected", this.daemon, agentId, labels); }
 
   async switchAgentProvider(agentId: string, options: SwitchAgentProviderOptions): Promise<ProviderSwitchCall> {
     const daemon = this.daemon;

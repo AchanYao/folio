@@ -3,6 +3,7 @@ import { COMMENT_ENTITY_REF_KINDS, COMMENT_ITEM_KINDS, COMMENT_KINDS, COMMENT_SC
 import { httpError } from "../../errors.js";
 import { ROLE_TOOL_SCHEMAS } from "./mcp-role-schemas.js";
 import { INFORMATIONAL_DELIVERY_BRIEF_SCHEMA, REVIEW_BRIEF_TOOL_SCHEMAS } from "./review-brief-schemas.js";
+import { ATTACH_SESSION_TOOL, CREATE_TASK_ATTACH_SESSION_FIELD } from "./mcp-attach-schema.js";
 
 type ToolSchema = {
   type: "object";
@@ -385,6 +386,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     worktreeBase: field(["string", "null"], "Task worktree base ref. Omit or pass null to follow the project's current base; 1 to 200 characters stored verbatim without verifying the ref."),
     priority: field("string", "Priority: urgent, high, medium, low, or none. Defaults to none."),
     taskTypeId: field(["string", "null"], "Optional enabled task type ID. Omit, null, or empty string for unset."),
+    attachSession: CREATE_TASK_ATTACH_SESSION_FIELD,
   }, ["title"]),
   update_task: schema(`Update a task. Admin only. ${TASK_CARD_TOOL}`, {
     taskId: field("string", "Task ID"),
@@ -417,6 +419,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     worktreeEnabled: field(["boolean", "null"], "Override worktree toggle on start. Omit to keep the task preference or project default; null clears the override and locks the project setting."),
     worktreeBase: field(["string", "null"], "Override worktree base ref on start. Omit to keep the current value; empty string or null resets to following the project base."),
   }, ["taskId"]),
+  attach_session: ATTACH_SESSION_TOOL,
   patch_task_workflow: schema("Modify upcoming stages or models on a bound task. Admins obey workflow patch constraints; authorized stage tokens may only edit unstarted stages after the current stage. On success, the task detaches from template sync without touching running sessions. Agent stages in update_stage and insert_stage may also set roleId (global role ID or null), maxConcurrency (1 to 100 or null), and concurrencyKey (shared key or null).", {
     taskId: field("string", "Task ID. Stage tokens may omit it; if provided, it must match their own task."),
     ops: field("array", "1 to 60 patch operations: update_stage, insert_stage, remove_stage, reorder_stages, or update_policy", { items: field("object", "Workflow patch") }),

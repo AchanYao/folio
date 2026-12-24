@@ -64,6 +64,47 @@ export function hasFolioCreatedWorkspace(runs: readonly StageRunRow[], target: W
   ));
 }
 
+export function hasExternalWorkspaceRun(runs: readonly StageRunRow[], target: WorkspaceRef): boolean {
+  return runs.some((run) => (
+    run.external_session === 1
+    && run.connection_id === target.connectionId
+    && (run.paseo_endpoint_generation ?? 0) === target.endpointGeneration
+    && run.paseo_workspace_id === target.workspaceId
+  ));
+}
+
+/**
+ * Verifies no external-session run or unarchived foreign-task agent shares `target` workspace.
+ * Fails closed whenever `target` has any `external_session = 1` run, even if the live directory
+ * cache does not currently contain that external agent.
+ */
+export function hasExclusiveLiveWorkspaceAgents(
+  runs: readonly StageRunRow[],
+  cachedAgents: readonly NormalizedAgent[],
+  target: WorkspaceRef,
+  extraExternalAgentIds?: Iterable<string>,
+): boolean {
+  if (hasExternalWorkspaceRun(runs, target)) return false;
+  const externalAgentIds = new Set<string>(extraExternalAgentIds);
+  for (const run of runs) {
+    if (
+      run.external_session === 1
+      && run.connection_id === target.connectionId
+      && (run.paseo_endpoint_generation ?? 0) === target.endpointGeneration
+      && run.paseo_agent_id
+    ) {
+      externalAgentIds.add(run.paseo_agent_id);
+    }
+  }
+  for (const agent of cachedAgents) {
+    if (agent.archivedAt) continue;
+    if (agent.workspaceId !== target.workspaceId) continue;
+    if (externalAgentIds.has(agent.id)) return false;
+    if (agent.labels?.["folio.task_id"] !== target.taskId) return false;
+  }
+  return true;
+}
+
 /**
  * Resolves the single responsible exclusive workspace for an active inbox item:
  * prefers `inboxState.run_id`'s exclusive workspace; falls back to the latest

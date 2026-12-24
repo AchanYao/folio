@@ -29,6 +29,15 @@ export type WorkflowTemplateRow = {
   updated_at: string;
 };
 
+export type WorkflowStageSummaryRow = {
+  id: string;
+  position: number;
+  name: string;
+  kind: StageKind;
+  isolate_workspace: number;
+  auto_advance: number;
+};
+
 export type WorkflowStageRow = {
   id: string;
   template_id: string;
@@ -303,6 +312,58 @@ export class TemplatesStore {
     return this.db
       .prepare("SELECT * FROM workflow_stages WHERE template_id = ? AND archived_at IS NULL ORDER BY position ASC")
       .all(templateId) as WorkflowStageRow[];
+  }
+
+  listAllActiveWorkflowStages(): Map<string, WorkflowStageRow[]> {
+    const rows = this.db
+      .prepare("SELECT * FROM workflow_stages WHERE archived_at IS NULL ORDER BY template_id ASC, position ASC")
+      .all() as WorkflowStageRow[];
+    const result = new Map<string, WorkflowStageRow[]>();
+    for (const row of rows) {
+      const list = result.get(row.template_id) ?? [];
+      list.push(row);
+      result.set(row.template_id, list);
+    }
+    return result;
+  }
+
+  listWorkflowStageSummaries(templateId: string): WorkflowStageSummaryRow[] {
+    return this.db
+      .prepare(
+        `SELECT id, position, name, kind, isolate_workspace, auto_advance
+         FROM workflow_stages
+         WHERE archived_at IS NULL AND template_id = ?
+         ORDER BY position ASC`,
+      )
+      .all(templateId) as WorkflowStageSummaryRow[];
+  }
+
+  listProjectDefaultTemplateStageSummaries(): Map<string, WorkflowStageSummaryRow[]> {
+    const rows = this.db
+      .prepare(
+        `SELECT ws.id, ws.template_id, ws.position, ws.name, ws.kind, ws.isolate_workspace, ws.auto_advance
+         FROM workflow_stages ws
+         WHERE ws.archived_at IS NULL
+           AND ws.template_id IN (
+             SELECT DISTINCT default_template_id FROM projects WHERE default_template_id IS NOT NULL
+           )
+         ORDER BY ws.template_id ASC, ws.position ASC`,
+      )
+      .all() as Array<WorkflowStageSummaryRow & { template_id: string }>;
+    const result = new Map<string, WorkflowStageSummaryRow[]>();
+    for (const row of rows) {
+      const list = result.get(row.template_id) ?? [];
+      list.push({
+        id: row.id,
+        position: row.position,
+        name: row.name,
+        kind: row.kind,
+        isolate_workspace: row.isolate_workspace,
+        auto_advance: row.auto_advance,
+      });
+      result.set(row.template_id, list);
+    }
+    return result;
   }
 
   listRemovedWorkflowStageIds(templateId: string): string[] {

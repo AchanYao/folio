@@ -46,7 +46,7 @@ export class WorkflowArchive {
     const task = this.taskForArchive(scope);
     if (!task) return;
     const delivered = deliveredRunId && task.archive_agent_on_stage_deliver === 1 ? this.store.runs.getStageRun(deliveredRunId) : null;
-    const agent = delivered?.kind === "agent" && delivered.status === "delivered" ? delivered : null;
+    const agent = delivered?.kind === "agent" && delivered.status === "delivered" && delivered.external_session !== 1 ? delivered : null;
     if (response && task.archive_workspace_on_workflow_complete === 1) this.protectDelivery(taskId, response);
 
     if (agent) {
@@ -67,16 +67,18 @@ export class WorkflowArchive {
     const sources = this.store.runs.listStageRuns(taskId).filter((run) => run.kind === "agent");
     const lastStage = task.current_stage_id ? this.store.workflow.getTaskStage(task.current_stage_id) : null;
     const requiresAgent = task.archive_agent_on_stage_deliver === 1 && lastStage?.kind === "agent";
-    let terminalAgentRunId: string | undefined;
+    let terminalAgentRun: StageRunRow | undefined;
     if (requiresAgent) {
       for (let index = sources.length - 1; index >= 0; index--) {
         const run = sources[index];
         if (run.task_stage_id === lastStage.id && run.status === "delivered") {
-          terminalAgentRunId = run.id;
+          terminalAgentRun = run;
           break;
         }
       }
     }
+    const needsTerminalAgent = requiresAgent && terminalAgentRun?.external_session !== 1;
+    const terminalAgentRunId = needsTerminalAgent ? terminalAgentRun?.id : undefined;
     const attempt = terminalAgentRunId ? this.pendingAgents.get(terminalAgentRunId) : undefined;
     const deliveries = [...(this.deliveryResponses.get(taskId) ?? [])];
     this.track((async () => {
@@ -88,7 +90,7 @@ export class WorkflowArchive {
       if (this.closed) return;
       // Separate acceptance can arrive before or long after the terminal Agent's
       // attempt. Reuse its active result or existing success activity; never resend.
-      if (requiresAgent) {
+      if (needsTerminalAgent) {
         const confirmed = attempt ? await attempt : terminalAgentRunId !== undefined
           && this.store.collaboration.hasActivity(taskId, agentArchiveActivityId(terminalAgentRunId), "paseo_agent_archived");
         if (!confirmed) {
@@ -145,6 +147,7 @@ export class WorkflowArchive {
   }
 
   private async archiveDeliveredAgent(delivered: StageRunRow, archiveWorkspaces: boolean): Promise<boolean> {
+    if (delivered.external_session === 1) return true;
     const { task_id: taskId, connection_id: connectionId, paseo_agent_id: agentId } = delivered;
     const scope = { taskId };
     const task = this.taskForArchive(scope);
@@ -220,9 +223,16 @@ export class WorkflowArchive {
         });
         // done/completed can become true again while the directory is in flight.
         if (!checkCurrent()) return;
+        const externalAgentIds = new Set(
+          this.store.runs.listStageRuns(taskId)
+            .filter((item) => item.external_session === 1 && item.connection_id === connectionId
+              && (item.paseo_endpoint_generation ?? 0) === generation && Boolean(item.paseo_agent_id))
+            .map((item) => item.paseo_agent_id!),
+        );
         let unknownWorkspace = false;
         for (const agent of agents) {
-          if (agent.archivedAt || agent.labels?.["folio.task_id"] === taskId) continue;
+          if (agent.archivedAt) continue;
+          if (agent.labels?.["folio.task_id"] === taskId && !externalAgentIds.has(agent.id)) continue;
           if (agent.workspaceId === workspaceId) throw new ArchiveSkip("Paseo 中还有非本任务的未归档 Agent");
           if (!agent.workspaceId?.trim()) unknownWorkspace = true;
         }

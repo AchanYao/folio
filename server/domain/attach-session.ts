@@ -1,30 +1,62 @@
 import type { AgentUsageDto, NormalizedAgent } from "@shared/dto/connection.js";
 import { selectPendingStage } from "@shared/pending-stage.js";
-import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import { newId } from "../crypto.js";
-import type { FolioStore } from "../store/index.js";
-import type { TaskStageRow } from "../store/workflow.js";
-import type { StageRunRow } from "../store/stage-runs.js";
-import type { WorkflowStageRow } from "../store/templates.js";
-import type { ProjectRow, TaskRow } from "../store/tasks.js";
+import { assertProjectActive } from "../default-project.js";
 import { HttpError, httpError } from "../errors.js";
-import { sameEndpoint } from "./ports/paseo-helpers.js";
-import { effectiveWorktreeEnabled, type StartWorktree } from "../project-fields.js";
-import { isTaskClosed } from "./task-closure.js";
-import { reuseUsageBaseline, updateUsageHistory } from "./task-cost.js";
+import type { StartWorktree } from "../project-fields.js";
+import { redactSensitiveText } from "../redact.js";
+import type { FolioStore } from "../store/index.js";
+import type { StageRunRow } from "../store/stage-runs.js";
+import type { TaskRow } from "../store/tasks.js";
+import type { TaskStageRow } from "../store/workflow.js";
+import {
+  aliasEndpointsForAttach,
+  assertAttachWorkspace,
+  assertCanAttach,
+  assertConnectionMatchesServerId,
+  assertEnterable,
+  assertNoUnmetBlocks,
+  assertSessionEligible,
+  assertStageBindable,
+  assertWorktreeMutable,
+  attachAgentLockKey,
+  decideAttachWorkspace,
+  freezeWorktree,
+  humanHeld,
+  requireOpenTask,
+  resolveAttachConnection,
+  resolveExistingTarget,
+  resolveTemplateTarget,
+  stageSignatureOf,
+  worktreeEnabledFor,
+  type KnownSource,
+  type TargetPlan,
+} from "./attach-session-workspace.js";
 import { reconcileInboxNotificationTasks } from "./inbox-reconcile.js";
-import { isBlockSatisfied, type WorkflowActor } from "./workflow/rules.js";
+import { reuseUsageBaseline, updateUsageHistory } from "./task-cost.js";
+import { insertPreparedTaskInTx, prepareTaskCreate, type PreparedTaskCreate } from "./tasks/service.js";
+import type { DeliverySettlement } from "./workflow/delivery-commit.js";
+import { assertNoBlockingReviewBrief, type WorkflowActor } from "./workflow/rules.js";
 
-const OPEN_STATUS: Record<string, true> = {
-  starting: true, running: true, waiting_human: true, waiting_timer: true, awaiting_delivery: true,
-};
+const LABEL_SYNC_TIMEOUT_MS = 5_000;
+
+export type AttachMode = "adopt" | "deliver";
+
+export type AttachLabelSyncResult =
+  | { synced: true }
+  | { synced: false; error: string };
 
 export type AttachSessionInput = {
-  connectionId: string;
+  connectionId?: string;
+  serverId?: string;
+  workspaceId?: string;
   agentId: string;
   stageId?: string;
   templateId?: string | null;
   templateStageId?: string;
+  mode?: AttachMode;
+  summary?: string;
+  nextAction?: string;
   sendPrompt: boolean;
   worktree?: StartWorktree;
 };
@@ -32,6 +64,8 @@ export type AttachSessionInput = {
 export type AttachSessionResult = {
   task: TaskRow;
   run: StageRunRow;
+  skippedStageIds: string[];
+  labelSync: AttachLabelSyncResult;
 };
 
 type LiveAnswer<T> = { ok: true; value: T } | { ok: false; reason: string; unreachable: boolean };
@@ -41,9 +75,23 @@ export type AttachContext = {
   ready(connectionId: string): boolean;
   inspect(connectionId: string, agentId: string): Promise<LiveAnswer<NormalizedAgent | null>>;
   stamp(): string;
+  liveServerId?(connectionId: string): string | null;
+  exclusive?<T>(keys: readonly string[], fn: () => Promise<T>): Promise<T>;
+  primeAndFollowRunning?(connectionId: string, agent: NormalizedAgent, runId: string): void;
+  advanceAfterDeliveryInTx?(
+    task: TaskRow,
+    run: StageRunRow,
+    stage: TaskStageRow,
+    actor: WorkflowActor,
+    summary: string,
+    nextAction: string,
+    now: string,
+  ): DeliverySettlement;
+  settleDelivery?(settlement: DeliverySettlement): void;
+  updateAgentLabels?(connectionId: string, agentId: string, labels: Record<string, string>, expectedEndpointGeneration: number): Promise<void>;
+  knownSecrets?(): string[];
+  labelSyncTimeoutMs?: number;
 };
-
-type KnownSource = { sourceRunId: string; workspaceId: string } | null;
 
 export async function performAttachExternalSession(
   ctx: AttachContext,
@@ -51,63 +99,270 @@ export async function performAttachExternalSession(
   actor: WorkflowActor,
   input: AttachSessionInput,
 ): Promise<AttachSessionResult> {
-  if (input.sendPrompt) {
-    throw httpError(400, "send_prompt_unsupported", "task.send_prompt_unsupported");
-  }
+  assertCanAttach(actor);
+  const mode = validateAttachInput(input);
   const task = requireOpenTask(ctx.store, taskId);
   const project = ctx.store.tasks.getProject(task.project_id);
   if (!project) throw httpError(404, "not_found", "project.not_found");
   assertNoUnmetBlocks(ctx.store, task);
   assertEnterable(task, ctx.store.runs.listStageRuns(task.id));
-  assertWorktreeMutable(task, input.worktree);
-  const plan = resolveTarget(ctx.store, task, project, input);
-  const connection = ctx.store.connections.getConnection(input.connectionId);
-  if (!connection) throw httpError(404, "not_found", "connection.not_found");
-  if (!ctx.ready(input.connectionId)) throw httpError(409, "paseo_unreachable", "session.host_offline");
-  const inspected = await ctx.inspect(input.connectionId, input.agentId);
-  if (!inspected.ok) {
-    throw new HttpError(409, "paseo_unreachable", inspected.reason, undefined, "Paseo could not be reached to verify the session.");
-  }
-  const agent = inspected.value;
-  if (!agent || agent.id !== input.agentId) {
-    throw httpError(404, "agent_missing", "session.agent_missing");
-  }
-  assertSessionEligible(agent);
-  const endpointGeneration = connection.endpoint_generation;
-  const knownSource = await assertWorkspace(ctx, project, plan, input.connectionId, agent, worktreeEnabledFor(task, project, input.worktree));
-  if (ctx.store.runs.openStageBindings(input.connectionId, endpointGeneration).some((binding) => binding.agentId === input.agentId)) {
-    throw bound();
-  }
-
-  const usage = reuseUsageBaseline(ctx.store.runs.listStageRuns(task.id), {
-    agentId: agent.id, connectionId: input.connectionId, endpointGeneration,
-  }, agent);
-  const reserved = ctx.store.transaction(() => reserve(ctx, taskId, actor, input, plan, agent, endpointGeneration, usage, knownSource));
-  return response(ctx, taskId, reserved.runId);
+  assertNoBlockingReviewBrief(ctx.store, task.id, undefined, { blockRevisionRequested: false });
+  assertWorktreeMutable(task, input.worktree, ctx.store.workflow.taskHasStages(task.id));
+  const plan = resolveExistingTarget(ctx.store, task, project, input);
+  const initialConn = resolveAttachConnection({
+    store: ctx.store,
+    liveServerId: ctx.liveServerId,
+    connectionId: input.connectionId,
+    serverId: input.serverId,
+    expectedConnectionId: plan.expectedConnectionId,
+  });
+  const lockKeys = [
+    attachAgentLockKey(ctx.store, ctx.liveServerId, initialConn.connection.id, input.agentId, initialConn.serverId),
+    `attach-task:${taskId}`,
+  ].sort();
+  return runExclusive(ctx, lockKeys, () => executeAttachExisting(ctx, taskId, actor, input, mode));
 }
 
-function reserve(
+export async function performCreateAndAttachExternalSession(
+  ctx: AttachContext,
+  actor: WorkflowActor,
+  createBody: Record<string, unknown>,
+  input: AttachSessionInput,
+): Promise<AttachSessionResult> {
+  assertCanAttach(actor);
+  const mode = validateAttachInput(input);
+  if (input.stageId) {
+    throw httpError(400, "bad_field", "session.attach_create_stage_id_forbidden");
+  }
+  if (input.templateId !== undefined && input.templateId !== null) {
+    throw httpError(400, "bad_field", "session.attach_create_template_id_forbidden");
+  }
+  const createActor = { kind: actor.kind === "human" ? "human" as const : "agent" as const, name: actor.name };
+  const prepared = prepareTaskCreate(ctx.store, createActor, createBody, ctx.stamp());
+  const project = ctx.store.tasks.getProject(prepared.projectId);
+  if (!project) throw httpError(404, "not_found", "project.not_found");
+  assertProjectActive(project);
+  const templateId = prepared.templateId || project.default_template_id;
+  if (!templateId) throw httpError(400, "no_template", "template.none_available");
+  const plan = resolveTemplateTarget(ctx.store, project, templateId, input.templateStageId);
+  const initialConn = resolveAttachConnection({
+    store: ctx.store,
+    liveServerId: ctx.liveServerId,
+    connectionId: input.connectionId,
+    serverId: input.serverId,
+    expectedConnectionId: plan.expectedConnectionId,
+  });
+  const lockKeys = [
+    attachAgentLockKey(ctx.store, ctx.liveServerId, initialConn.connection.id, input.agentId, initialConn.serverId),
+  ];
+  return runExclusive(ctx, lockKeys, () => executeCreateAndAttach(ctx, actor, createActor, prepared, input, mode));
+}
+
+async function executeAttachExisting(
   ctx: AttachContext,
   taskId: string,
   actor: WorkflowActor,
   input: AttachSessionInput,
-  plan: TargetPlan,
-  agent: NormalizedAgent,
-  endpointGeneration: number,
-  usage: { baseline: AgentUsageDto | null; updatedAt: string },
-  knownSource: KnownSource,
-): { runId: string } {
+  mode: AttachMode,
+): Promise<AttachSessionResult> {
+  const task = requireOpenTask(ctx.store, taskId);
+  const project = ctx.store.tasks.getProject(task.project_id);
+  if (!project) throw httpError(404, "not_found", "project.not_found");
+  assertNoUnmetBlocks(ctx.store, task);
+  assertEnterable(task, ctx.store.runs.listStageRuns(task.id));
+  assertNoBlockingReviewBrief(ctx.store, task.id, undefined, { blockRevisionRequested: false });
+  assertWorktreeMutable(task, input.worktree, ctx.store.workflow.taskHasStages(task.id));
+  const plan = resolveExistingTarget(ctx.store, task, project, input);
+  const connRef = resolveAttachConnection({
+    store: ctx.store,
+    liveServerId: ctx.liveServerId,
+    connectionId: input.connectionId,
+    serverId: input.serverId,
+    expectedConnectionId: plan.expectedConnectionId,
+  });
+  assertSessionUnbound(ctx, task.id, connRef.connection.id, connRef.connection.endpoint_generation, connRef.serverId, input.agentId);
+  const { agent, endpointGeneration, serverId } = await inspectEligibleSession(ctx, connRef.connection.id, connRef.connection.endpoint_generation, input, connRef.serverId);
+  const stages = plan.kind === "template" ? plan.stages : listExistingStages(ctx.store, plan.stageId);
+  const target = plan.kind === "template"
+    ? plan.stages.find((stage) => stage.id === plan.templateStageId)
+    : stages.find((stage) => stage.id === plan.stageId);
+  if (!target) throw goneStage();
+  const worktreeEnabled = worktreeEnabledFor(task, project, input.worktree);
+  const workspace = await assertAttachWorkspace({
+    ctx,
+    project,
+    stages,
+    target,
+    taskId: plan.kind === "template" ? null : task.id,
+    connectionId: connRef.connection.id,
+    agent,
+    worktreeEnabled,
+    expectedWorkspaceId: input.workspaceId,
+  });
+  assertSessionUnbound(ctx, task.id, connRef.connection.id, endpointGeneration, serverId, agent.id);
+  const usage = reuseUsageBaseline(ctx.store.runs.listStageRuns(task.id), {
+    agentId: agent.id, connectionId: connRef.connection.id, endpointGeneration,
+  }, agent);
+
+  const committed = ctx.store.transaction(() => reserveExistingInTx({
+    ctx,
+    taskId,
+    actor,
+    input,
+    mode,
+    plan,
+    connectionId: connRef.connection.id,
+    endpointGeneration,
+    serverId,
+    agent,
+    usage,
+    knownSource: workspace.knownSource,
+  }));
+  return finalizeAttach(ctx, committed, connRef.connection.id, endpointGeneration, agent);
+}
+
+async function executeCreateAndAttach(
+  ctx: AttachContext,
+  actor: WorkflowActor,
+  createActor: { kind: "human" | "agent"; name: string },
+  prepared: PreparedTaskCreate,
+  input: AttachSessionInput,
+  mode: AttachMode,
+): Promise<AttachSessionResult> {
+  const project = ctx.store.tasks.getProject(prepared.projectId);
+  if (!project) throw httpError(404, "not_found", "project.not_found");
+  assertProjectActive(project);
+  const templateId = prepared.templateId || project.default_template_id;
+  if (!templateId) throw httpError(400, "no_template", "template.none_available");
+  const plan = resolveTemplateTarget(ctx.store, project, templateId, input.templateStageId);
+  const connRef = resolveAttachConnection({
+    store: ctx.store,
+    liveServerId: ctx.liveServerId,
+    connectionId: input.connectionId,
+    serverId: input.serverId,
+    expectedConnectionId: plan.expectedConnectionId,
+  });
+  assertSessionUnbound(ctx, null, connRef.connection.id, connRef.connection.endpoint_generation, connRef.serverId, input.agentId);
+  const { agent, endpointGeneration, serverId } = await inspectEligibleSession(ctx, connRef.connection.id, connRef.connection.endpoint_generation, input, connRef.serverId);
+  const target = plan.stages.find((stage) => stage.id === plan.templateStageId);
+  if (!target) throw goneStage();
+  const syntheticTask = { worktree_enabled: prepared.worktreeColumns.worktree_enabled ?? null };
+  const worktreeEnabled = worktreeEnabledFor(syntheticTask, project, input.worktree);
+  await assertAttachWorkspace({
+    ctx,
+    project,
+    stages: plan.stages,
+    target,
+    taskId: null,
+    connectionId: connRef.connection.id,
+    agent,
+    worktreeEnabled,
+    expectedWorkspaceId: input.workspaceId,
+  });
+  assertSessionUnbound(ctx, null, connRef.connection.id, endpointGeneration, serverId, agent.id);
+  const usage = reuseUsageBaseline([], {
+    agentId: agent.id, connectionId: connRef.connection.id, endpointGeneration,
+  }, agent);
+
+  const committed = ctx.store.transaction(() => {
+    const now = ctx.stamp();
+    const freshProject = ctx.store.tasks.getProject(prepared.projectId);
+    if (!freshProject) throw httpError(404, "not_found", "project.not_found");
+    assertProjectActive(freshProject);
+    const connection = ctx.store.connections.getConnection(connRef.connection.id);
+    if (!connection || connection.endpoint_generation !== endpointGeneration) {
+      throw httpError(409, "paseo_unreachable", "session.endpoint_changed");
+    }
+    if (input.serverId) assertConnectionMatchesServerId(connection, input.serverId, ctx.liveServerId, true);
+    assertSessionUnbound(ctx, null, connection.id, endpointGeneration, serverId, agent.id);
+    const resolvedTemplateId = prepared.templateId || freshProject.default_template_id;
+    if (resolvedTemplateId !== plan.templateId) {
+      throw httpError(409, "workflow_busy", "session.template_changed");
+    }
+    const freshStages = ctx.store.templates.listWorkflowStages(resolvedTemplateId);
+    const freshTarget = freshStages.find((stage) => stage.id === plan.templateStageId);
+    if (!freshTarget || freshTarget.kind !== "agent" || freshTarget.allow_agent_dispatch === 1 || freshTarget.position !== plan.targetPosition) {
+      throw httpError(409, "workflow_busy", "session.template_stage_changed");
+    }
+    const effectiveWt = worktreeEnabledFor(syntheticTask, freshProject, input.worktree);
+    const workspace = decideAttachWorkspace({
+      store: ctx.store,
+      project: freshProject,
+      stages: freshStages,
+      target: freshTarget,
+      taskId: null,
+      connectionId: connection.id,
+      agent,
+      known: null,
+      worktreeEnabled: effectiveWt,
+      expectedWorkspaceId: input.workspaceId,
+    });
+    const insertedTask = insertPreparedTaskInTx(ctx.store, createActor, prepared, now);
+    freezeWorktree(ctx.store, insertedTask, freshProject, input.worktree, now);
+    ctx.store.workflow.bindTaskTemplate(insertedTask.id, plan.templateId, now);
+    const taskStages = ctx.store.workflow.listTaskStages(insertedTask.id);
+    const stage = taskStages.find((item) => item.source_stage_id === plan.templateStageId);
+    if (!stage || stage.kind !== "agent" || stage.allow_agent_dispatch === 1) {
+      throw httpError(400, "bad_stage", "session.template_agent_stage_missing");
+    }
+    const effectiveNextAction = input.nextAction !== undefined ? input.nextAction : insertedTask.next_action;
+    return writeAttachInTx({
+      ctx,
+      task: ctx.store.tasks.getTask(insertedTask.id) ?? insertedTask,
+      stage,
+      taskStages,
+      placeholder: null,
+      actor,
+      input: { ...input, nextAction: effectiveNextAction },
+      mode,
+      connectionId: connection.id,
+      endpointGeneration,
+      agent,
+      usage,
+      carryOwnerPosition: workspace.carryOwnerPosition,
+      now,
+    });
+  });
+  return finalizeAttach(ctx, committed, connRef.connection.id, endpointGeneration, agent);
+}
+
+type CommittedAttach = {
+  taskId: string;
+  runId: string;
+  skippedStageIds: string[];
+  mode: AttachMode;
+  adoptedRunning: boolean;
+  settlement: DeliverySettlement | null;
+};
+
+function reserveExistingInTx(params: {
+  ctx: AttachContext;
+  taskId: string;
+  actor: WorkflowActor;
+  input: AttachSessionInput;
+  mode: AttachMode;
+  plan: TargetPlan;
+  connectionId: string;
+  endpointGeneration: number;
+  serverId: string | null;
+  agent: NormalizedAgent;
+  usage: { baseline: AgentUsageDto | null; updatedAt: string };
+  knownSource: KnownSource;
+}): CommittedAttach {
+  const { ctx, taskId, actor, input, mode, plan, connectionId, endpointGeneration, serverId, agent, usage, knownSource } = params;
   const store = ctx.store;
   const task = requireOpenTask(store, taskId);
   const project = store.tasks.getProject(task.project_id);
   if (!project) throw httpError(404, "not_found", "project.not_found");
-  const connection = store.connections.getConnection(input.connectionId);
+  const connection = store.connections.getConnection(connectionId);
   if (!connection || connection.endpoint_generation !== endpointGeneration) {
     throw httpError(409, "paseo_unreachable", "session.endpoint_changed");
   }
+  if (input.serverId) assertConnectionMatchesServerId(connection, input.serverId, ctx.liveServerId, true);
   assertNoUnmetBlocks(store, task);
-  assertWorktreeMutable(task, input.worktree);
+  assertWorktreeMutable(task, input.worktree, store.workflow.taskHasStages(taskId));
   const worktreeEnabled = worktreeEnabledFor(task, project, input.worktree);
+  let carryOwnerPosition: number | null;
   if (plan.kind === "template") {
     if (store.workflow.taskHasStages(taskId)) {
       throw httpError(409, "workflow_busy", "session.workflow_changed");
@@ -116,28 +371,66 @@ function reserve(
     if (resolvedId !== plan.templateId) {
       throw httpError(409, "workflow_busy", "session.template_changed");
     }
-    const first = store.templates.listWorkflowStages(resolvedId)[0];
-    if (!first || first.id !== plan.templateStageId || first.kind !== "agent") {
+    const freshStages = store.templates.listWorkflowStages(resolvedId);
+    const freshTarget = freshStages.find((item) => item.id === plan.templateStageId);
+    if (!freshTarget || freshTarget.kind !== "agent" || freshTarget.allow_agent_dispatch === 1 || freshTarget.position !== plan.targetPosition) {
       throw httpError(409, "workflow_busy", "session.template_stage_changed");
     }
-  } else if (currentStage(store, task)?.id !== plan.stageId) {
-    throw httpError(409, "workflow_busy", "session.workflow_changed");
+    const ws = decideAttachWorkspace({
+      store,
+      project,
+      stages: freshStages,
+      target: freshTarget,
+      taskId: null,
+      connectionId,
+      agent,
+      known: null,
+      worktreeEnabled,
+      expectedWorkspaceId: input.workspaceId,
+    });
+    carryOwnerPosition = ws.carryOwnerPosition;
+  } else {
+    const freshStages = store.workflow.listTaskStages(taskId);
+    const current = selectPendingStage(task.current_stage_id, freshStages);
+    const freshTarget = freshStages.find((item) => item.id === plan.stageId);
+    const signature = stageSignatureOf(freshStages);
+    if (!current || !freshTarget || current.position !== plan.currentPosition || freshTarget.position !== plan.targetPosition || signature !== plan.stageSignature) {
+      throw httpError(409, "workflow_busy", "session.workflow_changed");
+    }
+    const ws = decideAttachWorkspace({
+      store,
+      project,
+      stages: freshStages,
+      target: freshTarget,
+      taskId,
+      connectionId,
+      agent,
+      known: knownSource,
+      worktreeEnabled,
+      expectedWorkspaceId: input.workspaceId,
+    });
+    carryOwnerPosition = ws.carryOwnerPosition;
   }
   const placeholder = assertEnterable(task, store.runs.listStageRuns(taskId));
-  if (store.runs.openStageBindings(input.connectionId, endpointGeneration).some((binding) => binding.agentId === agent.id)) throw bound();
+  assertNoBlockingReviewBrief(store, taskId, undefined, { blockRevisionRequested: false });
+  assertSessionUnbound(ctx, taskId, connectionId, endpointGeneration, serverId, agent.id);
   const now = ctx.stamp();
-  if (task.workflow_state === "idle") freezeWorktree(store, task, project, input.worktree, now);
-  assertWorkspaceCurrent(store, task, project, plan, input.connectionId, agent, knownSource, worktreeEnabled);
+  if (plan.kind === "template" && task.workflow_state === "idle" && task.worktree_frozen === 0) {
+    freezeWorktree(store, task, project, input.worktree, now);
+  }
 
   let stage: TaskStageRow;
+  let taskStages: TaskStageRow[];
   if (plan.kind === "template") {
     store.workflow.bindTaskTemplate(taskId, plan.templateId, now);
-    const created = store.workflow.listTaskStages(taskId).find((item) => item.source_stage_id === plan.templateStageId);
-    if (!created || created.kind !== "agent") {
+    taskStages = store.workflow.listTaskStages(taskId);
+    const created = taskStages.find((item) => item.source_stage_id === plan.templateStageId);
+    if (!created || created.kind !== "agent" || created.allow_agent_dispatch === 1) {
       throw httpError(400, "bad_stage", "session.template_agent_stage_missing");
     }
     stage = created;
   } else {
+    taskStages = store.workflow.listTaskStages(taskId);
     const current = store.workflow.getActiveTaskStage(plan.stageId);
     if (!current || current.task_id !== taskId) {
       throw httpError(400, "bad_stage", "session.stage_missing");
@@ -145,20 +438,68 @@ function reserve(
     assertStageBindable(current);
     stage = current;
   }
-  store.workflow.updateTaskStage(stage.id, { status: "active", updated_at: now });
+  return writeAttachInTx({
+    ctx,
+    task: store.tasks.getTask(taskId) ?? task,
+    stage,
+    taskStages,
+    placeholder,
+    actor,
+    input,
+    mode,
+    connectionId,
+    endpointGeneration,
+    agent,
+    usage,
+    carryOwnerPosition,
+    now,
+  });
+}
+
+function writeAttachInTx(params: {
+  ctx: AttachContext;
+  task: TaskRow;
+  stage: TaskStageRow;
+  taskStages: TaskStageRow[];
+  placeholder: StageRunRow | null;
+  actor: WorkflowActor;
+  input: AttachSessionInput;
+  mode: AttachMode;
+  connectionId: string;
+  endpointGeneration: number;
+  agent: NormalizedAgent;
+  usage: { baseline: AgentUsageDto | null; updatedAt: string };
+  carryOwnerPosition: number | null;
+  now: string;
+}): CommittedAttach {
+  const { ctx, task, stage, taskStages, placeholder, actor, input, mode, connectionId, endpointGeneration, agent, usage, carryOwnerPosition, now } = params;
+  const store = ctx.store;
+  const skippedStageIds: string[] = [];
+  for (const earlier of taskStages) {
+    if (earlier.position >= stage.position) continue;
+    if (earlier.status === "delivered" || earlier.status === "skipped") continue;
+    store.workflow.updateTaskStage(earlier.id, { status: "skipped", updated_at: now });
+    skippedStageIds.push(earlier.id);
+  }
+  if (skippedStageIds.length > 0) {
+    store.reviewBriefs.supersedeLiveBriefsForStages(task.id, skippedStageIds, now, actor.name);
+  }
   if (placeholder) {
     store.runs.updateStageRun(placeholder.id, { status: "canceled", finished_at: now, updated_at: now });
   }
   const runId = newId("run");
+  const summary = mode === "deliver" ? (input.summary ?? "").trim() : null;
+  const adoptedRunning = mode === "adopt" && agent.status === "running";
+  const runStatus = mode === "deliver" ? "delivered" : adoptedRunning ? "running" : "awaiting_delivery";
   const rejectionJson = task.current_stage_id === stage.id ? task.pending_stage_rejection_json ?? null : null;
   store.runs.insertStageRun({
     id: runId,
-    task_id: taskId,
+    task_id: task.id,
     task_stage_id: stage.id,
     attempt: store.workflow.maxStageAttempt(stage.id) + 1,
     kind: "agent",
-    status: "awaiting_delivery",
-    connection_id: input.connectionId,
+    status: runStatus,
+    connection_id: connectionId,
     paseo_agent_id: agent.id,
     paseo_agent_title: agent.title,
     paseo_workspace_id: agent.workspaceId,
@@ -172,377 +513,260 @@ function reserve(
     rejection_json: rejectionJson,
     cwd: agent.cwd,
     wake_at: null,
-    delivery_summary: null,
-    delivered_by: null,
+    delivery_summary: summary,
+    delivered_by: mode === "deliver" ? actor.name : null,
     last_message: null,
     error: null,
     started_at: now,
-    finished_at: null,
+    finished_at: mode === "deliver" ? now : null,
     updated_at: now,
     auto_reject_parked: 0,
   });
   store.runs.markExternalSession(runId);
-  const held = humanHeld(store, task);
-  store.tasks.updateTask(taskId, {
-    current_stage_id: stage.id,
-    current_run_id: runId,
-    workflow_state: "awaiting_delivery",
-    status: held ? "blocked" : "in_progress",
-    pending_stage_rejection_json: null,
-    updated_at: now,
-  });
-  const inserted = store.runs.getStageRun(runId);
-  const history = inserted ? updateUsageHistory(
-    { ...inserted, paseo_agent_id: agent.id, connection_id: input.connectionId, paseo_endpoint_generation: endpointGeneration },
+  const inserted = store.runs.getStageRun(runId)!;
+  const history = updateUsageHistory(
+    { ...inserted, paseo_agent_id: agent.id, connection_id: connectionId, paseo_endpoint_generation: endpointGeneration },
     null,
     { baseline: usage.baseline, updatedAt: usage.updatedAt },
-  ) : null;
+  );
   store.runs.updateStageRun(runId, {
     paseo_runtime_collected: agent.status === "closed" ? 1 : 0,
     ...(history ? { usage_json: history } : {}),
     updated_at: now,
   });
-  ctx.store.collaboration.insertActivity({
-    id: newId("act"), task_id: taskId, actor_type: actor.kind, actor_name: actor.name, kind: "session_attached",
+  if (carryOwnerPosition !== null) {
+    const owner = taskStages.find((item) => item.position === carryOwnerPosition);
+    if (owner) store.workflow.setCarriedWorkspaceRunId(owner.id, runId, now);
+  }
+  store.collaboration.insertActivity({
+    id: newId("act"),
+    task_id: task.id,
+    actor_type: actor.kind,
+    actor_name: actor.name,
+    kind: "session_attached",
     body: `已将游离会话「${agent.title?.trim() || "未命名会话"}」关联到阶段「${stage.name}」。`,
     created_at: now,
   });
-  reconcileInboxNotificationTasks(store, [taskId], { now });
-  return { runId };
+
+  const held = humanHeld(store, task);
+  if (mode === "adopt") {
+    store.workflow.updateTaskStage(stage.id, { status: "active", updated_at: now });
+    store.tasks.updateTask(task.id, {
+      current_stage_id: stage.id,
+      current_run_id: runId,
+      workflow_state: adoptedRunning ? "running" : "awaiting_delivery",
+      status: held ? "blocked" : "in_progress",
+      pending_stage_rejection_json: null,
+      ...(input.nextAction !== undefined ? { next_action: input.nextAction } : {}),
+      updated_at: now,
+    });
+    reconcileInboxNotificationTasks(store, [task.id], { now });
+    return { taskId: task.id, runId, skippedStageIds, mode, adoptedRunning, settlement: null };
+  }
+
+  store.workflow.updateTaskStage(stage.id, { status: "delivered", updated_at: now });
+  store.collaboration.insertActivity({
+    id: newId("act"),
+    task_id: task.id,
+    actor_type: actor.kind,
+    actor_name: actor.name,
+    kind: "stage_delivered",
+    body: `${stage.name} 已交付。${summary ? ` ${summary}` : ""}`.trim(),
+    created_at: now,
+  });
+  store.workflow.appendTaskEvent({
+    type: "stage.delivered",
+    taskId: task.id,
+    projectId: task.project_id,
+    stageId: stage.id,
+    stageRunId: runId,
+    at: now,
+    payload: { stageName: stage.name, summary: summary ?? "" },
+  });
+  store.tasks.updateTask(task.id, {
+    current_stage_id: stage.id,
+    current_run_id: runId,
+    workflow_state: "running",
+    status: held ? "blocked" : "in_progress",
+    pending_stage_rejection_json: null,
+    updated_at: now,
+  });
+  const freshTask = store.tasks.getTask(task.id)!;
+  const freshRun = store.runs.getStageRun(runId)!;
+  if (!ctx.advanceAfterDeliveryInTx) {
+    throw new Error("attach deliver requires advanceAfterDeliveryInTx");
+  }
+  const settlement = ctx.advanceAfterDeliveryInTx(
+    freshTask,
+    freshRun,
+    stage,
+    actor,
+    summary ?? "",
+    input.nextAction ?? "",
+    now,
+  );
+  return { taskId: task.id, runId, skippedStageIds, mode, adoptedRunning: false, settlement };
 }
 
-function response(ctx: AttachContext, taskId: string, runId: string): AttachSessionResult {
-  const task = ctx.store.tasks.getTask(taskId);
-  const run = ctx.store.runs.getStageRun(runId);
-  if (!task || !run) throw httpError(404, "not_found", "task.not_found");
-  return { task, run };
-}
-
-type TargetPlan =
-  | { kind: "existing"; stageId: string; stageIds: string }
-  | { kind: "template"; templateId: string; templateStageId: string; stages: WorkflowStageRow[] };
-
-function resolveTarget(store: FolioStore, task: TaskRow, project: ProjectRow, input: AttachSessionInput): TargetPlan {
-  if (store.workflow.taskHasStages(task.id)) {
-    if (input.templateStageId) throw httpError(400, "bad_field", "session.template_stage_not_allowed");
-    if (input.templateId && input.templateId !== task.template_id) {
-      throw httpError(409, "already_bound", "session.template_locked");
-    }
-    const stage = currentStage(store, task);
-    if (!stage) throw httpError(400, "bad_stage", "session.no_stage_to_enter");
-    if (stage.kind !== "agent") {
-      throw httpError(400, "invalid_stage_kind", "session.next_stage_not_agent");
-    }
-    if (input.stageId && input.stageId !== stage.id) {
-      const named = store.workflow.getActiveTaskStage(input.stageId);
-      if (!named || named.task_id !== task.id) throw httpError(400, "bad_stage", "session.stage_missing");
-      if (named.kind !== "agent") throw httpError(400, "invalid_stage_kind", "session.agent_stage_only");
-      if (named.status === "delivered" || named.status === "skipped") throw httpError(400, "bad_stage", "session.stage_finished");
-      throw httpError(409, "not_current_stage", "session.not_next_stage");
-    }
-    return { kind: "existing", stageId: stage.id, stageIds: store.workflow.listTaskStages(task.id).map((item) => `${item.id}:${item.status}`).join("\0") };
-  }
-  if (task.workflow_state !== "idle") {
-    throw httpError(409, "workflow_busy", "session.not_idle");
-  }
-  if (input.stageId) throw httpError(400, "bad_field", "session.unstarted_stage_given");
-  const templateId = input.templateId || task.template_id || project.default_template_id;
-  if (!templateId) {
-    throw httpError(400, "no_template", "template.none_available");
-  }
-  const { stages } = store.workflow.requireTaskTemplate(templateId);
-  const first = stages[0];
-  if (!first) throw httpError(400, "bad_stage", "session.template_empty");
-  if (first.kind !== "agent") {
-    throw httpError(400, "invalid_stage_kind", "session.template_first_not_agent");
-  }
-  if (input.templateStageId && input.templateStageId !== first.id) {
-    const named = stages.find((stage) => stage.id === input.templateStageId);
-    if (!named) throw httpError(400, "bad_stage", "session.template_stage_missing");
-    if (named.kind !== "agent") throw httpError(400, "invalid_stage_kind", "session.agent_stage_only");
-    throw httpError(409, "not_current_stage", "session.template_first_only");
-  }
-  return { kind: "template", templateId, templateStageId: first.id, stages };
-}
-
-function currentStage(store: FolioStore, task: TaskRow): TaskStageRow | null {
-  return selectPendingStage(task.current_stage_id, store.workflow.listTaskStages(task.id));
-}
-
-function assertStageBindable(stage: TaskStageRow): void {
-  if (stage.kind !== "agent") {
-    throw httpError(400, "invalid_stage_kind", "session.agent_stage_only");
-  }
-  if (stage.status === "delivered" || stage.status === "skipped") {
-    throw httpError(400, "bad_stage", "session.stage_finished");
-  }
-}
-
-function requireOpenTask(store: FolioStore, taskId: string): TaskRow {
-  const task = store.tasks.getTask(taskId);
-  if (!task) throw httpError(404, "not_found", "task.not_found");
-  if (isTaskClosed(task)) {
-    throw httpError(409, "task_closed", "session.task_closed");
-  }
-  if (task.status === "done" || task.workflow_state === "completed") {
-    throw httpError(409, "already_done", "session.task_done");
-  }
-  return task;
-}
-
-function assertNoUnmetBlocks(store: FolioStore, task: TaskRow): void {
-  const unmet = store.tasks.listBlockLinks().filter((link) => link.target_task_id === task.id && !isBlockSatisfied(store, link));
-  if (unmet.length > 0) {
-    throw httpError(409, "waiting_dependencies", "session.blocked");
-  }
-}
-
-function assertEnterable(task: TaskRow, runs: StageRunRow[]): StageRunRow | null {
-  const open = runs.filter((run) => OPEN_STATUS[run.status] === true);
-  if (task.workflow_state === "waiting_dependencies") {
-    throw httpError(409, "waiting_dependencies", "session.blocked");
-  }
-  if (task.workflow_state === "waiting_human") {
-    throw open.length
-      ? httpError(409, "stage_run_open", "session.run_open")
-      : httpError(409, "waiting_human", "session.waiting_human");
-  }
-  if (task.workflow_state !== "idle" && task.workflow_state !== "waiting_slot" && task.workflow_state !== "failed") {
-    throw open.length
-      ? httpError(409, "stage_run_open", "session.run_open")
-      : httpError(409, "workflow_busy", "session.workflow_busy");
-  }
-  if (open.length === 0) return null;
-  const only = open.length === 1 ? open[0] : null;
-  const placeholder = only && task.workflow_state === "waiting_slot" && only.status === "starting"
-    && !only.paseo_agent_id && !only.spawn_nonce && !only.reuse_dispatch_json && !only.unreconciled_nonce
-    ? only : null;
-  if (!placeholder) {
-    throw httpError(409, "stage_run_open", "session.run_open");
-  }
-  return placeholder;
-}
-
-function assertSessionEligible(agent: NormalizedAgent): void {
-  if (agent.archivedAt !== null) {
-    throw httpError(409, "session_not_eligible", "session.archived");
-  }
-  const resumableClosed = agent.status === "closed" && agent.resumable !== false;
-  if (agent.status !== "idle" && !resumableClosed) {
-    throw httpError(409, "session_not_eligible", "session.not_eligible");
-  }
-  if (agent.pendingPermissions.length > 0) {
-    throw httpError(409, "session_has_permissions", "session.pending_permissions");
-  }
-  if (agent.labels?.["folio.task_id"]?.trim()) {
-    throw httpError(409, "session_owned_by_folio", "session.owned_by_folio");
-  }
-}
-
-async function assertWorkspace(
+async function finalizeAttach(
   ctx: AttachContext,
-  project: ProjectRow,
-  plan: TargetPlan,
+  committed: CommittedAttach,
   connectionId: string,
+  endpointGeneration: number,
   agent: NormalizedAgent,
-  worktreeEnabled: boolean,
-): Promise<KnownSource> {
-  const stages = plan.kind === "template"
-    ? plan.stages
-    : listExistingStages(ctx.store, plan.stageId);
-  const target = plan.kind === "template"
-    ? plan.stages.find((stage) => stage.id === plan.templateStageId)
-    : stages.find((stage) => stage.id === plan.stageId);
-  if (!target) throw goneStage();
-  if (!worktreeEnabled) {
-    assertLocalWorkspace(target, project, connectionId, agent);
-    return null;
+): Promise<AttachSessionResult> {
+  if (committed.adoptedRunning) {
+    ctx.primeAndFollowRunning?.(connectionId, agent, committed.runId);
   }
-  const taskId = plan.kind === "template" ? null : (target as TaskStageRow).task_id;
-  let known: KnownSource = null;
-  if (taskId) {
-    const source = unresolvedOwnerSource(ctx.store, project, stages, target, taskId);
-    if (source && !source.paseo_workspace_id && source.paseo_agent_id && source.connection_id) {
-      if (!ctx.ready(source.connection_id)) throw httpError(409, "paseo_unreachable", "session.earlier_workspace_offline");
-      const answer = await ctx.inspect(source.connection_id, source.paseo_agent_id);
-      if (!answer.ok) {
-        throw new HttpError(409, "paseo_unreachable", answer.reason, undefined, "Paseo could not be reached to verify the earlier workspace.");
-      }
-      if (!answer.value?.workspaceId) throw mismatch();
-      known = { sourceRunId: source.id, workspaceId: answer.value.workspaceId };
-    }
+  if (committed.settlement) {
+    ctx.settleDelivery?.(committed.settlement);
   }
-  return workspaceDecision(ctx.store, project, stages, target, taskId, connectionId, agent, known, worktreeEnabled);
+  const labelSync = await syncAttachedSessionLabel(ctx, committed.taskId, connectionId, endpointGeneration, agent.id);
+  const task = ctx.store.tasks.getTask(committed.taskId);
+  const run = ctx.store.runs.getStageRun(committed.runId);
+  if (!task || !run) throw httpError(404, "not_found", "task.not_found");
+  return { task, run, skippedStageIds: committed.skippedStageIds, labelSync };
 }
 
-function assertLocalWorkspace(
-  target: TaskStageRow | WorkflowStageRow,
-  project: ProjectRow,
-  connectionId: string,
-  agent: NormalizedAgent,
-): void {
-  const expectedConnectionId = target.connection_id ?? project.default_connection_id;
-  const expectedCwd = normalizeDir(target.cwd || project.default_cwd || "");
-  if (expectedConnectionId && connectionId !== expectedConnectionId) throw mismatch();
-  if (expectedCwd && normalizeDir(agent.cwd) !== expectedCwd) throw mismatch();
-}
-
-function assertFirstOwner(
-  target: TaskStageRow | WorkflowStageRow,
-  project: ProjectRow,
-  connectionId: string,
-  agent: NormalizedAgent,
-): void {
-  const expectedConnectionId = target.connection_id ?? project.default_connection_id;
-  const expectedCwd = normalizeDir(target.cwd || project.default_cwd || "");
-  if (expectedConnectionId && connectionId !== expectedConnectionId) throw mismatch();
-  if (!agent.workspaceId?.trim()) throw mismatch();
-  if (expectedCwd && normalizeDir(agent.cwd) === expectedCwd) throw mismatch();
-}
-
-function workspaceSource(store: FolioStore, taskId: string, owner: TaskStageRow): StageRunRow | null {
-  const rows = store.runs.listStageRuns(taskId)
-    .filter((run) => run.task_stage_id === owner.id && (run.paseo_agent_id || run.paseo_workspace_id))
-    .sort((left, right) => right.started_at.localeCompare(left.started_at) || right.id.localeCompare(left.id));
-  if (rows[0]) return rows[0];
-  const carried = owner.carried_workspace_run_id ? store.runs.getStageRun(owner.carried_workspace_run_id) : null;
-  return carried?.task_id === taskId && carried.paseo_workspace_id ? carried : null;
-}
-
-function assertWorkspaceCurrent(
-  store: FolioStore,
-  task: TaskRow,
-  project: ProjectRow,
-  plan: TargetPlan,
-  connectionId: string,
-  agent: NormalizedAgent,
-  known: KnownSource,
-  worktreeEnabled: boolean,
-): void {
-  if (plan.kind === "template") {
-    const stages = store.templates.listWorkflowStages(plan.templateId);
-    const target = stages.find((stage) => stage.id === plan.templateStageId);
-    if (!target || target.kind !== "agent") {
-      throw httpError(400, "bad_stage", "session.template_agent_stage_missing");
-    }
-    workspaceDecision(store, project, stages, target, null, connectionId, agent, null, worktreeEnabled);
-    return;
-  }
-  const stages = store.workflow.listTaskStages(task.id);
-  const target = stages.find((stage) => stage.id === plan.stageId);
-  if (!target) throw httpError(400, "bad_stage", "session.stage_missing");
-  workspaceDecision(store, project, stages, target, task.id, connectionId, agent, known, worktreeEnabled);
-}
-
-function unresolvedOwnerSource(
-  store: FolioStore,
-  project: ProjectRow,
-  stages: Array<TaskStageRow | WorkflowStageRow>,
-  target: TaskStageRow | WorkflowStageRow,
+async function syncAttachedSessionLabel(
+  ctx: AttachContext,
   taskId: string,
-): StageRunRow | null {
-  const role = isolationRoles(stages.map((stage) => ({
-    position: stage.position,
-    kind: stage.kind,
-    isolateWorkspace: stage.isolate_workspace === 1,
-    groupKey: isolationGroupKey(stage.connection_id ?? project.default_connection_id, stage.cwd || project.default_cwd || null),
-  }))).get(target.position);
-  if (!role) return null;
-  const owner = stages.find((stage) => stage.position === role.ownerPosition);
-  return owner ? workspaceSource(store, taskId, owner as TaskStageRow) : null;
+  connectionId: string,
+  endpointGeneration: number,
+  agentId: string,
+): Promise<AttachLabelSyncResult> {
+  if (!ctx.updateAgentLabels) return { synced: true };
+  const current = ctx.store.connections.getConnection(connectionId);
+  if (!current || current.endpoint_generation !== endpointGeneration) {
+    return recordLabelSyncFailure(ctx, taskId, "Host endpoint changed before session label sync.");
+  }
+  const timeoutMs = Math.max(10, ctx.labelSyncTimeoutMs ?? LABEL_SYNC_TIMEOUT_MS);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const work = ctx.updateAgentLabels(connectionId, agentId, { "folio.task_id": taskId }, endpointGeneration);
+  void work.catch(() => undefined);
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error("Session label sync timed out.")), timeoutMs);
+    timer.unref?.();
+  });
+  try {
+    await Promise.race([work, deadline]);
+    return { synced: true };
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error ? (error as { code?: unknown }).code : undefined;
+    const raw = code === "not_live"
+      ? "Paseo connection is not ready to update session labels."
+      : error instanceof Error ? error.message : "Session label sync failed.";
+    return recordLabelSyncFailure(ctx, taskId, raw);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
-function workspaceDecision(
-  store: FolioStore,
-  project: ProjectRow,
-  stages: Array<TaskStageRow | WorkflowStageRow>,
-  target: TaskStageRow | WorkflowStageRow,
+function recordLabelSyncFailure(ctx: AttachContext, taskId: string, rawError: string): AttachLabelSyncResult {
+  const safe = redactSensitiveText(rawError, ctx.knownSecrets?.() ?? [])
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi, "[redacted-url]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 240) || "Session label sync failed.";
+  try {
+    if (ctx.store.db.open && ctx.store.tasks.getTask(taskId)) {
+      ctx.store.collaboration.insertActivity({
+        id: newId("act"),
+        task_id: taskId,
+        actor_type: "system",
+        actor_name: "Folio",
+        kind: "session_label_sync_failed",
+        body: `未能为已关联会话补打 folio.task_id 标签（不影响核心关联）：${safe}`,
+        created_at: ctx.stamp(),
+      });
+    }
+  } catch {
+    // Label sync is strictly best-effort and must never fail the core attach.
+  }
+  return { synced: false, error: safe };
+}
+
+async function inspectEligibleSession(
+  ctx: AttachContext,
+  connectionId: string,
+  endpointGeneration: number,
+  input: AttachSessionInput,
+  resolvedServerId: string | null,
+): Promise<{ agent: NormalizedAgent; endpointGeneration: number; serverId: string | null }> {
+  if (!ctx.ready(connectionId)) throw httpError(409, "paseo_unreachable", "session.host_offline");
+  const inspected = await ctx.inspect(connectionId, input.agentId);
+  if (!inspected.ok) {
+    throw new HttpError(409, "paseo_unreachable", inspected.reason, undefined, "Paseo could not be reached to verify the session.");
+  }
+  const agent = inspected.value;
+  if (!agent || agent.id !== input.agentId) {
+    throw httpError(404, "agent_missing", "session.agent_missing");
+  }
+  const connection = ctx.store.connections.getConnection(connectionId);
+  if (!connection || connection.endpoint_generation !== endpointGeneration) {
+    throw httpError(409, "paseo_unreachable", "session.endpoint_changed");
+  }
+  if (input.serverId) assertConnectionMatchesServerId(connection, input.serverId, ctx.liveServerId, true);
+  assertSessionEligible(agent);
+  const liveServerId = ctx.liveServerId?.(connectionId)?.trim() || null;
+  return { agent, endpointGeneration, serverId: liveServerId ?? resolvedServerId };
+}
+
+function assertSessionUnbound(
+  ctx: AttachContext,
   taskId: string | null,
   connectionId: string,
-  agent: NormalizedAgent,
-  known: KnownSource,
-  worktreeEnabled: boolean,
-): KnownSource {
-  if (!worktreeEnabled) {
-    assertLocalWorkspace(target, project, connectionId, agent);
-    return null;
+  endpointGeneration: number,
+  serverId: string | null,
+  agentId: string,
+): void {
+  const connection = ctx.store.connections.getConnection(connectionId);
+  const endpoints = connection
+    ? aliasEndpointsForAttach(ctx.store, connection, serverId, ctx.liveServerId)
+    : [{ connectionId, endpointGeneration, verifiedHost: false }];
+  for (const endpoint of endpoints) {
+    if (ctx.store.runs.openStageBindings(endpoint.connectionId, endpoint.endpointGeneration).some((binding) => binding.agentId === agentId)) {
+      throw bound();
+    }
   }
-  const roles = isolationRoles(stages.map((stage) => ({
-    position: stage.position,
-    kind: stage.kind,
-    isolateWorkspace: stage.isolate_workspace === 1,
-    groupKey: isolationGroupKey(stage.connection_id ?? project.default_connection_id, stage.cwd || project.default_cwd || null),
-  })));
-  const role = roles.get(target.position);
-  if (!role) {
-    assertLocalWorkspace(target, project, connectionId, agent);
-    return null;
+  if (ctx.store.runs.agentBoundToOtherTask({
+    taskId,
+    agentId,
+    endpoints: endpoints.map((endpoint) => ({
+      connectionId: endpoint.connectionId,
+      endpointGeneration: endpoint.verifiedHost ? null : endpoint.endpointGeneration,
+    })),
+  })) {
+    throw bound();
   }
-  const owner = stages.find((stage) => stage.position === role.ownerPosition);
-  if (!owner) throw mismatch();
-  if (!taskId) {
-    if (role.role === "follower") throw mismatch();
-    assertFirstOwner(target, project, connectionId, agent);
-    return null;
+}
+
+function validateAttachInput(input: AttachSessionInput): AttachMode {
+  if (input.sendPrompt) {
+    throw httpError(400, "send_prompt_unsupported", "task.send_prompt_unsupported");
   }
-  const source = workspaceSource(store, taskId, owner as TaskStageRow);
-  if (!source) {
-    if (role.role === "follower") throw mismatch();
-    assertFirstOwner(target, project, connectionId, agent);
-    return null;
+  const mode = input.mode ?? "adopt";
+  if (mode !== "adopt" && mode !== "deliver") {
+    throw httpError(400, "bad_field", "session.mode_invalid");
   }
-  const connection = source.connection_id ? store.connections.getConnection(source.connection_id) : null;
-  if (!sameEndpoint(source, connection)) throw mismatch();
-  const workspaceId = source.paseo_workspace_id || (known?.sourceRunId === source.id ? known.workspaceId : null);
-  if (!workspaceId || connectionId !== source.connection_id || agent.workspaceId !== workspaceId) throw mismatch();
-  return { sourceRunId: source.id, workspaceId };
-}
-
-function humanHeld(store: FolioStore, task: TaskRow): boolean {
-  if (task.status !== "blocked") return false;
-  if (task.workflow_state !== "blocked" && task.workflow_state !== "failed") return true;
-  return store.collaboration.humanBlockMarked(task.id);
-}
-
-function worktreeEnabledFor(task: { worktree_enabled: number | null }, project: ProjectRow, worktree: StartWorktree | undefined): boolean {
-  const specified = worktree !== undefined && Object.hasOwn(worktree, "enabled");
-  if (!specified) return effectiveWorktreeEnabled(task, project);
-  if (worktree.enabled == null) return (project.worktree_enabled ?? 1) === 1;
-  return worktree.enabled === 1;
-}
-
-function assertWorktreeMutable(task: TaskRow, worktree: StartWorktree | undefined): void {
-  if (!worktree || (!Object.hasOwn(worktree, "enabled") && !Object.hasOwn(worktree, "base"))) return;
-  if (task.workflow_state === "idle") return;
-  throw httpError(409, "already_bound", "session.worktree_locked");
-}
-
-function freezeWorktree(store: FolioStore, task: TaskRow, project: ProjectRow, worktree: StartWorktree | undefined, now: string): void {
-  const specified = worktree !== undefined && Object.hasOwn(worktree, "enabled");
-  const enabled = !specified
-    ? (task.worktree_enabled !== null ? task.worktree_enabled : (project.worktree_enabled ?? 1))
-    : worktree.enabled == null ? (project.worktree_enabled ?? 1) : worktree.enabled;
-  const base = worktree !== undefined && Object.hasOwn(worktree, "base") ? worktree.base ?? null : task.worktree_base;
-  store.tasks.updateTask(task.id, { worktree_enabled: enabled, worktree_base: base, updated_at: now });
-}
-
-function normalizeDir(value: string): string {
-  const trimmed = value.trim();
-  return trimmed === "/" ? "/" : trimmed.replace(/\/+$/, "");
-}
-
-function mismatch(): HttpError {
-  return httpError(409, "workspace_mismatch", "session.workspace_mismatch");
-}
-
-function goneStage(): HttpError {
-  return httpError(409, "workflow_busy", "session.stage_gone");
+  if (mode === "adopt" && input.summary !== undefined && input.summary !== "") {
+    throw httpError(400, "bad_field", "session.summary_deliver_only");
+  }
+  return mode;
 }
 
 function listExistingStages(store: FolioStore, stageId: string): TaskStageRow[] {
   const stage = store.workflow.getActiveTaskStage(stageId);
   if (!stage) throw goneStage();
   return store.workflow.listTaskStages(stage.task_id);
+}
+
+function runExclusive<T>(ctx: AttachContext, keys: readonly string[], fn: () => Promise<T>): Promise<T> {
+  return ctx.exclusive ? ctx.exclusive(keys, fn) : fn();
+}
+
+function goneStage(): HttpError {
+  return httpError(409, "workflow_busy", "session.stage_gone");
 }
 
 function bound(): HttpError {

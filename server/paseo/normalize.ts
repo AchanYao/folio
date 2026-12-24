@@ -1,3 +1,4 @@
+import path from "node:path";
 import type { AgentUsageDto, NormalizedAgent } from "@shared/dto/connection.js";
 import { AGENT_LIFECYCLES } from "@shared/dto/connection.js";
 import { catalogRootKey } from "@shared/catalog-root.js";
@@ -8,6 +9,7 @@ export const PARENT_SERVER_ID_LABEL = "paseo.parent-server-id";
 export type RawAgentProject = {
   projectName?: string | null;
   checkout?: {
+    isGit?: boolean | null;
     currentBranch?: string | null;
     isPaseoOwnedWorktree?: boolean | null;
     worktreeRoot?: string | null;
@@ -74,11 +76,25 @@ export function looksLikeWorktreePath(cwd: string): boolean {
   return normalized.includes("/.paseo/worktrees/") || normalized.includes("/.git/worktrees/");
 }
 
+function canonicalCheckoutRoot(value: string): string {
+  const key = catalogRootKey(value);
+  if (!key) return "";
+  const driveMatch = /^([A-Za-z]:)(\/.*)?$/.exec(key);
+  if (driveMatch) {
+    const rest = path.posix.normalize(driveMatch[2] ?? "/").replace(/\/+$/, "");
+    return rest ? `${driveMatch[1]}${rest}` : `${driveMatch[1]}/`;
+  }
+  if (key.startsWith("/")) {
+    return path.posix.normalize(key).replace(/\/+$/, "") || "/";
+  }
+  return path.posix.normalize(key).replace(/\/+$/, "");
+}
+
 function isDistinctWorktreeRoot(worktreeRoot: string | null | undefined, mainRepoRoot: string | null | undefined): boolean {
   const wt = worktreeRoot?.trim() ?? "";
   const main = mainRepoRoot?.trim() ?? "";
   if (!wt || !main) return false;
-  return catalogRootKey(wt) !== catalogRootKey(main);
+  return canonicalCheckoutRoot(wt) !== canonicalCheckoutRoot(main);
 }
 
 export function normalizeAgent(raw: RawAgentSnapshot, project?: RawAgentProject | null): NormalizedAgent {
@@ -98,11 +114,20 @@ export function normalizeAgent(raw: RawAgentSnapshot, project?: RawAgentProject 
     ? project.checkout.currentBranch.trim()
     : null;
   const branch = checkoutBranch ?? rawBranch;
+  const mainRepoRoot = typeof project?.checkout?.mainRepoRoot === "string" && project.checkout.mainRepoRoot.trim()
+    ? project.checkout.mainRepoRoot.trim()
+    : null;
   const cwd = raw.cwd ?? "";
-  const isWorktree = project?.checkout?.isPaseoOwnedWorktree === true
-    || isDistinctWorktreeRoot(project?.checkout?.worktreeRoot, project?.checkout?.mainRepoRoot)
-    || raw.isWorktree === true
-    || looksLikeWorktreePath(cwd);
+  const checkout = project?.checkout;
+  const distinctWorktree = isDistinctWorktreeRoot(checkout?.worktreeRoot, checkout?.mainRepoRoot);
+  const authoritativeNotWorktree = checkout?.isGit === false
+    || (checkout?.isPaseoOwnedWorktree === false && !distinctWorktree);
+  const isWorktree = authoritativeNotWorktree
+    ? false
+    : checkout?.isPaseoOwnedWorktree === true
+      || distinctWorktree
+      || raw.isWorktree === true
+      || looksLikeWorktreePath(cwd);
   return {
     id: raw.id,
     title: raw.title ?? null,
@@ -139,6 +164,7 @@ export function normalizeAgent(raw: RawAgentSnapshot, project?: RawAgentProject 
     ...(parentServerId ? { parentServerId } : {}),
     ...(branch ? { branch } : {}),
     ...(isWorktree ? { isWorktree: true } : {}),
+    ...(mainRepoRoot ? { mainRepoRoot } : {}),
   };
 }
 
@@ -148,11 +174,13 @@ export function mergePreservedAgentMetadata(previous: NormalizedAgent | undefine
   if (previous.cwd !== next.cwd || previous.workspaceId !== next.workspaceId) return next;
   const branch = next.branch ?? previous.branch;
   const isWorktree = next.isWorktree || previous.isWorktree;
-  if (branch === next.branch && Boolean(isWorktree) === Boolean(next.isWorktree)) return next;
+  const mainRepoRoot = next.mainRepoRoot ?? previous.mainRepoRoot;
+  if (branch === next.branch && Boolean(isWorktree) === Boolean(next.isWorktree) && mainRepoRoot === next.mainRepoRoot) return next;
   return {
     ...next,
     ...(branch ? { branch } : {}),
     ...(isWorktree ? { isWorktree: true } : {}),
+    ...(mainRepoRoot ? { mainRepoRoot } : {}),
   };
 }
 

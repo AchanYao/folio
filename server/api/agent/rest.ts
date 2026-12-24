@@ -27,6 +27,7 @@ import { mountAgentMcp } from "./mcp.js";
 import { extractStageContextHeaders } from "./stage-attribution.js";
 import { parseConnectionListQuery, presentAgentConnections } from "./connections.js";
 import { queryAgentSchedules, queryAgentTasks, queryAgentTemplates } from "./list-projection.js";
+import { mountAgentAttachRoutes } from "./attach-routes.js";
 import { mountAgentDispatchRoutes } from "./dispatch-routes.js";
 import { mountAgentInsightsRoutes, parseAgentProjectsIncludeArchived } from "./insights.js";
 import { mountAgentReviewBriefRoutes, presentAgentTaskDetailExtensions } from "./review-brief-routes.js";
@@ -566,6 +567,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     return c.json({
       task: presentTask(created.task),
       started: created.started,
+      ...(created.run ? { run: presentStageRun(created.run), skippedStageIds: created.skippedStageIds, labelSync: created.labelSync } : {}),
       ...(created.startError ? { startError: created.startError } : {}),
     }, 201);
   });
@@ -687,6 +689,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const actor = requireAdmin(c);
     return { actorType: "agent", actorName: actor.name, actorTokenId: actor.tokenId, entry: "admin_rest" };
   });
+  mountAgentAttachRoutes(app, opts);
   mountAgentDispatchRoutes(app, opts);
   mountAgentInsightsRoutes(app, opts);
   mountAgentRoleRoutes(app, opts);

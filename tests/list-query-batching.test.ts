@@ -384,7 +384,147 @@ describe("batched project and task list APIs", () => {
     expect(patched.result.counts).toEqual(p1.counts);
     const created = await req("POST", "/api/projects", { name: "Brand New" });
     expect(created.status).toBe(201);
-    expect((await created.json() as { project: ProjectDto }).project.counts).toEqual(emptyCounts());
+    const createdProject = (await created.json() as { project: ProjectDto }).project;
+    expect(createdProject.counts).toEqual(emptyCounts());
+    expect(createdProject.defaultTemplateStages).toEqual([]);
+
+    // Projects with defaultTemplateId return defaultTemplateStages in O(1) SELECTs.
+    const tplRes = await req("POST", "/api/templates", {
+      name: "批量模板",
+      catalogConnectionId: catalogConnectionFor(desk.store),
+      stages: [
+        { name: "方案", kind: "agent", provider: "codex/gpt", isolateWorkspace: true, autoAdvance: false },
+        { name: "开发", kind: "agent", provider: "codex/gpt", autoAdvance: true },
+      ],
+    });
+    expect(tplRes.status).toBe(201);
+    const tpl = (await tplRes.json() as { template: { id: string; stages: Array<{ id: string }> } }).template;
+    const setDefaultTemplate = desk.store.db.prepare("UPDATE projects SET default_template_id = ? WHERE id = ?");
+    setDefaultTemplate.run(tpl.id, "prj_small_1");
+    const withOneTpl = await countSelectsAsync(desk.store, async () => {
+      const res = await agentReq("GET", "/api/agent/v1/projects");
+      expect(res.status).toBe(200);
+      return (await res.json() as { projects: ProjectDto[] }).projects;
+    });
+    expect(withOneTpl.result.find((p) => p.id === "prj_small_1")?.defaultTemplateStages).toEqual([
+      { id: tpl.stages[0]!.id, position: 0, name: "方案", kind: "agent", isolateWorkspace: true, autoAdvance: false },
+      { id: tpl.stages[1]!.id, position: 1, name: "开发", kind: "agent", isolateWorkspace: false, autoAdvance: true },
+    ]);
+    for (let p = 0; p < 28; p += 1) {
+      setDefaultTemplate.run(tpl.id, `prj_scale_${p}`);
+    }
+    const withManyTpl = await countSelectsAsync(desk.store, async () => {
+      const res = await agentReq("GET", "/api/agent/v1/projects");
+      expect(res.status).toBe(200);
+      return (await res.json() as { projects: ProjectDto[] }).projects;
+    });
+    expect(withManyTpl.selects).toBe(withOneTpl.selects);
+    const mcpProjects = await countSelectsAsync(desk.store, async () => {
+      const payload = await mcpCall("list_projects") as { projects: ProjectDto[] };
+      return payload.projects;
+    });
+    expect(mcpProjects.result.find((p) => p.id === "prj_scale_0")?.defaultTemplateStages).toEqual(
+      withOneTpl.result.find((p) => p.id === "prj_small_1")?.defaultTemplateStages,
+    );
+
+    // B5: 501 distinct defaultTemplateIds still execute a SINGLE batch stage SQL (no 500-chunk split).
+    const ts = "2026-12-20T00:00:00.000Z";
+    const insertTpl = desk.store.db.prepare(
+      `INSERT INTO workflow_templates(id, name, description, catalog_connection_id, max_rejects, reject_limit_prompt, created_at, updated_at)
+       VALUES (?, ?, '', NULL, 3, '', ?, ?)`,
+    );
+    const insertTplStage = desk.store.db.prepare(
+      `INSERT INTO workflow_stages(id, template_id, position, name, kind, prompt_template, model_candidates_json, isolate_workspace, auto_advance, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'agent', ?, '[]', ?, ?, ?, ?)`,
+    );
+    desk.store.transaction(() => {
+      for (let i = 0; i < 501; i += 1) {
+        const tid = `tpl_distinct_${i}`;
+        const pid = `prj_distinct_${i}`;
+        insertTpl.run(tid, `Distinct ${i}`, ts, ts);
+        insertTplStage.run(`${tid}_s0`, tid, 0, `Stage0-${i}`, `prompt-${i}`, 1, 0, ts, ts);
+        insertTplStage.run(`${tid}_s1`, tid, 1, `Stage1-${i}`, `prompt2-${i}`, 0, 1, ts, ts);
+        insertProject(desk.store, pid, `DistinctP ${i}`, ts);
+        setDefaultTemplate.run(tid, pid);
+      }
+    });
+    const distinct501Agent = await countSelectsAsync(desk.store, async () => {
+      const res = await agentReq("GET", "/api/agent/v1/projects");
+      expect(res.status).toBe(200);
+      return (await res.json() as { projects: ProjectDto[] }).projects;
+    });
+    expect(distinct501Agent.selects).toBe(withOneTpl.selects);
+    const lastDistinct = distinct501Agent.result.find((p) => p.id === "prj_distinct_500");
+    expect(lastDistinct?.defaultTemplateStages).toEqual([
+      { id: "tpl_distinct_500_s0", position: 0, name: "Stage0-500", kind: "agent", isolateWorkspace: true, autoAdvance: false },
+      { id: "tpl_distinct_500_s1", position: 1, name: "Stage1-500", kind: "agent", isolateWorkspace: false, autoAdvance: true },
+    ]);
+  });
+
+  it("keeps template list SELECT count O(1) across human REST, agent REST, and MCP while preserving summary and prompt omission", async () => {
+    const { desk, req, agentReq, mcpCall } = await startDesk();
+    const ts = "2026-12-20T00:00:00.000Z";
+    const insertTpl = desk.store.db.prepare(
+      `INSERT INTO workflow_templates(id, name, description, catalog_connection_id, max_rejects, reject_limit_prompt, created_at, updated_at)
+       VALUES (?, ?, '', NULL, 3, 'limit prompt', ?, ?)`,
+    );
+    const insertTplStage = desk.store.db.prepare(
+      `INSERT INTO workflow_stages(id, template_id, position, name, kind, prompt_template, model_candidates_json, isolate_workspace, auto_advance, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'agent', ?, '[]', ?, ?, ?, ?)`,
+    );
+    const seedTemplates = (from: number, count: number) => {
+      desk.store.transaction(() => {
+        for (let i = from; i < from + count; i += 1) {
+          const tid = `tpl_batch_${i}`;
+          insertTpl.run(tid, `Template ${i}`, ts, ts);
+          insertTplStage.run(`${tid}_s0`, tid, 0, `First ${i}`, `Long prompt A ${i}`, 1, 0, ts, ts);
+          insertTplStage.run(`${tid}_s1`, tid, 1, `Second ${i}`, `Long prompt B ${i}`, 0, 1, ts, ts);
+        }
+      });
+    };
+
+    seedTemplates(0, 2);
+    const smallMcpSummary = await countSelectsAsync(desk.store, async () =>
+      (await mcpCall("list_templates", { summary: true })) as { templates: Array<{ id: string; stageCount: number; stages: Array<{ id: string; position: number; name: string; promptTemplate?: string; promptTemplateLength: number }> }> },
+    );
+    const smallAgentRest = await countSelectsAsync(desk.store, async () => {
+      const res = await agentReq("GET", "/api/agent/v1/templates");
+      expect(res.status).toBe(200);
+      return (await res.json()) as { templates: Array<{ id: string; stages: Array<{ id: string; position: number }> }> };
+    });
+    const smallHuman = await countSelectsAsync(desk.store, async () => {
+      const res = await req("GET", "/api/templates");
+      expect(res.status).toBe(200);
+      return (await res.json()) as { templates: Array<{ id: string; stages: Array<{ id: string; position: number }> }> };
+    });
+
+    seedTemplates(2, 12);
+    const largeMcpSummary = await countSelectsAsync(desk.store, async () =>
+      (await mcpCall("list_templates", { summary: true })) as { templates: Array<{ id: string; stageCount: number; stages: Array<{ id: string; position: number; name: string; promptTemplate?: string; promptTemplateLength: number }> }> },
+    );
+    const largeAgentRest = await countSelectsAsync(desk.store, async () => {
+      const res = await agentReq("GET", "/api/agent/v1/templates");
+      expect(res.status).toBe(200);
+      return (await res.json()) as { templates: Array<{ id: string; stages: Array<{ id: string; position: number }> }> };
+    });
+    const largeHuman = await countSelectsAsync(desk.store, async () => {
+      const res = await req("GET", "/api/templates");
+      expect(res.status).toBe(200);
+      return (await res.json()) as { templates: Array<{ id: string; stages: Array<{ id: string; position: number }> }> };
+    });
+
+    expect(largeMcpSummary.selects).toBe(smallMcpSummary.selects);
+    expect(largeAgentRest.selects).toBe(smallAgentRest.selects);
+    expect(largeHuman.selects).toBe(smallHuman.selects);
+    expect(largeMcpSummary.result.templates.length).toBeGreaterThanOrEqual(14);
+    const sample = largeMcpSummary.result.templates.find((t) => t.id === "tpl_batch_13")!;
+    expect(sample.stageCount).toBe(2);
+    expect(sample.stages.map((s) => [s.id, s.position, s.name])).toEqual([
+      ["tpl_batch_13_s0", 0, "First 13"],
+      ["tpl_batch_13_s1", 1, "Second 13"],
+    ]);
+    expect(sample.stages[0]).not.toHaveProperty("promptTemplate");
+    expect(sample.stages[0]!.promptTemplateLength).toBe("Long prompt A 13".length);
   });
 
   it("keeps GET /api/tasks SELECT count O(1) within a chunk and preserves all edge semantics", async () => {

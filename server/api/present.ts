@@ -1,6 +1,6 @@
 import type { ActivityDto, ArtifactDto, AttachmentDto, CommentDto } from "@shared/dto/collaboration.js";
 import type { AssociationDto, DispatchDto, ModelCandidate, ModelSwitchEvent } from "@shared/dto/connection.js";
-import type { ProjectDto, TaskDto, TaskLinkDto, TaskTypeDto, TaskTypeRefDto, CloseTaskResult } from "@shared/dto/task.js";
+import type { DefaultTemplateStageSummaryDto, ProjectDto, TaskDto, TaskLinkDto, TaskTypeDto, TaskTypeRefDto, CloseTaskResult } from "@shared/dto/task.js";
 import type { StageRunDto, TaskStageDto, WorkflowStageDto, WorkflowTemplateDto } from "@shared/dto/workflow.js";
 import type { TaskStatus } from "@shared/vocab.js";
 import type { EventSourceDto, ExternalEventDto, RoutingRule } from "@shared/dto/events.js";
@@ -12,7 +12,7 @@ import type { FolioStore } from "../store/index.js";
 import type { EventSourceRow, ExternalEventRow } from "../store/events.js";
 import type { TaskStageRow } from "../store/workflow.js";
 import { isUnreconciledRun, type StageRunRow } from "../store/stage-runs.js";
-import type { WorkflowStageRow, WorkflowTemplateRow } from "../store/templates.js";
+import type { WorkflowStageRow, WorkflowStageSummaryRow, WorkflowTemplateRow } from "../store/templates.js";
 import type { AssociationRow, DispatchRow, ProjectRow, TaskLinkRow, TaskRow } from "../store/tasks.js";
 import type { TaskTypeRow } from "../store/task-types.js";
 import type { ActivityRow, ArtifactRow, AttachmentRow, CommentRow } from "../store/collaboration.js";
@@ -151,21 +151,43 @@ export function presentDispatch(row: DispatchRow): DispatchDto {
 export function presentProjects(store: FolioStore, rows: ProjectRow[]): ProjectDto[] {
   if (rows.length === 0) return [];
   const countsByProject = store.tasks.countTaskStatusesByProject();
-  return rows.map((row) => presentProject(store, row, countsByProject.get(row.id) ?? emptyTaskStatusCounts()));
+  const hasDefaultTemplate = rows.some((row) => Boolean(row.default_template_id));
+  const stagesByTemplate = hasDefaultTemplate
+    ? store.templates.listProjectDefaultTemplateStageSummaries()
+    : new Map<string, WorkflowStageSummaryRow[]>();
+  return rows.map((row) => presentProject(
+    store,
+    row,
+    countsByProject.get(row.id) ?? emptyTaskStatusCounts(),
+    row.default_template_id ? (stagesByTemplate.get(row.default_template_id) ?? []) : [],
+  ));
 }
 
 export function presentProject(
   store: FolioStore,
   row: ProjectRow,
   precomputedCounts?: Record<TaskStatus, number>,
+  precomputedStages?: readonly WorkflowStageSummaryRow[],
 ): ProjectDto {
   const counts = precomputedCounts ?? store.tasks.countTaskStatusesForProject(row.id);
+  const stageRows = precomputedStages ?? (row.default_template_id
+    ? store.templates.listWorkflowStageSummaries(row.default_template_id)
+    : []);
+  const defaultTemplateStages: DefaultTemplateStageSummaryDto[] = stageRows.map((stage) => ({
+    id: stage.id,
+    position: stage.position,
+    name: stage.name,
+    kind: stage.kind,
+    isolateWorkspace: stage.isolate_workspace === 1,
+    autoAdvance: stage.auto_advance === 1,
+  }));
   return {
     id: row.id,
     name: row.name,
     isDefault: row.id === DEFAULT_PROJECT_ID,
     summary: row.summary,
     defaultTemplateId: row.default_template_id,
+    defaultTemplateStages,
     defaultConnectionId: row.default_connection_id,
     defaultCwd: row.default_cwd,
     defaultModelCandidates: parseModelCandidates(row.default_model_candidates_json ?? "[]"),
@@ -183,12 +205,11 @@ export function presentProject(
 
 export function presentTemplates(store: FolioStore, rows: WorkflowTemplateRow[]): WorkflowTemplateDto[] {
   if (rows.length === 0) return [];
-  const stagesByTemplate = new Map<string, WorkflowStageRow[]>();
+  if (rows.length === 1) return [presentTemplate(store, rows[0]!)];
+  const stagesByTemplate = store.templates.listAllActiveWorkflowStages();
   const roleIds: Array<string | null> = [];
   for (const row of rows) {
-    const stages = store.templates.listWorkflowStages(row.id);
-    stagesByTemplate.set(row.id, stages);
-    for (const stage of stages) roleIds.push(stage.role_id);
+    for (const stage of stagesByTemplate.get(row.id) ?? []) roleIds.push(stage.role_id);
   }
   const roleNames = store.roles.listRoleNamesByIds(roleIds);
   return rows.map((row) => presentTemplateWithStages(row, stagesByTemplate.get(row.id) ?? [], roleNames));
@@ -202,7 +223,7 @@ export function presentTemplate(store: FolioStore, row: WorkflowTemplateRow): Wo
 
 function presentTemplateWithStages(
   row: WorkflowTemplateRow,
-  stages: WorkflowStageRow[],
+  stages: readonly WorkflowStageRow[],
   roleNames: ReadonlyMap<string, string>,
 ): WorkflowTemplateDto {
   return {
@@ -506,11 +527,23 @@ export function presentExternalEventIngest(result: {
   };
 }
 
-export function presentAttachSession(result: { task: TaskRow; run: StageRunRow }): {
+export function presentAttachSession(result: {
+  task: TaskRow;
+  run: StageRunRow;
+  skippedStageIds: string[];
+  labelSync: { synced: true } | { synced: false; error: string };
+}): {
   task: TaskDto;
   run: Omit<StageRunDto, "paseoWorkspaceId" | "paseoAgentUrl">;
+  skippedStageIds: string[];
+  labelSync: { synced: true } | { synced: false; error: string };
 } {
-  return { task: presentTask(result.task), run: presentStageRun(result.run) };
+  return {
+    task: presentTask(result.task),
+    run: presentStageRun(result.run),
+    skippedStageIds: result.skippedStageIds,
+    labelSync: result.labelSync,
+  };
 }
 
 function parseRunSummary(raw: string | null): EventRunSummary | null {

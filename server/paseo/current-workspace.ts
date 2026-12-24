@@ -1,9 +1,9 @@
 import type { FolioStore } from "../store/index.js";
 import type { StageRunRow } from "../store/stage-runs.js";
 import type { TaskRow } from "../store/tasks.js";
-import type { ConnectionRow } from "../store/connections.js";
 import type { CurrentWorkspaceDto, NormalizedAgent } from "@shared/dto/connection.js";
-import { sameEndpoint } from "../domain/ports/paseo-helpers.js";
+import { resolveServerId, sameEndpoint } from "../domain/ports/paseo-helpers.js";
+export { resolveServerId };
 import { buildPaseoWorkspaceUrl } from "./web-url.js";
 
 type WorkspaceCache = {
@@ -53,17 +53,6 @@ function resolveWorkspace(run: StageRunRow, store: FolioStore, bridge: Workspace
   try {
     const payload = JSON.parse(row.payload_json) as { workspaceId?: unknown };
     return typeof payload.workspaceId === "string" ? textId(payload.workspaceId) : null;
-  } catch {
-    return null;
-  }
-}
-
-export function resolveServerId(connection: ConnectionRow): string | null {
-  const stored = textId(connection.server_id);
-  if (stored) return stored;
-  if (connection.transport !== "relay") return null;
-  try {
-    return textId(new URL(connection.url).searchParams.get("serverId"));
   } catch {
     return null;
   }

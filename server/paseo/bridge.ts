@@ -742,16 +742,12 @@ export class PaseoBridge implements PaseoPort {
 
   onAgentsUpdate(listener: (connectionId: string, agents: NormalizedAgent[]) => void): () => void {
     this.agentListeners.add(listener);
-    return () => {
-      this.agentListeners.delete(listener);
-    };
+    return () => { this.agentListeners.delete(listener); };
   }
 
   onConnectionOnline(listener: (connectionId: string) => void): () => void {
     this.onlineListeners.add(listener);
-    return () => {
-      this.onlineListeners.delete(listener);
-    };
+    return () => { this.onlineListeners.delete(listener); };
   }
 
   workflowConnectionState(connectionId: string): WorkflowConnectionState {
@@ -865,6 +861,8 @@ export class PaseoBridge implements PaseoPort {
   setWorkspaceLabel(connectionId: string, workspaceId: string, label: WorkspaceLabelSpec, assigned: boolean, expectedEndpointGeneration: number): Promise<SetWorkspaceLabelResult> { return this.requireLiveEndpoint(connectionId, expectedEndpointGeneration).setWorkspaceLabel(workspaceId, label, assigned); }
   inspectWorkspaceTitle(connectionId: string, workspaceId: string, expectedEndpointGeneration: number): Promise<WorkspaceTitleInspection> { return this.requireLiveEndpoint(connectionId, expectedEndpointGeneration).inspectWorkspaceTitle(workspaceId); }
   setWorkspaceTitle(connectionId: string, workspaceId: string, title: string, expectedEndpointGeneration: number): Promise<SetWorkspaceTitleResult> { return this.requireLiveEndpoint(connectionId, expectedEndpointGeneration).setWorkspaceTitle(workspaceId, title); }
+  liveServerId(connectionId: string): string | null { return this.liveHistorySession(connectionId)?.getServerId?.()?.trim() || null; }
+  async updateAgentLabels(connectionId: string, agentId: string, labels: Record<string, string>, expectedEndpointGeneration: number): Promise<void> { const session = this.requireLiveEndpoint(connectionId, expectedEndpointGeneration); if (!session.updateAgentLabels) throw new Error("Paseo host session does not support updating labels."); await session.updateAgentLabels(agentId, labels); }
 
   private requireLive(connectionId: string): DeskSession {
     const runtime = this.runtimes.get(connectionId);

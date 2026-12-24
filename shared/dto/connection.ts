@@ -121,6 +121,8 @@ export type NormalizedAgent = {
   parentServerId?: string | null;
   branch?: string | null;
   isWorktree?: boolean;
+  /** Server-internal checkout root metadata; never exposed to read-only share pages. */
+  mainRepoRoot?: string | null;
   lastUsage?: AgentUsageDto | null;
   /** Cumulative-counter range. A change means the host reset usage on a new provider session. */
   usageScopeKey?: string | null;

@@ -16,7 +16,7 @@ import { presentSetupProposal } from "../../domain/setup-proposal.js";
 import { getActiveTaskReviewBriefDetail, listTaskReviewBriefSummaries } from "../../domain/review-briefs.js";
 import { assertStageDecisionGates, canAcceptUnstagedTask, closedUpstreamTasks, humanAcceptanceAction, observedPermissions } from "../../domain/workflow/rules.js";
 import { httpError } from "../../errors.js";
-import { artifactHref, optionalId, requiredRunId, text } from "../../http/validate.js";
+import { artifactHref, requiredRunId, text } from "../../http/validate.js";
 import { presentActivity, presentArtifact, presentAssociation, presentAttachSession, presentAttachment, presentCloseTaskResult, presentComment, presentDispatch, presentStageRun, presentTask, presentTaskStage } from "../present.js";
 import { resolveCurrentWorkspace } from "../../paseo/current-workspace.js";
 import { resolveLatestHistoricalAgent, resolveStageRunAgentUrl } from "../../paseo/historical-agent.js";
@@ -24,14 +24,14 @@ import { resolveListedCurrentAgents } from "../../paseo/current-agent.js";
 import { parsePriorityFilter } from "../../priority.js";
 import { parseTaskTypeFilter } from "../../task-types.js";
 import { redactSensitiveText } from "../../redact.js";
-import { startWorktreeFromBody } from "../../project-fields.js";
 import { isUnreconciledRun } from "../../store/stage-runs.js";
 import type { FolioStore } from "../../store/index.js";
 import type { ConnectionRow } from "../../store/connections.js";
 import type { TaskRow } from "../../store/tasks.js";
 import type { StageRunListSummary, TaskLinkListRow, TaskStageListSummary, TaskStageUnlockSummary, TaskWaitingSummary } from "../../store/task-list-queries.js";
 import { eventStreamResponse, listEvents, readEventFilter } from "../../task-event-http.js";
-import { booleanOrUndefined, empty, readBody, record, requireHuman, requireTask, type AppEnv, type FolioAppOptions } from "./context.js";
+import { parseAttachSessionBody } from "../shared/attach-session.js";
+import { empty, readBody, record, requireHuman, requireTask, type AppEnv, type FolioAppOptions } from "./context.js";
 import { presentHumanTaskLink } from "./links.js";
 
 export function mountHumanTasksApi(app: Hono<AppEnv>, opts: FolioAppOptions, waitTimeoutMs: number): void {
@@ -242,26 +242,8 @@ export function mountHumanTasksApi(app: Hono<AppEnv>, opts: FolioAppOptions, wai
   app.post("/api/tasks/:id/attach-session", async (c) => {
     const actor = requireHuman(c, opts.store);
     const body = await readBody(c);
-    const sendPrompt = booleanOrUndefined(body.sendPrompt, "sendPrompt") ?? false;
-    if (sendPrompt) {
-      throw httpError(400, "send_prompt_unsupported", "task.send_prompt_unsupported");
-    }
-    const templateId = optionalTemplateId(body.templateId);
-    const stageId = optionalId(body.stageId, "阶段");
-    const templateStageId = optionalId(body.templateStageId, "模板阶段");
-    if (stageId && templateStageId) {
-      throw httpError(400, "bad_field", "task.stage_and_template_stage");
-    }
-    const worktree = startWorktreeFromBody(body);
-    const result = await opts.engine.attachExternalSession(c.req.param("id"), { kind: "human", name: actor.name }, {
-      connectionId: text(body.connectionId, "连接", 1, 80),
-      agentId: text(body.agentId, "会话", 1, 200),
-      ...(stageId ? { stageId } : {}),
-      ...(templateId !== undefined ? { templateId } : {}),
-      ...(templateStageId ? { templateStageId } : {}),
-      sendPrompt,
-      worktree,
-    });
+    const input = parseAttachSessionBody(body);
+    const result = await opts.engine.attachExternalSession(c.req.param("id"), { kind: "human", name: actor.name }, input);
     return c.json(presentAttachSession(result), 201);
   });
 }
@@ -459,10 +441,4 @@ function insertArtifact(store: FolioStore, taskId: string, artifact: { label: st
   };
   store.collaboration.insertArtifact(row);
   return row;
-}
-
-function optionalTemplateId(value: unknown): string | null | undefined {
-  if (value === undefined) return undefined;
-  if (value === null) return null;
-  return text(value, "模板", 1, 80);
 }

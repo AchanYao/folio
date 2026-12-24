@@ -5,7 +5,10 @@ import { newId } from "../../crypto.js";
 import { type FolioStore } from "../../store/index.js";
 import { seedStandardWorkflowTemplate } from "../../store/templates.js";
 import type { TaskRow } from "../../store/tasks.js";
+import type { StageRunRow } from "../../store/stage-runs.js";
+import type { AttachLabelSyncResult } from "../../domain/attach-session.js";
 import type { WorkflowEngine } from "../../domain/workflow/engine.js";
+import { parseAttachSessionBody } from "../shared/attach-session.js";
 import { optionalTaskTemplateId } from "../../domain/templates/preference.js";
 import { maxRejectsOf, parseCatalogConnectionId, parseStages, parseWorkflowFlag, rejectLimitPromptOf } from "../../domain/templates/stages.js";
 import { createTaskLink, updateTaskLink } from "../../domain/task-links.js";
@@ -166,9 +169,42 @@ export function seedTemplates(store: FolioStore) {
   return { row, created: seeded.created };
 }
 
-export async function createTaskAndMaybeStart(opts: AdminOptions, actor: DeskAgentActor, body: Record<string, unknown>): Promise<{ task: TaskRow; started: boolean; startError?: string }> {
+export type CreateTaskOutcome = {
+  task: TaskRow;
+  started: boolean;
+  startError?: string;
+  run?: StageRunRow;
+  skippedStageIds?: string[];
+  labelSync?: AttachLabelSyncResult;
+};
+
+export async function createTaskAndMaybeStart(opts: AdminOptions, actor: DeskAgentActor, body: Record<string, unknown>): Promise<CreateTaskOutcome> {
   if (body.autoStart !== undefined && typeof body.autoStart !== "boolean") {
     throw httpError(400, "bad_field", "project.auto_start_boolean");
+  }
+  if (body.attachSession !== undefined && body.attachSession !== null) {
+    if (typeof body.attachSession !== "object" || Array.isArray(body.attachSession)) {
+      throw httpError(400, "bad_field", "session.attach_object");
+    }
+    if (body.autoStart === false) {
+      throw httpError(400, "bad_field", "session.attach_auto_start_conflict");
+    }
+    if (body.stages !== undefined || body.stagePatches !== undefined) {
+      throw httpError(400, "bad_field", "session.attach_custom_conflict");
+    }
+    const attachInput = parseAttachSessionBody(body.attachSession as Record<string, unknown>, { forCreate: true });
+    const attached = await opts.engine.createTaskAndAttachSession(
+      { kind: "agent", name: actor.name, allowWorkflowAdmin: true },
+      body,
+      attachInput,
+    );
+    return {
+      task: attached.task,
+      run: attached.run,
+      started: true,
+      skippedStageIds: attached.skippedStageIds,
+      labelSync: attached.labelSync,
+    };
   }
   const custom = parseStartCustomization(body);
   if (custom && body.autoStart !== true) {

@@ -88,6 +88,8 @@ function workflowPort(): WorkflowPaseoPort {
     switchAgentModel: async () => undefined,
     providerSwitching: () => null,
     switchAgentProvider: async () => ({ accepted: false, reason: "unused", agent: null }),
+    liveServerId: () => null,
+    updateAgentLabels: async () => undefined,
   };
 }
 

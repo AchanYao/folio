@@ -23,7 +23,7 @@ import { TasksStore } from "./tasks.js";
 import { TaskTypesStore } from "./task-types.js";
 import { StageRunsStore } from "./stage-runs.js";
 import { TemplatesStore } from "./templates.js";
-import { WorkspaceLabelStateStore, type DeletedTaskMountedLabel } from "./workspace-label-state.js";
+import { WorkspaceLabelStateStore, type DeletedTaskExternalWorkspace, type DeletedTaskMountedLabel } from "./workspace-label-state.js";
 import { WorkspaceTitleStateStore } from "./workspace-title-state.js";
 import { WorkflowStore } from "./workflow.js";
 import { runMigrations } from "./migrations/index.js";
@@ -70,10 +70,17 @@ export class FolioStore {
   readonly workspaceTitleState: WorkspaceTitleStateStore;
   private knownSecretSource: () => readonly string[] = () => [];
   private inboxReconciler: ((taskIds: readonly string[], options?: { includeDependents?: boolean; now?: string }) => void) | null = null;
-  private commitLayers: Array<{ events: TaskEventRow[]; readyTaskIds: string[]; changedTaskIds: string[]; deletedLabels: DeletedTaskMountedLabel[] }> = [];
+  private commitLayers: Array<{
+    events: TaskEventRow[];
+    readyTaskIds: string[];
+    changedTaskIds: string[];
+    deletedLabels: DeletedTaskMountedLabel[];
+    deletedExternalWorkspaces: DeletedTaskExternalWorkspace[];
+  }> = [];
   private commitListeners = new Set<(batch: { events: TaskEventDto[]; readyTaskIds: string[] }) => void>();
   private taskChangeListeners = new Set<(taskIds: string[]) => void>();
   private deletedTaskLabelListeners = new Set<(labels: DeletedTaskMountedLabel[]) => void>();
+  private deletedExternalWorkspaceListeners = new Set<(workspaces: DeletedTaskExternalWorkspace[]) => void>();
   private readonly ownsObservability: boolean;
   private readonly file: string;
   private readonly walJournalSizeLimitBytes: number;
@@ -140,6 +147,7 @@ export class FolioStore {
         this.noteTaskChange(taskId);
       },
       onBeforeTaskDelete: (taskId) => {
+        this.noteDeletedExternalWorkspaces(this.workspaceLabelState.listExternalWorkspacesForTask(taskId));
         this.noteDeletedTaskLabels(this.workspaceLabelState.takeMountedForDeletedTask(taskId));
         this.workspaceTitleState.deleteByTask(taskId);
       },
@@ -220,7 +228,7 @@ export class FolioStore {
   }
 
   transaction<T>(fn: () => T): T {
-    this.commitLayers.push({ events: [], readyTaskIds: [], changedTaskIds: [], deletedLabels: [] });
+    this.commitLayers.push({ events: [], readyTaskIds: [], changedTaskIds: [], deletedLabels: [], deletedExternalWorkspaces: [] });
     try {
       const result = this.db.transaction(fn).immediate();
       const layer = this.commitLayers.pop()!;
@@ -234,6 +242,7 @@ export class FolioStore {
           if (!parent.changedTaskIds.includes(taskId)) parent.changedTaskIds.push(taskId);
         }
         parent.deletedLabels.push(...layer.deletedLabels);
+        parent.deletedExternalWorkspaces.push(...layer.deletedExternalWorkspaces);
       } else {
         this.flushCommit(layer);
       }
@@ -280,6 +289,13 @@ export class FolioStore {
     };
   }
 
+  onDeletedExternalWorkspaces(listener: (workspaces: DeletedTaskExternalWorkspace[]) => void): () => void {
+    this.deletedExternalWorkspaceListeners.add(listener);
+    return () => {
+      this.deletedExternalWorkspaceListeners.delete(listener);
+    };
+  }
+
   noteTaskChange(taskId: string): void {
     if (!taskId) return;
     const layer = this.commitLayers.at(-1);
@@ -302,6 +318,17 @@ export class FolioStore {
     this.flushDeletedTaskLabels(labels);
   }
 
+  private noteDeletedExternalWorkspaces(workspaces: DeletedTaskExternalWorkspace[]): void {
+    if (workspaces.length === 0) return;
+    const layer = this.commitLayers.at(-1);
+    if (layer) {
+      layer.deletedExternalWorkspaces.push(...workspaces);
+      return;
+    }
+    if (this.db.inTransaction) return;
+    this.flushDeletedExternalWorkspaces(workspaces);
+  }
+
   private noteCommit(event: TaskEventRow | null, readyTaskIds: string[]): void {
     const layer = this.commitLayers.at(-1);
     if (layer) {
@@ -312,10 +339,17 @@ export class FolioStore {
       return;
     }
     if (this.db.inTransaction) return;
-    this.flushCommit({ events: event ? [event] : [], readyTaskIds, changedTaskIds: [], deletedLabels: [] });
+    this.flushCommit({ events: event ? [event] : [], readyTaskIds, changedTaskIds: [], deletedLabels: [], deletedExternalWorkspaces: [] });
   }
 
-  private flushCommit(layer: { events: TaskEventRow[]; readyTaskIds: string[]; changedTaskIds: string[]; deletedLabels: DeletedTaskMountedLabel[] }): void {
+  private flushCommit(layer: {
+    events: TaskEventRow[];
+    readyTaskIds: string[];
+    changedTaskIds: string[];
+    deletedLabels: DeletedTaskMountedLabel[];
+    deletedExternalWorkspaces: DeletedTaskExternalWorkspace[];
+  }): void {
+    if (layer.deletedExternalWorkspaces.length > 0) this.flushDeletedExternalWorkspaces(layer.deletedExternalWorkspaces);
     if (layer.events.length > 0 || layer.readyTaskIds.length > 0) {
       const batch = { events: layer.events.map(presentTaskEvent), readyTaskIds: layer.readyTaskIds };
       for (const listener of this.commitListeners) {
@@ -337,6 +371,17 @@ export class FolioStore {
         listener(taskIds);
       } catch (error) {
         console.error("[folio] task change listener", error instanceof Error ? error.name : "error");
+      }
+    }
+  }
+
+  private flushDeletedExternalWorkspaces(workspaces: DeletedTaskExternalWorkspace[]): void {
+    if (workspaces.length === 0 || this.deletedExternalWorkspaceListeners.size === 0) return;
+    for (const listener of this.deletedExternalWorkspaceListeners) {
+      try {
+        listener(workspaces);
+      } catch (error) {
+        console.error("[folio] deleted external workspace listener", error instanceof Error ? error.name : "error");
       }
     }
   }

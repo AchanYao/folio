@@ -35,6 +35,17 @@ export type DeliveryFollowUp = {
   dueDelayRunId: string | null;
 };
 
+export type DeliverySettlement =
+  | { kind: "advanced"; follow: DeliveryFollowUp }
+  | {
+      kind: "completed";
+      taskId: string;
+      projectId: string;
+      completionId: string;
+      stageEvent: { stageRunId: string; summary: string; at: string } | null;
+      completedAt: string;
+    };
+
 export type DeliveryCommitHost = {
   stopped(): boolean;
   track(work: Promise<void>): void;
@@ -150,36 +161,7 @@ export class DeliveryCommit {
         payload: { stageName: stage.name, summary },
       });
       store.events.markLaunchingEventsStarted(task.id, "started");
-      let launch: DeliveryFollowUp["launch"] = null;
-      let dueDelayRunId: string | null = null;
-      if (next && advance) {
-        const unmet = host.unmetBlocks(freshTask.id);
-        if (unmet.length > 0) {
-          host.markWaiting(freshTask, unmet, next.id);
-        } else {
-        const project = store.tasks.getProject(freshTask.project_id);
-        if (!project) throw httpError(404, "not_found", "project.not_found");
-        const materialized = host.materializeStage(freshTask, next, project, actor, now, false);
-        if (materialized?.kind === "agent") launch = { run: materialized.run, token: materialized.token };
-        if (materialized?.kind === "delay" && materialized.run.wake_at && materialized.run.wake_at <= now) dueDelayRunId = materialized.run.id;
-        }
-      } else if (next) {
-        const humanHeld = host.humanBlockHeld(freshTask);
-        store.tasks.updateTask(task.id, {
-          workflow_state: "waiting_human",
-          ...(humanHeld ? {} : { status: "awaiting_review" as const }),
-          current_stage_id: stage.id,
-          updated_at: now,
-        });
-      } else {
-        // 末段 delay 和 auto_advance=1 已由 completeWorkflowTask 直接结单。
-        // 留在这里的只有显式 auto_advance=0 的末段，停下等人工验收。
-        store.tasks.updateTask(task.id, { status: "awaiting_review", workflow_state: "waiting_human", updated_at: now });
-        const note = actor.kind === "system" ? "定时等待已到期，等人类确认完成。" : "最后阶段已由代理交付，等人类确认完成。";
-        host.activity(task.id, { kind: "system", name: "Folio" }, "awaiting_review", note);
-      }
-      store.tasks.updateTask(task.id, { next_action: nextAction, updated_at: now });
-      reconcileInboxNotificationTasks(store, [task.id], { now });
+      const { launch, dueDelayRunId } = this.materializeOrParkInTx(freshTask, stage, next, advance, actor, nextAction, now);
       host.advanceTurnGeneration(freshRun.id);
       return {
         taskId: task.id,
@@ -189,6 +171,152 @@ export class DeliveryCommit {
         dueDelayRunId,
       };
     });
+  }
+
+  /** Pure in-transaction advancement after a stage run has already been persisted as delivered. */
+  advanceAfterDeliveryInTx(
+    task: TaskRow,
+    run: StageRunRow,
+    stage: TaskStageRow,
+    actor: WorkflowActor,
+    summary: string,
+    nextAction: string,
+    now: string,
+  ): DeliverySettlement {
+    const { store, host } = this.deps;
+    assertNoBlockingReviewBrief(store, task.id, stage.id);
+    const stages = store.workflow.listTaskStages(task.id);
+    const next = stages.find((item) => item.position > stage.position) ?? null;
+    const passesHumanGate = actor.kind === "human" || (actor.allowHumanStage === true && stage.kind === "human_only");
+    const canAutoComplete = !next && (passesHumanGate || stage.kind === "delay" || stage.auto_advance === 1);
+    if (canAutoComplete) {
+      if (workflowCloseBlocked(store, task)) {
+        throw httpError(409, "workflow_blocked", "workflow.close_blocked");
+      }
+      store.auth.revokeTaskRunTokens(task.id, now);
+      store.tasks.updateTask(task.id, {
+        status: "done",
+        completed_at: now,
+        workflow_state: "completed",
+        current_stage_id: stage.id,
+        current_run_id: null,
+        next_action: "",
+        auto_reject_count: 0,
+        auto_reject_source_stage_id: null,
+        updated_at: now,
+      });
+      const humanClose = actor.kind === "human" || (actor.allowHumanStage === true && stage.kind === "human_only");
+      const completionId = host.recordActivity(
+        task.id,
+        actor,
+        "accepted",
+        humanClose ? `${actor.name} 验收通过。` : `${actor.name} 完成最后阶段，流程已完成。`,
+        now,
+      );
+      store.workflow.appendTaskEvent({
+        type: "workflow.completed",
+        taskId: task.id,
+        projectId: task.project_id,
+        stageId: stage.id,
+        stageRunId: null,
+        at: now,
+        payload: {},
+      });
+      host.settleLaunchingExternalEvents(task.id, "started");
+      reconcileInboxNotificationTasks(store, [task.id], { includeDependents: true, now });
+      return {
+        kind: "completed",
+        taskId: task.id,
+        projectId: task.project_id,
+        completionId,
+        stageEvent: { stageRunId: run.id, summary, at: now },
+        completedAt: now,
+      };
+    }
+    const advance = stage.kind === "delay" ? Boolean(next) : stage.auto_advance === 1 || passesHumanGate;
+    if (!next && workflowCloseBlocked(store, task)) {
+      throw httpError(409, "workflow_blocked", "workflow.close_blocked");
+    }
+    store.events.markLaunchingEventsStarted(task.id, "started");
+    const { launch, dueDelayRunId } = this.materializeOrParkInTx(task, stage, next, advance, actor, nextAction, now);
+    return {
+      kind: "advanced",
+      follow: {
+        taskId: task.id,
+        projectId: task.project_id,
+        stageEvent: { stageRunId: run.id, summary, at: now },
+        launch,
+        dueDelayRunId,
+      },
+    };
+  }
+
+  settleDelivery(settlement: DeliverySettlement, responseFinished?: Promise<boolean>): void {
+    if (settlement.kind === "advanced") {
+      this.settle(settlement.follow, responseFinished);
+      return;
+    }
+    const { archive, host } = this.deps;
+    if (settlement.stageEvent) {
+      emitFolioEvent({
+        type: "stage_delivered",
+        taskId: settlement.taskId,
+        stageRunId: settlement.stageEvent.stageRunId,
+        at: settlement.stageEvent.at,
+        payload: { summary: settlement.stageEvent.summary },
+      });
+    }
+    emitFolioEvent({ type: "workflow.completed", taskId: settlement.taskId, at: settlement.completedAt });
+    archive.enqueue(settlement.taskId, settlement.stageEvent?.stageRunId ?? null, settlement.completionId, responseFinished);
+    host.track((async () => {
+      if (host.stopped()) return;
+      await host.evaluateBlockedDependents(settlement.taskId);
+      if (host.stopped()) return;
+      await host.flushReadyWaits();
+      if (host.stopped()) return;
+      await host.drainWaitingSlots(settlement.projectId);
+    })());
+  }
+
+  private materializeOrParkInTx(
+    freshTask: TaskRow,
+    stage: TaskStageRow,
+    next: TaskStageRow | null,
+    advance: boolean,
+    actor: WorkflowActor,
+    nextAction: string,
+    now: string,
+  ): { launch: DeliveryFollowUp["launch"]; dueDelayRunId: string | null } {
+    const { store, host } = this.deps;
+    let launch: DeliveryFollowUp["launch"] = null;
+    let dueDelayRunId: string | null = null;
+    if (next && advance) {
+      const unmet = host.unmetBlocks(freshTask.id);
+      if (unmet.length > 0) {
+        host.markWaiting(freshTask, unmet, next.id);
+      } else {
+        const project = store.tasks.getProject(freshTask.project_id);
+        if (!project) throw httpError(404, "not_found", "project.not_found");
+        const materialized = host.materializeStage(freshTask, next, project, actor, now, false);
+        if (materialized?.kind === "agent") launch = { run: materialized.run, token: materialized.token };
+        if (materialized?.kind === "delay" && materialized.run.wake_at && materialized.run.wake_at <= now) dueDelayRunId = materialized.run.id;
+      }
+    } else if (next) {
+      const humanHeld = host.humanBlockHeld(freshTask);
+      store.tasks.updateTask(freshTask.id, {
+        workflow_state: "waiting_human",
+        ...(humanHeld ? {} : { status: "awaiting_review" as const }),
+        current_stage_id: stage.id,
+        updated_at: now,
+      });
+    } else {
+      store.tasks.updateTask(freshTask.id, { status: "awaiting_review", workflow_state: "waiting_human", updated_at: now });
+      const note = actor.kind === "system" ? "定时等待已到期，等人类确认完成。" : "最后阶段已由代理交付，等人类确认完成。";
+      host.activity(freshTask.id, { kind: "system", name: "Folio" }, "awaiting_review", note);
+    }
+    store.tasks.updateTask(freshTask.id, { next_action: nextAction, updated_at: now });
+    reconcileInboxNotificationTasks(store, [freshTask.id], { now });
+    return { launch, dueDelayRunId };
   }
 
   // The trailing close: a workflow task whose last non-human stage finished goes

@@ -15,6 +15,7 @@ import {
   SetAgentModelRequestMessageSchema,
   SetAgentThinkingRequestMessageSchema,
   WorkspaceTitleSetRequestSchema,
+  UpdateAgentRequestMessageSchema,
 } from "@getpaseo/protocol/messages";
 import {
   ScheduleCreateRequestSchema,
@@ -60,6 +61,24 @@ describe("locked Paseo SDK wire contract", () => {
       await session.send("agt_contract", "Comment from Folio", { messageId: "comment:cmt_contract", activeTurnBehavior: "steer" });
       const request = SendAgentMessageRequestSchema.parse(message(daemon.inbound, "send_agent_message_request"));
       expect(request).toMatchObject({ agentId: "agt_contract", text: "Comment from Folio", messageId: "comment:cmt_contract", activeTurnBehavior: "steer" });
+    } finally {
+      await session.close();
+      await daemon.close();
+    }
+  });
+
+  it("updates agent labels via update_agent_request with only the requested keys", async () => {
+    const daemon = await host(true);
+    const session = open(daemon.url);
+    try {
+      await session.connect();
+      expect(session.updateAgentLabels).toBeTypeOf("function");
+      await session.updateAgentLabels!("agt_contract", { "folio.task_id": "tsk_contract_labels" });
+      const request = UpdateAgentRequestMessageSchema.parse(message(daemon.inbound, "update_agent_request"));
+      expect(request).toMatchObject({
+        agentId: "agt_contract",
+        labels: { "folio.task_id": "tsk_contract_labels" },
+      });
     } finally {
       await session.close();
       await daemon.close();
@@ -975,6 +994,21 @@ async function host(allowApply: boolean, directory?: (hasCursor: boolean) => {
           message: {
             type: responseType,
             payload: { requestId, agentId: inner.agentId, accepted: true, error: null },
+          },
+        });
+        return;
+      }
+      if (inner.type === "update_agent_request") {
+        reply({
+          type: "session",
+          message: {
+            type: "update_agent_response",
+            payload: {
+              requestId,
+              agentId: inner.agentId,
+              accepted: true,
+              error: null,
+            },
           },
         });
       }

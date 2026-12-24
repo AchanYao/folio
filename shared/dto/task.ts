@@ -138,12 +138,22 @@ export type AcceptanceAction =
   | { kind: "accept_task"; stageId: string | null; expectedRunId: string | null }
   | { kind: "approve_final_stage"; stageId: string; expectedRunId: string };
 
+export type DefaultTemplateStageSummaryDto = {
+  id: string;
+  position: number;
+  name: string;
+  kind: StageKind;
+  isolateWorkspace: boolean;
+  autoAdvance: boolean;
+};
+
 export type ProjectDto = {
   id: string;
   name: string;
   isDefault: boolean;
   summary: string;
   defaultTemplateId: string | null;
+  defaultTemplateStages?: DefaultTemplateStageSummaryDto[];
   defaultConnectionId: string | null;
   defaultCwd: string;
   defaultModelCandidates: ModelCandidate[];

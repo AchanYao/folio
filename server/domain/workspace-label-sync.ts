@@ -4,12 +4,13 @@ import { onFolioEvent } from "../events/bus.js";
 import { readPaseoWorkspaceLabelSettings } from "../paseo-workspace-label-settings.js";
 import { redactSensitiveText } from "../redact.js";
 import type { FolioStore } from "../store/index.js";
-import type { DeletedTaskMountedLabel } from "../store/workspace-label-state.js";
+import type { DeletedTaskExternalWorkspace, DeletedTaskMountedLabel } from "../store/workspace-label-state.js";
 import type { WorkspaceLabelSyncPaseoPort } from "./ports/paseo.js";
 import {
   buildSlotPlans,
   collectActiveMountSlotsByKey,
   diffAgentSnapshots,
+  hasExclusiveLiveWorkspaceAgents,
   hasFolioCreatedWorkspace,
   slotNeedsInspection,
   workspaceQueueKey,
@@ -41,6 +42,7 @@ export class WorkspaceLabelSync {
   private readonly workspaceChains = new Map<string, Promise<void>>();
   private readonly workspaceTargets = new Map<string, WorkspaceTarget>();
   private readonly deletedCleanups = new Map<string, DeletedTaskMountedLabel[]>();
+  private readonly deletedExternalWorkspaces = new Map<string, Set<number>>();
   private readonly pendingRerun = new Set<string>();
   private readonly agentSnapshots = new Map<string, Map<string, AgentTrackedState>>();
   private readonly dirtyTasks = new Set<string>();
@@ -114,6 +116,7 @@ export class WorkspaceLabelSync {
     this.dirtyWorkspaces.clear();
     this.disappearedWorkspaces.clear();
     this.deletedCleanups.clear();
+    this.deletedExternalWorkspaces.clear();
     this.dirtyAll = false;
     this.pendingRerun.clear();
     this.workspaceTargets.clear();
@@ -134,6 +137,9 @@ export class WorkspaceLabelSync {
     }));
     this.unsubs.push(this.store.onTaskChange((taskIds) => {
       for (const taskId of taskIds) this.reconcileTask(taskId);
+    }));
+    this.unsubs.push(this.store.onDeletedExternalWorkspaces((workspaces) => {
+      this.rememberDeletedExternalWorkspaces(workspaces);
     }));
     this.unsubs.push(this.store.onDeletedTaskLabels((labels) => {
       this.enqueueDeletedLabels(labels);
@@ -168,6 +174,22 @@ export class WorkspaceLabelSync {
     }
     for (const taskId of diff.affectedTasks) this.dirtyTasks.add(taskId);
     this.scheduleDebounce();
+  }
+
+  private rememberDeletedExternalWorkspaces(workspaces: readonly DeletedTaskExternalWorkspace[]): void {
+    if (this.closed || workspaces.length === 0) return;
+    for (const ws of workspaces) {
+      const key = workspaceQueueKey(ws.connectionId, ws.workspaceId);
+      if (!this.workspaceChains.has(key)) continue;
+      const bucket = this.deletedExternalWorkspaces.get(key) ?? new Set<number>();
+      bucket.add(ws.endpointGeneration);
+      this.deletedExternalWorkspaces.set(key, bucket);
+    }
+  }
+
+  private isDeletedExternalWorkspace(target: WorkspaceRef): boolean {
+    const bucket = this.deletedExternalWorkspaces.get(workspaceQueueKey(target.connectionId, target.workspaceId));
+    return Boolean(bucket?.has(target.endpointGeneration));
   }
 
   private enqueueDeletedLabels(labels: readonly DeletedTaskMountedLabel[]): void {
@@ -345,6 +367,7 @@ export class WorkspaceLabelSync {
       this.workspaceChains.delete(queueKey);
       this.workspaceTargets.delete(queueKey);
       this.deletedCleanups.delete(queueKey);
+      this.deletedExternalWorkspaces.delete(queueKey);
       this.pendingRerun.delete(queueKey);
     }
   }
@@ -375,7 +398,11 @@ export class WorkspaceLabelSync {
         endpointGeneration: first.endpointGeneration,
         workspaceId: first.workspaceId,
       };
-      if (!this.passesDeletedWorkspaceGuard(ref)) continue;
+      const externalAgentIds = new Set<string>();
+      for (const item of group) {
+        for (const agentId of item.externalAgentIds ?? []) externalAgentIds.add(agentId);
+      }
+      if (!this.passesDeletedWorkspaceGuard(ref, externalAgentIds)) continue;
       const inspected = await this.withTimeout(
         this.bridge.inspectWorkspaceLabels(ref.connectionId, ref.workspaceId, ref.endpointGeneration),
       );
@@ -385,7 +412,7 @@ export class WorkspaceLabelSync {
         const key = workspaceLabelKey(item.labelName);
         const present = labels.find((entry) => workspaceLabelKey(entry) === key);
         if (!present) continue;
-        if (!this.passesDeletedWorkspaceGuard(ref)) break;
+        if (!this.passesDeletedWorkspaceGuard(ref, externalAgentIds)) break;
         const result = await this.withTimeout(
           this.bridge.setWorkspaceLabel(
             ref.connectionId,
@@ -646,7 +673,8 @@ export class WorkspaceLabelSync {
     return Boolean(connection && connection.endpoint_generation === target.endpointGeneration);
   }
 
-  private passesDeletedWorkspaceGuard(target: WorkspaceRef): boolean {
+  private passesDeletedWorkspaceGuard(target: WorkspaceRef, extraExternalAgentIds?: ReadonlySet<string>): boolean {
+    if (this.isDeletedExternalWorkspace(target)) return false;
     const connection = this.store.connections.getConnection(target.connectionId);
     if (!connection || connection.endpoint_generation !== target.endpointGeneration) return false;
     if (!this.bridge.isLive(target.connectionId)) return false;
@@ -660,7 +688,7 @@ export class WorkspaceLabelSync {
     )) {
       return false;
     }
-    return this.hasExclusiveLiveAgents(target);
+    return this.hasExclusiveLiveAgents(target, undefined, extraExternalAgentIds);
   }
 
   private passesOwnershipGuard(target: WorkspaceRef, preloadedRuns?: readonly ReturnType<FolioStore["runs"]["listStageRuns"]>[number][]): boolean {
@@ -680,16 +708,16 @@ export class WorkspaceLabelSync {
       return false;
     }
 
-    return this.hasExclusiveLiveAgents(target);
+    return this.hasExclusiveLiveAgents(target, runs);
   }
 
-  private hasExclusiveLiveAgents(target: WorkspaceRef): boolean {
-    for (const agent of this.bridge.cachedAgents(target.connectionId)) {
-      if (agent.archivedAt) continue;
-      if (agent.workspaceId !== target.workspaceId) continue;
-      if (agent.labels?.["folio.task_id"] !== target.taskId) return false;
-    }
-    return true;
+  private hasExclusiveLiveAgents(
+    target: WorkspaceRef,
+    preloadedRuns?: readonly ReturnType<FolioStore["runs"]["listStageRuns"]>[number][],
+    extraExternalAgentIds?: ReadonlySet<string>,
+  ): boolean {
+    const runs = preloadedRuns ?? this.store.runs.listStageRuns(target.taskId);
+    return hasExclusiveLiveWorkspaceAgents(runs, this.bridge.cachedAgents(target.connectionId), target, extraExternalAgentIds);
   }
 
   private async withTimeout<T>(work: Promise<T>): Promise<T> {

@@ -7,6 +7,7 @@ exports[`mcp tool contract > snapshots tool names for each real actor and condit
     "add_comment",
     "add_evidence",
     "approve_stage",
+    "attach_session",
     "cancel_stage_wait",
     "close_task",
     "create_project",

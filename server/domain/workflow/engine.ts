@@ -10,7 +10,8 @@ import type { StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
 import type { StartWorktree } from "../../project-fields.js";
 import { stageEnvMissingFields, stageEnvMissingText } from "../../stage-env.js";
-import { performAttachExternalSession, type AttachContext, type AttachSessionInput, type AttachSessionResult } from "../attach-session.js";
+import { performAttachExternalSession, performCreateAndAttachExternalSession, type AttachContext, type AttachSessionInput, type AttachSessionResult } from "../attach-session.js";
+import { attachAgentLockKey } from "../attach-session-workspace.js";
 import type { WorkflowPaseoPort } from "../ports/paseo.js";
 import { performArchiveUnmanagedAgent, type ArchiveUnmanagedAgentResult } from "../unmanaged-archive.js";
 import { ensureSetupTaskEnvironment } from "../setup-task.js";
@@ -444,37 +445,35 @@ export class WorkflowEngine {
   }
 
   async attachExternalSession(taskId: string, actor: WorkflowActor, input: AttachSessionInput): Promise<AttachSessionResult> {
-    if (actor.kind !== "human") {
-      throw httpError(403, "forbidden", "workflow.attach_human_only");
-    }
-    const keys = [`attach-agent:${input.connectionId}:${input.agentId}`, `attach-task:${taskId}`].sort();
-    const run = (index: number): Promise<AttachSessionResult> => index >= keys.length
-      ? performAttachExternalSession(this.attachContext(), taskId, actor, input)
-      : this.exclusive(keys[index]!, () => run(index + 1));
-    return run(0);
+    return performAttachExternalSession(this.attachContext(), taskId, actor, input);
+  }
+
+  async createTaskAndAttachSession(actor: WorkflowActor, createBody: Record<string, unknown>, input: AttachSessionInput): Promise<AttachSessionResult> {
+    return performCreateAndAttachExternalSession(this.attachContext(), actor, createBody, input);
   }
 
   async archiveUnmanagedAgent(connectionId: string, agentId: string, actor: WorkflowActor): Promise<ArchiveUnmanagedAgentResult> {
-    if (actor.kind !== "human") {
-      throw httpError(403, "forbidden", "session.archive_human_only");
-    }
-    return this.exclusive(`attach-agent:${connectionId}:${agentId}`, () => performArchiveUnmanagedAgent({
-      store: this.store,
-      bridge: this.bridge,
-      actor,
-      connectionId,
-      agentId,
-      ready: (id) => this.observations.ready(id),
-      inspect: (id, target) => this.observations.inspect(id, target),
+    if (actor.kind !== "human") throw httpError(403, "forbidden", "session.archive_human_only");
+    const lockKey = attachAgentLockKey(this.store, (id) => this.bridge.liveServerId(id), connectionId, agentId);
+    return this.exclusive(lockKey, () => performArchiveUnmanagedAgent({
+      store: this.store, bridge: this.bridge, actor, connectionId, agentId,
+      ready: (id) => this.observations.ready(id), inspect: (id, target) => this.observations.inspect(id, target),
     }));
+  }
+
+  private exclusiveKeys<T>(keys: readonly string[], fn: () => Promise<T>, index = 0): Promise<T> {
+    return index >= keys.length ? fn() : this.exclusive(keys[index]!, () => this.exclusiveKeys(keys, fn, index + 1));
   }
 
   private attachContext(): AttachContext {
     return {
-      store: this.store,
-      ready: (connectionId) => this.observations.ready(connectionId),
-      inspect: (connectionId, agentId) => this.observations.inspect(connectionId, agentId),
-      stamp: () => this.stamp(),
+      store: this.store, stamp: () => this.stamp(), knownSecrets: () => this.bridge.knownSecrets(),
+      ready: (id) => this.observations.ready(id), inspect: (id, aid) => this.observations.inspect(id, aid),
+      liveServerId: (id) => this.bridge.liveServerId(id), exclusive: (keys, fn) => this.exclusiveKeys(keys, fn),
+      primeAndFollowRunning: (cid, agent, runId) => { this.flows.observationsCommit.primeAttachedAgent(cid, agent, 0); this.flows.observationsCommit.followCreated(runId); },
+      advanceAfterDeliveryInTx: (t, r, s, a, sum, na, now) => this.flows.delivery.advanceAfterDeliveryInTx(t, r, s, a, sum, na, now),
+      settleDelivery: (settlement) => this.flows.delivery.settleDelivery(settlement),
+      updateAgentLabels: (cid, aid, labels, gen) => this.bridge.updateAgentLabels(cid, aid, labels, gen),
     };
   }
 

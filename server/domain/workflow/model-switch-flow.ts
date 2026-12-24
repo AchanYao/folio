@@ -167,6 +167,11 @@ export class ModelSwitchFlow {
 
   async handleFailure(input: SwitchFailure): Promise<void> {
     const { run, errorText, lastMessage, safeLastMessage } = input;
+    if (run.external_session === 1) {
+      if (safeLastMessage) this.deps.store.runs.updateStageRun(run.id, { last_message: safeLastMessage, updated_at: this.deps.stamp() });
+      this.deps.host.parkExecutionError(run, errorText ?? run.error ?? "运行失败。");
+      return;
+    }
     const candidates = input.stage ? this.deps.host.candidates(input.stage) : [];
     const config = readModelSwitchConfig(this.deps.store);
     const current = currentModel(run, candidates);
@@ -231,6 +236,7 @@ export class ModelSwitchFlow {
   // Replays a switch whose create never reached the host, from a restart,
   // a reconnect, or a create retry. The caller already loaded run/stage/task.
   async continuePendingSwitch(run: StageRunRow, stage: TaskStageRow, task: TaskRow, pending: PendingSwitch, reuseChecked = false, countRetry = false): Promise<void> {
+    if (run.external_session === 1) return;
     if (pending.transport === "continue") return;
     if (this.deps.host.stopped() || this.deps.host.isLaunching(run.id) || !run.connection_id) return;
     const selected: ModelCandidate = {

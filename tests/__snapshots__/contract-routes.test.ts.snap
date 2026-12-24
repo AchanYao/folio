@@ -74,6 +74,7 @@ exports[`route contract > snapshots every human and agent method and path 1`] = 
     "POST /api/agent/v1/tasks",
     "POST /api/agent/v1/tasks/:id/accept",
     "POST /api/agent/v1/tasks/:id/artifacts",
+    "POST /api/agent/v1/tasks/:id/attach-session",
     "POST /api/agent/v1/tasks/:id/attachments",
     "POST /api/agent/v1/tasks/:id/briefs",
     "POST /api/agent/v1/tasks/:id/briefs/:briefId/decide",

@@ -537,6 +537,11 @@ export class ObservationsCommit {
     }
   }
 
+  primeAttachedAgent(connectionId: string, agent: NormalizedAgent, candidateIndex = 0): void {
+    this.deps.bridge.acceptWorkflowObservation(connectionId, agent);
+    this.noteAgent(connectionId, agent, candidateIndex);
+  }
+
   private interruptedAlert(
     run: StageRunRow,
     cause: "unsafe_tool" | "unverified_timeline",

@@ -105,7 +105,7 @@ export function partitionTaskStages(task: TaskRow, stages: TaskStageRow[], runs:
   for (const stage of stages) {
     // A delivered stage that is still current is a pause, not history: safe fields stay patchable.
     const pausedCurrent = stage.id === task.current_stage_id && stage.status === "delivered";
-    if (stage.status === "delivered" && !pausedCurrent) delivered.push(stage);
+    if ((stage.status === "delivered" || stage.status === "skipped") && !pausedCurrent) delivered.push(stage);
     else if (pausedCurrent || stage.id === task.current_stage_id || stage.status === "active" || protectedIds.has(stage.id)) current.push(stage);
     else future.push(stage);
   }
@@ -356,8 +356,9 @@ function workspaceViolations(store: FolioStore, project: ProjectRow | null, stag
     const follower = stages[position];
     const owner = stages[role.ownerPosition];
     if (!follower || !owner || follower.zone === "delivered") continue;
-    if (owner.zone !== "delivered" && owner.status !== "delivered") continue;
     const source = creationRun(owner, runs);
+    if (owner.status === "skipped" && !source) continue;
+    if (owner.zone !== "delivered" && owner.status !== "delivered") continue;
     const connection = connectionOf(store, resolvedConnection(owner, project));
     const explicit = (typeof owner.config.cwd === "string" && owner.config.cwd) || (typeof follower.config.cwd === "string" && follower.config.cwd) || null;
     const reason = workspaceConflict(source, connection, explicit);
@@ -366,18 +367,22 @@ function workspaceViolations(store: FolioStore, project: ProjectRow | null, stag
   return found;
 }
 
+function isReusableWorkspaceRun(run: StageRunRow): boolean {
+  return Boolean(run.paseo_workspace_id) && (run.workspace_created_by_folio === 1 || run.external_session === 1);
+}
+
 function creationRun(stage: MutableStage, runs: StageRunRow[]): StageRunRow | undefined {
-  const created = runs.find((run) => run.task_stage_id === stage.id && run.workspace_created_by_folio === 1 && run.paseo_workspace_id);
+  const created = runs.find((run) => run.task_stage_id === stage.id && isReusableWorkspaceRun(run));
   if (created) return created;
   const carried = stage.origin?.carried_workspace_run_id;
-  return carried ? runs.find((run) => run.id === carried && run.workspace_created_by_folio === 1 && run.paseo_workspace_id) : undefined;
+  return carried ? runs.find((run) => run.id === carried && isReusableWorkspaceRun(run)) : undefined;
 }
 
 function workspaceConflict(source: StageRunRow | undefined, connection: ConnectionRow | null, explicitCwd: string | null): { zh: string; en: string } | null {
   if (!source) return { zh: "没有可复用的工作区记录", en: "there is no recorded Workspace to reuse" };
   if (!sameEndpoint(source, connection)) return { zh: "宿主或连接端点与原 worktree 不同", en: "the host or endpoint differs from the original worktree" };
   const originCwd = workspaceOriginCwd(source);
-  if (explicitCwd && isolationGroupKey(null, explicitCwd) !== isolationGroupKey(null, originCwd)) {
+  if (explicitCwd && !(source.external_session === 1 && !originCwd) && isolationGroupKey(null, explicitCwd) !== isolationGroupKey(null, originCwd)) {
     return originCwd
       ? { zh: `明确指定的目录「${explicitCwd}」与原 worktree 的来源目录「${originCwd}」不同`, en: `the explicitly configured directory “${explicitCwd}” differs from the original worktree’s source directory “${originCwd}”` }
       : { zh: `无法证实原 worktree 来自明确指定的目录「${explicitCwd}」`, en: `the original worktree cannot be verified as coming from the explicitly configured directory “${explicitCwd}”` };

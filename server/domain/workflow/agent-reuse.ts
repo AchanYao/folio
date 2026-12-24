@@ -295,6 +295,7 @@ export class AgentReuseFlow {
     task: TaskRow, stage: TaskStageRow, candidate: StageRunRow, selected: ModelCandidate,
     placement: WorkspacePlacement, connectionId: string, endpointGeneration: number,
   ): string | null {
+    if (candidate.external_session === 1) return "外部关联会话不支持自动续用";
     const { store } = this.deps;
     const connection = store.connections.getConnection(connectionId);
     const family = selected.provider.split("/")[0];

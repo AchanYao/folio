@@ -220,6 +220,34 @@ export class StageRunsStore {
       AND COALESCE(paseo_endpoint_generation, 0) = ? AND task_id <> ? LIMIT 1`).get(connectionId, workspaceId, endpointGeneration, taskId));
   }
 
+  agentBoundToOtherTask(input: {
+    taskId: string | null;
+    agentId: string;
+    endpoints: ReadonlyArray<{ connectionId: string; endpointGeneration: number | null }>;
+  }): boolean {
+    for (const endpoint of input.endpoints) {
+      const row = endpoint.endpointGeneration === null
+        ? (input.taskId
+            ? this.db.prepare(`SELECT 1 FROM stage_runs
+                WHERE connection_id = ? AND paseo_agent_id = ? AND status <> 'canceled' AND task_id <> ? LIMIT 1`)
+              .get(endpoint.connectionId, input.agentId, input.taskId)
+            : this.db.prepare(`SELECT 1 FROM stage_runs
+                WHERE connection_id = ? AND paseo_agent_id = ? AND status <> 'canceled' LIMIT 1`)
+              .get(endpoint.connectionId, input.agentId))
+        : (input.taskId
+            ? this.db.prepare(`SELECT 1 FROM stage_runs
+                WHERE connection_id = ? AND COALESCE(paseo_endpoint_generation, 0) = ?
+                  AND paseo_agent_id = ? AND status <> 'canceled' AND task_id <> ? LIMIT 1`)
+              .get(endpoint.connectionId, endpoint.endpointGeneration, input.agentId, input.taskId)
+            : this.db.prepare(`SELECT 1 FROM stage_runs
+                WHERE connection_id = ? AND COALESCE(paseo_endpoint_generation, 0) = ?
+                  AND paseo_agent_id = ? AND status <> 'canceled' LIMIT 1`)
+              .get(endpoint.connectionId, endpoint.endpointGeneration, input.agentId));
+      if (row) return true;
+    }
+    return false;
+  }
+
   listTaskIdsWithWorkspaceOnConnection(connectionId: string): string[] {
     const rows = this.db.prepare(`SELECT DISTINCT task_id FROM stage_runs
       WHERE connection_id = ? AND paseo_workspace_id IS NOT NULL AND paseo_workspace_id <> ''`).all(connectionId) as Array<{ task_id: string }>;

@@ -60,6 +60,9 @@ export class FakeSession implements DeskSession {
   failWorkspaceTitleSet: unknown = null;
   workspaceTitleInspectGate: Promise<void> | null = null;
   workspaceTitleSetGate: Promise<void> | null = null;
+  updatedAgentLabels: Array<{ agentId: string; labels: Record<string, string> }> = [];
+  failUpdateAgentLabels: unknown = null;
+  updateAgentLabelsGate: Promise<void> | null = null;
   providerSwitchScript: Array<"accept" | "accepted-idle" | "accept-detached" | "reject" | "busy" | "permission" | "unknown" | "unknown-landed" | "unknown-finished" | "unknown-idle" | "unknown-human" | "unknown-permission" | "not_sent"> = [];
   providerSwitches: Array<{ agentId: string; provider: string; text: string; messageId: string }> = [];
   providerSwitchGate: Promise<void> | null = null;
@@ -302,6 +305,17 @@ export class FakeSession implements DeskSession {
     this.switches.push({ agentId, options });
     if (this.switchGate) await this.switchGate;
     if (this.failSwitch) throw new Error("switch failed");
+  }
+
+  async updateAgentLabels(agentId: string, labels: Record<string, string>): Promise<void> {
+    if (this.updateAgentLabelsGate) await this.updateAgentLabelsGate;
+    if (this.state.status !== "connected") throw Object.assign(new Error("Transport not connected"), { code: "not_live" });
+    if (this.failUpdateAgentLabels) throw this.failUpdateAgentLabels;
+    this.updatedAgentLabels.push({ agentId, labels: { ...labels } });
+    const existing = this.agents.find((item) => item.id === agentId);
+    if (existing) {
+      existing.labels = { ...(existing.labels ?? {}), ...labels };
+    }
   }
 
   providerSwitching(): boolean | null {

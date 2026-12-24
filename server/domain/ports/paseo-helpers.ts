@@ -35,3 +35,14 @@ export function isTempWorktreePath(dir: string): boolean {
   const norm = dir.replace(/\\/g, "/");
   return /\/\.paseo(?:\/|$)/.test(norm) || /\/(?:\.git\/)?worktrees\/[^/]+$/.test(norm);
 }
+
+export function resolveServerId(connection: Pick<ConnectionRow, "server_id" | "transport" | "url">): string | null {
+  const stored = connection.server_id?.trim() ?? "";
+  if (stored) return stored;
+  if (connection.transport !== "relay") return null;
+  try {
+    return new URL(connection.url).searchParams.get("serverId")?.trim() || null;
+  } catch {
+    return null;
+  }
+}

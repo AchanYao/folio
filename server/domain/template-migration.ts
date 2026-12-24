@@ -341,7 +341,7 @@ function buildDraft(
     const origin = previous.find((stage) => stage.id === id);
     const slot = futureOrder.find((item) => item.id === id);
     const templateStage = slot?.template ?? (origin ? mapping.get(origin.id) : undefined);
-    const delivered = origin?.status === "delivered";
+    const delivered = origin?.status === "delivered" || origin?.status === "skipped";
     if (delivered) return null;
     return display(id, position.get(id) ?? 0, slot?.template?.name ?? templateStage?.name ?? origin?.name ?? "", (slot?.template?.kind ?? origin?.kind ?? "human_only"));
   }).find((stage) => stage) ?? null;

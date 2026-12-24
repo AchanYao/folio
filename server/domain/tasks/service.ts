@@ -48,13 +48,20 @@ export type TaskWriteDeps = {
   storage: AttachmentStorage;
 };
 
-/** One atomic create: validate, insert the row, record「建立了任务。」, and refresh the project timestamp. */
-export function createTask(store: FolioStore, actor: TaskWriteActor, body: Record<string, unknown>): TaskRow {
+export type PreparedTaskCreate = {
+  projectId: string;
+  row: ReturnType<typeof buildTaskRow>;
+  templateId: string | null;
+  worktreeColumns: ReturnType<typeof taskWorktreeColumns>;
+  rawTemplateId: unknown;
+  rawTaskTypeId: unknown;
+};
+
+/** Validate and build a task insert payload without touching SQLite. */
+export function prepareTaskCreate(store: FolioStore, actor: TaskWriteActor, body: Record<string, unknown>, now = new Date().toISOString()): PreparedTaskCreate {
   const project = resolveTaskProject(store, body.projectId);
   assertProjectActive(project);
   const status = body.status ? parseStatus(body.status, "patch") : undefined;
-  const now = new Date().toISOString();
-  const taskTypeId = taskTypeForCreate(store, body.taskTypeId);
   const row = buildTaskRow({
     id: newId("tsk"),
     project_id: project.id,
@@ -66,30 +73,60 @@ export function createTask(store: FolioStore, actor: TaskWriteActor, body: Recor
     next_action: text(body.nextAction ?? "", "下一步", 0, 500),
     acceptance_criteria: text(body.acceptanceCriteria ?? "", "验收标准", 0, 4000),
     priority: body.priority === undefined ? undefined : priorityForCreate(body.priority),
-    task_type_id: taskTypeId,
     created_at: now,
     updated_at: now,
   });
-  store.transaction(() => {
-    store.tasks.insertTask({
-      ...row,
-      template_id: taskTemplatePreference(store, body.templateId),
-      ...taskWorktreeColumns(body),
-    });
-    store.collaboration.insertActivity({
-      id: newId("act"),
-      task_id: row.id,
-      actor_type: actor.kind,
-      actor_name: actor.name,
-      kind: "created",
-      body: "建立了任务。",
-      created_at: now,
-    });
-    // Touch only updated_at. Rewriting name and summary would clobber a concurrent project edit.
-    store.tasks.touchProject(project.id, now);
-    reconcileInboxNotificationTasks(store, [row.id], { now });
+  const taskTypeId = taskTypeForCreate(store, body.taskTypeId);
+  const templateId = taskTemplatePreference(store, body.templateId);
+  const worktreeColumns = taskWorktreeColumns(body);
+  return {
+    projectId: project.id,
+    row: { ...row, task_type_id: taskTypeId },
+    templateId,
+    worktreeColumns,
+    rawTemplateId: body.templateId,
+    rawTaskTypeId: body.taskTypeId,
+  };
+}
+
+/** Insert a prepared task inside the caller's open SQLite transaction. */
+export function insertPreparedTaskInTx(store: FolioStore, actor: TaskWriteActor, prepared: PreparedTaskCreate, now: string): TaskRow {
+  const project = store.tasks.getProject(prepared.projectId);
+  if (!project) throw httpError(400, "bad_project", "project.not_found");
+  assertProjectActive(project);
+  const taskTypeId = taskTypeForCreate(store, prepared.rawTaskTypeId);
+  const templateId = taskTemplatePreference(store, prepared.rawTemplateId);
+  store.tasks.insertTask({
+    ...prepared.row,
+    task_type_id: taskTypeId,
+    template_id: templateId,
+    ...prepared.worktreeColumns,
+    created_at: now,
+    updated_at: now,
   });
-  return store.tasks.getTask(row.id) ?? row;
+  store.collaboration.insertActivity({
+    id: newId("act"),
+    task_id: prepared.row.id,
+    actor_type: actor.kind,
+    actor_name: actor.name,
+    kind: "created",
+    body: "建立了任务。",
+    created_at: now,
+  });
+  // Touch only updated_at. Rewriting name and summary would clobber a concurrent project edit.
+  store.tasks.touchProject(project.id, now);
+  return store.tasks.getTask(prepared.row.id) ?? prepared.row;
+}
+
+/** One atomic create: validate, insert the row, record「建立了任务。」, and refresh the project timestamp. */
+export function createTask(store: FolioStore, actor: TaskWriteActor, body: Record<string, unknown>): TaskRow {
+  const now = new Date().toISOString();
+  const prepared = prepareTaskCreate(store, actor, body, now);
+  return store.transaction(() => {
+    const inserted = insertPreparedTaskInTx(store, actor, prepared, now);
+    reconcileInboxNotificationTasks(store, [inserted.id], { now });
+    return store.tasks.getTask(inserted.id) ?? inserted;
+  });
 }
 
 export async function updateTask(deps: TaskWriteDeps, actor: TaskWriteActor, id: string, body: Record<string, unknown>): Promise<TaskRow> {

@@ -336,6 +336,12 @@ export class WorkflowStore {
       .run(patch.status ?? current.status, patch.updated_at, id);
   }
 
+  setCarriedWorkspaceRunId(stageId: string, runId: string | null, updatedAt: string): void {
+    this.db
+      .prepare("UPDATE task_stages SET carried_workspace_run_id = ?, updated_at = ? WHERE id = ? AND archived_at IS NULL")
+      .run(runId, updatedAt, stageId);
+  }
+
   resetTaskStagesFrom(taskId: string, position: number, updatedAt: string): void {
     this.db
       .prepare("UPDATE task_stages SET status = 'pending', updated_at = ? WHERE task_id = ? AND position >= ? AND archived_at IS NULL")

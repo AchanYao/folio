@@ -289,6 +289,8 @@ export type WorkflowPaseoPort = SetupTaskPaseoPort & WorkflowArchivePaseoPort & 
   switchAgentModel(connectionId: string, agentId: string, options: SwitchAgentModelOptions, expectedEndpointGeneration?: number): Promise<void>;
   providerSwitching(connectionId: string): boolean | null;
   switchAgentProvider(connectionId: string, agentId: string, options: SwitchAgentProviderOptions, expectedEndpointGeneration: number): Promise<ProviderSwitchCall>;
+  liveServerId(connectionId: string): string | null;
+  updateAgentLabels(connectionId: string, agentId: string, labels: Record<string, string>, expectedEndpointGeneration: number): Promise<void>;
 };
 
 /** Methods workspace-label-sync actually calls. */

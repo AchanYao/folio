@@ -7,6 +7,7 @@ import type { WorkspaceTitleSyncPaseoPort } from "./ports/paseo.js";
 import { isTaskClosed } from "./task-closure.js";
 import {
   diffAgentSnapshots,
+  hasExclusiveLiveWorkspaceAgents,
   hasFolioCreatedWorkspace,
   workspaceQueueKey,
   type AgentTrackedState,
@@ -382,16 +383,7 @@ export class WorkspaceTitleSync {
       return false;
     }
 
-    return this.hasExclusiveLiveAgents(target);
-  }
-
-  private hasExclusiveLiveAgents(target: WorkspaceRef): boolean {
-    for (const agent of this.bridge.cachedAgents(target.connectionId)) {
-      if (agent.archivedAt) continue;
-      if (agent.workspaceId !== target.workspaceId) continue;
-      if (agent.labels?.["folio.task_id"] !== target.taskId) return false;
-    }
-    return true;
+    return hasExclusiveLiveWorkspaceAgents(runs, this.bridge.cachedAgents(target.connectionId), target);
   }
 
   private async withTimeout<T>(work: Promise<T>): Promise<T> {

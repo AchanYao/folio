@@ -49,6 +49,7 @@ import { httpError } from "../../errors.js";
 import { artifactHref, requiredText, text } from "../../http/validate.js";
 import {
   presentArtifact,
+  presentAttachSession,
   presentCloseTaskResult,
   presentComment,
   presentExternalEvent,
@@ -56,6 +57,7 @@ import {
   presentProject,
   presentProjects,
   presentRunTaskContentUpdate,
+  presentStageRun,
   presentTask,
   presentTaskLink,
   presentTaskStages,
@@ -63,6 +65,7 @@ import {
   presentTemplate,
 } from "../present.js";
 import { createRole, deleteRole, getRoleReferences, presentRole, resolveRoleIdArg, updateRole } from "../../roles.js";
+import { parseAttachSessionBody } from "../shared/attach-session.js";
 import { createTaskType, updateTaskType } from "../../task-types.js";
 import type { ConnectionSecrets } from "../../secrets.js";
 import { newId } from "../../crypto.js";
@@ -305,6 +308,7 @@ export async function callTool(
     return {
       task: presentTask(created.task),
       started: created.started,
+      ...(created.run ? { run: presentStageRun(created.run), skippedStageIds: created.skippedStageIds, labelSync: created.labelSync } : {}),
       ...(created.startError ? { startError: created.startError } : {}),
     };
   }
@@ -338,6 +342,14 @@ export async function callTool(
   if (name === "update_task") return { task: presentTask(await updateTask(opts, actor, taskIdOf(actor, args), args)) };
   if (name === "close_task") return presentCloseTaskResult(await opts.engine.closeTask(taskIdOf(actor, args), { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, args));
   if (name === "start_workflow") return { task: presentTask(await startTask(opts, { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, taskIdOf(actor, args), args, { allowCustom: true })) };
+  if (name === "attach_session") {
+    const input = parseAttachSessionBody(args);
+    return presentAttachSession(await opts.engine.attachExternalSession(
+      taskIdOf(actor, args),
+      { kind: "agent", name: actor.name, allowWorkflowAdmin: true },
+      input,
+    ));
+  }
   if (name === "patch_task_workflow") {
     const result = patchTaskForActor(opts.store, actor, taskIdOf(actor, args), args);
     await opts.engine.drainWaitingSlots(result.task.project_id);

@@ -21,6 +21,14 @@ export type DeletedTaskMountedLabel = {
   workspaceId: string;
   slot: PaseoWorkspaceLabelSlot;
   labelName: string;
+  externalAgentIds?: readonly string[];
+};
+
+export type DeletedTaskExternalWorkspace = {
+  taskId: string;
+  connectionId: string;
+  endpointGeneration: number;
+  workspaceId: string;
 };
 
 /** Persistent ledger for Folio-managed Paseo workspace labels. */
@@ -137,6 +145,30 @@ export class WorkspaceLabelStateStore {
   }
 
   /**
+   * Lists distinct workspaces on `taskId` that have an `external_session = 1` run,
+   * captured before `DELETE FROM tasks` cascades `stage_runs`.
+   */
+  listExternalWorkspacesForTask(taskId: string): DeletedTaskExternalWorkspace[] {
+    const rows = this.db
+      .prepare(
+        `SELECT DISTINCT connection_id, COALESCE(paseo_endpoint_generation, 0) AS endpoint_generation, paseo_workspace_id AS workspace_id
+         FROM stage_runs
+         WHERE task_id = ?
+           AND COALESCE(external_session, 0) = 1
+           AND connection_id IS NOT NULL
+           AND paseo_workspace_id IS NOT NULL
+           AND paseo_workspace_id <> ''`,
+      )
+      .all(taskId) as Array<{ connection_id: string; endpoint_generation: number; workspace_id: string }>;
+    return rows.map((row) => ({
+      taskId,
+      connectionId: row.connection_id,
+      endpointGeneration: row.endpoint_generation,
+      workspaceId: row.workspace_id,
+    }));
+  }
+
+  /**
    * Captures Folio-mounted labels owned exclusively by `taskId` and removes all
    * ledger rows for that task inside the caller's delete transaction.
    */
@@ -157,6 +189,14 @@ export class WorkspaceLabelStateStore {
                AND COALESCE(r.external_session, 0) = 0
            )
            AND NOT EXISTS (
+             SELECT 1 FROM stage_runs ext
+             WHERE ext.task_id = s.task_id
+               AND ext.connection_id = s.connection_id
+               AND COALESCE(ext.paseo_endpoint_generation, 0) = s.endpoint_generation
+               AND ext.paseo_workspace_id = s.workspace_id
+               AND COALESCE(ext.external_session, 0) = 1
+           )
+           AND NOT EXISTS (
              SELECT 1 FROM stage_runs other
              WHERE other.connection_id = s.connection_id
                AND COALESCE(other.paseo_endpoint_generation, 0) = s.endpoint_generation
@@ -173,6 +213,25 @@ export class WorkspaceLabelStateStore {
       task_id: string;
       label_name: string;
     }>;
+    const externalByEndpoint = new Map<string, string[]>();
+    if (rows.length > 0) {
+      const externalRows = this.db
+        .prepare(
+          `SELECT DISTINCT connection_id, COALESCE(paseo_endpoint_generation, 0) AS endpoint_generation, paseo_agent_id
+           FROM stage_runs
+           WHERE task_id = ?
+             AND external_session = 1
+             AND paseo_agent_id IS NOT NULL
+             AND paseo_agent_id <> ''`,
+        )
+        .all(taskId) as Array<{ connection_id: string; endpoint_generation: number; paseo_agent_id: string }>;
+      for (const ext of externalRows) {
+        const key = `${ext.connection_id}\u0000${ext.endpoint_generation}`;
+        const list = externalByEndpoint.get(key) ?? [];
+        list.push(ext.paseo_agent_id);
+        externalByEndpoint.set(key, list);
+      }
+    }
     this.db.prepare("DELETE FROM paseo_workspace_label_state WHERE task_id = ?").run(taskId);
     return rows.map((row) => ({
       taskId: row.task_id,
@@ -181,6 +240,7 @@ export class WorkspaceLabelStateStore {
       workspaceId: row.workspace_id,
       slot: row.slot,
       labelName: row.label_name,
+      externalAgentIds: externalByEndpoint.get(`${row.connection_id}\u0000${row.endpoint_generation}`) ?? [],
     }));
   }
 }

@@ -1,11 +1,11 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import { STAGE_WAIT_EVENT_TYPES } from "@shared/dto/workflow.js";
 import { openFolio, type OpenedFolio } from "../server/open.js";
-import { authed, boot, cleanup, FakeSession, login } from "./helpers.js";
+import { authed, boot, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
 import { buildTaskRow } from "../server/domain/tasks/factory.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
@@ -425,6 +425,30 @@ describe("stage wait task.terminal, mutual exclusion, and symmetric blocked aler
         },
       },
       {
+        name: "attach_session_deliver",
+        finish: async (id) => {
+          session.agents.push(sampleAgent({
+            id: `ext-wait-deliver-${id}`,
+            cwd: "/work/app",
+            workspaceId: null,
+            status: "idle",
+          }));
+          expect((await agentReq(desk, admin, "POST", `/api/agent/v1/tasks/${id}/attach-session`, {
+            agentId: `ext-wait-deliver-${id}`,
+            mode: "deliver",
+            summary: "attached done",
+          })).status).toBe(201);
+          await desk.bridge.drain();
+        },
+        reopen: async (id) => {
+          const view = await taskOf(desk, auth, id);
+          expect((await json(desk, auth, "POST", `/api/tasks/${id}/stages/${view.stages[0]!.id}/reject`, {
+            reason: "reopen",
+            expectedRunId: null,
+          })).status).toBe(200);
+        },
+      },
+      {
         name: "dispatch_complete",
         finish: async (id) => {
           await startTask(desk, auth, id);
@@ -459,7 +483,11 @@ describe("stage wait task.terminal, mutual exclusion, and symmetric blocked aler
     ];
 
     for (const item of cases) {
-      const targetTpl = item.name === "workflow_complete" ? templateId : item.name === "dispatch_complete" ? dispatchTpl : undefined;
+      const targetTpl = item.name === "workflow_complete" || item.name === "attach_session_deliver"
+        ? templateId
+        : item.name === "dispatch_complete"
+          ? dispatchTpl
+          : undefined;
       const target = await makeTask(desk, auth, projectId, `Target-${item.name}`, targetTpl);
       const waiter = await makeTask(desk, auth, projectId, `Waiter-${item.name}`, templateId);
       await startTask(desk, auth, waiter);
@@ -489,17 +517,53 @@ describe("stage wait task.terminal, mutual exclusion, and symmetric blocked aler
       expect(rowEn?.detail, item.name).toContain("already completed");
       expect(rowEn?.detail, item.name).toContain("task.closed");
 
+      const ledger = desk.store.outboundWebhooks.getInboxState(waiter);
+      expect(ledger?.reason, item.name).toBe("stage_wait_blocked");
       const entered = desk.store.workflow.listTaskEvents({ afterSeq: 0, limit: 50, taskId: waiter, types: ["inbox.entered"] });
-      expect(entered.events.some((ev) => ev.payload.reason === "stage_wait_blocked"), item.name).toBe(true);
+      expect(entered.events.filter((ev) => ev.payload.reason === "stage_wait_blocked"), item.name).toHaveLength(1);
+      // Re-reconciling must stay idempotent (still exactly 1 inbox.entered event).
+      desk.store.reconcileInbox([target], { includeDependents: true });
+      const enteredAfterDedup = desk.store.workflow.listTaskEvents({ afterSeq: 0, limit: 50, taskId: waiter, types: ["inbox.entered"] });
+      expect(enteredAfterDedup.events.filter((ev) => ev.payload.reason === "stage_wait_blocked"), `${item.name} dedup`).toHaveLength(1);
 
       if (item.reopen) {
         await item.reopen(target);
         const afterReopen = await taskOf(desk, auth, waiter);
         expect(afterReopen.stageWait?.blocked, `${item.name} reopen`).toBe(false);
         expect(afterReopen.stageWait?.conditions[0]?.blockedReason, `${item.name} reopen`).toBeNull();
+        expect(desk.store.outboundWebhooks.getInboxState(waiter), `${item.name} reopen ledger`).toBeNull();
         const inboxAfter = await (await json(desk, auth, "GET", "/api/inbox")).json() as { items: Array<{ taskId: string }> };
         expect(inboxAfter.items.some((entry) => entry.taskId === waiter), `${item.name} reopen inbox`).toBe(false);
       }
+    }
+
+    // Normal wake-up controls: attach-session(mode=deliver) auto-completion wakes task.done and task.terminal waiters.
+    for (const eventType of ["task.done", "task.terminal"] as const) {
+      const target = await makeTask(desk, auth, projectId, `Target-wake-${eventType}`, templateId);
+      const waiter = await makeTask(desk, auth, projectId, `Waiter-wake-${eventType}`, templateId);
+      await startTask(desk, auth, waiter);
+      expect((await agentReq(desk, tokenFor(session, waiter), "POST", `/api/agent/v1/tasks/${waiter}/stage-wait`, {
+        conditions: [{ targetTaskId: target, eventType }],
+      })).status).toBe(200);
+      session.agents.push(sampleAgent({
+        id: `ext-wake-${eventType}`,
+        cwd: "/work/app",
+        workspaceId: null,
+        status: "idle",
+      }));
+      expect((await agentReq(desk, admin, "POST", `/api/agent/v1/tasks/${target}/attach-session`, {
+        agentId: `ext-wake-${eventType}`,
+        mode: "deliver",
+        summary: "wake target",
+      })).status).toBe(201);
+      await desk.bridge.drain();
+      await vi.waitFor(async () => {
+        await desk.bridge.drain();
+        const woken = await taskOf(desk, auth, waiter);
+        expect(woken.workflowState, `wake ${eventType}`).toBe("running");
+        expect(woken.stageWait, `wake ${eventType}`).toBeNull();
+      });
+      expect(desk.store.outboundWebhooks.getInboxState(waiter), `wake ${eventType} ledger`).toBeNull();
     }
   });
 
