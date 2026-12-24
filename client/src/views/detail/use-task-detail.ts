@@ -5,10 +5,11 @@ import type { TaskStageDto } from "@shared/dto/workflow";
 import { notify, usePending } from "@/components/ui/feedback";
 import { ApiError, api } from "@/lib/api";
 import { newIdempotencyKey } from "@/lib/format";
-import { INBOX_LEAVING_ACTIONS } from "@/lib/inbox-session";
+import { INBOX_LEAVING_ACTIONS, inboxItemFingerprint } from "@/lib/inbox-session";
 import { display, message, type DisplayText } from "@/lib/messages";
 import { errorText } from "@/lib/labels";
 import { isAutoClosingFinalAgent, workflowNotices } from "./workflow-rules";
+import { boardReviewRoundKey } from "@/features/board/review-queue";
 import type { BoardReviewBridge } from "@/features/board/use-board-review";
 import type { ClosePreview } from "./close-task";
 import type { DetailPayload, InboxDetailBridge, RejectDraft, Tab } from "./types";
@@ -279,6 +280,10 @@ export function useTaskDetail({
   async function submitClose(reason: string) {
     if (!closeDraft || !closeOperation.begin()) return;
     const prevStageId = closeDraft.task.currentStageId ?? null;
+    const captured = {
+      actedFingerprint: inboxRef.current?.item ? inboxItemFingerprint(inboxRef.current.item) : undefined,
+      actedRoundKey: data ? boardReviewRoundKey(data) : undefined,
+    };
     pendingHandoff.current = null;
     setError(null);
     try {
@@ -294,7 +299,7 @@ export function useTaskDetail({
       notify(message("taskClosedNotice"));
       const refreshed = await refreshDetail(false, { fromAction: true });
       onChanged();
-      await settleQueueAction("close", true, false, result.task.id, result.task.title, prevStageId, refreshed);
+      await settleQueueAction("close", true, false, result.task.id, result.task.title, prevStageId, refreshed, captured);
     } catch (err) {
       const closed = closeDraft.task;
       setCloseDraft(null);
@@ -304,7 +309,7 @@ export function useTaskDetail({
         const refreshed = await refreshDetail(false, { fromAction: true });
         const next = message(refreshed ? "stateReloaded" : "stateReloadFailed");
         setError({ "zh-CN": `${display(previous, "zh-CN")} ${next["zh-CN"]}`, en: `${display(previous, "en")} ${next.en}` });
-        await settleQueueAction("close", false, true, closed.id, closed.title, prevStageId, refreshed);
+        await settleQueueAction("close", false, true, closed.id, closed.title, prevStageId, refreshed, captured);
       } else setError(previous);
     } finally { closeOperation.end(); }
   }
@@ -334,6 +339,10 @@ export function useTaskDetail({
     let failed = false;
     const action = path.split("/").pop() ?? "";
     const prevStageId = data?.task.currentStageId ?? null;
+    const captured = {
+      actedFingerprint: inboxRef.current?.item ? inboxItemFingerprint(inboxRef.current.item) : undefined,
+      actedRoundKey: data ? boardReviewRoundKey(data) : undefined,
+    };
     const stages = data?.stages ?? [];
     const current = data ? stages.find((stage) => stage.id === data.task.currentStageId) ?? null : null;
     const autoClosing = data ? isAutoClosingFinalAgent(data.task, current, stages.at(-1)) : false;
@@ -363,7 +372,7 @@ export function useTaskDetail({
     if (!conflict) onChanged();
     const actedId = data?.task.id;
     const actedTitle = data?.task.title ?? "";
-    if (actedId) await settleQueueAction(action, !failed, conflict !== null, actedId, actedTitle, prevStageId, refreshed);
+    if (actedId) await settleQueueAction(action, !failed, conflict !== null, actedId, actedTitle, prevStageId, refreshed, captured);
   }
 
   async function settleQueueAction(
@@ -374,11 +383,14 @@ export function useTaskDetail({
     actedTitle: string,
     prevStageId: string | null,
     refreshed: DetailPayload | null,
+    captured?: { actedFingerprint?: string; actedRoundKey?: string },
   ) {
     if (!INBOX_LEAVING_ACTIONS[action]) return;
     const inboxBridge = inboxRef.current;
     if (inboxBridge) {
       if (!ok && !conflict) return;
+      const actedFingerprint = captured?.actedFingerprint
+        ?? (inboxBridge.item ? inboxItemFingerprint(inboxBridge.item) : undefined);
       let leftInbox: boolean;
       try {
         const body = await api.request<{ items: InboxItemDto[] }>("/api/inbox");
@@ -386,7 +398,7 @@ export function useTaskDetail({
       } catch {
         leftInbox = false;
       }
-      inboxBridge.onInboxAction({ taskId: actedId, title: actedTitle, action, ok, leftInbox });
+      inboxBridge.onInboxAction({ taskId: actedId, title: actedTitle, action, ok, leftInbox, actedFingerprint });
       return;
     }
     const reviewBridge = reviewRef.current;
@@ -399,7 +411,20 @@ export function useTaskDetail({
         || (refreshed.task.workflowState === "waiting_timer" && prevStageId !== null && refreshed.task.currentStageId !== prevStageId)
       ),
     );
-    reviewBridge.onReviewAction({ taskId: actedId, title: actedTitle, action, ok, conflict, leftQueue, departed });
+    const settledRoundKey = leftQueue && refreshed?.task.status === "awaiting_review"
+      ? boardReviewRoundKey(refreshed)
+      : undefined;
+    reviewBridge.onReviewAction({
+      taskId: actedId,
+      title: actedTitle,
+      action,
+      ok,
+      conflict,
+      leftQueue,
+      departed,
+      actedRoundKey: captured?.actedRoundKey,
+      settledRoundKey,
+    });
   }
 
   return {

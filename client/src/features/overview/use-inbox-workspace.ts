@@ -10,6 +10,7 @@ import {
   applyLiveInbox,
   completeInboxItem,
   freezeInbox,
+  inboxItemFingerprint,
   mergeInboxPending,
   reopenInboxTask,
   resortInbox,
@@ -30,6 +31,7 @@ export type InboxWorkspaceModel = {
   inboxPanelOpen: boolean;
   selectedIndex: number;
   selectedRow: InboxSession["rows"][number] | null;
+  selectedReentryTick: number;
   selectionDecisionsLocked: boolean;
   panelRef: RefObject<HTMLDivElement | null>;
   sessionRef: RefObject<InboxSession | null>;
@@ -37,7 +39,7 @@ export type InboxWorkspaceModel = {
   closeInbox: () => void;
   stepInbox: (delta: number) => void;
   onInboxSort: (sort: InboxSort) => void;
-  onInboxAction: (event: { taskId: string; title: string; action: string; ok: boolean; leftInbox: boolean }) => void;
+  onInboxAction: (event: { taskId: string; title: string; action: string; ok: boolean; leftInbox: boolean; actedFingerprint?: string }) => void;
   onInboxRefresh: () => void;
   reopenInboxList: () => void;
   expandInbox: () => void;
@@ -83,6 +85,7 @@ export function useInboxWorkspace({
   const [inboxSession, setInboxSession] = useState<InboxSession | null>(null);
   const [caughtUp, setCaughtUp] = useState(false);
   const [decisionsLocked, setDecisionsLocked] = useState(false);
+  const [selectedReentryTick, setSelectedReentryTick] = useState(0);
   const detailCache = useRef(createDetailCache<TaskDetailSnapshot>(8));
   const sessionRef = useRef<InboxSession | null>(null);
   const lockedTask = useRef<string | null>(null);
@@ -94,8 +97,16 @@ export function useInboxWorkspace({
   inboxLive.current = inbox;
 
   function commitSession(next: InboxSession | null) {
+    const prev = sessionRef.current;
     sessionRef.current = next;
     setInboxSession(next);
+    if (prev && next && prev.selectedId && prev.selectedId === next.selectedId) {
+      const prevRow = prev.rows.find((row) => row.item.taskId === prev.selectedId);
+      const nextRow = next.rows.find((row) => row.item.taskId === next.selectedId);
+      if (prevRow?.handled && nextRow && !nextRow.handled) {
+        setSelectedReentryTick((tick) => tick + 1);
+      }
+    }
   }
   function clearDecisionGuard() {
     lockedTask.current = null;
@@ -199,9 +210,19 @@ export function useInboxWorkspace({
     if (!id) return;
     leaveGuard.current(() => finishOpenTask(id));
   }
-  function onInboxAction(event: { taskId: string; title: string; action: string; ok: boolean; leftInbox: boolean }) {
+  function onInboxAction(event: { taskId: string; title: string; action: string; ok: boolean; leftInbox: boolean; actedFingerprint?: string }) {
     const current = sessionRef.current;
     if (!current) return;
+    const existingRow = current.rows.find((row) => row.item.taskId === event.taskId);
+    const actedKey = event.actedFingerprint ?? (existingRow ? inboxItemFingerprint(existingRow.item) : undefined);
+    if (
+      existingRow
+      && actedKey !== undefined
+      && !existingRow.departed
+      && inboxItemFingerprint(existingRow.item) !== actedKey
+    ) {
+      return;
+    }
     if (!event.ok) {
       if (!event.leftInbox) return;
       commitSession({
@@ -211,9 +232,9 @@ export function useInboxWorkspace({
       return;
     }
     if (!event.leftInbox) return;
-    const source = current.rows.find((row) => row.item.taskId === event.taskId)?.item;
+    const source = existingRow?.item;
     const mode = readInboxAfterAction();
-    const outcome = completeInboxItem(current, event.taskId, mode);
+    const outcome = completeInboxItem(current, event.taskId, mode, actedKey);
     commitSession(outcome.session);
     if (mode !== "auto_next") return;
     const verbKey = inboxActionVerb[event.action] ?? "inboxHandled";
@@ -225,7 +246,8 @@ export function useInboxWorkspace({
       onClick: () => {
         clearDecisionGuard();
         setCaughtUp(false);
-        commitSession(reopenInboxTask(sessionRef.current ?? outcome.session, source));
+        const reopened = reopenInboxTask(sessionRef.current ?? outcome.session, source, actedKey);
+        commitSession(applyLiveInbox(reopened, inboxLive.current).session);
         writeInboxUrl({ taskId: source.taskId }, "replace");
       },
     } : undefined);
@@ -298,6 +320,7 @@ export function useInboxWorkspace({
     inboxPanelOpen,
     selectedIndex,
     selectedRow,
+    selectedReentryTick,
     selectionDecisionsLocked,
     panelRef,
     sessionRef,

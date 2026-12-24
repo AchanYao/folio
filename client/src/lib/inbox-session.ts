@@ -12,6 +12,7 @@ type InboxSessionRow = {
   item: InboxItemDto;
   handled: boolean;
   departed: boolean;
+  handledKey?: string;
 };
 
 export type InboxSession = {
@@ -20,6 +21,32 @@ export type InboxSession = {
   selectedId: string | null;
   priorityOrder: string[];
 };
+
+export function inboxItemFingerprint(item: InboxItemDto): string {
+  return JSON.stringify([
+    item.reason,
+    item.currentStageId ?? "",
+    item.currentRunId ?? "",
+    item.workflowState,
+    item.briefSummary?.id ?? "",
+    item.briefSummary?.latestRev ?? "",
+    item.timeout?.runId ?? "",
+    item.timeout?.escalatedAt ?? "",
+    item.rejectRisk?.parked ? "1" : "0",
+    item.waitingSince ?? "",
+  ]);
+}
+
+function reconcileInboxRow(prev: InboxSessionRow, next: InboxItemDto): { row: InboxSessionRow; reopened: boolean } {
+  if (prev.handled) {
+    const prevKey = prev.handledKey ?? inboxItemFingerprint(prev.item);
+    if (inboxItemFingerprint(next) !== prevKey) {
+      return { row: { item: next, handled: false, departed: false }, reopened: true };
+    }
+    return { row: { ...prev, item: next, departed: true }, reopened: false };
+  }
+  return { row: { ...prev, item: next, departed: false }, reopened: false };
+}
 
 export function sortInbox(items: InboxItemDto[], sort: InboxSort): InboxItemDto[] {
   if (sort === "waiting") {
@@ -43,18 +70,24 @@ export function freezeInbox(visible: InboxItemDto[], serverOrder: InboxItemDto[]
   };
 }
 
-export function applyLiveInbox(session: InboxSession, live: InboxItemDto[]): { session: InboxSession; selectedDeparted: boolean } {
+export function applyLiveInbox(
+  session: InboxSession,
+  live: InboxItemDto[],
+): { session: InboxSession; selectedDeparted: boolean; selectedReentered: boolean } {
   const liveById = new Map(live.map((item) => [item.taskId, item]));
+  let selectedReentered = false;
   const rows = session.rows.map((row) => {
     const next = liveById.get(row.item.taskId);
     if (!next) return { ...row, departed: true };
-    return { ...row, item: next, departed: false };
+    const reconciled = reconcileInboxRow(row, next);
+    if (reconciled.reopened && row.item.taskId === session.selectedId) selectedReentered = true;
+    return reconciled.row;
   });
   const known = new Set(rows.map((row) => row.item.taskId));
   const pending = live.filter((item) => !known.has(item.taskId));
   const selected = session.selectedId ? rows.find((row) => row.item.taskId === session.selectedId) : undefined;
   const selectedDeparted = Boolean(selected && selected.departed && !selected.handled);
-  return { session: { ...session, rows, pending }, selectedDeparted };
+  return { session: { ...session, rows, pending }, selectedDeparted, selectedReentered };
 }
 
 export function selectInboxTask(session: InboxSession, taskId: string): InboxSession {
@@ -91,7 +124,8 @@ export function resortInbox(session: InboxSession, sort: InboxSort, live: InboxI
     priorityOrder,
     rows: orderedIds.map((id) => {
       const row = byId.get(id)!;
-      return { ...row, item: liveById.get(id) ?? row.item };
+      const next = liveById.get(id);
+      return next ? reconcileInboxRow(row, next).row : row;
     }),
   };
 }
@@ -101,7 +135,7 @@ export function mergeInboxPending(session: InboxSession, live: InboxItemDto[], s
   const rows = sortInbox(live, sort).map((item) => {
     const prev = flags.get(item.taskId);
     if (!prev) return { item, handled: false, departed: false };
-    return { ...prev, item, departed: false };
+    return reconcileInboxRow(prev, item).row;
   }).filter((row) => !row.handled || row.item.taskId === session.selectedId);
   return {
     ...session,
@@ -119,14 +153,21 @@ export function nextUnhandled(rows: InboxSessionRow[], fromId: string): string |
   return earlier?.item.taskId ?? null;
 }
 
-export function completeInboxItem(session: InboxSession, taskId: string, mode: InboxAfterAction): { session: InboxSession; nextId: string | null } {
+export function completeInboxItem(
+  session: InboxSession,
+  taskId: string,
+  mode: InboxAfterAction,
+  actedFingerprint?: string,
+): { session: InboxSession; nextId: string | null } {
   if (mode === "stay") {
     return {
       nextId: null,
       session: {
         ...session,
         selectedId: taskId,
-        rows: session.rows.map((row) => row.item.taskId === taskId ? { ...row, handled: true, departed: true } : row),
+        rows: session.rows.map((row) => row.item.taskId === taskId
+          ? { ...row, handled: true, departed: true, handledKey: actedFingerprint ?? inboxItemFingerprint(row.item) }
+          : row),
       },
     };
   }
@@ -141,13 +182,14 @@ export function completeInboxItem(session: InboxSession, taskId: string, mode: I
   };
 }
 
-export function reopenInboxTask(session: InboxSession, item: InboxItemDto): InboxSession {
+export function reopenInboxTask(session: InboxSession, item: InboxItemDto, handledKey?: string): InboxSession {
   const existing = session.rows.some((row) => row.item.taskId === item.taskId);
+  const key = handledKey ?? inboxItemFingerprint(item);
   return {
     ...session,
     rows: existing
-      ? session.rows.map((row) => row.item.taskId === item.taskId ? { ...row, item, handled: true, departed: true } : row)
-      : [...session.rows, { item, handled: true, departed: true }],
+      ? session.rows.map((row) => row.item.taskId === item.taskId ? { ...row, item, handled: true, departed: true, handledKey: key } : row)
+      : [...session.rows, { item, handled: true, departed: true, handledKey: key }],
     selectedId: item.taskId,
   };
 }

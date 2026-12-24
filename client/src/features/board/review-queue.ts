@@ -6,12 +6,67 @@ export type BoardReviewRow = {
   title: string;
   handled: boolean;
   departed: boolean;
+  handledKey?: string;
+  settledKey?: string;
 };
 
 export type BoardReviewSession = {
   rows: BoardReviewRow[];
   selectedId: string | null;
 };
+
+export type BoardReviewRoundSnapshot = {
+  task: Pick<TaskDto, "currentStageId" | "currentRunId" | "workflowState" | "updatedAt">;
+  activeBrief?: { id: string; latestRev: number; status: string } | null;
+};
+
+export function boardReviewRoundKey(payload: BoardReviewRoundSnapshot): string {
+  const stageId = payload.task.currentStageId ?? "";
+  const runId = payload.task.currentRunId ?? "";
+  const brief = payload.activeBrief?.status === "pending_review" ? payload.activeBrief : null;
+  const briefId = brief?.id ?? "";
+  const briefRev = brief ? String(brief.latestRev) : "";
+  const fallbackUpdatedAt = !stageId && !runId && !brief ? (payload.task.updatedAt ?? "") : "";
+  return JSON.stringify([stageId, runId, payload.task.workflowState, briefId, briefRev, fallbackUpdatedAt]);
+}
+
+export function applyFreshBoardReview(
+  session: BoardReviewSession,
+  taskId: string,
+  payload: BoardReviewRoundSnapshot & { task: Pick<TaskDto, "title" | "status"> },
+): BoardReviewSession {
+  const index = session.rows.findIndex((item) => item.taskId === taskId);
+  if (index < 0) return session;
+  const row = session.rows[index]!;
+  if (payload.task.status !== "awaiting_review") {
+    if (row.handled || row.departed) return session;
+    return markBoardReviewDeparted(session, taskId);
+  }
+  if (row.handled) {
+    if (row.handledKey === undefined && row.settledKey === undefined) return session;
+    const nextKey = boardReviewRoundKey(payload);
+    if (nextKey !== row.handledKey && nextKey !== row.settledKey) {
+      const nextRow: BoardReviewRow = {
+        taskId: row.taskId,
+        title: payload.task.title,
+        handled: false,
+        departed: false,
+      };
+      return {
+        ...session,
+        rows: session.rows.map((item, i) => (i === index ? nextRow : item)),
+      };
+    }
+    return session;
+  }
+  if (row.departed) {
+    return {
+      ...session,
+      rows: session.rows.map((item, i) => (i === index ? { ...item, title: payload.task.title, departed: false } : item)),
+    };
+  }
+  return session;
+}
 
 export function freezeBoardReview(
   awaitingTasks: ReadonlyArray<Pick<TaskDto, "id" | "title">>,
@@ -64,13 +119,22 @@ export function completeBoardReviewItem(
   session: BoardReviewSession,
   taskId: string,
   mode: InboxAfterAction,
+  keys?: { handledKey?: string; settledKey?: string },
 ): { session: BoardReviewSession; nextId: string | null } {
   if (mode === "stay") {
     return {
       nextId: null,
       session: {
         selectedId: taskId,
-        rows: session.rows.map((row) => (row.taskId === taskId ? { ...row, handled: true, departed: true } : row)),
+        rows: session.rows.map((row) => {
+          if (row.taskId !== taskId) return row;
+          const next: BoardReviewRow = { ...row, handled: true, departed: true };
+          if (keys?.handledKey !== undefined) next.handledKey = keys.handledKey;
+          else delete next.handledKey;
+          if (keys?.settledKey !== undefined) next.settledKey = keys.settledKey;
+          else delete next.settledKey;
+          return next;
+        }),
       },
     };
   }
@@ -86,13 +150,26 @@ export function completeBoardReviewItem(
 
 export function reopenBoardReviewTask(
   session: BoardReviewSession,
-  row: Pick<BoardReviewRow, "taskId" | "title">,
+  row: Pick<BoardReviewRow, "taskId" | "title" | "handledKey" | "settledKey">,
 ): BoardReviewSession {
   const existing = session.rows.some((item) => item.taskId === row.taskId);
+  const makeRow = (base?: BoardReviewRow): BoardReviewRow => {
+    const next: BoardReviewRow = {
+      ...(base ?? { taskId: row.taskId, title: row.title, handled: true, departed: true }),
+      title: row.title,
+      handled: true,
+      departed: true,
+    };
+    if (row.handledKey !== undefined) next.handledKey = row.handledKey;
+    else delete next.handledKey;
+    if (row.settledKey !== undefined) next.settledKey = row.settledKey;
+    else delete next.settledKey;
+    return next;
+  };
   return {
     rows: existing
-      ? session.rows.map((item) => (item.taskId === row.taskId ? { ...item, title: row.title, handled: true, departed: true } : item))
-      : [...session.rows, { taskId: row.taskId, title: row.title, handled: true, departed: true }],
+      ? session.rows.map((item) => (item.taskId === row.taskId ? makeRow(item) : item))
+      : [...session.rows, makeRow()],
     selectedId: row.taskId,
   };
 }

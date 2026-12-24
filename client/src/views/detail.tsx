@@ -24,7 +24,9 @@ import { DecisionPanel } from "./detail/decision-panel";
 import { buildDetailView } from "./detail/detail-view";
 import { FilesPanel } from "./detail/files";
 import { HtmlPreviewDialog } from "./detail/html-preview-dialog";
+import { boardReviewRoundKey } from "@/features/board/review-queue";
 import type { BoardReviewBridge } from "@/features/board/use-board-review";
+import { inboxItemFingerprint } from "@/lib/inbox-session";
 import { InboxChrome, InboxContext, InboxLeaveDialog, ReviewChrome, ReviewContext } from "./detail/inbox-chrome";
 import { childProgressBreakdown, LinksPanel } from "./detail/links";
 import { TemplateMigration } from "./detail/migration";
@@ -315,6 +317,10 @@ export function TaskDetail({
       onReceipt={handleBriefReceipt}
       onConflict={async (errDisplay) => {
         const prevStageId = task.currentStageId ?? null;
+        const captured = {
+          actedFingerprint: inbox?.item ? inboxItemFingerprint(inbox.item) : undefined,
+          actedRoundKey: boardReviewRoundKey(data),
+        };
         const refreshed = await refreshDetail(false, { fromAction: true });
         const next = message(refreshed ? "stateReloaded" : "stateReloadFailed");
         setBriefReceipt(null);
@@ -325,17 +331,21 @@ export function TaskDetail({
             en: `${display(errDisplay, "en")} ${next.en}`,
           },
         });
-        await settleQueueAction("approve", false, true, task.id, task.title, prevStageId, refreshed);
+        await settleQueueAction("approve", false, true, task.id, task.title, prevStageId, refreshed, captured);
       }}
       onRefresh={async () => Boolean(await refreshDetail(false))}
       onActionSettled={async (briefAction, completedStage) => {
         setBriefConflict(null);
         const prevStageId = task.currentStageId ?? null;
+        const captured = {
+          actedFingerprint: inbox?.item ? inboxItemFingerprint(inbox.item) : undefined,
+          actedRoundKey: boardReviewRoundKey(data),
+        };
         const shouldSettleQueue = briefAction === "reject" || (briefAction === "approve" && completedStage);
         const refreshed = await refreshDetail(false, { fromAction: shouldSettleQueue });
         onChanged();
         if (shouldSettleQueue) {
-          await settleQueueAction(briefAction, true, false, task.id, task.title, prevStageId, refreshed);
+          await settleQueueAction(briefAction, true, false, task.id, task.title, prevStageId, refreshed, captured);
         }
       }}
     />
@@ -453,9 +463,13 @@ export function TaskDetail({
             disabled={decisionsLocked || workflow.pending || posting || closeOperation.pending}
             onDone={async (advanced) => {
               const prevStageId = task.currentStageId ?? null;
+              const captured = {
+                actedFingerprint: inbox?.item ? inboxItemFingerprint(inbox.item) : undefined,
+                actedRoundKey: boardReviewRoundKey(data),
+              };
               const refreshed = await refreshDetail(false, { fromAction: advanced });
               onChanged();
-              if (advanced) await settleQueueAction("approve", true, false, task.id, task.title, prevStageId, refreshed);
+              if (advanced) await settleQueueAction("approve", true, false, task.id, task.title, prevStageId, refreshed, captured);
             }} /> : null}
         </div>
         {(task.description.trim() || items.length > 0) && <div className="task-detail-body">

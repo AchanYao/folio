@@ -16,6 +16,7 @@ import { message, translate } from "@/lib/messages";
 import type { View } from "@/lib/page-route";
 import type { TaskDetailSnapshot } from "@/views/detail/types";
 import {
+  applyFreshBoardReview,
   boardReviewNextTarget,
   boardReviewPosition,
   completeBoardReviewItem,
@@ -34,6 +35,8 @@ export type BoardReviewActionEvent = {
   conflict: boolean;
   leftQueue: boolean;
   departed: boolean;
+  actedRoundKey?: string;
+  settledRoundKey?: string;
 };
 
 export type BoardReviewBridge = {
@@ -247,11 +250,8 @@ export function useBoardReview({
     if (options?.fromAction || !payload) return;
     const current = sessionRef.current;
     if (!current) return;
-    const row = current.rows.find((item) => item.taskId === id);
-    if (!row || row.handled) return;
-    if (payload.task.status !== "awaiting_review") {
-      commitSession(markBoardReviewDeparted(current, id));
-    }
+    const next = applyFreshBoardReview(current, id, payload);
+    if (next !== current) commitSession(next);
   }
 
   function onFreshFailed(id: string) {
@@ -274,7 +274,10 @@ export function useBoardReview({
       title: event.title,
     };
     const mode = readInboxAfterAction();
-    const outcome = completeBoardReviewItem(current, event.taskId, mode);
+    const outcome = completeBoardReviewItem(current, event.taskId, mode, {
+      handledKey: event.actedRoundKey,
+      settledKey: event.settledRoundKey,
+    });
     if (mode !== "auto_next") {
       commitSession(outcome.session);
       return;
@@ -294,6 +297,8 @@ export function useBoardReview({
             commitSession(reopenBoardReviewTask(sessionRef.current ?? outcome.session, {
               taskId: source.taskId,
               title: event.title || source.title,
+              handledKey: event.actedRoundKey,
+              settledKey: event.settledRoundKey,
             }));
             replaceTaskUrlRef.current(source.taskId);
           },

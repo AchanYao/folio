@@ -120,7 +120,7 @@ export function OverviewWorkspace({
               templates={templates}
               templateResource={templateResource}
               dispatchEnabled={dispatchEnabled}
-              revision={revision}
+              revision={revision + model.selectedReentryTick}
               visible={visible}
               sseLive={sseLive}
               refreshTick={detailRefreshTick}
