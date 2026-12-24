@@ -12,11 +12,11 @@ import { formatWhen } from "@/lib/format";
 import { MAX_ATTACHMENT_BYTES, errorText, formatBytes } from "@/lib/labels";
 import {
   AuthenticatedAttachmentThumb,
-  IMAGE_MIME,
   PREVIEW_MIME,
   attachmentUrl,
   downloadOrOpenAttachment,
   isHtmlAttachment,
+  isImageMime,
   normalizeMimeType,
 } from "./attachment-media";
 import type { AttachmentAnnotationStats } from "./comment-attachments-view";
@@ -41,7 +41,7 @@ export function FilesPanel({
   focusedEntity?: { kind: "artifact" | "attachment"; id: string; tick: number } | null;
   annotationStatsByAttachment?: ReadonlyMap<string, AttachmentAnnotationStats>;
   goneIds?: ReadonlySet<string>;
-  onOpenLightbox?: (attachmentId: string) => void;
+  onOpenLightbox?: (attachmentId: string, galleryAttachmentIds?: string[]) => void;
   onOpenHtmlPreview?: (attachmentId: string) => void;
 }) {
   const language = useLanguage();
@@ -131,6 +131,10 @@ export function FilesPanel({
     setError(failed.message);
   }
 
+  const galleryAttachmentIds = attachments
+    .filter((item) => isImageMime(item.mimeType) && gone[item.id] !== true && goneIds?.has(item.id) !== true)
+    .map((item) => item.id);
+
   return (
     <fieldset ref={panelRef} className="section" disabled={op.pending} aria-busy={op.pending}>
       <h3>{t("fileAttachments")}</h3>
@@ -152,7 +156,7 @@ export function FilesPanel({
       {progress !== null ? <progress max={1} value={progress} aria-label={t("uploadProgress")} /> : null}
       {error ? <p className="note bad">{display(error, language)}</p> : null}
       {attachments.length === 0 ? <p className="tiny">{t("noFileAttachmentsYet")}</p> : attachments.map((item) => {
-        const isImage = IMAGE_MIME[item.mimeType] === true;
+        const isImage = isImageMime(item.mimeType);
         const isHtml = isHtmlAttachment(item);
         const isGone = gone[item.id] === true || goneIds?.has(item.id) === true;
         const preview = (isHtml && Boolean(onOpenHtmlPreview)) || PREVIEW_MIME[normalizeMimeType(item.mimeType)] === true;
@@ -170,7 +174,7 @@ export function FilesPanel({
                 href={attachmentUrl(taskId, item.id, true)}
                 alt={item.filename}
                 badge={stats && stats.total > 0 ? <Badge tone={stats.open > 0 ? "warning" : "neutral"}>{stats.total}</Badge> : undefined}
-                onOpen={onOpenLightbox ? () => onOpenLightbox(item.id) : undefined}
+                onOpen={onOpenLightbox ? () => onOpenLightbox(item.id, galleryAttachmentIds) : undefined}
                 onDownload={() => void openAttachment(item.id, item.filename, false)}
                 onFailure={(failure) => {
                   if (failure.storage) setGone((current) => ({ ...current, [item.id]: true }));
@@ -186,7 +190,7 @@ export function FilesPanel({
                   variant="outline"
                   onClick={() => {
                     if (isHtml && onOpenHtmlPreview) onOpenHtmlPreview(item.id);
-                    else if (isImage && onOpenLightbox && !isGone) onOpenLightbox(item.id);
+                    else if (isImage && onOpenLightbox && !isGone) onOpenLightbox(item.id, galleryAttachmentIds);
                     else if (!isHtml) void openAttachment(item.id, item.filename, true);
                   }}
                 >

@@ -587,7 +587,11 @@ export function TaskDetail({
               : null}
             annotationStatsByAttachment={annotationStatsByAttachment}
             goneIds={goneAttachmentIds}
-            onOpenLightbox={(attachmentId) => setLightbox({ attachmentId, sourceCommentId: null })}
+            onOpenLightbox={(attachmentId, galleryAttachmentIds) => setLightbox({
+              attachmentId,
+              sourceCommentId: null,
+              galleryAttachmentIds,
+            })}
             onOpenHtmlPreview={setHtmlPreviewId}
             onChanged={onChanged}
           />
@@ -618,6 +622,7 @@ export function TaskDetail({
           request={lightbox}
           taskId={task.id}
           attachment={data.attachments.find((item) => item.id === lightbox.attachmentId) ?? null}
+          attachments={data.attachments}
           comments={data.comments}
           stages={data.stages}
           runs={data.runs}
@@ -625,6 +630,16 @@ export function TaskDetail({
           commentStageIds={data.commentStageIds}
           readOnly={closed}
           onClose={() => setLightbox(null)}
+          onSelectAttachment={(attachmentId) => setLightbox((current) => (
+            current
+              ? {
+                  ...current,
+                  attachmentId,
+                  focusCommentId: null,
+                  focusAnnotationId: null,
+                }
+              : current
+          ))}
           onJumpToComment={jumpToComment}
           onCreated={(created) => {
             onChanged();

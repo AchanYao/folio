@@ -77,6 +77,20 @@ export function CommentMediaAndRefs({
   }
 
   const annotationGroups = groupAnnotationsByAttachment(annotations);
+  const galleryAttachmentIds: string[] = [];
+  const seenGalleryIds = new Set<string>();
+  for (const img of imageAttachments) {
+    if (seenGalleryIds.has(img.id)) continue;
+    seenGalleryIds.add(img.id);
+    galleryAttachmentIds.push(img.id);
+  }
+  for (const group of annotationGroups) {
+    if (seenGalleryIds.has(group.attachmentId)) continue;
+    const attachment = attachmentsById.get(group.attachmentId);
+    if (!attachment || !isImageMime(attachment.mimeType)) continue;
+    seenGalleryIds.add(group.attachmentId);
+    galleryAttachmentIds.push(group.attachmentId);
+  }
   const annotationTone: ThumbOverlayBox["tone"] = comment.status === "open"
     ? "warning"
     : comment.status === "addressed"
@@ -111,6 +125,7 @@ export function CommentMediaAndRefs({
                       onOpen={onOpenLightbox ? () => onOpenLightbox({
                         attachmentId: attachment.id,
                         sourceCommentId: comment.id,
+                        galleryAttachmentIds,
                       }) : undefined}
                       onDownload={() => void openOrDownload(attachment.id, attachment.filename, false)}
                     />
@@ -245,6 +260,7 @@ export function CommentMediaAndRefs({
                       attachmentId: attachment.id,
                       sourceCommentId: comment.id,
                       focusCommentId: comment.id,
+                      galleryAttachmentIds,
                     }) : undefined}
                     onDownload={() => void openOrDownload(attachment.id, attachment.filename, false)}
                   />
@@ -265,6 +281,7 @@ export function CommentMediaAndRefs({
                             sourceCommentId: comment.id,
                             focusCommentId: comment.id,
                             focusAnnotationId: item.id,
+                            galleryAttachmentIds,
                           })}
                         >
                           <span className="comment-ref">#{item.id}</span>

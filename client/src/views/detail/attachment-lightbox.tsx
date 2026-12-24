@@ -1,19 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { FormEvent, PointerEvent as ReactPointerEvent } from "react";
-import { Download, ExternalLink, Pencil, Trash2, X } from "lucide-react";
+import type { FormEvent, KeyboardEvent as ReactKeyboardEvent } from "react";
+import { ChevronLeft, ChevronRight, Download, ExternalLink, Minus, PanelRight, Plus, Trash2, X } from "lucide-react";
 import {
   COMMENT_ANNOTATION_NOTE_MAX,
   COMMENT_ANNOTATIONS_MAX,
   commentRef,
-  normalizeAnnotationBox,
 } from "@shared/comment-semantics";
 import type {
   AttachmentDto,
   CommentDto,
-  CommentImageAnnotationDto,
   CommentMention,
 } from "@shared/dto/collaboration";
-import type { StageRunDto, TaskStageDto } from "@shared/dto/workflow";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -24,6 +21,7 @@ import { formatWhen } from "@/lib/format";
 import { errorText, formatBytes } from "@/lib/labels";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { display, message, wrapMessage, type DisplayText } from "@/lib/messages";
+import { hasUnexpectedAltGraph, isComposingEvent, isEditableTarget } from "@/lib/shortcuts";
 import {
   attachmentUrl,
   downloadOrOpenAttachment,
@@ -34,97 +32,28 @@ import { statusLabel, statusTone } from "./comment-card";
 import { notificationSummary } from "./comment-notifications";
 import { buildFollowDraft, resolveFollowStage } from "./comment-outline";
 import { CommentStageField } from "./comment-stage-field";
+import {
+  ZOOM_STOPS,
+  formatZoomLabel,
+  isCoarsePointerDevice,
+  resolveGalleryAttachmentIds,
+  synthesizeAnnotatedBody,
+  type ConfirmDiscardAction,
+  type DraftBox,
+  type LightboxRun,
+  type LightboxStageInfo,
+  type SavedAnnotationEntry,
+  type ZoomStop,
+} from "./lightbox-model";
+import { LightboxStage, type LightboxStageHandle } from "./lightbox-stage";
 
 export type { LightboxOpenRequest };
-
-type LightboxStage = Pick<TaskStageDto, "id" | "kind" | "name" | "position"> & { status?: TaskStageDto["status"] };
-type LightboxRun = Pick<StageRunDto, "id" | "taskStageId">;
-
-type SavedAnnotationEntry = {
-  key: string;
-  comment: CommentDto;
-  annotation: CommentImageAnnotationDto;
-  refLabel: string;
-};
-
-type DraftBox = {
-  localId: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  note: string;
-};
-
-type DragState = {
-  pointerId: number;
-  startX: number;
-  startY: number;
-  currentX: number;
-  currentY: number;
-};
-
-const MIN_DRAG_RATIO = 0.015;
-
-function clampUnit(value: number): number {
-  return Math.max(0, Math.min(1, value));
-}
-
-function isCoarsePointerDevice(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
-  return window.matchMedia("(any-pointer: coarse)").matches;
-}
-
-function boxToneForComment(comment: CommentDto, focused: boolean): "primary" | "warning" | "success" {
-  if (focused) return "primary";
-  if (comment.status === "open") return "warning";
-  if (comment.status === "addressed") return "success";
-  return "primary";
-}
-
-function stripMentionsText(body: string, mentions: readonly CommentMention[]): string {
-  const ordered = [...mentions].sort((a, b) => a.start - b.start);
-  let out = "";
-  let cursor = 0;
-  for (const mention of ordered) {
-    if (mention.start < cursor || mention.end > body.length) continue;
-    out += body.slice(cursor, mention.start);
-    cursor = mention.end;
-  }
-  out += body.slice(cursor);
-  return out;
-}
-
-function synthesizeAnnotatedBody(
-  rawBody: string,
-  rawMentions: readonly CommentMention[],
-  drafts: readonly DraftBox[],
-): { body: string; mentions: CommentMention[] } {
-  const notesText = drafts.length === 1
-    ? drafts[0]!.note.trim()
-    : drafts.map((draft, index) => `[#${index + 1}] ${draft.note.trim()}`).join("\n");
-  const withoutMentions = stripMentionsText(rawBody, rawMentions).trim();
-  const combined = withoutMentions.length > 0
-    ? rawBody
-    : rawBody.trim().length > 0
-      ? `${rawBody.trimEnd()}\n\n${notesText}`
-      : notesText;
-  const trimmed = combined.trim();
-  const lead = combined.length - combined.trimStart().length;
-  const tail = combined.trimEnd().length;
-  const mentions = rawMentions.flatMap((mention) => {
-    if (mention.end <= lead || mention.start >= tail) return [];
-    const start = Math.max(0, mention.start - lead);
-    const end = Math.min(trimmed.length, mention.end - lead);
-    return end > start ? [{ ...mention, start, end }] : [];
-  });
-  return { body: trimmed, mentions };
-}
 
 export function AttachmentLightbox({
   request,
   taskId,
   attachment,
+  attachments,
   comments,
   stages,
   runs,
@@ -134,12 +63,14 @@ export function AttachmentLightbox({
   onClose,
   onJumpToComment,
   onCreated,
+  onSelectAttachment,
 }: {
   request: LightboxOpenRequest | null;
   taskId: string;
   attachment: AttachmentDto | null;
+  attachments?: readonly AttachmentDto[];
   comments: CommentDto[];
-  stages: LightboxStage[];
+  stages: LightboxStageInfo[];
   runs: LightboxRun[];
   currentStageId: string | null;
   commentStageIds?: string[];
@@ -147,17 +78,19 @@ export function AttachmentLightbox({
   onClose: () => void;
   onJumpToComment: (commentId: string) => void;
   onCreated: (comment: CommentDto) => void;
+  onSelectAttachment?: (attachmentId: string) => void;
 }) {
   const language = useLanguage();
   const t = useTranslator();
   const op = usePending();
-  const overlayRef = useRef<HTMLDivElement>(null);
+  const stageHandleRef = useRef<LightboxStageHandle>(null);
   const submissionRef = useRef<{ signature: string; id: string } | null>(null);
+  const pendingSwitchIdRef = useRef<string | null>(null);
   const nextDraftSeq = useRef(1);
 
-  const [drawEnabled, setDrawEnabled] = useState(() => !isCoarsePointerDevice());
-  const [drag, setDrag] = useState<DragState | null>(null);
-  const dragRef = useRef<DragState | null>(null);
+  const [drawEnabled, setDrawEnabled] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(() => Boolean(request?.focusCommentId || request?.focusAnnotationId));
+  const [zoom, setZoom] = useState<ZoomStop>(1);
   const [drafts, setDrafts] = useState<DraftBox[]>([]);
   const [intent, setIntent] = useState<"change_request" | "question">("change_request");
   const [overallBody, setOverallBody] = useState("");
@@ -166,16 +99,21 @@ export function AttachmentLightbox({
   const [selectedSavedKey, setSelectedSavedKey] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [decodeError, setDecodeError] = useState(false);
-  const [confirmDiscard, setConfirmDiscard] = useState<
-    | { action: "close" }
-    | { action: "jump"; commentId: string }
-    | null
-  >(null);
+  const [confirmDiscard, setConfirmDiscard] = useState<ConfirmDiscardAction | null>(null);
 
   const eligible = useMemo(
     () => (readOnly ? [] : stages.filter((stage) => stage.kind === "agent" && commentStageIds?.includes(stage.id))),
     [readOnly, stages, commentStageIds],
   );
+
+  const galleryIds = useMemo(
+    () => (attachment ? resolveGalleryAttachmentIds(request?.galleryAttachmentIds, attachments, attachment.id) : []),
+    [request?.galleryAttachmentIds, attachments, attachment],
+  );
+  const currentIndex = attachment ? galleryIds.indexOf(attachment.id) : -1;
+  const showGalleryNav = galleryIds.length > 1 && currentIndex >= 0 && Boolean(onSelectAttachment);
+  const prevAttachmentId = showGalleryNav && currentIndex > 0 ? galleryIds[currentIndex - 1] ?? null : null;
+  const nextAttachmentId = showGalleryNav && currentIndex < galleryIds.length - 1 ? galleryIds[currentIndex + 1] ?? null : null;
 
   const savedEntries = useMemo<SavedAnnotationEntry[]>(() => {
     if (!attachment) return [];
@@ -197,6 +135,7 @@ export function AttachmentLightbox({
 
   const href = request && attachment ? attachmentUrl(taskId, attachment.id, true) : null;
   const { src, loading, failure } = useAuthenticatedImageSrc(href, Boolean(request && attachment), attempt);
+  const imageReady = Boolean(src && !loading && !failure && !decodeError);
 
   useEffect(() => {
     setDecodeError(false);
@@ -204,16 +143,21 @@ export function AttachmentLightbox({
 
   useEffect(() => {
     if (!request || !attachment) return;
+    const isInternalSwitch = pendingSwitchIdRef.current === request.attachmentId;
+    pendingSwitchIdRef.current = null;
     setError(null);
     setDrafts([]);
     setAttempt(0);
     setDecodeError(false);
     setConfirmDiscard(null);
-    dragRef.current = null;
-    setDrag(null);
-    setIntent("change_request");
-    setDrawEnabled(!isCoarsePointerDevice());
+    setZoom(1);
+    stageHandleRef.current?.resetScroll();
     submissionRef.current = null;
+    if (!isInternalSwitch) {
+      setIntent("change_request");
+      setDrawEnabled(false);
+      setSidebarOpen(Boolean(request.focusCommentId || request.focusAnnotationId));
+    }
     if (request.focusCommentId && request.focusAnnotationId) {
       setSelectedSavedKey(`${request.focusCommentId}:${request.focusAnnotationId}`);
     } else if (request.focusCommentId) {
@@ -234,7 +178,7 @@ export function AttachmentLightbox({
     const initial = buildFollowDraft({ body: "", mentions: [], quote: null, stage });
     setOverallBody(initial.body);
     setMentions(initial.mentions);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- initialize draft state when opening a specific lightbox request
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- initialize draft state when opening or switching a lightbox request
   }, [request]);
 
   const selectedSaved = useMemo(
@@ -243,85 +187,6 @@ export function AttachmentLightbox({
   );
 
   if (!request || !attachment) return null;
-
-  function pointInOverlay(clientX: number, clientY: number): { x: number; y: number } | null {
-    const box = overlayRef.current?.getBoundingClientRect();
-    if (!box || box.width <= 0 || box.height <= 0) return null;
-    return {
-      x: clampUnit((clientX - box.left) / box.width),
-      y: clampUnit((clientY - box.top) / box.height),
-    };
-  }
-
-  function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
-    if (readOnly || op.pending || !drawEnabled) return;
-    if (event.button !== 0 && event.pointerType === "mouse") return;
-    if ((event.target as HTMLElement).closest("[data-annotation-box]")) return;
-    if (drafts.length >= COMMENT_ANNOTATIONS_MAX) {
-      setError(message("lightboxAnnotationsCapReached", COMMENT_ANNOTATIONS_MAX));
-      return;
-    }
-    const point = pointInOverlay(event.clientX, event.clientY);
-    if (!point) return;
-    event.preventDefault();
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-    setError(null);
-    const nextDrag: DragState = {
-      pointerId: event.pointerId,
-      startX: point.x,
-      startY: point.y,
-      currentX: point.x,
-      currentY: point.y,
-    };
-    dragRef.current = nextDrag;
-    setDrag(nextDrag);
-  }
-
-  function handlePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
-    const active = dragRef.current;
-    if (!active || active.pointerId !== event.pointerId) return;
-    const point = pointInOverlay(event.clientX, event.clientY);
-    if (!point) return;
-    event.preventDefault();
-    const updated: DragState = { ...active, currentX: point.x, currentY: point.y };
-    dragRef.current = updated;
-    setDrag(updated);
-  }
-
-  function finishDrag(event: ReactPointerEvent<HTMLDivElement>, cancelled: boolean) {
-    const currentDrag = dragRef.current;
-    if (!currentDrag || currentDrag.pointerId !== event.pointerId) return;
-    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-      event.currentTarget.releasePointerCapture?.(event.pointerId);
-    }
-    dragRef.current = null;
-    setDrag(null);
-    if (cancelled) return;
-    const point = pointInOverlay(event.clientX, event.clientY);
-    const endX = point ? point.x : currentDrag.currentX;
-    const endY = point ? point.y : currentDrag.currentY;
-    const x = Math.min(currentDrag.startX, endX);
-    const y = Math.min(currentDrag.startY, endY);
-    const width = Math.abs(endX - currentDrag.startX);
-    const height = Math.abs(endY - currentDrag.startY);
-    if (width < MIN_DRAG_RATIO || height < MIN_DRAG_RATIO) return;
-    const normalized = normalizeAnnotationBox({ x, y, width, height });
-    if (!normalized) return;
-    setDrafts((current) => {
-      if (current.length >= COMMENT_ANNOTATIONS_MAX) return current;
-      const localId = `draft-${nextDraftSeq.current++}`;
-      return [...current, { localId, ...normalized, note: "" }];
-    });
-  }
-
-  const activeDragBox = drag
-    ? {
-        x: Math.min(drag.startX, drag.currentX),
-        y: Math.min(drag.startY, drag.currentY),
-        width: Math.abs(drag.currentX - drag.startX),
-        height: Math.abs(drag.currentY - drag.startY),
-      }
-    : null;
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -403,21 +268,94 @@ export function AttachmentLightbox({
     onJumpToComment(commentId);
   }
 
+  function requestSwitchAttachment(targetAttachmentId: string) {
+    if (op.pending || !onSelectAttachment || !attachment || targetAttachmentId === attachment.id) return;
+    if (!readOnly && drafts.length > 0) {
+      setConfirmDiscard({ action: "switch", attachmentId: targetAttachmentId });
+      return;
+    }
+    setConfirmDiscard(null);
+    pendingSwitchIdRef.current = targetAttachmentId;
+    onSelectAttachment(targetAttachmentId);
+  }
+
   function confirmDiscardAndProceed() {
     if (op.pending) return;
     const pendingAction = confirmDiscard;
     setConfirmDiscard(null);
     setDrafts([]);
+    if (pendingAction?.action === "switch") {
+      pendingSwitchIdRef.current = pendingAction.attachmentId;
+      onSelectAttachment?.(pendingAction.attachmentId);
+      return;
+    }
     onClose();
     if (pendingAction?.action === "jump") {
       onJumpToComment(pendingAction.commentId);
     }
   }
 
+  function handleKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.defaultPrevented || isComposingEvent(event.nativeEvent) || hasUnexpectedAltGraph(event.nativeEvent) || event.key === "Dead") {
+      return;
+    }
+    if (isEditableTarget(event.target)) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+
+    if (event.key === "ArrowLeft" && !event.shiftKey) {
+      if (!showGalleryNav) return;
+      event.preventDefault();
+      if (prevAttachmentId && !op.pending) requestSwitchAttachment(prevAttachmentId);
+      return;
+    }
+    if (event.key === "ArrowRight" && !event.shiftKey) {
+      if (!showGalleryNav) return;
+      event.preventDefault();
+      if (nextAttachmentId && !op.pending) requestSwitchAttachment(nextAttachmentId);
+      return;
+    }
+    if (event.key === "+" || event.key === "=") {
+      if (!imageReady) return;
+      event.preventDefault();
+      stageHandleRef.current?.stepZoom(1);
+      return;
+    }
+    if (event.key === "-" && !event.shiftKey) {
+      if (!imageReady) return;
+      event.preventDefault();
+      stageHandleRef.current?.stepZoom(-1);
+      return;
+    }
+    if (event.key === "0" && !event.shiftKey) {
+      if (!imageReady) return;
+      event.preventDefault();
+      stageHandleRef.current?.zoomTo(1);
+      return;
+    }
+    if ((event.key === "a" || event.key === "A") && !event.shiftKey && !readOnly) {
+      event.preventDefault();
+      setDrawEnabled((value) => !value);
+    }
+  }
+
+  const maxZoom = ZOOM_STOPS[ZOOM_STOPS.length - 1];
+  const minZoom = ZOOM_STOPS[0];
+  const zoomLabel = formatZoomLabel(zoom, t("lightboxZoomFit"));
+  const coarsePointer = isCoarsePointerDevice();
+  const annotationCount = savedEntries.length + drafts.length;
+  const hasOpenAnnotation = savedEntries.some((entry) => entry.comment.status === "open") || drafts.length > 0;
+  const sidebarToggleLabel = `${t(sidebarOpen ? "lightboxAnnotationsHide" : "lightboxAnnotationsShow")}${annotationCount > 0 ? ` (${annotationCount})` : ""}`;
+  const hintText = readOnly
+    ? (coarsePointer ? t("lightboxHintReadOnlyTouch") : t("lightboxHintReadOnlyDesktop"))
+    : drawEnabled
+      ? (coarsePointer ? t("lightboxHintAnnotateTouch") : t("lightboxHintAnnotateDesktop"))
+      : (coarsePointer ? t("lightboxHintBrowseTouch") : t("lightboxHintBrowseDesktop"));
+
   return (
     <Dialog
       open={Boolean(request)}
       onOpenChange={(open) => { if (!open) requestClose(); }}
+      onKeyDown={handleKeyDown}
       title={attachment.filename}
       titleExtra={(
         <Button type="button" size="sm" variant="ghost" disabled={op.pending} aria-label={t("lightboxClose")} onClick={requestClose}>
@@ -435,156 +373,206 @@ export function AttachmentLightbox({
               {t("lightboxKeepEditing")}
             </Button>
             <Button type="button" size="sm" variant="danger" disabled={op.pending} onClick={confirmDiscardAndProceed}>
-              {t("lightboxDiscardClose")}
+              {confirmDiscard.action === "switch" ? t("lightboxDiscardSwitch") : t("lightboxDiscardClose")}
             </Button>
           </div>
         </div>
       ) : null}
-      <div className="lightbox-layout">
+      {error ? <p className="note bad lightbox-error" role="alert">{display(error, language)}</p> : null}
+      <div className="lightbox-layout" data-sidebar-open={sidebarOpen ? "true" : undefined}>
         <div className="lightbox-stage-col">
           <div className="lightbox-toolbar">
-            {!readOnly ? (
+            <div className="lightbox-toolbar-left">
+              {!readOnly ? (
+                <div className="seg" role="group" aria-label={t("lightboxModeGroup")}>
+                  <button
+                    type="button"
+                    data-mode="browse"
+                    aria-pressed={!drawEnabled}
+                    onClick={() => setDrawEnabled(false)}
+                  >
+                    {t("lightboxModeBrowse")}
+                  </button>
+                  <button
+                    type="button"
+                    data-mode="annotate"
+                    aria-pressed={drawEnabled}
+                    onClick={() => setDrawEnabled(true)}
+                  >
+                    {t("lightboxModeAnnotate")}
+                  </button>
+                </div>
+              ) : null}
+              {showGalleryNav ? (
+                <div className="lightbox-nav-group">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="lightbox-icon-btn"
+                    disabled={op.pending || !prevAttachmentId}
+                    aria-label={t("lightboxPrevImage")}
+                    title={t("lightboxPrevImage")}
+                    onClick={() => { if (prevAttachmentId) requestSwitchAttachment(prevAttachmentId); }}
+                  >
+                    <ChevronLeft size={14} aria-hidden="true" />
+                  </Button>
+                  <span
+                    className="lightbox-nav-count mono tiny"
+                    role="status"
+                    aria-live="polite"
+                    aria-label={t("lightboxImagePosition", currentIndex + 1, galleryIds.length)}
+                  >
+                    {currentIndex + 1} / {galleryIds.length}
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="lightbox-icon-btn"
+                    disabled={op.pending || !nextAttachmentId}
+                    aria-label={t("lightboxNextImage")}
+                    title={t("lightboxNextImage")}
+                    onClick={() => { if (nextAttachmentId) requestSwitchAttachment(nextAttachmentId); }}
+                  >
+                    <ChevronRight size={14} aria-hidden="true" />
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+
+            <div className="lightbox-toolbar-right">
+              <div className="lightbox-zoom-group">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="lightbox-icon-btn"
+                  disabled={!imageReady || zoom <= minZoom}
+                  aria-label={t("lightboxZoomOut")}
+                  title={t("lightboxZoomOut")}
+                  onClick={() => stageHandleRef.current?.stepZoom(-1)}
+                >
+                  <Minus size={14} aria-hidden="true" />
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="lightbox-zoom-readout"
+                  disabled={!imageReady || zoom === 1}
+                  aria-label={t("lightboxZoomReset")}
+                  title={t("lightboxZoomReset")}
+                  onClick={() => stageHandleRef.current?.zoomTo(1)}
+                >
+                  {zoomLabel}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="lightbox-icon-btn"
+                  disabled={!imageReady || zoom >= maxZoom}
+                  aria-label={t("lightboxZoomIn")}
+                  title={t("lightboxZoomIn")}
+                  onClick={() => stageHandleRef.current?.stepZoom(1)}
+                >
+                  <Plus size={14} aria-hidden="true" />
+                </Button>
+              </div>
               <Button
                 type="button"
                 size="sm"
-                variant={drawEnabled ? "default" : "outline"}
-                aria-pressed={drawEnabled}
-                onClick={() => setDrawEnabled((value) => !value)}
+                variant="outline"
+                className="lightbox-sidebar-toggle"
+                data-active={sidebarOpen ? "true" : undefined}
+                aria-expanded={sidebarOpen}
+                aria-pressed={sidebarOpen}
+                aria-label={sidebarToggleLabel}
+                title={sidebarToggleLabel}
+                onClick={() => setSidebarOpen((value) => !value)}
               >
-                <Pencil size={13} aria-hidden="true" />
-                {t("lightboxDrawMode")}
-              </Button>
-            ) : null}
-            <div className="lightbox-toolbar-actions">
-              <Button type="button" size="sm" variant="outline" onClick={() => void openOrDownloadOriginal(false)}>
-                <Download size={14} aria-hidden="true" />
-                {t("download")}
-              </Button>
-              <Button type="button" size="sm" variant="outline" onClick={() => void openOrDownloadOriginal(true)}>
-                <ExternalLink size={14} aria-hidden="true" />
-                {t("lightboxOpenOriginal")}
-              </Button>
-            </div>
-            {!readOnly ? (
-              <span className="tiny lightbox-hint">
-                {isCoarsePointerDevice() ? t("lightboxDrawHintTouch") : t("lightboxDrawHintDesktop")}
-              </span>
-            ) : null}
-          </div>
-
-          <div className="lightbox-stage">
-            {failure ? (
-              <div className="lightbox-state">
-                <p className="note bad">{display(failure.message, language)}</p>
-                {!failure.storage ? (
-                  <Button type="button" size="sm" variant="outline" onClick={() => setAttempt((value) => value + 1)}>
-                    {t("retry")}
-                  </Button>
+                <PanelRight size={14} aria-hidden="true" />
+                <span className="lightbox-sidebar-toggle-label">{t("lightboxAnnotationsToggle")}</span>
+                {annotationCount > 0 ? (
+                  <span className="lightbox-sidebar-count mono">
+                    <span className="lightbox-sidebar-paren">(</span>
+                    {annotationCount}
+                    <span className="lightbox-sidebar-paren">)</span>
+                  </span>
                 ) : null}
-              </div>
-            ) : loading || !src ? (
-              <p className="tiny lightbox-state">{t("loadingTasks")}</p>
-            ) : decodeError ? (
-              <div className="lightbox-state">
-                <p className="note bad">{t("theImageCouldNotBe")}</p>
-                <div className="detail-actions">
-                  <Button type="button" size="sm" variant="outline" onClick={() => void openOrDownloadOriginal(false)}>
-                    {t("downloadOriginalFile")}
-                  </Button>
-                  <Button type="button" size="sm" onClick={() => setAttempt((value) => value + 1)}>
-                    {t("retry")}
-                  </Button>
-                </div>
-              </div>
-            ) : (
-              <div className="lightbox-image-frame">
-                <img
-                  className="lightbox-image"
-                  src={src}
-                  alt={attachment.filename}
-                  draggable={false}
-                  onError={() => setDecodeError(true)}
-                />
-                <div
-                  ref={overlayRef}
-                  className="lightbox-overlay"
-                  data-draw-enabled={drawEnabled && !readOnly ? "true" : "false"}
-                  onPointerDown={handlePointerDown}
-                  onPointerMove={handlePointerMove}
-                  onPointerUp={(event) => finishDrag(event, false)}
-                  onPointerCancel={(event) => finishDrag(event, true)}
-                  onLostPointerCapture={(event) => finishDrag(event, true)}
+                {hasOpenAnnotation ? <span className="lightbox-sidebar-dot" aria-hidden="true" /> : null}
+              </Button>
+              <div className="lightbox-toolbar-actions">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="lightbox-icon-btn"
+                  aria-label={t("download")}
+                  title={t("download")}
+                  onClick={() => void openOrDownloadOriginal(false)}
                 >
-                  {savedEntries.map((entry) => {
-                    const isFocused = selectedSavedKey === entry.key
-                      || (!selectedSavedKey && request.focusCommentId === entry.comment.id);
-                    const tone = boxToneForComment(entry.comment, isFocused);
-                    return (
-                      <button
-                        key={entry.key}
-                        type="button"
-                        data-annotation-box="saved"
-                        data-annotation-key={entry.key}
-                        data-tone={tone}
-                        data-selected={selectedSavedKey === entry.key ? "true" : undefined}
-                        className="lightbox-box"
-                        style={{
-                          left: `${entry.annotation.x * 100}%`,
-                          top: `${entry.annotation.y * 100}%`,
-                          width: `${entry.annotation.width * 100}%`,
-                          height: `${entry.annotation.height * 100}%`,
-                        }}
-                        aria-label={`${entry.refLabel} #${entry.annotation.id}: ${entry.annotation.note}`}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          setSelectedSavedKey(entry.key);
-                        }}
-                      >
-                        <span className="lightbox-box-tag">{entry.refLabel} #{entry.annotation.id}</span>
-                      </button>
-                    );
-                  })}
-
-                  {drafts.map((draft, index) => (
-                    <div
-                      key={draft.localId}
-                      data-annotation-box="draft"
-                      data-tone="primary"
-                      data-draft="true"
-                      className="lightbox-box"
-                      style={{
-                        left: `${draft.x * 100}%`,
-                        top: `${draft.y * 100}%`,
-                        width: `${draft.width * 100}%`,
-                        height: `${draft.height * 100}%`,
-                      }}
-                    >
-                      <span className="lightbox-box-tag">#{index + 1}</span>
-                    </div>
-                  ))}
-
-                  {activeDragBox ? (
-                    <div
-                      data-annotation-box="drawing"
-                      data-tone="primary"
-                      data-draft="true"
-                      className="lightbox-box"
-                      style={{
-                        left: `${activeDragBox.x * 100}%`,
-                        top: `${activeDragBox.y * 100}%`,
-                        width: `${activeDragBox.width * 100}%`,
-                        height: `${activeDragBox.height * 100}%`,
-                      }}
-                    />
-                  ) : null}
-                </div>
+                  <Download size={14} aria-hidden="true" />
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="lightbox-icon-btn"
+                  aria-label={t("lightboxOpenOriginal")}
+                  title={t("lightboxOpenOriginal")}
+                  onClick={() => void openOrDownloadOriginal(true)}
+                >
+                  <ExternalLink size={14} aria-hidden="true" />
+                </Button>
               </div>
-            )}
+            </div>
+
+            <span className="tiny lightbox-hint">{hintText}</span>
           </div>
+
+          <LightboxStage
+            handleRef={stageHandleRef}
+            attachmentId={attachment.id}
+            filename={attachment.filename}
+            src={src}
+            loading={loading}
+            failure={failure}
+            decodeError={decodeError}
+            zoom={zoom}
+            onZoomChange={setZoom}
+            drawEnabled={drawEnabled}
+            readOnly={readOnly}
+            pending={op.pending}
+            drafts={drafts}
+            savedEntries={savedEntries}
+            selectedSavedKey={selectedSavedKey}
+            focusCommentId={request.focusCommentId}
+            onSelectSavedKey={(key) => {
+              setSelectedSavedKey(key);
+              setSidebarOpen(true);
+            }}
+            onAddDraft={(normalized) => {
+              if (drafts.length >= COMMENT_ANNOTATIONS_MAX) return;
+              const wasEmpty = drafts.length === 0;
+              const localId = `draft-${nextDraftSeq.current++}`;
+              setDrafts((current) => {
+                if (current.length >= COMMENT_ANNOTATIONS_MAX) return current;
+                return [...current, { localId, ...normalized, note: "" }];
+              });
+              if (wasEmpty) setSidebarOpen(true);
+            }}
+            onAnnotationsCapReached={() => setError(message("lightboxAnnotationsCapReached", COMMENT_ANNOTATIONS_MAX))}
+            onClearError={() => setError(null)}
+            onRetry={() => setAttempt((value) => value + 1)}
+            onDownloadOriginal={() => void openOrDownloadOriginal(false)}
+            onDecodeError={() => setDecodeError(true)}
+          />
         </div>
 
+        {sidebarOpen ? (
         <aside className="lightbox-sidebar">
-          {error ? <p className="note bad">{display(error, language)}</p> : null}
 
           {!readOnly && drafts.length > 0 ? (
             <form className="lightbox-draft-form" onSubmit={(event) => void handleSubmit(event)}>
@@ -695,6 +683,7 @@ export function AttachmentLightbox({
             )}
           </section>
         </aside>
+        ) : null}
       </div>
     </Dialog>
   );

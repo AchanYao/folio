@@ -12,6 +12,7 @@ export type LightboxOpenRequest = {
   sourceCommentId: string | null;
   focusCommentId?: string | null;
   focusAnnotationId?: string | null;
+  galleryAttachmentIds?: readonly string[];
 };
 
 export const IMAGE_MIME: Record<string, true> = Object.fromEntries(
@@ -112,13 +113,14 @@ export function useAuthenticatedImageSrc(
     }
     let stop = false;
     let objectUrl = "";
+    const controller = new AbortController();
     setFailure(null);
     setLoading(true);
     setSrc(null);
-    fetch(href, { credentials: "same-origin", headers: api.headers() })
+    fetch(href, { credentials: "same-origin", headers: api.headers(), signal: controller.signal })
       .then(async (response) => {
         const failed = await attachmentFailure(response);
-        if (stop) return;
+        if (stop || controller.signal.aborted) return;
         if (failed) {
           setFailure(failed);
           setLoading(false);
@@ -126,13 +128,13 @@ export function useAuthenticatedImageSrc(
           return;
         }
         const blob = await response.blob();
-        if (stop) return;
+        if (stop || controller.signal.aborted) return;
         objectUrl = URL.createObjectURL(blob);
         setSrc(objectUrl);
         setLoading(false);
       })
       .catch(() => {
-        if (stop) return;
+        if (stop || controller.signal.aborted) return;
         const failed: AttachmentFailure = { storage: false, message: message("theImageDidNotFinish") };
         setFailure(failed);
         setLoading(false);
@@ -140,6 +142,7 @@ export function useAuthenticatedImageSrc(
       });
     return () => {
       stop = true;
+      controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [href, active, attempt]);

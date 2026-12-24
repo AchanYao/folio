@@ -438,10 +438,16 @@ describe("AttachmentLightbox multi-region drag annotation and status sync", () =
     expect(openBox.dataset.tone).toBe("warning");
     expect(resolvedBox.dataset.tone).toBe("success");
 
-    // Jump back button works.
+    // Sidebar starts collapsed; expand it to verify jump-back button works.
+    expect(document.querySelector(".lightbox-sidebar")).toBeNull();
+    await click(document.querySelector<HTMLButtonElement>(".lightbox-sidebar-toggle"));
     const jumpBtn = [...document.querySelectorAll("button")].find((btn) => btn.textContent?.includes("跳回原评论 #C1"))!;
     await click(jumpBtn);
     expect(jumped).toEqual(["cmt_prev"]);
+
+    // Switch from default Browse mode to Annotate mode before dragging a box.
+    const annotateBtn = document.querySelector<HTMLButtonElement>('.lightbox-toolbar .seg button[data-mode="annotate"]')!;
+    await click(annotateBtn);
 
     // Drag a box in reverse direction (bottom-right to top-left) on the overlay.
     const overlay = document.querySelector<HTMLDivElement>(".lightbox-overlay")!;

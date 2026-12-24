@@ -352,6 +352,10 @@ it("closes AttachmentLightbox immediately on 201 pending checking and invokes on
   if (!overlay) throw new Error("Expected lightbox overlay");
   overlay.getBoundingClientRect = () => ({ left: 0, top: 0, width: 200, height: 200, right: 200, bottom: 200, x: 0, y: 0, toJSON: () => ({}) });
 
+  const annotateBtn = document.body.querySelector<HTMLButtonElement>('.lightbox-toolbar .seg button[data-mode="annotate"]');
+  if (!annotateBtn) throw new Error("Expected annotate mode button");
+  await act(async () => annotateBtn.click());
+
   await act(async () => {
     overlay.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 1, clientX: 20, clientY: 20 }));
     overlay.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerId: 1, clientX: 120, clientY: 120 }));
