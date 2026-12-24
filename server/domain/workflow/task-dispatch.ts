@@ -1,5 +1,5 @@
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
-import { renderError, renderErrorHint } from "@shared/errors.js";
+import { renderError } from "@shared/errors.js";
 import { newId } from "../../crypto.js";
 import { assertProjectActive } from "../../default-project.js";
 import { ExternalHttpError, HttpError, httpError } from "../../errors.js";
@@ -10,17 +10,17 @@ import { redactSensitiveText } from "../../redact.js";
 import type { FolioStore } from "../../store/index.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
 import type { ProjectRow, TaskRow } from "../../store/tasks.js";
-import type { WorkflowStageInput, WorkflowStageRow } from "../../store/templates.js";
+import type { WorkflowStageRow } from "../../store/templates.js";
 import type { ModelCandidate } from "@shared/dto/connection.js";
 import type { TaskStageRow } from "../../store/workflow.js";
-import type { StageEnvGap } from "../../stage-env.js";
-import { stageEnvMissingFields, stageEnvMissingText } from "../../stage-env.js";
+import { stageEnvIssuesError } from "../../stage-env.js";
 import type { StartWorktree } from "../../project-fields.js";
 import { assertTaskNotClosed } from "../task-closure.js";
 import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import { parseDispatchRequest, type DispatchRequest, type SplitChildSpec } from "../task-dispatch-parse.js";
 import { buildTaskRow } from "../tasks/factory.js";
 import { buildDirectRunStageInput, directRunIsolateWorkspace, hasProjectDirectRunEnv, projectDefaultModelCandidates } from "../project-direct-run.js";
+import { assertExplicitConnectionsExist, assertPendingStagesEnv, projectEnvStages } from "../stage-env-validation.js";
 import {
   assertExpectedRun,
   assertNoBlockingReviewBrief,
@@ -29,7 +29,6 @@ import {
   OPEN_RUN_STATUS,
   recordActivity,
   requireTask,
-  stageEnvGaps,
   unmetBlocks,
   workflowAlreadyDone,
   workflowCloseBlocked,
@@ -221,14 +220,8 @@ export class TaskDispatchFlow {
     this.assertExternalIdentityFree(task, target.id);
     const offset = stage.position + 1;
     const unmet = unmetBlocks(store, task.id);
-    const firstTemplate = templateStages[0]!;
-    if (unmet.length === 0 && firstTemplate.kind === "agent") {
-      if (firstTemplate.connection_id && !store.connections.getConnection(firstTemplate.connection_id)) {
-        throw httpError(400, "bad_connection", "connection.not_found");
-      }
-      const gaps = stageEnvGaps(projectedStage(firstTemplate, offset), target);
-      if (gaps.length > 0) throw stageEnvError(gaps);
-    }
+    assertExplicitConnectionsExist(store, templateStages);
+    assertPendingStagesEnv(store, null, target, projectEnvStages(templateStages, offset), []);
     const worktree = freezeDispatchWorktree(task, request.worktree, target);
     store.tasks.updateTask(task.id, {
       project_id: target.id,
@@ -300,14 +293,8 @@ export class TaskDispatchFlow {
         model_candidates_json: JSON.stringify(models),
       };
     });
-    stages.forEach((item, index) => {
-      if (item.kind !== "agent") return;
-      if (item.connection_id && !store.connections.getConnection(item.connection_id)) {
-        throw httpError(400, "bad_connection", "connection.not_found");
-      }
-      const gaps = stageEnvGaps(projectedStage(item, offset + index), target);
-      if (gaps.length > 0) throw stageEnvError(gaps);
-    });
+    assertExplicitConnectionsExist(store, stages);
+    assertPendingStagesEnv(store, null, target, projectEnvStages(stages, offset), []);
     const worktree = freezeDispatchWorktree(task, request.worktree, target);
     store.tasks.updateTask(task.id, {
       project_id: target.id,
@@ -531,23 +518,19 @@ export class TaskDispatchFlow {
         directCandidates = projectDefaultModelCandidates(project).length > 0
           ? projectDefaultModelCandidates(project)
           : autoModels.get(`${project.id}\0${project.default_connection_id?.trim() ?? ""}`) ?? [];
-        if (spec.autoStart && directCandidates.length === 0) throw stageEnvError(["model"]);
+        if (spec.autoStart && directCandidates.length === 0) {
+          throw stageEnvIssuesError([{ position: 0, name: "执行", gaps: ["model"], childTitle: spec.title }]);
+        }
       }
     }
     if (spec.stages) {
-      for (const [index, item] of spec.stages.entries()) {
-        if (item.kind !== "agent") continue;
-        if (item.connection_id && !store.connections.getConnection(item.connection_id)) {
-          throw httpError(400, "bad_connection", "connection.not_found");
-        }
-        if (spec.autoStart && index === 0) {
-          const gaps = stageEnvGaps(projectedStage(item, 0), project);
-          if (gaps.length > 0) throw stageEnvError(gaps);
-        }
+      assertExplicitConnectionsExist(store, spec.stages);
+      if (spec.autoStart) {
+        assertPendingStagesEnv(store, null, project, projectEnvStages(spec.stages, 0), [], { childTitle: spec.title });
       }
-    } else if (spec.autoStart && templateStages?.[0]?.kind === "agent") {
-      const gaps = stageEnvGaps(projectedStage(templateStages[0], 0), project);
-      if (gaps.length > 0) throw stageEnvError(gaps);
+    } else if (spec.autoStart && templateStages) {
+      assertExplicitConnectionsExist(store, templateStages);
+      assertPendingStagesEnv(store, null, project, projectEnvStages(templateStages, 0), [], { childTitle: spec.title });
     }
     return { project, templateId, directRun, directCandidates };
   }
@@ -709,22 +692,6 @@ export class TaskDispatchFlow {
       ...(childResults ? { tasks: childResults } : {}),
     } as DispatchOutcome;
   }
-}
-
-function projectedStage(
-  stage: Pick<WorkflowStageRow | WorkflowStageInput, "kind" | "connection_id" | "cwd" | "provider" | "mode_id" | "thinking_option_id" | "model_candidates_json">,
-  position: number,
-): TaskStageRow {
-  return { ...(stage as unknown as TaskStageRow), position };
-}
-
-function stageEnvError(gaps: readonly StageEnvGap[]): HttpError {
-  const copy = stageEnvMissingText(gaps);
-  const params = { fields: stageEnvMissingFields(gaps) };
-  const error = new HttpError(400, "stage_env_missing", copy.zh, renderErrorHint("workflow.stage_env_missing", "zh", params), copy.en);
-  error.errorKey = "workflow.stage_env_missing";
-  error.errorParams = params;
-  return error;
 }
 
 function freezeDispatchWorktree(task: TaskRow, override: StartWorktree, target: ProjectRow): { worktree_enabled?: number; worktree_base?: string | null; worktree_frozen: number } {

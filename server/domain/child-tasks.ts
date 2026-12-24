@@ -6,8 +6,10 @@ import type { ModelCandidate } from "@shared/dto/connection.js";
 import { assertProjectActive } from "../default-project.js";
 import { httpError } from "../errors.js";
 import { redactSensitiveText } from "../redact.js";
+import { stageEnvIssuesError } from "../stage-env.js";
 import { buildTaskRow } from "./tasks/factory.js";
 import { buildDirectRunStageInput, directRunStageEnvError, hasProjectDirectRunEnv, projectDefaultModelCandidates } from "./project-direct-run.js";
+import { assertPendingStagesEnv, projectEnvStages } from "./stage-env-validation.js";
 
 const MAX_CHILDREN = 20;
 
@@ -43,12 +45,13 @@ export function insertSpawnedChildren(
   secrets: readonly string[],
   at: string,
   autoModels: readonly ModelCandidate[] = [],
+  options?: { autoStart?: boolean },
 ): { ids: string[]; commentId: string } {
   const project = store.tasks.getProject(parent.project_id);
   if (!project) throw httpError(404, "not_found", "project.not_found");
   assertProjectActive(project);
-  const ids: string[] = [];
-  for (const spec of tasks) {
+  const autoStart = options?.autoStart === true;
+  const resolved = tasks.map((spec) => {
     const templateId = spec.templateId ?? project.default_template_id;
     const directRun = !templateId && hasProjectDirectRunEnv(store, project);
     if (!templateId && !directRun) {
@@ -57,8 +60,19 @@ export function insertSpawnedChildren(
     const directCandidates = directRun
       ? (projectDefaultModelCandidates(project).length > 0 ? projectDefaultModelCandidates(project) : autoModels)
       : [];
-    if (directRun && directCandidates.length === 0) throw directRunStageEnvError(["model"]);
-    if (templateId) store.workflow.requireTaskTemplate(templateId);
+    if (directRun && directCandidates.length === 0) {
+      throw autoStart
+        ? stageEnvIssuesError([{ position: 0, name: "执行", gaps: ["model"], childTitle: spec.title }])
+        : directRunStageEnvError(["model"]);
+    }
+    const templateStages = templateId ? store.workflow.requireTaskTemplate(templateId).stages : null;
+    if (autoStart && templateStages) {
+      assertPendingStagesEnv(store, null, project, projectEnvStages(templateStages, 0), [], { childTitle: spec.title });
+    }
+    return { spec, templateId: templateId ?? null, directRun, directCandidates };
+  });
+  const ids: string[] = [];
+  for (const { spec, templateId, directCandidates } of resolved) {
     const id = newId("tsk");
     store.tasks.insertTask(buildTaskRow({
       id,
@@ -69,7 +83,7 @@ export function insertSpawnedChildren(
       owner_name: parent.owner_name,
       owner_agent_key: parent.owner_agent_key,
       reviewer_name: parent.reviewer_name,
-      template_id: templateId ?? null,
+      template_id: templateId,
       created_at: at,
       updated_at: at,
     }));

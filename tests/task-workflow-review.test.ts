@@ -33,6 +33,14 @@ describe("task workflow review fixes", () => {
     const develop = desk.store.workflow.listTaskStages(task.id).find((stage) => stage.name === "开发")!;
     const runsBefore = JSON.stringify(desk.store.runs.listStageRuns(task.id));
     const reason = "只要改后续模型，不要碰当前会话。".repeat(8);
+    const now = new Date().toISOString();
+    for (const [id, name] of [[LEAK_HOST, "泄露测试宿主"], [INSERT_HOST, "插入测试宿主"]] as const) {
+      desk.store.connections.insertConnection({
+        id, name, url: "ws://127.0.0.1:9/ws", transport: "direct", relay_security: null,
+        watch_enabled: 0, inject_folio_mcp: 1, system_prompt: "", server_id: null,
+        endpoint_generation: 0, created_at: now, updated_at: now,
+      });
+    }
 
     const patched = await mcp(desk, token, "tools/call", { name: "patch_task_workflow", arguments: {
       ops: [

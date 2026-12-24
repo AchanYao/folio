@@ -144,7 +144,7 @@ it("puts omitted projects on the default project and refuses a missing explicit 
   expect(again.store.tasks.listProjects().filter((project) => project.id === DEFAULT_PROJECT_ID)).toHaveLength(1);
 });
 
-it("names every missing launch setting and does not block a save, a human stage, or a dependency wait", async () => {
+it("names every missing launch setting, blocks dependency waits with missing env, and allows saves, human-only, and delay-only templates", async () => {
   const desk = await boot({ session: new FakeSession() });
   roots.push(desk.root);
   closers.push(() => desk.close());
@@ -188,8 +188,11 @@ it("names every missing launch setting and does not block a save, a human stage,
   const upstream = (await readJson<TaskBody>(await json(desk, auth, "POST", "/api/tasks", { title: "上游" }))).task.id;
   const blocked = (await readJson<TaskBody>(await json(desk, auth, "POST", "/api/tasks", { title: "下游", templateId: bare }))).task.id;
   expect((await json(desk, auth, "POST", `/api/tasks/${upstream}/links`, { targetTaskId: blocked, relation: "blocks" })).status).toBe(201);
-  expect((await json(desk, auth, "POST", `/api/tasks/${blocked}/start`, {})).status).toBe(200);
-  expect(desk.store.tasks.getTask(blocked)?.workflow_state).toBe("waiting_dependencies");
+  const blockedStart = await json(desk, auth, "POST", `/api/tasks/${blocked}/start`, {});
+  expect(blockedStart.status).toBe(400);
+  expect((await readJson<ErrorBody>(blockedStart)).error.code).toBe("stage_env_missing");
+  expect(desk.store.tasks.getTask(blocked)?.workflow_state).toBe("idle");
+  expect(desk.store.workflow.taskHasStages(blocked)).toBe(false);
   expect(desk.store.runs.listStageRuns(blocked)).toEqual([]);
 
   const connectionId = (await readJson<{ connection: { id: string } }>(await json(desk, auth, "POST", "/api/connections", { name: "本机", url: "ws://127.0.0.1:9/ws" }))).connection.id;
@@ -217,19 +220,17 @@ it("names every missing launch setting and does not block a save, a human stage,
     { name: "做", kind: "agent", position: 1 },
   ], catalog);
   const followTask = (await readJson<TaskBody>(await json(desk, auth, "POST", "/api/tasks", { title: "后段", templateId: follow }))).task.id;
-  expect((await json(desk, auth, "POST", `/api/tasks/${followTask}/start`, {})).status).toBe(200);
-  const active = desk.store.tasks.getTask(followTask)!;
-  expect((await json(desk, auth, "POST", `/api/tasks/${followTask}/stages/${active.current_stage_id}/approve`, {
-    summary: "过", expectedRunId: active.current_run_id,
-  })).status).toBe(200);
-  for (let attempt = 0; attempt < 20 && desk.store.tasks.getTask(followTask)?.workflow_state !== "failed"; attempt += 1) {
-    await Promise.resolve();
-  }
-  expect(desk.store.tasks.getTask(followTask)?.workflow_state).toBe("failed");
-  const error = desk.store.runs.listStageRuns(followTask).find((run) => run.error)?.error ?? "";
-  expect(error).toContain("缺工作目录");
-  expect(error).toContain("缺模型");
-  expect(error).not.toContain("缺宿主机连接");
+  const followStart = await json(desk, auth, "POST", `/api/tasks/${followTask}/start`, {});
+  expect(followStart.status).toBe(400);
+  const followFailure = await readJson<ErrorBody>(followStart);
+  expect(followFailure.error.code).toBe("stage_env_missing");
+  expect(followFailure.error.message).toContain("第 2 阶段「做」");
+  expect(followFailure.error.message).toContain("缺工作目录");
+  expect(followFailure.error.message).toContain("缺模型");
+  expect(followFailure.error.message).not.toContain("缺宿主机连接");
+  expect(desk.store.tasks.getTask(followTask)?.workflow_state).toBe("idle");
+  expect(desk.store.workflow.taskHasStages(followTask)).toBe(false);
+  expect(desk.store.runs.listStageRuns(followTask)).toEqual([]);
 });
 
 async function template(desk: Desk, auth: Auth, name: string, stages: unknown[], catalogConnectionId?: string): Promise<string> {

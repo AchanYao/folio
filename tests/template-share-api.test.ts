@@ -77,7 +77,7 @@ it("exports only the committed portable definition and imports it into a second 
   await result(await source.post("/templates/tpl_missing/export"), 404);
 
   const { template: sameName } = await result<{ template: WorkflowTemplateDto }>(await target.post("/templates", { ...portable, description: "本地原模板", stages: [baseStage] }), 201);
-  const { project } = await result<{ project: { id: string } }>(await target.post("/projects", { name: "目标项目" }), 201);
+  const { project } = await result<{ project: { id: string; version: number } }>(await target.post("/projects", { name: "目标项目" }), 201);
   const { task: existing } = await result<{ task: { id: string } }>(await target.post("/tasks", { projectId: project.id, title: "本地原任务", templateId: sameName.id }), 201);
   await result(await target.post(`/tasks/${existing.id}/start`), 200);
   const priorStages = target.store.workflow.listTaskStages(existing.id);
@@ -107,11 +107,37 @@ it("exports only the committed portable definition and imports it into a second 
   const { task } = await result<{ task: { id: string } }>(await target.post("/tasks", { projectId: project.id, title: "使用导入模板", templateId: imported.id }), 201);
   expect(target.store.workflow.listTaskStages(task.id)).toEqual([]);
   await result(await target.post(`/tasks/${existing.id}/links`, { targetTaskId: task.id, relation: "blocks" }), 201);
+  const blockedMissing = await result<{ error: { code: string } }>(await target.post(`/tasks/${task.id}/start`), 400);
+  expect(blockedMissing.error.code).toBe("stage_env_missing");
+  expect(target.store.workflow.listTaskStages(task.id)).toEqual([]);
+  expect(target.store.tasks.getTask(task.id)?.workflow_state).toBe("idle");
+  await result(await target.send(`/projects/${project.id}`, authed(target.auth, {
+    method: "PATCH",
+    body: JSON.stringify({ version: project.version, defaultConnectionId: localHost.id, defaultCwd: "/work/target" }),
+  })), 200);
+  const configuredStages = imported.stages.map((stage, index) => index === 4
+    ? { ...stage, modelCandidates: [{ provider: "codex/model-b", modeId: null, thinkingOptionId: null }] }
+    : stage);
+  const { template: ready } = await result<{ template: WorkflowTemplateDto }>(await target.send(`/templates/${imported.id}`, authed(target.auth, {
+    method: "PATCH",
+    body: JSON.stringify({
+      version: imported.version,
+      name: imported.name,
+      description: imported.description,
+      maxRejects: imported.maxRejects,
+      rejectLimitPrompt: imported.rejectLimitPrompt,
+      archiveAgentOnStageDeliver: imported.archiveAgentOnStageDeliver,
+      archiveWorkspaceOnWorkflowComplete: imported.archiveWorkspaceOnWorkflowComplete,
+      reuseStageAgent: imported.reuseStageAgent,
+      catalogConnectionId: imported.catalogConnectionId,
+      stages: configuredStages,
+    }),
+  })), 200);
   await result(await target.post(`/tasks/${task.id}/start`), 200);
   expect(target.store.tasks.getTask(task.id)?.workflow_state).toBe("waiting_dependencies");
   const detail = await result<{ stages: Array<Record<string, unknown>> }>(await target.get(`/tasks/${task.id}`), 200);
   expect(detail.stages).toHaveLength(stages.length);
-  for (const [index, stage] of imported.stages.entries()) {
+  for (const [index, stage] of ready.stages.entries()) {
     const { id, templateId: _templateId, createdAt: _createdAt, updatedAt: _updatedAt, ...fields } = stage;
     expect(detail.stages[index]).toMatchObject({ ...fields, sourceStageId: id });
   }
@@ -177,7 +203,7 @@ it("imports a full 1 MiB export even when the reviewed template draft is larger"
   await result(await target.send("/templates", authed(target.auth, { method: "POST", body: oversizedDraft })), 413);
   expect(target.store.templates.listWorkflowTemplates().map(({ id }) => id)).toEqual([imported.id]);
 
-  const { project } = await result<{ project: { id: string } }>(await target.post("/projects", { name: "目标项目" }), 201);
+  const { project } = await result<{ project: { id: string } }>(await target.post("/projects", { name: "目标项目", defaultConnectionId: targetHost.id, defaultCwd: "/work/target" }), 201);
   const { tasks } = await result<{ tasks: unknown[] }>(await target.get("/tasks"), 200);
   expect(tasks).toEqual([]);
   const { task: upstream } = await result<{ task: { id: string } }>(await target.post("/tasks", { title: "上游任务", projectId: project.id }), 201);

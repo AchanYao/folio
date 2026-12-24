@@ -1,12 +1,11 @@
 import { randomBytes } from "node:crypto";
-import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import type { AgentUsageDto, ModelCandidate, NormalizedAgent } from "@shared/dto/connection.js";
 import type { FolioStore } from "../../store/index.js";
 import type { TaskStageRow } from "../../store/workflow.js";
 import { taskBodyHash, type ModelRespawnHandoff, type StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
-import { effectiveWorktreeEnabled } from "../../project-fields.js";
 import { rememberModelSwitchEvent } from "../../model-switch.js";
+import { reusesExistingWorkspaceInStages } from "../stage-env-validation.js";
 import { sameEndpoint } from "../ports/paseo-helpers.js";
 import type { WorkflowObservations } from "../workflow-observations.js";
 import type { WorkflowPaseoPort } from "../ports/paseo.js";
@@ -77,21 +76,9 @@ export class AgentReuseFlow {
   /** A follower that already has an owner workspace is not blocked at start; spawn resolves the reuse. */
   reusesExistingWorkspace(task: TaskRow, stage: TaskStageRow): boolean {
     const project = this.deps.store.tasks.getProject(task.project_id);
-    if (!project || !effectiveWorktreeEnabled(task, project)) return false;
     const stages = this.deps.store.workflow.listTaskStages(task.id);
-    const roles = isolationRoles(stages.map((item) => ({
-      position: item.position,
-      kind: item.kind,
-      isolateWorkspace: item.isolate_workspace === 1,
-      groupKey: isolationGroupKey(item.connection_id ?? project.default_connection_id ?? null, item.cwd || project.default_cwd || null),
-    })));
-    const role = roles.get(stage.position);
-    if (role?.role !== "follower") return false;
-    const owner = stages.find((item) => item.position === role.ownerPosition);
-    if (!owner) return false;
-    const carried = owner.carried_workspace_run_id ? this.deps.store.runs.getStageRun(owner.carried_workspace_run_id) : null;
-    if (carried?.task_id === task.id && carried.paseo_workspace_id) return true;
-    return this.deps.store.runs.listStageRuns(task.id).some((run) => run.task_stage_id === owner.id && Boolean(run.paseo_agent_id || run.paseo_workspace_id));
+    const runs = this.deps.store.runs.listStageRuns(task.id);
+    return reusesExistingWorkspaceInStages(this.deps.store, task, project, stages, runs, stage);
   }
 
   // Runs only under the caller's launch lock: the spawn path, the pending model

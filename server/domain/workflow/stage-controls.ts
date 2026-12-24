@@ -208,7 +208,7 @@ export class StageControls {
       if (last && stage.id === last.id && parsed.tasks.some((item) => item.waitForCompletion)) {
         throw httpError(400, "last_stage", "workflow.child_last_stage");
       }
-      const spawned = insertSpawnedChildren(store, task, stage, run.id, actor.name, parsed.tasks, this.deps.host.knownSecrets(), now, autoModels);
+      const spawned = insertSpawnedChildren(store, task, stage, run.id, actor.name, parsed.tasks, this.deps.host.knownSecrets(), now, autoModels, { autoStart: parsed.autoStart });
       recordActivity(store, task.id, actor, "child_tasks_spawned", `创建了 ${spawned.ids.length} 个子任务。`, now);
       return spawned;
     });

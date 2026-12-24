@@ -1,6 +1,5 @@
 import { selectPendingStage } from "@shared/pending-stage.js";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
-import { renderErrorHint } from "@shared/errors.js";
 import type { CloseTaskResult } from "@shared/dto/task.js";
 import type { ModelCandidate } from "@shared/dto/connection.js";
 import { newId } from "../../crypto.js";
@@ -10,7 +9,7 @@ import type { StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
 import type { StartWorktree } from "../../project-fields.js";
 import { assertAgentApproveRunGate, assertAgentDeliverGate, assertPrivilegedStagesPermissions, assertWorkflowTopologyPermissions, requirePermissionSet, topologyAfterStage } from "../../token-auth.js";
-import { stageEnvMissingFields, stageEnvMissingText } from "../../stage-env.js";
+import { stageEnvError } from "../../stage-env.js";
 import { performAttachExternalSession, performCreateAndAttachExternalSession, type AttachContext, type AttachSessionInput, type AttachSessionResult } from "../attach-session.js";
 import { attachAgentLockKey } from "../attach-session-workspace.js";
 import type { WorkflowPaseoPort } from "../ports/paseo.js";
@@ -21,6 +20,7 @@ import { dispatchPromptOf, resolveDispatchEnv, type ResolvedDispatch } from "../
 import { resolveDirectStart, resolveProjectDirectRunCandidates, startDirectRunWorkflow } from "../project-direct-run.js";
 import { assertTaskNotClosed, isTaskClosed } from "../task-closure.js";
 import { attachInboxReconciler, reconcileAllInboxNotifications } from "../inbox-reconcile.js";
+import { assertPendingStagesEnv } from "../stage-env-validation.js";
 import { customStartActivity, remapTemplatePatchOps, type StartCustomization } from "../task-workflow.js";
 import { WorkflowArchive } from "../workflow-archive.js";
 import { WorkflowObservations } from "../workflow-observations.js";
@@ -38,7 +38,7 @@ import { Rejections } from "./rejections.js";
 import {
   assertCanDeliver, assertExpectedRun, assertPaseoAction, assertStageDecisionGates, assertStageRunAligned,
   humanBlockHeld, markWaiting, OPEN_RUN_STATUS, observedPermissions, recordActivity, requireTask,
-  RETARGETED_RUN, runOnCurrentEndpoint, stageEnvGaps, unmetBlocks, workflowAlreadyDone, workflowCloseBlocked,
+  RETARGETED_RUN, runOnCurrentEndpoint, unmetBlocks, workflowAlreadyDone, workflowCloseBlocked,
   type WorkflowActor,
 } from "./rules.js";
 import { Scheduling } from "./scheduling.js";
@@ -318,14 +318,7 @@ export class WorkflowEngine {
         }
         const connectionMissing = Boolean(resolvedDispatch.env.connectionId && !this.store.connections.getConnection(resolvedDispatch.env.connectionId));
         const gaps = connectionMissing ? [...new Set([...resolvedDispatch.gaps, "connection" as const])] : resolvedDispatch.gaps;
-        if (gaps.length > 0) {
-          const copy = stageEnvMissingText(gaps);
-          const params = { fields: stageEnvMissingFields(gaps) };
-          const error = new HttpError(400, "stage_env_missing", copy.zh, renderErrorHint("workflow.stage_env_missing", "zh", params), copy.en);
-          error.errorKey = "workflow.stage_env_missing";
-          error.errorParams = params;
-          throw error;
-        }
+        if (gaps.length > 0) throw stageEnvError(gaps);
         this.preserveWorktreePreference(task, options?.worktree);
         if (!hasSnapshot) this.insertDispatchStage(task, resolvedDispatch, this.stamp());
       } else {
@@ -334,26 +327,16 @@ export class WorkflowEngine {
           this.bindStartingWorkflow(task, actor, override, custom, resolvedDirect);
         }
       }
+      const latestTask = this.store.tasks.getTask(taskId) ?? task;
+      const project = this.store.tasks.getProject(latestTask.project_id);
+      const allStages = this.store.workflow.listTaskStages(taskId);
+      assertPendingStagesEnv(this.store, latestTask, project, allStages, this.store.runs.listStageRuns(taskId));
       const unmet = unmetBlocks(this.store, taskId);
       if (unmet.length > 0) {
-        markWaiting(this.store, task, unmet, this.stamp(), task.current_stage_id ?? undefined);
+        markWaiting(this.store, latestTask, unmet, this.stamp(), latestTask.current_stage_id ?? undefined);
         return null;
       }
-      const stage = selectPendingStage(task.current_stage_id, this.store.workflow.listTaskStages(taskId));
-      if (stage?.kind === "agent" && !this.flows.agentReuse.reusesExistingWorkspace(task, stage)) {
-        const project = this.store.tasks.getProject(task.project_id);
-        if (project) {
-          const gaps = stageEnvGaps(stage, project);
-          if (gaps.length > 0) {
-            const copy = stageEnvMissingText(gaps);
-            const params = { fields: stageEnvMissingFields(gaps) };
-            const error = new HttpError(400, "stage_env_missing", copy.zh, renderErrorHint("workflow.stage_env_missing", "zh", params), copy.en);
-            error.errorKey = "workflow.stage_env_missing";
-            error.errorParams = params;
-            throw error;
-          }
-        }
-      }
+      const stage = selectPendingStage(latestTask.current_stage_id, allStages);
       return stage ? this.flows.scheduling.prepareStageInTx(taskId, stage.id, actor) : null;
     });
     if (options?.deferRemote) {

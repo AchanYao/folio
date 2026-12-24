@@ -16,6 +16,7 @@ import { assertRoleIdsExist } from "../roles.js";
 import { effectiveWorktreeEnabled } from "../project-fields.js";
 import { sameEndpoint } from "./ports/paseo-helpers.js";
 import { workspaceOriginCwd } from "./workflow-archive.js";
+import { assertPatchNoNewStageEnvGaps, type StageEnvLike } from "./stage-env-validation.js";
 import { isTaskClosed } from "./task-closure.js";
 
 const OPEN_RUNS: Record<string, true> = { starting: true, running: true, waiting_human: true, waiting_timer: true, awaiting_delivery: true };
@@ -143,6 +144,14 @@ export function tryCompileWorkflowPatch(store: FolioStore, taskId: string, ops: 
   if (workspace) return { ok: false, issue: workspace };
   const schedule = built.stages.map((stage) => delayScheduleIssue(stage)).find((item) => item != null);
   if (schedule) return { ok: false, issue: schedule };
+  assertPatchNoNewStageEnvGaps(
+    store,
+    task,
+    project,
+    stages,
+    built.stages.map((stage, position) => envStageFromMutable(stage, position)),
+    runs,
+  );
   const summary = summarize(stages, built.stages, built.policy, task);
   const dirty = summary.updatedStages.length > 0 || summary.insertedStages.length > 0 || summary.removedStages.length > 0 || summary.reordered || summary.policies.length > 0
     || built.stages.some((stage) => stage.origin && stage.origin.default_reject_position !== stage.config.default_reject_position);
@@ -611,6 +620,25 @@ function delayScheduleIssue(stage: MutableStage): PatchIssue | null {
     }
   }
   return null;
+}
+
+function envStageFromMutable(stage: MutableStage, position: number): StageEnvLike {
+  const stringOrNull = (value: string | number | null) => (typeof value === "string" ? value : null);
+  return {
+    id: stage.id,
+    position,
+    name: String(stage.config.name ?? ""),
+    kind: String(stage.config.kind),
+    status: stage.status,
+    connection_id: stringOrNull(stage.config.connection_id),
+    cwd: stringOrNull(stage.config.cwd),
+    provider: stringOrNull(stage.config.provider),
+    mode_id: stringOrNull(stage.config.mode_id),
+    thinking_option_id: stringOrNull(stage.config.thinking_option_id),
+    model_candidates_json: typeof stage.config.model_candidates_json === "string" ? stage.config.model_candidates_json : "[]",
+    isolate_workspace: stage.config.isolate_workspace === 1 ? 1 : 0,
+    carried_workspace_run_id: stage.origin?.carried_workspace_run_id ?? null,
+  };
 }
 
 function textOrNull(value: string | number | null): string | null {
