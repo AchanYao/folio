@@ -171,10 +171,23 @@ export function buildWaitRows(
   };
 }
 
-export function presentStageWait(store: FolioStore, wait: StageWaitRow): StageWaitDto {
-  const conditions = store.workflow.stageWaitConditions(wait.id).map((row) => {
-    const blockedReason = conditionBlockedReason(store, row);
-    return toConditionDto(store, row, blockedReason);
+export type StageWaitLookup = {
+  getTask(taskId: string): Pick<TaskRow, "id" | "title" | "status" | "workflow_state"> | null;
+  getTaskStage(stageId: string): Pick<TaskStageRow, "id" | "task_id" | "name" | "archived_at"> | null;
+  getActiveTaskStage(stageId: string): Pick<TaskStageRow, "id" | "task_id" | "name" | "archived_at"> | null;
+  getActiveWait(taskId: string): StageWaitRow | null;
+  getConditions(waitId: string): StageWaitConditionRow[];
+};
+
+export function presentStageWait(
+  store: FolioStore,
+  wait: StageWaitRow,
+  lookup?: Partial<StageWaitLookup>,
+): StageWaitDto {
+  const rows = lookup?.getConditions ? lookup.getConditions(wait.id) : store.workflow.stageWaitConditions(wait.id);
+  const conditions = rows.map((row) => {
+    const blockedReason = conditionBlockedReason(store, row, lookup);
+    return toConditionDto(store, row, blockedReason, lookup);
   });
   return {
     id: wait.id,
@@ -184,10 +197,14 @@ export function presentStageWait(store: FolioStore, wait: StageWaitRow): StageWa
   };
 }
 
-export function blockedStageWait(store: FolioStore, taskId: string): StageWaitDto | null {
-  const wait = store.workflow.activeStageWait(taskId);
+export function blockedStageWait(
+  store: FolioStore,
+  taskId: string,
+  lookup?: Partial<StageWaitLookup>,
+): StageWaitDto | null {
+  const wait = lookup?.getActiveWait ? lookup.getActiveWait(taskId) : store.workflow.activeStageWait(taskId);
   if (!wait) return null;
-  const presented = presentStageWait(store, wait);
+  const presented = presentStageWait(store, wait, lookup);
   return presented.blocked ? presented : null;
 }
 
@@ -212,21 +229,34 @@ export function waitResumeText(store: FolioStore, runId: string): string | null 
   ].filter(Boolean).join("\n");
 }
 
-function conditionBlockedReason(store: FolioStore, row: StageWaitConditionRow): StageWaitBlockedReason | null {
+function conditionBlockedReason(
+  store: FolioStore,
+  row: StageWaitConditionRow,
+  lookup?: Partial<StageWaitLookup>,
+): StageWaitBlockedReason | null {
   if (row.satisfied_at) return null;
-  const target = store.tasks.getTask(row.target_task_id);
+  const target = lookup?.getTask ? lookup.getTask(row.target_task_id) : store.tasks.getTask(row.target_task_id);
   if (!target) return "target_deleted";
   if (row.event_type === "task.terminal") return null;
   if (row.event_type === "task.closed") return workflowAlreadyDone(target) ? "target_done" : null;
   if (isTaskClosed(target)) return "target_closed";
   if (!row.target_stage_id) return null;
-  const stage = store.workflow.getActiveTaskStage(row.target_stage_id);
+  const stage = lookup?.getActiveTaskStage
+    ? lookup.getActiveTaskStage(row.target_stage_id)
+    : store.workflow.getActiveTaskStage(row.target_stage_id);
   return !stage || stage.task_id !== target.id ? "stage_missing" : null;
 }
 
-function toConditionDto(store: FolioStore, row: StageWaitConditionRow, blockedReason: StageWaitBlockedReason | null): StageWaitDto["conditions"][number] {
-  const target = store.tasks.getTask(row.target_task_id);
-  const stage = row.target_stage_id ? store.workflow.getTaskStage(row.target_stage_id) : null;
+function toConditionDto(
+  store: FolioStore,
+  row: StageWaitConditionRow,
+  blockedReason: StageWaitBlockedReason | null,
+  lookup?: Partial<StageWaitLookup>,
+): StageWaitDto["conditions"][number] {
+  const target = lookup?.getTask ? lookup.getTask(row.target_task_id) : store.tasks.getTask(row.target_task_id);
+  const stage = row.target_stage_id
+    ? (lookup?.getTaskStage ? lookup.getTaskStage(row.target_stage_id) : store.workflow.getTaskStage(row.target_stage_id))
+    : null;
   const summary = parseSummary(row.summary_json);
   const storedTitle = row.target_title.trim();
   const isTerminal = row.event_type === "task.terminal";

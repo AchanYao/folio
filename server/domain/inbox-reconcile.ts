@@ -1,5 +1,12 @@
 import type { FolioStore } from "../store/index.js";
-import { evaluateTaskInbox, evaluateTaskInboxForRow } from "./inbox.js";
+import type { InboxTaskRow } from "../store/inbox-queries.js";
+import type { InboxNotificationStateRow } from "../store/outbound-webhooks.js";
+import {
+  evaluateTaskInbox,
+  evaluateTaskInboxForRow,
+  evaluateTasksInboxBatch,
+  type EvaluatedTaskInbox,
+} from "./inbox.js";
 
 export const INBOX_LEDGER_SEEDED_SETTING = "inbox_event_ledger_seeded";
 
@@ -12,23 +19,155 @@ export function seedInboxNotificationLedgerIfNeeded(store: FolioStore, nowIso = 
   if (store.settings.getSetting(INBOX_LEDGER_SEEDED_SETTING) === "1") return false;
   return store.transaction(() => {
     if (store.settings.getSetting(INBOX_LEDGER_SEEDED_SETTING) === "1") return false;
-    for (const task of store.tasks.listTasks({})) {
-      const evaluated = evaluateTaskInboxForRow(store, task);
-      if (!evaluated) {
-        store.outboundWebhooks.deleteInboxState(task.id);
-        continue;
+    if (store.inbox) {
+      const activeTasks = store.inbox.listActiveTasksForInbox();
+      const evaluatedById = evaluateTasksInboxBatch(store, activeTasks);
+      for (const taskId of store.outboundWebhooks.listInboxStateTaskIds()) {
+        if (!evaluatedById.has(taskId)) {
+          store.outboundWebhooks.deleteInboxState(taskId);
+        }
       }
-      store.outboundWebhooks.upsertInboxState({
-        task_id: task.id,
-        reason: evaluated.chosen.reason,
-        run_id: evaluated.currentRun?.id ?? null,
-        cycle_key: evaluated.cycleKey,
-        updated_at: nowIso,
-      });
+      for (const [taskId, evaluated] of evaluatedById) {
+        store.outboundWebhooks.upsertInboxState({
+          task_id: taskId,
+          reason: evaluated.chosen.reason,
+          run_id: evaluated.currentRun?.id ?? null,
+          cycle_key: evaluated.cycleKey,
+          updated_at: nowIso,
+        });
+      }
+    } else {
+      for (const task of store.tasks.listTasks({})) {
+        const evaluated = evaluateTaskInboxForRow(store, task);
+        if (!evaluated) {
+          store.outboundWebhooks.deleteInboxState(task.id);
+          continue;
+        }
+        store.outboundWebhooks.upsertInboxState({
+          task_id: task.id,
+          reason: evaluated.chosen.reason,
+          run_id: evaluated.currentRun?.id ?? null,
+          cycle_key: evaluated.cycleKey,
+          updated_at: nowIso,
+        });
+      }
     }
     store.settings.setSetting(INBOX_LEDGER_SEEDED_SETTING, "1");
     return true;
   });
+}
+
+function applyReconciliationOutcome(
+  store: FolioStore,
+  taskId: string,
+  existing: InboxNotificationStateRow | null,
+  evaluated: EvaluatedTaskInbox | null,
+  nowIso: string,
+): void {
+  if (!evaluated) {
+    if (existing) {
+      store.outboundWebhooks.deleteInboxState(taskId);
+      store.noteTaskChange?.(taskId);
+    }
+    return;
+  }
+  const nextReason = evaluated.chosen.reason;
+  const nextCycleKey = evaluated.cycleKey;
+  const nextRunId = evaluated.currentRun?.id ?? null;
+  if (existing && existing.reason === nextReason && existing.cycle_key === nextCycleKey && existing.run_id === nextRunId) {
+    return;
+  }
+  store.outboundWebhooks.upsertInboxState({
+    task_id: taskId,
+    reason: nextReason,
+    run_id: nextRunId,
+    cycle_key: nextCycleKey,
+    updated_at: nowIso,
+  });
+  store.noteTaskChange?.(taskId);
+  if (existing && existing.reason === nextReason && existing.cycle_key === nextCycleKey) {
+    return;
+  }
+  // E2 mutual exclusion: `stage_timeout` is recorded in ledger for transition
+  // tracking, but notifications are emitted solely by `stage.timeout_escalated`.
+  if (nextReason === "stage_timeout") return;
+  store.workflow.appendTaskEvent({
+    type: "inbox.entered",
+    taskId,
+    projectId: evaluated.task.project_id,
+    stageId: evaluated.stage?.id ?? evaluated.task.current_stage_id ?? null,
+    stageRunId: evaluated.currentRun?.id ?? null,
+    at: nowIso,
+    payload: {
+      reason: nextReason,
+      previousReason: existing?.reason ?? null,
+      stageName: evaluated.stage?.name ?? null,
+      stageKind: evaluated.stage?.kind ?? null,
+      waitingActor: evaluated.waitingActor,
+      detail: evaluated.chosen.detail.en.slice(0, 300),
+    },
+  });
+}
+
+function reconcileScopedInboxTasks(
+  store: FolioStore,
+  taskIds: Iterable<string>,
+  options: { includeDependents?: boolean; now?: string; seededTasksById?: ReadonlyMap<string, InboxTaskRow> },
+): void {
+  if (!store.outboundWebhooks) return;
+  const initial = [...new Set(taskIds)].filter(Boolean);
+  if (initial.length === 0) return;
+  const nowIso = options.now ?? new Date().toISOString();
+  const run = () => {
+    const scope = new Set(initial);
+    if (options.includeDependents) {
+      for (const dependentId of store.outboundWebhooks.collectDownstreamAndWaiterTaskIds(initial)) {
+        scope.add(dependentId);
+      }
+    }
+    if (scope.size > 1 && store.inbox) {
+      const scopeIds = [...scope];
+      const existingById = store.inbox.listInboxStatesByTaskIds(scopeIds);
+      const tasksById = new Map<string, InboxTaskRow>(options.seededTasksById);
+      const missingTaskIds = scopeIds.filter((id) => !tasksById.has(id));
+      if (missingTaskIds.length > 0) {
+        for (const [id, row] of store.inbox.listTasksByIds(missingTaskIds)) {
+          tasksById.set(id, row);
+        }
+      }
+      const presentTasks = scopeIds
+        .map((id) => tasksById.get(id))
+        .filter((row): row is InboxTaskRow => row !== undefined);
+      const evaluatedById = evaluateTasksInboxBatch(store, presentTasks, {
+        knownTasksById: tasksById,
+        includeStage: true,
+      });
+      for (const taskId of scopeIds) {
+        applyReconciliationOutcome(
+          store,
+          taskId,
+          existingById.get(taskId) ?? null,
+          evaluatedById.get(taskId) ?? null,
+          nowIso,
+        );
+      }
+      return;
+    }
+    for (const taskId of scope) {
+      applyReconciliationOutcome(
+        store,
+        taskId,
+        store.outboundWebhooks.getInboxState(taskId),
+        evaluateTaskInbox(store, taskId),
+        nowIso,
+      );
+    }
+  };
+  if (store.db?.inTransaction) {
+    run();
+  } else {
+    store.transaction(run);
+  }
 }
 
 /**
@@ -43,70 +182,7 @@ export function reconcileInboxNotificationTasks(
   taskIds: Iterable<string>,
   options?: { includeDependents?: boolean; now?: string },
 ): void {
-  if (!store.outboundWebhooks) return;
-  const initial = [...new Set(taskIds)].filter(Boolean);
-  if (initial.length === 0) return;
-  const nowIso = options?.now ?? new Date().toISOString();
-  const run = () => {
-    const scope = new Set(initial);
-    if (options?.includeDependents) {
-      for (const dependentId of store.outboundWebhooks.collectDownstreamAndWaiterTaskIds(initial)) {
-        scope.add(dependentId);
-      }
-    }
-    for (const taskId of scope) {
-      const existing = store.outboundWebhooks.getInboxState(taskId);
-      const evaluated = evaluateTaskInbox(store, taskId);
-      if (!evaluated) {
-        if (existing) {
-          store.outboundWebhooks.deleteInboxState(taskId);
-          store.noteTaskChange?.(taskId);
-        }
-        continue;
-      }
-      const nextReason = evaluated.chosen.reason;
-      const nextCycleKey = evaluated.cycleKey;
-      const nextRunId = evaluated.currentRun?.id ?? null;
-      if (existing && existing.reason === nextReason && existing.cycle_key === nextCycleKey && existing.run_id === nextRunId) {
-        continue;
-      }
-      store.outboundWebhooks.upsertInboxState({
-        task_id: taskId,
-        reason: nextReason,
-        run_id: nextRunId,
-        cycle_key: nextCycleKey,
-        updated_at: nowIso,
-      });
-      store.noteTaskChange?.(taskId);
-      if (existing && existing.reason === nextReason && existing.cycle_key === nextCycleKey) {
-        continue;
-      }
-      // E2 mutual exclusion: `stage_timeout` is recorded in ledger for transition
-      // tracking, but notifications are emitted solely by `stage.timeout_escalated`.
-      if (nextReason === "stage_timeout") continue;
-      store.workflow.appendTaskEvent({
-        type: "inbox.entered",
-        taskId,
-        projectId: evaluated.task.project_id,
-        stageId: evaluated.stage?.id ?? evaluated.task.current_stage_id ?? null,
-        stageRunId: evaluated.currentRun?.id ?? null,
-        at: nowIso,
-        payload: {
-          reason: nextReason,
-          previousReason: existing?.reason ?? null,
-          stageName: evaluated.stage?.name ?? null,
-          stageKind: evaluated.stage?.kind ?? null,
-          waitingActor: evaluated.waitingActor,
-          detail: evaluated.chosen.detail.en.slice(0, 300),
-        },
-      });
-    }
-  };
-  if (store.db?.inTransaction) {
-    run();
-  } else {
-    store.transaction(run);
-  }
+  reconcileScopedInboxTasks(store, taskIds, options ?? {});
 }
 
 /**
@@ -116,6 +192,18 @@ export function reconcileAllInboxNotifications(store: FolioStore, nowIso = new D
   seedInboxNotificationLedgerIfNeeded(store, nowIso);
   store.transaction(() => {
     const allIds = new Set<string>(store.outboundWebhooks.listInboxStateTaskIds());
+    if (store.inbox) {
+      const activeTasks = store.inbox.listActiveTasksForInbox();
+      const activeById = new Map<string, InboxTaskRow>();
+      for (const task of activeTasks) {
+        activeById.set(task.id, task);
+        allIds.add(task.id);
+      }
+      if (allIds.size > 0) {
+        reconcileScopedInboxTasks(store, allIds, { now: nowIso, seededTasksById: activeById });
+      }
+      return;
+    }
     for (const task of store.tasks.listTasks({})) {
       allIds.add(task.id);
     }

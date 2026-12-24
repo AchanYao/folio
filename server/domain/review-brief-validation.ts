@@ -636,10 +636,20 @@ function stageMeta(store: FolioStore, stageId: string | null): { stageName: stri
   return stage ? { stageName: stage.name, stagePosition: stage.position } : { stageName: null, stagePosition: null };
 }
 
-export function presentBriefSummary(store: FolioStore, row: ReviewBriefRow): ReviewBriefSummaryDto {
-  const latest = store.reviewBriefs.getRevision(row.id, row.latest_rev);
-  const counts = store.reviewBriefs.countAnnotations(row.id);
-  const { stageName, stagePosition } = stageMeta(store, row.task_stage_id);
+export type BriefSummaryPrefetch = {
+  latest: Pick<ReviewBriefRevisionRow, "title" | "bottom_line" | "decisions_json"> | null;
+  counts: { open: number; total: number };
+  stageMeta: { stageName: string | null; stagePosition: number | null };
+};
+
+export function presentBriefSummary(
+  store: FolioStore,
+  row: ReviewBriefRow,
+  prefetched?: BriefSummaryPrefetch,
+): ReviewBriefSummaryDto {
+  const latest = prefetched ? prefetched.latest : store.reviewBriefs.getRevision(row.id, row.latest_rev);
+  const counts = prefetched ? prefetched.counts : store.reviewBriefs.countAnnotations(row.id);
+  const { stageName, stagePosition } = prefetched ? prefetched.stageMeta : stageMeta(store, row.task_stage_id);
   const decisions = latest ? parseDecisionsJson(latest.decisions_json) : [];
   return {
     id: row.id,

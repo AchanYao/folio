@@ -5,9 +5,21 @@ import { TASK_PRIORITY_RANK } from "@shared/dto/task.js";
 import type { PaseoSessionFailure, StageWaitConditionDto } from "@shared/dto/workflow.js";
 import { isTaskPriority, type TaskStatus } from "@shared/vocab.js";
 import type { FolioStore } from "../store/index.js";
-import type { TaskStageRow } from "../store/workflow.js";
-import type { StageRunRow } from "../store/stage-runs.js";
-import type { DispatchRow, TaskRow } from "../store/tasks.js";
+import type {
+  InboxDispatchRow,
+  InboxRunRow,
+  InboxStageRow,
+  InboxTaskRow,
+} from "../store/inbox-queries.js";
+import type { ReviewBriefRow } from "../store/review-briefs.js";
+import type { TaskRow } from "../store/tasks.js";
+import {
+  createInboxBatchContext,
+  ensureCurrentStagesLoaded,
+  preloadInboxEnrichment,
+  type InboxReadLookup,
+  type InboxTaskLike,
+} from "./inbox-batch.js";
 import { closedUpstreamTasks, CREATE_RETRY_EXHAUSTED, humanAcceptanceAction, isBlockSatisfied, observedPermissions, UNRECONCILED_SPAWN_KIND, UNRECONCILED_UNKNOWN_OUTCOME_BODY, UNRECONCILED_UNSUPPORTED_BODY } from "./workflow/rules.js";
 import { blockedStageWait } from "./stage-waits.js";
 import { isTaskClosed } from "./task-closure.js";
@@ -112,16 +124,54 @@ type InboxCore = {
 };
 
 export type EvaluatedTaskInbox = {
-  task: TaskRow;
+  task: InboxTaskLike;
   chosen: InboxCore;
-  currentRun: StageRunRow | null;
-  dispatches: DispatchRow[];
-  upstreams: TaskRow[];
+  currentRun: InboxRunRow | null;
+  dispatches: InboxDispatchRow[];
+  upstreams: InboxTaskLike[];
   rejectRisk: InboxRejectRiskDto;
-  stage: TaskStageRow | null;
+  stage: InboxStageRow | null;
   waitingActor: InboxWaitingActorDto;
   cycleKey: string;
+  pendingBrief: ReviewBriefRow | null;
 };
+
+function createSingleRowLookup(store: FolioStore): InboxReadLookup {
+  return {
+    getDispatches: (taskId) => store.tasks.listDispatches(taskId),
+    getRun: (runId) => store.runs.getStageRun(runId) as InboxRunRow | null,
+    getIncomingBlockLinks: (taskId) =>
+      typeof store.tasks?.listTaskLinks === "function" ? store.tasks.listTaskLinks(taskId) : [],
+    getOutgoingBlockLinks: (taskId) =>
+      typeof store.tasks?.listTaskLinks === "function" ? store.tasks.listTaskLinks(taskId) : [],
+    getTask: (taskId) => (typeof store.tasks?.getTask === "function" ? store.tasks.getTask(taskId) : null),
+    getTaskStage: (stageId) =>
+      typeof store.workflow.getTaskStage === "function" ? store.workflow.getTaskStage(stageId) : null,
+    getActiveTaskStage: (stageId) =>
+      typeof store.workflow.getActiveTaskStage === "function" ? store.workflow.getActiveTaskStage(stageId) : null,
+    getActiveTaskStages: (taskId) => store.workflow.listTaskStages(taskId),
+    getActiveStageWait: (taskId) =>
+      typeof store.workflow.activeStageWait === "function" ? store.workflow.activeStageWait(taskId) : null,
+    getStageWaitConditions: (waitId) => store.workflow.stageWaitConditions(waitId),
+    getObservedPermissions: (run) => observedPermissions(store, run as Parameters<typeof observedPermissions>[1]),
+    getPendingBrief: (taskId, taskStageId) => store.reviewBriefs?.getPendingBriefForTask(taskId, taskStageId) ?? null,
+    getBlockingBrief: (taskId, taskStageId) => store.reviewBriefs?.getBlockingBriefForTask(taskId, taskStageId) ?? null,
+    getUnreconciledBody: (taskId) =>
+      (store.collaboration?.listActivity?.(taskId) ?? []).find((row) => row.kind === UNRECONCILED_SPAWN_KIND)?.body ?? "",
+    getActivityTimes: (taskId) => store.collaboration?.listActivity?.(taskId) ?? [],
+    getBriefSummaryPrefetch: () => undefined,
+    isSetupProposalOpen: () => false,
+    stageWaitLookup: {},
+    isBlockSatisfied: (link) => isBlockSatisfied(store, link),
+    isDeliveredFinalAcceptance: (task, stages) =>
+      humanAcceptanceAction(
+        store,
+        task as TaskRow,
+        stages as Parameters<typeof humanAcceptanceAction>[2],
+        null,
+      )?.kind === "accept_task",
+  };
+}
 
 export function evaluateTaskInbox(store: FolioStore, taskId: string): EvaluatedTaskInbox | null {
   const task = store.tasks.getTask(taskId);
@@ -129,17 +179,72 @@ export function evaluateTaskInbox(store: FolioStore, taskId: string): EvaluatedT
   return evaluateTaskInboxForRow(store, task);
 }
 
-export function evaluateTaskInboxForRow(store: FolioStore, task: TaskRow): EvaluatedTaskInbox | null {
+export function evaluateTasksInboxBatch(
+  store: FolioStore,
+  tasks: readonly InboxTaskRow[],
+  options?: { knownTasksById?: ReadonlyMap<string, InboxTaskRow>; includeStage?: boolean },
+): Map<string, EvaluatedTaskInbox> {
+  const results = new Map<string, EvaluatedTaskInbox>();
+  const active = tasks.filter((task) => task.status !== "done" && !isTaskClosed(task));
+  if (active.length === 0) return results;
+  const ctx = createInboxBatchContext(store, active, options?.knownTasksById);
+  const hitTasks: InboxTaskRow[] = [];
+  for (const task of active) {
+    const evaluated = evaluateTaskInboxWithLookup(store, task, ctx.lookup, false);
+    if (evaluated) {
+      results.set(task.id, evaluated);
+      hitTasks.push(task);
+    }
+  }
+  if (options?.includeStage && hitTasks.length > 0) {
+    ensureCurrentStagesLoaded(store, ctx, hitTasks);
+    for (const evaluated of results.values()) {
+      const stage = evaluated.task.current_stage_id
+        ? ctx.stagesById.get(evaluated.task.current_stage_id) ?? null
+        : null;
+      const dispatch = oldestWaitingDispatch(evaluated.chosen.reason, evaluated.dispatches);
+      evaluated.stage = stage;
+      evaluated.waitingActor = waitingActor(evaluated.currentRun, stage, dispatch);
+    }
+  }
+  return results;
+}
+
+export function evaluateTaskInboxForRow(store: FolioStore, task: TaskRow | InboxTaskRow): EvaluatedTaskInbox | null {
   if (task.status === "done" || isTaskClosed(task)) return null;
-  const dispatches = store.tasks.listDispatches(task.id);
-  const currentRun = task.current_run_id ? store.runs.getStageRun(task.current_run_id) : null;
+  return evaluateTaskInboxWithLookup(store, task, createSingleRowLookup(store), true, true);
+}
+
+function evaluateTaskInboxWithLookup(
+  store: FolioStore,
+  task: InboxTaskLike,
+  lookup: InboxReadLookup,
+  includeStage: boolean,
+  singleRow = false,
+): EvaluatedTaskInbox | null {
+  if (task.status === "done" || isTaskClosed(task)) return null;
+  const dispatches = lookup.getDispatches(task.id);
+  const currentRun = task.current_run_id ? lookup.getRun(task.current_run_id) : null;
   const unreachable = currentRun != null
     && currentRun.paseo_unreachable_at != null
     && (currentRun.status === "starting" || currentRun.status === "running");
   const candidates: InboxCore[] = [];
-  const upstreams = task.workflow_state === "waiting_dependencies"
-    && typeof store.tasks?.listTaskLinks === "function" && typeof store.tasks?.getTask === "function"
-    ? closedUpstreamTasks(store, task.id) : [];
+  let upstreams: InboxTaskLike[] = [];
+  if (task.workflow_state === "waiting_dependencies") {
+    if (singleRow) {
+      upstreams = typeof store.tasks?.listTaskLinks === "function" && typeof store.tasks?.getTask === "function"
+        ? closedUpstreamTasks(store, task.id)
+        : [];
+    } else {
+      const sources = new Map<string, InboxTaskLike>();
+      for (const link of lookup.getIncomingBlockLinks(task.id)) {
+        if (link.target_task_id !== task.id || lookup.isBlockSatisfied(link)) continue;
+        const source = lookup.getTask(link.source_task_id);
+        if (source && isTaskClosed(source)) sources.set(source.id, source);
+      }
+      upstreams = [...sources.values()];
+    }
+  }
   if (upstreams.length > 0) {
     const upstreamIds = upstreams.map((t) => t.id).sort().join(",");
     candidates.push(item(task, "upstream_closed", {
@@ -147,8 +252,9 @@ export function evaluateTaskInboxForRow(store: FolioStore, task: TaskRow): Evalu
       en: `Upstream tasks ${upstreams.map(({ title }) => `“${title}”`).join(", ")} closed without satisfying the dependency. Remove or change the dependency, or close this task too.`,
     }, `upstream_closed|${upstreamIds}`));
   }
-  const waited = task.workflow_state === "waiting_dependencies" && typeof store.workflow.activeStageWait === "function"
-    ? blockedStageWait(store, task.id)
+  const waited = task.workflow_state === "waiting_dependencies"
+    && (singleRow ? typeof store.workflow.activeStageWait === "function" : true)
+    ? blockedStageWait(store, task.id, lookup.stageWaitLookup)
     : null;
   const blockedWaitConditions = waited?.conditions.filter((condition) => condition.blocked) ?? [];
   if (waited && blockedWaitConditions.length > 0) {
@@ -168,7 +274,7 @@ export function evaluateTaskInboxForRow(store: FolioStore, task: TaskRow): Evalu
       : PASEO_UNREACHABLE_DETAIL, `paseo_unreachable|${currentRun.id}|${currentRun.paseo_unreachable_at}`));
   }
   const workflowPermission = task.workflow_state === "blocked"
-    || (currentRun?.status === "running" && observedPermissions(store, currentRun).length > 0);
+    || (currentRun?.status === "running" && lookup.getObservedPermissions(currentRun).length > 0);
   const dispatchPermission = dispatches.some((row) => row.state === "permission");
   const permission = !unreachable && (dispatchPermission || workflowPermission);
   if (permission) {
@@ -184,7 +290,7 @@ export function evaluateTaskInboxForRow(store: FolioStore, task: TaskRow): Evalu
   if (!unreachable && !permission && task.workflow_state === "running" && currentRun?.kind === "agent"
     && currentRun.status === "running" && currentRun.auto_reject_parked !== 1 && currentRun.timeout_escalated_at
     && currentRun.task_stage_id === task.current_stage_id) {
-    const stage = store.workflow.getActiveTaskStage(currentRun.task_stage_id);
+    const stage = lookup.getActiveTaskStage(currentRun.task_stage_id);
     const escalationCount = currentRun.timeout_escalation_count ?? 0;
     candidates.push({ ...item(task, "stage_timeout", {
       "zh-CN": "阶段运行已超过设定阈值。Folio 未取消、重跑或通过。可去 Paseo 检查，也可继续等待或打回重派。",
@@ -235,7 +341,7 @@ export function evaluateTaskInboxForRow(store: FolioStore, task: TaskRow): Evalu
     && task.workflow_state === "awaiting_delivery"
     && currentRun?.status === "awaiting_delivery"
     && currentRun.runtime_interrupted_json != null;
-  const pendingBrief = store.reviewBriefs?.getPendingBriefForTask(task.id, task.current_stage_id) ?? null;
+  const pendingBrief = lookup.getPendingBrief(task.id, task.current_stage_id);
   if (executionError) {
     candidates.push(item(task, "execution_error", {
       "zh-CN": `执行报错：${currentRun.error}。${EXECUTION_ERROR_HELP["zh-CN"]}`,
@@ -281,7 +387,7 @@ export function evaluateTaskInboxForRow(store: FolioStore, task: TaskRow): Evalu
     && currentRun.unreconciled_nonce != null
     && currentRun.unreconciled_nonce === currentRun.spawn_nonce
   ) {
-    const reasonBody = (store.collaboration?.listActivity?.(task.id) ?? []).find((row) => row.kind === UNRECONCILED_SPAWN_KIND)?.body ?? "";
+    const reasonBody = lookup.getUnreconciledBody(task.id);
     const unreconciledDetail = reasonBody === UNRECONCILED_UNKNOWN_OUTCOME_BODY
       ? {
         "zh-CN": UNRECONCILED_UNKNOWN_OUTCOME_BODY,
@@ -308,11 +414,11 @@ export function evaluateTaskInboxForRow(store: FolioStore, task: TaskRow): Evalu
   candidates.sort((a, b) => RANK[a.reason] - RANK[b.reason]);
   const chosen = candidates[0];
   if (!chosen) return null;
-  const stage = task.current_stage_id
-    ? (typeof store.workflow.getTaskStage === "function"
-      ? store.workflow.getTaskStage(task.current_stage_id)
-      : (store.workflow.listTaskStages?.(task.id).find((item) => item.id === task.current_stage_id) ?? null))
-    : null;
+  let stage: InboxStageRow | null = null;
+  if (includeStage && task.current_stage_id) {
+    stage = lookup.getTaskStage(task.current_stage_id)
+      ?? (singleRow ? (store.workflow.listTaskStages?.(task.id).find((entry) => entry.id === task.current_stage_id) ?? null) : null);
+  }
   const dispatch = oldestWaitingDispatch(chosen.reason, dispatches);
   return {
     task,
@@ -324,6 +430,7 @@ export function evaluateTaskInboxForRow(store: FolioStore, task: TaskRow): Evalu
     stage,
     waitingActor: waitingActor(currentRun, stage, dispatch),
     cycleKey: chosen.cycleKey,
+    pendingBrief,
   };
 }
 
@@ -332,23 +439,49 @@ export function buildInbox(
   language?: FolioLanguage,
   options?: { includeTranslations?: boolean },
 ): InboxItemDto[] {
-  const items: InboxItemDto[] = [];
-  for (const task of store.tasks.listTasks({})) {
-    const evaluated = evaluateTaskInboxForRow(store, task);
-    if (evaluated) {
-      items.push(
-        enrich(
-          store,
-          evaluated.task,
-          evaluated.chosen,
-          evaluated.currentRun,
-          evaluated.dispatches,
-          evaluated.upstreams,
-          evaluated.rejectRisk,
-          language,
-          options?.includeTranslations !== false,
-        ),
-      );
+  const includeTranslations = options?.includeTranslations !== false;
+  let items: InboxItemDto[];
+  if (store.inbox) {
+    const activeTasks = store.inbox.listActiveTasksForInbox();
+    if (activeTasks.length === 0) return [];
+    const ctx = createInboxBatchContext(store, activeTasks);
+    const evaluatedItems: Array<EvaluatedTaskInbox & { task: InboxTaskRow }> = [];
+    for (const task of activeTasks) {
+      const evaluated = evaluateTaskInboxWithLookup(store, task, ctx.lookup, false);
+      if (evaluated) evaluatedItems.push({ ...evaluated, task });
+    }
+    if (evaluatedItems.length === 0) return [];
+    preloadInboxEnrichment(
+      store,
+      ctx,
+      evaluatedItems.map((evaluated) => {
+        const dispatch = oldestWaitingDispatch(evaluated.chosen.reason, evaluated.dispatches);
+        return {
+          task: evaluated.task,
+          reason: evaluated.chosen.reason,
+          run: evaluated.currentRun,
+          pendingBrief: evaluated.pendingBrief,
+          activityKinds: neededActivityKinds(
+            evaluated.chosen.reason,
+            evaluated.currentRun,
+            dispatch,
+            evaluated.pendingBrief?.updated_at ?? null,
+          ),
+          checkDeliveredFinal: evaluated.chosen.reason === "awaiting_review",
+        };
+      }),
+    );
+    items = evaluatedItems.map((evaluated) =>
+      enrich(store, evaluated, ctx.lookup, language, includeTranslations),
+    );
+  } else {
+    const lookup = createSingleRowLookup(store);
+    items = [];
+    for (const task of store.tasks.listTasks({})) {
+      const evaluated = evaluateTaskInboxWithLookup(store, task, lookup, false, true);
+      if (evaluated) {
+        items.push(enrich(store, evaluated, lookup, language, includeTranslations));
+      }
     }
   }
   return items.sort((a, b) => RANK[a.reason] - RANK[b.reason]
@@ -361,26 +494,56 @@ export function buildInbox(
     || compareId(a.taskId, b.taskId));
 }
 
+function neededActivityKinds(
+  reason: InboxReason,
+  run: InboxRunRow | null,
+  dispatch: InboxDispatchRow | null,
+  pendingBriefUpdatedAt: string | null,
+): string[] {
+  switch (reason) {
+    case "paseo_unreachable":
+    case "stage_timeout":
+    case "stage_wait_blocked":
+    case "upstream_closed":
+    case "workflow_failed":
+      return [];
+    case "permission":
+      return dispatch ? [] : ["permission"];
+    case "needs_check":
+      return dispatch ? [] : [UNRECONCILED_SPAWN_KIND];
+    case "execution_error":
+      return ["execution_error"];
+    case "runtime_interrupted":
+      return ["runtime_interrupted", "runtime_interrupted_resume_failed"];
+    case "awaiting_delivery":
+      return ["awaiting_delivery", "paseo_runtime_collected"];
+    case "blocked":
+      return ["human_blocked"];
+    case "awaiting_review":
+      if (pendingBriefUpdatedAt) return [];
+      if (run?.auto_reject_parked === 1) return ["auto_reject_limited"];
+      return ["awaiting_review", "stage_delivered"];
+  }
+}
+
 function enrich(
   store: FolioStore,
-  task: TaskRow,
-  chosen: InboxCore,
-  run: StageRunRow | null,
-  dispatches: DispatchRow[],
-  upstreams: TaskRow[],
-  rejectRisk: InboxRejectRiskDto,
+  evaluated: EvaluatedTaskInbox,
+  lookup: InboxReadLookup,
   language: FolioLanguage | undefined,
   includeTranslations: boolean,
 ): InboxItemDto {
-  const stages = store.workflow.listTaskStages(task.id);
+  const { task, chosen, currentRun: run, dispatches, upstreams, rejectRisk, pendingBrief } = evaluated;
+  const stages = lookup.getActiveTaskStages(task.id);
   const current = stages.find((stage) => stage.id === task.current_stage_id) ?? null;
   const unstaged = !task.template_id && stages.length === 0 && !run;
   const dispatch = oldestWaitingDispatch(chosen.reason, dispatches);
   const deliveredFinal = chosen.reason === "awaiting_review"
     && stages.at(-1)?.status === "delivered"
-    && humanAcceptanceAction(store, task, stages, null)?.kind === "accept_task";
-  const pendingBrief = store.reviewBriefs?.getPendingBriefForTask(task.id, task.current_stage_id) ?? null;
-  const briefSummary = pendingBrief ? presentBriefSummary(store, pendingBrief) : null;
+    && lookup.isDeliveredFinalAcceptance(task, stages);
+  const briefSummary = pendingBrief
+    ? presentBriefSummary(store, pendingBrief, lookup.getBriefSummaryPrefetch(pendingBrief))
+    : null;
   const detail = deliveredFinal
     ? { "zh-CN": "最后阶段已交付，等待人工验收。", en: "The final stage has been delivered and awaits human acceptance." }
     : chosen.detail;
@@ -401,23 +564,23 @@ function enrich(
     currentRunId: task.current_run_id,
     briefSummary,
     workflowState: task.workflow_state,
-    waitingSince: waitingStart(store, task, chosen.reason, run, current, dispatch, upstreams, unstaged, dispatches, pendingBrief?.updated_at ?? null),
-    ...blockedImpact(store, task.id),
+    waitingSince: waitingStart(lookup, task, chosen.reason, run, current, dispatch, upstreams, unstaged, dispatches, pendingBrief?.updated_at ?? null),
+    ...blockedImpact(lookup, task.id),
     rejectRisk,
     waitingActor: waitingActor(run, current, dispatch),
   };
 }
 
 function waitingStart(
-  store: FolioStore, task: TaskRow, reason: InboxReason, run: StageRunRow | null, stage: TaskStageRow | null,
-  dispatch: DispatchRow | null, upstreams: TaskRow[], unstaged: boolean, dispatches: DispatchRow[],
+  lookup: InboxReadLookup, task: InboxTaskLike, reason: InboxReason, run: InboxRunRow | null, stage: InboxStageRow | null,
+  dispatch: InboxDispatchRow | null, upstreams: InboxTaskLike[], unstaged: boolean, dispatches: InboxDispatchRow[],
   pendingBriefUpdatedAt: string | null = null,
 ): string {
   const activityAt = (kinds: string[], since?: string) => {
     const floor = since ? Date.parse(since) : -Infinity;
     let latest: string | undefined;
     let latestMs = -Infinity;
-    for (const row of store.collaboration?.listActivity?.(task.id) ?? []) {
+    for (const row of lookup.getActivityTimes(task.id)) {
       if (!kinds.includes(row.kind)) continue;
       const time = Date.parse(row.created_at);
       if (time >= floor && time > latestMs) {
@@ -431,7 +594,7 @@ function waitingStart(
   switch (reason) {
     case "paseo_unreachable": return run?.paseo_unreachable_at ?? runUpdate;
     case "stage_timeout": return run?.timeout_escalated_at ?? runUpdate;
-    case "stage_wait_blocked": return store.workflow.activeStageWait(task.id)?.updated_at ?? task.updated_at;
+    case "stage_wait_blocked": return lookup.getActiveStageWait(task.id)?.updated_at ?? task.updated_at;
     case "upstream_closed": {
       let earliest = task.updated_at;
       let earliestMs = Infinity;
@@ -471,9 +634,9 @@ function waitingStart(
   }
 }
 
-function oldestWaitingDispatch(reason: InboxReason, dispatches: DispatchRow[]): DispatchRow | null {
+function oldestWaitingDispatch(reason: InboxReason, dispatches: InboxDispatchRow[]): InboxDispatchRow | null {
   if (reason !== "permission" && reason !== "needs_check") return null;
-  let first: DispatchRow | null = null;
+  let first: InboxDispatchRow | null = null;
   for (const row of dispatches) {
     const matches = reason === "permission" ? row.state === "permission"
       : row.state === "unknown" || row.state === "timeout" || row.state === "error";
@@ -482,7 +645,7 @@ function oldestWaitingDispatch(reason: InboxReason, dispatches: DispatchRow[]): 
   return first;
 }
 
-function waitingActor(run: StageRunRow | null, stage: TaskStageRow | null, dispatch: DispatchRow | null): InboxWaitingActorDto {
+function waitingActor(run: InboxRunRow | null, stage: InboxStageRow | null, dispatch: InboxDispatchRow | null): InboxWaitingActorDto {
   const stageName = stage?.name.trim() || null;
   if (dispatch) return { kind: "dispatch_agent", label: dispatch.agent_title.trim() || null };
   const kind = stage?.kind ?? run?.kind;
@@ -491,7 +654,7 @@ function waitingActor(run: StageRunRow | null, stage: TaskStageRow | null, dispa
   return { kind: "system", label: stageName };
 }
 
-function getRejectRisk(task: TaskRow, run: StageRunRow | null): InboxRejectRiskDto {
+function getRejectRisk(task: InboxTaskLike, run: InboxRunRow | null): InboxRejectRiskDto {
   const count = task.auto_reject_count;
   const softLimit = task.max_rejects;
   const hardLimit = rejectHardLimit(softLimit);
@@ -501,20 +664,18 @@ function getRejectRisk(task: TaskRow, run: StageRunRow | null): InboxRejectRiskD
   return { count, softLimit, hardLimit, parked, level };
 }
 
-function blockedImpact(store: FolioStore, taskId: string): Pick<InboxItemDto, "blockedDependentsCount" | "blockedDependents"> {
-  const targets = new Map<string, { task: TaskRow; unlockStageId: string | null }>();
-  if (typeof store.tasks?.getTask === "function") {
-    for (const link of store.tasks.listTaskLinks?.(taskId) ?? []) {
-      if (link.source_task_id !== taskId || link.relation !== "blocks" || targets.has(link.target_task_id) || isBlockSatisfied(store, link)) continue;
-      const task = store.tasks.getTask(link.target_task_id);
-      if (!task || task.status === "done" || isTaskClosed(task)) continue;
-      targets.set(task.id, { task, unlockStageId: link.unlock_stage_id });
-    }
+function blockedImpact(lookup: InboxReadLookup, taskId: string): Pick<InboxItemDto, "blockedDependentsCount" | "blockedDependents"> {
+  const targets = new Map<string, { task: InboxTaskLike; unlockStageId: string | null }>();
+  for (const link of lookup.getOutgoingBlockLinks(taskId)) {
+    if (link.source_task_id !== taskId || link.relation !== "blocks" || targets.has(link.target_task_id) || lookup.isBlockSatisfied(link)) continue;
+    const task = lookup.getTask(link.target_task_id);
+    if (!task || task.status === "done" || isTaskClosed(task)) continue;
+    targets.set(task.id, { task, unlockStageId: link.unlock_stage_id });
   }
   const blockedDependents = [...targets.values()]
     .sort((a, b) => timeOrLast(a.task.created_at) - timeOrLast(b.task.created_at) || compareId(a.task.id, b.task.id))
     .slice(0, 3)
-    .map(({ task, unlockStageId }) => ({ taskId: task.id, title: task.title, unlockStageName: unlockStageId ? store.workflow.getTaskStage?.(unlockStageId)?.name ?? null : null }));
+    .map(({ task, unlockStageId }) => ({ taskId: task.id, title: task.title, unlockStageName: unlockStageId ? lookup.getTaskStage(unlockStageId)?.name ?? null : null }));
   return { blockedDependentsCount: targets.size, blockedDependents };
 }
 

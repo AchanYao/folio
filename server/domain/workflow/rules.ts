@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import type { SetupProposalStatus } from "@shared/vocab.js";
 import type { StageConcurrencyFields } from "@shared/stage-concurrency.js";
 import type { AcceptanceAction } from "@shared/dto/task.js";
 import type { ModelCandidate } from "@shared/dto/connection.js";
@@ -70,9 +71,12 @@ export function workspaceLost(reason: string): boolean {
   return /(?:workspace|worktree).*?(?:not found|not active|archived|missing|unavailable|no available directory|does not exist)|(?:工作区|工作树).*(?:不存在|已归档|不可用)/i.test(reason);
 }
 
-function setupProposalStillOpen(store: FolioStore, taskId: string): boolean {
-  const status = store.setupProposals.latestSetupProposal(taskId)?.status;
+export function isSetupProposalOpenStatus(status: SetupProposalStatus | null | undefined): boolean {
   return status === "pending_confirmation" || status === "partial_failed" || status === "applying";
+}
+
+function setupProposalStillOpen(store: FolioStore, taskId: string): boolean {
+  return isSetupProposalOpenStatus(store.setupProposals.latestSetupProposal(taskId)?.status);
 }
 
 export function assertSetupProposalSettled(store: FolioStore, taskId: string): void {
@@ -142,7 +146,7 @@ export function humanAcceptanceAction(
     : { kind: "accept_task", stageId: close.stage.id, expectedRunId: task.current_run_id ?? null };
 }
 
-export function workflowAlreadyDone(task: TaskRow): boolean {
+export function workflowAlreadyDone(task: Pick<TaskRow, "status" | "workflow_state">): boolean {
   return task.status === "done" || task.workflow_state === "completed";
 }
 
@@ -179,7 +183,11 @@ export function resolveWorkflowClose(
   return { kind: "ready", stage: last, run };
 }
 
-export function workflowCloseBlocked(store: FolioStore, task: TaskRow, openRun?: StageRunRow): boolean {
+export function workflowCloseBlocked(
+  store: FolioStore,
+  task: Pick<TaskRow, "status" | "workflow_state">,
+  openRun?: StageRunRow,
+): boolean {
   return Boolean(openRun?.paseo_unreachable_at) || task.status === "blocked"
     || task.workflow_state === "blocked"
     || task.workflow_state === "failed"
@@ -190,14 +198,10 @@ export function ownUnreachableRun(run: StageRunRow, actor?: WorkflowActor): bool
   return Boolean(run.paseo_unreachable_at && actor?.kind === "agent" && actor.stageRunId === run.id && actor.tokenId && !actor.allowWorkflowAdmin);
 }
 
-export function observedPermissions(store: FolioStore, run: StageRunRow): string[] {
-  if (!run.connection_id || !run.paseo_agent_id) return [];
-  if (!sameEndpoint(run, store.connections.getConnection(run.connection_id))) return [];
-  const row = store.connections.getObservation(run.connection_id, run.paseo_agent_id);
-  if (!row) return [];
+export function parsePendingPermissionTitles(payloadJson: string): string[] {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(row.payload_json);
+    parsed = JSON.parse(payloadJson);
   } catch {
     return [];
   }
@@ -214,6 +218,14 @@ export function observedPermissions(store: FolioStore, run: StageRunRow): string
   return titles;
 }
 
+export function observedPermissions(store: FolioStore, run: StageRunRow): string[] {
+  if (!run.connection_id || !run.paseo_agent_id) return [];
+  if (!sameEndpoint(run, store.connections.getConnection(run.connection_id))) return [];
+  const row = store.connections.getObservation(run.connection_id, run.paseo_agent_id);
+  if (!row) return [];
+  return parsePendingPermissionTitles(row.payload_json);
+}
+
 type StageWakeInput = {
   delay_seconds: number | null;
   wait_until: string | null;
@@ -228,13 +240,18 @@ export function computeStageWakeAt(stage: StageWakeInput, nowDate: Date): string
   throw new Error("定时阶段缺少等待配置。");
 }
 
-export function isBlockSatisfied(store: FolioStore, link: TaskLinkRow): boolean {
+export type BlockSatisfiedLookup = {
+  getTask(taskId: string): Pick<TaskRow, "id" | "status"> | null;
+  getActiveTaskStage(stageId: string): Pick<TaskStageRow, "id" | "task_id" | "status" | "archived_at"> | null;
+};
+
+export function isBlockSatisfied(store: FolioStore, link: TaskLinkRow, lookup?: BlockSatisfiedLookup): boolean {
   if (link.relation !== "blocks") return true;
-  const source = store.tasks.getTask(link.source_task_id);
+  const source = lookup ? lookup.getTask(link.source_task_id) : store.tasks.getTask(link.source_task_id);
   if (!source) return true;
   if (source.status === "done") return true;
   if (!link.unlock_stage_id) return false;
-  const stage = store.workflow.getActiveTaskStage(link.unlock_stage_id);
+  const stage = lookup ? lookup.getActiveTaskStage(link.unlock_stage_id) : store.workflow.getActiveTaskStage(link.unlock_stage_id);
   return stage?.task_id === source.id && stage.status === "delivered";
 }
 
