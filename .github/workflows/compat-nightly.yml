@@ -1,0 +1,54 @@
+name: compat-nightly
+
+on:
+  schedule:
+    - cron: "37 18 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compat-nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  node-floor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.14"
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci --include=dev --include=optional --ignore-scripts
+      - run: npm run check:arch
+      - run: npm run typecheck
+      - run: npm run build
+      - run: >-
+          npx vitest run
+          tests/windows-site.test.ts
+          tests/windows-paseo-install.test.ts
+          tests/paseo-sdk-contract.test.ts
+          tests/contract-db-schema.test.ts
+          tests/contract-mcp-tools.test.ts
+          tests/contract-routes.test.ts
+          tests/env-contract.test.ts
+          tests/mcp-stdio.test.ts
+          tests/cli-thin.test.ts
+          tests/app-version.test.ts
+      - run: pwsh -NoProfile -File tests/windows-command-conflicts.ps1
+      - run: powershell -NoProfile -File tests/windows-install.ps1

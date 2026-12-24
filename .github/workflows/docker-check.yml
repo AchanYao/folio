@@ -1,0 +1,75 @@
+name: docker-check
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - docker-compose.yml
+      - tsconfig.build.json
+      - .github/workflows/docker-check.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - docker-compose.yml
+      - tsconfig.build.json
+      - .github/workflows/docker-check.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: folio:ci
+          cache-from: type=gha,scope=docker-check
+          cache-to: type=gha,mode=max,scope=docker-check
+      - name: Verify container health and version
+        run: |
+          set -euo pipefail
+          expected_version=$(node -p "require('./package.json').version")
+          docker rm -f folio-ci >/dev/null 2>&1 || true
+          trap 'docker rm -f folio-ci >/dev/null 2>&1 || true' EXIT
+          docker run -d --name folio-ci \
+            -e DESK_DEMO=1 \
+            -e DESK_DATA_DIR=/data/demo \
+            folio:ci
+          docker exec -e EXPECTED_VERSION="$expected_version" folio-ci node -e '
+            const expected = process.env.EXPECTED_VERSION;
+            (async () => {
+              for (let i = 0; i < 60; i++) {
+                try {
+                  const res = await fetch("http://127.0.0.1:47321/health");
+                  if (res.ok) {
+                    const body = await res.json();
+                    if (body.ok !== true) throw new Error("unexpected ok: " + JSON.stringify(body));
+                    if (body.version !== expected) throw new Error("version mismatch: " + body.version + " !== " + expected);
+                    console.log("Container health verified:", JSON.stringify(body));
+                    process.exit(0);
+                  }
+                } catch {}
+                await new Promise((r) => setTimeout(r, 500));
+              }
+              console.error("Timed out waiting for container /health");
+              process.exit(1);
+            })().catch((err) => {
+              console.error(err);
+              process.exit(1);
+            });
+          '
