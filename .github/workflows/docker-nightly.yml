@@ -71,7 +71,7 @@ jobs:
             type=sha,prefix=nightly-,format=short
 
       - name: Build native image for smoke test
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           platforms: ${{ matrix.platform }}
@@ -139,7 +139,7 @@ jobs:
 
       - name: Push native image by digest
         id: push
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           platforms: ${{ matrix.platform }}
