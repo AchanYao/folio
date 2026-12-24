@@ -10,7 +10,24 @@ export type ObservabilityOptions = {
   slowRequestMs?: number;
   slowQueryMs?: number;
   slowTransactionMs?: number;
+  slowWebhookServerMs?: number;
   eventLoopWindowMs?: number;
+};
+
+export const WEBHOOK_INBOUND_PHASES = ["body_read", "verify_parse", "ingest", "start_workflow", "server_total"] as const;
+export type WebhookInboundPhase = (typeof WEBHOOK_INBOUND_PHASES)[number];
+export const WEBHOOK_INBOUND_OUTCOMES = ["processed", "ignored", "deduplicated", "acknowledged", "rejected", "error"] as const;
+export type WebhookInboundOutcome = (typeof WEBHOOK_INBOUND_OUTCOMES)[number];
+
+export type WebhookInboundObservation = {
+  outcome: WebhookInboundOutcome;
+  status: number;
+  totalMs: number;
+  bodyReadMs: number | null;
+  verifyParseMs: number | null;
+  ingestMs: number | null;
+  startWorkflowMs: number | null;
+  bodyBytes: number;
 };
 
 export type HttpObservation = {
@@ -38,6 +55,11 @@ const HTTP_DURATION_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5,
 const DB_DURATION_BUCKETS = [0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 5];
 const MCP_DURATION_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5];
 const TIMER_SWEEP_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5];
+const WEBHOOK_DURATION_BUCKETS = [0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5];
+
+function nonNegativeMs(value: number): number {
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
 
 export class Observability {
   readonly registry: MetricsRegistry;
@@ -46,6 +68,7 @@ export class Observability {
   private readonly slowRequestMs: number;
   private readonly slowQueryMs: number;
   private readonly slowTransactionMs: number;
+  private readonly slowWebhookServerMs: number;
   private readonly httpRequests: Counter;
   private readonly httpDuration: Histogram;
   private readonly httpInFlight: Gauge;
@@ -68,6 +91,7 @@ export class Observability {
   private readonly timerSweep: Histogram;
   private readonly mcpToolCalls: Counter;
   private readonly mcpToolDuration: Histogram;
+  private readonly webhookInboundDuration: Histogram;
   private readonly transactions: TransactionState[] = [];
   private readonly unsubscribers: Array<() => void> = [];
   private closed = false;
@@ -78,6 +102,7 @@ export class Observability {
     this.slowRequestMs = options.slowRequestMs ?? 500;
     this.slowQueryMs = options.slowQueryMs ?? 50;
     this.slowTransactionMs = options.slowTransactionMs ?? 100;
+    this.slowWebhookServerMs = options.slowWebhookServerMs ?? 100;
     this.registry = new MetricsRegistry();
     this.httpRequests = this.registry.counter("folio_http_requests_total", "HTTP requests by method, normalized route, and status class.", ["method", "route", "status_class"]);
     this.httpDuration = this.registry.histogram("folio_http_request_duration_seconds", "HTTP request duration in seconds.", HTTP_DURATION_BUCKETS, ["method", "route"]);
@@ -101,6 +126,12 @@ export class Observability {
     this.timerSweep = this.registry.histogram("folio_timer_sweep_duration_seconds", "Workflow timer sweep duration in seconds.", TIMER_SWEEP_BUCKETS);
     this.mcpToolCalls = this.registry.counter("folio_mcp_tool_calls_total", "MCP tool calls by tool and outcome.", ["tool", "outcome"]);
     this.mcpToolDuration = this.registry.histogram("folio_mcp_tool_duration_seconds", "MCP tool call duration in seconds.", MCP_DURATION_BUCKETS, ["tool"]);
+    this.webhookInboundDuration = this.registry.histogram(
+      "folio_webhook_inbound_duration_seconds",
+      "Inbound webhook duration in seconds by phase and outcome.",
+      WEBHOOK_DURATION_BUCKETS,
+      ["phase", "outcome"],
+    );
     this.httpInFlight.set({}, 0);
     this.sseClients.set({}, 0);
     this.paseoReconnects.inc({}, 0);
@@ -230,6 +261,37 @@ export class Observability {
     const label = tool || "unknown";
     this.mcpToolCalls.inc({ tool: label, outcome });
     this.mcpToolDuration.observe({ tool: label }, durationMs / 1000);
+  }
+
+  observeWebhookInbound(observation: WebhookInboundObservation): void {
+    const outcome: WebhookInboundOutcome = (WEBHOOK_INBOUND_OUTCOMES as readonly string[]).includes(observation.outcome)
+      ? observation.outcome
+      : "error";
+    const totalMs = nonNegativeMs(observation.totalMs);
+    const bodyReadMs = observation.bodyReadMs === null ? null : nonNegativeMs(observation.bodyReadMs);
+    const verifyParseMs = observation.verifyParseMs === null ? null : nonNegativeMs(observation.verifyParseMs);
+    const ingestMs = observation.ingestMs === null ? null : nonNegativeMs(observation.ingestMs);
+    const startWorkflowMs = observation.startWorkflowMs === null ? null : nonNegativeMs(observation.startWorkflowMs);
+    const serverMs = nonNegativeMs(totalMs - (bodyReadMs ?? 0));
+    if (bodyReadMs !== null) this.webhookInboundDuration.observe({ phase: "body_read", outcome }, bodyReadMs / 1000);
+    if (verifyParseMs !== null) this.webhookInboundDuration.observe({ phase: "verify_parse", outcome }, verifyParseMs / 1000);
+    if (ingestMs !== null) this.webhookInboundDuration.observe({ phase: "ingest", outcome }, ingestMs / 1000);
+    if (startWorkflowMs !== null) this.webhookInboundDuration.observe({ phase: "start_workflow", outcome }, startWorkflowMs / 1000);
+    this.webhookInboundDuration.observe({ phase: "server_total", outcome }, serverMs / 1000);
+    if (serverMs < this.slowWebhookServerMs && totalMs < this.slowRequestMs && outcome !== "error") return;
+    writeStructuredLog(outcome === "error" ? "error" : "warn", {
+      event: "webhook_inbound_slow",
+      outcome,
+      status: observation.status,
+      totalMs: roundDurationMs(totalMs),
+      bodyReadMs: bodyReadMs === null ? null : roundDurationMs(bodyReadMs),
+      verifyParseMs: verifyParseMs === null ? null : roundDurationMs(verifyParseMs),
+      ingestMs: ingestMs === null ? null : roundDurationMs(ingestMs),
+      startWorkflowMs: startWorkflowMs === null ? null : roundDurationMs(startWorkflowMs),
+      serverMs: roundDurationMs(serverMs),
+      bodyBytes: observation.bodyBytes,
+      at: new Date().toISOString(),
+    });
   }
 
   onScrape(callback: () => void): () => void {

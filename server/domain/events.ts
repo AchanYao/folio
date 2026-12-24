@@ -12,6 +12,7 @@ import { redactSensitiveText } from "../redact.js";
 import { taskTemplatePreference } from "./templates/preference.js";
 import { dispatchEnabled } from "../dispatch-settings.js";
 import { hasProjectDirectRunEnv } from "./project-direct-run.js";
+import { needsRemoteTaskStartEnv } from "./task-env.js";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import { buildTaskRow } from "./tasks/factory.js";
 import { dryRunFromPlan, planInboundEvent, resolveActiveExternalTarget, sourceNamespace, type InboundEventInput, type InboundPlan } from "./event-plan.js";
@@ -22,6 +23,13 @@ import { classifyStart, type ExternalStartStatus } from "./workflow/rules.js";
 // this is the whole surface it offers events.
 export type WorkflowStarter = {
   startWorkflow(taskId: string, actor: { kind: "system"; name: string }, options?: { deferRemote?: boolean }): Promise<void>;
+  trackBackground?(work: Promise<void>): void;
+  isStopped?(): boolean;
+  knownSecrets?(): readonly string[];
+};
+
+export type IngestTimings = {
+  onStartWorkflowMs?: (durationMs: number) => void;
 };
 
 export type { InboundEventInput };
@@ -33,7 +41,12 @@ export type IngestResult = {
   task: TaskRow | null;
 };
 
-export async function ingestExternalEvent(store: FolioStore, engine: WorkflowStarter, input: InboundEventInput): Promise<IngestResult> {
+export async function ingestExternalEvent(
+  store: FolioStore,
+  engine: WorkflowStarter,
+  input: InboundEventInput,
+  timings?: IngestTimings,
+): Promise<IngestResult> {
   const plan = planInboundEvent(store, input, undefined, { ensureDefaultProject: true });
   if (plan.kind === "dedup" && plan.existing) return duplicated(store, plan.existing);
   if (plan.kind === "ignored") return finish(store, input, "ignored", null, null, runSummary(plan, {}));
@@ -98,17 +111,18 @@ export async function ingestExternalEvent(store: FolioStore, engine: WorkflowSta
   if (claim.mode === "comment_only") return finish(store, input, "ignored", null, null, runSummary(plan, {}));
   if (claim.mode === "merged") publishComment(claim.comment);
   if (claim.mode === "created" && claim.pending) {
-    try {
-      await engine.startWorkflow(claim.taskId, { kind: "system", name: "Folio" }, { deferRemote: true });
-      const outcome = classifyStart(store, claim.taskId);
-      settleCreatedStart(store, plan, claim, outcome.status, outcome.error);
-    } catch (error) {
-      // 建单与启动之间项目默认模板可能被清空或删除：此时没有可用模板是预期竞态，按跳过结算。
-      if (error instanceof HttpError && error.code === "no_template") {
-        settleCreatedStart(store, plan, claim, "skipped_no_template", null);
-      } else {
-        const reason = redactSensitiveText(error instanceof Error ? error.message : "流程没有启动。");
-        settleCreatedStart(store, plan, claim, "failed", reason);
+    if (engine.trackBackground && needsRemoteTaskStartEnv(store, claim.taskId)) {
+      engine.trackBackground(startCreatedEventInBackground(store, engine, plan, claim));
+    } else {
+      const startStarted = performance.now();
+      try {
+        await engine.startWorkflow(claim.taskId, { kind: "system", name: "Folio" }, { deferRemote: true });
+        const outcome = classifyStart(store, claim.taskId);
+        settleCreatedStart(store, plan, claim, outcome.status, outcome.error ? redactSensitiveText(outcome.error, engine.knownSecrets?.()) : null);
+      } catch (error) {
+        settleStartError(store, engine, plan, claim, error);
+      } finally {
+        timings?.onStartWorkflowMs?.(performance.now() - startStarted);
       }
     }
   }
@@ -302,6 +316,56 @@ function settleCreatedStart(store: FolioStore, plan: InboundPlan, claim: Extract
   });
   store.events.setExternalEventStart(claim.eventId, startStatus, error, JSON.stringify(summary));
   store.collaboration.updateActivityBody(claim.activityId, summary.summaryText);
+}
+
+function settleStartError(
+  store: FolioStore,
+  engine: WorkflowStarter,
+  plan: InboundPlan,
+  claim: Extract<Claim, { mode: "created" }>,
+  error: unknown,
+): void {
+  // 建单与启动之间项目默认模板可能被清空或删除：此时没有可用模板是预期竞态，按跳过结算。
+  if (error instanceof HttpError && error.code === "no_template") {
+    settleCreatedStart(store, plan, claim, "skipped_no_template", null);
+    return;
+  }
+  const reason = redactSensitiveText(error instanceof Error ? error.message : "流程没有启动。", engine.knownSecrets?.());
+  settleCreatedStart(store, plan, claim, "failed", reason);
+}
+
+function eventStillPending(store: FolioStore, claim: Extract<Claim, { mode: "created" }>): boolean {
+  if (!store.tasks.getTask(claim.taskId)) return false;
+  return store.events.getExternalEvent(claim.eventId)?.start_status === "pending";
+}
+
+async function startCreatedEventInBackground(
+  store: FolioStore,
+  engine: WorkflowStarter,
+  plan: InboundPlan,
+  claim: Extract<Claim, { mode: "created" }>,
+): Promise<void> {
+  if (engine.isStopped?.() || !store.db.open || !eventStillPending(store, claim)) return;
+  try {
+    await engine.startWorkflow(claim.taskId, { kind: "system", name: "Folio" }, { deferRemote: true });
+    if (engine.isStopped?.() || !store.db.open || !eventStillPending(store, claim)) return;
+    const outcome = classifyStart(store, claim.taskId);
+    const error = outcome.error ? redactSensitiveText(outcome.error, engine.knownSecrets?.()) : null;
+    settleCreatedStart(store, plan, claim, outcome.status, error);
+  } catch (error) {
+    if (engine.isStopped?.() || !store.db.open || !eventStillPending(store, claim)) return;
+    if (error instanceof HttpError && (error.code === "workflow_busy" || error.code === "already_done")) {
+      const outcome = classifyStart(store, claim.taskId);
+      const redacted = outcome.error ? redactSensitiveText(outcome.error, engine.knownSecrets?.()) : null;
+      settleCreatedStart(store, plan, claim, outcome.status, redacted);
+      return;
+    }
+    if (error instanceof HttpError && error.code === "task_closed") {
+      settleCreatedStart(store, plan, claim, "failed", "任务已关闭。");
+      return;
+    }
+    settleStartError(store, engine, plan, claim, error);
+  }
 }
 
 function requireEvent(store: FolioStore, id: string): ExternalEventRow {

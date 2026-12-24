@@ -628,7 +628,7 @@ describe("project direct run", () => {
     });
     expect(event.status).toBe(200);
     const eventBody = await event.json() as { event: { id: string; startStatus: string }; task: { id: string } };
-    expect(eventBody.event.startStatus).toBe("launching");
+    expect(eventBody.event.startStatus).toBe("pending");
     await desk.bridge.drain();
     expect(desk.store.events.getExternalEvent(eventBody.event.id)?.start_status).toBe("started");
     expect(desk.store.workflow.listTaskStages(eventBody.task.id)).toEqual([

@@ -254,6 +254,25 @@ export class StageRunsStore {
     return rows.map((row) => row.task_id);
   }
 
+  listActiveTaskIdsWithWorkspace(connectionId?: string): string[] {
+    const sql = connectionId
+      ? `SELECT DISTINCT sr.task_id FROM stage_runs sr
+         INNER JOIN tasks t ON t.id = sr.task_id
+         WHERE sr.connection_id = ?
+           AND sr.paseo_workspace_id IS NOT NULL AND sr.paseo_workspace_id <> ''
+           AND sr.workspace_created_by_folio = 1
+           AND COALESCE(sr.external_session, 0) = 0
+           AND t.status NOT IN ('done', 'closed')`
+      : `SELECT DISTINCT sr.task_id FROM stage_runs sr
+         INNER JOIN tasks t ON t.id = sr.task_id
+         WHERE sr.paseo_workspace_id IS NOT NULL AND sr.paseo_workspace_id <> ''
+           AND sr.workspace_created_by_folio = 1
+           AND COALESCE(sr.external_session, 0) = 0
+           AND t.status NOT IN ('done', 'closed')`;
+    const rows = (connectionId ? this.db.prepare(sql).all(connectionId) : this.db.prepare(sql).all()) as Array<{ task_id: string }>;
+    return rows.map((row) => row.task_id);
+  }
+
   listTaskIdsForWorkspace(connectionId: string, workspaceId: string): string[] {
     const rows = this.db.prepare(`SELECT DISTINCT task_id FROM stage_runs
       WHERE connection_id = ? AND paseo_workspace_id = ?`).all(connectionId, workspaceId) as Array<{ task_id: string }>;

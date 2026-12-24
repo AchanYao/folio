@@ -3,6 +3,7 @@ import { catalogRootKey } from "@shared/catalog-root.js";
 import { DEFAULT_PROJECT_ID, DEFAULT_PROJECT_NAME } from "@shared/default-project.js";
 import type { ModelCandidate, PaseoAgentProfileSummary } from "@shared/dto/connection.js";
 import { highestThinkingOptionId, preferredModeIdFromCatalog } from "@shared/model-thinking.js";
+import { readDispatchConfig } from "../dispatch-settings.js";
 import type { FolioStore } from "../store/index.js";
 import type { ProjectRow } from "../store/tasks.js";
 import type { CatalogProject, PaseoCatalog, SetupTaskPaseoPort } from "./ports/paseo.js";
@@ -26,6 +27,132 @@ type CatalogLike = {
     }>;
   }>;
 };
+
+/** Parses the project model pool defensively; malformed rows degrade to an empty pool. */
+export function projectDefaultModelCandidates(
+  project: Pick<ProjectRow, "default_model_candidates_json"> | null | undefined,
+): ModelCandidate[] {
+  const raw = project?.default_model_candidates_json;
+  if (!raw) return [];
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const candidates: ModelCandidate[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const record = item as { provider?: unknown; modeId?: unknown; thinkingOptionId?: unknown };
+    if (typeof record.provider !== "string" || !record.provider.trim()) continue;
+    const provider = record.provider.trim();
+    const slash = provider.indexOf("/");
+    if (slash <= 0 || !provider.slice(0, slash).trim() || !provider.slice(slash + 1).trim()) continue;
+    const candidate: ModelCandidate = {
+      provider,
+      modeId: typeof record.modeId === "string" && record.modeId.trim() ? record.modeId.trim() : null,
+      thinkingOptionId: typeof record.thinkingOptionId === "string" && record.thinkingOptionId.trim() ? record.thinkingOptionId.trim() : null,
+    };
+    const key = `${candidate.provider}\0${candidate.modeId ?? ""}\0${candidate.thinkingOptionId ?? ""}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    candidates.push(candidate);
+    if (candidates.length >= 16) break;
+  }
+  return candidates;
+}
+
+function needsModelCatalogFetch(store: FolioStore, connectionId: string): boolean {
+  const stored = store.connections.getModelCatalog(connectionId);
+  const cachedModels = stored?.providers.some((provider) => provider.enabled && provider.models.length > 0) ?? false;
+  return !stored || !cachedModels || stored.profiles === undefined;
+}
+
+function needsRemoteForLockedHost(
+  store: FolioStore,
+  project: ProjectRow | null,
+  connectionId: string,
+  explicitCwd: string,
+  explicitModels: readonly ModelCandidate[],
+): boolean {
+  const projectDefaultCwd = (project?.default_cwd ?? "").trim();
+  const compatibleProjectCwd = projectDefaultCwd && (!project?.default_connection_id || project.default_connection_id === connectionId)
+    ? projectDefaultCwd
+    : "";
+  const cwd = explicitCwd.trim() || compatibleProjectCwd;
+  if (!cwd) return true;
+  if (explicitModels.length > 0) return false;
+  return needsModelCatalogFetch(store, connectionId);
+}
+
+function needsRemoteForUnlockedHost(
+  store: FolioStore,
+  connections: ReadonlyArray<{ id: string }>,
+  project: ProjectRow | null,
+  explicitCwd: string,
+  explicitModels: readonly ModelCandidate[],
+): boolean {
+  const fallbackId = project?.default_connection_id?.trim() || "";
+  if (fallbackId && connections.some((item) => item.id === fallbackId)) {
+    return needsRemoteForLockedHost(store, project, fallbackId, explicitCwd, explicitModels);
+  }
+  const projectDefaultCwd = (project?.default_cwd ?? "").trim();
+  const compatibleProjectCwd = projectDefaultCwd && !project?.default_connection_id ? projectDefaultCwd : "";
+  const cwd = explicitCwd.trim() || compatibleProjectCwd;
+  if (!cwd) return true;
+  if (explicitModels.length > 0) return false;
+  return connections.some((item) => needsModelCatalogFetch(store, item.id));
+}
+
+/**
+ * Pure local SQLite check: returns true when starting this idle unbound task
+ * would invoke remote bridge.listCatalog / ensureDefaultTaskDirectory before
+ * entering the startWorkflow transaction. Never performs network calls.
+ */
+export function needsRemoteTaskStartEnv(store: FolioStore, taskId: string): boolean {
+  const task = store.tasks.getTask(taskId);
+  if (!task || task.workflow_state !== "idle" || store.workflow.taskHasStages(taskId) || task.template_id) return false;
+  const project = store.tasks.getProject(task.project_id);
+  if (!project || project.default_template_id) return false;
+  const connections = store.connections.listConnections();
+  if (connections.length === 0) return false;
+
+  if (task.project_id === DEFAULT_PROJECT_ID) {
+    const config = readDispatchConfig(store);
+    if (config.enabled) {
+      if (config.connectionId) {
+        if (!connections.some((item) => item.id === config.connectionId)) return false;
+        const selected = config.modelCandidates.filter((candidate) => !candidate.connectionId || candidate.connectionId === config.connectionId);
+        return needsRemoteForLockedHost(store, project, config.connectionId, config.cwd, selected);
+      }
+      if (config.modelCandidates.some((candidate) => candidate.connectionId)) {
+        const pinnedExisting = [...new Set(config.modelCandidates.flatMap((candidate) => (
+          candidate.connectionId && connections.some((item) => item.id === candidate.connectionId) ? [candidate.connectionId] : []
+        )))];
+        if (pinnedExisting.length > 0) {
+          return pinnedExisting.some((id) => needsRemoteForLockedHost(
+            store,
+            project,
+            id,
+            config.cwd,
+            config.modelCandidates.filter((candidate) => !candidate.connectionId || candidate.connectionId === id),
+          ));
+        }
+        const selected = config.modelCandidates.filter((candidate) => !candidate.connectionId);
+        return needsRemoteForUnlockedHost(store, connections, project, config.cwd, selected);
+      }
+      return needsRemoteForUnlockedHost(store, connections, project, config.cwd, config.modelCandidates);
+    }
+  }
+
+  // Template-less direct-run branch (matches resolveDirectStart + resolveProjectDirectRunCandidates).
+  if (projectDefaultModelCandidates(project).length > 0) return false;
+  const connectionId = project.default_connection_id?.trim() || "";
+  if (!connectionId || !connections.some((item) => item.id === connectionId) || !project.default_cwd.trim()) return false;
+  return needsModelCatalogFetch(store, connectionId);
+}
 
 /** Paseo agentProfiles first (Default first), then the host catalog's first enabled provider/default model. */
 export function resolveAutoModelCandidates(

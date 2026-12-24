@@ -6,43 +6,9 @@ import { stageEnvMissingFields, stageEnvMissingText, type StageEnvGap } from "..
 import type { FolioStore } from "../store/index.js";
 import type { ProjectRow, TaskRow } from "../store/tasks.js";
 import type { WorkflowStageInput } from "../store/templates.js";
-import { resolveTaskEnv } from "./task-env.js";
+import { projectDefaultModelCandidates, resolveTaskEnv } from "./task-env.js";
 
-/** Parses the project model pool defensively; malformed rows degrade to an empty pool. */
-export function projectDefaultModelCandidates(
-  project: Pick<ProjectRow, "default_model_candidates_json"> | null | undefined,
-): ModelCandidate[] {
-  const raw = project?.default_model_candidates_json;
-  if (!raw) return [];
-  let value: unknown;
-  try {
-    value = JSON.parse(raw);
-  } catch {
-    return [];
-  }
-  if (!Array.isArray(value)) return [];
-  const seen = new Set<string>();
-  const candidates: ModelCandidate[] = [];
-  for (const item of value) {
-    if (!item || typeof item !== "object") continue;
-    const record = item as { provider?: unknown; modeId?: unknown; thinkingOptionId?: unknown };
-    if (typeof record.provider !== "string" || !record.provider.trim()) continue;
-    const provider = record.provider.trim();
-    const slash = provider.indexOf("/");
-    if (slash <= 0 || !provider.slice(0, slash).trim() || !provider.slice(slash + 1).trim()) continue;
-    const candidate: ModelCandidate = {
-      provider,
-      modeId: typeof record.modeId === "string" && record.modeId.trim() ? record.modeId.trim() : null,
-      thinkingOptionId: typeof record.thinkingOptionId === "string" && record.thinkingOptionId.trim() ? record.thinkingOptionId.trim() : null,
-    };
-    const key = `${candidate.provider}\0${candidate.modeId ?? ""}\0${candidate.thinkingOptionId ?? ""}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    candidates.push(candidate);
-    if (candidates.length >= 16) break;
-  }
-  return candidates;
-}
+export { projectDefaultModelCandidates };
 
 /** Missing pieces for a template-less single-stage run. */
 export function projectDirectRunEnvGaps(

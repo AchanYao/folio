@@ -16,6 +16,7 @@ import {
 
 const DEFAULT_DEBOUNCE_MS = 30;
 const REMOTE_TIMEOUT_MS = 10_000;
+const DISPATCH_CHUNK_SIZE = 16;
 export const MAX_WORKSPACE_TITLE_LENGTH = 160;
 
 export type WorkspaceTitleSyncOptions = {
@@ -52,8 +53,10 @@ export class WorkspaceTitleSync {
   private readonly dirtyConnections = new Set<string>();
   private readonly dirtyWorkspaces = new Map<string, Set<string>>();
   private readonly closeAborters = new Set<() => void>();
+  private readonly queuedTargets = new Map<string, WorkspaceRef>();
   private dirtyAll = false;
   private debounceTimer: ReturnType<typeof setTimeout> | undefined;
+  private yieldTimer: ReturnType<typeof setImmediate> | undefined;
   private started = false;
   private closed = false;
 
@@ -98,8 +101,13 @@ export class WorkspaceTitleSync {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = undefined;
     }
-    this.dispatchDirty();
-    while (this.workspaceChains.size > 0) {
+    if (this.yieldTimer) {
+      clearImmediate(this.yieldTimer);
+      this.yieldTimer = undefined;
+    }
+    this.dispatchDirty(false);
+    while (this.workspaceChains.size > 0 || this.queuedTargets.size > 0) {
+      if (this.queuedTargets.size > 0) this.drainQueuedTargets(false);
       await Promise.all([...this.workspaceChains.values()]);
     }
   }
@@ -110,12 +118,17 @@ export class WorkspaceTitleSync {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = undefined;
     }
+    if (this.yieldTimer) {
+      clearImmediate(this.yieldTimer);
+      this.yieldTimer = undefined;
+    }
     while (this.unsubs.length > 0) {
       this.unsubs.pop()?.();
     }
     this.dirtyTasks.clear();
     this.dirtyConnections.clear();
     this.dirtyWorkspaces.clear();
+    this.queuedTargets.clear();
     this.dirtyAll = false;
     this.pendingRerun.clear();
     this.workspaceTargets.clear();
@@ -173,7 +186,7 @@ export class WorkspaceTitleSync {
     this.debounceTimer.unref?.();
   }
 
-  private dispatchDirty(): void {
+  private dispatchDirty(yieldBetweenChunks = true): void {
     if (this.closed || !this.store.db.open) return;
     const all = this.dirtyAll;
     const tasks = [...this.dirtyTasks];
@@ -187,22 +200,26 @@ export class WorkspaceTitleSync {
 
     const taskIds = new Set<string>();
     if (all) {
-      for (const task of this.store.tasks.listTasks({ activeOnly: true })) taskIds.add(task.id);
-      for (const row of this.store.workspaceTitleState.listAll()) taskIds.add(row.task_id);
+      for (const id of this.store.runs.listActiveTaskIdsWithWorkspace()) taskIds.add(id);
     } else {
       for (const id of tasks) taskIds.add(id);
       for (const connectionId of connections) {
-        for (const id of this.store.runs.listTaskIdsWithWorkspaceOnConnection(connectionId)) taskIds.add(id);
-        for (const row of this.store.workspaceTitleState.listByConnection(connectionId)) taskIds.add(row.task_id);
+        for (const id of this.store.runs.listActiveTaskIdsWithWorkspace(connectionId)) taskIds.add(id);
       }
     }
 
+    const genByConn = new Map<string, number | undefined>();
+    const currentGenOf = (connectionId: string): number | undefined => {
+      if (genByConn.has(connectionId)) return genByConn.get(connectionId);
+      const gen = this.store.connections.getConnection(connectionId)?.endpoint_generation;
+      genByConn.set(connectionId, gen);
+      return gen;
+    };
     const targets = new Map<string, WorkspaceRef>();
     const addTarget = (raw: WorkspaceRef) => {
       const key = workspaceQueueKey(raw.connectionId, raw.workspaceId);
       const existing = targets.get(key);
-      const currentGen = this.store.connections.getConnection(raw.connectionId)?.endpoint_generation;
-      if (!existing || raw.endpointGeneration === currentGen) {
+      if (!existing || raw.endpointGeneration === currentGenOf(raw.connectionId)) {
         targets.set(key, raw);
       }
     };
@@ -226,7 +243,32 @@ export class WorkspaceTitleSync {
     }
 
     for (const [key, target] of targets) {
-      this.enqueueWorkspace(key, target);
+      this.queuedTargets.set(key, target);
+    }
+    this.drainQueuedTargets(yieldBetweenChunks);
+  }
+
+  private drainQueuedTargets(yieldBetweenChunks: boolean): void {
+    if (this.closed || !this.store.db.open) {
+      this.queuedTargets.clear();
+      return;
+    }
+    while (this.queuedTargets.size > 0 && !this.closed && this.store.db.open) {
+      const chunk = [...this.queuedTargets.entries()].slice(0, DISPATCH_CHUNK_SIZE);
+      for (const [key, target] of chunk) {
+        this.queuedTargets.delete(key);
+        this.enqueueWorkspace(key, target);
+      }
+      if (yieldBetweenChunks && this.queuedTargets.size > 0) {
+        if (!this.yieldTimer) {
+          this.yieldTimer = setImmediate(() => {
+            this.yieldTimer = undefined;
+            this.drainQueuedTargets(true);
+          });
+          this.yieldTimer.unref?.();
+        }
+        return;
+      }
     }
   }
 

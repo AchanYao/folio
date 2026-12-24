@@ -217,6 +217,8 @@ export class WorkflowEngine {
     return this.archive.hasPendingAgentArchive(runId);
   }
   isStopped(): boolean { return this.stopped; }
+  trackBackground(work: Promise<void>): void { this.track(work); }
+  knownSecrets(): readonly string[] { return this.bridge.knownSecrets(); }
 
   async start(): Promise<void> {
     if (this.started || this.closed) return;
