@@ -399,7 +399,7 @@ describe("unreconciled starting slot release", () => {
       expect((await startA).status).toBe(200);
     }
 
-    // 3. not_sent (spawn_nonce=null) & ledger in_progress & ledger absent 1st pass
+    // 3a. not_sent (spawn_nonce=null) keeps slot.
     {
       const session = new ControlledSession();
       session.serverId = "srv_guard";
@@ -412,49 +412,57 @@ describe("unreconciled starting slot release", () => {
 
       expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskA}/start`, {})).status).toBe(200);
       await until(() => Boolean(desk.store.runs.getStageRun(desk.store.tasks.getTask(taskA)!.current_run_id!)?.paseo_unreachable_at));
+      const runA = desk.store.runs.getStageRun(desk.store.tasks.getTask(taskA)!.current_run_id!)!;
+      expect(runA.spawn_nonce).toBeNull();
+      expect(runA.paseo_unreachable_at).toBeTruthy();
       expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskB}/start`, {})).status).toBe(200);
       expect(desk.store.runs.countRunningTasks(ws.projectId)).toBe(1);
       expect(desk.store.tasks.getTask(taskB)?.workflow_state).toBe("waiting_slot");
+    }
 
-      // Ledger in_progress keeps slot.
-      session.failCreate = null;
+    // 3b. Ledger in_progress keeps slot.
+    {
+      const session = new ControlledSession();
+      session.serverId = "srv_guard";
+      session.creationLifecycle = true;
       session.createFailure = transportClosed();
       session.creationSticky = {
         supported: true,
         error: null,
         snapshot: { kind: "agent", idempotencyKey: "k", revision: 1, phase: "accepted", workspaceId: "ws1", agentId: null, error: null, outcomeUnknown: false },
       };
+      const desk = await bootControlled(session, undefined, [5_000]);
+      const ws = await setupWorkspace(desk, { maxConcurrency: 1 });
       const taskC = await ws.makeTask("账本进行中 C");
       const taskD = await ws.makeTask("排队 D");
-      const proj2 = await (await json(desk, ws.auth, "POST", "/api/projects", {
-        name: "项目2",
-        defaultConnectionId: ws.connectionId,
-        defaultCwd: "/repo",
-        maxConcurrency: 1,
-      })).json() as { project: { id: string } };
-      await json(desk, ws.auth, "PATCH", `/api/tasks/${taskC}`, { projectId: proj2.project.id });
-      await json(desk, ws.auth, "PATCH", `/api/tasks/${taskD}`, { projectId: proj2.project.id });
+
       expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskC}/start`, {})).status).toBe(200);
       await until(() => desk.store.collaboration.listActivity(taskC).some((r) => r.body.includes("远端创建仍在进行")));
+      const runC = desk.store.runs.getStageRun(desk.store.tasks.getTask(taskC)!.current_run_id!)!;
+      expect(runC).toMatchObject({ status: "starting", unreconciled_nonce: null, create_retry_count: 0 });
       expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskD}/start`, {})).status).toBe(200);
-      expect(desk.store.runs.countRunningTasks(proj2.project.id)).toBe(1);
+      expect(desk.store.runs.countRunningTasks(ws.projectId)).toBe(1);
       expect(desk.store.tasks.getTask(taskD)?.workflow_state).toBe("waiting_slot");
+    }
 
-      // Ledger absent 1st pass (before 2nd confirm / retry exhaustion) keeps slot.
-      session.creationSticky = { supported: true, error: null, snapshot: null };
+    // 3c. Ledger absent 1st pass (before 2nd confirm / retry exhaustion) keeps slot.
+    {
+      const session = new ControlledSession();
+      session.serverId = "srv_guard";
+      session.creationLifecycle = true;
       session.createFailure = transportClosed();
-      const proj3 = await (await json(desk, ws.auth, "POST", "/api/projects", {
-        name: "项目3",
-        defaultConnectionId: ws.connectionId,
-        defaultCwd: "/repo",
-        maxConcurrency: 1,
-      })).json() as { project: { id: string } };
-      const taskE = await ws.makeTask("账本重试 E", proj3.project.id);
-      const taskF = await ws.makeTask("排队 F", proj3.project.id);
+      session.creationSticky = { supported: true, error: null, snapshot: null };
+      const desk = await bootControlled(session, undefined, [5_000]);
+      const ws = await setupWorkspace(desk, { maxConcurrency: 1 });
+      const taskE = await ws.makeTask("账本重试 E");
+      const taskF = await ws.makeTask("排队 F");
+
       expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskE}/start`, {})).status).toBe(200);
-      await until(() => session.creationReads.length >= 1);
+      const runE = desk.store.runs.getStageRun(desk.store.tasks.getTask(taskE)!.current_run_id!)!;
+      await until(() => session.creationReads.some((key) => key.startsWith(`${runE.id}:`)));
+      expect(desk.store.runs.getStageRun(runE.id)).toMatchObject({ status: "starting", unreconciled_nonce: null, create_retry_count: 0 });
       expect((await json(desk, ws.auth, "POST", `/api/tasks/${taskF}/start`, {})).status).toBe(200);
-      expect(desk.store.runs.countRunningTasks(proj3.project.id)).toBe(1);
+      expect(desk.store.runs.countRunningTasks(ws.projectId)).toBe(1);
       expect(desk.store.tasks.getTask(taskF)?.workflow_state).toBe("waiting_slot");
     }
   });
@@ -607,7 +615,6 @@ describe("unreconciled starting slot release", () => {
   it("preserves board human_blocked and does not cancel a yielded task moved into a full project", async () => {
     const session = new ControlledSession();
     session.holdWaits = true;
-    session.createFailure = transportClosed();
     const desk = await bootControlled(session);
     const ws = await setupWorkspace(desk, { maxConcurrency: 1 });
 
