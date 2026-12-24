@@ -7,18 +7,23 @@ import { useLanguage, useTranslator } from "@/lib/language";
 import { formatWhen } from "@/lib/format";
 import { runStatusLabel, stageKindLabel, stageStatusLabel, taskStatusLabel, workflowLabel } from "@/lib/labels";
 import { shareExpired, shareExpiryDelay, shareTokenFromHash, SHARE_POLL_MS } from "@/lib/share-link";
+import { useDocumentVisible } from "@/lib/use-visibility";
 
 type Phase = "loading" | "ready" | "unavailable";
 
 export function SharePage() {
   const language = useLanguage();
   const t = useTranslator();
+  const visible = useDocumentVisible();
   const [token, setToken] = useState(() => shareTokenFromHash(window.location.hash));
   const [reload, setReload] = useState(0);
   const [phase, setPhase] = useState<Phase>("loading");
   const [view, setView] = useState<ShareView | null>(null);
   const generation = useRef(0);
   const halted = useRef(false);
+  const loadRef = useRef<(() => Promise<void>) | null>(null);
+  const wasVisibleRef = useRef(visible);
+  const lastResumeRef = useRef(0);
 
   useEffect(() => {
     const sync = () => setToken(shareTokenFromHash(window.location.hash));
@@ -68,15 +73,27 @@ export function SharePage() {
         if (!cancel && !closed && generation.current === mine) setPhase((current) => current === "ready" ? current : "unavailable");
       }
     };
-    const poll = window.setInterval(() => {
-      if (!closed && !halted.current && generation.current === mine) void load();
-    }, SHARE_POLL_MS);
+    loadRef.current = load;
     void load();
     return () => {
       cancel = true;
-      window.clearInterval(poll);
+      loadRef.current = null;
     };
   }, [token, language, reload]);
+
+  useEffect(() => {
+    const resumed = visible && !wasVisibleRef.current;
+    wasVisibleRef.current = visible;
+    if (!token || !visible) return;
+    if (resumed && Date.now() - lastResumeRef.current >= 2000) {
+      lastResumeRef.current = Date.now();
+      void loadRef.current?.();
+    }
+    const poll = window.setInterval(() => {
+      if (!halted.current) void loadRef.current?.();
+    }, SHARE_POLL_MS);
+    return () => window.clearInterval(poll);
+  }, [token, visible]);
 
   useEffect(() => {
     if (!view) return;

@@ -32,6 +32,10 @@ export function OverviewWorkspace({
   onChanged,
   revision,
   authRequired,
+  visible = true,
+  sseLive = false,
+  detailRefreshTick = 0,
+  onNeedFullConnections,
   onBindLeaveGuard,
   onBindFocusComment,
 }: {
@@ -57,6 +61,10 @@ export function OverviewWorkspace({
   onChanged: () => void;
   revision: number;
   authRequired: boolean;
+  visible?: boolean;
+  sseLive?: boolean;
+  detailRefreshTick?: number;
+  onNeedFullConnections?: (needed: boolean) => void;
   onBindLeaveGuard: (guard: (action: () => void) => void) => void;
   onBindFocusComment?: (fn: (() => void) | null) => void;
 }) {
@@ -113,6 +121,10 @@ export function OverviewWorkspace({
               templateResource={templateResource}
               dispatchEnabled={dispatchEnabled}
               revision={revision}
+              visible={visible}
+              sseLive={sseLive}
+              refreshTick={detailRefreshTick}
+              onNeedFullConnections={onNeedFullConnections}
               onChanged={onChanged}
               onClose={model.closeInbox}
               onOpenTask={onOpenTask}

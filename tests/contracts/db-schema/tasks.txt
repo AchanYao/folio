@@ -43,11 +43,17 @@ worktree_enabled INTEGER
 worktree_frozen INTEGER NOT NULL DEFAULT 0
 
 [indexes]
+CREATE INDEX idx_tasks_active_updated_at ON tasks(updated_at DESC, id DESC) WHERE status NOT IN ('done', 'closed')
+CREATE INDEX idx_tasks_closed_finished ON tasks(closed_at DESC, updated_at DESC, id DESC) WHERE status = 'closed'
 CREATE INDEX idx_tasks_completed_at ON tasks(completed_at) WHERE completed_at IS NOT NULL
+CREATE INDEX idx_tasks_done_finished ON tasks(completed_at DESC, updated_at DESC, id DESC) WHERE status = 'done'
 CREATE INDEX idx_tasks_external_ref ON tasks(external_ref)
 CREATE INDEX idx_tasks_project ON tasks(project_id)
 CREATE INDEX idx_tasks_project_ext ON tasks(project_id, external_namespace, external_ref)
 CREATE INDEX idx_tasks_project_status ON tasks(project_id, status)
+CREATE INDEX idx_tasks_project_updated_at ON tasks(project_id, updated_at DESC, id DESC)
 CREATE INDEX idx_tasks_status ON tasks(status)
+CREATE INDEX idx_tasks_status_updated_at ON tasks(status, updated_at DESC, id DESC)
 CREATE INDEX idx_tasks_task_type_id ON tasks(task_type_id)
 CREATE UNIQUE INDEX idx_tasks_unique_external ON tasks(project_id, external_namespace, external_ref) WHERE external_namespace IS NOT NULL AND external_ref IS NOT NULL
+CREATE INDEX idx_tasks_updated_at ON tasks(updated_at DESC, id DESC)

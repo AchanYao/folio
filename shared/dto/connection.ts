@@ -253,6 +253,15 @@ export type ModelCatalogSnapshot = {
   fetchedAt: string;
 };
 
+export type ConnectionFleetSummaryDto = {
+  total: number;
+  active: number;
+  running: number;
+  attention: number;
+  hasCriticalAttention: boolean;
+  treeCount: number;
+};
+
 export type ConnectionDto = {
   id: string;
   name: string;
@@ -276,5 +285,6 @@ export type ConnectionDto = {
   overviewText?: Record<FolioLanguage, string>;
   compatWarning: string | null;
   agents: AgentViewDto[];
+  fleetSummary?: ConnectionFleetSummaryDto;
   modelCatalog: ModelCatalogSnapshot | null;
 };

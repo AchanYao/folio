@@ -94,6 +94,19 @@ export type TaskDto = {
   waitingOn?: Array<{ taskId: string; title: string; unlockStageName: string | null }>;
 };
 
+export type TaskListSort = "updated" | "priority" | "finished";
+
+export type TaskSummaryDto = Omit<TaskDto, "description" | "acceptanceCriteria" | "rejectLimitPrompt">;
+
+export type TaskListResponseDto = {
+  tasks: TaskDto[];
+  total?: number;
+  hasMore?: boolean;
+  activeCount?: number;
+  finishedTotal?: number;
+  hasMoreFinished?: boolean;
+};
+
 export type TaskCurrentAgentState =
   | "running"
   | "awaiting_delivery"

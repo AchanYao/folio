@@ -1,14 +1,16 @@
 import type { ScheduleTargetDto } from "@shared/dto/schedules.js";
 import type { TaskDto } from "@shared/dto/task.js";
 import type { WorkflowTemplateDto } from "@shared/dto/workflow.js";
+import { isTaskStatus } from "@shared/vocab.js";
 import type { FolioActor } from "../../actors.js";
 import { httpError } from "../../errors.js";
 import type { PaseoBridge } from "../../paseo/bridge.js";
+import { parsePriorityFilter } from "../../priority.js";
 import type { FolioStore } from "../../store/index.js";
 import type { TaskStageListSummary } from "../../store/task-list-queries.js";
 import type { TaskRow } from "../../store/tasks.js";
-import { presentTask, presentTemplates } from "../present.js";
-import { filteredTasks } from "./admin.js";
+import { parseTaskTypeFilter } from "../../task-types.js";
+import { presentTask, presentTaskSummary, presentTemplates } from "../present.js";
 import { listVisibleTasks } from "./ops.js";
 
 export type QueryInputMode = "mcp" | "rest";
@@ -239,16 +241,32 @@ export function queryAgentTasks(
   mode: QueryInputMode,
 ) {
   const query = parseTaskListQuery(raw, mode);
-  const rows: TaskRow[] = actor.kind === "agent"
-    ? filteredTasks(store, {
-        projectId: query.projectId,
-        status: query.status,
-        activeOnly: query.activeOnly || undefined,
-        q: query.q,
-        priority: query.priority,
-        taskTypeId: query.taskTypeId,
-      })
-    : listVisibleTasks(store, actor, {}).filter((task) => !query.activeOnly || (task.status !== "done" && task.status !== "closed"));
+  if (actor.kind === "agent") {
+    if (query.status && !isTaskStatus(query.status)) throw httpError(400, "bad_status", "task.unknown_status");
+    const filter = {
+      projectId: query.projectId,
+      status: query.status,
+      activeOnly: query.activeOnly || undefined,
+      q: query.q,
+      priority: parsePriorityFilter(query.priority),
+      taskTypeId: parseTaskTypeFilter(store, query.taskTypeId),
+      summary: query.summary,
+    };
+    const total = query.limit === undefined ? undefined : store.tasks.countTasksMatching(filter);
+    const sliced = store.tasks.listTasks({
+      ...filter,
+      ...(query.limit === undefined ? {} : { limit: query.limit, offset: 0 }),
+    });
+    const currentStageByTask = loadCurrentStagesByTask(store, sliced);
+    const tasks = sliced.map((row) => projectTask(row, query.summary, currentStageByTask.get(row.id) ?? null));
+    if (total === undefined) return { tasks };
+    return {
+      tasks,
+      total,
+      hasMore: total > sliced.length,
+    };
+  }
+  const rows: TaskRow[] = listVisibleTasks(store, actor, {}).filter((task) => !query.activeOnly || (task.status !== "done" && task.status !== "closed"));
   const sliced = query.limit === undefined ? rows : rows.slice(0, query.limit);
   const currentStageByTask = loadCurrentStagesByTask(store, sliced);
   const tasks = sliced.map((row) => projectTask(row, query.summary, currentStageByTask.get(row.id) ?? null));
@@ -287,16 +305,17 @@ function projectTask(
   summary: boolean,
   currentStage: TaskStageListSummary | null,
 ): TaskDto | Record<string, unknown> {
-  const dto = presentTask(row);
   const currentStageName = currentStage?.name ?? null;
   const currentStageKind = currentStage?.kind ?? null;
   if (!summary) {
+    const dto = presentTask(row);
     return {
       ...dto,
       currentStageName,
       currentStageKind,
     };
   }
+  const dto = presentTaskSummary(row);
   return {
     id: dto.id,
     projectId: dto.projectId,

@@ -345,7 +345,7 @@ function workspace({
     }
     if (path.startsWith("/api/tasks")) return Response.json({ tasks: [] });
     if (path === "/api/templates") return Response.json({ templates: [] });
-    if (path === "/api/connections") {
+    if (path.split("?")[0] === "/api/connections") {
       return Response.json({
         connections: ["con_a", "con_b", "con_empty"].map((id, index) => ({
           id,

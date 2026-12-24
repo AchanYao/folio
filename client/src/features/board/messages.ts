@@ -10,6 +10,8 @@ export const boardMessages = messageCatalog({
   loadingTasks: ["正在读取任务…", "Loading tasks…"],
   taskCount: ["{0} 条任务", "{0} tasks", "{0} task"],
   viewAllDone: ["查看全部（还有 {0} 条）", "View all ({0} more)"],
+  loadMoreTasks: ["加载更多（已显示 {0} / 共 {1} 条）", "Load more ({0} of {1})"],
+  loadingMoreTasks: ["加载中…", "Loading…"],
   backlogGroupCount: ["{0} 条", "{0} tasks", "{0} task"],
   backlogGroupViewList: ["查看该项目待办列表", "View project backlog"],
   backlogGroupWaiting: ["含 {0} 条等前置 · 查看全部", "{0} waiting · View all"],

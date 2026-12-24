@@ -64,7 +64,7 @@ async function mount(language: keyof typeof copy) {
     if (url === "/api/meta") return Response.json({ demo: false, authRequired: true });
     if (url === "/api/auth/me") return Response.json({ csrf: "csrf", humanName: "Owner", authRequired: true });
     if (url === "/api/inbox") return Response.json({ items: inbox });
-    if (url === "/api/connections") return Response.json({ connections: hosts });
+    if (url.split("?")[0] === "/api/connections") return Response.json({ connections: hosts });
     if (url === "/api/schedules") return Response.json({ hosts: [] });
     if (url.startsWith("/api/tasks?")) return Response.json({ tasks: [] });
     return Response.json({ [url.slice(5)]: [] });

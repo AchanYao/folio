@@ -1,7 +1,17 @@
 import type { Context } from "hono";
 import type { FolioStore } from "./store/index.js";
 import type { WorkflowEngine } from "./domain/workflow/engine.js";
-import { EventQueryError, formatTaskEventSse, parseEventCursor, parseEventLimit, parseEventTypes, type TaskEventDto, type TaskEventFilter } from "./domain/task-events.js";
+import {
+  EventQueryError,
+  formatTaskEventSse,
+  hasExplicitEventCursor,
+  parseEventCursor,
+  parseEventLimit,
+  parseEventTail,
+  parseEventTypes,
+  type TaskEventDto,
+  type TaskEventFilter,
+} from "./domain/task-events.js";
 import { httpError } from "./errors.js";
 import type { FolioActor } from "./actors.js";
 
@@ -15,6 +25,20 @@ export function readEventFilter(c: Context): TaskEventFilter {
       types: parseEventTypes(c.req.query("types")),
       afterSeq: parseEventCursor(c.req.query("afterSeq"), c.req.header("last-event-id")),
       limit: parseEventLimit(c.req.query("limit")),
+    };
+  } catch (error) {
+    if (error instanceof EventQueryError) throw httpError(400, "bad_field", error.errorKey, error.errorParams);
+    throw error;
+  }
+}
+
+export function readEventStreamFilter(c: Context): TaskEventFilter {
+  const filter = readEventFilter(c);
+  try {
+    return {
+      ...filter,
+      tail: parseEventTail(c.req.query("tail")),
+      hasExplicitCursor: hasExplicitEventCursor(c.req.query("afterSeq"), c.req.header("last-event-id")),
     };
   } catch (error) {
     if (error instanceof EventQueryError) throw httpError(400, "bad_field", error.errorKey, error.errorParams);
@@ -87,16 +111,23 @@ function openTaskEventStream(store: FolioStore, filter: TaskEventFilter, signal:
         }
         wake?.();
       });
+      // Flush headers immediately so EventSource.onopen fires without waiting for the first heartbeat.
+      push(": connected\n\n");
+      if (closed) return;
       const seen = new Set<number>();
       let cursor = filter.afterSeq;
-      for (;;) {
-        const page = store.workflow.listTaskEvents({ ...filter, afterSeq: cursor, limit: 200 });
-        for (const event of page.events) {
-          seen.add(event.seq);
-          push(formatTaskEventSse(event));
+      if (filter.tail && !filter.hasExplicitCursor) {
+        cursor = store.workflow.maxTaskEventSeq();
+      } else {
+        for (;;) {
+          const page = store.workflow.listTaskEvents({ ...filter, afterSeq: cursor, limit: 200 });
+          for (const event of page.events) {
+            seen.add(event.seq);
+            push(formatTaskEventSse(event));
+          }
+          cursor = page.nextAfterSeq;
+          if (!page.hasMore) break;
         }
-        cursor = page.nextAfterSeq;
-        if (!page.hasMore) break;
       }
       if (closed) return;
       timer = setInterval(() => push(": ping\n\n"), HEARTBEAT_MS);
@@ -132,6 +163,7 @@ export function eventStreamResponse(store: FolioStore, filter: TaskEventFilter, 
     headers: {
       "content-type": "text/event-stream; charset=utf-8",
       "cache-control": "no-store",
+      "x-accel-buffering": "no",
     },
   });
 }

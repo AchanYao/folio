@@ -174,3 +174,10 @@ export function empty(value: string | undefined): string | undefined {
   const trimmed = value?.trim();
   return trimmed ? trimmed : undefined;
 }
+
+export function parseBooleanQuery(value: string | undefined, field: string): boolean | undefined {
+  if (value === undefined) return undefined;
+  if (value === "true" || value === "1") return true;
+  if (value === "false" || value === "0") return false;
+  throw httpError(400, "bad_field", "agent.query_boolean_field", { field });
+}

@@ -79,7 +79,7 @@ async function mountApp(initialPath: string, options: {
     if (url === "/api/auth/me") return Response.json({ csrf: "csrf", humanName: "User", authRequired: true });
     if (url === "/api/projects") return Response.json({ projects });
     if (url === "/api/inbox") return Response.json({ items: [] });
-    if (url === "/api/connections") return Response.json({ connections: [connection()] });
+    if (url.split("?")[0] === "/api/connections") return Response.json({ connections: [connection()] });
     if (url === "/api/settings/scheduling") return Response.json({ schedulingPolicy: "continue_current", version: 0, updatedAt: null });
     if (url === "/api/settings/paseo-workspace-labels") return Response.json({ enabled: true, sourceLabelName: "Folio", sourceLabelColor: "indigo", version: 0, updatedAt: null });
     if (url === "/api/settings/dispatch") return Response.json({ enabled: true, connectionId: null, cwd: "", modelCandidates: [], promptTemplate: "", version: 0, updatedAt: null });

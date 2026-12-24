@@ -3797,6 +3797,14 @@
     "列表",
     "List"
   ],
+  "loadMoreTasks": [
+    "加载更多（已显示 {0} / 共 {1} 条）",
+    "Load more ({0} of {1})"
+  ],
+  "loadingMoreTasks": [
+    "加载中…",
+    "Loading…"
+  ],
   "loadingTasks": [
     "正在读取任务…",
     "Loading tasks…"

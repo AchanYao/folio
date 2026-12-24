@@ -1,6 +1,6 @@
 import type { ActivityDto, ArtifactDto, AttachmentDto, CommentDto } from "@shared/dto/collaboration.js";
 import type { AssociationDto, DispatchDto, ModelCandidate, ModelSwitchEvent } from "@shared/dto/connection.js";
-import type { DefaultTemplateStageSummaryDto, ProjectDto, TaskDto, TaskLinkDto, TaskTypeDto, TaskTypeRefDto, CloseTaskResult } from "@shared/dto/task.js";
+import type { DefaultTemplateStageSummaryDto, ProjectDto, TaskDto, TaskLinkDto, TaskSummaryDto, TaskTypeDto, TaskTypeRefDto, CloseTaskResult } from "@shared/dto/task.js";
 import type { StageRunDto, TaskStageDto, WorkflowStageDto, WorkflowTemplateDto } from "@shared/dto/workflow.js";
 import type { TaskStatus } from "@shared/vocab.js";
 import type { EventSourceDto, ExternalEventDto, RoutingRule } from "@shared/dto/events.js";
@@ -89,6 +89,45 @@ export function presentTask(row: TaskRow): TaskDto {
     externalSourceId: row.external_source_id,
     maxRejects: row.max_rejects,
     rejectLimitPrompt: row.reject_limit_prompt,
+    autoRejectCount: row.auto_reject_count,
+    autoRejectSourceStageId: null,
+    worktreeEnabled: row.worktree_enabled === null ? null : row.worktree_enabled === 1,
+    worktreeBase: row.worktree_base == null || row.worktree_base === "" ? null : row.worktree_base,
+  };
+}
+
+export function presentTaskSummary(row: TaskRow): TaskSummaryDto {
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    projectName: row.project_name ?? "",
+    title: row.title,
+    status: row.status,
+    priority: row.priority,
+    taskTypeId: row.task_type_id ?? null,
+    taskType: presentTaskTypeRefFromTask(row),
+    ownerType: row.owner_type,
+    ownerName: row.owner_name,
+    ownerAgentKey: row.owner_agent_key,
+    reviewerName: row.reviewer_name,
+    nextAction: row.next_action,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    templateId: row.template_id,
+    archiveAgentOnStageDeliver: row.archive_agent_on_stage_deliver === 1,
+    archiveWorkspaceOnWorkflowComplete: row.archive_workspace_on_workflow_complete === 1,
+    reuseStageAgent: row.reuse_stage_agent === 1,
+    currentStageId: row.current_stage_id,
+    currentRunId: row.current_run_id,
+    workflowState: row.workflow_state,
+    completedAt: row.completed_at,
+    closedAt: row.closed_at,
+    closedBy: row.closed_by,
+    closeReason: row.close_reason,
+    externalRef: row.external_ref,
+    externalUrl: row.external_url,
+    externalSourceId: row.external_source_id,
+    maxRejects: row.max_rejects,
     autoRejectCount: row.auto_reject_count,
     autoRejectSourceStageId: null,
     worktreeEnabled: row.worktree_enabled === null ? null : row.worktree_enabled === 1,

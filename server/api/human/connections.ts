@@ -1,6 +1,7 @@
 import type { Hono } from "hono";
 import { SUGGESTED_DAEMON_URL } from "@shared/dto/common.js";
-import type { AgentLinkedTaskDto, AgentViewDto } from "@shared/dto/connection.js";
+import type { AgentLinkedTaskDto, AgentViewDto, ConnectionFleetSummaryDto } from "@shared/dto/connection.js";
+import { buildFleetForest, flattenFleetForest, isCriticalFleetAttention } from "@shared/fleet-tree.js";
 import { newId } from "../../crypto.js";
 import { ExternalHttpError, HttpError, httpError } from "../../errors.js";
 import { text } from "../../http/validate.js";
@@ -14,13 +15,29 @@ import type { ConnectionSecrets } from "../../secrets.js";
 import type { FolioStore } from "../../store/index.js";
 import type { WorkflowEngine } from "../../domain/workflow/engine.js";
 import { reconcileInboxNotificationTasks } from "../../domain/inbox-reconcile.js";
-import { booleanOrUndefined, readBody, requireHuman, type AppEnv } from "./context.js";
+import { booleanOrUndefined, parseBooleanQuery, readBody, requireHuman, type AppEnv } from "./context.js";
+
+function buildConnectionFleetSummary(agents: readonly AgentViewDto[]): ConnectionFleetSummaryDto {
+  const forest = buildFleetForest(agents, { scope: "active" });
+  const treeCount = forest.roots.filter((root) => root.children.length > 0).length;
+  const hasCriticalAttention = forest.counts.attentionCount > 0
+    && flattenFleetForest(forest.roots).some((node) => isCriticalFleetAttention(node.agent));
+  return {
+    total: agents.length,
+    active: forest.counts.totalNodes,
+    running: forest.counts.runningCount,
+    attention: forest.counts.attentionCount,
+    hasCriticalAttention,
+    treeCount,
+  };
+}
 
 function presentConnection(opts: { bridge: PaseoBridge; store: FolioStore; paseoWebBaseUrl: string }, id: string) {
   const connection = opts.bridge.viewOne(id);
   return {
     ...connection,
     agents: withStageBindings(opts.store, opts.paseoWebBaseUrl, id, connection.agents),
+    fleetSummary: buildConnectionFleetSummary(connection.agents),
     modelCatalog: opts.store.connections.getModelCatalog(id),
   };
 }
@@ -105,13 +122,28 @@ export function mountHumanConnectionsApi(
 ): void {
   app.get("/api/connections", (c) => {
     requireHuman(c, opts.store);
+    const includeAgents = parseBooleanQuery(c.req.query("includeAgents"), "includeAgents") ?? true;
+    const includeClosedAgents = parseBooleanQuery(c.req.query("includeClosedAgents"), "includeClosedAgents") ?? true;
+    const includeModelCatalog = parseBooleanQuery(c.req.query("includeModelCatalog"), "includeModelCatalog") ?? true;
     // Snapshots ride the connection list so both pages share one read and never
     // hit the host until someone explicitly fetches. Liveness stays on the view.
-    const connections = opts.bridge.view().map((connection) => ({
-      ...connection,
-      agents: withStageBindings(opts.store, opts.paseoWebBaseUrl, connection.id, connection.agents),
-      modelCatalog: opts.store.connections.getModelCatalog(connection.id),
-    }));
+    const connections = opts.bridge.view().map((connection) => {
+      const fleetSummary = buildConnectionFleetSummary(connection.agents);
+      const agents = includeAgents
+        ? withStageBindings(
+            opts.store,
+            opts.paseoWebBaseUrl,
+            connection.id,
+            includeClosedAgents ? connection.agents : connection.agents.filter((agent) => agent.status !== "closed"),
+          )
+        : [];
+      return {
+        ...connection,
+        agents,
+        fleetSummary,
+        modelCatalog: includeModelCatalog ? opts.store.connections.getModelCatalog(connection.id) : null,
+      };
+    });
     const request = c.get("requestLanguage");
     if (!request?.explicit) return c.json({ connections, suggestedUrl: SUGGESTED_DAEMON_URL });
     const relayUrls = new Map(opts.store.connections.listConnections().filter((row) => row.transport === "relay").map((row) => [row.id, row.url]));

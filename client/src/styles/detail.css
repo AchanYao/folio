@@ -508,6 +508,10 @@
 .table-wrap { width: 100%; max-width: 100%; min-width: 0; overflow-x: auto; }
 .table-wrap .project-table,
 .table-wrap .list { min-width: 640px; }
+.list-load-more { display: flex; justify-content: center; padding: 12px 0 4px; }
+@media (max-width: 960px), (pointer: coarse) {
+  .list-load-more button { min-height: 44px; }
+}
 .stack, .panel, .master, .file-row, .stage-box { min-width: 0; }
 .panel.flat { background: transparent; }
 .master { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 12px; align-items: start; }

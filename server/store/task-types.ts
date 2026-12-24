@@ -34,6 +34,29 @@ export const TASK_ROW_SELECT = `
   LEFT JOIN task_types tt ON tt.id = t.task_type_id
 `;
 
+/** Lightweight list projection omitting large text columns (description, acceptance_criteria, reject_limit_prompt). */
+export const TASK_SUMMARY_ROW_SELECT = `
+  SELECT
+    t.id, t.project_id, t.title, t.status, t.priority,
+    t.owner_type, t.owner_name, t.owner_agent_key, t.reviewer_name,
+    t.next_action, t.acceptance_checklist_revision, t.template_id,
+    t.archive_agent_on_stage_deliver, t.archive_workspace_on_workflow_complete, t.reuse_stage_agent,
+    t.current_stage_id, t.workflow_state, t.completed_at, t.closed_at, t.closed_by, t.close_reason,
+    t.external_ref, t.external_url, t.external_source_id, t.external_namespace, t.next_comment_seq,
+    t.created_at, t.updated_at, t.current_run_id, t.max_rejects,
+    t.auto_reject_count, t.auto_reject_source_stage_id,
+    t.worktree_enabled, t.worktree_base, t.worktree_frozen, t.pending_stage_rejection_json,
+    t.task_type_id,
+    p.name AS project_name,
+    tt.builtin_key AS task_type_builtin_key,
+    tt.name AS task_type_name,
+    tt.is_custom_name AS task_type_is_custom_name,
+    tt.disabled_at AS task_type_disabled_at
+  FROM tasks t
+  JOIN projects p ON p.id = t.project_id
+  LEFT JOIN task_types tt ON tt.id = t.task_type_id
+`;
+
 const TASK_TYPE_WITH_COUNT_SELECT = `
   SELECT tt.*, COUNT(t.id) AS task_count
   FROM task_types tt

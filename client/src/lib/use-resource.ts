@@ -9,16 +9,20 @@ export function useResource<T>(
   revision: number,
   onExpired: () => void,
   enabled = true,
-  poll = true,
+  poll: boolean | number = true,
 ) {
   const [data, setData] = useState<T[]>([]);
   const [error, setError] = useState<DisplayText | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [retry, setRetry] = useState(0);
   const dataVersion = useRef(0);
+  const loadRef = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      loadRef.current = async () => {};
+      return;
+    }
     const controller = new AbortController();
     const version = dataVersion.current;
     let started = 0;
@@ -41,13 +45,21 @@ export function useResource<T>(
         else setError(errorText(err));
       }
     };
+    loadRef.current = load;
     void load();
-    const timer = poll ? window.setInterval(load, 5000) : undefined;
     return () => {
-      window.clearInterval(timer);
       controller.abort();
     };
-  }, [path, field, revision, onExpired, enabled, poll, retry]);
+  }, [path, field, revision, onExpired, enabled, retry]);
+
+  const pollMs = typeof poll === "number" ? (poll > 0 ? poll : 0) : poll ? 5000 : 0;
+  useEffect(() => {
+    if (!enabled || pollMs <= 0) return;
+    const timer = window.setInterval(() => {
+      void loadRef.current();
+    }, pollMs);
+    return () => window.clearInterval(timer);
+  }, [enabled, pollMs]);
 
   return {
     data, error, loaded, retry: () => setRetry((value) => value + 1),

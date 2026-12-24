@@ -34,7 +34,7 @@ import { mountAgentReviewBriefRoutes, presentAgentTaskDetailExtensions } from ".
 import { mountAgentRoleRoutes } from "./roles-routes.js";
 import { mountModelSwitchRoutes } from "../shared/model-switch.js";
 import { readSchedulingSettings, saveSchedulingSettings } from "../../scheduling-settings.js";
-import { declareFromAgent, eventStreamResponse, listEvents, readEventFilter, workflowActorFromAgent } from "../../task-event-http.js";
+import { declareFromAgent, eventStreamResponse, listEvents, readEventFilter, readEventStreamFilter, workflowActorFromAgent } from "../../task-event-http.js";
 import { responseFinished } from "../../response-finished.js";
 import { assertStageRunCurrent } from "../../domain/stage-run-guard.js";
 import { listTemplateAudits, templateAuditLimit } from "../../admin-audit.js";
@@ -330,7 +330,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   app.get("/api/agent/v1/task-events/stream", (c) => {
     const actor = actorOf(c);
     if (actor.kind !== "agent") throw httpError(403, "forbidden", "agent.stage_token_events");
-    return eventStreamResponse(opts.store, readEventFilter(c), c.req.raw.signal);
+    return eventStreamResponse(opts.store, readEventStreamFilter(c), c.req.raw.signal);
   });
 
   app.post("/api/agent/v1/tasks/:id/stage-wait", async (c) => {

@@ -54,6 +54,10 @@ export function TaskDetail({
   inbox = null,
   reviewQueue = null,
   dispatchEnabled = true,
+  visible = true,
+  sseLive = false,
+  refreshTick = 0,
+  onNeedFullConnections,
   onBindLeaveGuard,
   onBindFocusComment,
 }: {
@@ -71,13 +75,17 @@ export function TaskDetail({
   inbox?: InboxDetailBridge | null;
   reviewQueue?: BoardReviewBridge | null;
   dispatchEnabled?: boolean;
+  visible?: boolean;
+  sseLive?: boolean;
+  refreshTick?: number;
+  onNeedFullConnections?: (needed: boolean) => void;
   onBindLeaveGuard?: (guard: (action: () => void) => void) => void;
   onBindFocusComment?: (fn: (() => void) | null) => void;
 }) {
   const language = useLanguage();
   const t = useTranslator();
   const activeReview = inbox ? null : reviewQueue;
-  const detail = useTaskDetail({ taskId, revision, inbox, reviewQueue: activeReview, onBindLeaveGuard, onChanged });
+  const detail = useTaskDetail({ taskId, revision, inbox, reviewQueue: activeReview, onBindLeaveGuard, onChanged, visible, sseLive, refreshTick });
   const [commentFocusTick, setCommentFocusTick] = useState(0);
   const [entityFocus, setEntityFocus] = useState<{ kind: CommentEntityRefKind; id: string; tick: number } | null>(null);
   const [lightbox, setLightbox] = useState<LightboxOpenRequest | null>(null);
@@ -103,6 +111,12 @@ export function TaskDetail({
     act, settleQueueAction,
   } = detail;
   const isClosed = Boolean(data && (data.task.status === "closed" || data.task.workflowState === "closed"));
+  const needsFullConnections = Boolean(attachTarget) || Boolean(data && tab === "props" && data.stages.length === 0);
+  useEffect(() => {
+    if (!onNeedFullConnections) return;
+    onNeedFullConnections(needsFullConnections);
+    return () => onNeedFullConnections(false);
+  }, [onNeedFullConnections, needsFullConnections]);
   useEffect(() => () => {
     if (entityFocusTimer.current !== null) window.clearTimeout(entityFocusTimer.current);
   }, []);

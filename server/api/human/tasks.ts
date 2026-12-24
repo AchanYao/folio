@@ -1,6 +1,6 @@
 import type { Hono } from "hono";
 import { isTaskStatus, isWorkflowState } from "@shared/vocab.js";
-import type { TaskCurrentAgentDto } from "@shared/dto/task.js";
+import type { TaskCurrentAgentDto, TaskListSort } from "@shared/dto/task.js";
 import { newId } from "../../crypto.js";
 import { buildChecklist, buildEvidencePack, setAcceptanceCheck } from "../../domain/acceptance.js";
 import { dispatchTask } from "../../domain/dispatch.js";
@@ -17,7 +17,7 @@ import { getActiveTaskReviewBriefDetail, listTaskReviewBriefSummaries } from "..
 import { assertStageDecisionGates, canAcceptUnstagedTask, closedUpstreamTasks, humanAcceptanceAction, observedPermissions } from "../../domain/workflow/rules.js";
 import { httpError } from "../../errors.js";
 import { artifactHref, requiredRunId, text } from "../../http/validate.js";
-import { presentActivity, presentArtifact, presentAssociation, presentAttachSession, presentAttachment, presentCloseTaskResult, presentComment, presentDispatch, presentStageRun, presentTask, presentTaskStage } from "../present.js";
+import { presentActivity, presentArtifact, presentAssociation, presentAttachSession, presentAttachment, presentCloseTaskResult, presentComment, presentDispatch, presentStageRun, presentTask, presentTaskStage, presentTaskSummary } from "../present.js";
 import { resolveCurrentWorkspace } from "../../paseo/current-workspace.js";
 import { resolveLatestHistoricalAgent, resolveStageRunAgentUrl } from "../../paseo/historical-agent.js";
 import { resolveListedCurrentAgents } from "../../paseo/current-agent.js";
@@ -29,9 +29,9 @@ import type { FolioStore } from "../../store/index.js";
 import type { ConnectionRow } from "../../store/connections.js";
 import type { TaskRow } from "../../store/tasks.js";
 import type { StageRunListSummary, TaskLinkListRow, TaskStageListSummary, TaskStageUnlockSummary, TaskWaitingSummary } from "../../store/task-list-queries.js";
-import { eventStreamResponse, listEvents, readEventFilter } from "../../task-event-http.js";
+import { eventStreamResponse, listEvents, readEventFilter, readEventStreamFilter } from "../../task-event-http.js";
 import { parseAttachSessionBody } from "../shared/attach-session.js";
-import { empty, readBody, record, requireHuman, requireTask, type AppEnv, type FolioAppOptions } from "./context.js";
+import { empty, parseBooleanQuery, readBody, record, requireHuman, requireTask, type AppEnv, type FolioAppOptions } from "./context.js";
 import { presentHumanTaskLink } from "./links.js";
 
 export function mountHumanTasksApi(app: Hono<AppEnv>, opts: FolioAppOptions, waitTimeoutMs: number): void {
@@ -43,24 +43,81 @@ export function mountHumanTasksApi(app: Hono<AppEnv>, opts: FolioAppOptions, wai
     }
     const status = empty(c.req.query("status"));
     if (status && !isTaskStatus(status)) throw httpError(400, "bad_status", "task.unknown_status");
-    const tasks = opts.store.tasks.listTasks({
+    const summary = parseBooleanQuery(c.req.query("summary"), "summary") ?? false;
+    const activeOnly = parseBooleanQuery(c.req.query("activeOnly"), "activeOnly") ?? false;
+    const finishedOnly = parseBooleanQuery(c.req.query("finishedOnly"), "finishedOnly") ?? false;
+    const finishedLimit = parseOptionalIntRange(c.req.query("finishedLimit"), 0, 50, "task.list_finished_limit_range");
+    const limit = parseOptionalIntRange(c.req.query("limit"), 1, 200, "agent.task_limit_range");
+    const offset = parseOptionalIntRange(c.req.query("offset"), 0, Number.MAX_SAFE_INTEGER, "task.list_offset_range");
+    const sortParam = c.req.query("sort");
+    if (sortParam !== undefined && sortParam !== "updated" && sortParam !== "priority" && sortParam !== "finished") {
+      throw httpError(400, "bad_field", "task.list_sort_invalid");
+    }
+    if (activeOnly && finishedOnly) {
+      throw httpError(400, "bad_field", "task.list_filter_conflict", { detail: "activeOnly + finishedOnly" });
+    }
+    if (offset !== undefined && limit === undefined) {
+      throw httpError(400, "bad_field", "task.list_offset_requires_limit");
+    }
+    if (finishedLimit !== undefined) {
+      const conflicts: string[] = [];
+      if (activeOnly) conflicts.push("activeOnly");
+      if (finishedOnly) conflicts.push("finishedOnly");
+      if (limit !== undefined) conflicts.push("limit");
+      if (offset !== undefined) conflicts.push("offset");
+      if (status) conflicts.push("status");
+      if (conflicts.length > 0) {
+        throw httpError(400, "bad_field", "task.list_filter_conflict", { detail: `finishedLimit + ${conflicts.join("/")}` });
+      }
+    }
+    const sort: TaskListSort = sortParam ?? (finishedOnly ? "finished" : "updated");
+    const baseFilter = {
       projectId: empty(c.req.query("projectId")),
       status,
       workflowState,
       q: empty(c.req.query("q")),
       priority: parsePriorityFilter(c.req.query("priority")),
       taskTypeId: parseTaskTypeFilter(opts.store, empty(c.req.query("taskTypeId"))),
-    });
-    if (tasks.length === 0) return c.json({ tasks: [] });
-    const runIds = tasks.map((row) => row.current_run_id).filter((id): id is string => id != null);
-    const currentRuns = opts.store.runs.listStageRunListSummaries(runIds);
-    const secrets = opts.secrets.allValues();
-    const currentAgents = resolveListedCurrentAgents(opts.store, tasks, {
-      observe: (connectionId, agentId, endpointGeneration) => opts.bridge.observeBoundAgent(connectionId, agentId, endpointGeneration),
-      webBaseUrl: opts.paseoWebBaseUrl,
-      secrets,
-    }, currentRuns);
-    return c.json({ tasks: presentListedTasks(opts.store, tasks, currentRuns, currentAgents) });
+      sort,
+      summary,
+    };
+    const enrich = (rows: TaskRow[]) => {
+      if (rows.length === 0) return [];
+      const runIds = rows.map((row) => row.current_run_id).filter((id): id is string => id != null);
+      const currentRuns = opts.store.runs.listStageRunListSummaries(runIds);
+      const secrets = opts.secrets.allValues();
+      const currentAgents = resolveListedCurrentAgents(opts.store, rows, {
+        observe: (connectionId, agentId, endpointGeneration) => opts.bridge.observeBoundAgent(connectionId, agentId, endpointGeneration),
+        webBaseUrl: opts.paseoWebBaseUrl,
+        secrets,
+      }, currentRuns);
+      return presentListedTasks(opts.store, rows, currentRuns, currentAgents, summary);
+    };
+    if (finishedLimit !== undefined) {
+      const { status: _ignoredStatus, ...boardFilter } = baseFilter;
+      void _ignoredStatus;
+      const slice = opts.store.tasks.listBoardTasks(boardFilter, finishedLimit);
+      return c.json({
+        tasks: enrich(slice.tasks),
+        total: slice.total,
+        activeCount: slice.activeCount,
+        finishedTotal: slice.finishedTotal,
+        hasMoreFinished: slice.hasMoreFinished,
+      });
+    }
+    if (limit !== undefined) {
+      const effectiveOffset = offset ?? 0;
+      const filter = { ...baseFilter, activeOnly: activeOnly || undefined, finishedOnly: finishedOnly || undefined };
+      const total = opts.store.tasks.countTasksMatching(filter);
+      const rows = opts.store.tasks.listTasks({ ...filter, limit, offset: effectiveOffset });
+      return c.json({
+        tasks: enrich(rows),
+        total,
+        hasMore: effectiveOffset + rows.length < total,
+      });
+    }
+    const rows = opts.store.tasks.listTasks({ ...baseFilter, activeOnly: activeOnly || undefined, finishedOnly: finishedOnly || undefined });
+    return c.json({ tasks: enrich(rows) });
   });
 
   app.post("/api/tasks", async (c) => {
@@ -82,7 +139,7 @@ export function mountHumanTasksApi(app: Hono<AppEnv>, opts: FolioAppOptions, wai
 
   app.get("/api/task-events/stream", (c) => {
     requireHuman(c, opts.store);
-    return eventStreamResponse(opts.store, readEventFilter(c), c.req.raw.signal);
+    return eventStreamResponse(opts.store, readEventStreamFilter(c), c.req.raw.signal);
   });
 
   app.put("/api/tasks/:id/acceptance-checks/:itemKey", async (c) => {
@@ -339,11 +396,28 @@ function taskDetail(opts: FolioAppOptions, id: string) {
   };
 }
 
+function parseOptionalIntRange(
+  raw: string | undefined,
+  min: number,
+  max: number,
+  errorKey: "task.list_finished_limit_range" | "agent.task_limit_range" | "task.list_offset_range",
+): number | undefined {
+  if (raw === undefined) return undefined;
+  const pattern = min === 0 ? /^(?:0|[1-9]\d*)$/ : /^[1-9]\d*$/;
+  if (!pattern.test(raw)) throw httpError(400, "bad_field", errorKey);
+  const parsed = Number(raw);
+  if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) {
+    throw httpError(400, "bad_field", errorKey);
+  }
+  return parsed;
+}
+
 function presentListedTasks(
   store: FolioStore,
   tasks: TaskRow[],
   currentRuns: ReadonlyMap<string, StageRunListSummary>,
   currentAgents: ReadonlyMap<string, TaskCurrentAgentDto | null>,
+  summary = false,
 ) {
   const taskIds = tasks.map((row) => row.id);
   const taskById = new Map(tasks.map((row) => [row.id, row]));
@@ -417,7 +491,7 @@ function presentListedTasks(
         })
       : undefined;
     return {
-      ...presentTask(row),
+      ...(summary ? presentTaskSummary(row) : presentTask(row)),
       currentStageName: current?.name ?? null,
       currentStageKind: current?.kind ?? null,
       currentStagePosition: current ? current.position + 1 : null,

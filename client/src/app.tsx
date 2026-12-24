@@ -28,6 +28,8 @@ import { notifyStageTimeouts } from "@/lib/notifications";
 import { useFirstRunGuide } from "@/lib/onboarding";
 import { ThemeProvider } from "@/lib/theme";
 import { useResource } from "@/lib/use-resource";
+import { useTaskEvents, type TaskEventSignal } from "@/lib/use-task-events";
+import { useDocumentVisible } from "@/lib/use-visibility";
 import { SharePage } from "@/views/share-page";
 import { Agents } from "./views/agents";
 import { Board } from "./views/board";
@@ -78,11 +80,75 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
   const [creating, setCreating] = useState<"project" | "task" | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [editingProject, setEditingProject] = useState(false);
+  const [detailNeedsFullConnections, setDetailNeedsFullConnections] = useState(false);
+  const [projectsTick, setProjectsTick] = useState(0);
+  const [taskTypesTick, setTaskTypesTick] = useState(0);
+  const [inboxTick, setInboxTick] = useState(0);
+  const [connectionsTick, setConnectionsTick] = useState(0);
+  const [boardTick, setBoardTick] = useState(0);
+  const [detailTick, setDetailTick] = useState(0);
   const signedIn = humanName.length > 0;
-  const projectResource = useResource<ProjectDto>("/api/projects", "projects", revision, onExpired);
-  const taskTypeResource = useResource<TaskTypeDto>("/api/task-types", "taskTypes", revision, onExpired);
-  const inboxResource = useResource<InboxItemDto>("/api/inbox", "items", revision, onExpired);
-  const connectionResource = useResource<ConnectionDto>("/api/connections", "connections", revision, onExpired);
+  const visible = useDocumentVisible();
+  const wasVisibleRef = useRef(visible);
+  const lastVisibleRefreshRef = useRef(0);
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const activeDetailTaskIdRef = useRef<string | null>(null);
+
+  const handleTaskEvents = useCallback((events: TaskEventSignal[]) => {
+    setProjectsTick((value) => value + 1);
+    setInboxTick((value) => value + 1);
+    const activeDetailId = activeDetailTaskIdRef.current;
+    if (viewRef.current === "board" && !activeDetailId) {
+      setBoardTick((value) => value + 1);
+    }
+    if (activeDetailId && events.some((event) => !event.taskId || event.taskId === activeDetailId)) {
+      setDetailTick((value) => value + 1);
+    }
+  }, []);
+
+  const sseStatus = useTaskEvents({ enabled: signedIn && visible, onEvents: handleTaskEvents });
+  const sseLive = sseStatus === "live";
+
+  useEffect(() => {
+    const resumed = visible && !wasVisibleRef.current;
+    wasVisibleRef.current = visible;
+    if (!signedIn || !resumed) return;
+    const now = Date.now();
+    if (now - lastVisibleRefreshRef.current < 2000) return;
+    lastVisibleRefreshRef.current = now;
+    setProjectsTick((value) => value + 1);
+    setTaskTypesTick((value) => value + 1);
+    setInboxTick((value) => value + 1);
+    setConnectionsTick((value) => value + 1);
+    setBoardTick((value) => value + 1);
+    setDetailTick((value) => value + 1);
+  }, [signedIn, visible]);
+
+  const sharedPollMs: number | false = visible ? (sseLive ? 30_000 : 15_000) : false;
+  const boardNeedsFreeSessions = view === "board" && !taskId && showFreeSessions;
+  const needsFullConnections = view === "agents" || view === "schedules" || detailNeedsFullConnections;
+  const needsModelCatalog = creating !== null || (view === "overview" && editingProject)
+    || view === "templates" || view === "modelSwitch" || view === "settings";
+  const connectionsPath = needsFullConnections
+    ? "/api/connections"
+    : boardNeedsFreeSessions
+      ? `/api/connections?includeClosedAgents=false${needsModelCatalog ? "" : "&includeModelCatalog=false"}`
+      : needsModelCatalog
+        ? "/api/connections?includeAgents=false"
+        : "/api/connections?includeAgents=false&includeModelCatalog=false";
+  const connectionsPollMs: number | false = !visible
+    ? false
+    : (view === "agents" || boardNeedsFreeSessions)
+      ? 10_000
+      : view === "overview"
+        ? 30_000
+        : false;
+
+  const projectResource = useResource<ProjectDto>("/api/projects", "projects", revision + projectsTick, onExpired, true, sharedPollMs);
+  const taskTypeResource = useResource<TaskTypeDto>("/api/task-types", "taskTypes", revision + taskTypesTick, onExpired, true, false);
+  const inboxResource = useResource<InboxItemDto>("/api/inbox", "items", revision + inboxTick, onExpired, true, sharedPollMs);
+  const connectionResource = useResource<ConnectionDto>(connectionsPath, "connections", revision + connectionsTick, onExpired, true, connectionsPollMs);
   const tokenResource = useResource<TokenDto>("/api/tokens", "tokens", revision, onExpired, view === "agents", false);
   const { data: projects } = projectResource;
   const { data: taskTypes } = taskTypeResource;
@@ -129,6 +195,11 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
     writeInboxUrl,
     finishOpenTask: (id) => finishOpenTaskRef.current(id),
   });
+  activeDetailTaskIdRef.current = view === "board"
+    ? taskId
+    : view === "overview"
+      ? inboxWorkspace.inboxSession?.selectedId ?? null
+      : null;
   const boardReview = useBoardReview({
     view,
     taskId,
@@ -192,6 +263,9 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
     clearInbox: inboxWorkspace.clearForTaskOpen,
     clearBoardReview: boardReview.clearForNavigation,
     writeBoardTaskUrl,
+    visible,
+    sseLive,
+    refreshTick: boardTick,
   });
   const archiveFreeSession = useFreeSessionArchive({
     applyMutation: connectionResource.applyMutation,
@@ -358,6 +432,10 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           onChanged={() => setRevision((value) => value + 1)}
           revision={revision}
           authRequired={authRequired}
+          visible={visible}
+          sseLive={sseLive}
+          detailRefreshTick={detailTick}
+          onNeedFullConnections={setDetailNeedsFullConnections}
           onBindLeaveGuard={bindLeaveGuard}
           onBindFocusComment={bindFocusComment}
         />
@@ -382,6 +460,10 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           templates={templates}
           templateResource={templateResource}
           revision={revision}
+          visible={visible}
+          sseLive={sseLive}
+          refreshTick={detailTick}
+          onNeedFullConnections={setDetailNeedsFullConnections}
           onChanged={() => setRevision((value) => value + 1)}
           onClose={boardReview.active ? boardReview.closeQueue : board.closeTask}
           onOpenTask={board.openTask}
@@ -394,6 +476,11 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
       {view === "board" && !taskId && !boardReview.caughtUp ? (
         <Board
           tasks={board.visibleTasks}
+          totalCount={board.totalCount}
+          finishedTotal={board.finishedTotal}
+          hasMore={board.hasMore}
+          loadingMore={board.loadingMore}
+          onLoadMore={() => { void board.loadMore(); }}
           projects={projects}
           taskTypes={taskTypes}
           connections={connections}

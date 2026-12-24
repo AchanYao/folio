@@ -476,7 +476,7 @@ it("finds waiting tasks in both views and explains only unmet dependencies witho
   expect(requests.some(({ pathname }) => pathname.includes("workflowState=waiting_dependencies"))).toBe(true);
   expect(document.querySelectorAll(".task-card")).toHaveLength(1);
   await click(() => button("列表"));
-  expect(row()?.tagName).toBe("TR");
+  await until(() => expect(row()?.tagName).toBe("TR"));
   expect(row()?.textContent).toContain("等：中间人工阶段 · 人工验收");
   await click(() => row() as HTMLElement);
   await until(() => expect(button("关联 (3)")).toBeTruthy());

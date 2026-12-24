@@ -60,6 +60,11 @@ function freeSessionKey(session: Pick<BoardFreeSession, "connectionId" | "id">):
 
 export function Board({
   tasks,
+  totalCount,
+  finishedTotal,
+  hasMore = false,
+  loadingMore = false,
+  onLoadMore,
   projects,
   taskTypes = [],
   projectId,
@@ -99,6 +104,11 @@ export function Board({
   showFreeSessions = false,
 }: {
   tasks: TaskDto[];
+  totalCount?: number;
+  finishedTotal?: number;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
   projects: ProjectDto[];
   taskTypes?: TaskTypeDto[];
   connections?: ConnectionDto[];
@@ -448,7 +458,7 @@ export function Board({
         onSort={setSort}
       />
       <div className="filter-bar">
-        <p className="tiny" role="status">{updating ? t("updating") : phase === "loading" ? t("loadingTasks") : t("taskCount", tasks.length)}</p>
+        <p className="tiny" role="status">{updating ? t("updating") : phase === "loading" ? t("loadingTasks") : t("taskCount", totalCount ?? tasks.length)}</p>
         {filters.map((filter) => (
           <button key={filter.id} type="button" className="chip chip-remove" onClick={filter.clear} aria-label={t("removeFilter", filter.label)}>
             {filter.label}
@@ -550,6 +560,13 @@ export function Board({
               {freeSessions.map((session) => <FreeSessionRow key={`free:${freeSessionKey(session)}`} session={session} />)}
             </tbody>
           </table>
+          {hasMore && onLoadMore ? (
+            <div className="list-load-more">
+              <Button type="button" variant="outline" disabled={loadingMore} onClick={onLoadMore}>
+                {loadingMore ? t("loadingMoreTasks") : t("loadMoreTasks", tasks.length, totalCount ?? tasks.length)}
+              </Button>
+            </div>
+          ) : null}
         </div>
       ) : (
         <div className="board" aria-busy={phase === "loading"} data-dragging={draggingId ? "true" : undefined}>
@@ -574,13 +591,15 @@ export function Board({
   function finishedColumn() {
     const finished = tasks.filter((task) => task.status === "done" || task.status === "closed").sort(compareFinishedDesc);
     const preview = finished.slice(0, FINISHED_BOARD_PREVIEW_LIMIT);
-    return lane("finished", t("finishedLane"), t("finishedLaneHint"), finished, preview.map((task) => ({ kind: "task", task })), true, finished.length - preview.length, () => {
+    const laneCount = finishedTotal !== undefined ? finishedTotal : finished.length;
+    const hiddenCount = Math.max(0, laneCount - preview.length);
+    return lane("finished", t("finishedLane"), t("finishedLaneHint"), finished, preview.map((task) => ({ kind: "task", task })), true, hiddenCount, () => {
       onFinishedHistory();
       listModeButton.current?.focus({ preventScroll: true });
-    });
+    }, laneCount);
   }
 
-  function lane(key: string, label: string, hint: string, items: TaskDto[], entries: BacklogBoardEntry[], outcome: boolean, hiddenCount: number, onViewAll?: () => void) {
+  function lane(key: string, label: string, hint: string, items: TaskDto[], entries: BacklogBoardEntry[], outcome: boolean, hiddenCount: number, onViewAll?: () => void, headerCountOverride?: number) {
     const free = freeSessions.filter((session) => session.column === key);
     const dropTarget = dragKind === "task_start" ? key === "in_progress" : dragKind === "free_archive" ? key === "finished" : false;
     return (
@@ -594,7 +613,7 @@ export function Board({
       >
         <header>
           <strong>{label}</strong>
-          <span>{items.length + free.length}</span>
+          <span>{(headerCountOverride ?? items.length) + free.length}</span>
         </header>
         <p className="tiny">{hint}</p>
         <div className="cards">

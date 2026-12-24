@@ -36,7 +36,7 @@ it("backfills legacy Done tasks from the last accepted activity or updated_at on
     const legacy = new Database(filename);
     try {
       const columns = legacy.pragma("table_info(tasks)") as Array<{ name: string }>;
-      legacy.exec("DROP INDEX IF EXISTS idx_tasks_completed_at");
+      legacy.exec("DROP INDEX IF EXISTS idx_tasks_completed_at; DROP INDEX IF EXISTS idx_tasks_done_finished");
       if (columns.some(({ name }) => name === "completed_at")) legacy.exec("ALTER TABLE tasks DROP COLUMN completed_at");
     } finally { legacy.close(); }
 

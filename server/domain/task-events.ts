@@ -34,6 +34,8 @@ export type TaskEventFilter = {
   types?: string[];
   afterSeq: number;
   limit: number;
+  tail?: boolean;
+  hasExplicitCursor?: boolean;
 };
 
 const MAX_LIMIT = 200;
@@ -65,6 +67,17 @@ export function parseEventCursor(afterSeq: string | undefined, lastEventId: stri
   if (afterSeq !== undefined) return parseNonNegative(afterSeq, "afterSeq");
   if (lastEventId !== undefined && lastEventId.trim() !== "") return parseNonNegative(lastEventId, "Last-Event-ID");
   return 0;
+}
+
+export function hasExplicitEventCursor(afterSeq: string | undefined, lastEventId: string | undefined): boolean {
+  return afterSeq !== undefined || (lastEventId !== undefined && lastEventId.trim() !== "");
+}
+
+export function parseEventTail(value: string | undefined): boolean {
+  if (value === undefined) return false;
+  if (value === "1" || value === "true") return true;
+  if (value === "0" || value === "false") return false;
+  throw new EventQueryError("agent.query_boolean_field", { field: "tail" });
 }
 
 export function parseEventLimit(value: string | undefined): number {

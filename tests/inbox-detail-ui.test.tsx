@@ -268,7 +268,7 @@ it("keeps list and detail scroll when the inbox polls", async () => {
   Object.defineProperty(detail!, "scrollHeight", { configurable: true, value: 900 });
   list!.scrollTop = 40;
   detail!.scrollTop = 55;
-  await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
   expect(list!.scrollTop).toBe(40);
   expect(detail!.scrollTop).toBe(55);
 });
@@ -379,7 +379,7 @@ it("holds new inbox rows behind a refresh and marks a task another window alread
   await mount();
   await clickRow("a");
   items = [inboxItem("b", "任务乙"), inboxItem("a", "任务甲"), inboxItem("d", "新待办")];
-  await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
   expect([...document.querySelectorAll("#overview-inbox .row-title")].map((node) => node.textContent)).toEqual(["任务甲", "任务乙"]);
   expect(document.querySelector(".inbox-pending")?.textContent).toContain("有 1 条新待办");
   const refresh = [...document.querySelectorAll("button")].find((button) => button.textContent === "刷新列表");

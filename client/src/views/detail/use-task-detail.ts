@@ -19,6 +19,9 @@ export function useTaskDetail({
   reviewQueue = null,
   onBindLeaveGuard,
   onChanged,
+  visible = true,
+  sseLive = false,
+  refreshTick = 0,
 }: {
   taskId: string;
   revision: number;
@@ -26,6 +29,9 @@ export function useTaskDetail({
   reviewQueue?: BoardReviewBridge | null;
   onBindLeaveGuard?: (guard: (action: () => void) => void) => void;
   onChanged: () => void;
+  visible?: boolean;
+  sseLive?: boolean;
+  refreshTick?: number;
 }) {
   const [data, setData] = useState<DetailPayload | null>(null);
   const [error, setError] = useState<DisplayText | null>(null);
@@ -152,6 +158,13 @@ export function useTaskDetail({
     };
   }, [refreshDetail, revision]);
 
+  const lastRefreshTickRef = useRef(refreshTick);
+  useEffect(() => {
+    if (refreshTick === lastRefreshTickRef.current) return;
+    lastRefreshTickRef.current = refreshTick;
+    void refreshDetail(false);
+  }, [refreshTick, refreshDetail]);
+
   useLayoutEffect(() => {
     if (loadedFor.current === taskId) return;
     const switching = loadedFor.current !== null;
@@ -185,7 +198,7 @@ export function useTaskDetail({
     data?.comments.some((comment) => comment.notifications?.some((receipt) => receipt.status === "pending")),
   );
   useEffect(() => {
-    if (!hasPendingCommentNotifications && !dynamic) return;
+    if (!visible || (!hasPendingCommentNotifications && !dynamic)) return;
     if (hasPendingCommentNotifications) {
       let cancelled = false;
       let timer: number | undefined;
@@ -203,9 +216,9 @@ export function useTaskDetail({
     }
     const timer = window.setInterval(() => {
       void refreshDetail(false);
-    }, 5000);
+    }, sseLive ? 20_000 : 10_000);
     return () => window.clearInterval(timer);
-  }, [hasPendingCommentNotifications, dynamic, refreshDetail]);
+  }, [visible, sseLive, hasPendingCommentNotifications, dynamic, refreshDetail]);
 
   useEffect(() => {
     if (!data || focusedOnce.current) return;

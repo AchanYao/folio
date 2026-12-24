@@ -368,10 +368,16 @@ export function Overview({
           <p className="muted">{t("noConnectionsYetUseWebSocket")}</p>
         ) : (
           connections.map((connection) => {
-            const forest = buildFleetForest(connection.agents, { scope: "active" });
-            const treeCount = forest.roots.filter((root) => root.children.length > 0).length;
-            const hasCriticalAttention = forest.counts.attentionCount > 0
-              && flattenFleetForest(forest.roots).some((node) => isCriticalFleetAttention(node.agent));
+            const summary = connection.fleetSummary;
+            const forest = summary ? null : buildFleetForest(connection.agents, { scope: "active" });
+            const totalSessions = summary ? summary.total : connection.agents.length;
+            const runningCount = summary ? summary.running : forest!.counts.runningCount;
+            const attentionCount = summary ? summary.attention : forest!.counts.attentionCount;
+            const treeCount = summary ? summary.treeCount : forest!.roots.filter((root) => root.children.length > 0).length;
+            const hasCriticalAttention = summary
+              ? summary.hasCriticalAttention
+              : (forest!.counts.attentionCount > 0
+                  && flattenFleetForest(forest!.roots).some((node) => isCriticalFleetAttention(node.agent)));
             return (
               <div key={connection.id} className="plain-row">
                 <div className="chips">
@@ -380,9 +386,9 @@ export function Overview({
                     {connection.freshness === "live" ? t("online") : connection.retrying ? t("reconnecting", connection.retryAttempt) : connection.freshness === "stale" ? t("offlineSnapshot") : t("disconnected")}
                   </span>
                   <span className="chip">{connection.transport === "relay" ? t("relay") : t("local")}</span>
-                  <span className="tiny">{t("sessions", connection.agents.length)}</span>
-                  {forest.counts.runningCount > 0 ? <span className="chip" data-kind="running">{t("fleetOverviewRunning", forest.counts.runningCount)}</span> : null}
-                  {forest.counts.attentionCount > 0 ? <span className="chip" data-kind={hasCriticalAttention ? "permission" : "awaiting_delivery"}>{t("fleetOverviewAttention", forest.counts.attentionCount)}</span> : null}
+                  <span className="tiny">{t("sessions", totalSessions)}</span>
+                  {runningCount > 0 ? <span className="chip" data-kind="running">{t("fleetOverviewRunning", runningCount)}</span> : null}
+                  {attentionCount > 0 ? <span className="chip" data-kind={hasCriticalAttention ? "permission" : "awaiting_delivery"}>{t("fleetOverviewAttention", attentionCount)}</span> : null}
                   {treeCount > 0 ? <span className="tiny">{t("fleetOverviewTreeSummary", treeCount)}</span> : null}
                 </div>
                 <div className="tiny">{connection.overviewText?.[language] ?? connection.lastError?.message ?? connection.place}</div>

@@ -131,7 +131,7 @@ async function mountApp(options: {
     });
     if (url === "/api/projects") return Response.json({ projects });
     if (url === "/api/templates") return Response.json({ templates: templatesList });
-    if (url === "/api/connections") return Response.json({ connections });
+    if (url.split("?")[0] === "/api/connections") return Response.json({ connections });
     if (url.includes("/branches")) return Response.json({ branches: [] });
     if (url.startsWith("/api/connections/") && url.includes("/catalog")) return Response.json({
       providers: [{

@@ -369,10 +369,10 @@ describe("dashboard resources", () => {
     expect(document.body.textContent).toContain("待办暂不可用");
     expect(fetch.mock.calls.some(([path]) => path === "/api/tokens")).toBe(false);
     expect(fetch.mock.calls.some(([path]) => path === "/api/templates")).toBe(false);
-    await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
     expect(document.body.textContent).toContain("项目暂不可用");
     expect(document.body.textContent).toContain("当前项目");
-    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
     delayed.resolve();
     await tick();
     expect(document.body.textContent).toContain("更新后的项目");

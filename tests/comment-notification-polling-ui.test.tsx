@@ -212,8 +212,8 @@ it("uses 1000ms polling while pending on a dynamic task and falls back to 5000ms
   await flushMicrotasks();
   expect(calls).toBe(2);
 
-  // Now settled: must NOT poll at 1000ms/2000ms/4000ms, only at 5000ms interval.
-  await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+  // Now settled: must NOT poll at 1000ms..9000ms, only at the 10000ms fallback interval (SSE degraded).
+  await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
   expect(calls).toBe(2);
   await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
   expect(calls).toBe(3);

@@ -106,7 +106,7 @@ function workspace({ count = 0, onlyDefault = false, demo = false, signedIn = tr
       return Response.json({});
     }
     if (url === "/api/connections/con_a/test" && init?.method === "POST") return Response.json({ ok: true, agentCount: 1 });
-    if (url === "/api/connections") {
+    if (url.split("?")[0] === "/api/connections") {
       if (pendingConnections) {
         const pending = pendingConnections;
         pendingConnections = undefined;

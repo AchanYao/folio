@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Dispatch, KeyboardEvent as ReactKeyboardEvent, RefObject, SetStateAction } from "react";
 import { Search, X } from "lucide-react";
-import type { TaskDto } from "@shared/dto/task";
+import type { TaskDto, TaskListResponseDto } from "@shared/dto/task";
 import { ApiError, api } from "@/lib/api";
 import { errorText } from "@/lib/labels";
 import { useLanguage, useTranslator } from "@/lib/language";
@@ -19,6 +19,7 @@ export type GlobalSearchController = {
   searchActive: number;
   searchReady: boolean;
   searchHits: TaskDto[];
+  searchTotal: number;
   searchPhase: "idle" | "loading" | "ready" | "error";
   searchError: DisplayText | null;
   searchQuery: string;
@@ -62,6 +63,7 @@ export function useGlobalSearch({
   showSearchOnBoard: () => void;
 }): GlobalSearchController {
   const [searchHits, setSearchHits] = useState<TaskDto[]>([]);
+  const [searchTotal, setSearchTotal] = useState(0);
   const [searchPhase, setSearchPhase] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [searchError, setSearchError] = useState<DisplayText | null>(null);
   const [searchFor, setSearchFor] = useState("");
@@ -82,6 +84,7 @@ export function useGlobalSearch({
     const globalSearch = view !== "board" || taskId !== null;
     if (!q || !globalSearch) {
       setSearchHits([]);
+      setSearchTotal(0);
       setSearchFor("");
       setSearchPhase("idle");
       setSearchError(null);
@@ -91,11 +94,13 @@ export function useGlobalSearch({
     const seq = ++searchSeq.current;
     setSearchPhase("loading");
     setSearchHits([]);
+    setSearchTotal(0);
     setSearchFor("");
     setSearchError(null);
-    api.request<{ tasks: TaskDto[] }>(`/api/tasks?${new URLSearchParams({ q }).toString()}`).then((data) => {
+    api.request<TaskListResponseDto>(`/api/tasks?${new URLSearchParams({ q, summary: "true", limit: "8" }).toString()}`).then((data) => {
       if (stop || seq !== searchSeq.current) return;
       setSearchHits(data.tasks);
+      setSearchTotal(data.total ?? data.tasks.length);
       setSearchFor(q);
       setSearchPhase("ready");
     }).catch((err: unknown) => {
@@ -105,6 +110,7 @@ export function useGlobalSearch({
         return;
       }
       setSearchHits([]);
+      setSearchTotal(0);
       setSearchFor("");
       setSearchPhase("error");
       setSearchError(errorText(err));
@@ -216,6 +222,7 @@ export function useGlobalSearch({
     searchActive,
     searchReady,
     searchHits,
+    searchTotal,
     searchPhase,
     searchError,
     searchQuery,
@@ -286,7 +293,7 @@ export function GlobalSearch({
       </div>
       {search.searchPanel ? (
         <div id="global-search-results" role="listbox" aria-label={t("searchResults")} className="search-panel" onMouseDown={(event) => event.preventDefault()}>
-          <p className="visually-hidden" aria-live="polite">{search.searchReady ? t("matches", search.searchHits.length) : t("searching")}</p>
+          <p className="visually-hidden" aria-live="polite">{search.searchReady ? t("matches", search.searchTotal) : t("searching")}</p>
           {search.searchPhase === "error" && search.searchQuery === search.debouncedQuery.trim() ? <p className="search-status">{search.searchError ? display(search.searchError, language) : t("searchFailed")} <button type="button" className="linkish" onClick={() => search.setSearchReload((value) => value + 1)}>{t("retry")}</button></p> : null}
           {!search.searchReady && !(search.searchPhase === "error" && search.searchQuery === search.debouncedQuery.trim()) ? <p className="search-status">{t("searchingStatus")}</p> : null}
           {search.searchReady && search.searchHits.length === 0 ? (
@@ -314,7 +321,7 @@ export function GlobalSearch({
               </span>
             </button>
           ))}
-          <button type="button" className="search-foot" onClick={search.showSearchOnBoard}>{t("viewOnTaskBoard", search.searchReady ? t("boardSearchResultCount", search.searchHits.length) : "")}</button>
+          <button type="button" className="search-foot" onClick={search.showSearchOnBoard}>{t("viewOnTaskBoard", search.searchReady ? t("boardSearchResultCount", search.searchTotal) : "")}</button>
         </div>
       ) : null}
     </div>

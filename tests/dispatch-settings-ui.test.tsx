@@ -124,7 +124,7 @@ async function mountSettings(options: {
     if (url === "/api/settings/free-sessions") return Response.json({ showOnBoard: false, version: 0, updatedAt: null });
     if (url === "/api/settings/paseo-workspace-labels") return Response.json({ enabled: true, sourceLabelName: "Folio", sourceLabelColor: "indigo", version: 0, updatedAt: null });
     if (url === "/api/projects") return Response.json({ projects });
-    if (url === "/api/connections") return Response.json({ connections });
+    if (url.split("?")[0] === "/api/connections") return Response.json({ connections });
     if (url.startsWith("/api/tasks?")) return Response.json({ tasks: [] });
     if (url === "/api/settings/dispatch" && method === "GET") return Response.json(state.config);
     if (url === "/api/settings/dispatch" && method === "PATCH") {

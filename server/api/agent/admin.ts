@@ -1,3 +1,4 @@
+import type { TaskListSort } from "@shared/dto/task.js";
 import { isTaskStatus } from "@shared/vocab.js";
 import { renderError } from "@shared/errors.js";
 import type { DeskAgentActor, FolioActor } from "../../actors.js";
@@ -316,18 +317,28 @@ export function filteredTasks(store: FolioStore, query: {
   projectId?: string;
   status?: string;
   activeOnly?: boolean;
+  finishedOnly?: boolean;
   q?: string;
   priority?: string;
   taskTypeId?: string;
+  sort?: TaskListSort;
+  summary?: boolean;
+  limit?: number;
+  offset?: number;
 }): TaskRow[] {
   if (query.status && !isTaskStatus(query.status)) throw httpError(400, "bad_status", "task.unknown_status");
   return store.tasks.listTasks({
     projectId: query.projectId,
     status: query.status,
     activeOnly: query.activeOnly,
+    finishedOnly: query.finishedOnly,
     q: query.q,
     priority: parsePriorityFilter(query.priority),
     taskTypeId: parseTaskTypeFilter(store, query.taskTypeId),
+    sort: query.sort,
+    summary: query.summary,
+    limit: query.limit,
+    offset: query.offset,
   });
 }
 

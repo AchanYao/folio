@@ -134,7 +134,7 @@ it("adds nullable close metadata to an existing SQLite file without changing row
   await f.store.db.backup(database);
   const old = new Database(database);
   try {
-    old.exec("ALTER TABLE tasks DROP COLUMN closed_at; ALTER TABLE tasks DROP COLUMN closed_by; ALTER TABLE tasks DROP COLUMN close_reason");
+    old.exec("DROP INDEX IF EXISTS idx_tasks_closed_finished; ALTER TABLE tasks DROP COLUMN closed_at; ALTER TABLE tasks DROP COLUMN closed_by; ALTER TABLE tasks DROP COLUMN close_reason");
   } finally { old.close(); }
   for (let i = 0; i < 2; i++) {
     const migrated = new FolioStore(database);

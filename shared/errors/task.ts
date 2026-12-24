@@ -3,6 +3,11 @@ import type { ErrorCatalog } from "./types.js";
 /** Tasks, comments, stages and the human workflow actions. */
 export const taskErrors = {
   "task.unknown_status": { zh: "不认识的状态。", en: "Unknown status." },
+  "task.list_finished_limit_range": { zh: "finishedLimit 必须是 0 到 50 的整数。", en: "finishedLimit must be an integer from 0 to 50." },
+  "task.list_offset_range": { zh: "offset 必须是非负整数。", en: "offset must be a non-negative integer." },
+  "task.list_offset_requires_limit": { zh: "传 offset 时必须同时传 limit。", en: "offset requires limit." },
+  "task.list_sort_invalid": { zh: "sort 只能是 updated、priority 或 finished。", en: "sort must be updated, priority, or finished." },
+  "task.list_filter_conflict": { zh: "任务列表筛选参数互斥：{detail}。", en: "Conflicting task list query parameters: {detail}." },
   "task.close_dedicated": { zh: "请使用专用关闭操作。", en: "Use the dedicated close action." },
   "task.done_human_only": { zh: "完成只能由人在待验收时点验收通过。", en: "Only a human can mark a task done by accepting it while it awaits acceptance." },
   "task.expected_run_required": { zh: "请传入当前运行节点 expectedRunId 以防止并发误操作。", en: "Pass the current run's expectedRunId to prevent concurrent mistakes." },
