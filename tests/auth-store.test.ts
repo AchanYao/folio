@@ -41,6 +41,8 @@ function token(id: string, createdAt: string): TokenRow {
     token_prefix: id,
     scope: "admin",
     can_approve_human_stages: 1,
+    permissions_json: JSON.stringify(["tasks:read"]),
+    expires_at: null,
     created_at: createdAt,
     revoked_at: null,
   };

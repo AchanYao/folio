@@ -9,6 +9,7 @@ import type { FolioStore } from "../../store/index.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
 import type { StartWorktree } from "../../project-fields.js";
+import { assertAgentApproveRunGate, assertAgentDeliverGate, assertPrivilegedStagesPermissions, assertWorkflowTopologyPermissions, requirePermissionSet, topologyAfterStage } from "../../token-auth.js";
 import { stageEnvMissingFields, stageEnvMissingText } from "../../stage-env.js";
 import { performAttachExternalSession, performCreateAndAttachExternalSession, type AttachContext, type AttachSessionInput, type AttachSessionResult } from "../attach-session.js";
 import { attachAgentLockKey } from "../attach-session-workspace.js";
@@ -35,22 +36,9 @@ import { parsePendingSwitch } from "./model-switch-state.js";
 import { ObservationsCommit } from "./observations-commit.js";
 import { Rejections } from "./rejections.js";
 import {
-  assertCanDeliver,
-  assertExpectedRun,
-  assertPaseoAction,
-  assertStageDecisionGates,
-  assertStageRunAligned,
-  humanBlockHeld,
-  markWaiting,
-  OPEN_RUN_STATUS,
-  observedPermissions,
-  recordActivity,
-  requireTask,
-  RETARGETED_RUN,
-  runOnCurrentEndpoint,
-  stageEnvGaps,
-  unmetBlocks,
-  workflowAlreadyDone,
+  assertCanDeliver, assertExpectedRun, assertPaseoAction, assertStageDecisionGates, assertStageRunAligned,
+  humanBlockHeld, markWaiting, OPEN_RUN_STATUS, observedPermissions, recordActivity, requireTask,
+  RETARGETED_RUN, runOnCurrentEndpoint, stageEnvGaps, unmetBlocks, workflowAlreadyDone, workflowCloseBlocked,
   type WorkflowActor,
 } from "./rules.js";
 import { Scheduling } from "./scheduling.js";
@@ -306,6 +294,9 @@ export class WorkflowEngine {
         throw httpError(409, "already_done", "workflow.already_done");
       }
       const hasSnapshot = this.store.workflow.taskHasStages(taskId);
+      if (actor.kind === "agent" && !actor.stageRunId && actor.tokenPermissions && !hasSnapshot && task.status === "awaiting_review") {
+        requirePermissionSet(actor.tokenPermissions, "tasks:accept");
+      }
       const override = options?.templateId;
       const custom = options?.custom ?? null;
       if (custom && hasSnapshot) {
@@ -410,7 +401,9 @@ export class WorkflowEngine {
   ): void {
     const stamp = this.stamp();
     const actorType = actor.kind === "human" ? "human" : actor.kind === "system" ? "system" : "agent";
+    const adminPerms = actor.kind === "agent" && !actor.stageRunId ? actor.tokenPermissions : undefined;
     if (custom?.mode === "stages") {
+      if (adminPerms) assertPrivilegedStagesPermissions(adminPerms, custom.stages);
       this.store.workflow.insertCustomTaskStages(task.id, custom.stages, stamp);
       this.store.tasks.updateTask(task.id, { ...custom.policy, template_id: null, updated_at: stamp });
       this.store.collaboration.insertActivity({
@@ -424,10 +417,12 @@ export class WorkflowEngine {
       this.store.workflow.bindTaskTemplate(task.id, templateId, stamp);
       if (custom?.mode !== "patches") return;
       const template = this.store.templates.getWorkflowTemplate(templateId);
-      const map = new Map(this.store.workflow.listTaskStages(task.id).flatMap((item) => item.source_stage_id ? [[item.source_stage_id, item.id] as const] : []));
+      const beforeStages = this.store.workflow.listTaskStages(task.id);
+      const map = new Map(beforeStages.flatMap((item) => item.source_stage_id ? [[item.source_stage_id, item.id] as const] : []));
       const ops = remapTemplatePatchOps(custom.ops, map);
       const compiled = tryCompileWorkflowPatch(this.store, task.id, ops);
       if (!compiled.ok) throw new HttpError(409, compiled.issue.code, compiled.issue.zh, undefined, compiled.issue.en);
+      if (adminPerms) assertWorkflowTopologyPermissions(adminPerms, beforeStages, compiled.stages.map(topologyAfterStage));
       const body = customStartActivity({ mode: "patches", stageCount: compiled.stages.length, reason: custom.reason, templateName: template?.name });
       const applied = applyWorkflowPatch(this.store, task.id, ops, { kind: actorType, name: actor.name }, { activityBody: body, activityKind: "workflow_customized" });
       this.store.tasks.updateTask(task.id, { template_id: null, updated_at: stamp });
@@ -485,11 +480,12 @@ export class WorkflowEngine {
     if (task.current_run_id && task.current_run_id !== run.id) {
       throw httpError(409, "not_current", "workflow.run_not_current");
     }
-    assertCanDeliver(run, actor);
     const stage = this.store.workflow.getTaskStage(run.task_stage_id);
     if (!stage) throw httpError(404, "not_found", "stage.not_found");
     const stages = this.store.workflow.listTaskStages(taskId);
     const next = stages.find((item) => item.position > stage.position);
+    assertAgentDeliverGate(actor, stage, run.status, !next);
+    assertCanDeliver(run, actor);
     if (actor.kind === "agent" && stage.allow_agent_dispatch === 1 && !next) {
       throw httpError(409, "dispatch_required", "workflow.dispatch_required");
     }
@@ -539,14 +535,14 @@ export class WorkflowEngine {
     return this.flows.closure.closeTask(taskId, actor, input);
   }
 
-  async acceptTask(taskId: string, actor: WorkflowActor, expectedRunId: string | null): Promise<void> {
+  async acceptTask(taskId: string, actor: WorkflowActor, expectedRunId: string | null, options?: { requireDeliveredFinalStage?: boolean }): Promise<void> {
     if (actor.kind !== "human" && (actor.kind !== "agent" || actor.allowWorkflowAdmin !== true || actor.stageRunId)) {
       throw httpError(403, "human_accept_required", "workflow.accept_human_only");
     }
     const task = requireTask(this.store, taskId);
     assertPaseoAction(task.current_run_id ? this.store.runs.getStageRun(task.current_run_id) : null, actor);
     assertStageDecisionGates(this.store, taskId);
-    this.flows.delivery.completeWorkflowTask(taskId, actor, { expectedRunId });
+    this.flows.delivery.completeWorkflowTask(taskId, actor, { expectedRunId, requireDeliveredFinalStage: options?.requireDeliveredFinalStage });
   }
 
   async approveStage(taskId: string, stageId: string, actor: WorkflowActor, input: { summary: string; nextAction?: string; expectedRunId?: string | null }): Promise<void> {
@@ -559,6 +555,7 @@ export class WorkflowEngine {
     if (!stage || stage.task_id !== taskId) throw httpError(404, "not_found", "stage.not_found");
     const next = this.store.workflow.listTaskStages(taskId).find((item) => item.position > stage.position);
     if (stage.status === "delivered" && next) {
+      if (actor.kind === "agent") requirePermissionSet(actor.tokenPermissions, "workflow:approve_human");
       if (next.status === "pending" && task.current_stage_id === stage.id) {
         await this.flows.scheduling.enterStage(taskId, next.id, actor, { nextAction: input.nextAction ?? "", deferRemote: true });
         this.track(this.flushReadyWaits());
@@ -570,8 +567,9 @@ export class WorkflowEngine {
     if (!run || run.task_stage_id !== stageId || OPEN_RUN_STATUS[run.status] !== true) {
       throw httpError(409, "not_active", "workflow.stage_no_passing_run");
     }
-    if (run.kind === "human_only" && actor.kind !== "human" && actor.allowHumanStage !== true) {
-      throw httpError(403, "forbidden", "workflow.human_stage_token_forbidden");
+    if (actor.kind === "agent") {
+      if (actor.tokenPermissions) assertAgentApproveRunGate(actor, run, !next, workflowCloseBlocked(this.store, task, run));
+      else if (run.kind === "human_only" && actor.allowHumanStage !== true) throw httpError(403, "forbidden", "workflow.human_stage_token_forbidden");
     }
     await this.deliverStage(taskId, run.id, actor, input);
   }

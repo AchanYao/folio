@@ -7,6 +7,7 @@ import type { AdminOptions } from "./admin.js";
 import { callTool } from "./mcp-handlers.js";
 import { extractStageContextHeaders } from "./stage-attribution.js";
 import { adminDispatchAllowed, runDispatchAllowed } from "./dispatch-access.js";
+import { assertMcpToolEntryAuthorized, canListMcpTool } from "./permissions.js";
 import { toolSchema } from "./mcp-schemas.js";
 import { ExternalHttpError, HttpError, httpError } from "../../errors.js";
 import { AGENT_LANGUAGE, errorBody } from "../../i18n.js";
@@ -115,7 +116,7 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
         const runSetup = runSetupProposalAllowed(opts.store, actor);
         const runDispatch = runDispatchAllowed(opts.store, actor);
         const names = actor.kind === "agent"
-          ? [...STAGE_TOOLS, "spawn_child_tasks", ...SETUP_TOOLS, ...DISPATCH_TOOLS, ...ADMIN_TOOLS]
+          ? [...STAGE_TOOLS, "spawn_child_tasks", ...SETUP_TOOLS, ...DISPATCH_TOOLS, ...ADMIN_TOOLS].filter((toolName) => canListMcpTool(actor, toolName))
           : [
               ...STAGE_TOOLS,
               ...(runSpawn ? ["spawn_child_tasks" as const] : []),
@@ -161,13 +162,6 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
             outcome = "denied";
             return c.json({ jsonrpc: "2.0", id, result: toolError(403, "dispatch_disabled", renderError("agent.dispatch_stage_disabled", "en")) });
           }
-          if (DISPATCH_SET[name] && actor.kind === "agent") {
-            const taskId = typeof args.taskId === "string" ? args.taskId.trim() : "";
-            if (taskId && !adminDispatchAllowed(opts.store, taskId)) {
-              outcome = "denied";
-              return c.json({ jsonrpc: "2.0", id, result: toolError(403, "dispatch_disabled", renderError("agent.dispatch_stage_disabled", "en")) });
-            }
-          }
           const runRejectCall = name === "reject_stage" && actor.kind === "run";
           const runEditCall = name === "update_task" && actor.kind === "run";
           const runFutureCall = name === "patch_task_workflow" && actor.kind === "run" && runFutureStagesAllowed(opts.store, actor);
@@ -184,10 +178,30 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
             outcome = "denied";
             return c.json({ jsonrpc: "2.0", id, result: toolError(403, "forbidden", renderError("agent.tool_forbidden", "en")) });
           }
+          if (actor.kind === "agent") {
+            try {
+              assertMcpToolEntryAuthorized(actor, name);
+            } catch (error) {
+              outcome = "denied";
+              throw error;
+            }
+            if (DISPATCH_SET[name]) {
+              const taskId = typeof args.taskId === "string" ? args.taskId.trim() : "";
+              if (taskId && !adminDispatchAllowed(opts.store, taskId)) {
+                outcome = "denied";
+                return c.json({ jsonrpc: "2.0", id, result: toolError(403, "dispatch_disabled", renderError("agent.dispatch_stage_disabled", "en")) });
+              }
+            }
+          }
           const contextHeaders = extractStageContextHeaders((headerName) => c.req.header(headerName));
-          const payload = await callTool(opts, actor, name, args, name === "deliver_stage" ? responseFinished(c.env) : undefined, contextHeaders);
-          outcome = "ok";
-          return c.json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(payload) }] } });
+          try {
+            const payload = await callTool(opts, actor, name, args, name === "deliver_stage" ? responseFinished(c.env) : undefined, contextHeaders);
+            outcome = "ok";
+            return c.json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(payload) }] } });
+          } catch (error) {
+            if (error instanceof HttpError && error.status === 403) outcome = "denied";
+            throw error;
+          }
         } finally {
           opts.store.observability.observeMcpToolCall(metricTool, outcome, performance.now() - started);
         }

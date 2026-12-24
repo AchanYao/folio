@@ -3,6 +3,7 @@ import { selectPendingStage } from "@shared/pending-stage.js";
 import { newId } from "../crypto.js";
 import { assertProjectActive } from "../default-project.js";
 import { HttpError, httpError } from "../errors.js";
+import { assertAttachSessionPermissions } from "../token-auth.js";
 import type { StartWorktree } from "../project-fields.js";
 import { redactSensitiveText } from "../redact.js";
 import type { FolioStore } from "../store/index.js";
@@ -173,6 +174,9 @@ async function executeAttachExisting(
   assertNoBlockingReviewBrief(ctx.store, task.id, undefined, { blockRevisionRequested: false });
   assertWorktreeMutable(task, input.worktree, ctx.store.workflow.taskHasStages(task.id));
   const plan = resolveExistingTarget(ctx.store, task, project, input);
+  const preStages = plan.kind === "template" ? plan.stages : listExistingStages(ctx.store, plan.stageId);
+  const preToSkip = preStages.filter((item) => item.position < plan.targetPosition && (!("status" in item) || (item.status !== "delivered" && item.status !== "skipped")));
+  assertAttachSessionPermissions(ctx.store, actor, task.id, task.status, plan.kind === "template", preToSkip);
   const connRef = resolveAttachConnection({
     store: ctx.store,
     liveServerId: ctx.liveServerId,
@@ -235,6 +239,8 @@ async function executeCreateAndAttach(
   const templateId = prepared.templateId || project.default_template_id;
   if (!templateId) throw httpError(400, "no_template", "template.none_available");
   const plan = resolveTemplateTarget(ctx.store, project, templateId, input.templateStageId);
+  const preToSkip = plan.stages.filter((item) => item.position < plan.targetPosition);
+  assertAttachSessionPermissions(ctx.store, actor, null, prepared.row.status, true, preToSkip);
   const connRef = resolveAttachConnection({
     store: ctx.store,
     liveServerId: ctx.liveServerId,
@@ -309,6 +315,7 @@ async function executeCreateAndAttach(
     return writeAttachInTx({
       ctx,
       task: ctx.store.tasks.getTask(insertedTask.id) ?? insertedTask,
+      wasUnstaged: false,
       stage,
       taskStages,
       placeholder: null,
@@ -441,6 +448,7 @@ function reserveExistingInTx(params: {
   return writeAttachInTx({
     ctx,
     task: store.tasks.getTask(taskId) ?? task,
+    wasUnstaged: plan.kind === "template",
     stage,
     taskStages,
     placeholder,
@@ -459,6 +467,7 @@ function reserveExistingInTx(params: {
 function writeAttachInTx(params: {
   ctx: AttachContext;
   task: TaskRow;
+  wasUnstaged: boolean;
   stage: TaskStageRow;
   taskStages: TaskStageRow[];
   placeholder: StageRunRow | null;
@@ -472,12 +481,12 @@ function writeAttachInTx(params: {
   carryOwnerPosition: number | null;
   now: string;
 }): CommittedAttach {
-  const { ctx, task, stage, taskStages, placeholder, actor, input, mode, connectionId, endpointGeneration, agent, usage, carryOwnerPosition, now } = params;
+  const { ctx, task, wasUnstaged, stage, taskStages, placeholder, actor, input, mode, connectionId, endpointGeneration, agent, usage, carryOwnerPosition, now } = params;
   const store = ctx.store;
+  const stagesToSkip = taskStages.filter((earlier) => earlier.position < stage.position && earlier.status !== "delivered" && earlier.status !== "skipped");
+  assertAttachSessionPermissions(store, actor, task.id, task.status, wasUnstaged, stagesToSkip);
   const skippedStageIds: string[] = [];
-  for (const earlier of taskStages) {
-    if (earlier.position >= stage.position) continue;
-    if (earlier.status === "delivered" || earlier.status === "skipped") continue;
+  for (const earlier of stagesToSkip) {
     store.workflow.updateTaskStage(earlier.id, { status: "skipped", updated_at: now });
     skippedStageIds.push(earlier.id);
   }

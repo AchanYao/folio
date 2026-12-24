@@ -117,7 +117,7 @@ describe("agent MCP English contract (§91)", () => {
       base: "http://folio.test",
       token: ["admin", "legacy", "test"].join("_"),
       warn: (message) => warnings.push(message),
-      fetchImpl: async () => { throw new Error("offline"); },
+      fetchImpl: async () => new Response(JSON.stringify({ error: { message: "not found" } }), { status: 404, headers: { "content-type": "application/json" } }),
     };
     await discoverTools(downEnv);
     expect(warnings).toHaveLength(1);

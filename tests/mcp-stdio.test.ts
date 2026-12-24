@@ -45,8 +45,20 @@ describe("mcp stdio", () => {
       }),
     };
     expect((await discoverTools(client)).map((tool) => tool.name)).toEqual(["get_task_context"]);
-    const down: ToolEnv = { base: "http://folio.test", token: "desk_client", fetchImpl: async () => { throw new Error("down"); } };
-    expect((await discoverTools(down)).map((tool) => tool.name)).toEqual(["list_my_tasks", "post_progress", "add_artifact", "submit_for_review"]);
+    const emptyRemote: ToolEnv = {
+      base: "http://folio.test",
+      token: ["desk", "empty", "remote"].join("_"),
+      fetchImpl: async () => Response.json({ jsonrpc: "2.0", id: 1, result: { tools: [] } }),
+    };
+    expect(await discoverTools(emptyRemote)).toEqual([]);
+    const legacy404: ToolEnv = {
+      base: "http://folio.test",
+      token: ["desk", "legacy", "404"].join("_"),
+      fetchImpl: async () => new Response(JSON.stringify({ error: { message: "not found" } }), { status: 404, headers: { "content-type": "application/json" } }),
+    };
+    expect((await discoverTools(legacy404)).map((tool) => tool.name)).toEqual(["list_my_tasks", "post_progress", "add_artifact", "submit_for_review"]);
+    const down: ToolEnv = { base: "http://folio.test", token: ["desk", "down"].join("_"), fetchImpl: async () => { throw new Error("down"); } };
+    await expect(discoverTools(down)).rejects.toThrow("down");
   });
 
   it("keeps the legacy tools and forwards a scoped call after initialize and ping", async () => {

@@ -1,5 +1,5 @@
 import { rejectHardLimit } from "@shared/reject-policy.js";
-import type { FolioActor } from "../../actors.js";
+import type { DeskAgentActor, FolioActor } from "../../actors.js";
 import type { FolioStore } from "../../store/index.js";
 import type { TaskRow } from "../../store/tasks.js";
 import type { TaskStageRow } from "../../store/workflow.js";
@@ -58,12 +58,12 @@ export function workflowAvailableActions(store: FolioStore, actor: FolioActor, t
 
   if (task.status === "done" || state === "completed") {
     if (actor.kind !== "agent" || !bound || !stage) return [];
-    return [{
+    return filterAgentActions(actor, [{
       tool: "reject_stage",
       when: "Reopen a completed workflow by sending the current stage back for rework.",
       required: { taskId: task.id, stageId: stage.id, targetStageId, expectedRunId: currentRunId, reason: null },
       note: "Pass targetStageId for the earlier stage; omitting it restarts the current stage. Send-back reruns the bound stage, host, and directory only; it does not change the project or template.",
-    }];
+    }], { stage, state, finalStage, briefBlocking }).slice(0, 4);
   }
 
   if (state === "idle") {
@@ -88,7 +88,7 @@ export function workflowAvailableActions(store: FolioStore, actor: FolioActor, t
       when: "Close a task that will not be done.",
       required: { taskId: task.id, expectedRunId: null, reason: null },
     });
-    return actions;
+    return filterAgentActions(actor, actions, { stage, state, finalStage, briefBlocking, unstagedAwaitingReview: !bound && task.status === "awaiting_review" }).slice(0, 4);
   }
 
   if (state === "failed") {
@@ -112,7 +112,7 @@ export function workflowAvailableActions(store: FolioStore, actor: FolioActor, t
       when: "Close the task instead of rerunning when the project or template is wrong.",
       required: { taskId: task.id, expectedRunId: currentRunId, reason: null },
     });
-    return actions.slice(0, 4);
+    return filterAgentActions(actor, actions, { stage, state, finalStage, briefBlocking, unstagedAwaitingReview: !bound && task.status === "awaiting_review" }).slice(0, 4);
   }
 
   if (actor.kind === "run") {
@@ -188,7 +188,7 @@ export function workflowAvailableActions(store: FolioStore, actor: FolioActor, t
   const waitingForStage = state === "waiting_dependencies" || state === "waiting_slot" || state === "blocked";
   const dispatchOpen = Boolean(stage && stage.allow_agent_dispatch === 1 && !hasNextStage && run && OPEN_RUN[run.status] === true && !run.paseo_unreachable_at && !finalDeliveryBlocked);
   if (dispatchOpen && run) {
-    return [
+    return filterAgentActions(actor, [
       {
         tool: "get_dispatch_context",
         when: "Read sanitized projects, hosts, and templates before routing.",
@@ -201,7 +201,7 @@ export function workflowAvailableActions(store: FolioStore, actor: FolioActor, t
         required: { taskId: task.id, expectedRunId: run.id, action: null, reason: null },
         note: "Route with an action and reason; do not call deliver_stage.",
       },
-    ];
+    ], { stage, state, finalStage, briefBlocking }).slice(0, 4);
   }
   if (waitingForStage && store.workflow.activeStageWait(task.id)) {
     actions.push({
@@ -226,15 +226,6 @@ export function workflowAvailableActions(store: FolioStore, actor: FolioActor, t
     });
   }
   const deliveredFinalStage = state === "waiting_human" && Boolean(stage && stage.status === "delivered" && !hasNextStage);
-  const deliveredFinalBlocked = deliveredFinalStage && workflowCloseBlocked(store, task);
-  if (deliveredFinalStage && !setupOpen && !deliveredFinalBlocked && !briefBlocking) {
-    actions.unshift({
-      tool: "accept_task",
-      when: "Human acceptance is required to complete the delivered final stage; approve_stage cannot complete it.",
-      required: { taskId: task.id, expectedRunId: currentRunId },
-      note: "Only a signed-in human can accept a finished workflow; admin MCP tokens cannot accept on their behalf.",
-    });
-  }
   if ((state === "waiting_human" || state === "waiting_timer") && stage && !setupOpen && !deliveredFinalStage && !finalApprovalBlocked) {
     actions.unshift({
       tool: "approve_stage",
@@ -255,5 +246,49 @@ export function workflowAvailableActions(store: FolioStore, actor: FolioActor, t
     when: "Close a task that will not be done.",
     required: { taskId: task.id, expectedRunId: currentRunId, reason: null },
   });
-  return actions.slice(0, 4);
+  return filterAgentActions(actor, actions, { stage, state, finalStage, briefBlocking }).slice(0, 4);
+}
+
+function filterAgentActions(
+  actor: DeskAgentActor,
+  actions: AvailableAction[],
+  ctx: { stage: TaskStageRow | null; state: string; finalStage: boolean; briefBlocking: boolean; unstagedAwaitingReview?: boolean },
+): AvailableAction[] {
+  const has = (permission: Parameters<typeof actor.permissionSet.has>[0]) => actor.permissionSet.has(permission);
+  return actions.filter((action) => {
+    switch (action.tool) {
+      case "start_workflow":
+        return has("workflow:write") && (!ctx.unstagedAwaitingReview || has("tasks:accept"));
+      case "close_task":
+      case "patch_task_workflow":
+      case "cancel_stage_wait":
+        return has("workflow:write");
+      case "dispatch_task":
+        if (ctx.stage?.auto_advance === 0 || ctx.state === "waiting_human") {
+          return has("workflow:write") && has("workflow:approve_human");
+        }
+        return has("workflow:write");
+      case "update_task":
+        return has("tasks:write");
+      case "get_dispatch_context":
+        return has("tasks:read") && has("config:read");
+      case "reject_stage":
+        return has("workflow:write") && (!ctx.briefBlocking || has("briefs:decide"));
+      case "deliver_stage":
+        if (ctx.stage?.kind === "human_only" || ctx.state === "waiting_human") {
+          return has("workflow:approve_human") && (!ctx.finalStage || has("tasks:accept"));
+        }
+        if (ctx.stage?.kind === "delay") {
+          return has("workflow:write") && (!ctx.finalStage || has("tasks:accept"));
+        }
+        return has("workflow:write");
+      case "approve_stage":
+        if (ctx.state === "waiting_timer") {
+          return has("workflow:write") && (!ctx.finalStage || has("tasks:accept"));
+        }
+        return has("workflow:approve_human") && (!ctx.finalStage || has("tasks:accept"));
+      default:
+        return false;
+    }
+  });
 }

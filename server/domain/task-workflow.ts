@@ -1,3 +1,4 @@
+import type { TokenPermission } from "@shared/token-permissions.js";
 import type { WorkflowPatchSummary } from "@shared/dto/workflow.js";
 import { newId } from "../crypto.js";
 import type { FolioStore } from "../store/index.js";
@@ -6,6 +7,7 @@ import type { StageRunRow } from "../store/stage-runs.js";
 import type { WorkflowStageInput } from "../store/templates.js";
 import type { TaskRow } from "../store/tasks.js";
 import { HttpError, httpError } from "../errors.js";
+import { assertWorkflowTopologyPermissions, topologyAfterStage } from "../token-auth.js";
 import { reconcileInboxNotificationTasks } from "./inbox-reconcile.js";
 import {
   applyWorkflowPatch,
@@ -36,7 +38,7 @@ type ParsedWorkflowPatch = {
 };
 
 type PatchCaller =
-  | { kind: "admin"; name: string }
+  | { kind: "admin"; name: string; permissions?: ReadonlySet<TokenPermission> }
   | { kind: "run"; name: string; taskId: string; stageRunId: string; tokenId: string };
 
 export function remapTemplatePatchOps(ops: WorkflowPatchOp[], templateToTask: Map<string, string>): WorkflowPatchOp[] {
@@ -96,6 +98,9 @@ export function patchTaskWorkflow(
     const beforeStages = store.workflow.listTaskStages(taskId);
     const compiled = tryCompileWorkflowPatch(store, taskId, request.ops);
     if (!compiled.ok) throw new HttpError(409, compiled.issue.code, compiled.issue.zh, undefined, compiled.issue.en);
+    if (caller.kind === "admin" && caller.permissions) {
+      assertWorkflowTopologyPermissions(caller.permissions, beforeStages, compiled.stages.map(topologyAfterStage));
+    }
     const detached = task.template_id != null;
     const body = patchActivityBody(compiled.summary, request.reason, request.ops, beforeStages, detached);
     const applied = applyWorkflowPatch(store, taskId, request.ops, actor, { activityBody: body, activityKind: "workflow_customized" });

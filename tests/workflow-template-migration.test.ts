@@ -1,6 +1,7 @@
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TaskTemplateMigrationPreview, TaskStageDto, WorkflowStageDto } from "@shared/dto/workflow.js";
+import { TOKEN_PERMISSIONS } from "@shared/token-permissions.js";
 import { readStageRuns, readTaskContext } from "../server/api/agent/ops.js";
 import { FolioStore } from "../server/store/index.js";
 import type { OpenedFolio } from "../server/open.js";
@@ -368,7 +369,9 @@ describe("task template migration", () => {
           handoff_json: null,
         }]);
         expect(readTaskContext(migrated, {
-          kind: "agent", scope: "admin", name: "迁移验证", tokenId: "fixture", canApproveHumanStages: true,
+          kind: "agent", scope: "admin", name: "迁移验证", tokenId: "fixture", tokenPrefix: "desk_fixture",
+          permissions: TOKEN_PERMISSIONS, permissionSet: new Set(TOKEN_PERMISSIONS), canApproveHumanStages: true,
+          createdAt: "2026-01-01T00:00:00.000Z", expiresAt: null,
         }, f.id, { mode: "stage", runId: run.id })).toMatchObject({ currentRun: { id: run.id, status }, currentStage: { name: "旧阶段" }, rejection: null, handoff: null });
       } finally {
         migrated.close();
@@ -531,7 +534,11 @@ describe("task template migration", () => {
     const detailsAfter = await (await f.request(f.taskPath)).json();
     expect(detailsAfter).toMatchObject({ task: { id: f.id, description: "保留正文" }, comments: detailsBefore.comments, attachments: detailsBefore.attachments, artifacts: detailsBefore.artifacts,
       archivedStages: [], runs: [{ id: oldRun.id, taskStageId: oldRun.task_stage_id, deliverySummary: "A 的成果" }] });
-    expect(readStageRuns(f.store, { kind: "agent", name: "审查员", scope: "admin", tokenId: "fixture", canApproveHumanStages: true }, f.id, { runId: oldRun.id })).toMatchObject({ run: { stageName: "A" } });
+    expect(readStageRuns(f.store, {
+      kind: "agent", name: "审查员", scope: "admin", tokenId: "fixture", tokenPrefix: "desk_fixture",
+      permissions: TOKEN_PERMISSIONS, permissionSet: new Set(TOKEN_PERMISSIONS), canApproveHumanStages: true,
+      createdAt: "2026-01-01T00:00:00.000Z", expiresAt: null,
+    }, f.id, { runId: oldRun.id })).toMatchObject({ run: { stageName: "A" } });
     const advanced = await f.request(`${f.taskPath}/stages/${active[0]!.id}/approve`, "POST", { expectedRunId: oldRun.id });
     expect(advanced.status).toBe(200);
     expect(f.store.workflow.getTaskStage(f.runs()[1]!.task_stage_id)?.name).toBe(plan.nextStage!.name);

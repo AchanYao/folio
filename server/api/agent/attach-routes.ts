@@ -3,6 +3,7 @@ import { MAX_JSON_BYTES } from "@shared/dto/common.js";
 import type { FolioVariables } from "../../actors.js";
 import { httpError } from "../../errors.js";
 import { readJsonObject } from "../../http-body.js";
+import { workflowActorFromAgent } from "../../task-event-http.js";
 import { presentAttachSession } from "../present.js";
 import { parseAttachSessionBody } from "../shared/attach-session.js";
 import type { AdminOptions } from "./admin.js";
@@ -15,7 +16,7 @@ export function mountAgentAttachRoutes<E extends { Variables: FolioVariables }>(
     const input = parseAttachSessionBody(body);
     const result = await opts.engine.attachExternalSession(
       c.req.param("id"),
-      { kind: "agent", name: actor.name, allowWorkflowAdmin: true },
+      workflowActorFromAgent(actor),
       input,
     );
     return c.json(presentAttachSession(result), 201);

@@ -7,6 +7,7 @@ import type { TaskRow } from "../store/tasks.js";
 import type { AttachmentRow } from "../store/collaboration.js";
 import { httpError, HttpError } from "../errors.js";
 import { assertStageRunCurrent } from "../domain/stage-run-guard.js";
+import { assertClientTokenStillActive } from "../token-auth.js";
 import { assertTaskNotClosed } from "../domain/task-closure.js";
 import {
   attachmentContentHeaders,
@@ -59,8 +60,12 @@ async function compensateStoredObject(
   try {
     await opts.storage.delete(key);
   } catch (error) {
-    opts.store.collaboration.enqueuePendingAttachmentDelete(opts.storage.backend, key);
-    schedulePendingAttachmentDeleteDrain(opts.store.collaboration, opts.storage);
+    try {
+      opts.store.collaboration.enqueuePendingAttachmentDelete(opts.storage.backend, key);
+      schedulePendingAttachmentDeleteDrain(opts.store.collaboration, opts.storage);
+    } catch (enqueueError) {
+      console.warn("[folio] 附件补偿入队失败", enqueueError instanceof Error ? enqueueError.name : "error");
+    }
     console.warn("[folio] 附件补偿删除失败", error instanceof Error ? error.name : "error");
   }
 }
@@ -78,12 +83,14 @@ export async function persistTaskAttachment(
     size: number;
     sha256: string;
     tokenId?: string | null;
+    clientTokenId?: string | null;
   },
 ): Promise<AttachmentRow> {
   const filename = downloadName(input.filename);
   const mime = normalizeMime(input.mime);
   const assertWritable = () => {
     if (input.stageRunId) assertStageRunCurrent(opts.store, input.taskId, input.stageRunId, input.tokenId);
+    if (input.clientTokenId) assertClientTokenStillActive(opts.store, input.clientTokenId);
     assertTaskNotClosed(requireTask(opts.store, input.taskId));
   };
   assertWritable();

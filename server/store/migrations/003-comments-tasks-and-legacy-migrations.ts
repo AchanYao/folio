@@ -36,7 +36,7 @@ export function migrateClientTokens(db: Database.Database): void {
         DROP TABLE agent_tokens;
         ALTER TABLE agent_tokens_new RENAME TO agent_tokens;
       `);
-  } else {
+  } else if (!tokenColumns.some(({ name }) => name === "permissions_json")) {
     db.exec(`UPDATE agent_tokens SET scope = 'admin', can_approve_human_stages = 1
         WHERE scope IS NOT 'admin' OR can_approve_human_stages IS NOT 1`);
   }

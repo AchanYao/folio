@@ -13,9 +13,27 @@ import {
   type TaskEventFilter,
 } from "./domain/task-events.js";
 import { httpError } from "./errors.js";
-import type { FolioActor } from "./actors.js";
+import type { DeskAgentActor, FolioActor } from "./actors.js";
+import type { TokenPermission } from "@shared/token-permissions.js";
+import { isClientTokenRowActive } from "./token-auth.js";
 
 const HEARTBEAT_MS = 15_000;
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+const activeTokenStreams = new Map<string, Set<() => void>>();
+
+export function disconnectTokenStreams(tokenId: string): void {
+  const streams = activeTokenStreams.get(tokenId);
+  if (!streams) return;
+  for (const stop of [...streams]) {
+    stop();
+  }
+}
+
+export type StreamTokenBinding = {
+  tokenId: string;
+  expiresAt: string | null;
+};
 
 export function readEventFilter(c: Context): TaskEventFilter {
   try {
@@ -50,10 +68,16 @@ export function listEvents(store: FolioStore, filter: TaskEventFilter) {
   return store.workflow.listTaskEvents(filter);
 }
 
-function openTaskEventStream(store: FolioStore, filter: TaskEventFilter, signal: AbortSignal): ReadableStream<Uint8Array> {
+function openTaskEventStream(
+  store: FolioStore,
+  filter: TaskEventFilter,
+  signal: AbortSignal,
+  tokenBinding?: StreamTokenBinding,
+): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
   let unsubscribe = () => {};
   let timer: ReturnType<typeof setInterval> | undefined;
+  let expiryTimer: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
   let counted = false;
   let stopStream = () => {};
@@ -74,6 +98,15 @@ function openTaskEventStream(store: FolioStore, filter: TaskEventFilter, signal:
     if (filter.types && !filter.types.includes(event.type)) return false;
     return true;
   };
+  const tokenStillValid = (): boolean => {
+    if (!tokenBinding) return true;
+    try {
+      if (!store.db.open) return false;
+      return isClientTokenRowActive(store.auth.getToken(tokenBinding.tokenId));
+    } catch {
+      return false;
+    }
+  };
   return new ReadableStream({
     start(controller) {
       acquire();
@@ -82,6 +115,16 @@ function openTaskEventStream(store: FolioStore, filter: TaskEventFilter, signal:
         closed = true;
         unsubscribe();
         clearInterval(timer);
+        if (expiryTimer !== undefined) {
+          clearTimeout(expiryTimer);
+          expiryTimer = undefined;
+        }
+        signal.removeEventListener("abort", stop);
+        if (tokenBinding) {
+          const set = activeTokenStreams.get(tokenBinding.tokenId);
+          set?.delete(stop);
+          if (set && set.size === 0) activeTokenStreams.delete(tokenBinding.tokenId);
+        }
         wake?.();
         if (!alreadyClosed) {
           try {
@@ -93,64 +136,126 @@ function openTaskEventStream(store: FolioStore, filter: TaskEventFilter, signal:
         release();
       };
       stopStream = stop;
-      const push = (chunk: string) => {
-        if (closed) return;
-        try {
-          controller.enqueue(encoder.encode(chunk));
-        } catch {
-          stop();
-        }
-      };
-      if (signal.aborted) {
-        stop();
-        return;
-      }
-      unsubscribe = store.onCommit((batch) => {
-        for (const event of batch.events) {
-          if (matches(event)) pending.push(event);
-        }
-        wake?.();
-      });
-      // Flush headers immediately so EventSource.onopen fires without waiting for the first heartbeat.
-      push(": connected\n\n");
-      if (closed) return;
-      const seen = new Set<number>();
-      let cursor = filter.afterSeq;
-      if (filter.tail && !filter.hasExplicitCursor) {
-        cursor = store.workflow.maxTaskEventSeq();
-      } else {
-        for (;;) {
-          const page = store.workflow.listTaskEvents({ ...filter, afterSeq: cursor, limit: 200 });
-          for (const event of page.events) {
-            seen.add(event.seq);
-            push(formatTaskEventSse(event));
+      try {
+        if (tokenBinding) {
+          let set = activeTokenStreams.get(tokenBinding.tokenId);
+          if (!set) {
+            set = new Set();
+            activeTokenStreams.set(tokenBinding.tokenId, set);
           }
-          cursor = page.nextAfterSeq;
-          if (!page.hasMore) break;
+          set.add(stop);
         }
-      }
-      if (closed) return;
-      timer = setInterval(() => push(": ping\n\n"), HEARTBEAT_MS);
-      signal.addEventListener("abort", stop, { once: true });
-      const pump = async () => {
-        while (!closed) {
-          const batch = pending.splice(0).filter((event) => event.seq > cursor && !seen.has(event.seq));
-          batch.sort((left, right) => left.seq - right.seq);
-          for (const event of batch) {
-            seen.add(event.seq);
-            cursor = Math.max(cursor, event.seq);
-            push(formatTaskEventSse(event));
+        const armExpiry = () => {
+          if (closed || !tokenBinding?.expiresAt) return;
+          const target = Date.parse(tokenBinding.expiresAt);
+          if (!Number.isFinite(target)) {
+            stop();
+            return;
           }
+          const remaining = target - Date.now();
+          if (remaining <= 0) {
+            stop();
+            return;
+          }
+          const delay = Math.min(remaining, MAX_TIMEOUT_MS);
+          expiryTimer = setTimeout(() => {
+            expiryTimer = undefined;
+            if (!tokenStillValid()) {
+              stop();
+              return;
+            }
+            armExpiry();
+          }, delay);
+          expiryTimer.unref?.();
+        };
+        const push = (chunk: string) => {
           if (closed) return;
-          if (pending.length > 0) continue;
-          const pendingWake = Promise.withResolvers<void>();
-          wake = pendingWake.resolve;
-          if (closed) pendingWake.resolve();
-          await pendingWake.promise;
-          wake = null;
+          try {
+            controller.enqueue(encoder.encode(chunk));
+          } catch {
+            stop();
+          }
+        };
+        if (signal.aborted || !tokenStillValid()) {
+          stop();
+          return;
         }
-      };
-      void pump();
+        armExpiry();
+        if (closed) return;
+        unsubscribe = store.onCommit((batch) => {
+          for (const event of batch.events) {
+            if (matches(event)) pending.push(event);
+          }
+          wake?.();
+        });
+        // Flush headers immediately so EventSource.onopen fires without waiting for the first heartbeat.
+        push(": connected\n\n");
+        if (closed) return;
+        const seen = new Set<number>();
+        let cursor = filter.afterSeq;
+        if (filter.tail && !filter.hasExplicitCursor) {
+          cursor = store.workflow.maxTaskEventSeq();
+        } else {
+          for (;;) {
+            if (closed || !tokenStillValid()) {
+              stop();
+              return;
+            }
+            const page = store.workflow.listTaskEvents({ ...filter, afterSeq: cursor, limit: 200 });
+            for (const event of page.events) {
+              if (closed) return;
+              seen.add(event.seq);
+              push(formatTaskEventSse(event));
+            }
+            cursor = page.nextAfterSeq;
+            if (!page.hasMore) break;
+          }
+        }
+        if (closed) return;
+        timer = setInterval(() => {
+          if (!tokenStillValid()) {
+            stop();
+            return;
+          }
+          push(": ping\n\n");
+        }, HEARTBEAT_MS);
+        timer.unref?.();
+        signal.addEventListener("abort", stop, { once: true });
+        const pump = async () => {
+          try {
+            while (!closed) {
+              if (!tokenStillValid()) {
+                stop();
+                return;
+              }
+              const batch = pending.splice(0).filter((event) => event.seq > cursor && !seen.has(event.seq));
+              batch.sort((left, right) => left.seq - right.seq);
+              if (batch.length > 0 && !tokenStillValid()) {
+                stop();
+                return;
+              }
+              for (const event of batch) {
+                if (closed) return;
+                seen.add(event.seq);
+                cursor = Math.max(cursor, event.seq);
+                push(formatTaskEventSse(event));
+              }
+              if (closed) return;
+              if (pending.length > 0) continue;
+              const pendingWake = Promise.withResolvers<void>();
+              wake = pendingWake.resolve;
+              if (closed) pendingWake.resolve();
+              await pendingWake.promise;
+              wake = null;
+            }
+          } catch {
+            stop();
+          }
+        };
+        void pump();
+      } catch {
+        stop();
+      }
     },
     cancel() {
       stopStream();
@@ -158,8 +263,13 @@ function openTaskEventStream(store: FolioStore, filter: TaskEventFilter, signal:
   });
 }
 
-export function eventStreamResponse(store: FolioStore, filter: TaskEventFilter, signal: AbortSignal): Response {
-  return new Response(openTaskEventStream(store, filter, signal), {
+export function eventStreamResponse(
+  store: FolioStore,
+  filter: TaskEventFilter,
+  signal: AbortSignal,
+  tokenBinding?: StreamTokenBinding,
+): Response {
+  return new Response(openTaskEventStream(store, filter, signal, tokenBinding), {
     headers: {
       "content-type": "text/event-stream; charset=utf-8",
       "cache-control": "no-store",
@@ -168,11 +278,41 @@ export function eventStreamResponse(store: FolioStore, filter: TaskEventFilter, 
   });
 }
 
-export function workflowActorFromAgent(actor: FolioActor) {
+type AdminWorkflowActor = {
+  kind: "agent";
+  name: string;
+  allowWorkflowAdmin: true;
+  allowHumanStage: boolean;
+  allowTasksAccept: boolean;
+  allowBriefsDecide: boolean;
+  tokenPermissions: ReadonlySet<TokenPermission>;
+  tokenId: string;
+};
+
+type RunWorkflowActor = {
+  kind: "agent";
+  name: string;
+  stageRunId: string;
+  tokenId: string;
+};
+
+export function workflowActorFromAgent(actor: DeskAgentActor): AdminWorkflowActor;
+export function workflowActorFromAgent(actor: Extract<FolioActor, { kind: "run" }>): RunWorkflowActor;
+export function workflowActorFromAgent(actor: FolioActor): AdminWorkflowActor | RunWorkflowActor;
+export function workflowActorFromAgent(actor: FolioActor): AdminWorkflowActor | RunWorkflowActor {
   if (actor.kind === "run") {
-    return { kind: "agent" as const, name: actor.name, stageRunId: actor.stageRunId, tokenId: actor.tokenId };
+    return { kind: "agent", name: actor.name, stageRunId: actor.stageRunId, tokenId: actor.tokenId };
   }
-  return { kind: "agent" as const, name: actor.name, allowWorkflowAdmin: true, tokenId: actor.tokenId };
+  return {
+    kind: "agent",
+    name: actor.name,
+    allowWorkflowAdmin: true,
+    allowHumanStage: actor.canApproveHumanStages,
+    allowTasksAccept: actor.permissionSet.has("tasks:accept"),
+    allowBriefsDecide: actor.permissionSet.has("briefs:decide"),
+    tokenPermissions: actor.permissionSet,
+    tokenId: actor.tokenId,
+  };
 }
 
 export async function declareFromAgent(engine: WorkflowEngine, actor: FolioActor, taskId: string, body: Record<string, unknown>) {

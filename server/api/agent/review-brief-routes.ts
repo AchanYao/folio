@@ -55,12 +55,34 @@ export function presentAgentTaskDetailExtensions(
   stages: TaskStageRow[],
   currentStage: TaskStageRow | null,
   currentRun: StageRunRow | null,
+  actor?: FolioActor,
 ) {
   const store = opts.store;
   const secrets = opts.secrets.allValues();
   const proposal = store.setupProposals.latestSetupProposal(task.id);
+  let acceptanceAction = humanAcceptanceAction(store, task, stages, currentRun);
+  if (acceptanceAction && actor?.kind === "agent") {
+    if (acceptanceAction.kind === "accept_task") {
+      if (!actor.permissionSet.has("tasks:accept")) acceptanceAction = null;
+    } else if (acceptanceAction.kind === "approve_final_stage") {
+      const approvableRun = Boolean(
+        currentRun
+        && (
+          (currentRun.kind === "delay" && currentRun.status === "waiting_timer")
+          || currentRun.kind === "human_only"
+          || currentRun.status === "waiting_human"
+        ),
+      );
+      const needsStagePerm = currentRun?.kind === "delay" ? "workflow:write" : "workflow:approve_human";
+      if (!approvableRun || !actor.permissionSet.has("tasks:accept") || !actor.permissionSet.has(needsStagePerm)) {
+        acceptanceAction = null;
+      }
+    }
+  } else if (acceptanceAction && actor?.kind === "run") {
+    acceptanceAction = null;
+  }
   return {
-    acceptanceAction: humanAcceptanceAction(store, task, stages, currentRun),
+    acceptanceAction,
     stageStopReason: readStageStopReason(store, task, currentStage, currentRun, secrets),
     ...(currentRun?.timeout_escalated_at ? { paseoPermissionPending: observedPermissions(store, currentRun).length > 0 } : {}),
     setupProposal: proposal ? presentSetupProposal(store, proposal) : null,

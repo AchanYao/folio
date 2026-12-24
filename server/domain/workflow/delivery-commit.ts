@@ -75,6 +75,7 @@ export type CompleteWorkflowInput = {
   expectedRunId?: string | null;
   responseFinished?: Promise<boolean>;
   bypassReviewBriefGate?: boolean;
+  requireDeliveredFinalStage?: boolean;
   onDeliveredInTx?: (ctx: { task: TaskRow; run: StageRunRow; stage: TaskStageRow; now: string }) => void;
 };
 
@@ -120,7 +121,7 @@ export class DeliveryCommit {
       if (freshTask.current_run_id && freshTask.current_run_id !== freshRun.id) {
         throw httpError(409, "not_current", "workflow.run_not_current");
       }
-      if (actor.tokenId) {
+      if (actor.stageRunId && !actor.allowWorkflowAdmin && actor.tokenId) {
         const token = store.auth.getRunToken(actor.tokenId);
         if (!token || token.revoked_at !== null || token.task_id !== task.id || token.stage_run_id !== freshRun.id) {
           throw httpError(401, "agent_auth", "agent.token_invalid");
@@ -359,8 +360,11 @@ export class DeliveryCommit {
         throw httpError(409, "stages_open", "workflow.stages_open");
       }
       const { stage: last, run: candidate } = close;
+      if (input.requireDeliveredFinalStage && candidate !== null) {
+        throw httpError(409, "stages_open", "workflow.stages_open");
+      }
       if (candidate) {
-        if (actor.tokenId) {
+        if (actor.stageRunId && !actor.allowWorkflowAdmin && actor.tokenId) {
           const token = store.auth.getRunToken(actor.tokenId);
           if (!token || token.revoked_at !== null || token.task_id !== taskId || token.stage_run_id !== candidate.id) {
             throw httpError(401, "agent_auth", "agent.token_invalid");

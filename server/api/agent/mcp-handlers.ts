@@ -30,7 +30,9 @@ import { assertToolArgs } from "./mcp-schemas.js";
 import type { StageContextHeaders } from "./stage-attribution.js";
 import { parseConnectionListQuery, presentAgentConnections } from "./connections.js";
 import { queryAgentSchedules, queryAgentTasks, queryAgentTemplates } from "./list-projection.js";
-import { ingestFromBody } from "../../domain/events.js";
+import { ingestFromBody, planInboundEventFromBody } from "../../domain/events.js";
+import { assertSetupHistoryScenario, requireTokenPermissions } from "./permissions.js";
+import { workflowActorFromAgent } from "../../task-event-http.js";
 import { buildInbox } from "../../domain/inbox.js";
 import { computeProjectInsights, parseIncludeArchivedFlag, parseInsightsParams } from "../../domain/insights.js";
 import { assertTaskNotClosed } from "../../domain/task-closure.js";
@@ -203,6 +205,7 @@ export async function callTool(
   }
   if (name === "list_setup_history" || name === "read_setup_history_session") {
     const taskId = taskIdOf(actor, args);
+    assertSetupHistoryScenario(opts.store, actor, taskId);
     const secrets = [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()];
     if (name === "list_setup_history") return listSetupHistory(opts.store, opts.bridge, taskId, secrets);
     return readSetupHistorySession(opts.store, opts.bridge, taskId, args, secrets);
@@ -270,28 +273,42 @@ export async function callTool(
     if (actor.kind !== "agent") throw httpError(403, "forbidden", "agent.tool_forbidden");
     const language = args.language === undefined || args.language === null || args.language === "" ? "zh-CN" : args.language;
     if (language !== "zh-CN" && language !== "en") throw httpError(400, "bad_field", "agent.language_invalid");
-    const outcome = await createOrReuseSetupTask(opts.store, opts.bridge, opts.engine, { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, args, language);
+    const outcome = await createOrReuseSetupTask(opts.store, opts.bridge, opts.engine, workflowActorFromAgent(actor), args, language);
     return { ...outcome, task: presentTask(outcome.task) };
   }
   if (name === "list_templates") return queryAgentTemplates(opts.store, args, "mcp");
   if (name === "create_template") {
-    const created = createTemplate(opts.store, args, agentTemplateAudit(actor, "mcp", "mcp"));
+    const created = createTemplate(opts.store, args, agentTemplateAudit(actor, "mcp", "mcp"), actor.permissionSet);
     return { template: presentTemplate(opts.store, created), promptCheck: checkTemplatePrompts(opts.store, created) };
   }
   if (name === "update_template") {
     if ("migrateTasks" in args && typeof args.migrateTasks !== "boolean") {
       throw httpError(400, "bad_field", "agent.migrate_tasks_boolean");
     }
-    const updated = updateTemplate(opts.store, requiredText(args.id ?? args.templateId, "模板"), args, agentTemplateAudit(actor, "mcp", auditOriginOf(args, "mcp")));
-    const template = presentTemplate(opts.store, updated);
-    const promptCheck = checkTemplatePrompts(opts.store, updated);
-    if (args.migrateTasks === false) return { template, promptCheck };
-    const migration = migrateTemplateTasks(opts.store, template.id, actor, "en", {
-      includeTranslations: false,
-      expectedTemplateVersion: template.version,
+    const willMigrate = args.migrateTasks !== false;
+    if (willMigrate) {
+      requireTokenPermissions(actor, "config:write", "workflow:write");
+    }
+    const templateId = requiredText(args.id ?? args.templateId, "模板");
+    if (!willMigrate) {
+      const updated = updateTemplate(opts.store, templateId, args, agentTemplateAudit(actor, "mcp", auditOriginOf(args, "mcp")), actor.permissionSet);
+      return { template: presentTemplate(opts.store, updated), promptCheck: checkTemplatePrompts(opts.store, updated) };
+    }
+    const outcome = opts.store.transaction(() => {
+      const updated = updateTemplate(opts.store, templateId, args, agentTemplateAudit(actor, "mcp", auditOriginOf(args, "mcp")), actor.permissionSet);
+      const template = presentTemplate(opts.store, updated);
+      const promptCheck = checkTemplatePrompts(opts.store, updated);
+      const migration = migrateTemplateTasks(
+        opts.store,
+        template.id,
+        { kind: "agent", name: actor.name, permissions: actor.permissionSet },
+        "en",
+        { includeTranslations: false, expectedTemplateVersion: template.version },
+      );
+      return { template, migration, promptCheck };
     });
-    await drainTaskProjects(opts.engine, opts.store, migration.results.filter((item) => item.outcome === "migrated").map((item) => item.taskId));
-    return { template, migration, promptCheck };
+    await drainTaskProjects(opts.engine, opts.store, outcome.migration.results.filter((item) => item.outcome === "migrated").map((item) => item.taskId));
+    return outcome;
   }
   if (name === "delete_template") {
     const deleted = deleteTemplate(opts.store, templateDeleteId(args), {
@@ -335,18 +352,18 @@ export async function callTool(
     return previewTaskTemplateMigration(opts.store, taskIdOf(actor, args), args.scope, "en", { includeTranslations: false });
   }
   if (name === "migrate_task_template") {
-    const result = migrateTaskTemplate(opts.store, taskIdOf(actor, args), args.planToken, actor, args.scope);
+    const result = migrateTaskTemplate(opts.store, taskIdOf(actor, args), args.planToken, { kind: "agent", name: actor.name, permissions: actor.permissionSet }, args.scope);
     await opts.engine.drainWaitingSlots(result.task.project_id);
     return { task: presentTask(result.task), stages: presentTaskStages(opts.store, result.stages) };
   }
   if (name === "update_task") return { task: presentTask(await updateTask(opts, actor, taskIdOf(actor, args), args)) };
   if (name === "close_task") return presentCloseTaskResult(await opts.engine.closeTask(taskIdOf(actor, args), { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, args));
-  if (name === "start_workflow") return { task: presentTask(await startTask(opts, { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, taskIdOf(actor, args), args, { allowCustom: true })) };
+  if (name === "start_workflow") return { task: presentTask(await startTask(opts, workflowActorFromAgent(actor), taskIdOf(actor, args), args, { allowCustom: true })) };
   if (name === "attach_session") {
     const input = parseAttachSessionBody(args);
     return presentAttachSession(await opts.engine.attachExternalSession(
       taskIdOf(actor, args),
-      { kind: "agent", name: actor.name, allowWorkflowAdmin: true },
+      workflowActorFromAgent(actor),
       input,
     ));
   }
@@ -371,7 +388,12 @@ export async function callTool(
   if (name === "list_connections") {
     return { connections: presentAgentConnections(opts.bridge, opts.store, parseConnectionListQuery(args, "mcp")) };
   }
-  if (name === "ingest_external_event") return presentExternalEventIngest(await ingestFromBody(opts.store, opts.engine, args));
+  if (name === "ingest_external_event") {
+    const plan = planInboundEventFromBody(opts.store, args);
+    if (plan.autoStart) requireTokenPermissions(actor, "events:ingest", "workflow:write");
+    const presented = presentExternalEventIngest(await ingestFromBody(opts.store, opts.engine, args));
+    return actor.permissionSet.has("tasks:read") ? presented : { ...presented, task: null };
+  }
   if (name === "list_external_events") {
     const status = optional(args.status);
     if (status && status !== "processed" && status !== "deduplicated" && status !== "ignored" && status !== "error") {
@@ -401,8 +423,7 @@ export async function callTool(
 }
 
 function workflowActor(actor: FolioActor) {
-  if (actor.kind === "run") return { kind: "agent" as const, name: actor.name, stageRunId: actor.stageRunId, tokenId: actor.tokenId };
-  return { kind: "agent" as const, name: actor.name, allowWorkflowAdmin: true, tokenId: actor.tokenId };
+  return workflowActorFromAgent(actor);
 }
 
 function addArtifact(store: FolioStore, actor: FolioActor, taskId: string, body: Record<string, unknown>) {

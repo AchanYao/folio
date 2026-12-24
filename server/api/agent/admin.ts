@@ -1,7 +1,9 @@
 import type { TaskListSort } from "@shared/dto/task.js";
+import type { TokenPermission } from "@shared/token-permissions.js";
 import { isTaskStatus } from "@shared/vocab.js";
 import { renderError } from "@shared/errors.js";
 import type { DeskAgentActor, FolioActor } from "../../actors.js";
+import { assertTemplateStagePermissions } from "../../token-auth.js";
 import { newId } from "../../crypto.js";
 import { type FolioStore } from "../../store/index.js";
 import { seedStandardWorkflowTemplate } from "../../store/templates.js";
@@ -32,6 +34,8 @@ import { parseTaskTypeFilter } from "../../task-types.js";
 import { parseStartCustomization, parseWorkflowPatchBody } from "../../workflow-patch-parse.js";
 import { patchTaskWorkflow } from "../../domain/task-workflow.js";
 import { assertProjectActive, assertProjectArchivable, assertProjectDeletable, resolveTaskProject } from "../../default-project.js";
+import { assertTaskCreatePermissions } from "./permissions.js";
+import { workflowActorFromAgent } from "../../task-event-http.js";
 
 export { agentTemplateAudit, auditOriginOf } from "../../template-change.js";
 
@@ -133,10 +137,16 @@ export async function deleteProject(opts: AdminOptions, id: string): Promise<voi
   await opts.engine.wakeTasks([...new Set(dependents)]);
 }
 
-export function createTemplate(store: FolioStore, body: Record<string, unknown>, audit?: TemplateChangeAudit) {
+export function createTemplate(
+  store: FolioStore,
+  body: Record<string, unknown>,
+  audit?: TemplateChangeAudit,
+  permissions?: ReadonlySet<TokenPermission>,
+) {
   const now = new Date().toISOString();
   const id = newId("tpl");
   const stages = parseStages(body.stages);
+  assertTemplateStagePermissions(permissions, [], stages);
   store.templates.insertWorkflowTemplate({
     id,
     name: text(body.name, "模板名", 1, 80),
@@ -155,8 +165,14 @@ export function createTemplate(store: FolioStore, body: Record<string, unknown>,
   return row;
 }
 
-export function updateTemplate(store: FolioStore, id: string, body: Record<string, unknown>, audit?: TemplateChangeAudit) {
-  return updateWorkflowTemplateFromBody(store, id, body, audit, { requireCatalogConnection: false });
+export function updateTemplate(
+  store: FolioStore,
+  id: string,
+  body: Record<string, unknown>,
+  audit?: TemplateChangeAudit,
+  permissions?: ReadonlySet<TokenPermission>,
+) {
+  return updateWorkflowTemplateFromBody(store, id, body, audit, { requireCatalogConnection: false, permissions });
 }
 
 export function deleteTemplate(store: FolioStore, id: string, audit: TemplateDeleteAudit): TemplateDeleteResult {
@@ -180,6 +196,7 @@ export type CreateTaskOutcome = {
 };
 
 export async function createTaskAndMaybeStart(opts: AdminOptions, actor: DeskAgentActor, body: Record<string, unknown>): Promise<CreateTaskOutcome> {
+  assertTaskCreatePermissions(actor, body);
   if (body.autoStart !== undefined && typeof body.autoStart !== "boolean") {
     throw httpError(400, "bad_field", "project.auto_start_boolean");
   }
@@ -195,7 +212,7 @@ export async function createTaskAndMaybeStart(opts: AdminOptions, actor: DeskAge
     }
     const attachInput = parseAttachSessionBody(body.attachSession as Record<string, unknown>, { forCreate: true });
     const attached = await opts.engine.createTaskAndAttachSession(
-      { kind: "agent", name: actor.name, allowWorkflowAdmin: true },
+      workflowActorFromAgent(actor),
       body,
       attachInput,
     );
@@ -222,9 +239,9 @@ export async function createTaskAndMaybeStart(opts: AdminOptions, actor: DeskAge
   const task = createTask(opts.store, actor, body);
   if (body.autoStart !== true) return { task, started: false };
   try {
-    await startTask(opts, { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, task.id, body, { allowCustom: true });
+    await startTask(opts, workflowActorFromAgent(actor), task.id, body, { allowCustom: true });
   } catch (error) {
-    if (custom && error instanceof HttpError && (error.status === 400 || error.status === 409)) {
+    if (error instanceof HttpError && (error.status === 403 || (custom && (error.status === 400 || error.status === 409)))) {
       opts.store.tasks.deleteTask(task.id);
       throw error;
     }
@@ -245,7 +262,7 @@ export function patchTaskForActor(store: FolioStore, actor: FolioActor, taskId: 
   }
   return patchTaskWorkflow(store, taskId, parseWorkflowPatchBody(body), actor.kind === "run"
     ? { kind: "run", name: actor.name, taskId: actor.taskId, stageRunId: actor.stageRunId, tokenId: actor.tokenId }
-    : { kind: "admin", name: actor.name });
+    : { kind: "admin", name: actor.name, permissions: actor.permissionSet });
 }
 
 export async function approveTaskStage(opts: AdminOptions, actor: DeskAgentActor, taskId: string, stageId: string, body: Record<string, unknown>): Promise<TaskRow> {
@@ -259,6 +276,8 @@ export async function approveTaskStage(opts: AdminOptions, actor: DeskAgentActor
     name: actor.name,
     allowWorkflowAdmin: true,
     allowHumanStage: actor.canApproveHumanStages,
+    allowTasksAccept: actor.permissionSet.has("tasks:accept"),
+    tokenPermissions: actor.permissionSet,
   }, { summary, nextAction, expectedRunId });
   return opts.store.tasks.getTask(task.id) ?? task;
 }
@@ -273,7 +292,13 @@ export async function rejectTaskStage(opts: AdminOptions, actor: DeskAgentActor,
     : text(body.targetStageId, "打回阶段", 1, 80);
   const reason = text(body.reason, "打回原因", 1, 4000);
   const nextAction = optionalNextAction(body.nextAction);
-  await opts.engine.rejectStage(task.id, targetStageId, { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, { reason, nextAction, expectedRunId });
+  await opts.engine.rejectStage(task.id, targetStageId, {
+    kind: "agent",
+    name: actor.name,
+    allowWorkflowAdmin: true,
+    allowBriefsDecide: actor.permissionSet.has("briefs:decide"),
+    tokenPermissions: actor.permissionSet,
+  }, { reason, nextAction, expectedRunId });
   return opts.store.tasks.getTask(task.id) ?? task;
 }
 

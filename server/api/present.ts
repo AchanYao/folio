@@ -4,6 +4,12 @@ import type { DefaultTemplateStageSummaryDto, ProjectDto, TaskDto, TaskLinkDto, 
 import type { StageRunDto, TaskStageDto, WorkflowStageDto, WorkflowTemplateDto } from "@shared/dto/workflow.js";
 import type { TaskStatus } from "@shared/vocab.js";
 import type { EventSourceDto, ExternalEventDto, RoutingRule } from "@shared/dto/events.js";
+import {
+  canApproveHumanStagesOf,
+  deriveTokenScope,
+  deriveTokenStatus,
+  parseStoredTokenPermissions,
+} from "@shared/token-permissions.js";
 import type { TokenDto } from "@shared/dto/common.js";
 import type { EventRunSummary } from "@shared/event-run-summary.js";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
@@ -487,15 +493,19 @@ export function presentTaskLink(store: FolioStore, row: TaskLinkRow, taskId: str
   };
 }
 
-export function presentToken(row: TokenRow): TokenDto {
+export function presentToken(row: TokenRow, now = Date.now()): TokenDto {
+  const permissions = parseStoredTokenPermissions(row.permissions_json) ?? [];
   return {
     id: row.id,
     name: row.name,
     tokenPrefix: row.token_prefix,
     createdAt: row.created_at,
     revokedAt: row.revoked_at,
-    scope: row.scope,
-    canApproveHumanStages: row.can_approve_human_stages === 1,
+    expiresAt: row.expires_at ?? null,
+    status: deriveTokenStatus({ revokedAt: row.revoked_at, expiresAt: row.expires_at ?? null }, now),
+    scope: permissions.length > 0 ? deriveTokenScope(permissions) : "scoped",
+    permissions,
+    canApproveHumanStages: canApproveHumanStagesOf(permissions),
   };
 }
 

@@ -22,12 +22,18 @@ export type EventApiOptions = {
   engine: WorkflowEngine;
 };
 
+export type EventRouteHooks<E extends { Variables: object }> = {
+  beforeSourceMutate?: (c: Context<E>, body: Record<string, unknown>, mergedRow: EventSourceRow) => void;
+  beforeIngest?: (c: Context<E>, body: Record<string, unknown>) => { redactTask: boolean };
+};
+
 export function mountEventRoutes<E extends { Variables: object }>(
   app: Hono<E>,
   prefix: string,
   opts: EventApiOptions,
   gate: (c: Context<E>) => void,
   echoSecret: boolean,
+  hooks?: EventRouteHooks<E>,
 ): void {
   app.get(`${prefix}/event-sources`, (c) => {
     gate(c);
@@ -39,6 +45,7 @@ export function mountEventRoutes<E extends { Variables: object }>(
     const body = await readJson(c);
     const now = new Date().toISOString();
     const row = sourceRow(opts.store, null, body, now);
+    hooks?.beforeSourceMutate?.(c, body, row);
     const secret = revealSecret(body, true);
     opts.store.events.insertEventSource(row);
     if (secret.stored !== undefined) opts.secrets.setEventSecret(row.id, secret.stored);
@@ -53,6 +60,7 @@ export function mountEventRoutes<E extends { Variables: object }>(
     if (!current) throw httpError(404, "not_found", "event.source_not_found");
     const body = await readJson(c);
     const row = sourceRow(opts.store, current, body, new Date().toISOString());
+    hooks?.beforeSourceMutate?.(c, body, row);
     const secret = revealSecret(body, false);
     opts.store.events.updateEventSource(row);
     if (secret.stored !== undefined) opts.secrets.setEventSecret(row.id, secret.stored);
@@ -85,7 +93,9 @@ export function mountEventRoutes<E extends { Variables: object }>(
   app.post(`${prefix}/events/ingest`, async (c) => {
     gate(c);
     const body = await readJson(c);
-    return c.json(presentExternalEventIngest(await ingestFromBody(opts.store, opts.engine, body)));
+    const ingestPolicy = hooks?.beforeIngest?.(c, body);
+    const presented = presentExternalEventIngest(await ingestFromBody(opts.store, opts.engine, body));
+    return c.json(ingestPolicy?.redactTask ? { ...presented, task: null } : presented);
   });
 
   app.post(`${prefix}/events/dry-run`, async (c) => {

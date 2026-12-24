@@ -1,4 +1,5 @@
 import { httpError } from "../../errors.js";
+import { requirePermissionSet } from "../../token-auth.js";
 import { publishComment } from "../../events/bus.js";
 import type { FolioStore } from "../../store/index.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
@@ -168,6 +169,11 @@ export class StageControls {
     const store = this.store;
     const parent = requireTask(store, taskId);
     const parsed = parseChildTaskBody(body, parent.project_id);
+    if (actor.kind === "agent" && !actor.stageRunId && actor.tokenPermissions) {
+      if (parsed.autoStart !== false || parsed.tasks.some((item) => item.waitForCompletion !== false)) {
+        requirePermissionSet(actor.tokenPermissions, "tasks:write", "workflow:write");
+      }
+    }
     const now = this.deps.host.stamp();
     const project = store.tasks.getProject(parent.project_id);
     const needsDirectModels = Boolean(project && !project.default_template_id

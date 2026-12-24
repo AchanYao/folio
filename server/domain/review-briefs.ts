@@ -415,8 +415,16 @@ export async function acceptTaskByAdmin(
       task.id,
       actor.kind === "human"
         ? { kind: "human", name: actor.name }
-        : { kind: "agent", name: actor.name, allowWorkflowAdmin: true, allowHumanStage: actor.canApproveHumanStages === true },
+        : {
+            kind: "agent",
+            name: actor.name,
+            allowWorkflowAdmin: true,
+            allowHumanStage: actor.canApproveHumanStages === true,
+            allowTasksAccept: actor.permissionSet ? actor.permissionSet.has("tasks:accept") : true,
+            tokenPermissions: actor.permissionSet,
+          },
       expectedRunId,
+      { requireDeliveredFinalStage: actor.kind === "agent" },
     );
     return store.tasks.getTask(task.id)!;
   }

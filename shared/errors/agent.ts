@@ -5,6 +5,7 @@ export const agentErrors = {
   "agent.auth_required": { zh: "代理接口需要 Bearer 令牌。浏览器会话不能代替它。", en: "The agent API requires a Bearer token; a browser session cannot replace it." },
   "agent.token_invalid": { zh: "令牌无效或已吊销。", en: "The token is invalid or revoked." },
   "agent.admin_only": { zh: "这个接口只对 admin 令牌开放。", en: "This route is only available to admin tokens." },
+  "agent.insufficient_permission": { zh: "当前令牌缺少所需权限：{permissions}。", en: "Missing required permission(s): {permissions}." },
   "agent.tool_forbidden": { zh: "当前令牌不能调用这个工具。", en: "This token cannot call this tool." },
   "agent.language_invalid": { zh: "language 只能是 zh-CN 或 en。", en: "language must be zh-CN or en." },
   "agent.migrate_tasks_boolean": { zh: "migrateTasks 须为布尔值。", en: "migrateTasks must be a boolean." },

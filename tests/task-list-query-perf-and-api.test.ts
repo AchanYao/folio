@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { TOKEN_PERMISSIONS } from "@shared/token-permissions.js";
 import { hashToken } from "../server/crypto.js";
 import type { FolioStore } from "../server/store/index.js";
 import { buildBoardFinishedPreviewSql, buildTaskListSql } from "../server/store/task-list-queries.js";
@@ -28,6 +29,8 @@ async function setupApp() {
     token_prefix: "desk_test",
     scope: "admin",
     can_approve_human_stages: 1,
+    permissions_json: JSON.stringify(TOKEN_PERMISSIONS),
+    expires_at: null,
     created_at: "2026-12-24T00:00:00.000Z",
     revoked_at: null,
   });

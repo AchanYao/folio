@@ -3,6 +3,7 @@ import { renderError, renderErrorHint } from "@shared/errors.js";
 import { newId } from "../../crypto.js";
 import { assertProjectActive } from "../../default-project.js";
 import { ExternalHttpError, HttpError, httpError } from "../../errors.js";
+import { assertPrivilegedStagesPermissions, requirePermissionSet } from "../../token-auth.js";
 import { AGENT_LANGUAGE, errorBody } from "../../i18n.js";
 import { emitFolioEvent, publishComment } from "../../events/bus.js";
 import { redactSensitiveText } from "../../redact.js";
@@ -98,6 +99,13 @@ export class TaskDispatchFlow {
 
   async run(taskId: string, actor: WorkflowActor, body: Record<string, unknown>): Promise<DispatchOutcome> {
     const request = parseDispatchRequest(body, this.host.knownSecrets());
+    if (actor.kind === "agent" && !actor.stageRunId && actor.tokenPermissions) {
+      if (request.action === "complete") {
+        requirePermissionSet(actor.tokenPermissions, "workflow:write", "tasks:accept");
+      } else if (request.action === "split") {
+        requirePermissionSet(actor.tokenPermissions, "workflow:write", "tasks:write");
+      }
+    }
     const preTask = requireTask(this.store, taskId);
     if (preTask.current_run_id) this.host.adoptCachedSpawn(preTask.current_run_id);
     if (actor.stageRunId && body.expectedRunId !== undefined && body.expectedRunId !== null && body.expectedRunId !== "" && body.expectedRunId !== preTask.current_run_id) {
@@ -173,6 +181,8 @@ export class TaskDispatchFlow {
       if (!token || token.revoked_at !== null || token.stage_run_id !== run.id || token.task_id !== task.id || actor.stageRunId !== run.id) {
         throw httpError(401, "agent_auth", "agent.token_invalid");
       }
+    } else if (actor.kind === "agent" && actor.tokenPermissions && (stage.auto_advance === 0 || run.status === "waiting_human")) {
+      requirePermissionSet(actor.tokenPermissions, "workflow:approve_human");
     }
     if (store.workflow.listTaskStages(task.id).some((item) => item.position > stage.position)) {
       throw httpError(409, "dispatch_not_last", "workflow.dispatch_not_last");
@@ -200,6 +210,14 @@ export class TaskDispatchFlow {
     const templateId = request.templateId ?? target.default_template_id;
     if (!templateId) throw httpError(400, "no_template", "template.none_available");
     const { template, stages: templateStages } = store.workflow.requireTaskTemplate(templateId);
+    if (actor.kind === "agent" && !actor.stageRunId && actor.tokenPermissions) {
+      const existingStages = store.workflow.listTaskStages(task.id);
+      const isFinalManualGate = existingStages.at(-1)?.id === stage.id && (stage.kind === "human_only" || stage.auto_advance === 0);
+      const tail = templateStages.at(-1);
+      if (isFinalManualGate && tail && tail.kind !== "human_only" && (tail.kind === "delay" || tail.auto_advance === 1)) {
+        requirePermissionSet(actor.tokenPermissions, "tasks:accept");
+      }
+    }
     this.assertExternalIdentityFree(task, target.id);
     const offset = stage.position + 1;
     const unmet = unmetBlocks(store, task.id);
@@ -254,6 +272,15 @@ export class TaskDispatchFlow {
     const target = request.projectId ? store.tasks.getProject(request.projectId) : store.tasks.getProject(task.project_id);
     if (!target) throw httpError(400, "bad_project", "project.not_found");
     assertProjectActive(target);
+    if (actor.kind === "agent" && !actor.stageRunId && actor.tokenPermissions) {
+      assertPrivilegedStagesPermissions(actor.tokenPermissions, request.stages);
+      const existingStages = store.workflow.listTaskStages(task.id);
+      const isFinalManualGate = existingStages.at(-1)?.id === stage.id && (stage.kind === "human_only" || stage.auto_advance === 0);
+      const tail = request.stages.at(-1);
+      if (isFinalManualGate && tail && tail.kind !== "human_only" && (tail.kind === "delay" || tail.auto_advance === 1)) {
+        requirePermissionSet(actor.tokenPermissions, "tasks:accept");
+      }
+    }
     if (target.id !== task.project_id) this.assertExternalIdentityFree(task, target.id);
     const offset = stage.position + 1;
     const projectModels = projectDefaultModelCandidates(target);

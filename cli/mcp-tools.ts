@@ -50,25 +50,40 @@ export async function discoverTools(env: ToolEnv): Promise<Array<{ name: string;
       id: 1,
       method: "tools/list",
       params: {},
-    }) as { result?: { tools?: Array<{ name: string; description?: string; inputSchema?: unknown }> } };
+    }) as { result?: { tools?: Array<{ name: string; description?: string; inputSchema?: unknown }> }; error?: { code?: number; message?: string } };
+    if (body.error) {
+      if (!runToken && body.error.code === -32601) {
+        discoveredServerTools.delete(env.token);
+        warnDeprecated(env, "discover:legacy", LEGACY_DISCOVERY_WARNING);
+        toolDiscovery.set(env.token, "legacy");
+        return legacy;
+      }
+      throw new Error(body.error.message ?? "Tool discovery failed.");
+    }
     const listed = body.result?.tools;
-    if (Array.isArray(listed) && listed.length > 0 && listed.every((tool) => typeof tool?.name === "string")) {
+    if (Array.isArray(listed) && listed.every((tool) => typeof tool?.name === "string")) {
       discoveredServerTools.set(env.token, new Set(listed.map((tool) => tool.name)));
       toolDiscovery.set(env.token, "remote");
       return listed;
     }
-  } catch {
     discoveredServerTools.delete(env.token);
-    if (runToken) throw new Error("The stage tool catalog is temporarily unavailable.");
-    warnDeprecated(env, "discover:legacy", LEGACY_DISCOVERY_WARNING);
-    toolDiscovery.set(env.token, "legacy");
-    return legacy;
+    throw new Error(runToken ? "The stage tool catalog is temporarily unavailable." : "The tool catalog is unavailable.");
+  } catch (error) {
+    discoveredServerTools.delete(env.token);
+    if (!runToken && isLegacyMcpUnsupported(error)) {
+      warnDeprecated(env, "discover:legacy", LEGACY_DISCOVERY_WARNING);
+      toolDiscovery.set(env.token, "legacy");
+      return legacy;
+    }
+    if (runToken) throw new Error("The stage tool catalog is temporarily unavailable.", { cause: error });
+    throw error instanceof Error ? error : new Error("Tool discovery failed.", { cause: error });
   }
-  discoveredServerTools.delete(env.token);
-  if (runToken) throw new Error("The stage tool catalog is temporarily unavailable.");
-  warnDeprecated(env, "discover:legacy", LEGACY_DISCOVERY_WARNING);
-  toolDiscovery.set(env.token, "legacy");
-  return legacy;
+}
+
+function isLegacyMcpUnsupported(error: unknown): boolean {
+  if (!error || typeof error !== "object" || !("status" in error)) return false;
+  const status = error.status;
+  return status === 404 || status === 405 || status === 501;
 }
 
 export function toolEnvFromProcess(source: EnvSource = process.env): ToolEnv {

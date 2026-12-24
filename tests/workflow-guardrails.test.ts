@@ -537,10 +537,9 @@ describe("available actions in task context", () => {
     await desk.engine.deliverStage(finalTask, finalRunId, { kind: "agent", name: "末段", stageRunId: finalRunId }, { summary: "交付末段" });
     expect(desk.store.tasks.getTask(finalTask)?.workflow_state).toBe("waiting_human");
     const finalContext = await mcpCall(desk, admin, "get_task_context", { taskId: finalTask });
-    expect(actionTools(finalContext.payload)).toEqual(["accept_task", "patch_task_workflow", "close_task"]);
+    expect(actionTools(finalContext.payload)).toEqual(["patch_task_workflow", "close_task"]);
     expect(actionTools(finalContext.payload)).not.toContain("approve_stage");
-    expect(objectField(action(finalContext.payload, "accept_task"), "required")).toEqual({ taskId: finalTask, expectedRunId: finalRunId });
-    expect(String(action(finalContext.payload, "accept_task").note)).toContain("human");
+    expect(actionTools(finalContext.payload)).not.toContain("accept_task");
     desk.store.tasks.updateTask(finalTask, { status: "blocked", updated_at: new Date().toISOString() });
     const blockedAcceptance = await mcpCall(desk, admin, "get_task_context", { taskId: finalTask });
     expect(actionTools(blockedAcceptance.payload)).not.toContain("accept_task");

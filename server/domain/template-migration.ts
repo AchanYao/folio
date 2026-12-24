@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { TokenPermission } from "@shared/token-permissions.js";
 import type { FolioLanguage } from "@shared/dto/common.js";
 import type { MigrationStage, TaskTemplateMigrationPreview, WorkflowPatchSummary } from "@shared/dto/workflow.js";
 import { EMPTY_PATCH_SUMMARY } from "@shared/dto/workflow.js";
@@ -8,6 +9,7 @@ import { type StageRunRow } from "../store/stage-runs.js";
 import { STAGE_CONFIG_COLUMNS, type WorkflowStageRow } from "../store/templates.js";
 import type { TaskRow } from "../store/tasks.js";
 import { HttpError, httpError } from "../errors.js";
+import { assertWorkflowTopologyPermissions, topologyAfterStage } from "../token-auth.js";
 import { ENGLISH_REQUEST, errorBody } from "../i18n.js";
 import { isTaskClosed } from "./task-closure.js";
 import { reconcileInboxNotificationTasks } from "./inbox-reconcile.js";
@@ -42,7 +44,7 @@ export function migrateTaskTemplate(
   store: FolioStore,
   taskId: string,
   planToken: unknown,
-  actor: PatchActor,
+  actor: PatchActor & { permissions?: ReadonlySet<TokenPermission> },
   rawScope?: unknown,
   options?: { expectedTemplateVersion?: number },
 ): { task: TaskRow; stages: TaskStageRow[] } {
@@ -67,6 +69,13 @@ export function migrateTaskTemplate(
       throw new HttpError(409, first?.code ?? "migration_no_changes",
         reasons.map((reason) => reason.message).join(" ") || "没有可应用的迁移补丁。", undefined,
         reasons.map((reason) => reason.messageByLanguage?.en ?? reason.message).join(" ") || "There is no migration patch to apply.");
+    }
+    if (actor.permissions) {
+      const beforeStages = store.workflow.listTaskStages(taskId);
+      const compiled = tryCompileWorkflowPatch(store, taskId, plan.ops);
+      if (compiled.ok) {
+        assertWorkflowTopologyPermissions(actor.permissions, beforeStages, compiled.stages.map(topologyAfterStage));
+      }
     }
     const migrated = applyWorkflowPatch(store, taskId, plan.ops, actor);
     reconcileInboxNotificationTasks(store, [taskId], { includeDependents: true });

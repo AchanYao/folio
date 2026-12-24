@@ -100,12 +100,16 @@ function buildStageContext(
   const stageId = run?.task_stage_id ?? task.current_stage_id;
   const stage = stageId ? store.workflow.getTaskStage(stageId) : null;
   const stages = store.workflow.listTaskStages(task.id);
-  const canReject = stage != null && stages.some(({ position, allow_agent_dispatch }) => position < stage.position && allow_agent_dispatch !== 1);
+  const hasAgentPerm = (perm: import("@shared/token-permissions.js").TokenPermission) =>
+    actor.kind !== "agent" || actor.permissionSet.has(perm);
+  const canReject = stage != null
+    && stages.some(({ position, allow_agent_dispatch }) => position < stage.position && allow_agent_dispatch !== 1)
+    && hasAgentPerm("workflow:write");
   const defaultReject = stage?.default_reject_position != null
     ? stages.find(({ position, allow_agent_dispatch }) => position === stage.default_reject_position && position < stage.position && allow_agent_dispatch !== 1)
     : undefined;
   const stageAllowsEdit = stage?.allow_agent_edit_task === 1;
-  const canDispatch = Boolean(stage && stage.allow_agent_dispatch === 1);
+  const canDispatch = Boolean(stage && stage.allow_agent_dispatch === 1 && hasAgentPerm("workflow:write"));
   const handoff = run?.handoff_json ? JSON.parse(run.handoff_json) as ModelRespawnHandoff : null;
   // createAgent can start executing before its ACK binds the replacement to the run.
   const startingReplacement = run?.pending_switch_json ? handoff : null;
@@ -129,7 +133,7 @@ function buildStageContext(
   const hasAttachments = attachmentsTotal > 0 || hasLinkedAttachments;
   const external = run?.external_session === 1;
   const inject = !external && (!run?.connection_id || store.connections.getConnection(run.connection_id)?.inject_folio_mcp !== 0);
-  const canEditTask = stageAllowsEdit && inject;
+  const canEditTask = stageAllowsEdit && inject && hasAgentPerm("tasks:write");
   const deliveredPrompt = run ? store.runs.deliveredStagePrompt(run) : null;
   const omitPrompt = Boolean(
     stage
@@ -162,7 +166,7 @@ function buildStageContext(
       : "A stage token cannot send this task back because there is no earlier stage.";
   const editGuidance = canEditTask
     ? "Use the current stage token to call update_task and edit the task requirements. A reason is required and changes are recorded automatically."
-    : stageAllowsEdit
+    : stageAllowsEdit && !inject
       ? "This run did not inject a stage token, so you cannot call update_task on the audited stage-token path. Do not assume you have stage-token edit rights."
       : null;
   const attachmentsReadMore = hasAttachments
@@ -172,6 +176,7 @@ function buildStageContext(
       + " Encode each ID as a path segment."
       + (attachmentsOmitted > 0 ? " Use mode=full to list all attachments." : "")
     : null;
+  const canSubmitSetupProposal = Boolean(stage?.allow_agent_submit_setup_proposal === 1 && hasAgentPerm("workflow:write"));
   const evSummary = evidenceSummary(store, task.id);
   const stageRoleName = stage?.role_id ? store.roles.getRole(stage.role_id)?.name ?? null : null;
   const reviewBrief = buildStageContextReviewBrief(store, task.id, stageId);
@@ -231,9 +236,9 @@ function buildStageContext(
       canEditTask,
       editableFields: canEditTask ? ["title", "description", "acceptanceCriteria"] : [],
       editGuidance,
-      canEditFutureStages: Boolean(stage && stage.allow_agent_edit_future_stages === 1 && inject),
-      canSubmitSetupProposal: stage?.allow_agent_submit_setup_proposal === 1,
-      setupProposalGuidance: stage?.allow_agent_submit_setup_proposal === 1
+      canEditFutureStages: Boolean(stage && stage.allow_agent_edit_future_stages === 1 && inject && hasAgentPerm("workflow:write")),
+      canSubmitSetupProposal,
+      setupProposalGuidance: canSubmitSetupProposal
         ? "Call get_setup_context and list_setup_history, then submit_setup_proposal for human confirmation; read session bodies only if the task allows it and do not create settings directly."
         : null,
       canDispatch,
@@ -672,6 +677,8 @@ export async function deliverForActor(
       stageRunId: run.id,
       allowWorkflowAdmin: true,
       allowHumanStage: actor.canApproveHumanStages,
+      allowTasksAccept: actor.permissionSet.has("tasks:accept"),
+      tokenPermissions: actor.permissionSet,
     }, {
       summary, nextAction, responseFinished,
       ...(parsedBrief ? { onDeliveredInTx: (ctx) => { recordInformationalDeliveryBriefInTx(store, ctx, { type: "agent", name: actor.name }, parsedBrief); } } : {}),

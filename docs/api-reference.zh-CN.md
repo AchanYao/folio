@@ -9,7 +9,7 @@
 - **人类 Web 接口（`/api/*`，不含 `/api/agent/*` 与 `/api/hooks/*`）**：使用 HttpOnly `folio_session` Cookie 鉴权；所有变更请求同时校验 `x-desk-csrf` 与同主机 `Origin`。界面语言协商使用请求头 `x-folio-language`（`en` 或 `zh-CN`）。
 - **代理接口（`/api/agent/v1/*`）**：仅接受 `Authorization: Bearer <token>`（不接受浏览器会话 Cookie）。代理 REST 与 MCP 的 Schema 及系统响应统一采用英文契约。
   - **阶段令牌（`folio_run_...`）**：绑定单次开放阶段运行（仅允许 `STAGE_TOOLS` 与该阶段显式授权的条件工具）。
-  - **客户端管理令牌（`desk_...`）**：拥有 `/api/agent/v1/*` 与 `POST /api/agent/v1/mcp` 的全局管理权限，可代过 `human_only` 阶段，也可通过 REST 拍板结构化审阅简报（`POST /api/agent/v1/tasks/:id/briefs/:briefId/decide`）及验收/退回无流程任务与已交付的 `auto_advance=0` 末段工作流任务（`POST /api/agent/v1/tasks/:id/accept`、`POST /api/agent/v1/tasks/:id/reject-unstaged`，MCP 不暴露 `accept_task`）；不能读取密钥、修改站点口令，也不能调用 `POST /api/agent/v1/tasks/:id/done`。
+  - **客户端令牌（`desk_...`）**：按 5 大模块 12 项原子权限精细授权（支持 `readonly`/`worker`/`paseo_plugin`/`full_admin` 预设与可选有效期，签发后不可原地改权），在 `/api/agent/v1/*` 与 `POST /api/agent/v1/mcp` 下统一默认拒绝；按所授权限可代过 `human_only` 阶段（`workflow:approve_human`）、拍板结构化审阅简报（`briefs:decide`）及经 REST 显式终验或退回无流程任务（`tasks:accept` 对应 `POST /api/agent/v1/tasks/:id/accept`、`POST /api/agent/v1/tasks/:id/reject-unstaged`，MCP 不暴露 `accept_task`）；不能读取密钥、修改站点口令，也不能调用 `POST /api/agent/v1/tasks/:id/done`。
 - **限时只读进展链接**：公开地址 `/share#<token>` 调用 `GET /api/share` 时仅通过请求头 `X-Folio-Share-Token` 传递凭据，不放进 URL 查询参数。
 - **Host 白名单**：默认仅接受环回地址（`127.0.0.1`、`localhost`、`::1`）或 `DESK_ALLOWED_HOSTS` 点名放行的主机名（禁止 `*`）。
 
@@ -17,8 +17,8 @@
 
 | 方法与路径 | 鉴权 | 核心字段 |
 | --- | --- | --- |
-| `GET /health` | 无 | `ok`、`demo`、`sdk`、`version`（来自 `package.json` 的当前 Folio 运行版本）、`capabilities`（`reviewBriefs`、`adminAccept`） |
-| `GET /api/meta` | 无 | `name`、`demo`、`authRequired`、`dataDirName`、`appVersion`、`sdkVersion`、`sdkPin`、`sdkOk`、`suggestedUrl` |
+| `GET /health` | 无 | `ok`、`demo`、`sdk`、`version`（来自 `package.json` 的当前 Folio 运行版本）、`capabilities`（`reviewBriefs`、`adminAccept`、`fineGrainedTokens`） |
+| `GET /api/meta` | 无 | `name`、`demo`、`authRequired`、`dataDirName`、`appVersion`、`sdkVersion`、`sdkPin`、`sdkOk`、`suggestedUrl`、`capabilities` |
 
 ## Agent MCP
 
@@ -28,7 +28,7 @@
 - **协议**：JSON-RPC 2.0（`initialize`、`ping`、`notifications/initialized`、`tools/list`、`tools/call`）。`initialize` 返回 `serverInfo: { name: "folio", version: "<appVersion>" }`。
 - **令牌作用域**：
   - `folio_run_` 阶段令牌仅暴露 `STAGE_TOOLS` 与当前阶段启用的条件工具（`reject_stage`、`update_task`、`spawn_child_tasks`、`patch_task_workflow`、`SETUP_TOOLS`、`DISPATCH_TOOLS`）；任务级调用可省略 `taskId`，且只能查询自身 `runId`。
-  - `desk_` 管理令牌暴露 `STAGE_TOOLS`、`spawn_child_tasks`、`SETUP_TOOLS`、`DISPATCH_TOOLS` 与 `ADMIN_TOOLS`，并要求显式传入 `taskId`。
+  - `desk_` 客户端令牌按所授权限动态裁剪并暴露 `STAGE_TOOLS`、`spawn_child_tasks`、`SETUP_TOOLS`、`DISPATCH_TOOLS` 与 `ADMIN_TOOLS` 的子集（`tools/list` 允许合法返回 `[]`），并要求显式传入 `taskId`。
 
 ### 工具目录（`shared/agent-tools.ts`）
 
@@ -52,7 +52,8 @@ FOLIO_BASE_URL=http://127.0.0.1:47321 FOLIO_TOKEN=desk_... npm run mcp
 
 | 模块 | 路由 | 适用令牌 |
 | --- | --- | --- |
-| 任务与上下文 | `GET /tasks`、`POST /tasks`、`GET /tasks/:id`、`PATCH /tasks/:id`、`DELETE /tasks/:id`、`GET /tasks/:id/context`（`mode=stage\|full`、`includeOmitted=true`）、`GET /tasks/:id/linked/:linkedTaskId`、`GET /inbox` | 阶段（本任务只读/上下文/授权改正文）/ 管理 |
+| 令牌自省 | `GET /token` | 任意有效 `desk_` 客户端令牌（`Cache-Control: no-store`，返回已授 `permissions`/`scope`/`expiresAt`；`folio_run_` 返 `403`） |
+| 任务与上下文 | `GET /tasks`、`POST /tasks`、`GET /tasks/:id`、`PATCH /tasks/:id`、`DELETE /tasks/:id`、`GET /tasks/:id/context`（`mode=stage\|full`、`includeOmitted=true`）、`GET /tasks/:id/linked/:linkedTaskId`、`GET /inbox` | 阶段（本任务只读/上下文/授权改正文）/ 客户端（`tasks:read`/`tasks:write`/`tasks:delete`） |
 | 评论、运行、产物与证据 | `GET/POST /tasks/:id/comments`、`GET/PATCH/DELETE /tasks/:id/comments/:commentId`（评论追加不可变，`DELETE` 返回 `403 forbidden`）、`GET /tasks/:id/runs`、`GET /tasks/:id/runs/:runId`、`POST /tasks/:id/artifacts`、`GET/POST /tasks/:id/evidences` | 阶段（本任务）/ 管理 |
 | 结构化审阅简报 | `GET/POST /tasks/:id/briefs`、`GET /tasks/:id/briefs/:briefId`、`POST /tasks/:id/briefs/:briefId/decide`、`PATCH /tasks/:id/briefs/:briefId/annotations/:annId` | 阶段（读取与提交简报）/ 管理（含拍板与批注状态更新） |
 | 流程与阶段控制 | `POST /tasks/:id/start`、`POST /tasks/:id/attach-session`、`POST /tasks/:id/deliver`、`POST /tasks/:id/reject`（阶段令牌）、`POST /tasks/:id/accept`（管理 REST）、`POST /tasks/:id/reject-unstaged`（管理 REST）、`POST /tasks/:id/stages/:stageId/approve`、`POST /tasks/:id/stages/:stageId/reject`、`POST /tasks/:id/reject-count/reset`、`POST /tasks/:id/workflow/patch`、`POST /tasks/:id/close`、`POST /tasks/:id/child-tasks`、`POST /tasks/:id/stage-wait`、`POST /tasks/:id/stage-wait/cancel`、`GET /tasks/:id/template-migration/preview`、`POST /tasks/:id/template-migration` | 阶段（受权操作）/ 管理 |
@@ -64,7 +65,7 @@ FOLIO_BASE_URL=http://127.0.0.1:47321 FOLIO_TOKEN=desk_... npm run mcp
 | 初始化提案 | `POST /setup-task`、`GET /tasks/:id/setup-proposal/context`、`POST /tasks/:id/setup-proposal`、`POST /tasks/:id/setup-proposal/history/sessions`、`POST /tasks/:id/setup-proposal/history/session` | 管理 / 初始化阶段 |
 | 宿主机、定时任务与事件 | `GET /connections`、`GET /connections/:id/catalog`、`GET /schedules`、`GET /task-events`、`GET /task-events/stream`（SSE）、`GET/POST /event-sources`、`PATCH/DELETE /event-sources/:id`、`GET /events`、`POST /events/dry-run`、`POST /events/ingest` | 管理 |
 
-注：`POST /api/agent/v1/tasks/:id/done` 始终以 `403 human_accept_required` 拒绝代理调用；`folio_run_` 阶段令牌禁止调用 `POST /api/agent/v1/tasks/:id/accept`、`POST /api/agent/v1/tasks/:id/reject-unstaged`、`POST /api/agent/v1/tasks/:id/briefs/:briefId/decide` 及 `PATCH /api/agent/v1/tasks/:id/briefs/:briefId/annotations/:annId`。具备 `canApproveHumanStages` 的 `desk_` 管理令牌可通过 REST 调用 `/accept`（同时覆盖无流程待验收任务与末段已交付的 `auto_advance=0` 工作流阶段）、`/reject-unstaged` 与 `/briefs/:briefId/decide`（保持 `actor_type = "agent"` 真实归因，并遵守 `409 paseo_unreachable` 与 `409 review_brief_pending` 门禁）。
+注：`POST /api/agent/v1/tasks/:id/done` 始终以 `403 human_accept_required` 拒绝代理调用；`folio_run_` 阶段令牌禁止调用 `POST /api/agent/v1/tasks/:id/accept`、`POST /api/agent/v1/tasks/:id/reject-unstaged`、`POST /api/agent/v1/tasks/:id/briefs/:briefId/decide` 及 `PATCH /api/agent/v1/tasks/:id/briefs/:briefId/annotations/:annId`。持有 `tasks:accept` 的 `desk_` 令牌可通过 REST 调用 `/accept`（同时覆盖无流程待验收任务与末段已交付的 `auto_advance=0` 工作流阶段）与 `/reject-unstaged`，持有 `briefs:decide`（末段/人工门禁完成阶段时叠加 `tasks:accept` 或 `workflow:approve_human`）的令牌可调用 `/briefs/:briefId/decide`（保持 `actor_type = "agent"` 真实归因，并遵守 `409 paseo_unreachable` 与 `409 review_brief_pending` 门禁）。
 
 ## 流式任务附件 HTTP 数据面
 
@@ -83,7 +84,7 @@ FOLIO_BASE_URL=http://127.0.0.1:47321 FOLIO_TOKEN=desk_... npm run mcp
 
 ## 单次 CLI 调用（`folio tool`）与阶段归属
 
-在「宿主机 → 令牌」填写名称签发客户端令牌（`desk_`，令牌名用于署名，明文只显示一次，可单独吊销；升级后旧令牌获得相同管理权限，已吊销的不会恢复）。仅 `admin` 可调用 `POST /api/agent/v1/tasks/:id/close` 或 MCP `close_task`，必须传 `reason`；有流程任务还必须传 `expectedRunId`（无当前运行时显式传 `null`）。
+在「宿主机 → 令牌」填写名称签发客户端令牌（`desk_`，令牌名用于署名，明文只显示一次，可单独吊销；升级后旧令牌获得相同管理权限，已吊销的不会恢复）。具备 `workflow:write` 权限的客户端令牌可调用 `POST /api/agent/v1/tasks/:id/close` 或 MCP `close_task`，必须传 `reason`；有流程任务还必须传 `expectedRunId`（无当前运行时显式传 `null`）。
 
 需要无守护进程的单次 HTTP MCP 调用（含关闭 Folio MCP 注入的宿主机）时，使用 `folio tool`：
 

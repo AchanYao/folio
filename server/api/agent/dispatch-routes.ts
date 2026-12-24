@@ -8,6 +8,7 @@ import { MAX_JSON_BYTES } from "@shared/dto/common.js";
 import { presentTask } from "../present.js";
 import type { AdminOptions } from "./admin.js";
 import { assertDispatchAdminActor, assertDispatchRunActor, dispatchConnectionStatus } from "./dispatch-access.js";
+import { workflowActorFromAgent } from "../../task-event-http.js";
 
 export function mountAgentDispatchRoutes<E extends { Variables: FolioVariables }>(app: Hono<E>, opts: AdminOptions): void {
   app.get("/api/agent/v1/settings/dispatch", (c) => {
@@ -33,10 +34,7 @@ export function mountAgentDispatchRoutes<E extends { Variables: FolioVariables }
     const taskId = c.req.param("id");
     gateDispatchActor(opts.store, actor, taskId);
     const body = await readJsonObject(c.req.raw, MAX_JSON_BYTES);
-    const workflowActor = actor.kind === "run"
-      ? { kind: "agent" as const, name: actor.name, stageRunId: actor.stageRunId, tokenId: actor.tokenId }
-      : { kind: "agent" as const, name: actor.name, allowWorkflowAdmin: true, tokenId: actor.tokenId };
-    const result = await opts.engine.dispatchTask(taskId, workflowActor, body);
+    const result = await opts.engine.dispatchTask(taskId, workflowActorFromAgent(actor), body);
     return c.json({ ...result, task: presentTask(result.task) });
   });
 }

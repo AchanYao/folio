@@ -50,6 +50,7 @@ exports[`route contract > snapshots every human and agent method and path 1`] = 
     "GET /api/agent/v1/templates/:id",
     "GET /api/agent/v1/templates/:id/audits",
     "GET /api/agent/v1/templates/:id/references",
+    "GET /api/agent/v1/token",
     "PATCH /api/agent/v1/event-sources/:id",
     "PATCH /api/agent/v1/projects/:id",
     "PATCH /api/agent/v1/roles/:id",

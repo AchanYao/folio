@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { hashToken } from "../server/crypto.js";
+import { TOKEN_PERMISSIONS } from "../shared/token-permissions.js";
 import { FolioStore } from "../server/store/index.js";
 import type { OpenedFolio } from "../server/open.js";
 import { openFolio } from "../server/open.js";
@@ -252,6 +253,7 @@ describe("client token migration", () => {
 
     // Exact row metadata survives the rebuild; every migrated token is a saved admin
     // that may manage human-only stages, regardless of its old worker/admin scope.
+    const fullPermissionsJson = JSON.stringify(TOKEN_PERMISSIONS);
     const byId = Object.fromEntries(first.store.auth.listTokens().map((row) => [row.id, { ...row }]));
     expect(byId).toEqual({
       tok_legacy_worker_live: {
@@ -261,6 +263,8 @@ describe("client token migration", () => {
         token_prefix: LEGACY.workerLive.slice(0, 12),
         scope: "admin",
         can_approve_human_stages: 1,
+        permissions_json: fullPermissionsJson,
+        expires_at: null,
         created_at: "2019-05-01T00:00:00.000Z",
         revoked_at: null,
       },
@@ -271,6 +275,8 @@ describe("client token migration", () => {
         token_prefix: LEGACY.adminLive.slice(0, 12),
         scope: "admin",
         can_approve_human_stages: 1,
+        permissions_json: fullPermissionsJson,
+        expires_at: null,
         created_at: "2019-05-02T00:00:00.000Z",
         revoked_at: null,
       },
@@ -281,6 +287,8 @@ describe("client token migration", () => {
         token_prefix: LEGACY.workerRevoked.slice(0, 12),
         scope: "admin",
         can_approve_human_stages: 1,
+        permissions_json: fullPermissionsJson,
+        expires_at: null,
         created_at: "2019-05-03T00:00:00.000Z",
         revoked_at: "2019-06-01T00:00:00.000Z",
       },
@@ -291,6 +299,8 @@ describe("client token migration", () => {
         token_prefix: LEGACY.adminRevoked.slice(0, 12),
         scope: "admin",
         can_approve_human_stages: 1,
+        permissions_json: fullPermissionsJson,
+        expires_at: null,
         created_at: "2019-05-04T00:00:00.000Z",
         revoked_at: "2019-06-02T00:00:00.000Z",
       },
@@ -471,6 +481,8 @@ describe("client token migration", () => {
       token_prefix: secret.slice(0, 12),
       scope: "admin",
       can_approve_human_stages: 1,
+      permissions_json: JSON.stringify(TOKEN_PERMISSIONS),
+      expires_at: null,
       created_at: "2018-01-02T00:00:00.000Z",
       revoked_at: null,
     }]);

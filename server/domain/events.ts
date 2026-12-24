@@ -151,6 +151,10 @@ export function dryRunExternalEvent(store: FolioStore, body: Record<string, unkn
   return dryRunFromPlan(planInboundEvent(store, inboundFromBody(store, fields), draft));
 }
 
+export function planInboundEventFromBody(store: FolioStore, body: Record<string, unknown>): InboundPlan {
+  return planInboundEvent(store, inboundFromBody(store, body), undefined, { ensureDefaultProject: false });
+}
+
 export async function ingestFromBody(store: FolioStore, engine: WorkflowStarter, body: Record<string, unknown>): Promise<IngestResult> {
   return ingestExternalEvent(store, engine, inboundFromBody(store, body));
 }

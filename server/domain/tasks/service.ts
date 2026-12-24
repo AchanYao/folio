@@ -1,8 +1,10 @@
+import type { TokenPermission } from "@shared/token-permissions.js";
 import { newId } from "../../crypto.js";
 import type { FolioStore } from "../../store/index.js";
 import type { TaskRow } from "../../store/tasks.js";
 import { assertProjectActive, resolveTaskProject } from "../../default-project.js";
 import { httpError } from "../../errors.js";
+import { requirePermissionSet } from "../../token-auth.js";
 import { parseStatus, text } from "../../http/validate.js";
 import { priorityForCreate, priorityForPatch } from "../../priority.js";
 import { taskTypeForCreate, taskTypeForPatch } from "../../task-types.js";
@@ -18,12 +20,21 @@ import { buildTaskRow } from "./factory.js";
 export type TaskWriteActor = {
   kind: "human" | "agent";
   name: string;
+  permissionSet?: ReadonlySet<TokenPermission>;
 };
 
 /** Start keeps the caller's workflow authority. An agent is not granted allowWorkflowAdmin here. */
 export type TaskStartActor =
   | { kind: "human"; name: string }
-  | { kind: "agent"; name: string; allowWorkflowAdmin: true };
+  | {
+    kind: "agent";
+    name: string;
+    allowWorkflowAdmin: true;
+    allowHumanStage?: boolean;
+    allowTasksAccept?: boolean;
+    allowBriefsDecide?: boolean;
+    tokenPermissions?: ReadonlySet<TokenPermission>;
+  };
 
 type TaskWriteEngine = {
   noteProjectMove(taskId: string, fromProjectId: string, toProjectId: string): Promise<void>;
@@ -155,7 +166,12 @@ export async function updateTask(deps: TaskWriteDeps, actor: TaskWriteActor, id:
     if (hasStages && projectChanged && body.keepBoundWorkflow !== true) {
       throw httpError(409, "workflow_project_locked", "workflow.project_locked");
     }
-    if (body.status !== undefined) parseStatus(body.status, "patch");
+    if (body.status !== undefined) {
+      const nextStatus = parseStatus(body.status, "patch");
+      if (actor.kind === "agent" && actor.permissionSet && !hasStages && current.status === "awaiting_review" && nextStatus !== "awaiting_review") {
+        requirePermissionSet(actor.permissionSet, "tasks:accept");
+      }
+    }
     const priority = priorityForPatch(body.priority);
     const taskTypeId = taskTypeForPatch(store, current.task_type_id ?? null, body.taskTypeId);
     previousProjectId = current.project_id;

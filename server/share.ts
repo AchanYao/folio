@@ -63,7 +63,7 @@ export function resolveShareExpiry(body: { preset?: unknown; expiresAt?: unknown
   return new Date(at).toISOString();
 }
 
-function parseUtcExpiry(value: string): number | null {
+export function parseUtcExpiry(value: string): number | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{3}))?Z$/.exec(value);
   if (!match) return null;
   const year = Number(match[1]);

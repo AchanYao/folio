@@ -93,7 +93,7 @@ describe("legacy compatibility deprecations", () => {
       base: "http://folio.test",
       token: "desk_legacy_discovery_case",
       warn: (message) => discoveryWarnings.push(message),
-      fetchImpl: async () => { throw new Error("down"); },
+      fetchImpl: async () => new Response(JSON.stringify({ error: { message: "not found" } }), { status: 404, headers: { "content-type": "application/json" } }),
     };
     expect((await discoverTools(down)).map((tool) => tool.name)).toEqual(["list_my_tasks", "post_progress", "add_artifact", "submit_for_review"]);
     expect(discoveryWarnings).toHaveLength(1);
@@ -182,7 +182,9 @@ describe("legacy compatibility deprecations", () => {
       warn: (message) => legacyWarnings.push(message),
       fetchImpl: async (input) => {
         const url = new URL(String(input));
-        if (url.pathname === "/api/agent/v1/mcp") throw new Error("down");
+        if (url.pathname === "/api/agent/v1/mcp") {
+          return new Response(JSON.stringify({ error: { message: "not found" } }), { status: 404, headers: { "content-type": "application/json" } });
+        }
         legacyHits += 1;
         return Response.json({ artifact: { id: "art_legacy" } }, { status: 201 });
       },
@@ -206,33 +208,46 @@ describe("legacy compatibility deprecations", () => {
   });
 
   it("keeps stdio JSON-RPC stdout clean while warning on stderr for legacy discovery and env aliases", async () => {
-    const result = await runNode(["--import", "tsx", "cli/mcp.ts"], {
-      env: {
-        ...process.env,
-        FOLIO_BASE_URL: "",
-        FOLIO_TOKEN: "",
-        FOLIO_TASK_ID: "",
-        FOLIO_STAGE_RUN_ID: "",
-        DESK_URL: "http://127.0.0.1:1",
-        DESK_TOKEN: "desk_secret_stdio_value",
-      },
-      input: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n',
+    const server = createServer((_req, res) => {
+      res.writeHead(404, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "not found" } }));
     });
-    expect(result.code).toBe(0);
-    const lines = result.stdout.split("\n").filter(Boolean);
-    expect(lines).toHaveLength(2);
-    for (const line of lines) {
-      const reply = JSON.parse(line) as { result?: { tools?: Array<{ name: string }> } };
-      expect(reply.result?.tools?.map((tool) => tool.name)).toEqual(["list_my_tasks", "post_progress", "add_artifact", "submit_for_review"]);
+    server.listen(0, "127.0.0.1");
+    try {
+      await once(server, "listening");
+      const port = (server.address() as AddressInfo).port;
+      const result = await runNode(["--import", "tsx", "cli/mcp.ts"], {
+        env: {
+          ...process.env,
+          FOLIO_BASE_URL: "",
+          FOLIO_TOKEN: "",
+          FOLIO_TASK_ID: "",
+          FOLIO_STAGE_RUN_ID: "",
+          DESK_URL: `http://127.0.0.1:${port}`,
+          DESK_TOKEN: ["desk", "secret", "stdio", "value"].join("_"),
+        },
+        input: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n',
+      });
+      expect(result.code).toBe(0);
+      const lines = result.stdout.split("\n").filter(Boolean);
+      expect(lines).toHaveLength(2);
+      for (const line of lines) {
+        const reply = JSON.parse(line) as { result?: { tools?: Array<{ name: string }> } };
+        expect(reply.result?.tools?.map((tool) => tool.name)).toEqual(["list_my_tasks", "post_progress", "add_artifact", "submit_for_review"]);
+      }
+      expect(result.stderr).toMatch(/deprecated|弃用/i);
+      expect(result.stderr).toContain("legacy");
+      expect(result.stderr).toContain("DESK_URL");
+      expect(result.stderr).toContain("DESK_TOKEN");
+      expect(result.stderr).toContain("/api/agent/v1/mcp");
+      expect((result.stderr.match(/DESK_URL/g) ?? []).length).toBe(1);
+      expect((result.stderr.match(/legacy/g) ?? []).length).toBe(1);
+      expect(result.stderr).not.toContain(["desk", "secret", "stdio", "value"].join("_"));
+    } finally {
+      const closed = once(server, "close");
+      server.close();
+      await closed;
     }
-    expect(result.stderr).toMatch(/deprecated|弃用/i);
-    expect(result.stderr).toContain("legacy");
-    expect(result.stderr).toContain("DESK_URL");
-    expect(result.stderr).toContain("DESK_TOKEN");
-    expect(result.stderr).toContain("/api/agent/v1/mcp");
-    expect((result.stderr.match(/DESK_URL/g) ?? []).length).toBe(1);
-    expect((result.stderr.match(/legacy/g) ?? []).length).toBe(1);
-    expect(result.stderr).not.toContain("desk_secret_stdio_value");
   }, 15_000);
 
   it("warns old npm run desk on stderr while keeping stdout format and exit code", async () => {
@@ -343,7 +358,7 @@ describe("legacy compatibility deprecations", () => {
       base: "http://folio.test",
       token: "desk_warn_once_case",
       warn: (message) => warnings.push(message),
-      fetchImpl: async () => { throw new Error("down"); },
+      fetchImpl: async () => new Response(JSON.stringify({ error: { message: "not found" } }), { status: 404, headers: { "content-type": "application/json" } }),
     };
     await handleStdioMessage(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }), () => {}, env);
     await handleStdioMessage(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }), () => {}, env);

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { TOKEN_PERMISSIONS } from "@shared/token-permissions.js";
 import { readStageRuns } from "../server/api/agent/ops.js";
 import { migrateTemplateTasks, planTemplateTaskMigration } from "../server/domain/template-batch-migration.js";
 import type { OpenedFolio } from "../server/open.js";
@@ -612,7 +613,11 @@ describe("tail template migration", () => {
     const active = f.store.workflow.listTaskStages(id);
     expect(active.find((stage) => stage.name === "T")?.id).toBe(agentRun.task_stage_id);
     expect(f.store.workflow.getTaskStage(agentRun.task_stage_id)).toMatchObject({ prompt_template: "SECRET-PROMPT-NEXT", archived_at: null });
-    const history = readStageRuns(f.store, { kind: "agent", name: "审查员", scope: "admin", tokenId: "fixture", canApproveHumanStages: true }, id, { runId: agentRun.id });
+    const history = readStageRuns(f.store, {
+      kind: "agent", name: "审查员", scope: "admin", tokenId: "fixture", tokenPrefix: "desk_fixture",
+      permissions: TOKEN_PERMISSIONS, permissionSet: new Set(TOKEN_PERMISSIONS), canApproveHumanStages: true,
+      createdAt: "2026-01-01T00:00:00.000Z", expiresAt: null,
+    }, id, { runId: agentRun.id });
     expect(history.run?.stageName).toBe("T");
     expect((await detail(f, id)).archivedStages).toEqual([]);
     const body = f.store.collaboration.listActivity(id).find((row) => row.kind === "workflow_migrated")?.body ?? "";

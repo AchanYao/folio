@@ -660,7 +660,7 @@ describe("workflow security and mcp cli", () => {
         hostname: "127.0.0.1",
         port: 0,
         fetch: async (request) => {
-          if (new URL(request.url).pathname === "/api/agent/v1/mcp") return new Response("unavailable", { status: 503 });
+          if (new URL(request.url).pathname === "/api/agent/v1/mcp") return new Response("not found", { status: 404 });
           return desk.app.fetch(request);
         },
       });
@@ -767,7 +767,7 @@ describe("workflow security and mcp cli", () => {
         token: legacyToken,
         fetchImpl: async (input, init) => {
           const request = new Request(input, init);
-          if (new URL(request.url).pathname === "/api/agent/v1/mcp") return new Response("unavailable", { status: 503 });
+          if (new URL(request.url).pathname === "/api/agent/v1/mcp") return new Response("not found", { status: 404 });
           return desk.app.fetch(request);
         },
       };

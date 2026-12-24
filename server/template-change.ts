@@ -1,5 +1,7 @@
+import type { TokenPermission } from "@shared/token-permissions.js";
 import { diffAuditedTemplates, type AuditedStage, type AuditedTemplateSide } from "@shared/template-diff.js";
 import { httpError } from "./errors.js";
+import { assertTemplateStagePermissions } from "./token-auth.js";
 import { text } from "./http/validate.js";
 import { parseOptimisticVersion } from "./optimistic-version.js";
 import {
@@ -49,7 +51,7 @@ export function updateWorkflowTemplateFromBody(
   id: string,
   body: Record<string, unknown>,
   audit: TemplateChangeAudit | undefined,
-  options: { requireCatalogConnection: boolean },
+  options: { requireCatalogConnection: boolean; permissions?: ReadonlySet<TokenPermission> },
 ): WorkflowTemplateRow {
   const expectedVersion = parseOptimisticVersion(body.version);
   const name = body.name === undefined ? undefined : text(body.name, "模板名", 1, 80);
@@ -65,6 +67,7 @@ export function updateWorkflowTemplateFromBody(
     if (current.version !== expectedVersion) throw httpError(409, "conflict", "template.version_conflict");
     const currentStages = store.templates.listWorkflowStages(id);
     const stages = body.stages === undefined ? undefined : parseStages(bindPortableStages(currentStages, body.stages), { preserveIds: true });
+    assertTemplateStagePermissions(options.permissions, currentStages, stages);
     const catalogConnectionId = body.catalogConnectionId === undefined ? undefined : parseCatalogConnectionId(store, body.catalogConnectionId);
     if (options.requireCatalogConnection) {
       const effectiveStages = stages ?? currentStages;

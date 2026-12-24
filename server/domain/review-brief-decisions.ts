@@ -1,3 +1,4 @@
+import type { TokenPermission } from "@shared/token-permissions.js";
 import type {
   ReviewBriefAnnotationDto,
   ReviewBriefDeliveryReceiptDto,
@@ -6,6 +7,7 @@ import type {
 import type { HumanAgentActorType } from "@shared/vocab.js";
 import { newId } from "../crypto.js";
 import { httpError } from "../errors.js";
+import { requirePermissionSet } from "../token-auth.js";
 import { publishComment } from "../events/bus.js";
 import type { CommentRow } from "../store/collaboration.js";
 import type { ReviewBriefAnnotationRow, ReviewBriefRow } from "../store/review-briefs.js";
@@ -34,7 +36,7 @@ import {
 
 export type BriefDecisionActor =
   | { kind: "human"; name: string }
-  | { kind: "agent"; name: string; tokenId?: string; canApproveHumanStages?: boolean }
+  | { kind: "agent"; name: string; tokenId?: string; canApproveHumanStages?: boolean; permissionSet?: ReadonlySet<TokenPermission> }
   | { kind: "run"; taskId: string; stageRunId: string; tokenId: string; name: string };
 
 export type ReviewBriefServiceContext = ReviewBriefNotifyContext & {
@@ -74,7 +76,15 @@ export async function decideReviewBrief(
   const actorType: HumanAgentActorType = actor.kind === "human" ? "human" : "agent";
   const wfActor: WorkflowActor = actor.kind === "human"
     ? { kind: "human", name: actor.name }
-    : { kind: "agent", name: actor.name, allowWorkflowAdmin: true, allowHumanStage: actor.canApproveHumanStages === true };
+    : {
+        kind: "agent",
+        name: actor.name,
+        allowWorkflowAdmin: true,
+        allowHumanStage: actor.canApproveHumanStages === true,
+        allowTasksAccept: actor.permissionSet ? actor.permissionSet.has("tasks:accept") : true,
+        allowBriefsDecide: actor.permissionSet ? actor.permissionSet.has("briefs:decide") : true,
+        tokenPermissions: actor.permissionSet,
+      };
   const actorKey = actorKeyOf(actor);
   const { delivery, rejections, stamp } = engine.briefDecisionFlows();
 
@@ -117,6 +127,21 @@ export async function decideReviewBrief(
       },
       { redact: isSensitiveStage(sourceStage), knownSecrets: ctx.knownSecrets() },
     );
+
+    if (actor.kind === "agent" && actor.permissionSet && parsed.action === "approve" && freshBrief.approval_effect === "complete_stage") {
+      const targetStage = freshBrief.task_stage_id ? store.workflow.getActiveTaskStage(freshBrief.task_stage_id) : null;
+      if (targetStage) {
+        const allStages = store.workflow.listTaskStages(taskId);
+        const nextStage = allStages.find((item) => item.position > targetStage.position) ?? null;
+        const briefRun = freshTask.current_run_id ? store.runs.getStageRun(freshTask.current_run_id) : null;
+        const needed: TokenPermission[] = ["briefs:decide"];
+        if (!nextStage) needed.push("tasks:accept");
+        if (targetStage.kind === "human_only" || briefRun?.status === "waiting_human" || (nextStage && targetStage.auto_advance === 0)) {
+          needed.push("workflow:approve_human");
+        }
+        requirePermissionSet(actor.permissionSet, ...needed);
+      }
+    }
 
     if (parsed.idempotencyKey) {
       const existingOp = store.reviewBriefs.getOp(briefId, parsed.idempotencyKey);

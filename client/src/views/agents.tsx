@@ -9,8 +9,9 @@ import { Button } from "@/components/ui/button";
 import { OnboardingHostBanner } from "@/components/onboarding-banner";
 import { Dialog } from "@/components/ui/dialog";
 import { Disclosure } from "@/components/ui/disclosure";
-import { ConstraintField, Field } from "@/components/ui/field";
+import { Field } from "@/components/ui/field";
 import { SessionFleetBoard } from "@/features/hosts/fleet-tree";
+import { effectiveTokenStatus, TokenSecretDialog, TokensPanel, type IssuedTokenResult } from "@/features/hosts/tokens-panel";
 import { api } from "@/lib/api";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
 import { formatWhen } from "@/lib/format";
@@ -40,6 +41,7 @@ export function Agents({
   connections,
   tokens,
   projects = [],
+  fineGrainedTokens = true,
   onChange,
   onOpenTask,
   onboarding = null,
@@ -47,6 +49,7 @@ export function Agents({
   connections: ConnectionDto[];
   tokens: TokenDto[];
   projects?: readonly ProjectDto[];
+  fineGrainedTokens?: boolean;
   onChange: () => void;
   onOpenTask?: (taskId: string) => void;
   onboarding?: { connected: boolean; onBack: () => void } | null;
@@ -58,14 +61,14 @@ export function Agents({
   const [adding, setAdding] = useState(false);
   const [selected, setSelected] = useState(connections[0]?.id ?? "");
   const [error, setError] = useState<DisplayText | null>(null);
-  const [secret, setSecret] = useState<string | null>(null);
+  const [issuedToken, setIssuedToken] = useState<IssuedTokenResult | null>(null);
   const op = usePending();
   const busy = op.pending;
   const [creating, setCreating] = useState(false);
   const mainAction = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
   const current = connections.find((item) => item.id === selected) ?? connections[0];
-  const liveTokens = tokens.filter((token) => !token.revokedAt);
+  const activeTokensCount = tokens.filter((token) => effectiveTokenStatus(token) === "active").length;
 
   useLayoutEffect(() => {
     if (creating || !restoreFocus.current) return;
@@ -120,7 +123,7 @@ export function Agents({
       {onboarding ? <OnboardingHostBanner connected={onboarding.connected} onBack={onboarding.onBack} /> : null}
       <div className="tabs" role="tablist" aria-label={t("hostsSections")}>
         <button type="button" role="tab" id={`${id}-hosts`} aria-controls={`${id}-host-panel`} aria-selected={tab === "hosts"} onClick={() => showTab("hosts")}>{t("hostsTab", connections.length)}</button>
-        <button type="button" role="tab" id={`${id}-tokens`} aria-controls={`${id}-token-panel`} aria-selected={tab === "tokens"} onClick={() => showTab("tokens")}>{t("tokensTab", liveTokens.length)}</button>
+        <button type="button" role="tab" id={`${id}-tokens`} aria-controls={`${id}-token-panel`} aria-selected={tab === "tokens"} onClick={() => showTab("tokens")}>{t("tokensTab", activeTokensCount)}</button>
       </div>
       {error && !adding ? <p className="note bad" role="alert">{display(error, language)}</p> : null}
       {tab === "hosts" ? (
@@ -152,23 +155,18 @@ export function Agents({
         </div>
       ) : (
         <div key="tokens" className="view-entry stack" role="tabpanel" id={`${id}-token-panel`} aria-labelledby={`${id}-tokens`}>
-          <section className="panel stack">
-            {creating ? <TokenForm busy={busy} onCancel={closeForm} onIssue={(name) => run(async () => {
-              const issued = await api.request<{ secret: string }>("/api/tokens", { method: "POST", body: JSON.stringify({ name }) });
+          <TokensPanel
+            tokens={tokens}
+            busy={busy}
+            creating={creating}
+            fineGrainedSupported={fineGrainedTokens}
+            onCancelCreate={closeForm}
+            onIssued={(issued) => {
               setCreating(false);
-              setSecret(issued.secret);
-            })} /> : null}
-            {liveTokens.length === 0 ? <p className="muted">{t("noTokens")}</p> : liveTokens.map((token) => (
-              <div key={token.id} className="plain-row token-row">
-                <div className="chips">
-                  <strong>{token.name}</strong>
-                  <span className="mono">{token.tokenPrefix}…</span>
-                  <span className="tiny">{formatWhen(token.createdAt, language)}</span>
-                </div>
-                <Button type="button" size="sm" variant="ghost" aria-label={t("revokeNamedToken", token.name)} disabled={busy} onClick={() => run(async () => { await api.request(`/api/tokens/${token.id}`, { method: "DELETE" }); notify(message("tokenRevoked")); })}>{t("revokeToken")}</Button>
-              </div>
-            ))}
-          </section>
+              setIssuedToken(issued);
+            }}
+            onRun={run}
+          />
         </div>
       )}
       <Dialog open={adding} onOpenChange={(next) => { if (!busy) changeAdding(next); }} title={t("addHost")} className="hosts-dialog" onCloseAutoFocus={(event) => {
@@ -187,44 +185,8 @@ export function Agents({
           }
         })} />
       </Dialog>
-      <Dialog open={Boolean(secret)} onOpenChange={(open) => { if (!open) setSecret(null); }} title={t("tokenShownOnce")} description={t("tokenSaveHint")} className="hosts-dialog" onCloseAutoFocus={(event) => {
-        event.preventDefault();
-        mainAction.current?.focus();
-      }}>
-        <p className="secret">{secret}</p>
-        <div className="form-actions">
-          <Button type="button" onClick={() => { if (secret) void copyText(secret); }}>{t("copy")}</Button>
-          <Button type="button" variant="ghost" onClick={() => setSecret(null)}>{t("closeDialog")}</Button>
-        </div>
-      </Dialog>
+      <TokenSecretDialog issued={issuedToken} onClose={() => setIssuedToken(null)} returnFocusRef={mainAction} />
     </div>
-  );
-}
-
-function TokenForm({
-  busy,
-  onCancel,
-  onIssue,
-}: {
-  busy: boolean;
-  onCancel: () => void;
-  onIssue: (name: string) => void;
-}) {
-  const t = useTranslator();
-  const id = useId();
-  const [nameDraft, setNameDraft] = useState<string>();
-  const name = nameDraft ?? t("tokenDefaultName");
-  return (
-    <form className="form-grid form-narrow" onSubmit={(event: FormEvent) => {
-      event.preventDefault();
-      onIssue(name);
-    }}>
-      <fieldset className="form-grid" disabled={busy} aria-describedby={`${id}-risk`}>
-        <p className="note" id={`${id}-risk`}>{t("clientTokenRisk")}</p>
-        <ConstraintField label={t("tokenName")}><input autoFocus required maxLength={40} value={name} onChange={(event) => setNameDraft(event.target.value)} /></ConstraintField>
-        <FormActions submit={t("issueToken")} onCancel={onCancel} />
-      </fieldset>
-    </form>
   );
 }
 

@@ -6,6 +6,7 @@ import type { OpenedFolio } from "../server/open.js";
 import { openFolio } from "../server/open.js";
 import { fixturePassphrase, authed, cleanup, login } from "./helpers.js";
 import { DEFAULT_PROJECT_ID, DEFAULT_PROJECT_NAME } from "../shared/default-project.js";
+import { TOKEN_PERMISSIONS } from "../shared/token-permissions.js";
 
 type Auth = { cookie: string; csrf: string };
 type RpcBody = {
@@ -64,7 +65,18 @@ describe("hosts account acceptance", () => {
     const b = await issue("Claude Desktop");
     expect(a.secret).toMatch(/^desk_/);
     expect(a.secret).not.toBe(b.secret);
-    expect(a.token).toEqual({ id: expect.any(String), name: "我的 MCP 客户端", tokenPrefix: a.secret.slice(0, 12), scope: "admin", canApproveHumanStages: true, createdAt: expect.any(String), revokedAt: null });
+    expect(a.token).toEqual({
+      id: expect.any(String),
+      name: "我的 MCP 客户端",
+      tokenPrefix: a.secret.slice(0, 12),
+      scope: "admin",
+      canApproveHumanStages: true,
+      permissions: [...TOKEN_PERMISSIONS],
+      createdAt: expect.any(String),
+      expiresAt: null,
+      revokedAt: null,
+      status: "active",
+    });
     expect(await (await humanJson(desk, auth, "GET", "/api/tokens")).json()).toEqual({ tokens: expect.arrayContaining([a.token, b.token]) });
     expect((await rpc(desk, a.secret, 1, "tools/list", {})).status).toBe(200);
     expect((await humanJson(desk, auth, "DELETE", `/api/tokens/${a.token.id}`)).status).toBe(200);

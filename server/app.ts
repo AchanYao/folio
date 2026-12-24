@@ -87,12 +87,14 @@ export function createApp(opts: FolioAppOptions): Hono<AppEnv> {
 
   const appVersion = opts.appVersion ?? readAppVersion();
 
+  const capabilities = { reviewBriefs: 1, adminAccept: true, fineGrainedTokens: 1 };
+
   app.get("/health", (c) => c.json({
     ok: true,
     demo: opts.demo,
     sdk: opts.sdkVersion,
     version: appVersion,
-    capabilities: { reviewBriefs: 1, adminAccept: true },
+    capabilities,
   }));
 
   app.get("/api/meta", (c) =>
@@ -106,6 +108,7 @@ export function createApp(opts: FolioAppOptions): Hono<AppEnv> {
       sdkPin: opts.sdkPin,
       sdkOk: opts.sdkVersion === opts.sdkPin,
       suggestedUrl: SUGGESTED_DAEMON_URL,
+      capabilities,
     }),
   );
 

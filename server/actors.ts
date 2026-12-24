@@ -1,9 +1,16 @@
+import type { TokenPermission, TokenScope } from "@shared/token-permissions.js";
+
 export type DeskAgentActor = {
   kind: "agent";
-  scope: "admin";
+  scope: TokenScope;
   name: string;
   tokenId: string;
-  canApproveHumanStages: true;
+  tokenPrefix: string;
+  permissions: readonly TokenPermission[];
+  permissionSet: ReadonlySet<TokenPermission>;
+  canApproveHumanStages: boolean;
+  createdAt: string;
+  expiresAt: string | null;
 };
 
 type RunActor = {

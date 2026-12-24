@@ -2,6 +2,7 @@ import { rejectHardLimit } from "@shared/reject-policy.js";
 import type { ModelCandidate } from "@shared/dto/connection.js";
 import { newId } from "../../crypto.js";
 import { HttpError, httpError } from "../../errors.js";
+import { insufficientPermissionError } from "../../token-auth.js";
 import { publishComment } from "../../events/bus.js";
 import type { CommentRow } from "../../store/collaboration.js";
 import type { FolioStore } from "../../store/index.js";
@@ -149,6 +150,14 @@ export class Rejections {
       const resetStageIds = store.workflow.listTaskStages(taskId)
         .filter((stage) => stage.position >= freshTarget.position && stage.id !== input.skipSupersedeStageId)
         .map((stage) => stage.id);
+      if (actor.kind === "agent" && actor.allowWorkflowAdmin === true && !actor.stageRunId && actor.allowBriefsDecide === false) {
+        const resetSet = new Set(resetStageIds);
+        const wouldSupersedeLiveBrief = store.reviewBriefs.listTaskBriefs(taskId).some(
+          (brief) => brief.task_stage_id !== null && resetSet.has(brief.task_stage_id)
+            && (brief.status === "pending_review" || brief.status === "revision_requested"),
+        );
+        if (wouldSupersedeLiveBrief) throw insufficientPermissionError(["briefs:decide"]);
+      }
       store.reviewBriefs.supersedeLiveBriefsForStages(taskId, resetStageIds, now, actor.name);
       if (run) {
         this.host.captureCachedUsage(run);

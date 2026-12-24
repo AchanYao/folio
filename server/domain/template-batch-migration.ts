@@ -1,3 +1,4 @@
+import type { TokenPermission } from "@shared/token-permissions.js";
 import type { FolioLanguage } from "@shared/dto/common.js";
 import type { TemplateTaskMigrationPlan, TemplateTaskMigrationPlanItem, TemplateTaskMigrationReason, TemplateTaskMigrationReport, TemplateTaskMigrationResult, WorkflowPatchSummary } from "@shared/dto/workflow.js";
 import { EMPTY_PATCH_SUMMARY } from "@shared/dto/workflow.js";
@@ -16,7 +17,7 @@ const NON_CANDIDATE: Record<string, true> = {
 const STALE_ZH = "预览已过期：模板、任务状态或解锁关联已变化，请重新预览后再确认。";
 const STALE_EN = "The preview expired because the template, task state, or unlock links changed. Preview again before confirming.";
 
-type Actor = { kind: "human" | "agent" | "system"; name: string };
+type Actor = { kind: "human" | "agent" | "system"; name: string; permissions?: ReadonlySet<TokenPermission> };
 
 export function planTemplateTaskMigration(
   store: FolioStore,

@@ -1,5 +1,6 @@
 import { rm } from "node:fs/promises";
 import type { Context, Hono } from "hono";
+import { matchedRoutes } from "hono/route";
 import type { TaskStatus } from "@shared/vocab.js";
 import { summarizeTaskCost } from "../../domain/task-cost.js";
 import { summarizeTaskHierarchy } from "../../domain/task-links.js";
@@ -66,27 +67,23 @@ import { presentSetupProposal, setupContext, submitSetupProposal } from "../../d
 import { listSetupHistory, readSetupHistorySession } from "../../domain/setup-history.js";
 import { createOrReuseSetupTask } from "../../domain/setup-task.js";
 import {
-  presentActivity,
-  presentArtifact,
-  presentAssociation,
-  presentAttachment,
-  presentCloseTaskResult,
-  presentComment,
-  presentDispatch,
-  presentProject,
-  presentProjects,
-  presentRunTaskContentUpdate,
-  presentStageRun,
-  presentTask,
-  presentTaskLink,
-  presentTaskStage,
-  presentTaskStages,
-  presentTaskType,
-  presentTemplate,
+  presentActivity, presentArtifact, presentAssociation, presentAttachment, presentCloseTaskResult,
+  presentComment, presentDispatch, presentProject, presentProjects, presentRunTaskContentUpdate,
+  presentStageRun, presentTask, presentTaskLink, presentTaskStage, presentTaskStages,
+  presentTaskType, presentTemplate,
 } from "../present.js";
 import { createTaskType, updateTaskType } from "../../task-types.js";
 import type { ConnectionSecrets } from "../../secrets.js";
 import { MAX_JSON_BYTES, SUGGESTED_DAEMON_URL } from "@shared/dto/common.js";
+import {
+  assertAgentRouteAuthorized,
+  assertEventSourceMutationPermissions,
+  assertSetupHistoryScenario,
+  authenticateClientToken,
+  presentSelfToken,
+  requireTokenPermissions,
+} from "./permissions.js";
+import { planInboundEventFromBody } from "../../domain/events.js";
 import { parseStreamingUpload } from "../../storage/multipart.js";
 import { persistTaskAttachment, sendTaskAttachment, uploadFailure } from "../../storage/task-attachments.js";
 
@@ -112,16 +109,20 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
       await next();
       return;
     }
-    const token = opts.store.auth.findTokenByHash(hashToken(raw));
-    if (!token) throw httpError(401, "agent_auth", "agent.token_invalid");
-    c.set("folioActor", {
-      kind: "agent",
-      scope: "admin",
-      name: token.name,
-      tokenId: token.id,
-      canApproveHumanStages: true,
-    });
+    const actor = authenticateClientToken(opts.store, raw);
+    const endpoint = matchedRoutes(c).find((route) => route.path.startsWith("/api/agent/") && !route.path.includes("*"));
+    if (endpoint) {
+      assertAgentRouteAuthorized(actor, endpoint.method === "ALL" ? c.req.method : endpoint.method, endpoint.path);
+    }
+    c.set("folioActor", actor);
     await next();
+  });
+
+  app.get("/api/agent/v1/token", (c) => {
+    const actor = actorOf(c);
+    if (actor.kind !== "agent") throw httpError(403, "forbidden", "agent.admin_only");
+    c.header("Cache-Control", "no-store");
+    return c.json(presentSelfToken(actor));
   });
 
   app.get("/api/agent/v1/tasks", (c) => {
@@ -167,21 +168,21 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const body = await readLoose(c);
     const language = body.language === undefined || body.language === null || body.language === "" ? "zh-CN" : body.language;
     if (language !== "zh-CN" && language !== "en") throw httpError(400, "bad_field", "agent.language_invalid");
-    const outcome = await createOrReuseSetupTask(opts.store, opts.bridge, opts.engine, { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, body, language);
+    const outcome = await createOrReuseSetupTask(opts.store, opts.bridge, opts.engine, workflowActorFromAgent(actor), body, language);
     return c.json({ ...outcome, task: presentTask(outcome.task) }, outcome.created ? 201 : 200);
   });
 
   app.post("/api/agent/v1/tasks/:id/setup-proposal/history/sessions", async (c) => {
     const actor = actorOf(c);
     const taskId = c.req.param("id");
-    assertSetupProposalActor(opts.store, actor, taskId);
+    assertSetupHistoryScenario(opts.store, actor, taskId);
     return c.json(await listSetupHistory(opts.store, opts.bridge, taskId, [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()]));
   });
 
   app.post("/api/agent/v1/tasks/:id/setup-proposal/history/session", async (c) => {
     const actor = actorOf(c);
     const taskId = c.req.param("id");
-    assertSetupProposalActor(opts.store, actor, taskId);
+    assertSetupHistoryScenario(opts.store, actor, taskId);
     const body = await readJson(c);
     return c.json(await readSetupHistorySession(opts.store, opts.bridge, taskId, body, [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()]));
   });
@@ -249,7 +250,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   app.get("/api/agent/v1/tasks/:id", (c) => {
     const actor = actorOf(c);
     const task = requireTaskAccess(opts.store, c.req.param("id"), actor);
-    return c.json(taskDetail(opts, task.id));
+    return c.json(taskDetail(opts, task.id, actor));
   });
 
   app.post("/api/agent/v1/tasks/:id/comments", async (c) => {
@@ -271,6 +272,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
 
   app.delete("/api/agent/v1/tasks/:id/comments/:commentId", (c) => {
     const actor = actorOf(c);
+    if (actor.kind === "agent") throw httpError(403, "forbidden", "comment.field_forbidden");
     recheckRun(opts.store, actor);
     requireTaskAccess(opts.store, c.req.param("id"), actor);
     throw httpError(403, "forbidden", "comment.field_forbidden");
@@ -299,6 +301,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
         size: parsed.size,
         sha256: parsed.sha256,
         tokenId: actor.kind === "run" ? actor.tokenId : null,
+        clientTokenId: actor.kind === "agent" ? actor.tokenId : null,
       });
       return c.json({ attachment: presentAttachment(row) }, 201);
     } finally {
@@ -330,7 +333,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   app.get("/api/agent/v1/task-events/stream", (c) => {
     const actor = actorOf(c);
     if (actor.kind !== "agent") throw httpError(403, "forbidden", "agent.stage_token_events");
-    return eventStreamResponse(opts.store, readEventStreamFilter(c), c.req.raw.signal);
+    return eventStreamResponse(opts.store, readEventStreamFilter(c), c.req.raw.signal, { tokenId: actor.tokenId, expiresAt: actor.expiresAt });
   });
 
   app.post("/api/agent/v1/tasks/:id/stage-wait", async (c) => {
@@ -517,7 +520,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   app.post("/api/agent/v1/templates", async (c) => {
     const actor = requireAdmin(c);
     const body = await readJson(c);
-    const created = createTemplate(opts.store, body, agentTemplateAudit(actor, "admin_rest", "admin_rest"));
+    const created = createTemplate(opts.store, body, agentTemplateAudit(actor, "admin_rest", "admin_rest"), actor.permissionSet);
     return c.json({ template: presentTemplate(opts.store, created), promptCheck: checkTemplatePrompts(opts.store, created) }, 201);
   });
 
@@ -538,7 +541,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   app.patch("/api/agent/v1/templates/:id", async (c) => {
     const actor = requireAdmin(c);
     const body = await readJson(c);
-    const updated = updateTemplate(opts.store, c.req.param("id"), body, agentTemplateAudit(actor, "admin_rest", auditOriginOf(body, "admin_rest")));
+    const updated = updateTemplate(opts.store, c.req.param("id"), body, agentTemplateAudit(actor, "admin_rest", auditOriginOf(body, "admin_rest")), actor.permissionSet);
     return c.json({ template: presentTemplate(opts.store, updated), promptCheck: checkTemplatePrompts(opts.store, updated) });
   });
 
@@ -592,7 +595,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   app.post("/api/agent/v1/tasks/:id/start", async (c) => {
     const actor = requireAdmin(c, "forbidden");
     const body = await readJsonObject(c.req.raw, MAX_JSON_BYTES, undefined, true);
-    return c.json({ task: presentTask(await startTask(opts, { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, c.req.param("id"), body, { allowCustom: true })) });
+    return c.json({ task: presentTask(await startTask(opts, workflowActorFromAgent(actor), c.req.param("id"), body, { allowCustom: true })) });
   });
 
   app.post("/api/agent/v1/tasks/:id/workflow/patch", async (c) => {
@@ -616,7 +619,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   app.post("/api/agent/v1/tasks/:id/template-migration", async (c) => {
     const actor = requireAdmin(c, "forbidden");
     const body = await readJson(c);
-    const result = migrateTaskTemplate(opts.store, c.req.param("id"), body.planToken, actor, body.scope);
+    const result = migrateTaskTemplate(opts.store, c.req.param("id"), body.planToken, { kind: "agent", name: actor.name, permissions: actor.permissionSet }, body.scope);
     await opts.engine.drainWaitingSlots(result.task.project_id);
     return c.json({ task: presentTask(result.task), stages: presentTaskStages(opts.store, result.stages) });
   });
@@ -684,7 +687,15 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
 
   mountEventRoutes(app, "/api/agent/v1", opts, (c) => {
     requireAdmin(c);
-  }, false);
+  }, false, {
+    beforeSourceMutate: (c, body, mergedRow) => assertEventSourceMutationPermissions(actorOf(c), body, mergedRow),
+    beforeIngest: (c, body) => {
+      const actor = requireAdmin(c);
+      const plan = planInboundEventFromBody(opts.store, body);
+      if (plan.autoStart) requireTokenPermissions(actor, "events:ingest", "workflow:write");
+      return { redactTask: !actor.permissionSet.has("tasks:read") };
+    },
+  });
   mountModelSwitchRoutes(app, "/api/agent/v1/model-switch", { store: opts.store, secrets: () => opts.bridge.knownSecrets() }, (c) => {
     const actor = requireAdmin(c);
     return { actorType: "agent", actorName: actor.name, actorTokenId: actor.tokenId, entry: "admin_rest" };
@@ -718,7 +729,7 @@ function requireAdmin<E extends { Variables: FolioVariables }>(c: Context<E>, er
   return actor;
 }
 
-function taskDetail(opts: AgentApiOptions, id: string) {
+function taskDetail(opts: AgentApiOptions, id: string, actor: FolioActor) {
   const store = opts.store;
   const task = store.tasks.getTask(id);
   if (!task) throw httpError(404, "not_found", "task.not_found");
@@ -732,7 +743,7 @@ function taskDetail(opts: AgentApiOptions, id: string) {
   const roleNames = store.roles.listRoleNamesByIds([...stages, ...archivedStages].map((stage) => stage.role_id));
   return {
     task: presentTask(task),
-    ...presentAgentTaskDetailExtensions(opts, task, stages, currentStage, currentRun),
+    ...presentAgentTaskDetailExtensions(opts, task, stages, currentStage, currentRun, actor),
     evidences,
     acceptanceChecklist: buildChecklist(store, task, evidences),
     costSummary: summarizeTaskCost(task, runs, [...stages, ...archivedStages], new Date()),

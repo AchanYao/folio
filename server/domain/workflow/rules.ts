@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import type { TokenPermission } from "@shared/token-permissions.js";
 import type { SetupProposalStatus } from "@shared/vocab.js";
 import type { StageConcurrencyFields } from "@shared/stage-concurrency.js";
 import type { AcceptanceAction } from "@shared/dto/task.js";
@@ -116,6 +117,9 @@ export type WorkflowActor = {
   tokenId?: string;
   allowHumanStage?: boolean;
   allowWorkflowAdmin?: boolean;
+  allowTasksAccept?: boolean;
+  allowBriefsDecide?: boolean;
+  tokenPermissions?: ReadonlySet<TokenPermission>;
 };
 
 type WorkflowClose =

@@ -1,12 +1,15 @@
 import type Database from "better-sqlite3";
+import type { TokenScope } from "@shared/token-permissions.js";
 
 export type TokenRow = {
   id: string;
   name: string;
   token_hash: string;
   token_prefix: string;
-  scope: "admin";
-  can_approve_human_stages: 1;
+  scope: TokenScope;
+  can_approve_human_stages: 0 | 1;
+  permissions_json: string | null;
+  expires_at: string | null;
   created_at: string;
   revoked_at: string | null;
 };
@@ -39,8 +42,8 @@ export class AuthStore {
     this.db
       .prepare(
         `INSERT INTO agent_tokens(
-          id, name, token_hash, token_prefix, scope, can_approve_human_stages, created_at, revoked_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          id, name, token_hash, token_prefix, scope, can_approve_human_stages, permissions_json, expires_at, created_at, revoked_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id,
@@ -49,9 +52,15 @@ export class AuthStore {
         row.token_prefix,
         row.scope,
         row.can_approve_human_stages,
+        row.permissions_json,
+        row.expires_at,
         row.created_at,
         row.revoked_at,
       );
+  }
+
+  getToken(id: string): TokenRow | null {
+    return (this.db.prepare("SELECT * FROM agent_tokens WHERE id = ?").get(id) as TokenRow | undefined) ?? null;
   }
 
   revokeToken(id: string, revokedAt: string): void {

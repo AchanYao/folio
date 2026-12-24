@@ -1,3 +1,5 @@
+import type { TokenPermission, TokenScope, TokenStatus } from "../token-permissions.js";
+
 const FOLIO_LANGUAGES = ["zh-CN", "en"] as const; // eslint-disable-line @typescript-eslint/no-unused-vars -- type-only union source
 
 export type FolioLanguage = (typeof FOLIO_LANGUAGES)[number];
@@ -22,7 +24,10 @@ export type TokenDto = {
   tokenPrefix: string;
   createdAt: string;
   revokedAt: string | null;
-  scope: "admin";
+  expiresAt: string | null;
+  status: TokenStatus;
+  scope: TokenScope;
+  permissions: TokenPermission[];
   canApproveHumanStages: boolean;
 };
 
@@ -42,6 +47,11 @@ export type MetaDto = {
   sdkPin: string;
   sdkOk: boolean;
   suggestedUrl: string;
+  capabilities?: {
+    reviewBriefs?: number;
+    adminAccept?: boolean;
+    fineGrainedTokens?: number;
+  };
 };
 
 export type SessionDto = { humanName: string; csrf: string; demo: boolean; authRequired: boolean };

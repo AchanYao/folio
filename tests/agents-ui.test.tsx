@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ConnectionDto } from "../shared/dto/connection.js";
 import type { TokenDto } from "../shared/dto/common.js";
+import { TOKEN_PERMISSIONS, TOKEN_PRESETS, type TokenPermission } from "../shared/token-permissions.js";
 import { App } from "../client/src/app.js";
 import { api } from "../client/src/lib/api.js";
 import { sampleAgent } from "./helpers.js";
@@ -19,12 +20,33 @@ async function mount({ connections = [], tokens = [] }: {
   localStorage.setItem("folio.interface-language", "en");
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
-    if (url === "/api/meta") return Response.json({ demo: false });
+    if (url === "/api/meta") return Response.json({ demo: false, capabilities: { fineGrainedTokens: 1 } });
     if (url === "/api/auth/me") return Response.json({ csrf: "csrf", humanName: "Owner" });
     if (url === "/api/inbox") return Response.json({ items: [] });
     if (url === "/api/connections") return Response.json({ connections });
-    if (url === "/api/tokens") return init?.method === "POST"
-      ? Response.json({ secret: "fixture-one-time-secret" }, { status: 201 }) : Response.json({ tokens });
+    if (url === "/api/tokens") {
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body ?? "{}")) as { name?: string; permissions?: TokenPermission[]; expiresPreset?: string; expiresAt?: string };
+        const perms = body.permissions ?? [...TOKEN_PRESETS.readonly];
+        const expiresAt = body.expiresAt ?? (body.expiresPreset === "never" ? null : new Date(Date.now() + 30 * 86_400_000).toISOString());
+        return Response.json({
+          secret: "fixture-one-time-secret",
+          token: {
+            id: "tok_new",
+            name: body.name ?? "Work token",
+            tokenPrefix: "fixture-one-",
+            scope: perms.length === TOKEN_PERMISSIONS.length ? "admin" : "scoped",
+            canApproveHumanStages: perms.includes("workflow:approve_human"),
+            permissions: perms,
+            createdAt: timestamp,
+            expiresAt,
+            revokedAt: null,
+            status: "active",
+          },
+        }, { status: 201 });
+      }
+      return Response.json({ tokens });
+    }
     if (url === "/api/tokens/old") return Response.json({ ok: true });
     if (url === "/api/connections/host" && init?.method === "PATCH") {
       const patch = JSON.parse(String(init.body)) as { injectFolioMcp?: boolean; systemPrompt?: string };
@@ -58,9 +80,8 @@ async function mount({ connections = [], tokens = [] }: {
 
 const page = () => document.querySelector<HTMLElement>('.page-wrap:has([role="tablist"])')!;
 const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')!;
-const englishRisk = /manage all of Folio.*pass human-only stages.*only to clients you fully trust/i;
-const chineseRisk = /管理 Folio 全局.*代过纯人工阶段.*仅签发给完全信任的客户端/;
-const linkedDescription = (element: Element) => document.getElementById(element.getAttribute("aria-describedby") ?? "");
+const englishDangerRisk = /High-privilege warning: includes 6 high-risk permissions/i;
+const chineseDangerRisk = /高危站点特权提示：包含 6 项高危权限/;
 const button = (label: string, within: ParentNode = page()) => [...within.querySelectorAll("button")].find((item) => item.textContent?.trim() === label);
 async function click(label: string, within: ParentNode = page()) {
   const item = button(label, within);
@@ -127,49 +148,68 @@ it("keeps one primary action for the current tab and tells an empty account how 
   expect(button("+ Add host")).toBeUndefined();
   expect(button("New token")?.classList.contains(primary)).toBe(true);
   expect(page().textContent).toContain("No tokens yet.");
-  expect(page().textContent).not.toMatch(englishRisk);
+  expect(page().textContent).not.toMatch(englishDangerRisk);
   await choose("zh-CN");
-  expect(page().textContent).not.toMatch(chineseRisk);
+  expect(page().textContent).not.toMatch(chineseDangerRisk);
   await choose("en");
   expect(page().textContent).not.toMatch(/legacy identities|task_worker/i);
   await click("New token");
   const form = page().querySelector("form")!;
   actions(form, "Issue token");
-  expect(linkedDescription(form.querySelector("fieldset")!)?.textContent).toMatch(englishRisk);
-  expect(form.querySelectorAll("input, select")).toHaveLength(1);
-  await enter(form.querySelector("input")!, "Cursor 本机");
+  expect(page().textContent).toContain("Starts with minimal read-only access");
+  await enter(form.querySelector<HTMLInputElement>('input:not([type="checkbox"])')!, "Cursor 本机");
   await submit(form);
-  expect(fetch.mock.calls.filter(([, init]) => init?.method === "POST").map(([url, init]) => [url, JSON.parse(String(init?.body))])).toEqual([["/api/tokens", { name: "Cursor 本机" }]]);
+  expect(fetch.mock.calls.filter(([, init]) => init?.method === "POST").map(([url, init]) => [url, JSON.parse(String(init?.body))])).toEqual([
+    ["/api/tokens", { name: "Cursor 本机", permissions: [...TOKEN_PRESETS.readonly], expiresPreset: "30d" }],
+  ]);
   expect(fetch.mock.calls.some(([url]) => url === "/api/identities")).toBe(false);
 });
 
 it("keeps the warning localized, preserves drafts and token names, and clears the one-time token on close", async () => {
-  const fetch = await mount({ tokens: [{ id: "old", createdAt: timestamp, name: oldName, tokenPrefix: "desk_fixture", scope: "admin", canApproveHumanStages: true, revokedAt: null }] });
+  const fetch = await mount({
+    tokens: [{
+      id: "old",
+      createdAt: timestamp,
+      name: oldName,
+      tokenPrefix: "desk_fixture",
+      scope: "admin",
+      canApproveHumanStages: true,
+      permissions: [...TOKEN_PERMISSIONS],
+      expiresAt: null,
+      revokedAt: null,
+      status: "active",
+    }],
+  });
   await click("Tokens (1)");
   expect(page().textContent).toContain(oldName);
-  expect(page().textContent).not.toMatch(englishRisk);
+  expect(page().textContent).not.toMatch(englishDangerRisk);
   await choose("zh-CN");
-  expect(page().textContent).not.toMatch(chineseRisk);
+  expect(page().textContent).not.toMatch(chineseDangerRisk);
   await choose("en");
   expect(page().textContent).not.toMatch(/REST|HTTP MCP/);
   expect(button("Revoke")?.closest(".token-row")).not.toBeNull();
-  expect(page().textContent).toContain("3 min ago");
+  expect(page().textContent).toContain("Never expires");
   await click("New token");
   const form = page().querySelector("form")!;
   actions(form, "Issue token");
-  expect(form.querySelector("select, input[type=checkbox]")).toBeNull();
   expect(button("New token")).toBeUndefined();
-  const name = form.querySelector("input")!;
+  await click("Full admin", form);
+  expect(form.querySelector(".token-risk-banner")?.textContent).toMatch(englishDangerRisk);
+  const name = form.querySelector<HTMLInputElement>('input:not([type="checkbox"])')!;
   await choose("zh-CN");
-  expect(linkedDescription(form.querySelector("fieldset")!)?.textContent).toMatch(chineseRisk);
+  expect(form.querySelector(".token-risk-banner")?.textContent).toMatch(chineseDangerRisk);
   expect(name.value).toBe("工作令牌");
-  expect(page().textContent).toContain("3 分钟前");
+  expect(page().textContent).toContain("永不过期");
   await enter(name, "我的 MCP 客户端");
   await choose("en");
   expect(name.value).toBe("我的 MCP 客户端");
   await submit(form);
   const write = fetch.mock.calls.find(([url, init]) => url === "/api/tokens" && init?.method === "POST")!;
-  expect(JSON.parse(String(write[1]?.body))).toEqual({ name: "我的 MCP 客户端" });
+  expect(JSON.parse(String(write[1]?.body))).toEqual({
+    name: "我的 MCP 客户端",
+    permissions: [...TOKEN_PERMISSIONS],
+    expiresPreset: "30d",
+  });
   expect(dialog().textContent).toContain("fixture-one-time-secret");
   expect(dialog().textContent).toContain("This token is shown only once");
   expectDialogWithoutPicker();
@@ -177,7 +217,7 @@ it("keeps the warning localized, preserves drafts and token names, and clears th
   expect(dialog().textContent).toContain("令牌只显示这一次");
   await click("关闭", dialog());
   expect(document.body.textContent).not.toContain("fixture-one-time-secret");
-  expect(page().textContent).not.toMatch(chineseRisk);
+  expect(page().textContent).not.toMatch(chineseDangerRisk);
   expect(Object.values({ ...localStorage })).not.toContain("fixture-one-time-secret");
   await click("吊销");
   expect(fetch.mock.calls.filter(([, init]) => init?.method === "DELETE").map(([url]) => url)).toEqual(["/api/tokens/old"]);
