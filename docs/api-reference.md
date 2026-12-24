@@ -77,19 +77,49 @@ Transfer file bytes directly over HTTP — never via MCP or JSON/base64, and nev
 | Download (directly linked task) | `GET /api/agent/v1/tasks/{taskId}/linked/{linkedTaskId}/attachments/{attachmentId}` | Stage token uses its own `taskId` first |
 
 Credential resolution follows `shared/env-contract.ts`:
-- **Inside a stage** (`FOLIO_TASK_ID` or `FOLIO_STAGE_RUN_ID` set): if `FOLIO_TOKEN` is set, pair it strictly with `FOLIO_BASE_URL`; otherwise read both `baseUrl` and `token` from `FOLIO_CONFIG_PATH` or `~/.config/folio/config.json`.
+- **Inside a stage** (`FOLIO_TASK_ID` or `FOLIO_STAGE_RUN_ID` set): if `FOLIO_TOKEN` is set, pair it strictly with `FOLIO_BASE_URL`; otherwise read both `baseUrl` and `token` from `FOLIO_CONFIG_PATH` or `~/.config/folio/config.json`, ignoring the stage address and `DESK_*`.
 - **Outside a stage**: resolve `FOLIO_BASE_URL` (fallback deprecated `DESK_URL`) and `FOLIO_TOKEN` (fallback deprecated `DESK_TOKEN`), filling missing values from personal config.
+- **Upload and download hygiene**: Let the HTTP client generate the multipart boundary (for example, Node's `openAsBlob` and `FormData` with `fetch`). On download, accept only a complete `200`, stream raw bytes to a safe destination, and discard partial files. If config is missing or a request fails, never read site credentials, browser cookies, or `mcp_servers.json`, guess a local site address, or retry with another identity. Keep tokens out of command arguments and logs; report only the HTTP status and a redacted error.
+
+## Single-shot CLI (`folio tool`) and stage attribution
+
+Issue named client tokens (`desk_`) under **Hosts → Tokens** (each token's name signs its actions; plaintext is shown once; revoke individually; existing tokens gain the same admin access on upgrade while revoked tokens stay revoked). Only `admin` may call `POST /api/agent/v1/tasks/:id/close` or MCP `close_task` with `reason` and, for workflow tasks, `expectedRunId` (explicit `null` when no run is open).
+
+For single-shot HTTP MCP calls without a background daemon (including on hosts where Folio MCP injection is disabled), use `folio tool`:
+
+```bash
+folio tool list [--json]
+folio tool info <toolName>
+folio tool call <toolName> [<jsonArgs>]
+printf '{"taskId":"tsk_...","body":"..."}' | folio tool call add_comment
+```
+
+`folio tool` reuses the same credential precedence as `folio attachment`, rejects redirects, and redacts known tokens from output. Each `folio tool call` reads `FOLIO_TASK_ID` and `FOLIO_STAGE_RUN_ID` from the process environment and attaches `x-folio-task-id` and `x-folio-stage-run-id` without mutating `args.taskId`. When an admin token calls `add_comment` / `POST /api/agent/v1/tasks/:id/comments` or `add_evidence` / `POST /api/agent/v1/tasks/:id/evidences`:
+
+- Same-task, same-stage calls automatically record the calling `stageRunId` (normalized across confirmed same-session reuse) and default `scope: "stage"` comments to that stage.
+- Cross-task calls (context task differs from target `taskId`) and same-task cross-stage comments (`scope: "stage"` targeting another stage) return `400 bad_field` unless `stageRunId` is passed explicitly (`null` for unattributed, or a valid run ID on the target task; `scope: "stage"` with `stageRunId: null` also requires `scopeStageId`).
+- External callers without stage context headers or `sourceTaskId` / `sourceStageRunId` stay unattributed (`stageRunId: null`). Stage tokens (`folio_run_`) always ignore context headers and return `403 forbidden` on mismatched `stageRunId`, `sourceStageRunId`, or `sourceTaskId`.
+
+## Host MCP injection, system prompt, and context budgets
+
+- **MCP injection enabled:** Folio configures the stage Agent with HTTP MCP and a one-time `folio_run_` token. External clients are not connected by default; configure them with a `desk_` admin token against `POST /api/agent/v1/mcp`.
+- **MCP injection disabled:** Folio injects only `FOLIO_TASK_ID` and `FOLIO_STAGE_RUN_ID` (no `FOLIO_BASE_URL`, `FOLIO_TOKEN`, `mcpServers`, or `toolPolicy`). Startup and reused-session continuation prompts use a concise first-read instruction without injection explanations or credential sermons, and `get_task_context` (`mode: "stage"`) omits `rules.authGuidance` while keeping concise `deliveryGuidance`, `rejectGuidance`, `readMore.attachments`, and comment-notification action lines.
+- **Host system prompt:** Each host supports an optional **System prompt** under **Hosts** (up to 20,000 characters after trimming; blank clears it). Regardless of whether MCP injection is enabled, a non-empty prompt is passed to Paseo's native `config.systemPrompt` when creating new stage Agents (omitted when empty). Editing or clearing it affects only newly created stage sessions and never restarts or modifies running or reused sessions.
+- **Context budgets (`get_task_context`):** The compact first read (`mode: "stage"` or `GET /api/agent/v1/tasks/:id/context` with `mode=stage`) returns current run rules, delivery guidance, any rejection or model-switch handoff, and summary counts without history previews. It omits `currentStage.promptTemplate` when already delivered unchanged (`promptTemplateInPrompt: true` and `promptTemplateLength`), and still returns full text for external sessions, non-agent stages, unconfirmed runs, migrated/edited prompts, or when `includeOmitted=true` / `mode: "full"` is passed. On confirmed same-session reuse after send-back, unchanged prompts are not resent, and unchanged `task.description` / `task.acceptanceCriteria` are also omitted (`descriptionInSession` / `acceptanceCriteriaInSession` with length metadata) until edited, a new session starts, or re-read explicitly. `readMore.attachments` appears only when the task or a linked task has attachments. A stage token may omit `taskId` in MCP and select only its own `runId`; a preconfigured admin token can read and deliver by task ID even without MCP injection. Omitting `mode` caps responses at 48 KiB with omission counts and `readMore` pointers (`promptTemplateTruncated: true` indicates a preview or omitted template with `promptTemplateLength` in UTF-16 code units). `mode: "full"` returns the unshrunk view (still capped at the latest 20 comments and runs; read originals via `get_task_comments` and `get_stage_runs`). `get_linked_task` follows the same bounded default and supports `mode: "full"`.
+- **Opt-in structured evidence:** When a template or stage needs it, report verified results via `add_evidence` or `POST /api/agent/v1/tasks/:id/evidences` with required `kind` (`diff`, `check`, `review`, or `note`) and `title`, plus optional result, summary, command, changed files, artifact/attachment links, or checklist refs by key or 1-based index. A stage token binds evidence to its own open run. Compact first read always returns `evidenceSummary` counts, omits default `rules.evidenceGuidance`, and includes `readMore.evidences` only when evidence exists (fetch entries via `GET /api/agent/v1/tasks/:id/evidences` or `mode: "full"`). `criteriaRefs[].currentItemKey` identifies a confirmed match on the current checklist and is `null` for historical or unconfirmed links (kept visible for audit, excluded from current coverage).
 
 ## External events webhook
 
-Create an event source on **External events** to obtain its one-time secret and webhook URL:
+Create an event source on **External events** to obtain its one-time secret and webhook URL (derived from the browser origin `window.location.origin`, not `FOLIO_AGENT_BASE_URL`):
 
 ```text
 POST <origin>/api/hooks/events/<sourceId>
 X-Folio-Signature-256: sha256=<hmac-sha256 of raw request body>
 ```
 
-`X-Hub-Signature-256` and `Authorization: Bearer <secret>` are also accepted. Invalid signatures return `401`. Signed-in humans can test routing via `POST /api/events/ingest`; admin agents can use `POST /api/agent/v1/events/ingest` or MCP `ingest_external_event`.
+`X-Hub-Signature-256` and `Authorization: Bearer <secret>` are also accepted. Invalid signatures return `401`. Signed-in humans can test routing via `POST /api/events/ingest`; admin agents can use `POST /api/agent/v1/events/ingest` or MCP `ingest_external_event`. The same external key merges into the existing task, and routing rules can set project, template, and workflow auto-start.
+
+Switch to the **Outbound** tab on **External events** (`/events?tab=outbound`) to configure signed outbound task-event webhooks (`schemaVersion: 1` JSON POST signed with `X-Folio-Signature-256`). Target URLs and signing secrets live in `secrets.json` (`0600`) and are never echoed in plaintext after creation or rotation. Outbound requests allow only public HTTPS by default, blocking private networks, cloud metadata addresses, redirects, and self-loops; use a lightweight relay for Feishu, WeCom, or Telegram bots, and configure `FOLIO_WEBHOOK_ALLOWED_ORIGINS` for explicit local or private relay origins. Outbound notifications are managed only from the signed-in human workspace (enable a site passphrase before exposing publicly), and demo mode disables all live outbound calls.
 
 ## Deprecated legacy entries
 

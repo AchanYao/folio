@@ -35,7 +35,7 @@ Repo constraints and pointers for **Folio（案牍）** (global rules: agent's g
    - Stage task-body edits require `allow_agent_edit_task`, open `folio_run_`, non-empty `reason`, and full audit comment. No in-task `blockers`; keep `task_links(blocks)`.
 
 4. **Attachments HTTP Data Plane**
-   - Direct Agent HTTP streaming ([README](README.md#upload-and-download-task-attachments)), no CLI/local site: `busboy` 25 MiB (`413 too_large`), raw-byte downloads, no JSON/MCP base64 upload.
+   - Direct Agent HTTP streaming ([API Reference](docs/api-reference.md#streaming-task-attachments)), no CLI/local site: `busboy` 25 MiB (`413 too_large`), raw-byte downloads, no JSON/MCP base64 upload.
    - `local`/`s3` keep 410 switch protection and pending-delete queue. Credential precedence: `shared/env-contract.ts`; never read site credentials, guess local site, retry with another token, or log bearer tokens.
 
 5. **DB, Contracts, UI & Containers**

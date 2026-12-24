@@ -77,19 +77,49 @@ FOLIO_BASE_URL=http://127.0.0.1:47321 FOLIO_TOKEN=desk_... npm run mcp
 | 下载一跳关联任务附件 | `GET /api/agent/v1/tasks/{taskId}/linked/{linkedTaskId}/attachments/{attachmentId}` | 阶段令牌将自身 `taskId` 放在前段 |
 
 凭据解析规则遵循 `shared/env-contract.ts`：
-- **阶段内**（`FOLIO_TASK_ID` 或 `FOLIO_STAGE_RUN_ID` 非空）：有 `FOLIO_TOKEN` 时只配对使用 `FOLIO_BASE_URL`；否则从 `FOLIO_CONFIG_PATH` 或 `~/.config/folio/config.json` 成对读取 `baseUrl` 和 `token`。
+- **阶段内**（`FOLIO_TASK_ID` 或 `FOLIO_STAGE_RUN_ID` 非空）：有 `FOLIO_TOKEN` 时只配对使用 `FOLIO_BASE_URL`；否则从 `FOLIO_CONFIG_PATH` 或 `~/.config/folio/config.json` 成对读取 `baseUrl` 和 `token`，忽略阶段地址和 `DESK_*`。
 - **阶段外**：依次取 `FOLIO_BASE_URL`（回退已弃用 `DESK_URL`）与 `FOLIO_TOKEN`（回退已弃用 `DESK_TOKEN`），仅缺项时读个人配置补齐。
+- **上传与下载安全**：multipart 边界由客户端生成（例如 Node 的 `fetch` 配合 `openAsBlob` 与 `FormData` 流式上传）；下载只接受完整 `200`，将原始字节流写入安全目标并丢弃残留部分文件。配置缺失或请求失败时，不读取本机站点凭证、浏览器 Cookie 或 `mcp_servers.json`，不猜测本机站点地址，不换身份重试。令牌不得放入命令参数和日志，仅报告 HTTP 状态与脱敏错误。
+
+## 单次 CLI 调用（`folio tool`）与阶段归属
+
+在「宿主机 → 令牌」填写名称签发客户端令牌（`desk_`，令牌名用于署名，明文只显示一次，可单独吊销；升级后旧令牌获得相同管理权限，已吊销的不会恢复）。仅 `admin` 可调用 `POST /api/agent/v1/tasks/:id/close` 或 MCP `close_task`，必须传 `reason`；有流程任务还必须传 `expectedRunId`（无当前运行时显式传 `null`）。
+
+需要无守护进程的单次 HTTP MCP 调用（含关闭 Folio MCP 注入的宿主机）时，使用 `folio tool`：
+
+```bash
+folio tool list [--json]
+folio tool info <toolName>
+folio tool call <toolName> [<jsonArgs>]
+printf '{"taskId":"tsk_...","body":"..."}' | folio tool call add_comment
+```
+
+`folio tool` 与 `folio attachment` 复用同一套凭据优先级，拒绝跟随重定向并脱敏已知令牌。每次 `folio tool call` 现场读取 `FOLIO_TASK_ID` 与 `FOLIO_STAGE_RUN_ID`，按非空值附带 `x-folio-task-id` 与 `x-folio-stage-run-id` 请求头且不篡改 `args.taskId`。管理令牌调用 `add_comment` / `POST /api/agent/v1/tasks/:id/comments` 或 `add_evidence` / `POST /api/agent/v1/tasks/:id/evidences` 时：
+
+- 同任务同阶段调用会自动记录所属 `stageRunId`（对已确认同会话复用做归一化），`scope: "stage"` 评论默认绑定该阶段。
+- 跨任务调用（上下文任务与目标 `taskId` 不同）或同任务跨阶段评论（`scope: "stage"` 指向其他阶段）若未显式传入 `stageRunId` 会返回 `400 bad_field`（传 `null` 表示不归属，或传目标任务合法 `stageRunId`；`scope: "stage"` 且 `stageRunId: null` 时须同时显式传 `scopeStageId`）。
+- 未携带阶段上下文头或 `sourceTaskId` / `sourceStageRunId` 的外部调用保持不归属（`stageRunId: null`）。阶段令牌（`folio_run_`）始终忽略上下文头，显式传不匹配的 `stageRunId`、`sourceStageRunId` 或 `sourceTaskId` 返回 `403 forbidden`。
+
+## 宿主机 MCP 注入、系统提示词与上下文预算
+
+- **开启 MCP 注入：** Folio 为阶段 Agent 配置 HTTP MCP 与一次性 `folio_run_` 令牌。外部客户端默认不接入；如需管理，请配置 `desk_` 管理员令牌调用 `POST /api/agent/v1/mcp`。
+- **关闭 MCP 注入：** Folio 仅向阶段 Agent 传递 `FOLIO_TASK_ID` 与 `FOLIO_STAGE_RUN_ID`（不传 `FOLIO_BASE_URL`、`FOLIO_TOKEN`、`mcpServers` 或 `toolPolicy`）。新建与同会话复用续跑提示词均保持精简首读口径，不再附带未注入说明或长段凭据禁令；`get_task_context`（`mode: "stage"`）省略 `rules.authGuidance`，保持 `deliveryGuidance`、`rejectGuidance`、`readMore.attachments` 与评论通知动作行简洁。
+- **宿主机系统提示词：** 每个宿主机在「宿主机」详情页支持可选**系统提示词**（首尾去空白后最多 20,000 字，纯空白视同清空）。无论是否开启 MCP 注入，非空时都会在新建阶段 Agent 时透传至 Paseo 原生 `config.systemPrompt`（留空时不传）；修改或清空仅影响后续新建会话，不重启或修改运行中及续跑会话。
+- **上下文预算（`get_task_context`）：** 精简首读（`mode: "stage"` 或 `GET /api/agent/v1/tasks/:id/context` 传 `mode=stage`）返回运行规则、交付指引、打回或换模型交接及摘要计数，不带历史预览。阶段指令已随启动或变更续跑消息投递且未变更时，省略 `currentStage.promptTemplate` 并标出 `promptTemplateInPrompt: true` 与 `promptTemplateLength`；外部接管会话、非代理阶段、无确认记录旧运行、运行中已迁移变更，或显式传 `includeOmitted=true` / `mode: "full"` 时仍返回原文。同会话复用续跑时，未变更的阶段指令不重发，未变更的任务说明与验收标准同样省略（标出 `descriptionInSession` / `acceptanceCriteriaInSession` 与长度元数据），直至正文编辑、新建会话或显式回读。仅在任务或其关联任务存在附件时输出 `readMore.attachments`。MCP 中阶段令牌可省略 `taskId` 且只能指定自身 `runId`；未注入 MCP 时预配 `admin` 令牌仍可按任务 ID 首读并交付。省略 `mode` 返回不超过 48 KiB 的有界视图及省略计数与 `readMore` 指引（`promptTemplateTruncated: true` 表示模板仅返回预览或被省略，`promptTemplateLength` 为 UTF-16 单元数）。`mode: "full"` 返回未收缩视图（评论和运行仍各预览最近 20 条，原文通过 `get_task_comments` 与 `get_stage_runs` 读取）。`get_linked_task` 默认同样有界并支持 `mode: "full"`。
+- **按需结构化证据：** 模板或阶段明确需要时，通过 `add_evidence` 或 `POST /api/agent/v1/tasks/:id/evidences` 记录实际核验结果（必填 `kind`：`diff`/`check`/`review`/`note` 与 `title`；可选结果、摘要、命令、变更文件、产物/附件引用及按稳定键或 1 起序号关联的验收项）。阶段令牌绑定自身开放运行。精简首读始终返回 `evidenceSummary` 计数，省略默认 `rules.evidenceGuidance`，仅在已有证据时返回 `readMore.evidences`（正文经 `GET /api/agent/v1/tasks/:id/evidences` 或 `mode: "full"` 读取）。`criteriaRefs[].currentItemKey` 指向可确认的当前验收项，历史或无法确认的关联为 `null`（保留查阅但不计入当前覆盖）。
 
 ## 外部事件 Webhook
 
-在「外部事件」页新建事件源以获取一次性密钥与 Webhook 地址：
+在「外部事件」页新建事件源以获取一次性密钥与 Webhook 地址（取浏览器当前源 `window.location.origin`，不是 `FOLIO_AGENT_BASE_URL`）：
 
 ```text
 POST <当前源>/api/hooks/events/<sourceId>
 X-Folio-Signature-256: sha256=<原始请求体的 hmac-sha256>
 ```
 
-同时支持 `X-Hub-Signature-256` 与 `Authorization: Bearer <secret>`；签名不通过返回 `401`。人登录后可用 `POST /api/events/ingest` 试路由；管理员代理可调 `POST /api/agent/v1/events/ingest` 或 MCP `ingest_external_event`。
+同时支持 `X-Hub-Signature-256` 与 `Authorization: Bearer <secret>`；签名不通过返回 `401`。人登录后可用 `POST /api/events/ingest` 试路由；管理员代理可调 `POST /api/agent/v1/events/ingest` 或 MCP `ingest_external_event`。同一外部键会归并到已有任务，规则可指定项目、模板与是否自动启动流程。
+
+在「外部事件」页头切换到「出站通知」（`/events?tab=outbound`），可配置带 `X-Folio-Signature-256` 签名的标准 JSON（`schemaVersion: 1`）出站任务事件通知，通过轻量中继对接飞书、企微、Telegram 机器人或外部工单回写。目标地址与签名密钥保存在 `secrets.json`（`0600`），保存或轮换后不再明文回显；默认仅允许公开 HTTPS 并拦截内网、云元数据、重定向与自环，对接本机或内网中继须显式配置 `FOLIO_WEBHOOK_ALLOWED_ORIGINS`。出站通知仅限已登录人类工作台管理（公网暴露前请启用站点口令），示例模式禁止任何真实外呼。
 
 ## 已弃用的遗留兼容入口
 

@@ -45,13 +45,29 @@ function walkTsFiles(dir: string): string[] {
   return result;
 }
 
-it("keeps all local relative markdown links valid with zero broken paths", () => {
+function collectLocalTargets(body: string): string[] {
+  const targets: string[] = [];
+  for (const match of body.matchAll(/!?\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)) {
+    targets.push(match[1]!.trim().replace(/^<|>$/g, ""));
+  }
+  for (const match of body.matchAll(/<img\b[^>]*\bsrc=["']([^"']+)["']/gi)) {
+    targets.push(match[1]!.trim());
+  }
+  for (const match of body.matchAll(/<source\b[^>]*\bsrcset=["']([^"']+)["']/gi)) {
+    for (const candidate of match[1]!.split(",")) {
+      const url = candidate.trim().split(/\s+/)[0];
+      if (url) targets.push(url);
+    }
+  }
+  return targets;
+}
+
+it("keeps all local relative markdown links and HTML image sources valid with zero broken paths", () => {
   const broken: string[] = [];
   for (const rel of markdownFiles()) {
     const abs = path.join(root, rel);
     const body = stripCodeFences(readFileSync(abs, "utf8"));
-    for (const match of body.matchAll(/!?\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)) {
-      const target = match[1]!.trim().replace(/^<|>$/g, "");
+    for (const target of collectLocalTargets(body)) {
       if (!target || target.startsWith("#") || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(target)) continue;
       const [filePart] = target.split("#");
       const cleanPath = filePart!.split("?")[0]!;
@@ -66,18 +82,25 @@ it("keeps all local relative markdown links valid with zero broken paths", () =>
   expect(broken).toEqual([]);
 });
 
-it("keeps bilingual README and API reference section structure aligned and English docs free of CJK corner brackets", () => {
-  const enReadme = readFileSync(path.join(root, "README.md"), "utf8");
-  const zhReadme = readFileSync(path.join(root, "README.zh-CN.md"), "utf8");
-  expect(h2Headings(enReadme)).toHaveLength(h2Headings(zhReadme).length);
+it("keeps bilingual user docs section structure aligned, READMEs concise, and English docs free of CJK corner brackets", () => {
+  const pairs: ReadonlyArray<readonly [string, string]> = [
+    ["README.md", "README.zh-CN.md"],
+    ["docs/setup.md", "docs/setup.zh-CN.md"],
+    ["docs/deployment.md", "docs/deployment.zh-CN.md"],
+    ["docs/workflow-templates.md", "docs/workflow-templates.zh-CN.md"],
+    ["docs/api-reference.md", "docs/api-reference.zh-CN.md"],
+  ];
 
-  const enApi = readFileSync(path.join(root, "docs/api-reference.md"), "utf8");
-  const zhApi = readFileSync(path.join(root, "docs/api-reference.zh-CN.md"), "utf8");
-  expect(h2Headings(enApi)).toHaveLength(h2Headings(zhApi).length);
+  for (const [enRel, zhRel] of pairs) {
+    const enContent = readFileSync(path.join(root, enRel), "utf8");
+    const zhContent = readFileSync(path.join(root, zhRel), "utf8");
+    expect(h2Headings(enContent), `${enRel} and ${zhRel} H2 counts should match`).toHaveLength(h2Headings(zhContent).length);
+    expect(enContent, `${enRel} should not contain CJK corner brackets`).not.toMatch(/[「」]/);
+  }
 
-  for (const rel of ["README.md", "docs/api-reference.md", "docs/workflow-templates.md"]) {
-    const content = readFileSync(path.join(root, rel), "utf8");
-    expect(content, `${rel} should not contain CJK corner brackets`).not.toMatch(/[「」]/);
+  for (const rel of ["README.md", "README.zh-CN.md"]) {
+    const lines = readFileSync(path.join(root, rel), "utf8").trimEnd().split(/\r?\n/).length;
+    expect(lines, `${rel} should stay concise (<= 220 lines)`).toBeLessThanOrEqual(220);
   }
 });
 
