@@ -31,6 +31,31 @@ docker compose exec folio npx tsx cli/folio.ts passphrase clear
 - **Paseo access:** The Paseo daemon is not bundled in this image; `127.0.0.1` inside the container is not the host daemon. Either enable relay on the host daemon and paste its pairing link on **Hosts**, or share a network namespace with Folio so a loopback address works.
 - **Callback root:** `FOLIO_AGENT_BASE_URL` is injected into Paseo agents as the callback root. The webhook URL displayed in the UI remains the browser's current origin (`window.location.origin`).
 
+### Prebuilt nightly container image
+
+Multi-architecture nightly images (`linux/amd64` and `linux/arm64`) are built automatically from `main` every night and published to GitHub Container Registry:
+
+- **Floating nightly tag:** `ghcr.io/achanyao/folio:nightly`
+- **Commit rollback tag:** `ghcr.io/achanyao/folio:nightly-<short-sha>` (7-character commit SHA)
+
+`:nightly` tracks the latest `main` commit and is a development preview build rather than a formal SemVer release or `latest` tag. The repository's bundled `docker-compose.yml` continues to build `folio:local` from local source (`docker compose up --build`).
+
+To run the prebuilt image without compiling native dependencies locally, pull it and override only the image in your own Compose deployment (keeping `DESK_ALLOWED_HOSTS` without `*`, `FOLIO_AGENT_BASE_URL`, the external `tunnel` network, the `/data` volume, and no host `ports:`):
+
+```bash
+docker pull ghcr.io/achanyao/folio:nightly
+```
+
+```yaml
+# Example uncommitted compose.override.yaml alongside docker-compose.yml
+services:
+  folio:
+    image: ghcr.io/achanyao/folio:nightly
+    pull_policy: always
+```
+
+To roll back or pin a specific nightly build, replace `:nightly` with `:nightly-<short-sha>`. Note that when pulling via `compose.override.yaml` you can run `docker compose up -d --no-build` so Compose does not rebuild locally.
+
 ## Upgrading existing Compose deployments
 
 Deployments already using this Compose file keep the service name `folio`, volume `folio`, external network `tunnel`, and in-container values `DESK_CONTAINER=1`, `DESK_BIND=0.0.0.0`, `DESK_PORT=47321`, and `DESK_DATA_DIR=/data`. The host port remains unpublished.

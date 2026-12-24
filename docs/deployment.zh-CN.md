@@ -31,6 +31,31 @@ docker compose exec folio npx tsx cli/folio.ts passphrase clear
 - **Paseo 访问：** 镜像不包含 Paseo 守护进程；容器内的 `127.0.0.1` 不是宿主机守护进程。宿主机 daemon 需开启 relay 并把配对链接粘贴到「宿主机」页，或与 Folio 共享网络命名空间后使用环回地址。
 - **回调根：** `FOLIO_AGENT_BASE_URL` 仅注入给 Paseo Agent 作为回调根；界面上显示的 Webhook 地址仍为浏览器当前源（`window.location.origin`）。
 
+### 预构建 Nightly 容器镜像
+
+官方 GitHub Container Registry 每晚自动基于 `main` 分支构建并发布支持双架构（`linux/amd64` 与 `linux/arm64`）的每日测试镜像：
+
+- **每日浮动标签：** `ghcr.io/achanyao/folio:nightly`
+- **提交回滚标签：** `ghcr.io/achanyao/folio:nightly-<short-sha>`（7 位提交短 SHA）
+
+`:nightly` 跟踪主分支最新提交，属于开发预览构建，不等同于正式 SemVer 版本或 `latest` 标签。仓库内置的 `docker-compose.yml` 默认仍走 `folio:local` 本地源码构建（`docker compose up --build`）。
+
+如需跳过本地原生依赖编译、直接使用预构建镜像，可拉取后在自己的部署覆盖文件中仅覆盖 `image:`（继续保留 `DESK_ALLOWED_HOSTS` 禁 `*`、`FOLIO_AGENT_BASE_URL`、外部 `tunnel` 网络、`/data` 数据卷以及禁止发布宿主 `ports:` 的全部安全要求）：
+
+```bash
+docker pull ghcr.io/achanyao/folio:nightly
+```
+
+```yaml
+# 示例：在 docker-compose.yml 同级放置不提交的 compose.override.yaml
+services:
+  folio:
+    image: ghcr.io/achanyao/folio:nightly
+    pull_policy: always
+```
+
+如需固定版本或按需回滚，可将 `:nightly` 替换为 `:nightly-<short-sha>`。使用覆盖文件时，建议执行 `docker compose up -d --no-build`，避免触发本地重编译。
+
 ## 旧版 Compose 部署迁移
 
 已在使用本 Compose 文件的部署保留服务名 `folio`、卷 `folio`、外部网络 `tunnel` 以及容器内变量 `DESK_CONTAINER=1`、`DESK_BIND=0.0.0.0`、`DESK_PORT=47321`、`DESK_DATA_DIR=/data`，宿主端口保持不发布。

@@ -1,0 +1,314 @@
+name: docker-nightly
+
+on:
+  schedule:
+    - cron: "17 19 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-nightly
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Ensure workflow runs on main branch
+        env:
+          GITHUB_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::docker-nightly only runs on refs/heads/main (got: ${GITHUB_REF})." >&2
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Resolve image metadata
+        id: vars
+        env:
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          lower_repo=$(printf '%s' "$REPOSITORY" | tr '[:upper:]' '[:lower:]')
+          image="ghcr.io/${lower_repo}"
+          pkg_version=$(node -p "require('./package.json').version")
+          short_sha="${SHA:0:7}"
+          {
+            printf 'image=%s\n' "$image"
+            printf 'pkg_version=%s\n' "$pkg_version"
+            printf 'short_sha=%s\n' "$short_sha"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.vars.outputs.image }}
+          tags: |
+            type=raw,value=nightly
+            type=sha,prefix=nightly-,format=short
+
+      - name: Build native image for smoke test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: folio:nightly-smoke
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=docker-nightly-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=docker-nightly-${{ matrix.arch }}
+
+      - name: Verify container health and version
+        env:
+          EXPECTED_VERSION: ${{ steps.vars.outputs.pkg_version }}
+        run: |
+          set -euo pipefail
+          container_name="folio-nightly-smoke"
+          docker rm -f "$container_name" >/dev/null 2>&1 || true
+          cleanup() {
+            docker rm -f "$container_name" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          docker run -d --name "$container_name" \
+            -e DESK_DEMO=1 \
+            -e DESK_DATA_DIR=/data/demo \
+            folio:nightly-smoke
+          if ! docker exec -e EXPECTED_VERSION="$EXPECTED_VERSION" "$container_name" node -e '
+            const expected = process.env.EXPECTED_VERSION;
+            (async () => {
+              let lastError = null;
+              for (let i = 0; i < 60; i++) {
+                try {
+                  const res = await fetch("http://127.0.0.1:47321/health");
+                  if (res.ok) {
+                    const body = await res.json();
+                    if (body.ok !== true) throw new Error("unexpected ok: " + JSON.stringify(body));
+                    if (body.version !== expected) throw new Error("version mismatch: " + body.version + " !== " + expected);
+                    console.log("Container health verified:", JSON.stringify(body));
+                    process.exit(0);
+                  }
+                } catch (err) {
+                  lastError = err;
+                }
+                await new Promise((r) => setTimeout(r, 500));
+              }
+              console.error("Timed out waiting for container /health", lastError ? String(lastError) : "");
+              process.exit(1);
+            })().catch((err) => {
+              console.error(err);
+              process.exit(1);
+            });
+          '; then
+            echo "::group::Smoke container logs"
+            docker logs "$container_name" || true
+            echo "::endgroup::"
+            exit 1
+          fi
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push native image by digest
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=docker-nightly-${{ matrix.arch }}
+          outputs: type=image,name=${{ steps.vars.outputs.image }},push-by-digest=true,name-canonical=true,push=true
+
+      - name: Record image digest
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Unexpected image digest format for ${ARCH}: ${DIGEST}" >&2
+            exit 1
+          fi
+          mkdir -p /tmp/digests
+          printf '%s\n' "$DIGEST" > "/tmp/digests/${ARCH}"
+
+      - name: Upload image digest artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.arch }}
+          path: /tmp/digests/${{ matrix.arch }}
+          retention-days: 1
+          if-no-files-found: error
+
+  merge:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve image metadata
+        id: vars
+        env:
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          lower_repo=$(printf '%s' "$REPOSITORY" | tr '[:upper:]' '[:lower:]')
+          image="ghcr.io/${lower_repo}"
+          pkg_version=$(node -p "require('./package.json').version")
+          short_sha="${SHA:0:7}"
+          created=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          {
+            printf 'image=%s\n' "$image"
+            printf 'pkg_version=%s\n' "$pkg_version"
+            printf 'short_sha=%s\n' "$short_sha"
+            printf 'created=%s\n' "$created"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Download platform digest artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: digest-*
+          path: /tmp/digests
+          merge-multiple: true
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.vars.outputs.image }}
+          tags: |
+            type=raw,value=nightly
+            type=sha,prefix=nightly-,format=short
+
+      - name: Create and push multi-architecture manifest
+        env:
+          IMAGE: ${{ steps.vars.outputs.image }}
+          PKG_VERSION: ${{ steps.vars.outputs.pkg_version }}
+          SHORT_SHA: ${{ steps.vars.outputs.short_sha }}
+          CREATED: ${{ steps.vars.outputs.created }}
+          SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}
+          REVISION: ${{ github.sha }}
+          DOCKER_METADATA_OUTPUT_JSON: ${{ steps.meta.outputs.json }}
+        run: |
+          set -euo pipefail
+          amd64_file="/tmp/digests/amd64"
+          arm64_file="/tmp/digests/arm64"
+          for file in "$amd64_file" "$arm64_file"; do
+            if [ ! -f "$file" ]; then
+              echo "::error::Missing digest artifact file: ${file}" >&2
+              exit 1
+            fi
+          done
+          amd64_digest=$(tr -d '\r\n' < "$amd64_file")
+          arm64_digest=$(tr -d '\r\n' < "$arm64_file")
+          for pair in "amd64:${amd64_digest}" "arm64:${arm64_digest}"; do
+            arch="${pair%%:*}"
+            digest="${pair#*:}"
+            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::Invalid ${arch} digest format: ${digest}" >&2
+              exit 1
+            fi
+          done
+
+          tags_raw=$(jq -er '.tags[]' <<< "$DOCKER_METADATA_OUTPUT_JSON")
+          args=(buildx imagetools create)
+          published_tags=()
+          while IFS= read -r tag; do
+            if [ -n "$tag" ]; then
+              args+=(-t "$tag")
+              published_tags+=("$tag")
+            fi
+          done <<< "$tags_raw"
+
+          if [ "${#published_tags[@]}" -eq 0 ]; then
+            echo "::error::No tags produced by docker/metadata-action" >&2
+            exit 1
+          fi
+
+          args+=(
+            --annotation "index:org.opencontainers.image.source=${SOURCE_URL}"
+            --annotation "index:org.opencontainers.image.url=${SOURCE_URL}"
+            --annotation "index:org.opencontainers.image.revision=${REVISION}"
+            --annotation "index:org.opencontainers.image.created=${CREATED}"
+            --annotation "index:org.opencontainers.image.licenses=MIT"
+            --annotation "index:org.opencontainers.image.title=Folio"
+            --annotation "index:org.opencontainers.image.version=${PKG_VERSION}-nightly.${SHORT_SHA}"
+            "${IMAGE}@${amd64_digest}"
+            "${IMAGE}@${arm64_digest}"
+          )
+
+          docker "${args[@]}"
+
+          inspect_output=$(docker buildx imagetools inspect "${IMAGE}:nightly")
+          printf '%s\n' "$inspect_output"
+          if ! grep -qE 'Platform:[[:space:]]+linux/amd64' <<< "$inspect_output"; then
+            echo "::error::Merged manifest is missing linux/amd64" >&2
+            exit 1
+          fi
+          if ! grep -qE 'Platform:[[:space:]]+linux/arm64' <<< "$inspect_output"; then
+            echo "::error::Merged manifest is missing linux/arm64" >&2
+            exit 1
+          fi
+
+          {
+            echo "## Docker Nightly Published"
+            echo ""
+            echo "- **Image**: \`${IMAGE}\`"
+            echo "- **Commit**: \`${REVISION}\`"
+            echo "- **Version label**: \`${PKG_VERSION}-nightly.${SHORT_SHA}\`"
+            echo "- **Tags**:"
+            for tag in "${published_tags[@]}"; do
+              echo "  - \`${tag}\`"
+            done
+            echo "- **Platform digests**:"
+            echo "  - \`linux/amd64\`: \`${amd64_digest}\`"
+            echo "  - \`linux/arm64\`: \`${arm64_digest}\`"
+            echo ""
+            echo '```text'
+            printf '%s\n' "$inspect_output"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
