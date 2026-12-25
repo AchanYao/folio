@@ -8,8 +8,8 @@ import type { OpenedFolio } from "../server/open.js";
 import { openFolio } from "../server/open.js";
 import { FolioStore } from "../server/store/index.js";
 import { hashSecret, hashToken, newId } from "../server/crypto.js";
-import type { DeskSession, BranchSuggestions, CreateAgentOptions, CreatedAgent, HistoryAgentListing, HistoryAgentRecord, ProviderSwitchCall, TimelineExcerptLimits, WaitReceipt } from "../server/paseo/official.js";
-import { IncompleteArchiveDirectory, type ClosedTurnInspection, type CreationInspectResult, type PaseoCatalog, type PromptTurn, type SetWorkspaceLabelResult, type SetWorkspaceTitleResult, type SwitchAgentModelOptions, type SwitchAgentProviderOptions, type TimelineExcerpt, type WorkspaceLabelsInspection, type WorkspaceLabelSpec, type WorkspaceTitleInspection } from "../server/domain/ports/paseo.js";
+import { completeCatalogProjects, type DeskSession, type BranchSuggestions, type CreateAgentOptions, type CreatedAgent, type HistoryAgentListing, type HistoryAgentRecord, type ProviderSwitchCall, type TimelineExcerptLimits, type WaitReceipt } from "../server/paseo/official.js";
+import { IncompleteArchiveDirectory, type CatalogProject, type ClosedTurnInspection, type CreationInspectResult, type PaseoCatalog, type PromptTurn, type SetWorkspaceLabelResult, type SetWorkspaceTitleResult, type SwitchAgentModelOptions, type SwitchAgentProviderOptions, type TimelineExcerpt, type WorkspaceLabelsInspection, type WorkspaceLabelSpec, type WorkspaceTitleInspection } from "../server/domain/ports/paseo.js";
 import { conversationMessages, takeConversationExcerpt } from "../server/paseo/history-excerpt.js";
 import { extractRawTimeoutDiagnosticTimeline, type RawTimeoutDiagnosticTimelineItem, type TimeoutDiagnosticTimelineProjection } from "../server/paseo/timeout-diagnostics.js";
 import type { ScheduleCreateInput, ScheduleRecordRaw, ScheduleRunRaw, ScheduleUpdateInput } from "../server/paseo/schedule-session.js";
@@ -81,6 +81,7 @@ export class FakeSession implements DeskSession {
   nextUsageScope: string | null = null;
   catalog: PaseoCatalog = { providers: [], workspaces: [] };
   catalogCalls = 0;
+  catalogProjectCalls = 0;
   defaultTaskDirectoryPath: string | null = null;
   defaultTaskDirectoryResults: Array<string | null> = [];
   defaultTaskDirectoryCalls = 0;
@@ -470,6 +471,17 @@ export class FakeSession implements DeskSession {
     if (result instanceof Error) throw result;
     if (this.failCatalog) throw this.failCatalog;
     return structuredClone(result);
+  }
+
+  async listCatalogProjects(): Promise<CatalogProject[]> {
+    this.catalogProjectCalls += 1;
+    const scripted = this.catalogResults.shift();
+    const result = scripted ?? this.catalog;
+    const gate = this.catalogGates.shift() ?? null;
+    if (gate) await gate;
+    if (result instanceof Error) throw result;
+    if (this.failCatalog) throw this.failCatalog;
+    return structuredClone(completeCatalogProjects(result));
   }
 
   async ensureDefaultTaskDirectory(): Promise<string | null> {

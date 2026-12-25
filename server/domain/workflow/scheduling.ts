@@ -34,7 +34,7 @@ import {
 // run row and parks the task in waiting_slot when admission says no. The engine
 // owns the transaction it is called inside; this module never opens its own.
 
-type StageEnterOptions = { fromQueue?: boolean; deferRemote?: boolean; flushWaits?: boolean; rejectionJson?: string; nextAction?: string };
+type StageEnterOptions = { fromQueue?: boolean; deferRemote?: boolean; flushWaits?: boolean; rejectionJson?: string; nextAction?: string; skipEarlierIds?: ReadonlySet<string> };
 
 export type SchedulingHost = {
   stopped(): boolean;
@@ -46,7 +46,7 @@ export type SchedulingHost = {
   settleLaunchingExternalEvents(taskId: string, outcome: "started"): void;
   advanceTurnGeneration(runId: string): void;
   forgetRun(runId: string): void;
-  flushReadyWaits(): Promise<void>;
+  flushReadyWaits(options?: { deferRemote?: boolean }): Promise<void>;
 };
 
 export type SchedulingDeps = { store: FolioStore; host: SchedulingHost };
@@ -57,7 +57,26 @@ export class Scheduling {
   // about to hand to an older task.
   private readonly batchHoldCount = new Map<string, number>();
   private readonly deferredSlotProjects = new Set<string>();
-  private readonly batchCompetitors = new Set<string>();
+  private readonly batchCompetitors = new Map<string, number>();
+
+  private addBatchCompetitor(taskId: string): void { this.batchCompetitors.set(taskId, (this.batchCompetitors.get(taskId) ?? 0) + 1); }
+  private removeBatchCompetitor(taskId: string): void {
+    const left = (this.batchCompetitors.get(taskId) ?? 0) - 1;
+    if (left > 0) this.batchCompetitors.set(taskId, left); else this.batchCompetitors.delete(taskId);
+  }
+  private holdProjectBatch(projectId: string): void { this.batchHoldCount.set(projectId, (this.batchHoldCount.get(projectId) ?? 0) + 1); }
+  private releaseProjectBatch(projectId: string): boolean {
+    const left = (this.batchHoldCount.get(projectId) ?? 1) - 1;
+    if (left > 0) { this.batchHoldCount.set(projectId, left); return false; }
+    this.batchHoldCount.delete(projectId);
+    return this.deferredSlotProjects.delete(projectId);
+  }
+  private logIsolated(scope: string, error: unknown): void {
+    console.error(`[folio] ${scope}`, error instanceof HttpError ? `${error.status} ${error.code}` : error instanceof Error ? error.name : "error");
+  }
+  private async runPostStep(scope: string, work: () => Promise<void>, isolate?: boolean): Promise<void> {
+    try { await work(); } catch (error: unknown) { if (!isolate) throw error; this.logIsolated(scope, error); }
+  }
 
   constructor(private readonly deps: SchedulingDeps) {}
 
@@ -81,45 +100,63 @@ export class Scheduling {
     return [...new Set(ids)];
   }
 
-  async wakeTasks(taskIds: string[]): Promise<void> {
+  async wakeTasks(taskIds: string[], options?: { deferRemote?: boolean; flushWaits?: boolean }): Promise<void> {
     const ids = [...new Set(taskIds)];
+    if (ids.length === 0) return;
     // earlier_first must rank a batch by task age, not by the order the blocks links were inserted.
-    const ranked = ids.filter((taskId) => this.earlierFirstAgentWake(taskId)).sort((leftId, rightId) => this.compareTaskAge(leftId, rightId));
+    const ranked: string[] = [];
+    const failedIds = new Set<string>();
+    const ages = new Map<string, { createdAt: string; id: string } | null>();
+    const projectIds = new Map<string, string>();
+    for (const taskId of ids) {
+      try {
+        if (this.earlierFirstAgentWake(taskId)) {
+          ranked.push(taskId);
+          const task = this.store.tasks.getTask(taskId);
+          ages.set(taskId, task ? { createdAt: task.created_at, id: task.id } : null);
+          if (task?.project_id) projectIds.set(taskId, task.project_id);
+        }
+      } catch (error: unknown) {
+        if (!options?.deferRemote) throw error;
+        failedIds.add(taskId);
+        this.logIsolated("wake", error);
+      }
+    }
+    ranked.sort((leftId, rightId) => {
+      const l = ages.get(leftId), r = ages.get(rightId);
+      if (!l || !r) return leftId < rightId ? -1 : leftId > rightId ? 1 : 0;
+      return l.createdAt !== r.createdAt ? (l.createdAt < r.createdAt ? -1 : 1) : (l.id < r.id ? -1 : l.id > r.id ? 1 : 0);
+    });
     const rankedIds = new Set(ranked);
-    for (const taskId of ranked) this.batchCompetitors.add(taskId);
+    for (const taskId of ranked) this.addBatchCompetitor(taskId);
     const heldProjects = new Set<string>();
     for (const taskId of ranked) {
-      const projectId = this.store.tasks.getTask(taskId)?.project_id;
+      const projectId = projectIds.get(taskId);
       if (!projectId || heldProjects.has(projectId)) continue;
       heldProjects.add(projectId);
-      this.batchHoldCount.set(projectId, (this.batchHoldCount.get(projectId) ?? 0) + 1);
+      this.holdProjectBatch(projectId);
     }
     try {
-      for (const taskId of [...ranked, ...ids.filter((taskId) => !rankedIds.has(taskId))]) {
+      for (const taskId of [...ranked, ...ids.filter((taskId) => !rankedIds.has(taskId) && !failedIds.has(taskId))]) {
         if (this.host.stopped()) return;
         try {
-          await this.wake(taskId);
+          await this.wake(taskId, options);
         } catch (error: unknown) {
           // 上游结单事务已经提交。一张下游拒绝结单不能取消其余下游，也不能让调用方跳过随后的槽位清理。
-          const detail = error instanceof HttpError ? `${error.status} ${error.code}` : error instanceof Error ? error.name : "error";
-          console.error("[folio] wake", detail);
+          this.logIsolated("wake", error);
         }
       }
     } finally {
-      for (const taskId of ranked) this.batchCompetitors.delete(taskId);
+      for (const taskId of ranked) this.removeBatchCompetitor(taskId);
       const released: string[] = [];
       for (const projectId of heldProjects) {
-        const left = (this.batchHoldCount.get(projectId) ?? 1) - 1;
-        if (left > 0) this.batchHoldCount.set(projectId, left);
-        else {
-          this.batchHoldCount.delete(projectId);
-          if (this.deferredSlotProjects.delete(projectId)) released.push(projectId);
-        }
+        if (this.releaseProjectBatch(projectId)) released.push(projectId);
       }
       for (const projectId of released) {
         if (this.host.stopped()) continue;
-        await this.drainWaitingSlots(projectId);
+        await this.runPostStep("slot", () => this.drainWaitingSlots(projectId, options), options?.deferRemote);
       }
+      if (options?.flushWaits !== false && !this.host.stopped()) await this.runPostStep("wait", () => this.host.flushReadyWaits(options?.deferRemote ? { deferRemote: true } : undefined), options?.deferRemote);
     }
   }
 
@@ -168,6 +205,7 @@ export class Scheduling {
     }
     if (this.host.stopped()) return;
     const tried = new Set<string>();
+    const failed = new Set<string>();
     try {
       for (;;) {
         if (this.host.stopped()) return;
@@ -176,56 +214,84 @@ export class Scheduling {
           this.deferredSlotProjects.add(projectId);
           return;
         }
-        const claimed = this.store.transaction(() => {
-          const project = this.store.tasks.getProject(projectId);
-          if (!project) return null;
-          if (project.max_concurrency > 0 && this.store.runs.countRunningTasks(projectId) >= project.max_concurrency) return null;
-          const next = this.store.tasks.listTasksByWorkflow(projectId, "waiting_slot").find((candidate) => {
-            if (tried.has(candidate.id)) return false;
-            const queuedStage = candidate.current_stage_id ? this.store.workflow.getTaskStage(candidate.current_stage_id) : null;
-            return !queuedStage || !this.stageBucketFull(queuedStage, projectId, candidate.id);
-          });
-          if (!next) return null;
-          const task = this.store.tasks.getTask(next.id);
-          const run = task?.current_run_id ? this.store.runs.getStageRun(task.current_run_id) : null;
-          if (task && run && run.task_id === task.id && run.status === "starting") {
-            const stage = this.store.workflow.getTaskStage(run.task_stage_id);
-            if (!stage) return null;
-            if (this.olderBatchCompetitorWaiting(task, stage)) return { mode: "held" as const };
-            const now = this.host.stamp();
-            const unmet = unmetBlocks(this.store, task.id);
-            if (unmet.length > 0) {
-              this.store.auth.revokeRunTokens(run.id, now);
-              this.store.runs.updateStageRun(run.id, { status: "canceled", finished_at: now, updated_at: now, reuse_baseline_json: null });
-              this.host.advanceTurnGeneration(run.id);
-              this.host.forgetRun(run.id);
-              markWaiting(this.store, task, unmet, now, stage.id, run.rejection_json ?? null);
-              reconcileInboxNotificationTasks(this.store, [task.id], { now });
-              // The head can no longer take the slot. Keep walking the queue or the free slot stays empty.
-              return { mode: "released" as const, taskId: task.id };
+        let claimingId: string | null = null;
+        let claimed: { mode: "held" } | { mode: "released"; taskId: string } | { mode: "launch"; taskId: string } | { mode: "spawn"; taskId: string; run: StageRunRow; token: string } | null;
+        try {
+          claimed = this.store.transaction(() => {
+            const project = this.store.tasks.getProject(projectId);
+            if (!project) return null;
+            if (project.max_concurrency > 0 && this.store.runs.countRunningTasks(projectId) >= project.max_concurrency) return null;
+            let next: TaskRow | undefined;
+            for (const candidate of this.store.tasks.listTasksByWorkflow(projectId, "waiting_slot")) {
+              if (tried.has(candidate.id)) continue;
+              claimingId = candidate.id;
+              try {
+                const queuedStage = candidate.current_stage_id ? this.store.workflow.getTaskStage(candidate.current_stage_id) : null;
+                if (!queuedStage || !this.stageBucketFull(queuedStage, projectId, candidate.id)) { next = candidate; break; }
+              } catch (error: unknown) {
+                if (!options?.deferRemote) throw error;
+                this.logIsolated("slot", error);
+                tried.add(candidate.id);
+                failed.add(candidate.id);
+                claimingId = null;
+              }
             }
-            const humanHeld = humanBlockHeld(this.store, task);
-            this.store.tasks.updateTask(task.id, {
-              workflow_state: "running",
-              ...(humanHeld ? {} : { status: "in_progress" as const }),
-              updated_at: now,
-            });
-            // A run row can be reserved by delivery before it has a slot to run.
-            this.store.runs.updateStageRun(run.id, { started_at: now, updated_at: now });
-            this.store.auth.revokeRunTokens(run.id, now);
-            reconcileInboxNotificationTasks(this.store, [task.id], { now });
-            return { mode: "spawn" as const, taskId: task.id, run: { ...run, started_at: now, updated_at: now }, token: issueToken(this.store, run, stage, now) };
-          }
-          return { mode: "launch" as const, taskId: next.id };
-        });
+            if (!next) return null;
+            const task = this.store.tasks.getTask(next.id);
+            const run = task?.current_run_id ? this.store.runs.getStageRun(task.current_run_id) : null;
+            if (task && run && run.task_id === task.id && run.status === "starting") {
+              const stage = this.store.workflow.getTaskStage(run.task_stage_id);
+              if (!stage) return null;
+              if (this.olderBatchCompetitorWaiting(task, stage)) return { mode: "held" as const };
+              const now = this.host.stamp();
+              const unmet = unmetBlocks(this.store, task.id);
+              if (unmet.length > 0) {
+                this.store.auth.revokeRunTokens(run.id, now);
+                this.store.runs.updateStageRun(run.id, { status: "canceled", finished_at: now, updated_at: now, reuse_baseline_json: null });
+                this.host.advanceTurnGeneration(run.id);
+                this.host.forgetRun(run.id);
+                markWaiting(this.store, task, unmet, now, stage.id, run.rejection_json ?? null);
+                reconcileInboxNotificationTasks(this.store, [task.id], { now });
+                // The head can no longer take the slot. Keep walking the queue or the free slot stays empty.
+                return { mode: "released" as const, taskId: task.id };
+              }
+              const humanHeld = humanBlockHeld(this.store, task);
+              this.store.tasks.updateTask(task.id, {
+                workflow_state: "running",
+                ...(humanHeld ? {} : { status: "in_progress" as const }),
+                updated_at: now,
+              });
+              // A run row can be reserved by delivery before it has a slot to run.
+              this.store.runs.updateStageRun(run.id, { started_at: now, updated_at: now });
+              this.store.auth.revokeRunTokens(run.id, now);
+              reconcileInboxNotificationTasks(this.store, [task.id], { now });
+              return { mode: "spawn" as const, taskId: task.id, run: { ...run, started_at: now, updated_at: now }, token: issueToken(this.store, run, stage, now) };
+            }
+            return { mode: "launch" as const, taskId: next.id };
+          });
+        } catch (error: unknown) {
+          if (!options?.deferRemote || !claimingId) throw error;
+          this.logIsolated("slot", error);
+          tried.add(claimingId);
+          failed.add(claimingId);
+          continue;
+        }
         if (!claimed) return;
         if (claimed.mode === "held") {
           this.deferredSlotProjects.add(projectId);
           return;
         }
         if (claimed.mode === "released") continue;
-        if (claimed.mode === "spawn") await this.startPreparedAgent(claimed.run, claimed.token, options?.deferRemote);
-        else await this.launch(claimed.taskId, { kind: "system", name: "Folio" }, { fromQueue: true, deferRemote: options?.deferRemote });
+        try {
+          if (claimed.mode === "spawn") await this.startPreparedAgent(claimed.run, claimed.token, options?.deferRemote);
+          else await this.launch(claimed.taskId, { kind: "system", name: "Folio" }, { fromQueue: true, deferRemote: options?.deferRemote, skipEarlierIds: failed });
+        } catch (error: unknown) {
+          if (!options?.deferRemote) throw error;
+          this.logIsolated("slot", error);
+          tried.add(claimed.taskId);
+          failed.add(claimed.taskId);
+          continue;
+        }
         if (this.host.stopped()) return;
         const after = this.store.tasks.getTask(claimed.taskId);
         if (after?.workflow_state === "waiting_slot") {
@@ -241,17 +307,17 @@ export class Scheduling {
         }
       }
     } finally {
-      if (!this.host.stopped()) await this.host.flushReadyWaits();
+      if (!this.host.stopped()) await this.runPostStep("wait", () => this.host.flushReadyWaits(options), options?.deferRemote);
     }
   }
 
-  async drainIfYielded(taskId: string): Promise<void> {
+  async drainIfYielded(taskId: string, options?: { deferRemote?: boolean }): Promise<void> {
     const task = this.store.tasks.getTask(taskId);
     if (!task || task.workflow_state !== "waiting_slot") return;
     const project = this.store.tasks.getProject(task.project_id);
     if (!project) return;
     if (project.max_concurrency > 0 && this.store.runs.countRunningTasks(project.id) >= project.max_concurrency) return;
-    await this.drainWaitingSlots(project.id);
+    await this.drainWaitingSlots(project.id, options);
   }
 
   async noteConcurrency(projectId: string, before: number, after: number): Promise<void> {
@@ -286,19 +352,19 @@ export class Scheduling {
     return selectPendingStage(task.current_stage_id, this.store.workflow.listTaskStages(task.id));
   }
 
-  async wake(taskId: string): Promise<void> {
+  async wake(taskId: string, options?: { deferRemote?: boolean }): Promise<void> {
     const task = this.store.tasks.getTask(taskId);
     if (!task || task.workflow_state !== "waiting_dependencies") return;
     if (unmetBlocks(this.store, taskId).length > 0) return;
     if (this.store.workflow.hasUnsatisfiedStageWait(taskId)) return;
     if (this.store.workflow.activeWaitFullySatisfied(taskId)) {
-      await this.resumeStageWait(taskId);
+      await this.resumeStageWait(taskId, options);
       return;
     }
-    await this.launch(taskId, { kind: "system", name: "Folio" });
+    await this.launch(taskId, { kind: "system", name: "Folio" }, options);
   }
 
-  private async resumeStageWait(taskId: string): Promise<void> {
+  private async resumeStageWait(taskId: string, options?: { deferRemote?: boolean }): Promise<void> {
     const prepared = this.store.transaction(() => {
       const task = this.store.tasks.getTask(taskId);
       if (!task || isTaskClosed(task) || task.workflow_state !== "waiting_dependencies") return null;
@@ -320,10 +386,10 @@ export class Scheduling {
       });
       return this.prepareStageInTx(taskId, stage.id, { kind: "system", name: "Folio" });
     });
-    if (prepared) await this.settleStageEntry(taskId, prepared);
+    if (prepared) await this.settleStageEntry(taskId, prepared, options?.deferRemote, options);
     if (this.host.stopped()) return;
     const after = this.store.tasks.getTask(taskId);
-    if (after?.workflow_state === "waiting_slot") await this.drainWaitingSlots(after.project_id);
+    if (after?.workflow_state === "waiting_slot") await this.drainWaitingSlots(after.project_id, options);
   }
 
   async enterStage(taskId: string, taskStageId: string, actor: WorkflowActor, options?: StageEnterOptions): Promise<void> {
@@ -334,73 +400,56 @@ export class Scheduling {
   async settleStageEntry(taskId: string, prepared: StageMaterial | null, deferRemote?: boolean, options?: StageEnterOptions): Promise<void> {
     if (this.host.stopped()) return;
     const flushWaits = options?.flushWaits === true;
-    const settleBackground = (work: () => Promise<void>) => {
-      this.host.track((async () => {
-        await work();
-        if (this.host.stopped()) return;
-        if (flushWaits) await this.host.flushReadyWaits();
-      })());
+    const wakeOpts = deferRemote ? { deferRemote: true } : undefined;
+    const finish = async (work: () => Promise<void>) => {
+      if (deferRemote) {
+        this.host.track((async () => {
+          if (this.host.stopped()) return;
+          await work();
+          if (flushWaits && !this.host.stopped()) await this.host.flushReadyWaits(wakeOpts);
+        })());
+        return;
+      }
+      await work();
+      if (flushWaits && !this.host.stopped()) await this.host.flushReadyWaits();
     };
     if (!prepared || prepared.kind === "queued") {
-      if (deferRemote) {
-        if (!options?.fromQueue || flushWaits) {
-          settleBackground(async () => {
-            if (!options?.fromQueue) await this.drainIfYielded(taskId);
-          });
-        }
-        return;
+      if (!deferRemote || !options?.fromQueue || flushWaits) {
+        await finish(async () => { if (!options?.fromQueue) await this.drainIfYielded(taskId, wakeOpts); });
       }
-      if (!options?.fromQueue) await this.drainIfYielded(taskId);
-      if (flushWaits && !this.host.stopped()) await this.host.flushReadyWaits();
       return;
     }
-    if (prepared.kind === "delay") {
-      this.host.settleLaunchingExternalEvents(taskId, "started");
-      if (prepared.run.wake_at && prepared.run.wake_at <= this.host.now().toISOString()) {
-        if (deferRemote) {
-          settleBackground(async () => {
-            try {
-              await this.host.deliverDueDelay(taskId, prepared.run.id);
-            } catch (error: unknown) {
-              if (!(error instanceof HttpError) || error.status !== 409) throw error;
-              console.error("[folio] timer", `${error.status} ${error.code}`);
-            }
-          });
-          return;
-        }
-        await this.host.deliverDueDelay(taskId, prepared.run.id);
-        if (flushWaits && !this.host.stopped()) await this.host.flushReadyWaits();
-        return;
-      }
+    if (prepared.kind === "agent") {
+      await this.startPreparedAgent(prepared.run, prepared.token, deferRemote, flushWaits);
+      return;
+    }
+    this.host.settleLaunchingExternalEvents(taskId, "started");
+    const nowIso = this.host.now().toISOString();
+    if (prepared.kind === "delay" && prepared.run.wake_at && prepared.run.wake_at <= nowIso) {
+      if (!deferRemote) { await finish(() => this.host.deliverDueDelay(taskId, prepared.run.id)); return; }
       const task = this.store.tasks.getTask(taskId);
-      if (deferRemote) {
-        if (task || flushWaits) {
-          settleBackground(async () => {
-            if (task) await this.drainWaitingSlots(task.project_id);
-          });
+      const holdBatch = Boolean(task && this.dueDelayCompetitorStage(task, prepared.run.task_stage_id, nowIso));
+      if (holdBatch && task) { this.addBatchCompetitor(taskId); this.holdProjectBatch(task.project_id); }
+      await finish(async () => {
+        try {
+          try { await this.host.deliverDueDelay(taskId, prepared.run.id); }
+          catch (error: unknown) {
+            if (!(error instanceof HttpError) || error.status !== 409) throw error;
+            console.error("[folio] timer", `${error.status} ${error.code}`);
+          }
+        } finally {
+          if (holdBatch && task) {
+            this.removeBatchCompetitor(taskId);
+            if (this.releaseProjectBatch(task.project_id) && !this.host.stopped()) await this.drainWaitingSlots(task.project_id, wakeOpts);
+          }
         }
-        return;
-      }
-      if (task) await this.drainWaitingSlots(task.project_id);
-      if (flushWaits && !this.host.stopped()) await this.host.flushReadyWaits();
+      });
       return;
     }
-    if (prepared.kind === "human") {
-      this.host.settleLaunchingExternalEvents(taskId, "started");
-      const task = this.store.tasks.getTask(taskId);
-      if (deferRemote) {
-        if (task || flushWaits) {
-          settleBackground(async () => {
-            if (task) await this.drainWaitingSlots(task.project_id);
-          });
-        }
-        return;
-      }
-      if (task) await this.drainWaitingSlots(task.project_id);
-      if (flushWaits && !this.host.stopped()) await this.host.flushReadyWaits();
-      return;
+    const task = this.store.tasks.getTask(taskId);
+    if (!deferRemote || task || flushWaits) {
+      await finish(async () => { if (task) await this.drainWaitingSlots(task.project_id, wakeOpts); });
     }
-    await this.startPreparedAgent(prepared.run, prepared.token, deferRemote, flushWaits);
   }
 
   private async startPreparedAgent(run: StageRunRow, token: string, deferRemote?: boolean, flushWaits = false): Promise<void> {
@@ -413,7 +462,7 @@ export class Scheduling {
           console.error("[folio] launch", error instanceof Error ? error.name : "error");
         }
         if (this.host.stopped()) return;
-        if (flushWaits) await this.host.flushReadyWaits();
+        if (flushWaits) await this.host.flushReadyWaits({ deferRemote: true });
       })());
       return;
     }
@@ -442,7 +491,7 @@ export class Scheduling {
       return null;
     }
     if (openRuns(this.store, taskId).length > 0) return null;
-    const materialized = this.materializeStage(task, stage, project, actor, now, true, undefined, rejectionJson);
+    const materialized = this.materializeStage(task, stage, project, actor, now, true, undefined, rejectionJson, options?.skipEarlierIds);
     if (options?.nextAction !== undefined) this.store.tasks.updateTask(taskId, { next_action: options.nextAction, updated_at: now });
     if (!materialized || materialized.kind === "queued") return null;
     return materialized;
@@ -457,6 +506,7 @@ export class Scheduling {
     queueWithoutRun: boolean,
     pinnedConnectionId?: string,
     rejectionJson: string | null = null,
+    skipEarlierIds?: ReadonlySet<string>,
   ): StageMaterial | null {
     const human = stage.kind === "human_only";
     const delay = stage.kind === "delay";
@@ -467,7 +517,7 @@ export class Scheduling {
     const full = needsSlot && project.max_concurrency > 0 && this.store.runs.countRunningTasks(project.id, task.id) >= project.max_concurrency;
     // earlier_first also waits when an older same-project task is already queued, even if a slot is free.
     const yieldToBatch = !full && !stageFull && needsSlot && this.olderBatchCompetitorWaiting(task, stage);
-    const yieldToEarlier = !full && !stageFull && !yieldToBatch && this.hasEarlierWaitingTask(project, task, stage, needsSlot);
+    const yieldToEarlier = !full && !stageFull && !yieldToBatch && this.hasEarlierWaitingTask(project, task, stage, needsSlot, skipEarlierIds);
     const wait = full || stageFull || yieldToEarlier || yieldToBatch;
     const slotBody = full
       ? `项目同时运行上限是 ${project.max_concurrency}，任务在排队。`
@@ -606,14 +656,14 @@ export class Scheduling {
     return byProvider >= 0 ? byProvider : 0;
   }
 
-  private hasEarlierWaitingTask(project: ProjectRow, task: TaskRow, stage: TaskStageRow, needsSlot: boolean): boolean {
+  private hasEarlierWaitingTask(project: ProjectRow, task: TaskRow, stage: TaskStageRow, needsSlot: boolean, skipEarlierIds?: ReadonlySet<string>): boolean {
     if (!needsSlot || readSchedulingPolicy(this.store) !== "earlier_first") return false;
     const mine = stageBucket(stageLimitOf(stage));
     const competeOnProject = project.max_concurrency > 0;
     if (!competeOnProject && !mine) return false;
     const occupants = this.slotOccupants(project.id, task.id);
     return this.store.tasks.listTasksByWorkflow(project.id, "waiting_slot").some((other) => {
-      if (other.id === task.id) return false;
+      if (other.id === task.id || skipEarlierIds?.has(other.id)) return false;
       if (other.created_at > task.created_at || (other.created_at === task.created_at && other.id >= task.id)) return false;
       const otherStage = other.current_stage_id ? this.store.workflow.getTaskStage(other.current_stage_id) : null;
       if (!otherStage) return false;
@@ -624,19 +674,48 @@ export class Scheduling {
     });
   }
 
+  private dueDelayCompetitorStage(task: TaskRow, currentStageId: string, nowIso: string): TaskStageRow | null {
+    if (!this.store.settings || !this.store.runs || !this.store.workflow) return null;
+    if (readSchedulingPolicy(this.store) !== "earlier_first") return null;
+    const project = this.store.tasks.getProject(task.project_id);
+    if (!project) return null;
+    const stage = this.agentStageAfterDueDelay(task, currentStageId, nowIso);
+    return stage && (project.max_concurrency > 0 || stageBucket(stageLimitOf(stage)) != null) ? stage : null;
+  }
+
+  private agentStageAfterDueDelay(task: TaskRow, currentStageId?: string, nowIso = this.host.now().toISOString()): TaskStageRow | null {
+    const run = task.current_run_id ? this.store.runs.getStageRun(task.current_run_id) : null;
+    if (!run || run.kind !== "delay" || run.status !== "waiting_timer" || !run.wake_at || run.wake_at > nowIso) return null;
+    const stages = [...this.store.workflow.listTaskStages(task.id)].sort((left, right) => left.position - right.position);
+    const current = stages.find((item) => item.id === (currentStageId ?? run.task_stage_id));
+    if (!current) return null;
+    let stage: TaskStageRow | null = stages.find((item) => item.position > current.position) ?? null;
+    const seen = new Set<string>([current.id]);
+    while (stage?.kind === "delay" && !seen.has(stage.id)) {
+      seen.add(stage.id);
+      try {
+        if (computeStageWakeAt(stage, new Date(nowIso)) > nowIso) return null;
+      } catch { return null; }
+      stage = stages.find((item) => item.position > stage!.position) ?? null;
+    }
+    return stage?.kind === "agent" ? stage : null;
+  }
+
   private olderBatchCompetitorWaiting(task: TaskRow, stage: TaskStageRow): boolean {
     const project = this.store.tasks.getProject(task.project_id);
     if (!project || readSchedulingPolicy(this.store) !== "earlier_first") return false;
     const mine = stageBucket(stageLimitOf(stage));
     const competeOnProject = project.max_concurrency > 0;
     if (!competeOnProject && !mine) return false;
-    for (const otherId of this.batchCompetitors) {
+    for (const otherId of this.batchCompetitors.keys()) {
       if (otherId === task.id) continue;
       const other = this.store.tasks.getTask(otherId);
-      if (!other || other.project_id !== task.project_id || other.workflow_state !== "waiting_dependencies") continue;
+      if (!other || other.project_id !== task.project_id) continue;
+      if (other.workflow_state !== "waiting_dependencies" && other.workflow_state !== "waiting_timer") continue;
       if (this.compareTaskAge(other.id, task.id) >= 0) continue;
+      const otherStage = other.workflow_state === "waiting_timer" ? this.agentStageAfterDueDelay(other) : this.agentStageReachedThisTurn(other);
+      if (other.workflow_state === "waiting_timer" && !otherStage) continue;
       if (competeOnProject) return true;
-      const otherStage = this.agentStageReachedThisTurn(other);
       const otherLimit = otherStage ? stageBucket(stageLimitOf(otherStage)) : null;
       if (mine && otherLimit && mine.bucket === otherLimit.bucket) return true;
     }

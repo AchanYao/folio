@@ -17,7 +17,7 @@ import { presentAgentFleetMetadata } from "./normalize.js";
 import { readLiveAgentActivityPreview, type LiveActivitySessionHandle } from "./agent-activity.js";
 import { readLiveTimeoutDiagnosticSnapshot } from "./timeout-diagnostics.js";
 import type { StageTimeoutDiagnosticResponseDto } from "@shared/stage-timeout.js";
-import type { CreateAgentOptions, CreatedAgent, CreationInspectResult, PaseoCatalog, PaseoPort, PromptTurn, ProviderSwitchCall, SetupHistoryListing, SetWorkspaceLabelResult, SetWorkspaceTitleResult, SwitchAgentModelOptions, SwitchAgentProviderOptions, TimelineExcerpt, WaitReceipt, WorkflowConnectionState, WorkspaceLabelsInspection, WorkspaceLabelSpec, WorkspaceTitleInspection } from "../domain/ports/paseo.js";
+import type { CatalogProject, CreateAgentOptions, CreatedAgent, CreationInspectResult, PaseoCatalog, PaseoPort, PromptTurn, ProviderSwitchCall, SetupHistoryListing, SetWorkspaceLabelResult, SetWorkspaceTitleResult, SwitchAgentModelOptions, SwitchAgentProviderOptions, TimelineExcerpt, WaitReceipt, WorkflowConnectionState, WorkspaceLabelsInspection, WorkspaceLabelSpec, WorkspaceTitleInspection } from "../domain/ports/paseo.js";
 import type { ConnectionRuntimeView } from "./bridge-types.js";
 
 type Runtime = {
@@ -586,51 +586,56 @@ export class PaseoBridge implements PaseoPort {
     return result;
   }
 
-  async listCatalog(connectionId: string): Promise<PaseoCatalog> {
-    const started = this.requireConnection(connectionId);
-    const generation = started.endpoint_generation;
+  listCatalog(connectionId: string): Promise<PaseoCatalog> {
+    return this.listCatalogForGeneration(connectionId, this.requireConnection(connectionId).endpoint_generation);
+  }
+  private listCatalogForGeneration(connectionId: string, generation: number): Promise<PaseoCatalog> {
     const seq = this.store.connections.reserveModelCatalogFetch(connectionId, generation);
     if (seq == null) throw this.endpointChanged();
-    try {
-      const catalog = await this.fetchCatalog(connectionId);
-      const saved = this.store.connections.saveModelCatalog({
-        connectionId,
-        endpointGeneration: generation,
-        seq,
-        providers: catalog.providers,
-        profiles: catalog.profiles ?? [],
-        fetchedAt: new Date().toISOString(),
-      });
-      if (!saved) {
-        const current = this.store.connections.getConnection(connectionId);
-        if (!current || current.endpoint_generation !== generation) throw this.endpointChanged();
-      }
+    return this.runCatalogCall(connectionId, async () => {
+      const catalog = await this.withCatalogSession(connectionId, generation, async (s) => this.redactCatalog(await s.listCatalog()));
+      if (!this.store.connections.saveModelCatalog({ connectionId, endpointGeneration: generation, seq, providers: catalog.providers, profiles: catalog.profiles ?? [], fetchedAt: new Date().toISOString() })) this.assertEndpointGeneration(connectionId, generation);
       return catalog;
-    } catch (error) {
+    });
+  }
+  async listCatalogProjects(connectionId: string): Promise<CatalogProject[]> {
+    const generation = this.requireConnection(connectionId).endpoint_generation;
+    return this.runCatalogCall(connectionId, async () => {
+      const projects = await this.withCatalogSession(connectionId, generation, async (s) => (typeof s.listCatalogProjects === "function" ? completeCatalogProjects({ providers: [], workspaces: [], projects: await s.listCatalogProjects() }) : null));
+      const resolved = projects ?? (await this.listCatalogForGeneration(connectionId, generation)).projects ?? [];
+      this.assertEndpointGeneration(connectionId, generation);
+      return this.redactProjects(resolved);
+    });
+  }
+  private assertEndpointGeneration(connectionId: string, expected: number): void {
+    if (this.store.connections.getConnection(connectionId)?.endpoint_generation !== expected) throw this.endpointChanged();
+  }
+  private redactProjects(projects: CatalogProject[]): CatalogProject[] {
+    const secrets = this.secrets.allValues();
+    return projects.map((project) => ({ ...project, name: redactSensitiveText(project.name, secrets) }));
+  }
+  private async runCatalogCall<T>(connectionId: string, fn: () => Promise<T>): Promise<T> {
+    try { return await fn(); } catch (error) {
       if (readExplained(error)?.code === "endpoint_changed") throw error;
       const explained = this.scrub(connectionId, error);
       throw Object.assign(new Error(explained.message), { explained, code: explained.code });
     }
   }
-
-  private async fetchCatalog(connectionId: string): Promise<PaseoCatalog> {
+  private async withCatalogSession<T>(connectionId: string, expected: number, fn: (session: DeskSession) => Promise<T>): Promise<T> {
     const live = this.runtimes.get(connectionId);
-    if (live?.session && live.connection === "connected") {
-      const current = this.store.connections.getConnection(connectionId);
-      if (current && live.endpointGeneration === current.endpoint_generation) {
-        this.rememberServerId(connectionId, live.session, live.endpointGeneration);
-      }
-      return this.redactCatalog(await live.session.listCatalog());
-    }
-    const connection = this.requireConnection(connectionId);
-    const session = this.opener(this.openConfig(connectionId, connection, `folio-catalog-${connectionId}`, false));
+    const useLive = Boolean(live?.session && live.connection === "connected");
+    if (useLive && live!.endpointGeneration !== expected) throw this.endpointChanged();
+    const connection = useLive ? null : this.requireConnection(connectionId);
+    if (connection && connection.endpoint_generation !== expected) throw this.endpointChanged();
+    const session = useLive ? live!.session! : this.opener(this.openConfig(connectionId, connection!, `folio-catalog-${connectionId}`, false));
     try {
-      await session.connect();
-      this.rememberServerId(connectionId, session, connection.endpoint_generation);
-      return this.redactCatalog(await session.listCatalog());
-    } finally {
-      await session.close().catch(() => undefined);
-    }
+      if (!useLive) await session.connect();
+      this.assertEndpointGeneration(connectionId, expected);
+      this.rememberServerId(connectionId, session, expected);
+      const result = await fn(session);
+      this.assertEndpointGeneration(connectionId, expected);
+      return result;
+    } finally { if (!useLive) await session.close().catch(() => undefined); }
   }
 
   private endpointChanged(): Error {
@@ -854,7 +859,7 @@ export class PaseoBridge implements PaseoPort {
   async pollOnce(connectionId: string): Promise<void> { await this.sync(connectionId); }
 
   isLive(connectionId: string): boolean { const runtime = this.runtimes.get(connectionId); return Boolean(runtime?.session && runtime.connection === "connected"); }
-  ensureDefaultTaskDirectory(connectionId: string): Promise<string | null> { return liveSessionDefaultTaskDirectory(this.isLive(connectionId) ? this.runtimes.get(connectionId) : undefined); }
+  ensureDefaultTaskDirectory(connectionId: string): Promise<string | null> { return liveSessionDefaultTaskDirectory(this.liveHistorySession(connectionId) ? this.runtimes.get(connectionId) : undefined); }
   supportsWorkspaceLabels(connectionId: string): boolean | null { return this.liveHistorySession(connectionId)?.supportsWorkspaceLabels() ?? null; }
   inspectWorkspaceLabels(connectionId: string, workspaceId: string, expectedEndpointGeneration: number): Promise<WorkspaceLabelsInspection> { return this.requireLiveEndpoint(connectionId, expectedEndpointGeneration).inspectWorkspaceLabels(workspaceId); }
   setWorkspaceLabel(connectionId: string, workspaceId: string, label: WorkspaceLabelSpec, assigned: boolean, expectedEndpointGeneration: number): Promise<SetWorkspaceLabelResult> { return this.requireLiveEndpoint(connectionId, expectedEndpointGeneration).setWorkspaceLabel(workspaceId, label, assigned); }
@@ -1374,7 +1379,7 @@ export class PaseoBridge implements PaseoPort {
     const secrets = this.secrets.allValues();
     return {
       ...catalog,
-      projects: completeCatalogProjects(catalog),
+      projects: this.redactProjects(completeCatalogProjects(catalog)),
       providers: catalog.providers.map((item) => ({
         ...item,
         status: redactSensitiveText(item.status, secrets),

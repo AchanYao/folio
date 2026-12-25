@@ -39,7 +39,7 @@ export type CreationRecoveryHost = {
   ): StageMaterial | null;
   deliverDueDelay(taskId: string, runId: string): Promise<void>;
   drainIfYielded(taskId: string): Promise<void>;
-  drainWaitingSlots(projectId: string): Promise<void>;
+  scheduleSlotDrain(projectId: string): void;
   spawnAgent(run: StageRunRow, token: string): Promise<void>;
   bindStartedAgent(run: StageRunRow, agentId: string, title: string | null, binding: SpawnBinding, found?: NormalizedAgent): boolean;
   backfillDeliveredSpawn(expected: StageRunRow, found: NormalizedAgent): boolean;
@@ -249,7 +249,7 @@ export class CreationRecoveryFlow {
     });
     if (releasedSlot) {
       const task = store.tasks.getTask(taskId);
-      if (task) void host.drainWaitingSlots(task.project_id);
+      if (task) host.scheduleSlotDrain(task.project_id);
     }
   }
 }

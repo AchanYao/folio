@@ -67,6 +67,17 @@ export function buildHosts(deps: HostDeps): Hosts {
     recordActivity(store, taskId, actor, kind, body, at ?? core.stamp());
   };
 
+  const queuedSlotDrains = new Set<string>();
+  const scheduleSlotDrain = (projectId: string): void => {
+    if (!projectId || core.stopped() || queuedSlotDrains.has(projectId)) return;
+    queuedSlotDrains.add(projectId);
+    core.track(Promise.resolve().then(async () => {
+      queuedSlotDrains.delete(projectId);
+      if (core.stopped()) return;
+      await flows().scheduling.drainWaitingSlots(projectId, { deferRemote: true });
+    }));
+  };
+
   return {
     // The model-switch collaborator never sees launching or any run-tracking state
     // or any other mutable container. Everything it may do is one of these closures.
@@ -181,7 +192,7 @@ export function buildHosts(deps: HostDeps): Hosts {
         flows().scheduling.materializeStage(task, stage, project, actor, now, queueWithoutRun, pinnedConnectionId, rejectionJson),
       deliverDueDelay: (taskId, runId) => core.deliverDueDelay(taskId, runId),
       drainIfYielded: (taskId) => flows().scheduling.drainIfYielded(taskId),
-      drainWaitingSlots: (projectId) => flows().scheduling.drainWaitingSlots(projectId),
+      scheduleSlotDrain,
       failRun: (run, error, workspaceRestoreSuggested) => flows().observationsCommit.failRun(run, error, workspaceRestoreSuggested),
       failSession: (run, reason, error) => flows().observationsCommit.failSession(run, reason, error),
       failWorkspacePlacement: (run, placement) => flows().observationsCommit.failWorkspacePlacement(run, placement),
@@ -213,7 +224,7 @@ export function buildHosts(deps: HostDeps): Hosts {
       forgetRun: (runId) => core.forgetRun(runId),
       humanBlockHeld: (task) => humanBlockHeld(store, task),
       settleLaunchingEvents: () => flows().timers.settleLaunchingEvents(),
-      drainWaitingSlots: (projectId) => flows().scheduling.drainWaitingSlots(projectId),
+      scheduleSlotDrain,
       activity: (taskId, kind, body) => activity(taskId, SYSTEM, kind, body),
       stamp: () => core.stamp(),
     },
@@ -250,7 +261,7 @@ export function buildHosts(deps: HostDeps): Hosts {
       settleLaunchingExternalEvents: (taskId, outcome) => flows().timers.settleLaunchingExternalEvents(taskId, outcome),
       advanceTurnGeneration: (runId) => core.advanceTurnGeneration(runId),
       forgetRun: (runId) => core.forgetRun(runId),
-      flushReadyWaits: () => core.flushReadyWaits(),
+      flushReadyWaits: (options) => core.flushReadyWaits(options),
     },
 
     rejections: {
@@ -319,7 +330,7 @@ export function buildHosts(deps: HostDeps): Hosts {
       advanceTurnGeneration: (runId) => core.advanceTurnGeneration(runId),
       forgetRun: (runId) => core.forgetRun(runId),
       enqueueClose: (taskId) => archive.enqueueClose(taskId),
-      flushReadyWaits: () => core.flushReadyWaits(),
+      flushReadyWaits: (options) => core.flushReadyWaits(options),
       drainWaitingSlots: (projectId, options) => flows().scheduling.drainWaitingSlots(projectId, options),
     },
 

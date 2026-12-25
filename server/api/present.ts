@@ -24,6 +24,7 @@ import type { TaskTypeRow } from "../store/task-types.js";
 import type { ActivityRow, ArtifactRow, AttachmentRow, CommentRow } from "../store/collaboration.js";
 import type { TokenRow } from "../store/auth.js";
 
+import { DISPATCH_AUTO_ENV_KIND } from "../domain/dispatch-env.js";
 import { stageRunUsage } from "../domain/task-cost.js";
 import { commentItems } from "../domain/comments.js";
 import {
@@ -150,6 +151,10 @@ export function presentArtifact(row: ArtifactRow): ArtifactDto {
     createdBy: row.created_by,
     createdAt: row.created_at,
   };
+}
+
+export function isPublicActivity(row: Pick<ActivityRow, "kind">): boolean {
+  return row.kind !== DISPATCH_AUTO_ENV_KIND;
 }
 
 export function presentActivity(row: ActivityRow): ActivityDto {

@@ -13,6 +13,8 @@ export type ResolvedTaskEnv = {
   connectionId: string | null;
   cwd: string | null;
   candidates: ModelCandidate[];
+  endpointGeneration?: number | null;
+  cwdSource?: "explicit" | "auto";
 };
 
 type CatalogLike = {
@@ -224,26 +226,44 @@ export async function resolveTaskEnv(
     ? projectDefaultCwd
     : "";
   let connectionId = provisionalId;
-  let cwd: string | null = explicit.cwd?.trim() || compatibleProjectCwd || null;
+  const initialCwd = explicit.cwd?.trim() || compatibleProjectCwd || null;
+  let cwd: string | null = initialCwd;
+  const cwdSource: "explicit" | "auto" = initialCwd ? "explicit" : "auto";
   let fetched: PaseoCatalog | null = null;
   let catalog: CatalogLike | null;
   let profiles: readonly PaseoAgentProfileSummary[] | undefined;
 
   if (locked || cwd) {
     const stored = connectionId ? store.connections.getModelCatalog(connectionId) : null;
-    const cachedModels = stored?.providers.some((provider) => provider.enabled && provider.models.length > 0) ?? false;
-    const needModels = explicitModels.length === 0 && (!stored || !cachedModels || stored.profiles === undefined);
+    const lockedGen = currentGeneration(store, connectionId);
+    const needModels = Boolean(connectionId) && explicitModels.length === 0 && needsModelCatalogFetch(store, connectionId!);
+    let projects: CatalogProject[] = [];
+    let endpointGeneration: number | null = lockedGen;
+    let endpointChanged = false;
     if (connectionId && bridge.isLive(connectionId) && (needModels || !cwd)) {
-      try {
-        fetched = await bridge.listCatalog(connectionId);
-      } catch {
-        fetched = null;
+      const probed = await fetchHostEnvProbe(store, bridge, connectionId, explicitModels);
+      endpointGeneration = probed.generation;
+      if (probed.endpointChanged || !isProbeCurrent(store, connectionId, probed)) {
+        endpointChanged = true;
+      } else {
+        fetched = probed.fetched;
+        projects = probed.projects;
       }
+    }
+    if (endpointChanged) {
+      return { connectionId, cwd: null, candidates: [], endpointGeneration, cwdSource };
     }
     const fresh = connectionId ? store.connections.getModelCatalog(connectionId) ?? stored : stored;
     catalog = fresh ?? fetched;
     profiles = fresh?.profiles ?? fetched?.profiles;
-    if (!cwd) cwd = await resolveSingleHostCwd(store, bridge, connectionId, project, fetched?.projects ?? []);
+    if (!cwd) {
+      cwd = await resolveSingleHostCwd(store, bridge, connectionId, project, projects, endpointGeneration);
+      if (connectionId && endpointGeneration !== null && currentGeneration(store, connectionId) !== endpointGeneration) {
+        return { connectionId, cwd: null, candidates: [], endpointGeneration, cwdSource };
+      }
+    }
+    const candidates = explicitModels.length > 0 ? explicitModels : resolveAutoModelCandidates(profiles, catalog);
+    return { connectionId, cwd: cwd || null, candidates, endpointGeneration, cwdSource };
   } else {
     const online = connections.filter((item) => bridge.isLive(item.id));
     if (online.length === 0) {
@@ -261,83 +281,141 @@ export async function resolveTaskEnv(
       let preferredFallback: ResolvedTaskEnv | null = null;
       let remaining = online;
       if (preferredLiveId) {
-        let item: PaseoCatalog | null;
-        try {
-          item = await bridge.listCatalog(preferredLiveId);
-        } catch {
-          item = null;
+        const probed = await fetchHostEnvProbe(store, bridge, preferredLiveId, explicitModels);
+        if (isProbeCurrent(store, preferredLiveId, probed)) {
+          const preferredCwd = await resolveSingleHostCwd(store, bridge, preferredLiveId, project, probed.projects, probed.generation);
+          if (isProbeCurrent(store, preferredLiveId, probed)) {
+            const preferredCandidates = resolveHostCandidates(preferredLiveId, probed.fetched);
+            if (preferredCwd && preferredCandidates.length > 0) {
+              return { connectionId: preferredLiveId, cwd: preferredCwd, candidates: preferredCandidates, endpointGeneration: probed.generation, cwdSource: "auto" };
+            }
+            preferredFallback = { connectionId: preferredLiveId, cwd: preferredCwd || null, candidates: preferredCandidates, endpointGeneration: probed.generation, cwdSource: "auto" };
+          }
         }
-        const preferredCwd = await resolveSingleHostCwd(store, bridge, preferredLiveId, project, item?.projects ?? []);
-        const preferredCandidates = resolveHostCandidates(preferredLiveId, item);
-        if (preferredCwd && preferredCandidates.length > 0) {
-          return { connectionId: preferredLiveId, cwd: preferredCwd, candidates: preferredCandidates };
-        }
-        preferredFallback = { connectionId: preferredLiveId, cwd: preferredCwd || null, candidates: preferredCandidates };
         remaining = online.filter((conn) => conn.id !== preferredLiveId);
       }
       if (remaining.length === 0 && preferredFallback) {
         return preferredFallback;
       }
-      const catalogs = new Map<string, PaseoCatalog | null>();
-      let chosen: { id: string; cwd: string | null; fetched: PaseoCatalog | null } | null = null;
+      const probedHosts = new Map<string, HostEnvProbe>();
+      let chosen: { id: string; cwd: string | null; probed: HostEnvProbe } | null = null;
       for (const connection of remaining) {
-        let item: PaseoCatalog | null;
-        try {
-          item = await bridge.listCatalog(connection.id);
-        } catch {
-          item = null;
-        }
-        catalogs.set(connection.id, item);
-        const special = specialHostDirectory(item?.projects ?? [], project);
+        const probed = await fetchHostEnvProbe(store, bridge, connection.id, explicitModels);
+        probedHosts.set(connection.id, probed);
+        if (!isProbeCurrent(store, connection.id, probed)) continue;
+        const special = specialHostDirectory(probed.projects, project);
         if (special) {
-          chosen = { id: connection.id, cwd: special.rootPath, fetched: item };
+          chosen = { id: connection.id, cwd: special.rootPath, probed };
           break;
         }
       }
       if (!chosen && typeof bridge.ensureDefaultTaskDirectory === "function") {
         for (const connection of remaining) {
+          const probed = probedHosts.get(connection.id);
+          if (!probed || !isProbeCurrent(store, connection.id, probed)) continue;
           let ensured: string | null;
           try {
             ensured = await bridge.ensureDefaultTaskDirectory(connection.id);
           } catch {
             ensured = null;
           }
+          if (!isProbeCurrent(store, connection.id, probed)) continue;
           if (ensured && ensured.trim()) {
-            chosen = { id: connection.id, cwd: ensured.trim(), fetched: catalogs.get(connection.id) ?? null };
+            chosen = { id: connection.id, cwd: ensured.trim(), probed };
             break;
           }
         }
       }
       if (!chosen) {
-        let best: { id: string; cwd: string; tier: number; fetched: PaseoCatalog | null } | null = null;
+        let best: { id: string; cwd: string; tier: number; probed: HostEnvProbe } | null = null;
         for (const connection of remaining) {
-          const item = catalogs.get(connection.id) ?? null;
-          const candidate = bestSafeDirectory(store, connection.id, item?.projects ?? []);
+          const probed = probedHosts.get(connection.id);
+          if (!probed || !isProbeCurrent(store, connection.id, probed)) continue;
+          const candidate = bestSafeDirectory(store, connection.id, probed.projects);
           if (candidate && (!best || candidate.tier < best.tier)) {
-            best = { id: connection.id, cwd: candidate.cwd, tier: candidate.tier, fetched: item };
+            best = { id: connection.id, cwd: candidate.cwd, tier: candidate.tier, probed };
           }
         }
-        chosen = best
-          ? { id: best.id, cwd: best.cwd, fetched: best.fetched }
-          : { id: remaining[0]!.id, cwd: null, fetched: catalogs.get(remaining[0]!.id) ?? null };
+        const firstCurrent = remaining.find((conn) => {
+          const probed = probedHosts.get(conn.id);
+          return Boolean(probed && isProbeCurrent(store, conn.id, probed));
+        });
+        if (best) {
+          chosen = { id: best.id, cwd: best.cwd, probed: best.probed };
+        } else if (firstCurrent) {
+          chosen = { id: firstCurrent.id, cwd: null, probed: probedHosts.get(firstCurrent.id)! };
+        } else {
+          const fallbackHost = remaining[0];
+          const fallbackProbe = fallbackHost ? probedHosts.get(fallbackHost.id) : undefined;
+          return { connectionId: fallbackHost?.id ?? null, cwd: null, candidates: [], endpointGeneration: fallbackProbe?.generation ?? null, cwdSource: "auto" };
+        }
+      }
+      if (!isProbeCurrent(store, chosen.id, chosen.probed)) {
+        return { connectionId: chosen.id, cwd: null, candidates: [], endpointGeneration: chosen.probed.generation, cwdSource: "auto" };
       }
       connectionId = chosen.id;
       cwd = chosen.cwd;
-      fetched = chosen.fetched;
+      fetched = chosen.probed.fetched;
       const fresh = store.connections.getModelCatalog(connectionId);
       catalog = fresh ?? fetched;
       profiles = fresh?.profiles ?? fetched?.profiles;
       const otherCandidates = explicitModels.length > 0 ? explicitModels : resolveAutoModelCandidates(profiles, catalog);
       if (preferredFallback && (!cwd || otherCandidates.length === 0)) {
         const gaps = (item: ResolvedTaskEnv) => (item.cwd ? 0 : 1) + (item.candidates.length > 0 ? 0 : 1);
-        const other: ResolvedTaskEnv = { connectionId, cwd: cwd || null, candidates: otherCandidates };
+        const other: ResolvedTaskEnv = { connectionId, cwd: cwd || null, candidates: otherCandidates, endpointGeneration: chosen.probed.generation, cwdSource: "auto" };
         return gaps(preferredFallback) < gaps(other) ? preferredFallback : other;
       }
-      return { connectionId, cwd: cwd || null, candidates: otherCandidates };
+      return { connectionId, cwd: cwd || null, candidates: otherCandidates, endpointGeneration: chosen.probed.generation, cwdSource: "auto" };
     }
   }
   const candidates = explicitModels.length > 0 ? explicitModels : resolveAutoModelCandidates(profiles, catalog);
   return { connectionId, cwd: cwd || null, candidates };
+}
+
+type HostEnvProbe = {
+  fetched: PaseoCatalog | null;
+  projects: CatalogProject[];
+  generation: number | null;
+  endpointChanged?: boolean;
+};
+
+function currentGeneration(store: FolioStore, connectionId: string | null): number | null {
+  return connectionId ? store.connections.getConnection(connectionId)?.endpoint_generation ?? null : null;
+}
+
+function isProbeCurrent(store: FolioStore, connectionId: string, probe: HostEnvProbe): boolean {
+  return !probe.endpointChanged && probe.generation !== null && currentGeneration(store, connectionId) === probe.generation;
+}
+
+async function fetchHostEnvProbe(
+  store: FolioStore,
+  bridge: SetupTaskPaseoPort,
+  connectionId: string,
+  explicitModels: readonly ModelCandidate[],
+): Promise<HostEnvProbe> {
+  const generation = currentGeneration(store, connectionId);
+  const isEndpointChanged = (error: unknown) => Boolean(error && typeof error === "object" && (error as { code?: unknown }).code === "endpoint_changed");
+  const needModels = explicitModels.length === 0 && needsModelCatalogFetch(store, connectionId);
+  if (!needModels && typeof bridge.listCatalogProjects === "function") {
+    try {
+      const projects = await bridge.listCatalogProjects(connectionId);
+      if (generation !== null && currentGeneration(store, connectionId) !== generation) {
+        return { fetched: null, projects: [], generation, endpointChanged: true };
+      }
+      return { fetched: null, projects, generation };
+    } catch (error) {
+      return { fetched: null, projects: [], generation, ...(isEndpointChanged(error) ? { endpointChanged: true } : {}) };
+    }
+  }
+  try {
+    const fetched = await bridge.listCatalog(connectionId);
+    if (generation !== null && currentGeneration(store, connectionId) !== generation) {
+      return { fetched: null, projects: [], generation, endpointChanged: true };
+    }
+    return { fetched, projects: fetched.projects ?? [], generation };
+  } catch (error) {
+    return { fetched: null, projects: [], generation, ...(isEndpointChanged(error) ? { endpointChanged: true } : {}) };
+  }
 }
 
 async function resolveSingleHostCwd(
@@ -346,19 +424,24 @@ async function resolveSingleHostCwd(
   connectionId: string | null,
   project: ProjectRow | null,
   projects: CatalogProject[],
+  expectedGeneration: number | null,
 ): Promise<string | null> {
   if (!connectionId) return null;
+  const stillCurrent = () => expectedGeneration === null || currentGeneration(store, connectionId) === expectedGeneration;
+  if (!stillCurrent()) return null;
   const special = specialHostDirectory(projects, project);
-  if (special) return special.rootPath;
+  if (special) return stillCurrent() ? special.rootPath : null;
   if (bridge.isLive(connectionId) && typeof bridge.ensureDefaultTaskDirectory === "function") {
     try {
       const ensured = await bridge.ensureDefaultTaskDirectory(connectionId);
+      if (!stillCurrent()) return null;
       if (ensured && ensured.trim()) return ensured.trim();
     } catch {
+      if (!stillCurrent()) return null;
       // fall through to non-Git safe directories
     }
   }
-  return bestSafeDirectory(store, connectionId, projects)?.cwd ?? null;
+  return stillCurrent() ? bestSafeDirectory(store, connectionId, projects)?.cwd ?? null : null;
 }
 
 function safeCatalogDirectory(project: CatalogProject): boolean {

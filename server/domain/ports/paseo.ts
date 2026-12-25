@@ -248,6 +248,7 @@ export type SetupHistoryPaseoPort = {
 export type SetupTaskPaseoPort = {
   isLive(connectionId: string): boolean;
   listCatalog(connectionId: string): Promise<PaseoCatalog>;
+  listCatalogProjects?(connectionId: string): Promise<CatalogProject[]>;
   ensureDefaultTaskDirectory?(connectionId: string): Promise<string | null>;
 };
 

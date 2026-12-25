@@ -125,7 +125,9 @@ export function mountHumanProjectsApi(app: Hono<AppEnv>, opts: AdminOptions): vo
     const dependents = opts.store.tasks.listTasks({ projectId: current.id }).flatMap((task) => opts.engine.dependentTaskIds(task.id));
     opts.store.tasks.deleteProject(current.id);
     schedulePendingAttachmentDeleteDrain(opts.store.collaboration, opts.storage);
-    await opts.engine.wakeTasks([...new Set(dependents)]);
+    await opts.engine.wakeTasks([...new Set(dependents)], { deferRemote: true }).catch((error: unknown) => {
+      console.error("[folio] wake", error instanceof Error ? error.name : "error");
+    });
     return c.json({ ok: true });
   });
 }

@@ -42,6 +42,8 @@ export async function readAgentProfileSummaries(client: unknown): Promise<PaseoA
   }
 }
 
+const CATALOG_PROVIDER_CONCURRENCY = 4;
+
 /** Builds the provider catalog with thinking/mode metadata and the whitelisted profile sidecar. */
 export async function buildCatalogProviders(client: PaseoClient): Promise<{
   providers: PaseoCatalog["providers"];
@@ -51,34 +53,42 @@ export async function buildCatalogProviders(client: PaseoClient): Promise<{
     client.providers.listAvailable(),
     readAgentProfileSummaries(client),
   ]);
-  const providers: PaseoCatalog["providers"] = [];
-  for (const item of available.providers) {
-    const [models, modes] = await Promise.all([
-      client.providers.listModels(item.provider).catch(() => null),
-      client.providers.listModes(item.provider).catch(() => null),
-    ]);
-    providers.push({
-      id: item.provider,
-      label: item.provider,
-      enabled: item.available,
-      status: item.available ? "ready" : (item.error ?? "unavailable"),
-      ...(item.error ? { error: item.error } : {}),
-      ...("message" in item && typeof item.message === "string" ? { message: item.message } : {}),
-      modes: (modes?.modes ?? []).map((mode) => ({
-        id: mode.id,
-        label: mode.label,
-        ...(typeof mode.isUnattended === "boolean" ? { isUnattended: mode.isUnattended } : {}),
-      })),
-      models: (models?.models ?? []).map((model) => ({
-        id: model.id,
-        label: model.label,
-        ...(typeof model.isDefault === "boolean" ? { isDefault: model.isDefault } : {}),
-        ...(model.thinkingOptions
-          ? { thinkingOptions: model.thinkingOptions.map((option) => ({ id: option.id, label: option.label })) }
-          : {}),
-      })),
-    });
-  }
+  const items = available.providers;
+  const providers = new Array<PaseoCatalog["providers"][number]>(items.length);
+  let nextIndex = 0;
+  const worker = async (): Promise<void> => {
+    while (nextIndex < items.length) {
+      const index = nextIndex;
+      nextIndex += 1;
+      const item = items[index]!;
+      const [models, modes] = await Promise.all([
+        client.providers.listModels(item.provider).catch(() => null),
+        client.providers.listModes(item.provider).catch(() => null),
+      ]);
+      providers[index] = {
+        id: item.provider,
+        label: item.provider,
+        enabled: item.available,
+        status: item.available ? "ready" : (item.error ?? "unavailable"),
+        ...(item.error ? { error: item.error } : {}),
+        ...("message" in item && typeof item.message === "string" ? { message: item.message } : {}),
+        modes: (modes?.modes ?? []).map((mode) => ({
+          id: mode.id,
+          label: mode.label,
+          ...(typeof mode.isUnattended === "boolean" ? { isUnattended: mode.isUnattended } : {}),
+        })),
+        models: (models?.models ?? []).map((model) => ({
+          id: model.id,
+          label: model.label,
+          ...(typeof model.isDefault === "boolean" ? { isDefault: model.isDefault } : {}),
+          ...(model.thinkingOptions
+            ? { thinkingOptions: model.thinkingOptions.map((option) => ({ id: option.id, label: option.label })) }
+            : {}),
+        })),
+      };
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(CATALOG_PROVIDER_CONCURRENCY, items.length) }, () => worker()));
   // A successful catalog probe marks profiles as inspected even when the daemon
   // has no config API or returns no usable profiles, preventing repeated fetches.
   return { providers, profiles: profiles ?? [] };

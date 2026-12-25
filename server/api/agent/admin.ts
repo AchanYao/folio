@@ -135,7 +135,9 @@ export async function deleteProject(opts: AdminOptions, id: string): Promise<voi
   const dependents = opts.store.tasks.listTasks({ projectId: current.id }).flatMap((task) => opts.engine.dependentTaskIds(task.id));
   opts.store.tasks.deleteProject(current.id);
   schedulePendingAttachmentDeleteDrain(opts.store.collaboration, opts.storage);
-  await opts.engine.wakeTasks([...new Set(dependents)]);
+  await opts.engine.wakeTasks([...new Set(dependents)], { deferRemote: true }).catch((error: unknown) => {
+    console.error("[folio] wake", error instanceof Error ? error.name : "error");
+  });
 }
 
 export function createTemplate(
@@ -325,7 +327,9 @@ export async function updateLink(opts: AdminOptions, taskId: string, linkId: str
     return changed;
   });
   if (previous.relation === "blocks" || updated.relation === "blocks") {
-    await opts.engine.wakeTasks([updated.target_task_id]);
+    await opts.engine.wakeTasks([updated.target_task_id], { deferRemote: true }).catch((error: unknown) => {
+      console.error("[folio] wake", error instanceof Error ? error.name : "error");
+    });
   }
   return updated;
 }
@@ -341,7 +345,11 @@ export async function deleteLink(opts: AdminOptions, taskId: string, linkId: str
     opts.store.tasks.deleteTaskLink(link.id);
     if (downstream) reconcileInboxNotificationTasks(opts.store, [downstream]);
   });
-  if (downstream) await opts.engine.wakeTasks([downstream]);
+  if (downstream) {
+    await opts.engine.wakeTasks([downstream], { deferRemote: true }).catch((error: unknown) => {
+      console.error("[folio] wake", error instanceof Error ? error.name : "error");
+    });
+  }
 }
 
 export function filteredTasks(store: FolioStore, query: {

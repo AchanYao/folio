@@ -16,7 +16,7 @@ import type { WorkflowPaseoPort } from "../ports/paseo.js";
 import { performArchiveUnmanagedAgent, type ArchiveUnmanagedAgentResult } from "../unmanaged-archive.js";
 import { ensureSetupTaskEnvironment } from "../setup-task.js";
 import { readDispatchConfig } from "../../dispatch-settings.js";
-import { dispatchPromptOf, resolveDispatchEnv, type DispatchSourceHeaders, type ResolvedDispatch } from "../dispatch-env.js";
+import { dispatchPromptOf, recordDispatchAutoEnv, resolveDispatchEnv, type DispatchSourceHeaders, type ResolvedDispatch } from "../dispatch-env.js";
 import { resolveDirectStart, resolveProjectDirectRunCandidates, startDirectRunWorkflow } from "../project-direct-run.js";
 import { assertTaskNotClosed, isTaskClosed } from "../task-closure.js";
 import { attachInboxReconciler, reconcileAllInboxNotifications } from "../inbox-reconcile.js";
@@ -203,7 +203,7 @@ export class WorkflowEngine {
       clearMissingStartProbes: (runId) => {
         this.missingStartProbes.delete(runId);
       },
-      flushReadyWaits: () => this.flushReadyWaits(),
+      flushReadyWaits: (options?: { deferRemote?: boolean }) => this.flushReadyWaits(options),
       deliverDueDelay: (taskId, runId, responseFinished) =>
         this.deliverStage(taskId, runId, TIMER, { summary: "定时等待已到期", responseFinished }),
       startWorkflow: (taskId, actor, options) => this.startWorkflow(taskId, actor, options),
@@ -319,7 +319,11 @@ export class WorkflowEngine {
         if (!resolvedDispatch || readDispatchConfig(this.store).version !== resolvedDispatch.config.version) {
           throw httpError(409, "conflict", "service.dispatch_conflict");
         }
-        const connectionMissing = Boolean(resolvedDispatch.env.connectionId && !this.store.connections.getConnection(resolvedDispatch.env.connectionId));
+        const envConn = resolvedDispatch.env.connectionId ? this.store.connections.getConnection(resolvedDispatch.env.connectionId) : null;
+        if (resolvedDispatch.env.endpointGeneration != null && envConn && envConn.endpoint_generation !== resolvedDispatch.env.endpointGeneration) {
+          throw httpError(409, "endpoint_changed", "host.endpoint_changed");
+        }
+        const connectionMissing = Boolean(resolvedDispatch.env.connectionId && !envConn);
         const gaps = connectionMissing ? [...new Set([...resolvedDispatch.gaps, "connection" as const])] : resolvedDispatch.gaps;
         if (gaps.length > 0) throw stageEnvError(gaps);
         this.preserveWorktreePreference(task, options?.worktree);
@@ -376,6 +380,16 @@ export class WorkflowEngine {
       allow_agent_submit_setup_proposal: 0,
       allow_agent_dispatch: 1,
     }], timestamp);
+    if (resolved.env.cwdSource === "auto" && resolved.env.connectionId && resolved.env.cwd && resolved.env.endpointGeneration != null) {
+      const inserted = this.store.workflow.listTaskStages(task.id).find((item) => item.position === 0 && item.allow_agent_dispatch === 1);
+      if (inserted) {
+        recordDispatchAutoEnv(this.store, task.id, inserted.id, {
+          connectionId: resolved.env.connectionId,
+          endpointGeneration: resolved.env.endpointGeneration,
+          cwd: resolved.env.cwd,
+        }, timestamp);
+      }
+    }
   }
 
   private bindStartingWorkflow(
@@ -649,7 +663,7 @@ export class WorkflowEngine {
   }
 
   dependentTaskIds(sourceTaskId: string): string[] { return this.flows.scheduling.dependentTaskIds(sourceTaskId); }
-  async wakeTasks(taskIds: string[]): Promise<void> { return this.flows.scheduling.wakeTasks(taskIds); }
+  async wakeTasks(taskIds: string[], options?: { deferRemote?: boolean }): Promise<void> { return this.flows.scheduling.wakeTasks(taskIds, options); }
   async drainWaitingSlots(projectId: string, options?: { deferRemote?: boolean }): Promise<void> { return this.flows.scheduling.drainWaitingSlots(projectId, options); }
 
   settleAcceptedTask(taskId: string, projectId: string): void {
@@ -671,12 +685,12 @@ export class WorkflowEngine {
     return this.flows.scheduling.noteProjectMove(taskId, fromProjectId, toProjectId);
   }
 
-  private async flushReadyWaits(): Promise<void> {
+  private async flushReadyWaits(options?: { deferRemote?: boolean }): Promise<void> {
     for (;;) {
       if (this.stopped) return;
       const ids = this.readyTaskIds.splice(0);
       if (ids.length === 0) return;
-      await this.flows.scheduling.wakeTasks(ids);
+      await this.flows.scheduling.wakeTasks(ids, { ...options, flushWaits: false });
     }
   }
 

@@ -25,7 +25,7 @@ export type ClosureHost = {
   advanceTurnGeneration(runId: string): void;
   forgetRun(runId: string): void;
   enqueueClose(taskId: string): void;
-  flushReadyWaits(): Promise<void>;
+  flushReadyWaits(options?: { deferRemote?: boolean }): Promise<void>;
   drainWaitingSlots(projectId: string, options?: { deferRemote?: boolean }): Promise<void>;
 };
 
@@ -132,8 +132,18 @@ export class Closure {
     }
     this.deps.host.enqueueClose(taskId);
     emitFolioEvent({ type: "task.closed", taskId, at: now });
-    await this.deps.host.flushReadyWaits();
-    await this.deps.host.drainWaitingSlots(result.task.project_id, { deferRemote: true });
+    try {
+      await this.deps.host.flushReadyWaits({ deferRemote: true });
+    } catch (error: unknown) {
+      const detail = error instanceof Error && "status" in error && "code" in error ? `${String(error.status)} ${String(error.code)}` : error instanceof Error ? error.name : "error";
+      console.error("[folio] wait", detail);
+    }
+    try {
+      await this.deps.host.drainWaitingSlots(result.task.project_id, { deferRemote: true });
+    } catch (error: unknown) {
+      const detail = error instanceof Error && "status" in error && "code" in error ? `${String(error.status)} ${String(error.code)}` : error instanceof Error ? error.name : "error";
+      console.error("[folio] slot", detail);
+    }
     return result;
   }
 }

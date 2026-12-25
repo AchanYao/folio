@@ -42,7 +42,7 @@ export type EngineCore = {
   clearDeferredToken(runId: string): void;
   incrementMissingStartProbe(runId: string): number;
   clearMissingStartProbes(runId: string): void;
-  flushReadyWaits(): Promise<void>;
+  flushReadyWaits(options?: { deferRemote?: boolean }): Promise<void>;
   deliverDueDelay(taskId: string, runId: string, responseFinished?: Promise<boolean>): Promise<void>;
   startWorkflow(taskId: string, actor: WorkflowActor, options?: { deferRemote?: boolean }): Promise<void>;
 };

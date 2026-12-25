@@ -83,6 +83,7 @@ export type DeskSession = {
   setWorkspaceTitle(workspaceId: string, title: string): Promise<SetWorkspaceTitleResult>;
   updateAgentLabels?(agentId: string, labels: Record<string, string>): Promise<void>;
   listCatalog(): Promise<PaseoCatalog>;
+  listCatalogProjects?(): Promise<CatalogProject[]>;
   ensureDefaultTaskDirectory?(): Promise<string | null>;
   getBranchSuggestions(options: { cwd: string; limit: number }): Promise<BranchSuggestions>;
   compatWarning: string | null;
@@ -671,14 +672,20 @@ export class OfficialSession implements DeskSession {
   }
 
   async listCatalog(): Promise<PaseoCatalog> {
-    const { providers, profiles } = await buildCatalogProviders(this.client);
-    const projects = await this.catalogProjects();
+    const [{ providers, profiles }, projects] = await Promise.all([
+      buildCatalogProviders(this.client),
+      this.catalogProjects(),
+    ]);
     return {
       providers,
       ...(profiles !== undefined ? { profiles } : {}),
       projects,
       workspaces: workspacesFromProjects(projects),
     };
+  }
+
+  listCatalogProjects(): Promise<CatalogProject[]> {
+    return this.catalogProjects();
   }
 
   async ensureDefaultTaskDirectory(): Promise<string | null> {

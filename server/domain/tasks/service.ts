@@ -40,8 +40,8 @@ export type TaskStartActor =
 type TaskWriteEngine = {
   noteProjectMove(taskId: string, fromProjectId: string, toProjectId: string): Promise<void>;
   dependentTaskIds(taskId: string): string[];
-  wakeTasks(taskIds: string[]): Promise<void>;
-  drainWaitingSlots(projectId: string): Promise<void>;
+  wakeTasks(taskIds: string[], options?: { deferRemote?: boolean }): Promise<void>;
+  drainWaitingSlots(projectId: string, options?: { deferRemote?: boolean }): Promise<void>;
   startWorkflow(
     taskId: string,
     actor: TaskStartActor,
@@ -268,8 +268,12 @@ export async function deleteTask(deps: TaskWriteDeps, id: string): Promise<void>
   const projectId = current.project_id;
   deps.store.tasks.deleteTask(current.id);
   schedulePendingAttachmentDeleteDrain(deps.store.collaboration, deps.storage);
-  await deps.engine.wakeTasks(dependents);
-  await deps.engine.drainWaitingSlots(projectId);
+  await deps.engine.wakeTasks(dependents, { deferRemote: true }).catch((error: unknown) => {
+    console.error("[folio] wake", error instanceof Error ? error.name : "error");
+  });
+  await deps.engine.drainWaitingSlots(projectId, { deferRemote: true }).catch((error: unknown) => {
+    console.error("[folio] slot", error instanceof Error ? error.name : "error");
+  });
 }
 
 export async function startTask(

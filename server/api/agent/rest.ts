@@ -70,7 +70,7 @@ import { presentSetupProposal, setupContext, submitSetupProposal } from "../../d
 import { listSetupHistory, readSetupHistorySession } from "../../domain/setup-history.js";
 import { createOrReuseSetupTask } from "../../domain/setup-task.js";
 import {
-  presentActivity, presentArtifact, presentAssociation, presentAttachment, presentCloseTaskResult,
+  isPublicActivity, presentActivity, presentArtifact, presentAssociation, presentAttachment, presentCloseTaskResult,
   presentComment, presentDispatch, presentProject, presentProjects, presentRunTaskContentUpdate,
   presentStageRun, presentTask, presentTaskLink, presentTaskStage, presentTaskStages,
   presentTaskType, presentTemplate,
@@ -753,7 +753,7 @@ function taskDetail(opts: AgentApiOptions, id: string, actor: FolioActor) {
     acceptanceChecklist: buildChecklist(store, task, evidences),
     costSummary: summarizeTaskCost(task, runs, [...stages, ...archivedStages], new Date()),
     artifacts: store.collaboration.listArtifacts(id).map(presentArtifact),
-    activity: store.collaboration.listActivity(id).map(presentActivity),
+    activity: store.collaboration.listActivity(id).filter(isPublicActivity).map(presentActivity),
     associations: store.tasks.listAssociations(id).map(presentAssociation),
     dispatches: store.tasks.listDispatches(id).map(presentDispatch),
     stages: stages.map((stage) => presentTaskStage(stage, roleNames)),

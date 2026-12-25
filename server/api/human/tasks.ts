@@ -17,7 +17,7 @@ import { getActiveTaskReviewBriefDetail, listTaskReviewBriefSummaries } from "..
 import { assertStageDecisionGates, canAcceptUnstagedTask, closedUpstreamTasks, humanAcceptanceAction, observedPermissions } from "../../domain/workflow/rules.js";
 import { httpError } from "../../errors.js";
 import { artifactHref, requiredRunId, text } from "../../http/validate.js";
-import { presentActivity, presentArtifact, presentAssociation, presentAttachSession, presentAttachment, presentCloseTaskResult, presentComment, presentDispatch, presentStageRun, presentTask, presentTaskStage, presentTaskSummary } from "../present.js";
+import { isPublicActivity, presentActivity, presentArtifact, presentAssociation, presentAttachSession, presentAttachment, presentCloseTaskResult, presentComment, presentDispatch, presentStageRun, presentTask, presentTaskStage, presentTaskSummary } from "../present.js";
 import { resolveCurrentWorkspace } from "../../paseo/current-workspace.js";
 import { resolveLatestHistoricalAgent, resolveStageRunAgentUrl } from "../../paseo/historical-agent.js";
 import { resolveListedCurrentAgents } from "../../paseo/current-agent.js";
@@ -348,7 +348,7 @@ function taskDetail(opts: FolioAppOptions, id: string) {
     acceptanceChecklist: buildChecklist(store, task, evidencePack.evidences),
     acceptanceChecklistRevision: task.acceptance_checklist_revision,
     artifacts: artifacts.map(presentArtifact),
-    activity: store.collaboration.listActivity(id).map((row) => {
+    activity: store.collaboration.listActivity(id).filter(isPublicActivity).map((row) => {
       const activity = presentActivity(row);
       return { ...activity, body: redactSensitiveText(activity.body, secrets) };
     }),

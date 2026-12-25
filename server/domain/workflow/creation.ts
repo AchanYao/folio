@@ -7,6 +7,7 @@ import type { ProjectRow, TaskRow } from "../../store/tasks.js";
 import type { TaskStageRow } from "../../store/workflow.js";
 import type { CommandOutcome, CreatedAgent, WorkflowPaseoPort } from "../ports/paseo.js";
 import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
+import { readDispatchAutoEnv } from "../dispatch-env.js";
 import type { WorkflowObservations } from "../workflow-observations.js";
 import type { PendingSwitch } from "./model-switch-state.js";
 import { MAX_CREATE_RETRIES, RETARGETED_RUN, stagePromptRecord, workspaceLost, type StageMaterial } from "./rules.js";
@@ -60,7 +61,7 @@ export type CreationHost = {
   ): StageMaterial | null;
   deliverDueDelay(taskId: string, runId: string): Promise<void>;
   drainIfYielded(taskId: string): Promise<void>;
-  drainWaitingSlots(projectId: string): Promise<void>;
+  scheduleSlotDrain(projectId: string): void;
   failRun(run: StageRunRow, error: string, workspaceRestoreSuggested?: boolean): void;
   failSession(run: StageRunRow, reason: "archived" | "missing" | "not_resumable" | "invalid_workspace", error?: string): void;
   failWorkspacePlacement(run: StageRunRow, placement: Extract<WorkspacePlacement, { mode: "fail" }>): void;
@@ -183,7 +184,7 @@ export class CreationFlow {
           host.materializeStage(task, stage, project, actor, now, queueWithoutRun, pinnedConnectionId, rejectionJson),
         deliverDueDelay: (taskId, runId) => host.deliverDueDelay(taskId, runId),
         drainIfYielded: (taskId) => host.drainIfYielded(taskId),
-        drainWaitingSlots: (projectId) => host.drainWaitingSlots(projectId),
+        scheduleSlotDrain: (projectId) => host.scheduleSlotDrain(projectId),
         spawnAgent: (run, token) => this.spawnAgent(run, token),
         bindStartedAgent: (run, agentId, title, binding, found) => this.binding.bindStartedAgent(run, agentId, title, binding, found),
         backfillDeliveredSpawn: (expected, found) => this.binding.backfillDeliveredSpawn(expected, found),
@@ -334,6 +335,11 @@ export class CreationFlow {
     if (!task || !stage) return;
     const expectedStatus = "starting" as const;
     const expectedIndex = fresh.candidate_index;
+    const currentGen = fresh.connection_id ? store.connections.getConnection(fresh.connection_id)?.endpoint_generation : undefined;
+    if (!countRetry && dispatchAutoEnvMismatch(store, task, stage, fresh, fresh.connection_id, currentGen, fresh.cwd ?? "")) {
+      if (host.runIsCurrent(fresh.id, expectedStatus, expectedIndex)) host.failRun(fresh, STALE_DISPATCH_AUTO_ENV_REASON);
+      return;
+    }
     if (fresh.connection_id && !observations.ready(fresh.connection_id)) {
       host.setDeferredToken(fresh.id, token);
       host.markUnreachable(fresh, "连接尚未就绪，创建尚未发出。");
@@ -409,6 +415,9 @@ export class CreationFlow {
           host.clearDeferredToken(fresh.id);
           token = host.issueToken(current, stage, armedAt);
         } else if (current.spawn_nonce) return null;
+        if (!countRetry && placement.mode !== "reuse" && dispatchAutoEnvMismatch(store, task, stage, current, connectionId, endpointGeneration, cwd)) {
+          return { kind: "missing_role", error: STALE_DISPATCH_AUTO_ENV_REASON };
+        }
         const roleResolution = resolveStageRoleForSpawn(store, stage, selected.provider);
         if (roleResolution.kind === "missing") {
           return { kind: "missing_role", error: roleResolution.error };
@@ -535,4 +544,21 @@ export class CreationFlow {
   clearConfirms(): void {
     this.ledger.clearCreateConfirms();
   }
+}
+
+const STALE_DISPATCH_AUTO_ENV_REASON = "宿主机端点已变更，自动解析的分发目录未在当前端点验证，已停止创建代理以避免进入未确认或代码仓目录。请确认当前配置后关闭并重建任务。";
+
+function dispatchAutoEnvMismatch(
+  store: FolioStore,
+  task: TaskRow,
+  stage: TaskStageRow,
+  run: StageRunRow,
+  connectionId: string | null,
+  endpointGeneration: number | undefined,
+  cwd: string,
+): boolean {
+  if (stage.allow_agent_dispatch !== 1 || run.paseo_agent_id || run.spawn_nonce) return false;
+  const bound = readDispatchAutoEnv(store, task.id, stage.id);
+  if (!bound) return false;
+  return bound.connectionId !== connectionId || bound.endpointGeneration !== endpointGeneration || bound.cwd !== cwd;
 }

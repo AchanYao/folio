@@ -48,7 +48,11 @@ export function mountHumanLinksApi(app: Hono<AppEnv>, opts: { store: FolioStore;
       opts.store.tasks.deleteTaskLink(link.id);
       if (downstream) reconcileInboxNotificationTasks(opts.store, [downstream]);
     });
-    if (downstream) await opts.engine.wakeTasks([downstream]);
+    if (downstream) {
+      await opts.engine.wakeTasks([downstream], { deferRemote: true }).catch((error: unknown) => {
+        console.error("[folio] wake", error instanceof Error ? error.name : "error");
+      });
+    }
     return c.json({ ok: true });
   });
 
@@ -64,7 +68,9 @@ export function mountHumanLinksApi(app: Hono<AppEnv>, opts: { store: FolioStore;
       return changed;
     });
     if (previous.relation === "blocks" || updated.relation === "blocks") {
-      await opts.engine.wakeTasks([updated.target_task_id]);
+      await opts.engine.wakeTasks([updated.target_task_id], { deferRemote: true }).catch((error: unknown) => {
+        console.error("[folio] wake", error instanceof Error ? error.name : "error");
+      });
     }
     return c.json({ link: presentHumanTaskLink(opts.store, updated, task.id) });
   });

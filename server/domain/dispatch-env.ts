@@ -122,3 +122,47 @@ export async function resolveDispatchEnv(
 export function dispatchPromptOf(config: DispatchConfig): string {
   return config.promptTemplate.trim() || BUILTIN_DISPATCH_PROMPT;
 }
+
+export const DISPATCH_AUTO_ENV_KIND = "dispatch_auto_env";
+const DISPATCH_AUTO_ENV_PREFIX = "已自动解析分发目录：";
+
+export type DispatchAutoEnvBinding = {
+  connectionId: string;
+  endpointGeneration: number;
+  cwd: string;
+};
+
+export function dispatchAutoEnvActivityId(stageId: string): string {
+  return `act_dispatch_env_${stageId}`;
+}
+
+export function recordDispatchAutoEnv(
+  store: FolioStore,
+  taskId: string,
+  stageId: string,
+  binding: DispatchAutoEnvBinding,
+  createdAt: string,
+): void {
+  store.collaboration.insertActivity({
+    id: dispatchAutoEnvActivityId(stageId),
+    task_id: taskId,
+    actor_type: "system",
+    actor_name: "Folio",
+    kind: DISPATCH_AUTO_ENV_KIND,
+    body: `${DISPATCH_AUTO_ENV_PREFIX}${JSON.stringify(binding)}`,
+    created_at: createdAt,
+  });
+}
+
+export function readDispatchAutoEnv(store: FolioStore, taskId: string, stageId: string): DispatchAutoEnvBinding | null {
+  const id = dispatchAutoEnvActivityId(stageId);
+  const row = store.collaboration.listActivity(taskId).find((item) => item.id === id && item.kind === DISPATCH_AUTO_ENV_KIND);
+  if (!row || !row.body.startsWith(DISPATCH_AUTO_ENV_PREFIX)) return null;
+  try {
+    const parsed = JSON.parse(row.body.slice(DISPATCH_AUTO_ENV_PREFIX.length)) as Partial<DispatchAutoEnvBinding>;
+    if (typeof parsed.connectionId !== "string" || typeof parsed.endpointGeneration !== "number" || typeof parsed.cwd !== "string") return null;
+    return { connectionId: parsed.connectionId, endpointGeneration: parsed.endpointGeneration, cwd: parsed.cwd };
+  } catch {
+    return null;
+  }
+}

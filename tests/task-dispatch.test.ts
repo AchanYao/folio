@@ -522,10 +522,10 @@ describe("task dispatch", () => {
     const ingestBody = await ingested.json() as { task: { id: string; projectId: string } };
     expect(ingestBody.task.projectId).toBe(DEFAULT_PROJECT_ID);
     const taskId = ingestBody.task.id;
+    await desk.bridge.drain();
     const stages = desk.store.workflow.listTaskStages(taskId);
     expect(stages).toHaveLength(1);
     expect(stages[0]?.allow_agent_dispatch).toBe(1);
-    await desk.bridge.drain();
     const token = session.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
 
     const original = desk.store.tasks.getTask(taskId)!;

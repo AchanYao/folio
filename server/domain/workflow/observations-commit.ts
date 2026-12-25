@@ -70,7 +70,7 @@ export type ObservationsCommitHost = {
   forgetRun(runId: string): void;
   humanBlockHeld(task: TaskRow): boolean;
   settleLaunchingEvents(): void;
-  drainWaitingSlots(projectId: string): Promise<void>;
+  scheduleSlotDrain(projectId: string): void;
   activity(taskId: string, kind: string, body: string): void;
   stamp(): string;
 };

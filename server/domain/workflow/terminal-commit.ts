@@ -44,7 +44,7 @@ export type TerminalCommitHost = {
   forgetRun(runId: string): void;
   humanBlockHeld(task: TaskRow): boolean;
   settleLaunchingEvents(): void;
-  drainWaitingSlots(projectId: string): Promise<void>;
+  scheduleSlotDrain(projectId: string): void;
   activity(taskId: string, kind: string, body: string): void;
   stamp(): string;
   observedRun(runId: string): StageRunRow | null;
@@ -254,7 +254,7 @@ export class TerminalCommit {
       host.activity(current.task_id, activityKind, runtimeInterruptedText(info));
       reconcileInboxNotificationTasks(store, [current.task_id], { now });
     });
-    void host.drainWaitingSlots(task.project_id);
+    host.scheduleSlotDrain(task.project_id);
   }
 
   /**
@@ -435,7 +435,7 @@ export class TerminalCommit {
       }
       reconcileInboxNotificationTasks(store, [run.task_id], { now });
     });
-    if (task && !alreadyParked) void host.drainWaitingSlots(task.project_id);
+    if (task && !alreadyParked) host.scheduleSlotDrain(task.project_id);
   }
 
   parkExecutionError(run: StageRunRow, error: string): void {
@@ -453,7 +453,7 @@ export class TerminalCommit {
       host.activity(task.id, "execution_error", safe);
       reconcileInboxNotificationTasks(store, [task.id], { now });
     });
-    void host.drainWaitingSlots(task.project_id);
+    host.scheduleSlotDrain(task.project_id);
   }
 
   parkPermission(run: StageRunRow, message: string): void {
@@ -579,7 +579,7 @@ export class TerminalCommit {
     if (!failed) return;
     host.forgetRun(failed);
     host.settleLaunchingEvents();
-    if (failedTaskProjectId) void host.drainWaitingSlots(failedTaskProjectId);
+    if (failedTaskProjectId) host.scheduleSlotDrain(failedTaskProjectId);
   }
 
   resumeRun(
