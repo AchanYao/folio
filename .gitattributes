@@ -1,0 +1,4 @@
+# Preserve LF line endings on generated artifacts and POSIX shell entrypoints across Windows checkouts.
+cli/dist/folio-thin.mjs text eol=lf
+cli/folio text eol=lf
+*.sh text eol=lf

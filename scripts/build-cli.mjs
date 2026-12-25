@@ -106,6 +106,11 @@ async function main() {
       throw new Error(`Missing ${path.relative(root, outFile)}. Run npm run build:cli.`);
     }
     if (!Buffer.from(existing, "utf8").equals(Buffer.from(code, "utf8"))) {
+      if (existing.includes("\r") && Buffer.from(normalizeLf(existing), "utf8").equals(Buffer.from(code, "utf8"))) {
+        throw new Error(
+          `${path.relative(root, outFile)} has CRLF line endings instead of LF. Ensure .gitattributes (eol=lf) is applied or run npm run build:cli.`,
+        );
+      }
       throw new Error(`${path.relative(root, outFile)} is stale. Run npm run build:cli and commit the updated artifact.`);
     }
     console.log(`OK ${path.relative(root, outFile)} (${bytes} bytes, ${specifiers.length} node:* imports)`);
