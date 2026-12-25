@@ -178,6 +178,13 @@ export class ConnectionsStore {
       .get(connectionId, agentId) as ObservationRow | undefined) ?? null;
   }
 
+  listObservedAgentConnectionIds(agentId: string): string[] {
+    const rows = this.db
+      .prepare("SELECT DISTINCT connection_id FROM agent_observations WHERE agent_id = ?")
+      .all(agentId) as Array<{ connection_id: string }>;
+    return rows.map((row) => row.connection_id);
+  }
+
   clearObservations(connectionId: string): void {
     const run = () => {
       this.db.prepare("DELETE FROM agent_observations WHERE connection_id = ?").run(connectionId);

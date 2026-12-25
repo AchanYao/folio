@@ -27,6 +27,7 @@ import {
   requireTaskAccess,
 } from "./ops.js";
 import { assertToolArgs } from "./mcp-schemas.js";
+import type { DispatchSourceHeaders } from "../../domain/dispatch-env.js";
 import type { StageContextHeaders } from "./stage-attribution.js";
 import { parseConnectionListQuery, presentAgentConnections } from "./connections.js";
 import { queryAgentSchedules, queryAgentTasks, queryAgentTemplates } from "./list-projection.js";
@@ -89,6 +90,7 @@ export async function callTool(
   args: Record<string, unknown>,
   deliveryResponse?: Promise<boolean>,
   contextHeaders?: StageContextHeaders,
+  dispatchSource?: DispatchSourceHeaders,
 ): Promise<unknown> {
   if (name === "reject_stage" && actor.kind === "run") {
     taskIdOf(actor, args);
@@ -324,7 +326,7 @@ export async function callTool(
   }
   if (name === "list_tasks") return queryAgentTasks(opts.store, actor, args, "mcp");
   if (name === "create_task") {
-    const created = await createTaskAndMaybeStart(opts, actor, args);
+    const created = await createTaskAndMaybeStart(opts, actor, args, dispatchSource ? { dispatchSource } : undefined);
     return {
       task: presentTask(created.task),
       started: created.started,
@@ -361,7 +363,7 @@ export async function callTool(
   }
   if (name === "update_task") return { task: presentTask(await updateTask(opts, actor, taskIdOf(actor, args), args)) };
   if (name === "close_task") return presentCloseTaskResult(await opts.engine.closeTask(taskIdOf(actor, args), { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, args));
-  if (name === "start_workflow") return { task: presentTask(await startTask(opts, workflowActorFromAgent(actor), taskIdOf(actor, args), args, { allowCustom: true })) };
+  if (name === "start_workflow") return { task: presentTask(await startTask(opts, workflowActorFromAgent(actor), taskIdOf(actor, args), args, { allowCustom: true, ...(dispatchSource ? { dispatchSource } : {}) })) };
   if (name === "attach_session") {
     const input = parseAttachSessionBody(args);
     return presentAttachSession(await opts.engine.attachExternalSession(

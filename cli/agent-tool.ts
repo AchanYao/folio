@@ -3,6 +3,7 @@ import {
   CONFIG_HELP_DETAILS,
   bearerToken,
   createGuardedDeps,
+  dispatchSourceHeaders,
   httpError,
   loadConfig,
   redact,
@@ -48,6 +49,7 @@ const HELP = `用法:
   无守护进程的单次 HTTP MCP 调用入口，直连 POST <baseUrl>/api/agent/v1/mcp。
   call 省略 <jsonArgs> 时：非 TTY 从 stdin 读取 UTF-8 JSON 对象；TTY 默认 {}。
   call 每次现场读取 FOLIO_TASK_ID / FOLIO_STAGE_RUN_ID 并按非空值附带 x-folio-task-id / x-folio-stage-run-id 请求头；不会修改 args.taskId。
+  call（非 folio_run_ 令牌）还会现场读取合法 PASEO_AGENT_ID 并附带 x-folio-source-agent-id 请求头，供自动探测默认分发优先落位来源宿主机。
 
 ${CONFIG_HELP_DETAILS}
 `;
@@ -235,7 +237,9 @@ async function callRemoteTool(
   toolName: string,
   args: Record<string, unknown>,
 ): Promise<number> {
-  const contextHeaders = config.token.startsWith("folio_run_") ? {} : stageContextHeaders(deps.env);
+  const contextHeaders = config.token.startsWith("folio_run_")
+    ? {}
+    : { ...stageContextHeaders(deps.env), ...dispatchSourceHeaders(deps.env) };
   const response = await rpcPost(deps, config, {
     jsonrpc: "2.0",
     id: 1,

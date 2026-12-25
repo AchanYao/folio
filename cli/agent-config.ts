@@ -1,6 +1,11 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { FOLIO_CONTEXT_RUN_HEADER, FOLIO_CONTEXT_TASK_HEADER } from "../shared/dto/common.js";
+import {
+  FOLIO_CONTEXT_RUN_HEADER,
+  FOLIO_CONTEXT_TASK_HEADER,
+  FOLIO_SOURCE_AGENT_HEADER,
+  normalizeSourceHeader,
+} from "../shared/dto/common.js";
 import {
   attachmentEnvBaseUrl,
   attachmentEnvToken,
@@ -163,6 +168,11 @@ export function stageContextHeaders(env: Readonly<Record<string, string | undefi
   if (taskId) headers[FOLIO_CONTEXT_TASK_HEADER] = taskId;
   if (runId) headers[FOLIO_CONTEXT_RUN_HEADER] = runId;
   return headers;
+}
+
+export function dispatchSourceHeaders(env: Readonly<Record<string, string | undefined>>): Record<string, string> {
+  const agentId = normalizeSourceHeader(env.PASEO_AGENT_ID);
+  return agentId ? { [FOLIO_SOURCE_AGENT_HEADER]: agentId } : {};
 }
 
 export function httpError(status: number, text: string, token: string): string {

@@ -12,6 +12,19 @@ import { pipeline } from "node:stream/promises";
 /** Request headers carrying per-call stage session context for admin tokens. */
 var FOLIO_CONTEXT_TASK_HEADER = "x-folio-task-id";
 var FOLIO_CONTEXT_RUN_HEADER = "x-folio-stage-run-id";
+var FOLIO_SOURCE_AGENT_HEADER = "x-folio-source-agent-id";
+var MAX_SOURCE_HEADER_LENGTH = 200;
+/** Trim an optional source-affinity header; drop empty, oversized, or control-character values. */
+function normalizeSourceHeader(value) {
+	if (typeof value !== "string") return void 0;
+	const trimmed = value.trim();
+	if (!trimmed || trimmed.length > MAX_SOURCE_HEADER_LENGTH) return void 0;
+	for (let i = 0; i < trimmed.length; i += 1) {
+		const code = trimmed.charCodeAt(i);
+		if (code <= 31 || code === 127) return void 0;
+	}
+	return trimmed;
+}
 // shared/env-contract.ts
 /**
 * Cross-layer environment aliases and the frozen local default.
@@ -193,6 +206,10 @@ function stageContextHeaders(env) {
 	if (runId) headers[FOLIO_CONTEXT_RUN_HEADER] = runId;
 	return headers;
 }
+function dispatchSourceHeaders(env) {
+	const agentId = normalizeSourceHeader(env.PASEO_AGENT_ID);
+	return agentId ? { [FOLIO_SOURCE_AGENT_HEADER]: agentId } : {};
+}
 function httpError(status, text, token) {
 	let code = "";
 	let message = "";
@@ -310,6 +327,7 @@ var HELP$1 = `用法:
   无守护进程的单次 HTTP MCP 调用入口，直连 POST <baseUrl>/api/agent/v1/mcp。
   call 省略 <jsonArgs> 时：非 TTY 从 stdin 读取 UTF-8 JSON 对象；TTY 默认 {}。
   call 每次现场读取 FOLIO_TASK_ID / FOLIO_STAGE_RUN_ID 并按非空值附带 x-folio-task-id / x-folio-stage-run-id 请求头；不会修改 args.taskId。
+  call（非 folio_run_ 令牌）还会现场读取合法 PASEO_AGENT_ID 并附带 x-folio-source-agent-id 请求头，供自动探测默认分发优先落位来源宿主机。
 
 ${CONFIG_HELP_DETAILS}
 `;
@@ -481,7 +499,10 @@ async function showToolInfo(deps, config, toolName) {
 	return 0;
 }
 async function callRemoteTool(deps, config, toolName, args) {
-	const contextHeaders = config.token.startsWith("folio_run_") ? {} : stageContextHeaders(deps.env);
+	const contextHeaders = config.token.startsWith("folio_run_") ? {} : {
+		...stageContextHeaders(deps.env),
+		...dispatchSourceHeaders(deps.env)
+	};
 	const response = await rpcPost(deps, config, {
 		jsonrpc: "2.0",
 		id: 1,

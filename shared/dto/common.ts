@@ -11,6 +11,24 @@ export const FOLIO_LANGUAGE_HEADER = "x-folio-language";
 export const FOLIO_CONTEXT_TASK_HEADER = "x-folio-task-id";
 export const FOLIO_CONTEXT_RUN_HEADER = "x-folio-stage-run-id";
 
+/** Optional request headers hinting the triggering source host for auto-detect dispatch. */
+export const FOLIO_SOURCE_SERVER_HEADER = "x-folio-source-server-id";
+export const FOLIO_SOURCE_AGENT_HEADER = "x-folio-source-agent-id";
+
+const MAX_SOURCE_HEADER_LENGTH = 200;
+
+/** Trim an optional source-affinity header; drop empty, oversized, or control-character values. */
+export function normalizeSourceHeader(value: string | null | undefined): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > MAX_SOURCE_HEADER_LENGTH) return undefined;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const code = trimmed.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return undefined;
+  }
+  return trimmed;
+}
+
 /** Authenticated JSON and template-share cap. Inbound webhooks use MAX_HOOK_BYTES in server/http-body.ts; raising this must not widen that pre-auth body limit. */
 export const MAX_JSON_BYTES = 1024 * 1024;
 

@@ -100,6 +100,7 @@ printf '{"taskId":"tsk_...","body":"..."}' | folio tool call add_comment
 - 同任务同阶段调用会自动记录所属 `stageRunId`（对已确认同会话复用做归一化），`scope: "stage"` 评论默认绑定该阶段。
 - 跨任务调用（上下文任务与目标 `taskId` 不同）或同任务跨阶段评论（`scope: "stage"` 指向其他阶段）若未显式传入 `stageRunId` 会返回 `400 bad_field`（传 `null` 表示不归属，或传目标任务合法 `stageRunId`；`scope: "stage"` 且 `stageRunId: null` 时须同时显式传 `scopeStageId`）。
 - 未携带阶段上下文头或 `sourceTaskId` / `sourceStageRunId` 的外部调用保持不归属（`stageRunId: null`）。阶段令牌（`folio_run_`）始终忽略上下文头，显式传不匹配的 `stageRunId`、`sourceStageRunId` 或 `sourceTaskId` 返回 `403 forbidden`。
+- **自动探测分发来源宿主机软亲和：** 当默认任务分发处于自动探测模式（未显式设置 `dispatch.config.connectionId`、未在 `modelCandidates` 中绑定宿主机且 `prj_folio_task` 未设 `defaultConnectionId`）时，`POST /api/agent/v1/tasks`（`autoStart: true` 且非 `attachSession`）、`POST /api/agent/v1/tasks/:id/start`、MCP `create_task` 与 `start_workflow` 接受可选的纯请求期请求头 `x-folio-source-server-id`（Paseo 守护进程 `serverId`，优先判定）和 `x-folio-source-agent-id`（Paseo 会话 ID；非 `folio_run_` 令牌下 `folio tool call` 与 stdio MCP 会自动从 `PASEO_AGENT_ID` 透传；空串、超 200 字符或含控制字符的值会被忽略）。当来源宿主机在线、唯一匹配且同时具备安全非 Git 目录（必要时自动创建 `~/.folio/tasks`）与可用模型时，第 0 阶段分发优先落位该宿主机；否则静默回退到现有默认选择规则，绝不阻断建单或启动。人类 Web API、外部事件、`attachSession`、初始化任务及分发完成后的后续业务阶段不受影响。
 
 ## 宿主机 MCP 注入、系统提示词与上下文预算
 

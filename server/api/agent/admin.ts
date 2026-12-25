@@ -9,6 +9,7 @@ import { type FolioStore } from "../../store/index.js";
 import { seedStandardWorkflowTemplate } from "../../store/templates.js";
 import type { TaskRow } from "../../store/tasks.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
+import type { DispatchSourceHeaders } from "../../domain/dispatch-env.js";
 import type { AttachLabelSyncResult } from "../../domain/attach-session.js";
 import type { WorkflowEngine } from "../../domain/workflow/engine.js";
 import { parseAttachSessionBody } from "../shared/attach-session.js";
@@ -195,7 +196,12 @@ export type CreateTaskOutcome = {
   labelSync?: AttachLabelSyncResult;
 };
 
-export async function createTaskAndMaybeStart(opts: AdminOptions, actor: DeskAgentActor, body: Record<string, unknown>): Promise<CreateTaskOutcome> {
+export async function createTaskAndMaybeStart(
+  opts: AdminOptions,
+  actor: DeskAgentActor,
+  body: Record<string, unknown>,
+  options?: { dispatchSource?: DispatchSourceHeaders },
+): Promise<CreateTaskOutcome> {
   assertTaskCreatePermissions(actor, body);
   if (body.autoStart !== undefined && typeof body.autoStart !== "boolean") {
     throw httpError(400, "bad_field", "project.auto_start_boolean");
@@ -239,7 +245,7 @@ export async function createTaskAndMaybeStart(opts: AdminOptions, actor: DeskAge
   const task = createTask(opts.store, actor, body);
   if (body.autoStart !== true) return { task, started: false };
   try {
-    await startTask(opts, workflowActorFromAgent(actor), task.id, body, { allowCustom: true });
+    await startTask(opts, workflowActorFromAgent(actor), task.id, body, { allowCustom: true, ...(options?.dispatchSource ? { dispatchSource: options.dispatchSource } : {}) });
   } catch (error) {
     if (error instanceof HttpError && (error.status === 403 || (custom && (error.status === 400 || error.status === 409)))) {
       opts.store.tasks.deleteTask(task.id);

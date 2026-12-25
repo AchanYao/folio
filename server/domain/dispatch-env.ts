@@ -1,10 +1,26 @@
+import {
+  FOLIO_SOURCE_AGENT_HEADER,
+  FOLIO_SOURCE_SERVER_HEADER,
+  normalizeSourceHeader,
+} from "@shared/dto/common.js";
 import { readDispatchConfig, type DispatchConfig } from "../dispatch-settings.js";
 import type { DispatchModelCandidate, ModelCandidate } from "@shared/dto/connection.js";
 import type { StageEnvGap } from "../stage-env.js";
 import type { FolioStore } from "../store/index.js";
 import { BUILTIN_DISPATCH_PROMPT } from "@shared/dispatch-prompt.js";
 import type { SetupTaskPaseoPort } from "./ports/paseo.js";
+import { resolveServerId } from "./ports/paseo-helpers.js";
 import { resolveTaskEnv, type ResolvedTaskEnv } from "./task-env.js";
+
+export type DispatchSourceHeaders = {
+  serverId?: string;
+  agentId?: string;
+};
+
+export type DispatchEnvPaseoPort = SetupTaskPaseoPort & {
+  liveServerId?(connectionId: string): string | null;
+  cachedAgent?(connectionId: string, agentId: string): { id: string } | null;
+};
 
 export type ResolvedDispatch = {
   config: DispatchConfig;
@@ -12,7 +28,59 @@ export type ResolvedDispatch = {
   gaps: StageEnvGap[];
 };
 
-export async function resolveDispatchEnv(store: FolioStore, bridge: SetupTaskPaseoPort): Promise<ResolvedDispatch> {
+export function extractDispatchSourceHeaders(header: (name: string) => string | undefined): DispatchSourceHeaders | undefined {
+  const serverId = normalizeSourceHeader(header(FOLIO_SOURCE_SERVER_HEADER));
+  const agentId = normalizeSourceHeader(header(FOLIO_SOURCE_AGENT_HEADER));
+  if (!serverId && !agentId) return undefined;
+  return {
+    ...(serverId ? { serverId } : {}),
+    ...(agentId ? { agentId } : {}),
+  };
+}
+
+/**
+ * Resolve an optional soft-affinity source connection purely from local store
+ * and in-memory live state (never performs remote RPC or rejects bad hints).
+ */
+export function resolveDispatchSourceConnectionId(
+  store: FolioStore,
+  bridge: DispatchEnvPaseoPort,
+  source: DispatchSourceHeaders | undefined,
+): string | null {
+  if (!source) return null;
+  const serverId = normalizeSourceHeader(source.serverId);
+  const agentId = normalizeSourceHeader(source.agentId);
+  if (!serverId && !agentId) return null;
+  const connections = store.connections.listConnections();
+  if (serverId) {
+    const matched = connections.filter((conn) => {
+      const stored = resolveServerId(conn);
+      const live = bridge.liveServerId?.(conn.id)?.trim() || null;
+      if (stored !== null && stored !== serverId) return false;
+      if (live !== null && live !== serverId) return false;
+      return stored === serverId || live === serverId;
+    });
+    if (matched.length > 0) {
+      const liveMatched = matched.filter((conn) => bridge.isLive(conn.id));
+      return liveMatched.length === 1 ? liveMatched[0]!.id : null;
+    }
+  }
+  if (!agentId) return null;
+  const liveConnections = connections.filter((conn) => bridge.isLive(conn.id));
+  if (liveConnections.length === 0) return null;
+  const liveIds = new Set(liveConnections.map((conn) => conn.id));
+  const cachedHits = liveConnections.filter((conn) => bridge.cachedAgent?.(conn.id, agentId) != null);
+  if (cachedHits.length === 1) return cachedHits[0]!.id;
+  if (cachedHits.length >= 2) return null;
+  const observedLive = [...new Set(store.connections.listObservedAgentConnectionIds(agentId))].filter((id) => liveIds.has(id));
+  return observedLive.length === 1 ? observedLive[0]! : null;
+}
+
+export async function resolveDispatchEnv(
+  store: FolioStore,
+  bridge: DispatchEnvPaseoPort,
+  options?: { source?: DispatchSourceHeaders },
+): Promise<ResolvedDispatch> {
   const config = readDispatchConfig(store);
   const project = store.tasks.getDefaultProject();
   const connections = store.connections.listConnections();
@@ -32,6 +100,7 @@ export async function resolveDispatchEnv(store: FolioStore, bridge: SetupTaskPas
       selected = config.modelCandidates.filter((candidate) => !candidate.connectionId);
     }
   }
+  const preferredConnectionId = requestedConnectionId ? null : resolveDispatchSourceConnectionId(store, bridge, options?.source);
   const explicitModels: ModelCandidate[] = selected.map((candidate) => ({
     provider: candidate.provider,
     modeId: candidate.modeId ?? null,
@@ -41,6 +110,7 @@ export async function resolveDispatchEnv(store: FolioStore, bridge: SetupTaskPas
     ...(requestedConnectionId ? { connectionId: requestedConnectionId } : {}),
     ...(config.cwd.trim() ? { cwd: config.cwd } : {}),
     ...(explicitModels.length > 0 ? { modelCandidates: explicitModels } : {}),
+    ...(preferredConnectionId ? { preferredConnectionId } : {}),
   });
   const gaps: StageEnvGap[] = [];
   if (!env.connectionId) gaps.push("connection");

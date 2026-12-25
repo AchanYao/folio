@@ -5,6 +5,7 @@ import { renderError } from "@shared/errors.js";
 import type { FolioActor, FolioVariables } from "../../actors.js";
 import type { AdminOptions } from "./admin.js";
 import { callTool } from "./mcp-handlers.js";
+import { extractDispatchSourceHeaders } from "../../domain/dispatch-env.js";
 import { extractStageContextHeaders } from "./stage-attribution.js";
 import { adminDispatchAllowed, runDispatchAllowed } from "./dispatch-access.js";
 import { assertMcpToolEntryAuthorized, canListMcpTool } from "./permissions.js";
@@ -194,6 +195,7 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
             }
           }
           const contextHeaders = extractStageContextHeaders((headerName) => c.req.header(headerName));
+          const dispatchSource = actor.kind === "agent" ? extractDispatchSourceHeaders((headerName) => c.req.header(headerName)) : undefined;
           try {
             const payload = await callTool(
               opts,
@@ -202,6 +204,7 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
               args,
               name === "deliver_stage" || name === "dispatch_task" ? responseFinished(c.env) : undefined,
               contextHeaders,
+              dispatchSource,
             );
             outcome = "ok";
             return c.json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(payload) }] } });

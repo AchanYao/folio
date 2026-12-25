@@ -1,4 +1,9 @@
-import { FOLIO_CONTEXT_RUN_HEADER, FOLIO_CONTEXT_TASK_HEADER } from "../shared/dto/common.js";
+import {
+  FOLIO_CONTEXT_RUN_HEADER,
+  FOLIO_CONTEXT_TASK_HEADER,
+  FOLIO_SOURCE_AGENT_HEADER,
+  normalizeSourceHeader,
+} from "../shared/dto/common.js";
 import { legacyCliBaseUrl, legacyCliEnvWarning, legacyCliToken, trimmedEnv, type EnvSource } from "../shared/env-contract.js";
 
 export type ToolEnv = {
@@ -6,6 +11,7 @@ export type ToolEnv = {
   token: string;
   stageTaskId?: string;
   stageRunId?: string;
+  sourceAgentId?: string;
   fetchImpl?: typeof fetch;
   warn?: (message: string) => void;
 };
@@ -94,6 +100,7 @@ export function toolEnvFromProcess(source: EnvSource = process.env): ToolEnv {
     token: legacyCliToken(source),
     stageTaskId: trimmedEnv(source, ["FOLIO_TASK_ID"]),
     stageRunId: trimmedEnv(source, ["FOLIO_STAGE_RUN_ID"]),
+    sourceAgentId: normalizeSourceHeader(source.PASEO_AGENT_ID),
   };
 }
 
@@ -206,8 +213,10 @@ async function api(env: ToolEnv, method: string, pathname: string, body?: unknow
   if (pathname === "/api/agent/v1/mcp" && !env.token.startsWith("folio_run_")) {
     const taskId = env.stageTaskId?.trim();
     const runId = env.stageRunId?.trim();
+    const sourceAgentId = normalizeSourceHeader(env.sourceAgentId);
     if (taskId) stageHeaders[FOLIO_CONTEXT_TASK_HEADER] = taskId;
     if (runId) stageHeaders[FOLIO_CONTEXT_RUN_HEADER] = runId;
+    if (sourceAgentId) stageHeaders[FOLIO_SOURCE_AGENT_HEADER] = sourceAgentId;
   }
   let response: Response;
   try {

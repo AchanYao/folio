@@ -16,7 +16,7 @@ import type { WorkflowPaseoPort } from "../ports/paseo.js";
 import { performArchiveUnmanagedAgent, type ArchiveUnmanagedAgentResult } from "../unmanaged-archive.js";
 import { ensureSetupTaskEnvironment } from "../setup-task.js";
 import { readDispatchConfig } from "../../dispatch-settings.js";
-import { dispatchPromptOf, resolveDispatchEnv, type ResolvedDispatch } from "../dispatch-env.js";
+import { dispatchPromptOf, resolveDispatchEnv, type DispatchSourceHeaders, type ResolvedDispatch } from "../dispatch-env.js";
 import { resolveDirectStart, resolveProjectDirectRunCandidates, startDirectRunWorkflow } from "../project-direct-run.js";
 import { assertTaskNotClosed, isTaskClosed } from "../task-closure.js";
 import { attachInboxReconciler, reconcileAllInboxNotifications } from "../inbox-reconcile.js";
@@ -275,7 +275,7 @@ export class WorkflowEngine {
     return readDispatchConfig(this.store).enabled;
   }
 
-  async startWorkflow(taskId: string, actor: WorkflowActor, options?: { templateId?: string | null; deferRemote?: boolean; worktree?: StartWorktree; custom?: StartCustomization | null }): Promise<void> {
+  async startWorkflow(taskId: string, actor: WorkflowActor, options?: { templateId?: string | null; deferRemote?: boolean; worktree?: StartWorktree; custom?: StartCustomization | null; dispatchSource?: DispatchSourceHeaders }): Promise<void> {
     if (actor.stageRunId || (actor.kind === "agent" && !actor.allowWorkflowAdmin)) {
       throw httpError(403, "forbidden", "workflow.start_token_forbidden");
     }
@@ -286,7 +286,7 @@ export class WorkflowEngine {
     const needsDispatchEnv = !preHasSnapshot
       && this.dispatchSelected(preTask, preHasSnapshot, options?.templateId, preCustom)
       && preTask?.workflow_state === "idle";
-    const resolvedDispatch = needsDispatchEnv ? await resolveDispatchEnv(this.store, this.bridge) : null;
+    const resolvedDispatch = needsDispatchEnv ? await resolveDispatchEnv(this.store, this.bridge, options?.dispatchSource ? { source: options.dispatchSource } : undefined) : null;
     const resolvedDirect = await resolveDirectStart(this.store, this.bridge, preTask, {
       hasSnapshot: preHasSnapshot, hasCustom: Boolean(preCustom), hasTemplateOverride: Boolean(options?.templateId), dispatchPending: needsDispatchEnv,
     });

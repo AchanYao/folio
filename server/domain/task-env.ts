@@ -203,16 +203,20 @@ export async function resolveTaskEnv(
   store: FolioStore,
   bridge: SetupTaskPaseoPort,
   project: ProjectRow | null,
-  explicit: { connectionId?: string; cwd?: string; modelCandidates?: ModelCandidate[] },
+  explicit: { connectionId?: string; cwd?: string; modelCandidates?: ModelCandidate[]; preferredConnectionId?: string | null },
 ): Promise<ResolvedTaskEnv> {
   const connections = store.connections.listConnections();
   const explicitId = explicit.connectionId?.trim() || "";
   const fallbackId = project?.default_connection_id?.trim() || "";
   const fallbackExists = Boolean(fallbackId && connections.some((item) => item.id === fallbackId));
   const locked = Boolean(explicitId || fallbackExists);
+  const preferredRaw = explicit.preferredConnectionId?.trim() || "";
+  const preferredLiveId = !locked && preferredRaw && connections.some((item) => item.id === preferredRaw) && bridge.isLive(preferredRaw)
+    ? preferredRaw
+    : null;
   const provisionalId = locked
     ? (explicitId ? (connections.some((item) => item.id === explicitId) ? explicitId : null) : fallbackId)
-    : (connections.find((item) => bridge.isLive(item.id))?.id ?? connections[0]?.id ?? null);
+    : (preferredLiveId ?? connections.find((item) => bridge.isLive(item.id))?.id ?? connections[0]?.id ?? null);
   const explicitModels = explicit.modelCandidates ?? [];
   const projectDefaultCwd = (project?.default_cwd ?? "").trim();
   const compatibleProjectCwd = projectDefaultCwd
@@ -248,9 +252,35 @@ export async function resolveTaskEnv(
       catalog = stored;
       profiles = stored?.profiles;
     } else {
+      const resolveHostCandidates = (id: string, fetchedItem: PaseoCatalog | null) => {
+        const fresh = store.connections.getModelCatalog(id);
+        const hostCatalog = fresh ?? fetchedItem;
+        const hostProfiles = fresh?.profiles ?? fetchedItem?.profiles;
+        return explicitModels.length > 0 ? explicitModels : resolveAutoModelCandidates(hostProfiles, hostCatalog);
+      };
+      let preferredFallback: ResolvedTaskEnv | null = null;
+      let remaining = online;
+      if (preferredLiveId) {
+        let item: PaseoCatalog | null;
+        try {
+          item = await bridge.listCatalog(preferredLiveId);
+        } catch {
+          item = null;
+        }
+        const preferredCwd = await resolveSingleHostCwd(store, bridge, preferredLiveId, project, item?.projects ?? []);
+        const preferredCandidates = resolveHostCandidates(preferredLiveId, item);
+        if (preferredCwd && preferredCandidates.length > 0) {
+          return { connectionId: preferredLiveId, cwd: preferredCwd, candidates: preferredCandidates };
+        }
+        preferredFallback = { connectionId: preferredLiveId, cwd: preferredCwd || null, candidates: preferredCandidates };
+        remaining = online.filter((conn) => conn.id !== preferredLiveId);
+      }
+      if (remaining.length === 0 && preferredFallback) {
+        return preferredFallback;
+      }
       const catalogs = new Map<string, PaseoCatalog | null>();
       let chosen: { id: string; cwd: string | null; fetched: PaseoCatalog | null } | null = null;
-      for (const connection of online) {
+      for (const connection of remaining) {
         let item: PaseoCatalog | null;
         try {
           item = await bridge.listCatalog(connection.id);
@@ -265,7 +295,7 @@ export async function resolveTaskEnv(
         }
       }
       if (!chosen && typeof bridge.ensureDefaultTaskDirectory === "function") {
-        for (const connection of online) {
+        for (const connection of remaining) {
           let ensured: string | null;
           try {
             ensured = await bridge.ensureDefaultTaskDirectory(connection.id);
@@ -280,7 +310,7 @@ export async function resolveTaskEnv(
       }
       if (!chosen) {
         let best: { id: string; cwd: string; tier: number; fetched: PaseoCatalog | null } | null = null;
-        for (const connection of online) {
+        for (const connection of remaining) {
           const item = catalogs.get(connection.id) ?? null;
           const candidate = bestSafeDirectory(store, connection.id, item?.projects ?? []);
           if (candidate && (!best || candidate.tier < best.tier)) {
@@ -289,7 +319,7 @@ export async function resolveTaskEnv(
         }
         chosen = best
           ? { id: best.id, cwd: best.cwd, fetched: best.fetched }
-          : { id: online[0]!.id, cwd: null, fetched: catalogs.get(online[0]!.id) ?? null };
+          : { id: remaining[0]!.id, cwd: null, fetched: catalogs.get(remaining[0]!.id) ?? null };
       }
       connectionId = chosen.id;
       cwd = chosen.cwd;
@@ -297,6 +327,13 @@ export async function resolveTaskEnv(
       const fresh = store.connections.getModelCatalog(connectionId);
       catalog = fresh ?? fetched;
       profiles = fresh?.profiles ?? fetched?.profiles;
+      const otherCandidates = explicitModels.length > 0 ? explicitModels : resolveAutoModelCandidates(profiles, catalog);
+      if (preferredFallback && (!cwd || otherCandidates.length === 0)) {
+        const gaps = (item: ResolvedTaskEnv) => (item.cwd ? 0 : 1) + (item.candidates.length > 0 ? 0 : 1);
+        const other: ResolvedTaskEnv = { connectionId, cwd: cwd || null, candidates: otherCandidates };
+        return gaps(preferredFallback) < gaps(other) ? preferredFallback : other;
+      }
+      return { connectionId, cwd: cwd || null, candidates: otherCandidates };
     }
   }
   const candidates = explicitModels.length > 0 ? explicitModels : resolveAutoModelCandidates(profiles, catalog);

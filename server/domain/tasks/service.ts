@@ -13,6 +13,7 @@ import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "..
 import { parseStartCustomization } from "../../workflow-patch-parse.js";
 import { assertTaskNotClosed } from "../task-closure.js";
 import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
+import type { DispatchSourceHeaders } from "../dispatch-env.js";
 import type { StartCustomization } from "../task-workflow.js";
 import { optionalTaskTemplateId, taskTemplatePreference, taskTemplatePreferencePatch } from "../templates/preference.js";
 import { buildTaskRow } from "./factory.js";
@@ -49,6 +50,7 @@ type TaskWriteEngine = {
       deferRemote?: boolean;
       worktree?: StartWorktree;
       custom?: StartCustomization | null;
+      dispatchSource?: DispatchSourceHeaders;
     },
   ): Promise<void>;
 };
@@ -275,7 +277,7 @@ export async function startTask(
   actor: TaskStartActor,
   taskId: string,
   body: Record<string, unknown> = {},
-  options?: { allowCustom?: boolean },
+  options?: { allowCustom?: boolean; dispatchSource?: DispatchSourceHeaders },
 ): Promise<TaskRow> {
   const task = requireTask(deps.store, taskId);
   await deps.engine.startWorkflow(task.id, actor, {
@@ -283,6 +285,7 @@ export async function startTask(
     deferRemote: true,
     worktree: startWorktreeFromBody(body),
     ...(options?.allowCustom ? { custom: parseStartCustomization(body) } : {}),
+    ...(options?.dispatchSource ? { dispatchSource: options.dispatchSource } : {}),
   });
   return deps.store.tasks.getTask(task.id) ?? task;
 }
