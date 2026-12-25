@@ -37,6 +37,10 @@ export const templateErrors = {
   "template.yaml_single_document": { zh: "YAML 只能包含一个文档。", en: "YAML can contain only one document." },
   "template.yaml_empty": { zh: "YAML 文档是空的。", en: "The YAML document is empty." },
   "template.yaml_unexportable": { zh: "模板含有无法导出的值。", en: "The template contains a value that cannot be exported." },
+  "template.yaml_parse_located": { zh: "YAML 第 {line} 行第 {column} 列：{detail}", en: "YAML line {line}, column {column}: {detail}" },
+  "template.yaml_parse_failed": { zh: "YAML {detail}", en: "YAML {detail}" },
+  "template.yaml_unparseable_located": { zh: "YAML 第 {line} 行第 {column} 列：无法解析。", en: "YAML line {line}, column {column}: could not parse." },
+  "template.yaml_unparseable": { zh: "YAML 无法解析。", en: "YAML could not be parsed." },
 
   // Stage configuration.
   "stage_config.stages_required": { zh: "阶段需要是非空列表。", en: "Stages must be a non-empty list." },

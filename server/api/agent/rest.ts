@@ -57,6 +57,7 @@ import {
 import { hashToken, newId } from "../../crypto.js";
 import type { FolioStore } from "../../store/index.js";
 import { HttpError, httpError } from "../../errors.js";
+import { AGENT_LANGUAGE } from "../../i18n.js";
 import { artifactHref, text } from "../../http/validate.js";
 import { explainedToHttpError, readExplained } from "../../paseo/explain.js";
 import { readJsonObject } from "../../http-body.js";
@@ -697,6 +698,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
       if (plan.autoStart) requireTokenPermissions(actor, "events:ingest", "workflow:write");
       return { redactTask: !actor.permissionSet.has("tasks:read") };
     },
+    dryRunLanguage: () => ({ language: AGENT_LANGUAGE.language, includeTranslations: false }),
   });
   mountModelSwitchRoutes(app, "/api/agent/v1/model-switch", { store: opts.store, secrets: () => opts.bridge.knownSecrets() }, (c) => {
     const actor = requireAdmin(c);

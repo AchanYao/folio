@@ -11,6 +11,7 @@ import {
   type IngestResult,
 } from "../../domain/events.js";
 import { HttpError, httpError } from "../../errors.js";
+import { LEGACY_LANGUAGE } from "../../i18n.js";
 import { getEventAdapter } from "../../events/adapters.js";
 import { MAX_HOOK_BYTES, readBoundedBody } from "../../http-body.js";
 import type { WebhookInboundOutcome } from "../../observability/index.js";
@@ -40,7 +41,12 @@ function bearerOk(secret: string, header: string | undefined): boolean {
 export function mountHumanEventApi(app: Hono<AppEnv>, opts: EventApiOptions): void {
   mountEventRoutes(app, "/api", opts, (c) => {
     requireHuman(c, opts.store);
-  }, true);
+  }, true, {
+    dryRunLanguage: (c) => {
+      const req = c.get("requestLanguage") ?? LEGACY_LANGUAGE;
+      return req.explicit ? { language: req.language, includeTranslations: true } : undefined;
+    },
+  });
 
   // Inbound webhooks authenticate with the per-source secret, not the human session.
   app.post("/api/hooks/events/:sourceId", async (c) => {

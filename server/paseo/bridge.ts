@@ -3,15 +3,13 @@ import { deriveLiveness, type SnapshotFreshness } from "@shared/liveness.js";
 import type { HostSchedulesDto, ScheduleDetailDto, ScheduleRunDto, ScheduleSummaryDto } from "@shared/dto/schedules.js";
 import type { AgentActivityPreviewDto, NormalizedAgent } from "@shared/dto/connection.js";
 import type { FolioStore } from "../store/index.js";
-import { renderError } from "@shared/errors.js";
 import { HttpError, httpError } from "../errors.js";
 import type { ConnectionSecrets } from "../secrets.js";
 import { redactSensitiveText } from "../redact.js";
 import { adoptExplainedHint, explainConnectError, explainScheduleError, explainedError, explainedToHttpError, isScheduleCapabilityFailure, isScheduleProtocolMismatch, isScheduleTimeout, readExplained, rewriteExplained, scrubExplained, setCompatWarningError, type ExplainedError } from "./explain.js";
-import { AGENT_LANGUAGE, explainedErrorBody } from "../i18n.js";
 import { completeCatalogProjects, type BranchSuggestions, type DeskConnectionState, type DeskSession, type OpenConfig, openLiveSession } from "./official.js";
 import { liveSessionDefaultTaskDirectory } from "./default-task-dir.js";
-import type { ScheduleCreateInput, ScheduleRecordRaw, ScheduleUpdateInput } from "./schedule-session.js";
+import { formatHostScheduleFailure, hostScheduleCatalogError, type ScheduleCreateInput, type ScheduleRecordRaw, type ScheduleUpdateInput } from "./schedule-session.js";
 import { presentRun, presentSchedule, presentSummary } from "./schedule-view.js";
 import { relayPlace } from "./target.js";
 import { DEFAULT_OBSERVATION_FLUSH_MS, latestObservedAt, ObservationSync, redactAgentSnapshot } from "./observation-sync.js";
@@ -640,19 +638,21 @@ export class PaseoBridge implements PaseoPort {
     return Object.assign(new Error(explained.message), { explained, code: explained.code });
   }
 
-  async listAllSchedules(connectionId?: string, language: "zh" | "en" = "zh"): Promise<HostSchedulesDto[]> {
+  async listAllSchedules(connectionId?: string, language: "zh" | "en" = "zh", includeTranslations = false): Promise<HostSchedulesDto[]> {
     const connections = this.store.connections.listConnections().filter((item) => !connectionId || item.id === connectionId);
     return Promise.all(connections.map(async (connection) => {
       if (!this.isLive(connection.id)) {
-        return { connectionId: connection.id, connectionName: connection.name, online: false, error: renderError("connection.not_live", language), schedules: [] };
+        return { connectionId: connection.id, connectionName: connection.name, online: false, ...hostScheduleCatalogError("connection.not_live", language, includeTranslations), schedules: [] };
       }
       try {
         const schedules = await this.listSchedulesBounded(this.requireLive(connection.id));
         return { connectionId: connection.id, connectionName: connection.name, online: true, error: null, schedules: schedules.map((item) => this.scheduleSummary(connection.id, connection.name, item)) };
       } catch (error) {
-        if (isListTimeout(error)) return { connectionId: connection.id, connectionName: connection.name, online: false, error: renderError("host.schedules_timeout", language), schedules: [] };
-        const code = this.readCode(error);
-        return { connectionId: connection.id, connectionName: connection.name, online: false, error: code === "not_live" ? renderError("connection.not_live", language) : this.scheduleFailureText(error, language), schedules: [] };
+        if (isListTimeout(error)) return { connectionId: connection.id, connectionName: connection.name, online: false, ...hostScheduleCatalogError("host.schedules_timeout", language, includeTranslations), schedules: [] };
+        const failure = this.readCode(error) === "not_live"
+          ? hostScheduleCatalogError("connection.not_live", language, includeTranslations)
+          : formatHostScheduleFailure(error, language, includeTranslations, this.knownSecrets());
+        return { connectionId: connection.id, connectionName: connection.name, online: false, ...failure, schedules: [] };
       }
     }));
   }
@@ -989,15 +989,6 @@ export class PaseoBridge implements PaseoPort {
     const safe = redactSensitiveText(error instanceof Error ? error.message : "", this.knownSecrets());
     if (!safe) return httpError(502, "paseo_unavailable", "host.schedule_operation_failed");
     return new HttpError(502, "paseo_unavailable", safe);
-  }
-
-  private scheduleFailureText(error: unknown, language: "zh" | "en" = "zh"): string {
-    const attached = readExplained(error);
-    if (attached || isScheduleCapabilityFailure(error) || isScheduleProtocolMismatch(error)) {
-      const cleaned = this.cleanScheduleError(attached ?? explainScheduleError(error));
-      return language === "en" ? explainedErrorBody(cleaned, AGENT_LANGUAGE).message : cleaned.message;
-    }
-    return redactSensitiveText(error instanceof Error ? error.message : renderError("host.schedule_read_failed", language), this.knownSecrets());
   }
 
   private cleanScheduleError(error: ExplainedError): ExplainedError {

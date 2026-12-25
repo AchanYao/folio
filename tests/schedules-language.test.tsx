@@ -68,6 +68,7 @@ it("renders an empty offline schedule list in English and switches the copy in p
     if (url === "/api/schedules") {
       return { hosts: [
         { connectionId: "off", connectionName: "Offline host", online: false, error: null, schedules: [] },
+        { connectionId: "diag", connectionName: "Diag host", online: false, error: "The host is not connected.", errorByLanguage: { "zh-CN": "宿主机当前未连接。", en: "The host is not connected." }, schedules: [] },
         { connectionId: "raw", connectionName: "Raw host", online: false, error: raw, schedules: [] },
       ] };
     }
@@ -78,6 +79,7 @@ it("renders an empty offline schedule list in English and switches the copy in p
   expect(button("Refresh")).toBeDefined();
   expect(button("+ New schedule")).toBeDefined();
   expect(text()).toContain("Offline host: Could not load the schedule list.");
+  expect(text()).toContain("Diag host: The host is not connected.");
   expect(text()).toContain(`Raw host: ${raw}`);
   expect(text()).toContain("No schedules to show. The host above did not return a list, which does not mean there are no schedules.");
   expect(text()).toContain("Select a schedule to view its configuration and run log.");
@@ -87,6 +89,7 @@ it("renders an empty offline schedule list in English and switches the copy in p
   expect(text()).toContain("定时任务");
   expect(button("刷新")).toBeDefined();
   expect(text()).toContain("Offline host：未能读取定时任务列表。");
+  expect(text()).toContain("Diag host：宿主机当前未连接。");
   expect(text()).toContain(`Raw host：${raw}`);
   expect(text()).toContain("上方宿主机未能返回列表，不代表没有定时任务。");
   expect(text()).not.toContain("还没有定时任务。");
@@ -124,6 +127,8 @@ it("renders schedule details, logs, and MCP fields in English, then in Chinese",
   await click(document.querySelector<HTMLButtonElement>("[data-schedule-id]") ?? undefined);
   const text = () => document.body.textContent ?? "";
   expect(text()).toContain("Configuration");
+  expect(text()).toContain("Prompt");
+  expect(text()).not.toContain("提示词 (Prompt)");
   expect(text()).toContain("New session · omp/grok · mode full · thinking high · /work/app · worktree · archive Yes");
   expect(text()).toContain("Limit");
   expect(text()).toContain("3 · Expires None");
@@ -142,6 +147,7 @@ it("renders schedule details, logs, and MCP fields in English, then in Chinese",
   expect(text()).toContain("Task created · Backlog · Follow-up");
   expect(button("Open task")).toBeDefined();
   await choose("zh-CN");
+  expect(text()).toContain("提示词 (Prompt)");
   expect(text()).toContain("新建会话 · omp/grok · 模式 full · 思考档 high · /work/app · worktree · 归档 是");
   expect(text()).toContain("3 · 过期 无");
   expect(text()).toContain("尚未运行");

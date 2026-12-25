@@ -103,5 +103,6 @@ export type HostSchedulesDto = {
   connectionName: string;
   online: boolean;
   error: string | null;
+  errorByLanguage?: { "zh-CN": string; en: string };
   schedules: ScheduleSummaryDto[];
 };

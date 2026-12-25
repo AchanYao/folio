@@ -5,6 +5,7 @@ import { buildTaskRow } from "../../domain/tasks/factory.js";
 import { MAX_JSON_BYTES } from "@shared/dto/common.js";
 import { readJsonObject } from "../../http-body.js";
 import { optionalText, text } from "../../http/validate.js";
+import { LEGACY_LANGUAGE } from "../../i18n.js";
 import type { PaseoBridge } from "../../paseo/bridge.js";
 import { attachImportedTasks, confirmScheduleRunTask, previewScheduleRunTask } from "../../paseo/schedule-import.js";
 import type { ScheduleCreateInput, ScheduleUpdateInput } from "../../paseo/schedule-session.js";
@@ -25,7 +26,9 @@ export function mountHumanSchedulesApi(
     requireHuman(c, opts.store);
     const connectionId = empty(c.req.query("connectionId"));
     if (connectionId && !opts.store.connections.getConnection(connectionId)) throw httpError(404, "not_found", "connection.not_found");
-    return c.json({ hosts: await opts.bridge.listAllSchedules(connectionId) });
+    const reqLang = c.get("requestLanguage") ?? LEGACY_LANGUAGE;
+    const lang = reqLang.language === "en" ? "en" : "zh";
+    return c.json({ hosts: await opts.bridge.listAllSchedules(connectionId, lang, reqLang.explicit) });
   });
 
   app.get("/api/connections/:id/schedules", async (c) => {

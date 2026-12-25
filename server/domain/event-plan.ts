@@ -1,3 +1,4 @@
+import type { FolioLanguage } from "@shared/dto/common.js";
 import type { RoutingRule } from "@shared/dto/events.js";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import type { EventDryRun, EventRunOutcome } from "@shared/event-run-summary.js";
@@ -183,7 +184,7 @@ export function planInboundEvent(
   try {
     preference = taskTemplatePreference(store, specifiedTemplate);
   } catch (error) {
-    if (error instanceof HttpError) return { ...matched, kind: "error", error: error.message, errorKey: error.errorKey ?? null, errorCode: "bad_template" };
+    if (error instanceof HttpError) return { ...matched, kind: "error", error: error.message, errorKey: error.errorKey ?? null, errorParams: error.errorParams ?? null, errorCode: "bad_template" };
     throw error;
   }
   const dispatchPending = projectId === DEFAULT_PROJECT_ID && dispatchOn && preference === null && !project.default_template_id;
@@ -197,12 +198,24 @@ function projectMissing(matched: Omit<InboundPlan, "kind">): InboundPlan {
   return { ...matched, kind: "error", error: renderError("event.target_project_missing", "zh"), errorKey: "event.target_project_missing", errorCode: "bad_project" };
 }
 
-export function dryRunFromPlan(plan: InboundPlan): EventDryRun {
+export function dryRunFromPlan(
+  plan: InboundPlan,
+  language?: FolioLanguage,
+  options?: { includeTranslations?: boolean },
+): EventDryRun {
   const outcome = dryOutcome(plan);
   const autoStart = plan.kind === "create"
     ? plan.predictedStart === "pending" ? "start" : plan.predictedStart === "skipped_no_template" ? "skip_no_template" : "not_requested"
     : "not_requested";
   const templateId = plan.kind === "create" ? plan.preference ?? plan.specifiedTemplate ?? plan.projectDefaultTemplateId : plan.preference;
+  const activeLanguage: FolioLanguage = language ?? "zh-CN";
+  const includeTranslations = Boolean(options?.includeTranslations);
+  const errorZh = renderPlanError(plan, "zh-CN");
+  const errorEn = renderPlanError(plan, "en");
+  const summaryZh = drySummary(plan, outcome, autoStart, "zh-CN", errorZh);
+  const summaryEn = drySummary(plan, outcome, autoStart, "en", errorEn);
+  const error = activeLanguage === "en" ? errorEn : errorZh;
+  const summaryText = activeLanguage === "en" ? summaryEn : summaryZh;
   return {
     dryRun: true,
     deduplicated: plan.kind === "dedup",
@@ -213,9 +226,20 @@ export function dryRunFromPlan(plan: InboundPlan): EventDryRun {
     templateId: templateId ?? null,
     targetTaskId: plan.targetTaskId,
     autoStart,
-    error: plan.error,
-    summaryText: drySummary(plan, outcome, autoStart),
+    error,
+    ...(includeTranslations && errorZh !== null && errorEn !== null
+      ? { errorByLanguage: { "zh-CN": errorZh, en: errorEn } }
+      : {}),
+    summaryText,
+    ...(includeTranslations
+      ? { summaryTextByLanguage: { "zh-CN": summaryZh, en: summaryEn } }
+      : {}),
   };
+}
+
+function renderPlanError(plan: InboundPlan, language: FolioLanguage): string | null {
+  if (plan.errorKey) return renderError(plan.errorKey, language === "en" ? "en" : "zh", plan.errorParams ?? undefined);
+  return plan.error;
 }
 
 function dryOutcome(plan: InboundPlan): EventRunOutcome {
@@ -226,12 +250,31 @@ function dryOutcome(plan: InboundPlan): EventRunOutcome {
   return "created_task";
 }
 
-function drySummary(plan: InboundPlan, outcome: EventRunOutcome, autoStart: EventDryRun["autoStart"]): string {
+function drySummary(
+  plan: InboundPlan,
+  outcome: EventRunOutcome,
+  autoStart: EventDryRun["autoStart"],
+  language: FolioLanguage,
+  errorText: string | null,
+): string {
+  if (language === "en") {
+    const rule = plan.matchedRuleIndex == null
+      ? `No routing rule matched; using default policy (${plan.action ?? "create_or_update"})`
+      : `Matched rule ${plan.matchedRuleIndex + 1} (${plan.action})`;
+    if (outcome === "deduplicated") return `Would deduplicate: delivery ID already processed. ${rule}. No task, comment, or workflow run would be created.`;
+    if (outcome === "error") return `Would not write: ${(errorText ?? "Unable to process").replace(/[.。]$/, "")}. ${rule}.`;
+    if (outcome === "ignored") return `Would ignore: ${rule}. No task or comment would be created.`;
+    if (outcome === "appended_comment") return `Would append a comment to existing task ${plan.targetTaskId} instead of creating a new task. ${rule}.`;
+    const start = autoStart === "start" ? "Would start the workflow automatically" : autoStart === "skip_no_template" ? "Would not start the workflow (no template available)" : "Would not start the workflow automatically";
+    const template = plan.preference ?? plan.projectDefaultTemplateId;
+    const mode = plan.startMode === "template" ? `template ${template}` : plan.startMode === "dispatch" ? "auto-dispatch" : plan.startMode === "direct" ? "direct run without a template (using project default runtime)" : "no template specified";
+    return `Would create a task. Project ${plan.projectId}, ${mode}. ${start}. ${rule}.`;
+  }
   const rule = plan.matchedRuleIndex == null
     ? `未命中路由规则，使用默认策略（${plan.action ?? "create_or_update"}）`
     : `命中规则 ${plan.matchedRuleIndex + 1}（${plan.action}）`;
   if (outcome === "deduplicated") return `会去重：投递号已处理。${rule}。不会创建任务、评论或启动流程。`;
-  if (outcome === "error") return `不会写入：${(plan.error ?? "无法处理").replace(/。$/, "")}。${rule}。`;
+  if (outcome === "error") return `不会写入：${(errorText ?? "无法处理").replace(/。$/, "")}。${rule}。`;
   if (outcome === "ignored") return `会忽略：${rule}。不会创建任务或评论。`;
   if (outcome === "appended_comment") return `会向已有任务 ${plan.targetTaskId} 追加评论，不新建任务。${rule}。`;
   const start = autoStart === "start" ? "会自动启动流程" : autoStart === "skip_no_template" ? "不会启动流程（没有可用模板）" : "不会自动启动流程";

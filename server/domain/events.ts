@@ -1,3 +1,4 @@
+import type { FolioLanguage } from "@shared/dto/common.js";
 import { buildEventRunSummary, type EventRunSummary } from "@shared/event-run-summary.js";
 import { newId } from "../crypto.js";
 import type { FolioStore } from "../store/index.js";
@@ -158,11 +159,16 @@ export function recordAcknowledgedInbound(store: FolioStore, input: InboundEvent
   return finish(store, input, "processed", null, null, summary);
 }
 
-export function dryRunExternalEvent(store: FolioStore, body: Record<string, unknown>) {
+export function dryRunExternalEvent(
+  store: FolioStore,
+  body: Record<string, unknown>,
+  language?: FolioLanguage,
+  options?: { includeTranslations?: boolean },
+) {
   const draft = Object.hasOwn(body, "routingRules") ? parseRoutingRules(body.routingRules) : undefined;
   const fields = { ...body };
   delete fields.routingRules;
-  return dryRunFromPlan(planInboundEvent(store, inboundFromBody(store, fields), draft));
+  return dryRunFromPlan(planInboundEvent(store, inboundFromBody(store, fields), draft), language, options);
 }
 
 export function planInboundEventFromBody(store: FolioStore, body: Record<string, unknown>): InboundPlan {

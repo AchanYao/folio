@@ -17,6 +17,7 @@ const FIELD_LABEL_EN: Record<string, string> = {
   "令牌名": "Token name",
   "会话": "Session",
   "任务": "Task",
+  "任务类型": "Task type",
   "目标任务": "Target task",
   "已有流程": "Existing workflow",
   "候选模型": "Model candidate",
@@ -37,9 +38,11 @@ const FIELD_LABEL_EN: Record<string, string> = {
   "工作区": "Workspace",
   "关联模式": "Attach mode",
   "定时任务": "Schedule",
+  "导出时间": "Export timestamp",
   "幂等键": "Idempotency key",
   "提交 ID": "Submission ID",
   "思考档": "Thinking level",
+  "思考档位": "Thinking level",
   "打回原因": "Send-back reason",
   "分发原因": "Dispatch reason",
   "答复结论": "Completion summary",
@@ -64,6 +67,7 @@ const FIELD_LABEL_EN: Record<string, string> = {
   "模型": "Model",
   "模式": "Mode",
   "模板": "Template",
+  "模板交换包": "Template bundle",
   "模板名": "Template name",
   "模板说明": "Template description",
   "状态": "Status",
@@ -121,7 +125,22 @@ const FIELD_LABEL_EN: Record<string, string> = {
   "默认连接": "Default connection",
 };
 
+const STAGE_LABEL_SUFFIX_EN: Record<string, string> = {
+  "名称": "name",
+  "说明": "description",
+  "候选模型": "model candidates",
+  "重绑提示": "rebind hints",
+};
+
+const STAGE_LABEL = /^阶段 (\d+)(?:的(名称|说明|候选模型|重绑提示))?$/;
+
 export function fieldLabelEn(label: string): string {
   const trimmed = label.trim();
-  return Object.hasOwn(FIELD_LABEL_EN, trimmed) ? FIELD_LABEL_EN[trimmed]! : trimmed;
+  if (Object.hasOwn(FIELD_LABEL_EN, trimmed)) return FIELD_LABEL_EN[trimmed]!;
+  const stage = STAGE_LABEL.exec(trimmed);
+  if (stage) {
+    const suffix = stage[2] ? STAGE_LABEL_SUFFIX_EN[stage[2]] : undefined;
+    return suffix ? `Stage ${stage[1]} ${suffix}` : `Stage ${stage[1]}`;
+  }
+  return trimmed;
 }

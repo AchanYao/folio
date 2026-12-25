@@ -43,7 +43,7 @@ export function ScheduleDetail({
               <section className="section">
                 <h3>{t("scheduleConfig")}</h3>
                 <div className="kv">
-                  <span>Prompt</span><span className="break">{view.prompt}</span>
+                  <span>{t("schedulePrompt")}</span><span className="break">{view.prompt}</span>
                   <span>Cron</span><span>{cadenceText(view, t)}</span>
                   <span>{t("scheduleTarget")}</span><span className="break">{targetView?.text}</span>
                   <span>{t("scheduleCap")}</span><span>{t("scheduleLimitLine", view.maxRuns ?? t("unlimited"), view.expiresAt ? formatWhen(view.expiresAt, language) : t("scheduleNone"))}</span>

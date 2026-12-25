@@ -314,7 +314,15 @@ it("switches simulated delivery validation, keeps the server summary, and preser
     if (url === "/api/event-sources") return { sources: [saved] };
     if (url === "/api/events?limit=50") return { events: [] };
     if (url === "/api/templates") return { templates: [] };
-    if (url === "/api/events/dry-run") return { summaryText: "会新建任务。不会自动启动流程。" };
+    if (url === "/api/events/dry-run") {
+      return {
+        summaryText: "Would create a task. Would not start the workflow automatically.",
+        summaryTextByLanguage: {
+          "zh-CN": "会新建任务。不会自动启动流程。",
+          en: "Would create a task. Would not start the workflow automatically.",
+        },
+      };
+    }
     if (url === "/api/events/ingest") {
       ingestBody = JSON.parse(body ?? "");
       if (failure === "translated") {
@@ -374,13 +382,15 @@ it("switches simulated delivery validation, keeps the server summary, and preser
   expect(calls.slice(beforeDry).some((call) => call.startsWith("POST /api/events/dry-run"))).toBe(true);
   expect(calls.some((call) => call.startsWith("POST /api/events/ingest"))).toBe(false);
   const summary = form.querySelector('[role="status"]')!;
-  expect(summary.textContent).toContain("会新建任务。不会自动启动流程。");
+  expect(summary.textContent).toContain("Would create a task. Would not start the workflow automatically.");
   expect(summary.textContent).toContain("The dry run created no task, comment, link, or event, and started no agent.");
+  expect(summary.textContent).not.toContain("会新建任务");
   await choose("zh-CN");
   expect(form.querySelector('[role="status"]')).toBe(summary);
   expect(summary.textContent).toContain("会新建任务。不会自动启动流程。");
   expect(summary.textContent).toContain("试运行没有创建任务、评论、链接或事件，也没有启动代理。");
   expect(summary.textContent).not.toContain("The dry run created no task");
+  expect(calls.slice(beforeDry).filter((call) => call.startsWith("POST /api/events/dry-run"))).toHaveLength(1);
   await choose("en");
   await act(async () => form.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true, submitter: button("Deliver", form)! })));
   expect(ingestBody).toMatchObject({ sourceType: "generic", labels: ["a", "b", "c"], externalKey: "jira:PROJ-1", payload: { department: "Alpha" } });

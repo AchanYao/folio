@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import ts from "typescript";
-import { ERROR_CATALOG } from "../shared/errors.js";
+import { ERROR_CATALOG, fieldLabelEn } from "../shared/errors.js";
 
 /**
  * Guards the migration: no module under `server/` hand-writes user-facing Chinese
@@ -57,6 +57,48 @@ function literalText(node: ts.Node | undefined): string | null {
   return null;
 }
 
+const VALIDATION_LABEL_CALLEES = new Set([
+  "text",
+  "required",
+  "requiredText",
+  "optionalText",
+  "optionalStrictText",
+  "optionalRequiredText",
+  "optionalId",
+  "flag",
+  "boolFlag",
+  "flagOf",
+  "idOf",
+  "boundedText",
+  "ruleStringList",
+  "shareObject",
+  "shareFields",
+  "shareText",
+  "canonicalWaitUntil",
+  "requireExactSource",
+  "patchText",
+  "requiredId",
+  "keyList",
+  "keyOf",
+  "objectOf",
+]);
+
+function sampleTemplateText(node: ts.Node, bindings: Map<string, string>): string | null {
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
+  if (ts.isIdentifier(node)) return bindings.get(node.text) ?? null;
+  if (ts.isTemplateExpression(node)) {
+    let out = node.head.text;
+    for (const span of node.templateSpans) {
+      const resolved = sampleTemplateText(span.expression, bindings);
+      // Replace dynamic index expressions (e.g. `${position + 1}`) with a sample integer so stage labels can be validated.
+      out += resolved ?? "1";
+      out += span.literal.text;
+    }
+    return out;
+  }
+  return null;
+}
+
 describe("server error copy", () => {
   it("only spells Chinese copy through the shared catalog", () => {
     const copyProblems: string[] = [];
@@ -103,5 +145,46 @@ describe("server error copy", () => {
   it("keeps the MCP endpoint free of hand-written Chinese copy", () => {
     const mcp = readFileSync(new URL("../server/api/agent/mcp.ts", import.meta.url), "utf8");
     expect(CJK.test(mcp)).toBe(false);
+  });
+
+  it("maps every Chinese validation label in server/ to English without CJK", () => {
+    const unmapped: string[] = [];
+    for (const file of serverFiles(new URL("../server/", import.meta.url))) {
+      const name = file.split("/server/")[1] ?? file;
+      const source = ts.createSourceFile(name, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
+      const visit = (node: ts.Node, outerBindings: Map<string, string>): void => {
+        let bindings = outerBindings;
+        if (ts.isBlock(node) || ts.isSourceFile(node)) {
+          bindings = new Map(outerBindings);
+          for (const stmt of node.statements) {
+            if (ts.isVariableStatement(stmt)) {
+              for (const decl of stmt.declarationList.declarations) {
+                if (ts.isIdentifier(decl.name) && decl.initializer) {
+                  const sample = sampleTemplateText(decl.initializer, bindings);
+                  if (sample !== null && CJK.test(sample)) bindings.set(decl.name.text, sample);
+                }
+              }
+            }
+          }
+        }
+        if (ts.isCallExpression(node)) {
+          const callee = calleeName(node.expression);
+          if (callee && VALIDATION_LABEL_CALLEES.has(callee)) {
+            const labelArg = node.arguments[1];
+            const sample = labelArg ? sampleTemplateText(labelArg, bindings) : null;
+            if (sample !== null && CJK.test(sample)) {
+              const english = fieldLabelEn(sample);
+              if (CJK.test(english)) {
+                const { line } = source.getLineAndCharacterOfPosition(node.getStart());
+                unmapped.push(`server/${name}:${line + 1} ${callee}(..., ${JSON.stringify(sample)}) -> ${JSON.stringify(english)}`);
+              }
+            }
+          }
+        }
+        ts.forEachChild(node, (child) => visit(child, bindings));
+      };
+      visit(source, new Map());
+    }
+    expect(unmapped).toEqual([]);
   });
 });

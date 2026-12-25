@@ -21,7 +21,9 @@ export type EventDryRun = {
   targetTaskId: string | null;
   autoStart: "start" | "skip_no_template" | "not_requested";
   summaryText: string;
+  summaryTextByLanguage?: { "zh-CN": string; en: string };
   error: string | null;
+  errorByLanguage?: { "zh-CN": string; en: string };
 };
 
 export function buildEventRunSummary(input: {

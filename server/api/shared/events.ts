@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { Context, Hono } from "hono";
-import { MAX_JSON_BYTES } from "@shared/dto/common.js";
+import { MAX_JSON_BYTES, type FolioLanguage } from "@shared/dto/common.js";
 import type { RoutingRule } from "@shared/dto/events.js";
 import { isExternalEventStatus } from "@shared/vocab.js";
 import { newId } from "../../crypto.js";
@@ -25,6 +25,7 @@ export type EventApiOptions = {
 export type EventRouteHooks<E extends { Variables: object }> = {
   beforeSourceMutate?: (c: Context<E>, body: Record<string, unknown>, mergedRow: EventSourceRow) => void;
   beforeIngest?: (c: Context<E>, body: Record<string, unknown>) => { redactTask: boolean };
+  dryRunLanguage?: (c: Context<E>) => { language: FolioLanguage; includeTranslations: boolean } | undefined;
 };
 
 export function mountEventRoutes<E extends { Variables: object }>(
@@ -103,7 +104,13 @@ export function mountEventRoutes<E extends { Variables: object }>(
       throw httpError(403, "forbidden", "event.stage_token_dry_run");
     }
     gate(c);
-    return c.json(dryRunExternalEvent(opts.store, await readJson(c)));
+    const resolved = hooks?.dryRunLanguage?.(c);
+    return c.json(dryRunExternalEvent(
+      opts.store,
+      await readJson(c),
+      resolved?.language,
+      resolved ? { includeTranslations: resolved.includeTranslations } : undefined,
+    ));
   });
 }
 

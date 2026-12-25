@@ -9,7 +9,7 @@ import { Select } from "@/components/ui/select";
 import { api } from "@/lib/api";
 import { errorText } from "@/lib/labels";
 import { useLanguage, useTranslator } from "@/lib/language";
-import { display, message, type DisplayText } from "@/lib/messages";
+import { display, message, type DisplayText, type Language } from "@/lib/messages";
 import { projectOptionText } from "@/lib/project-label";
 
 export const EVENT_SOURCE_PRESETS = ["generic", "github", "jira", "chat_digest", "ticket"] as const;
@@ -34,7 +34,7 @@ export function InboundIngestForm({
   const t = useTranslator();
   const language = useLanguage();
   const [error, setError] = useState<DisplayText | null>(null);
-  const [dryResult, setDryResult] = useState<string | null>(null);
+  const [dryResult, setDryResult] = useState<DisplayText | null>(null);
   const op = usePending();
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -94,8 +94,8 @@ export function InboundIngestForm({
     setDryResult(null);
     try {
       if (dry) {
-        const result = await api.request<{ summaryText: string }>("/api/events/dry-run", { method: "POST", body: JSON.stringify(body) });
-        setDryResult(result.summaryText);
+        const result = await api.request<{ summaryText: string; summaryTextByLanguage?: Record<Language, string> }>("/api/events/dry-run", { method: "POST", body: JSON.stringify(body) });
+        setDryResult(result.summaryTextByLanguage ?? result.summaryText);
         return;
       }
       const result = await api.request<{ status: string; task: { id: string } | null }>("/api/events/ingest", {
@@ -168,7 +168,7 @@ export function InboundIngestForm({
             </Select>
           </Field>
           {error ? <p className="note bad">{display(error, language)}</p> : null}
-          {dryResult ? <p className="note" role="status">{dryResult} {t("eventDryRunClean")}</p> : null}
+          {dryResult ? <p className="note" role="status">{display(dryResult, language)} {t("eventDryRunClean")}</p> : null}
           <div className="detail-actions">
             <Button type="submit" disabled={op.pending}>{op.pending ? t("eventDelivering") : t("eventDeliver")}</Button>
             <Button type="submit" data-dry="1" variant="outline" disabled={op.pending}>{op.pending ? t("eventDryRunWorking") : t("eventDryRun")}</Button>

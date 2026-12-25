@@ -39,7 +39,7 @@ export function Schedules({ connections, projects = [], onOpenTask }: { connecti
       </div>
       {problems.length > 0 ? (
         <div className="note bad" role="status">
-          {problems.map((host) => <p key={host.connectionId}>{t("scheduleHostLine", host.connectionName, host.error || t("scheduleListUnreadable"))}</p>)}
+          {problems.map((host) => <p key={host.connectionId}>{t("scheduleHostLine", host.connectionName, host.errorByLanguage?.[language] || host.error || t("scheduleListUnreadable"))}</p>)}
         </div>
       ) : null}
       {refreshError ? <p className="note bad" role="status">{display(refreshError, language)}</p> : null}

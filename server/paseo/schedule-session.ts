@@ -1,6 +1,8 @@
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import { renderError } from "@shared/errors.js";
-import { explainedError, explainScheduleError, isScheduleCapabilityFailure, isScheduleProtocolMismatch, isScheduleTimeout } from "./explain.js";
+import { renderError, type ErrorKey } from "@shared/errors.js";
+import { AGENT_LANGUAGE, explainedErrorBody } from "../i18n.js";
+import { redactSensitiveText } from "../redact.js";
+import { explainedError, explainScheduleError, isScheduleCapabilityFailure, isScheduleProtocolMismatch, isScheduleTimeout, readExplained, rewriteExplained, scrubExplained, type ExplainedError } from "./explain.js";
 
 type ScheduleCadenceRaw =
   | { type: "cron"; expression: string; timezone?: string }
@@ -259,6 +261,53 @@ function wireNewAgent(config: ScheduleNewAgentConfig): {
     ...(normalized.title ? { title: normalized.title } : {}),
     ...(normalized.systemPrompt ? { systemPrompt: normalized.systemPrompt } : {}),
     ...(normalized.providerOptions ? { providerOptions: normalized.providerOptions } : {}),
+  };
+}
+
+export type HostScheduleFailure = {
+  error: string;
+  errorByLanguage?: { "zh-CN": string; en: string };
+};
+
+export function hostScheduleCatalogError(
+  key: ErrorKey,
+  language: "zh" | "en",
+  includeTranslations: boolean,
+): HostScheduleFailure {
+  const zh = renderError(key, "zh");
+  const en = renderError(key, "en");
+  return {
+    error: language === "en" ? en : zh,
+    ...(includeTranslations ? { errorByLanguage: { "zh-CN": zh, en } } : {}),
+  };
+}
+
+export function formatHostScheduleFailure(
+  error: unknown,
+  language: "zh" | "en",
+  includeTranslations: boolean,
+  secrets: readonly string[],
+): HostScheduleFailure {
+  const attached = readExplained(error);
+  if (attached || isScheduleCapabilityFailure(error) || isScheduleProtocolMismatch(error)) {
+    const base = attached ?? explainScheduleError(error);
+    const cleaned: ExplainedError = rewriteExplained(scrubExplained(base, [...secrets]), (text) => redactSensitiveText(text, secrets));
+    const zh = cleaned.message;
+    const en = explainedErrorBody(cleaned, AGENT_LANGUAGE).message;
+    return {
+      error: language === "en" ? en : zh,
+      ...(includeTranslations ? { errorByLanguage: { "zh-CN": zh, en } } : {}),
+    };
+  }
+  if (error instanceof Error) {
+    // Non-catalog Paseo errors stay pass-through (redacted) without errorByLanguage.
+    return { error: redactSensitiveText(error.message, secrets) };
+  }
+  const zh = redactSensitiveText(renderError("host.schedule_read_failed", "zh"), secrets);
+  const en = redactSensitiveText(renderError("host.schedule_read_failed", "en"), secrets);
+  return {
+    error: language === "en" ? en : zh,
+    ...(includeTranslations ? { errorByLanguage: { "zh-CN": zh, en } } : {}),
   };
 }
 

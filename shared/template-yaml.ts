@@ -75,8 +75,17 @@ function documentError(error: unknown): TemplateDocumentError {
   const pos = Array.isArray(yaml?.linePos) ? yaml.linePos[0] : undefined;
   const line = pos && Number.isInteger(pos.line) ? pos.line : null;
   const column = pos && Number.isInteger(pos.col) ? pos.col : null;
-  const detail = yaml && typeof yaml.message === "string" && yaml.message.trim() ? yaml.message.trim() : "无法解析。";
-  const where = line != null && column != null ? `第 ${line} 行第 ${column} 列：` : "";
+  const detail = yaml && typeof yaml.message === "string" && yaml.message.trim() ? yaml.message.trim() : null;
+  const located = line != null && column != null;
+  const key: ErrorKey = detail
+    ? located ? "template.yaml_parse_located" : "template.yaml_parse_failed"
+    : located ? "template.yaml_unparseable_located" : "template.yaml_unparseable";
+  const params: ErrorParams | undefined = located || detail
+    ? { ...(located ? { line, column } : {}), ...(detail ? { detail } : {}) }
+    : undefined;
   // The parser's own detail is another system's copy, so it stays pass-through.
-  return new TemplateDocumentError(`YAML ${where}${detail}`, line, column);
+  const result = new TemplateDocumentError(renderError(key, "zh", params), line, column);
+  result.errorKey = key;
+  result.errorParams = params;
+  return result;
 }
