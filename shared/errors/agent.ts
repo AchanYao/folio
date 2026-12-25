@@ -26,6 +26,15 @@ export const agentErrors = {
   "agent.mode_stage_or_full": { zh: "mode 必须是 stage 或 full。", en: "mode must be stage or full." },
   "agent.mode_full": { zh: "mode 必须是 full。", en: "mode must be full." },
   "agent.run_id_required": { zh: "runId 必须是非空字符串。", en: "runId must be a non-empty string." },
+  "agent.stage_run_id_required": { zh: "stageRunId 必须是非空字符串。", en: "stageRunId must be a non-empty string." },
+  "agent.task_id_required_explicit": {
+    zh: "调用 {tool} 时不能省略 taskId，请显式传入 taskId。",
+    en: "taskId cannot be omitted for {tool}. Pass taskId explicitly.",
+  },
+  "agent.task_id_required_explicit_attribution": {
+    zh: "即使处于阶段上下文中，调用 {tool} 也不能省略 taskId。请显式传入 taskId（跨任务写入时还须显式传入 stageRunId: null 或目标任务的 stageRunId）。",
+    en: "taskId cannot be omitted for {tool} even in a stage context. Pass taskId explicitly (for cross-task writes, also pass stageRunId: null or a target stageRunId).",
+  },
   "agent.context_own_run": { zh: "阶段令牌只能按自己的运行读取首读上下文。", en: "A stage token can only read the first-read context for its own run." },
   "agent.evidence_stage_run_invalid": { zh: "证据字段 stageRunId 不合法。", en: "The stageRunId evidence field is invalid." },
   "agent.stage_context_invalid": {

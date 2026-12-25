@@ -28,7 +28,7 @@
 - **协议**：JSON-RPC 2.0（`initialize`、`ping`、`notifications/initialized`、`tools/list`、`tools/call`）。`initialize` 返回 `serverInfo: { name: "folio", version: "<appVersion>" }`。
 - **令牌作用域**：
   - `folio_run_` 阶段令牌仅暴露 `STAGE_TOOLS` 与当前阶段启用的条件工具（`reject_stage`、`update_task`、`spawn_child_tasks`、`patch_task_workflow`、`SETUP_TOOLS`、`DISPATCH_TOOLS`）；任务级调用可省略 `taskId`，且只能查询自身 `runId`。
-  - `desk_` 客户端令牌按所授权限动态裁剪并暴露 `STAGE_TOOLS`、`spawn_child_tasks`、`SETUP_TOOLS`、`DISPATCH_TOOLS` 与 `ADMIN_TOOLS` 的子集（`tools/list` 允许合法返回 `[]`），并要求显式传入 `taskId`。
+  - `desk_` 客户端令牌按所授权限动态裁剪并暴露 `STAGE_TOOLS`、`spawn_child_tasks`、`SETUP_TOOLS`、`DISPATCH_TOOLS` 与 `ADMIN_TOOLS` 的子集（`tools/list` 允许合法返回 `[]`），schema 的 `required` 仍保留 `taskId`，仅在携带合法成对 `x-folio-task-id` + `x-folio-stage-run-id` 请求头时允许在服务端白名单的 16 个只读与强锚点阶段工具中省略 `taskId`（详见 [单次 CLI 调用（`folio tool`）与阶段归属](#单次-cli-调用folio-tool与阶段归属)）。
 
 ### 工具目录（`shared/agent-tools.ts`）
 
@@ -95,7 +95,18 @@ folio tool call <toolName> [<jsonArgs>]
 printf '{"taskId":"tsk_...","body":"..."}' | folio tool call add_comment
 ```
 
-`folio tool` 与 `folio attachment` 复用同一套凭据优先级，拒绝跟随重定向并脱敏已知令牌。每次 `folio tool call` 现场读取 `FOLIO_TASK_ID` 与 `FOLIO_STAGE_RUN_ID`，按非空值附带 `x-folio-task-id` 与 `x-folio-stage-run-id` 请求头且不篡改 `args.taskId`。管理令牌调用 `add_comment` / `POST /api/agent/v1/tasks/:id/comments` 或 `add_evidence` / `POST /api/agent/v1/tasks/:id/evidences` 时：
+`folio tool` 与 `folio attachment` 复用同一套凭据优先级，拒绝跟随重定向并脱敏已知令牌。每次 `folio tool call` 现场读取 `FOLIO_TASK_ID` 与 `FOLIO_STAGE_RUN_ID`，按非空值附带 `x-folio-task-id` 与 `x-folio-stage-run-id` 请求头且不篡改 `args.taskId`。
+
+**服务端从阶段上下文头默认补齐 `taskId`（仅限 `desk_` MCP 调用）：**
+
+- **16 个白名单工具允许省略 `taskId`**（须携带指向同一真实任务的成对 `x-folio-task-id` + `x-folio-stage-run-id` HTTP 请求头；请求体 `sourceTaskId`/`sourceStageRunId` 不可替代请求头，若同时传入须一致）：
+  - **9 个只读阶段工具：** `get_task_context`、`get_task_comments`、`get_stage_runs`、`get_linked_task`（`linkedTaskId` 仍必填）、`get_review_brief`、`get_setup_context`、`list_setup_history`、`read_setup_history_session`、`get_dispatch_context`。
+  - **7 个强锚点阶段写工具：** `update_comment_status`、`wait_for_task_events`、`dispatch_task`、`reject_stage`、`patch_task_workflow`（以上 4 个 `expectedRunId` 锚定工具在省略 `taskId` 时均须传非空字符串 `expectedRunId`）、`deliver_stage`、`submit_review_brief`（回退且省略 `stageRunId` 时按已确认同会话复用归一化并在事务内核验等于 `current_run_id`，旧阶段会话返回 `409`；显式传 `null`/空白/非字符串 `stageRunId` 返回 `400 bad_field`）。
+- **15 个禁回退工具始终必须显式传入 `taskId`**（带阶段头省略时返回 `400 bad_field` 且零写入）：`add_comment`、`add_evidence`（跨任务写入同时须显式传 `stageRunId: null` 或目标运行）、`submit_setup_proposal`、`spawn_child_tasks`、`add_artifact`、`update_task`（`folio_run_` 窄写路径不变）、`close_task`、`start_workflow`、`attach_session`、`approve_stage`、`reset_reject_count`、`link_tasks`、`preview_task_template_migration`、`migrate_task_template`、`cancel_stage_wait`。
+- **2 个全局可选过滤查询**（`list_task_events`、`list_model_switch_events`）永不补齐 `taskId`，省略继续查询全部任务。
+- 显式 `taskId` 始终优先（显式传 `""`/纯空白/`null`/非字符串返回 `400 bad_field`）；残缺/伪造/跨单/头体冲突上下文返回 `400 bad_field` 且不泄露跨任务存在性；非对象 `params.arguments` 返回 `400 bad_field`；无头外部调用维持 `taskId cannot be empty.`。
+
+管理令牌调用 `add_comment` / `POST /api/agent/v1/tasks/:id/comments` 或 `add_evidence` / `POST /api/agent/v1/tasks/:id/evidences` 时：
 
 - 同任务同阶段调用会自动记录所属 `stageRunId`（对已确认同会话复用做归一化），`scope: "stage"` 评论默认绑定该阶段。
 - 跨任务调用（上下文任务与目标 `taskId` 不同）或同任务跨阶段评论（`scope: "stage"` 指向其他阶段）若未显式传入 `stageRunId` 会返回 `400 bad_field`（传 `null` 表示不归属，或传目标任务合法 `stageRunId`；`scope: "stage"` 且 `stageRunId: null` 时须同时显式传 `scopeStageId`）。

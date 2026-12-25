@@ -28,7 +28,7 @@ This index summarizes Folio's external interfaces for integrations, automation, 
 - **Protocol**: JSON-RPC 2.0 (`initialize`, `ping`, `notifications/initialized`, `tools/list`, `tools/call`). `initialize` reports `serverInfo: { name: "folio", version: "<appVersion>" }`.
 - **Token scoping**:
   - `folio_run_` stage tokens advertise `STAGE_TOOLS` plus only the conditional tools enabled on that stage (`reject_stage`, `update_task`, `spawn_child_tasks`, `patch_task_workflow`, `SETUP_TOOLS`, `DISPATCH_TOOLS`). Stage tokens may omit `taskId` on task-scoped calls and may only query their own `runId`.
-  - `desk_` client tokens advertise only the subset of `STAGE_TOOLS`, `spawn_child_tasks`, `SETUP_TOOLS`, `DISPATCH_TOOLS`, and `ADMIN_TOOLS` allowed by the token's granted permissions (`tools/list` filters dynamically and may return `[]`), and require explicit `taskId` where applicable.
+  - `desk_` client tokens advertise only the subset of `STAGE_TOOLS`, `spawn_child_tasks`, `SETUP_TOOLS`, `DISPATCH_TOOLS`, and `ADMIN_TOOLS` allowed by the token's granted permissions (`tools/list` filters dynamically and may return `[]`), keep `taskId` in `required` schemas, and may omit `taskId` only on the 16 server-allowlisted read-only and strongly anchored stage tools when valid paired `x-folio-task-id` + `x-folio-stage-run-id` headers are sent (see [Single-shot CLI (`folio tool`) and stage attribution](#single-shot-cli-folio-tool-and-stage-attribution)).
 
 ### Tool catalog (`shared/agent-tools.ts`)
 
@@ -95,7 +95,18 @@ folio tool call <toolName> [<jsonArgs>]
 printf '{"taskId":"tsk_...","body":"..."}' | folio tool call add_comment
 ```
 
-`folio tool` reuses the same credential precedence as `folio attachment`, rejects redirects, and redacts known tokens from output. Each `folio tool call` reads `FOLIO_TASK_ID` and `FOLIO_STAGE_RUN_ID` from the process environment and attaches `x-folio-task-id` and `x-folio-stage-run-id` without mutating `args.taskId`. When an admin token calls `add_comment` / `POST /api/agent/v1/tasks/:id/comments` or `add_evidence` / `POST /api/agent/v1/tasks/:id/evidences`:
+`folio tool` reuses the same credential precedence as `folio attachment`, rejects redirects, and redacts known tokens from output. Each `folio tool call` reads `FOLIO_TASK_ID` and `FOLIO_STAGE_RUN_ID` from the process environment and attaches `x-folio-task-id` and `x-folio-stage-run-id` without mutating `args.taskId`.
+
+**Default `taskId` from stage context headers (server-side, `desk_` MCP calls only):**
+
+- **16 allowlisted tools may omit `taskId`** when valid paired `x-folio-task-id` + `x-folio-stage-run-id` HTTP headers point to a real stage run on that task (body `sourceTaskId`/`sourceStageRunId` cannot substitute HTTP headers, and if present must match them):
+  - **9 read-only stage tools:** `get_task_context`, `get_task_comments`, `get_stage_runs`, `get_linked_task` (`linkedTaskId` remains required), `get_review_brief`, `get_setup_context`, `list_setup_history`, `read_setup_history_session`, `get_dispatch_context`.
+  - **7 strongly anchored stage write tools:** `update_comment_status`, `wait_for_task_events`, `dispatch_task`, `reject_stage`, `patch_task_workflow` (all four `expectedRunId`-anchored tools require a non-empty string `expectedRunId` when `taskId` is omitted), `deliver_stage`, and `submit_review_brief` (when `stageRunId` is omitted on a defaulted call, Folio normalizes confirmed same-session reuse and verifies inside the transaction that it equals `current_run_id`, returning `409` for stale stage sessions; explicit `null`/blank/non-string `stageRunId` returns `400 bad_field`).
+- **15 tools must always pass `taskId` explicitly** (omitting it under stage headers returns `400 bad_field` without writing): `add_comment`, `add_evidence` (also requiring explicit `stageRunId: null` or target run on cross-task writes), `submit_setup_proposal`, `spawn_child_tasks`, `add_artifact`, `update_task` (narrow `folio_run_` path unchanged), `close_task`, `start_workflow`, `attach_session`, `approve_stage`, `reset_reject_count`, `link_tasks`, `preview_task_template_migration`, `migrate_task_template`, and `cancel_stage_wait`.
+- **2 global optional-filter queries** (`list_task_events`, `list_model_switch_events`) never default `taskId`; omitting it continues to query across all tasks.
+- Explicit `taskId` always takes precedence over context headers (explicit `""`, whitespace, `null`, or non-string returns `400 bad_field`), malformed/incomplete/conflicting/foreign context headers return `400 bad_field` without leaking foreign run existence, non-object `params.arguments` returns `400 bad_field`, and headerless callers continue receiving `taskId cannot be empty.`.
+
+When an admin token calls `add_comment` / `POST /api/agent/v1/tasks/:id/comments` or `add_evidence` / `POST /api/agent/v1/tasks/:id/evidences`:
 
 - Same-task, same-stage calls automatically record the calling `stageRunId` (normalized across confirmed same-session reuse) and default `scope: "stage"` comments to that stage.
 - Cross-task calls (context task differs from target `taskId`) and same-task cross-stage comments (`scope: "stage"` targeting another stage) return `400 bad_field` unless `stageRunId` is passed explicitly (`null` for unattributed, or a valid run ID on the target task; `scope: "stage"` with `stageRunId: null` also requires `scopeStageId`).

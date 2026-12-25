@@ -108,6 +108,7 @@ export class DeliveryCommit {
     nextAction: string,
     options?: {
       bypassReviewBriefGate?: boolean;
+      expectedRunId?: string | null;
       onDeliveredInTx?: (ctx: { task: TaskRow; run: StageRunRow; stage: TaskStageRow; now: string }) => void;
     },
   ): DeliveryFollowUp {
@@ -118,6 +119,9 @@ export class DeliveryCommit {
       const freshTask = store.tasks.getTask(task.id);
       const freshRun = store.runs.getStageRun(run.id);
       if (!freshTask || !freshRun || freshRun.task_id !== task.id) throw httpError(404, "not_found", "stage_run.not_found");
+      if (options?.expectedRunId !== undefined && (freshTask.current_run_id ?? null) !== options.expectedRunId) {
+        throw httpError(409, "not_current", "workflow.run_not_current");
+      }
       if (freshTask.current_run_id && freshTask.current_run_id !== freshRun.id) {
         throw httpError(409, "not_current", "workflow.run_not_current");
       }

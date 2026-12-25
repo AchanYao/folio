@@ -29,6 +29,8 @@ import {
 import { assertToolArgs } from "./mcp-schemas.js";
 import type { DispatchSourceHeaders } from "../../domain/dispatch-env.js";
 import type { StageContextHeaders } from "./stage-attribution.js";
+import { resolveDefaultedStageRunForWrite } from "./stage-task-context.js";
+import type { StageRunRow } from "../../store/stage-runs.js";
 import { parseConnectionListQuery, presentAgentConnections } from "./connections.js";
 import { queryAgentSchedules, queryAgentTasks, queryAgentTemplates } from "./list-projection.js";
 import { ingestFromBody, planInboundEventFromBody } from "../../domain/events.js";
@@ -91,6 +93,7 @@ export async function callTool(
   deliveryResponse?: Promise<boolean>,
   contextHeaders?: StageContextHeaders,
   dispatchSource?: DispatchSourceHeaders,
+  defaultedStageRun?: StageRunRow | null,
 ): Promise<unknown> {
   if (name === "reject_stage" && actor.kind === "run") {
     taskIdOf(actor, args);
@@ -148,7 +151,12 @@ export async function callTool(
   if (name === "add_evidence") return addEvidenceForActor(opts.store, actor, taskIdOf(actor, args), args, opts.bridge.knownSecrets(), contextHeaders);
   if (name === "submit_review_brief") {
     const secrets = [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()];
-    return submitReviewBrief(opts.store, taskIdOf(actor, args), actor, args, secrets);
+    const taskId = taskIdOf(actor, args);
+    return submitReviewBrief(opts.store, taskId, actor, args, secrets, defaultedStageRun
+      ? {
+          resolveDefaultRunId: (task) => resolveDefaultedStageRunForWrite(opts.store, task, args.stageRunId, defaultedStageRun).stageRunId ?? "",
+        }
+      : undefined);
   }
   if (name === "get_review_brief") {
     const taskId = taskIdOf(actor, args);
@@ -178,7 +186,7 @@ export async function callTool(
   }
   if (name === "deliver_stage") {
     const secrets = [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()];
-    return { task: presentTask(await deliverForActor(opts.store, opts.engine, actor, taskIdOf(actor, args), args, deliveryResponse, secrets)) };
+    return { task: presentTask(await deliverForActor(opts.store, opts.engine, actor, taskIdOf(actor, args), args, deliveryResponse, secrets, defaultedStageRun)) };
   }
   if (name === "wait_for_task_events") return opts.engine.declareStageWait(taskIdOf(actor, args), workflowActor(actor), args);
   if (name === "spawn_child_tasks") return opts.engine.spawnChildTasks(taskIdOf(actor, args), workflowActor(actor), args);

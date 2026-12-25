@@ -458,11 +458,14 @@ export class WorkflowEngine {
     };
   }
 
-  async deliverStage(taskId: string, stageRunId: string, actor: WorkflowActor, input: { summary: string; nextAction?: string; responseFinished?: Promise<boolean>; onDeliveredInTx?: (ctx: { task: TaskRow; run: StageRunRow; stage: import("../../store/workflow.js").TaskStageRow; now: string }) => void }): Promise<void> {
+  async deliverStage(taskId: string, stageRunId: string, actor: WorkflowActor, input: { summary: string; nextAction?: string; expectedRunId?: string | null; responseFinished?: Promise<boolean>; onDeliveredInTx?: (ctx: { task: TaskRow; run: StageRunRow; stage: import("../../store/workflow.js").TaskStageRow; now: string }) => void }): Promise<void> {
     const task = requireTask(this.store, taskId);
     assertTaskNotClosed(task);
     const run = this.store.runs.getStageRun(stageRunId);
     if (!run || run.task_id !== taskId) throw httpError(404, "not_found", "stage_run.not_found");
+    if (input.expectedRunId !== undefined && (task.current_run_id ?? null) !== input.expectedRunId) {
+      throw httpError(409, "not_current", "workflow.run_not_current");
+    }
     if (task.current_run_id && task.current_run_id !== run.id) {
       throw httpError(409, "not_current", "workflow.run_not_current");
     }
@@ -482,7 +485,7 @@ export class WorkflowEngine {
       return;
     }
     const advance = stage.kind === "delay" ? Boolean(next) : stage.auto_advance === 1 || passesHumanGate;
-    const follow = this.flows.delivery.commit(task, run, stage, next ?? null, advance, actor, input.summary.trim(), input.nextAction ?? "", { onDeliveredInTx: input.onDeliveredInTx });
+    const follow = this.flows.delivery.commit(task, run, stage, next ?? null, advance, actor, input.summary.trim(), input.nextAction ?? "", { expectedRunId: input.expectedRunId, onDeliveredInTx: input.onDeliveredInTx });
     this.flows.delivery.settle(follow, input.responseFinished);
   }
 

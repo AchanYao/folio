@@ -4,6 +4,7 @@ import { httpError } from "../../errors.js";
 import { ROLE_TOOL_SCHEMAS } from "./mcp-role-schemas.js";
 import { INFORMATIONAL_DELIVERY_BRIEF_SCHEMA, REVIEW_BRIEF_TOOL_SCHEMAS } from "./review-brief-schemas.js";
 import { ATTACH_SESSION_TOOL, CREATE_TASK_ATTACH_SESSION_FIELD } from "./mcp-attach-schema.js";
+import { EXPECTED_RUN_ANCHORED_TOOLS, STAGE_CONTEXT_DEFAULT_TASK_ID_TOOLS } from "./stage-task-context.js";
 
 type ToolSchema = {
   type: "object";
@@ -451,7 +452,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     reason: field("string", "Send-back reason"),
     nextAction: field("string", "Next action guidance, up to 500 characters; clears the field when omitted"),
     expectedRunId: field(["string", "null"], "Current run ID. Pass null when there is no active run; cannot be omitted."),
-  }, ["taskId", "stageId", "reason", "expectedRunId"]),
+  }, ["stageId", "reason", "expectedRunId"]),
   reset_reject_count: schema("Reset a task's automatic send-back counter without resuming a parked workflow. Admin only.", {
     taskId: field("string", "Task ID"),
     reason: field("string", "Reset reason (optional)"),
@@ -688,7 +689,23 @@ export function toolSchema(name: string, requireTaskId = false, variant: "defaul
     return { name, description: defined?.description ?? name, inputSchema };
   }
   const required = [...new Set([...(inputSchema.required ?? []), "taskId"])];
-  return { name, description: defined?.description ?? name, inputSchema: { ...inputSchema, required } };
+  const taskIdField = inputSchema.properties.taskId;
+  const properties = STAGE_CONTEXT_DEFAULT_TASK_ID_TOOLS.has(name) && taskIdField
+    ? {
+        ...inputSchema.properties,
+        taskId: {
+          ...taskIdField,
+          description: `${taskIdField.description}${EXPECTED_RUN_ANCHORED_TOOLS.has(name)
+            ? " May be omitted with a non-empty expectedRunId when valid paired x-folio-task-id and x-folio-stage-run-id headers are provided."
+            : " May be omitted when valid paired x-folio-task-id and x-folio-stage-run-id headers are provided."}`,
+        },
+      }
+    : inputSchema.properties;
+  return { name, description: defined?.description ?? name, inputSchema: { ...inputSchema, properties, required } };
+}
+
+export function toolHasTaskIdProp(name: string): boolean {
+  return Boolean(TOOL_SCHEMAS[name]?.inputSchema.properties.taskId);
 }
 
 export function assertToolArgs(name: string, args: Record<string, unknown>, requireTaskId = false): void {

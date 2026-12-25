@@ -7,9 +7,10 @@ import type { AdminOptions } from "./admin.js";
 import { callTool } from "./mcp-handlers.js";
 import { extractDispatchSourceHeaders } from "../../domain/dispatch-env.js";
 import { extractStageContextHeaders } from "./stage-attribution.js";
+import { resolveAgentToolTaskId } from "./stage-task-context.js";
 import { adminDispatchAllowed, runDispatchAllowed } from "./dispatch-access.js";
 import { assertMcpToolEntryAuthorized, canListMcpTool } from "./permissions.js";
-import { toolSchema } from "./mcp-schemas.js";
+import { toolHasTaskIdProp, toolSchema } from "./mcp-schemas.js";
 import { ExternalHttpError, HttpError, httpError } from "../../errors.js";
 import { AGENT_LANGUAGE, errorBody } from "../../i18n.js";
 import { responseFinished } from "../../response-finished.js";
@@ -143,7 +144,9 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
       if (message.method === "tools/call") {
         const params = asRecord(message.params);
         const name = typeof params?.name === "string" ? params.name : "";
-        const args = asRecord(params?.arguments) ?? {};
+        const rawArgs = params?.arguments;
+        const parsedArgs = rawArgs === undefined ? {} : asRecord(rawArgs);
+        const args = parsedArgs ?? {};
         const metricTool = STAGE_SET[name] === true || ADMIN_SET[name] === true || SETUP_SET[name] === true || DISPATCH_SET[name] === true || name === "spawn_child_tasks"
           ? name
           : "unknown";
@@ -186,25 +189,33 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
               outcome = "denied";
               throw error;
             }
-            if (DISPATCH_SET[name]) {
-              const taskId = typeof args.taskId === "string" ? args.taskId.trim() : "";
-              if (taskId && !adminDispatchAllowed(opts.store, taskId)) {
-                outcome = "denied";
-                return c.json({ jsonrpc: "2.0", id, result: toolError(403, "dispatch_disabled", renderError("agent.dispatch_stage_disabled", "en")) });
-              }
-            }
+          }
+          if (parsedArgs === null) {
+            return c.json({ jsonrpc: "2.0", id, result: toolError(400, "bad_field", renderError("body.not_object", "en")) });
           }
           const contextHeaders = extractStageContextHeaders((headerName) => c.req.header(headerName));
+          const resolved = actor.kind === "agent"
+            ? resolveAgentToolTaskId(opts.store, name, args, contextHeaders, toolHasTaskIdProp(name))
+            : { args, defaultedStageRun: null };
+          const effectiveArgs = resolved.args;
+          if (actor.kind === "agent" && DISPATCH_SET[name]) {
+            const taskId = typeof effectiveArgs.taskId === "string" ? effectiveArgs.taskId.trim() : "";
+            if (taskId && !adminDispatchAllowed(opts.store, taskId)) {
+              outcome = "denied";
+              return c.json({ jsonrpc: "2.0", id, result: toolError(403, "dispatch_disabled", renderError("agent.dispatch_stage_disabled", "en")) });
+            }
+          }
           const dispatchSource = actor.kind === "agent" ? extractDispatchSourceHeaders((headerName) => c.req.header(headerName)) : undefined;
           try {
             const payload = await callTool(
               opts,
               actor,
               name,
-              args,
+              effectiveArgs,
               name === "deliver_stage" || name === "dispatch_task" ? responseFinished(c.env) : undefined,
               contextHeaders,
               dispatchSource,
+              resolved.defaultedStageRun,
             );
             outcome = "ok";
             return c.json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(payload) }] } });

@@ -183,7 +183,7 @@ function assertScopeStageWhenUnattributed(
   }
 }
 
-function parseContextValue(value: unknown): string | undefined {
+export function parseContextValue(value: unknown): string | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== "string" || value.length > MAX_CONTEXT_ID_LENGTH) {
     throw httpError(400, "bad_field", "agent.stage_context_invalid");
@@ -221,7 +221,7 @@ function validateCommentScopeStageId(store: FolioStore, taskId: string, value: u
   return stageId;
 }
 
-function normalizeReusedStageRun(store: FolioStore, task: TaskRow, sourceRun: StageRunRow): StageRunRow {
+export function normalizeReusedStageRun(store: FolioStore, task: TaskRow, sourceRun: StageRunRow): StageRunRow {
   if (sourceRun.kind !== "agent" || !sourceRun.paseo_agent_id || !sourceRun.connection_id) {
     return sourceRun;
   }

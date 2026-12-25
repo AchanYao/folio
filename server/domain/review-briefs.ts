@@ -122,14 +122,15 @@ export function submitReviewBrief(
   actor: BriefSubmitActor,
   body: Record<string, unknown>,
   knownSecrets: readonly string[],
+  options?: { resolveDefaultRunId?: (freshTask: TaskRow) => string },
 ): { brief: ReviewBriefDetailDto; guidance: string } {
   const task = requireTask(store, taskId);
   assertTaskNotClosed(task);
   if (workflowAlreadyDone(task)) throw httpError(409, "already_done", "workflow.already_done");
   assertSetupProposalSettled(store, taskId);
-  const requestedRunId = typeof body.stageRunId === "string" && body.stageRunId.trim() ? body.stageRunId.trim() : undefined;
   let runId: string;
   if (actor.kind === "run") {
+    const requestedRunId = typeof body.stageRunId === "string" && body.stageRunId.trim() ? body.stageRunId.trim() : undefined;
     if (actor.taskId !== taskId) throw httpError(403, "forbidden", "agent.stage_token_access_own_task");
     assertStageRunCurrent(store, taskId, actor.stageRunId, actor.tokenId);
     if (requestedRunId && requestedRunId !== actor.stageRunId) {
@@ -137,7 +138,11 @@ export function submitReviewBrief(
     }
     runId = actor.stageRunId;
   } else {
-    runId = requestedRunId ?? task.current_run_id ?? "";
+    if (body.stageRunId !== undefined && (typeof body.stageRunId !== "string" || !body.stageRunId.trim())) {
+      throw httpError(400, "bad_field", "agent.stage_run_id_required");
+    }
+    const requestedRunId = typeof body.stageRunId === "string" ? body.stageRunId.trim() : undefined;
+    runId = requestedRunId ?? (options?.resolveDefaultRunId ? options.resolveDefaultRunId(task) : task.current_run_id ?? "");
     if (!runId) throw httpError(409, "not_active", "review_brief.no_open_run");
   }
   const initialRun = store.runs.getStageRun(runId);

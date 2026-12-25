@@ -31,6 +31,7 @@ import {
 import { assertStageRunCurrent } from "../../domain/stage-run-guard.js";
 import { OPEN_RUN, workflowAvailableActions } from "./available-actions.js";
 import { resolveStageAttribution, type StageContextHeaders } from "./stage-attribution.js";
+import { resolveDefaultedStageRunForWrite } from "./stage-task-context.js";
 import { createTaskComment, updateTaskComment, commentHasOpenItems } from "../../domain/comments.js";
 import { buildStageCommentContext, lowestPriorityCommentIndex, selectContextComments } from "../../domain/comment-context.js";
 import {
@@ -648,14 +649,15 @@ export async function deliverForActor(
   body: Record<string, unknown>,
   responseFinished?: Promise<boolean>,
   knownSecrets: readonly string[] = [],
+  defaultedStageRun?: StageRunRow | null,
 ): Promise<TaskRow> {
   const task = requireTaskAccess(store, taskId, actor);
   const summary = body.summary === undefined ? "" : text(body.summary, "交付摘要", 0, 20000);
   const nextAction = optionalNextAction(body.nextAction);
   if (actor.kind === "run") assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
   assertTaskNotClosed(task);
-  const requested = typeof body.stageRunId === "string" && body.stageRunId.trim() ? body.stageRunId.trim() : undefined;
   if (actor.kind === "run") {
+    const requested = typeof body.stageRunId === "string" && body.stageRunId.trim() ? body.stageRunId.trim() : undefined;
     if (requested && requested !== actor.stageRunId) throw httpError(403, "forbidden", "agent.stage_token_deliver");
     const run = store.runs.getStageRun(actor.stageRunId);
     const stage = run ? store.workflow.getTaskStage(run.task_stage_id) : null;
@@ -666,6 +668,7 @@ export async function deliverForActor(
     });
     return store.tasks.getTask(task.id) ?? task;
   }
+  const { stageRunId: requested, expectedRunId } = resolveDefaultedStageRunForWrite(store, task, body.stageRunId, defaultedStageRun);
   const run = requested ? store.runs.getStageRun(requested) : activeRun(store, task.id);
   if (!run || run.task_id !== task.id) throw httpError(404, "not_found", "stage_run.not_found");
   const stage = store.workflow.getTaskStage(run.task_stage_id);
@@ -680,7 +683,7 @@ export async function deliverForActor(
       allowTasksAccept: actor.permissionSet.has("tasks:accept"),
       tokenPermissions: actor.permissionSet,
     }, {
-      summary, nextAction, responseFinished,
+      summary, nextAction, expectedRunId, responseFinished,
       ...(parsedBrief ? { onDeliveredInTx: (ctx) => { recordInformationalDeliveryBriefInTx(store, ctx, { type: "agent", name: actor.name }, parsedBrief); } } : {}),
     });
   } catch (error) {
