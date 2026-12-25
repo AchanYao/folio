@@ -81,7 +81,7 @@ async function mountApp(initialPath: string, options: {
     if (url === "/api/inbox") return Response.json({ items: [] });
     if (url.split("?")[0] === "/api/connections") return Response.json({ connections: [connection()] });
     if (url === "/api/settings/scheduling") return Response.json({ schedulingPolicy: "continue_current", version: 0, updatedAt: null });
-    if (url === "/api/settings/timeout") return Response.json({ defaultTimeoutSeconds: 3600, triageEnabled: true, triagePrompt: "", version: 0, updatedAt: null });
+    if (url === "/api/settings/timeout") return Response.json({ defaultTimeoutSeconds: 3600, version: 0, updatedAt: null });
     if (url === "/api/settings/paseo-workspace-labels") return Response.json({ enabled: true, sourceLabelName: "Folio", sourceLabelColor: "indigo", version: 0, updatedAt: null });
     if (url === "/api/settings/dispatch") return Response.json({ enabled: true, connectionId: null, cwd: "", modelCandidates: [], promptTemplate: "", version: 0, updatedAt: null });
     if (url === "/api/settings/free-sessions" && method === "GET") return Response.json(stored);

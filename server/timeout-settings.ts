@@ -1,10 +1,8 @@
 import {
   DEFAULT_SITE_STAGE_TIMEOUT_SECONDS,
   isStageTimeoutSeconds,
-  MAX_TIMEOUT_TRIAGE_PROMPT_CHARS,
   type TimeoutPolicyDto,
 } from "@shared/stage-timeout.js";
-import { BUILTIN_TIMEOUT_TRIAGE_PROMPT } from "@shared/timeout-triage-prompt.js";
 import { httpError } from "./errors.js";
 
 export const TIMEOUT_POLICY_SETTING_KEY = "timeout.policy";
@@ -21,8 +19,6 @@ type WritableSettings = ReadableSettings & {
 export function defaultTimeoutPolicy(): TimeoutPolicyConfig {
   return {
     defaultTimeoutSeconds: DEFAULT_SITE_STAGE_TIMEOUT_SECONDS,
-    triageEnabled: true,
-    triagePromptTemplate: "",
     version: 0,
     updatedAt: null,
   };
@@ -38,25 +34,18 @@ export function readTimeoutPolicy(store: ReadableSettings): TimeoutPolicyConfig 
   }
 }
 
-export function timeoutTriagePromptOf(policy: Pick<TimeoutPolicyConfig, "triagePromptTemplate">): string {
-  return policy.triagePromptTemplate.trim() || BUILTIN_TIMEOUT_TRIAGE_PROMPT;
-}
-
 export function saveTimeoutPolicy(
   store: WritableSettings,
   body: Record<string, unknown>,
   now: string,
 ): TimeoutPolicyConfig {
+  if (body.triageEnabled !== undefined || body.triagePromptTemplate !== undefined) {
+    throw httpError(400, "bad_field", "service.retired_timeout_triage");
+  }
   const version = versionOf(body.version);
   const nextDefault = body.defaultTimeoutSeconds === undefined
     ? undefined
     : parseDefaultTimeoutSeconds(body.defaultTimeoutSeconds);
-  const nextTriageEnabled = body.triageEnabled === undefined
-    ? undefined
-    : parseTriageEnabled(body.triageEnabled);
-  const nextPromptTemplate = body.triagePromptTemplate === undefined
-    ? undefined
-    : parsePromptTemplate(body.triagePromptTemplate);
 
   return store.transaction(() => {
     const current = readTimeoutPolicy(store);
@@ -65,8 +54,6 @@ export function saveTimeoutPolicy(
     }
     const next: TimeoutPolicyConfig = {
       defaultTimeoutSeconds: nextDefault === undefined ? current.defaultTimeoutSeconds : nextDefault,
-      triageEnabled: nextTriageEnabled === undefined ? current.triageEnabled : nextTriageEnabled,
-      triagePromptTemplate: nextPromptTemplate === undefined ? current.triagePromptTemplate : nextPromptTemplate,
       version: version + 1,
       updatedAt: now,
     };
@@ -90,23 +77,6 @@ function parseDefaultTimeoutSeconds(value: unknown): number | null {
   return value;
 }
 
-function parseTriageEnabled(value: unknown): boolean {
-  if (typeof value !== "boolean") {
-    throw httpError(400, "bad_field", "service.timeout_triage_enabled_boolean");
-  }
-  return value;
-}
-
-function parsePromptTemplate(value: unknown): string {
-  if (typeof value !== "string") {
-    throw httpError(400, "bad_field", "service.timeout_triage_prompt_text");
-  }
-  if (value.length > MAX_TIMEOUT_TRIAGE_PROMPT_CHARS) {
-    throw httpError(400, "bad_field", "service.timeout_triage_prompt_long");
-  }
-  return value;
-}
-
 function normalizeTimeoutPolicy(value: unknown): TimeoutPolicyConfig {
   const base = defaultTimeoutPolicy();
   if (!value || typeof value !== "object" || Array.isArray(value)) return base;
@@ -120,11 +90,6 @@ function normalizeTimeoutPolicy(value: unknown): TimeoutPolicyConfig {
       : base.defaultTimeoutSeconds;
   return {
     defaultTimeoutSeconds,
-    triageEnabled: typeof record.triageEnabled === "boolean" ? record.triageEnabled : base.triageEnabled,
-    triagePromptTemplate: typeof record.triagePromptTemplate === "string"
-      && record.triagePromptTemplate.length <= MAX_TIMEOUT_TRIAGE_PROMPT_CHARS
-      ? record.triagePromptTemplate
-      : "",
     version: typeof version === "number" && Number.isInteger(version) && version >= 0 ? version : 0,
     updatedAt: typeof record.updatedAt === "string" ? record.updatedAt : null,
   };

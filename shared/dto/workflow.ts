@@ -166,6 +166,7 @@ export type StageRunDto = {
   /** Human task detail only. Direct Paseo session link when the run binding is still valid. */
   paseoAgentUrl?: string | null;
   startedAt: string;
+  activeRunningSince?: string | null;
   finishedAt: string | null;
   updatedAt: string;
   spawnNonce: string | null;

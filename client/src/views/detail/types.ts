@@ -3,7 +3,6 @@ import type { AcceptanceChecklistItemDto, ActivityDto, ArtifactDto, AttachmentDt
 import type { AssociationDto, CurrentWorkspaceDto, DispatchDto, HistoricalAgentDto } from "@shared/dto/connection";
 import type { InboxItemDto } from "@shared/dto/inbox";
 import type { StageRunDto, StageStopReasonDto, TaskStageDto, StageWaitDto, SlotWaitDto } from "@shared/dto/workflow";
-import type { TaskTimeoutTriageDto } from "@shared/stage-timeout";
 import type { SetupProposalDto } from "@shared/dto/setup";
 import type { ReviewBriefDetailDto, ReviewBriefSummaryDto } from "@shared/dto/review-brief";
 import type { ClosePreview } from "./close-task";
@@ -35,7 +34,6 @@ export type DetailPayload = {
   closedUpstreams?: { taskId: string; title: string }[];
   stageWait?: StageWaitDto | null;
   stageStopReason: StageStopReasonDto | null;
-  timeoutTriage?: TaskTimeoutTriageDto | null;
   slotWait?: SlotWaitDto | null;
   setupProposal?: SetupProposalDto | null;
   activeBrief?: ReviewBriefDetailDto | null;

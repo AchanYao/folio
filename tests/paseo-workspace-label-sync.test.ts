@@ -481,6 +481,7 @@ describe("WorkspaceLabelSync end-to-end rules", () => {
       agentId: "agt_reconnect",
       status: "running",
       createdByFolio: true,
+      startedAt: new Date().toISOString(),
     });
     await desk.workspaceLabelSync.flush();
     expect(desk.session.workspaceLabels.get("ws_reconnect")).toBeUndefined();

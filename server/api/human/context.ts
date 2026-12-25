@@ -38,6 +38,7 @@ export type FolioAppOptions = {
   paseoWebBaseUrl: string;
   beforeShareWrite?: () => void | Promise<void>;
   onPaseoWorkspaceLabelsSaved?: () => void;
+  timeoutDiagnosticTimeoutMs?: number;
 };
 
 export type Human = { kind: "human"; name: string };

@@ -527,6 +527,7 @@ function writeAttachInTx(params: {
     last_message: null,
     error: null,
     started_at: now,
+    active_running_since: adoptedRunning ? now : null,
     finished_at: mode === "deliver" ? now : null,
     updated_at: now,
     auto_reject_parked: 0,

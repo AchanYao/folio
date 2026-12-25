@@ -94,7 +94,6 @@ export class Closure {
       const blockedDependents = this.blockedDependents(taskId);
       for (const run of runs) {
         this.deps.host.captureCachedUsage(run);
-        store.timeoutTriage?.cancelPendingForRun(run.id, now, "source_closed");
         store.runs.updateStageRun(run.id, {
           status: "canceled", finished_at: now, updated_at: now, auto_reject_parked: 0,
           paseo_unreachable_at: null, paseo_unreachable_reason: null, pending_switch_json: null, reuse_baseline_json: null,
@@ -124,12 +123,7 @@ export class Closure {
       recordActivity(store, taskId, actor, "task_closed", notice ? `${reason}\n\n${notice}` : reason, now,
         remoteNotice.workspaceArchiveOnClose ? `act_close_archive_${taskId}` : undefined);
       store.events.closePendingExternalStarts(taskId);
-      const closedTriage = store.timeoutTriage?.markClosedByTriageTask(taskId, now, "triage_task_closed");
-      reconcileInboxNotificationTasks(
-        store,
-        closedTriage ? [taskId, closedTriage.source_task_id] : [taskId],
-        { includeDependents: true, now },
-      );
+      reconcileInboxNotificationTasks(store, [taskId], { includeDependents: true, now });
       return { task: requireTask(store, taskId), canceledRunIds: runs.map((run) => run.id), remoteNotice, blockedDependents };
     });
     for (const runId of result.canceledRunIds) {

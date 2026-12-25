@@ -1,5 +1,6 @@
 import type { AgentUsageDto, NormalizedAgent, PaseoAgentProfileSummary, RunStatus } from "@shared/dto/connection.js";
 import type { PaseoWorkspaceLabelColor } from "@shared/paseo-workspace-labels.js";
+import type { StageTimeoutDiagnosticResponseDto, StageTimeoutDiagnosticSnippetDto, StageTimeoutDiagnosticToolCallDto } from "@shared/stage-timeout.js";
 
 export type WorkspaceLabelSpec = {
   name: string;
@@ -326,48 +327,22 @@ export type WorkspaceTitleSyncPaseoPort = {
   setWorkspaceTitle(connectionId: string, workspaceId: string, title: string, expectedEndpointGeneration: number): Promise<SetWorkspaceTitleResult>;
 };
 
-export type TriageToolCallSummary = {
-  kind: string;
-  name: string;
-  status: string;
-  startedAt: string | null;
-  summary: string;
-};
-
-export type TriageAssistantSnippet = {
-  text: string;
-  at: string | null;
-};
-
-export type TriageTimelineProjection = {
+export type TimeoutDiagnosticTimelineProjection = {
   agent: NormalizedAgent;
-  toolCalls: TriageToolCallSummary[];
-  assistantSnippets: TriageAssistantSnippet[];
+  toolCalls: StageTimeoutDiagnosticToolCallDto[];
+  assistantSnippets: StageTimeoutDiagnosticSnippetDto[];
 };
 
-export type TriageDiagnosticSnapshot = {
-  status: string;
-  activeTurnId: string | null;
-  activeTurnStartedAt: string | null;
-  elapsedSeconds: number | null;
-  agentUpdatedAt: string | null;
-  pendingPermissionCount: number;
-  toolCalls: TriageToolCallSummary[];
-  assistantSnippets: TriageAssistantSnippet[];
-};
-
-/** Methods timeout triage dispatcher actually calls. */
-export type TimeoutTriagePaseoPort = SetupTaskPaseoPort & {
-  knownSecrets(): string[];
-  inspectLive(connectionId: string, agentId: string): Promise<NormalizedAgent | null>;
-  readTriageDiagnosticSnapshot?(input: {
+/** Methods used for on-demand read-only timeout banner diagnostics. */
+export type TimeoutDiagnosticPaseoPort = {
+  readTimeoutDiagnosticSnapshot(input: {
     connectionId: string;
     agentId: string;
-    runStartedAt: string;
+    activeRunningSince: string;
     now: Date;
     expectedEndpointGeneration: number;
-  }): Promise<TriageDiagnosticSnapshot | null>;
+  }): Promise<StageTimeoutDiagnosticResponseDto>;
 };
 
 /** Full port implemented by the Paseo bridge and injected at the composition root. */
-export type PaseoPort = WorkflowPaseoPort & SetupHistoryPaseoPort & WorkspaceLabelSyncPaseoPort & WorkspaceTitleSyncPaseoPort & TimeoutTriagePaseoPort;
+export type PaseoPort = WorkflowPaseoPort & SetupHistoryPaseoPort & WorkspaceLabelSyncPaseoPort & WorkspaceTitleSyncPaseoPort & TimeoutDiagnosticPaseoPort;

@@ -17,7 +17,7 @@ import type { CreationFlow } from "./creation.js";
 import { classifyInterruptedTurn } from "./interrupted-tools.js";
 import type { ModelSwitchFlow } from "./model-switch-flow.js";
 import { parseHistory, parsePendingSwitch, type ReuseBaseline } from "./model-switch-state.js";
-import { OPEN_RUN_STATUS } from "./rules.js";
+import { OPEN_RUN_STATUS, observedPermissions } from "./rules.js";
 import { TerminalCommit, type RunResult, type TerminalCommitHost } from "./terminal-commit.js";
 import type { WorkspacePlacement } from "./workspace-placement.js";
 
@@ -465,6 +465,7 @@ export class ObservationsCommit {
       }
       settlesStart = run.status === "starting";
       const clearedUnreachable = Boolean(run.paseo_unreachable_at);
+      const hadPendingPermission = observedPermissions(store, run).length > 0;
       this.terminal.clearUnreachable(run, agent.status === "closed" ? "原代理进程已回收，持久会话仍可继续。"
         : agent.pendingPermissions.length > 0 ? "原代理正在等待权限。"
         : agent.status === "idle" ? "原代理已停止，等待交付。" : agent.status === "error" ? "原代理报告执行报错。" : "继续跟踪原代理。", false, true);
@@ -510,8 +511,8 @@ export class ObservationsCommit {
         this.terminal.clearOutageDeliveryBlock(run);
         receipt = { status: "error", error: agent.lastError, lastMessage, turnId };
       } else {
-        if (run.paseo_unreachable_at || run.status !== "running" || currentTask?.workflow_state === "blocked") {
-          this.terminal.resumeRun(run, false);
+        if (run.paseo_unreachable_at || run.status !== "running" || currentTask?.workflow_state === "blocked" || hadPendingPermission) {
+          this.terminal.resumeRun(run, false, false, false, hadPendingPermission ? { resetActiveClock: true } : undefined);
         }
         this.follow(run.id);
       }

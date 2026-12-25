@@ -23,7 +23,6 @@ import { TasksStore } from "./tasks.js";
 import { TaskTypesStore } from "./task-types.js";
 import { StageRunsStore } from "./stage-runs.js";
 import { TemplatesStore } from "./templates.js";
-import { TimeoutTriageStore } from "./timeout-triage.js";
 import { WorkspaceLabelStateStore, type DeletedTaskExternalWorkspace, type DeletedTaskMountedLabel } from "./workspace-label-state.js";
 import { WorkspaceTitleStateStore } from "./workspace-title-state.js";
 import { WorkflowStore } from "./workflow.js";
@@ -58,7 +57,6 @@ export class FolioStore {
   readonly templates: TemplatesStore;
   readonly workflow: WorkflowStore;
   readonly runs: StageRunsStore;
-  readonly timeoutTriage: TimeoutTriageStore;
   readonly events: EventsStore;
   readonly inbox: InboxQueriesStore;
   readonly insights: InsightsStore;
@@ -152,17 +150,11 @@ export class FolioStore {
         this.noteDeletedExternalWorkspaces(this.workspaceLabelState.listExternalWorkspacesForTask(taskId));
         this.noteDeletedTaskLabels(this.workspaceLabelState.takeMountedForDeletedTask(taskId));
         this.workspaceTitleState.deleteByTask(taskId);
-        this.timeoutTriage.markClosedByTriageTask(taskId, new Date().toISOString(), "triage_task_deleted");
       },
       onProjectDeleted: (projectId) => {
         this.outboundWebhooks.handleProjectDeleted(projectId, new Date().toISOString());
       },
-      collectAffectedOnDelete: (taskIds) => [
-        ...new Set([
-          ...this.outboundWebhooks.collectDownstreamAndWaiterTaskIds(taskIds),
-          ...this.timeoutTriage.sourceTaskIdsForTriageTasks(taskIds),
-        ]),
-      ],
+      collectAffectedOnDelete: (taskIds) => this.outboundWebhooks.collectDownstreamAndWaiterTaskIds(taskIds),
       reconcileInbox: (taskIds) => {
         this.reconcileInbox(taskIds);
       },
@@ -176,9 +168,6 @@ export class FolioStore {
       },
     });
     this.runs = new StageRunsStore(this.db, this.workflow, (taskId) => {
-      this.noteTaskChange(taskId);
-    });
-    this.timeoutTriage = new TimeoutTriageStore(this.db, (taskId) => {
       this.noteTaskChange(taskId);
     });
   }

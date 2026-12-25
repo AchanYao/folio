@@ -1,6 +1,7 @@
 table stage_runs
 
 [columns]
+active_running_since TEXT DEFAULT NULL
 agent_token_id TEXT
 attempt INTEGER NOT NULL
 auto_reject_parked INTEGER NOT NULL DEFAULT 0

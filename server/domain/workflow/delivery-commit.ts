@@ -149,8 +149,6 @@ export class DeliveryCommit {
         reuse_baseline_json: null,
       });
       store.auth.revokeRunTokens(freshRun.id, now);
-      store.timeoutTriage?.cancelPendingForRun(freshRun.id, now, "source_delivered");
-      const deliveredTriage = store.timeoutTriage?.markDeliveredByTriageTask(freshTask.id, now);
       store.workflow.updateTaskStage(stage.id, { status: "delivered", updated_at: now });
       options?.onDeliveredInTx?.({ task: freshTask, run: freshRun, stage, now });
       host.activity(task.id, actor, "stage_delivered", `${stage.name} 已交付。${summary ? ` ${summary}` : ""}`.trim());
@@ -165,7 +163,6 @@ export class DeliveryCommit {
       });
       store.events.markLaunchingEventsStarted(task.id, "started");
       const { launch, dueDelayRunId } = this.materializeOrParkInTx(freshTask, stage, next, advance, actor, nextAction, now);
-      if (deliveredTriage) reconcileInboxNotificationTasks(store, [deliveredTriage.source_task_id], { now });
       host.advanceTurnGeneration(freshRun.id);
       return {
         taskId: task.id,
@@ -389,7 +386,6 @@ export class DeliveryCommit {
           reuse_baseline_json: null,
         });
         host.advanceTurnGeneration(candidate.id);
-        store.timeoutTriage?.cancelPendingForRun(candidate.id, now, "source_delivered");
         store.workflow.updateTaskStage(last.id, { status: "delivered", updated_at: now });
         input.onDeliveredInTx?.({ task: freshTask, run: candidate, stage: last, now });
         host.activity(taskId, actor, "stage_delivered", `${last.name} 已交付。${summary ? ` ${summary}` : ""}`.trim());
@@ -427,13 +423,8 @@ export class DeliveryCommit {
         at: now,
         payload: {},
       });
-      const completedTriage = store.timeoutTriage?.markDeliveredByTriageTask(taskId, now);
       host.settleLaunchingExternalEvents(taskId, "started");
-      reconcileInboxNotificationTasks(
-        store,
-        completedTriage ? [taskId, completedTriage.source_task_id] : [taskId],
-        { includeDependents: true, now },
-      );
+      reconcileInboxNotificationTasks(store, [taskId], { includeDependents: true, now });
       return id;
     });
     return { taskId, projectId: task.project_id, now, completionId, emittedStage: emitted.stage };

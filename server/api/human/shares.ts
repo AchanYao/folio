@@ -39,7 +39,6 @@ export function mountHumanSharesApi(app: Hono<AppEnv>, opts: ShareApiOptions): v
     }
     const task = opts.store.tasks.getTask(link.task_id);
     if (!task) throw shareUnavailable();
-    if (opts.store.timeoutTriage?.isTriageTask(task.id)) throw shareUnavailable();
     const stages = opts.store.workflow.listTaskStages(task.id);
     const runs = opts.store.runs.listStageRuns(task.id);
     const comments = link.include_comments === 1 ? opts.store.collaboration.listComments(task.id) : [];
@@ -80,9 +79,6 @@ export function mountHumanSharesApi(app: Hono<AppEnv>, opts: ShareApiOptions): v
       if (!shareLinksEnabled(opts.store, opts.demo)) throw shareDisabled();
       const task = opts.store.tasks.getTask(row.task_id);
       if (!task) throw httpError(404, "not_found", "task.not_found");
-      if (opts.store.timeoutTriage?.isTriageTask(task.id)) {
-        throw httpError(403, "triage_share_forbidden", "share.triage_forbidden");
-      }
       opts.store.shares.insertTaskShareLink(row);
       opts.store.collaboration.insertActivity({
         id: newId("act"),

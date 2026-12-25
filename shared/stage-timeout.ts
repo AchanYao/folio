@@ -5,24 +5,11 @@ import type { StageKind, TimeoutEscalationMode } from "./vocab.js";
 export const STAGE_TIMEOUT_MIN_SECONDS = 60;
 export const STAGE_TIMEOUT_MAX_SECONDS = 30 * 86_400;
 export const DEFAULT_SITE_STAGE_TIMEOUT_SECONDS = 3600;
-export const TIMEOUT_TRIAGE_STAGE_TIMEOUT_SECONDS = 900;
-export const MAX_TIMEOUT_TRIAGE_PROMPT_CHARS = 20_000;
 
 export type TimeoutSource = "stage" | "site_default";
 
-export type TimeoutTriageStatus =
-  | "pending"
-  | "launching"
-  | "running"
-  | "delivered"
-  | "failed"
-  | "skipped"
-  | "canceled";
-
 export type TimeoutPolicyDto = {
   defaultTimeoutSeconds: number | null;
-  triageEnabled: boolean;
-  triagePromptTemplate: string;
   version: number;
   updatedAt: string | null;
 };
@@ -33,34 +20,40 @@ export type EffectiveStageTimeout = {
   escalation: TimeoutEscalationMode;
 };
 
-export type TaskTimeoutTriageDto =
-  | {
-      role: "source";
-      triageRunId: string;
-      sourceRunId: string;
-      escalationCount: number;
-      sourceTimeoutSource: TimeoutSource;
-      status: TimeoutTriageStatus;
-      skipReason: string | null;
-      triageTaskId: string | null;
-      triageTaskTitle: string | null;
-      createdAt: string;
-      updatedAt: string;
-    }
-  | {
-      role: "triage";
-      triageRunId: string;
-      sourceTaskId: string;
-      sourceTaskTitle: string | null;
-      sourceStageId: string;
-      sourceStageName: string | null;
-      sourceRunId: string;
-      escalationCount: number;
-      sourceTimeoutSource: TimeoutSource;
-      status: TimeoutTriageStatus;
-      createdAt: string;
-      updatedAt: string;
-    };
+export type StageTimeoutDiagnosticToolCallDto = {
+  kind: string;
+  name: string;
+  status: string;
+  startedAt: string | null;
+  summary: string;
+};
+
+export type StageTimeoutDiagnosticSnippetDto = {
+  text: string;
+  at: string | null;
+};
+
+export type StageTimeoutDiagnosticDto = {
+  capturedAt: string;
+  agentStatus: string;
+  activeTurnId: string | null;
+  activeTurnStartedAt: string | null;
+  elapsedSeconds: number | null;
+  agentUpdatedAt: string | null;
+  pendingPermissionCount: number;
+  toolCalls: StageTimeoutDiagnosticToolCallDto[];
+  assistantSnippets: StageTimeoutDiagnosticSnippetDto[];
+};
+
+export type StageTimeoutDiagnosticUnavailableReason =
+  | "demo_mode"
+  | "connection_offline"
+  | "unsupported"
+  | "unavailable";
+
+export type StageTimeoutDiagnosticResponseDto =
+  | { available: true; reason: null; diagnostic: StageTimeoutDiagnosticDto }
+  | { available: false; reason: StageTimeoutDiagnosticUnavailableReason; diagnostic: null };
 
 export function isStageTimeoutSeconds(value: unknown): value is number {
   return typeof value === "number"
@@ -77,7 +70,6 @@ export function resolveEffectiveTimeout(input: {
   stageKind: StageKind;
   stageTimeoutSeconds: number | null;
   stageTimeoutEscalation: TimeoutEscalationMode | null;
-  isTriageTask: boolean;
   defaultTimeoutSeconds: number | null;
 }): EffectiveStageTimeout | null {
   if (input.stageKind !== "agent") return null;
@@ -88,7 +80,6 @@ export function resolveEffectiveTimeout(input: {
       escalation: input.stageTimeoutEscalation ?? "inbox",
     };
   }
-  if (input.isTriageTask) return null;
   if (input.defaultTimeoutSeconds !== null) {
     return {
       seconds: input.defaultTimeoutSeconds,

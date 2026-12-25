@@ -1,5 +1,4 @@
 import { isStageTimeoutSeconds, resolveEffectiveTimeout } from "@shared/stage-timeout.js";
-import { newId } from "../../crypto.js";
 import { HttpError, httpError } from "../../errors.js";
 import { emitFolioEvent } from "../../events/bus.js";
 import { redactSensitiveText } from "../../redact.js";
@@ -15,7 +14,6 @@ import {
   assertExpectedRun,
   assertPaseoAction,
   classifyStart,
-  humanBlockHeld,
   observedPermissions,
   requireTask,
   type ExternalStartStatus,
@@ -110,18 +108,16 @@ export class Timers {
             || task.workflow_state !== "running" || stage.kind !== "agent"
             || observedPermissions(this.store, run).length > 0) return null;
           const currentPolicy = readTimeoutPolicy(this.store);
-          const isTriage = Boolean(this.store.timeoutTriage?.isTriageTask(task.id));
           const effective = resolveEffectiveTimeout({
             stageKind: stage.kind,
             stageTimeoutSeconds: stage.timeout_seconds,
             stageTimeoutEscalation: stage.timeout_escalation,
-            isTriageTask: isTriage,
             defaultTimeoutSeconds: currentPolicy.defaultTimeoutSeconds,
           });
           if (!effective) return null;
           const timeoutSeconds = effective.seconds;
-          const startedAt = Date.parse(run.started_at);
-          const deadline = Math.max(startedAt + timeoutSeconds * 1000, run.timeout_snoozed_until ? Date.parse(run.timeout_snoozed_until) : 0);
+          const activeSince = Date.parse(run.active_running_since ?? run.started_at);
+          const deadline = Math.max(activeSince + timeoutSeconds * 1000, run.timeout_snoozed_until ? Date.parse(run.timeout_snoozed_until) : 0);
           if (!Number.isFinite(deadline) || now.getTime() < deadline) return null;
           const escalationCount = (run.timeout_escalation_count ?? 0) + 1;
           const mode = effective.escalation;
@@ -133,28 +129,10 @@ export class Timers {
             timeout_effective_seconds: timeoutSeconds,
             updated_at: nowIso,
           });
-          const canTriage = currentPolicy.triageEnabled
-            && !this.deps.demo
-            && !isTriage
-            && run.external_session !== 1
-            && !humanBlockHeld(this.store, task);
-          if (canTriage) {
-            this.store.timeoutTriage?.insertPending({
-              id: newId("trg"),
-              sourceTaskId: task.id,
-              sourceStageId: stage.id,
-              sourceRunId: run.id,
-              escalationCount,
-              sourceTimeoutSource: effective.source,
-              now: nowIso,
-            });
-          }
-          const suppressedFromInbox = effective.source === "site_default"
-            && Boolean(this.store.timeoutTriage?.getBySourceRunEscalation(run.id, escalationCount));
-          const elapsed = Math.floor((now.getTime() - startedAt) / 1000);
+          const elapsed = Math.floor((now.getTime() - activeSince) / 1000);
           const sourceLabel = effective.source === "site_default" ? "全局默认" : "阶段设置";
           this.deps.host.activity(task.id, { kind: "system", name: "Folio" }, "stage_timeout_escalated",
-            `「${stage.name}」已运行 ${elapsed} 秒（阈值 ${timeoutSeconds} 秒，来源：${sourceLabel}）。未自动取消、重跑或通过。`, nowIso);
+            `「${stage.name}」本轮已运行 ${elapsed} 秒（阈值 ${timeoutSeconds} 秒，来源：${sourceLabel}）。未自动取消、重跑或通过。`, nowIso);
           this.store.workflow.appendTaskEvent({
             type: "stage.timeout_escalated",
             taskId: task.id,
@@ -168,7 +146,6 @@ export class Timers {
               escalationCount,
               mode,
               timeoutSource: effective.source,
-              suppressedFromInbox,
             },
           });
           reconcileInboxNotificationTasks(this.store, [task.id], { now: nowIso });
@@ -177,7 +154,6 @@ export class Timers {
             escalationCount,
             mode,
             timeoutSource: effective.source,
-            suppressedFromInbox,
           };
         };
         const payload = this.store.transaction(applyTimeout);
@@ -248,7 +224,6 @@ export class Timers {
       }
       const until = new Date(now.getTime() + seconds * 1000).toISOString();
       const nowIso = now.toISOString();
-      this.store.timeoutTriage?.cancelPendingForRun(run.id, nowIso, "source_snoozed");
       this.store.runs.updateStageRun(run.id, { timeout_escalated_at: null, timeout_snoozed_until: until, updated_at: nowIso });
       this.deps.host.activity(taskId, actor, "stage_timeout_snoozed", `「${stage.name}」继续等待，超时提醒延后至 ${until}。`, nowIso);
       reconcileInboxNotificationTasks(this.store, [taskId], { now: nowIso });

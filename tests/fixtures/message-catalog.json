@@ -6002,6 +6002,63 @@
     "仅追问",
     "Ask only"
   ],
+  "rbAttCollapsePreview": [
+    "收起",
+    "Collapse"
+  ],
+  "rbAttCountDeleted": [
+    "{0} 已删",
+    "{0} deleted"
+  ],
+  "rbAttCountFiles": [
+    "{0} 个文件",
+    "{0} files",
+    "{0} file"
+  ],
+  "rbAttCountHtml": [
+    "{0} 份原型",
+    "{0} prototypes",
+    "{0} prototype"
+  ],
+  "rbAttCountImages": [
+    "{0} 张图片",
+    "{0} images",
+    "{0} image"
+  ],
+  "rbAttDeletedPrefix": [
+    "附件已删除 ·",
+    "Attachment deleted ·"
+  ],
+  "rbAttDownloadFile": [
+    "下载 {0}",
+    "Download {0}"
+  ],
+  "rbAttExpandPreview": [
+    "展开内联预览",
+    "Expand inline preview"
+  ],
+  "rbAttFullscreenViewport": [
+    "全屏 / 视口",
+    "Fullscreen / viewport"
+  ],
+  "rbAttHeading": [
+    "附带附件",
+    "Attachments"
+  ],
+  "rbAttHtmlTabsAria": [
+    "切换 HTML 原型预览",
+    "Switch HTML prototype preview"
+  ],
+  "rbAttLocateFile": [
+    "在附件页定位 {0}",
+    "Locate {0} in files"
+  ],
+  "rbAttOpenImageWithAnnotations": [
+    "查看大图预览：{0}（{1} 处标注）",
+    "Open preview: {0} ({1} annotations)",
+    "Open preview: {0} ({1} annotation)",
+    1
+  ],
   "rbBackToLatest": [
     "返回当前 v{0}",
     "Back to v{0}"
@@ -6142,62 +6199,9 @@
     "正在加载简报详情…",
     "Loading brief details…"
   ],
-  "rbAttCollapsePreview": [
-    "收起",
-    "Collapse"
-  ],
-  "rbAttCountDeleted": [
-    "{0} 已删",
-    "{0} deleted"
-  ],
-  "rbAttCountFiles": [
-    "{0} 个文件",
-    "{0} files",
-    "{0} file"
-  ],
-  "rbAttCountHtml": [
-    "{0} 份原型",
-    "{0} prototypes",
-    "{0} prototype"
-  ],
-  "rbAttCountImages": [
-    "{0} 张图片",
-    "{0} images",
-    "{0} image"
-  ],
-  "rbAttDeletedPrefix": [
-    "附件已删除 ·",
-    "Attachment deleted ·"
-  ],
-  "rbAttDownloadFile": [
-    "下载 {0}",
-    "Download {0}"
-  ],
-  "rbAttExpandPreview": [
-    "展开内联预览",
-    "Expand inline preview"
-  ],
-  "rbAttFullscreenViewport": [
-    "全屏 / 视口",
-    "Fullscreen / viewport"
-  ],
-  "rbAttHeading": [
-    "附带附件",
-    "Attachments"
-  ],
-  "rbAttHtmlTabsAria": [
-    "切换 HTML 原型预览",
-    "Switch HTML prototype preview"
-  ],
-  "rbAttLocateFile": [
-    "在附件页定位 {0}",
-    "Locate {0} in files"
-  ],
-  "rbAttOpenImageWithAnnotations": [
-    "查看大图预览：{0}（{1} 处标注）",
-    "Open preview: {0} ({1} annotations)",
-    "Open preview: {0} ({1} annotation)",
-    1
+  "rbHistoryMetaCounts": [
+    "{0} 项拍板 · {1} 条批注",
+    "{0} decisions · {1} annotations"
   ],
   "rbHistoryMetaCountsWithAtt": [
     "{0} 项拍板 · {1} 条批注 · {2} 个附件",
@@ -6205,18 +6209,14 @@
     "{0} decisions · {1} annotations · {2} attachment",
     2
   ],
+  "rbHistoryNoDecisions": [
+    "无待拍项 · 已交付",
+    "No decisions · Delivered"
+  ],
   "rbHistoryNoDecisionsWithAtt": [
     "无待拍项 · 已交付 · {0} 个附件",
     "No decisions · Delivered · {0} attachments",
     "No decisions · Delivered · {0} attachment"
-  ],
-  "rbHistoryMetaCounts": [
-    "{0} 项拍板 · {1} 条批注",
-    "{0} decisions · {1} annotations"
-  ],
-  "rbHistoryNoDecisions": [
-    "无待拍项 · 已交付",
-    "No decisions · Delivered"
   ],
   "rbKindDecision": [
     "决策简报",
@@ -7604,8 +7604,8 @@
     "Settings"
   ],
   "settingsLead": [
-    "显示名、收件箱、全站调度规则、各项目并发上限、阶段超时与排查、游离会话、任务类型、Paseo 工作区标签，以及任务分发配置。",
-    "Display name, inbox, the site scheduling rule, each project's concurrency limit, stage timeouts & triage, unmanaged sessions, task types, Paseo workspace labels, and task dispatch configuration."
+    "显示名、收件箱、全站调度规则、各项目并发上限、阶段超时、游离会话、任务类型、Paseo 工作区标签，以及任务分发配置。",
+    "Display name, inbox, the site scheduling rule, each project's concurrency limit, stage timeouts, unmanaged sessions, task types, Paseo workspace labels, and task dispatch configuration."
   ],
   "setupProposalAlreadyExists": [
     "已存在",
@@ -8213,8 +8213,8 @@
     "Running for {0} against a {1} threshold. Folio did not cancel, rerun, or approve this stage."
   ],
   "stageTimeoutBodyWithSource": [
-    "已运行 {0}，阈值为 {1}（{2}）。Folio 未自动取消、重跑或通过该阶段。",
-    "Running for {0} against a {1} threshold ({2}). Folio did not cancel, rerun, or approve this stage."
+    "本轮已运行 {0}，阈值为 {1}（{2}）。Folio 未自动取消、重跑或通过该阶段。",
+    "Active for {0} against a {1} threshold ({2}). Folio did not cancel, rerun, or approve this stage."
   ],
   "stageTimeoutCandidate": [
     "重派候选模型",
@@ -8227,6 +8227,87 @@
   "stageTimeoutCandidateOption": [
     "候选 {0}：{1}",
     "Candidate {0}: {1}"
+  ],
+  "stageTimeoutDiagCapturedAt": [
+    "抓拍于 {0}",
+    "Captured {0}"
+  ],
+  "stageTimeoutDiagDemo": [
+    "演示模式下不拉取远端运行诊断。",
+    "Remote runtime diagnostics are unavailable in demo mode."
+  ],
+  "stageTimeoutDiagDisclosure": [
+    "运行诊断详情",
+    "Diagnostic details"
+  ],
+  "stageTimeoutDiagEmpty": [
+    "暂无最近工具调用或进展记录",
+    "No recent tool calls or progress recorded"
+  ],
+  "stageTimeoutDiagLastActivity": [
+    "最近活动 {0}",
+    "Last activity {0}"
+  ],
+  "stageTimeoutDiagLoading": [
+    "正在读取只读运行诊断…",
+    "Loading read-only runtime diagnostics…"
+  ],
+  "stageTimeoutDiagMetaCount": [
+    "{0} 条工具调用",
+    "{0} tool calls",
+    "{0} tool call"
+  ],
+  "stageTimeoutDiagNoSnippets": [
+    "暂无尾部助手进展记录",
+    "No recent assistant progress"
+  ],
+  "stageTimeoutDiagNoTools": [
+    "暂无尾部工具调用记录",
+    "No recent tool calls"
+  ],
+  "stageTimeoutDiagOffline": [
+    "宿主机当前不在线，暂无法读取运行诊断。",
+    "The host is offline; runtime diagnostics are unavailable."
+  ],
+  "stageTimeoutDiagPendingPerms": [
+    "待批权限 {0}",
+    "Pending permissions {0}"
+  ],
+  "stageTimeoutDiagRefresh": [
+    "刷新诊断",
+    "Refresh"
+  ],
+  "stageTimeoutDiagRefreshing": [
+    "刷新中…",
+    "Refreshing…"
+  ],
+  "stageTimeoutDiagRequestError": [
+    "读取运行诊断失败。",
+    "Failed to load runtime diagnostics."
+  ],
+  "stageTimeoutDiagRetry": [
+    "重试",
+    "Retry"
+  ],
+  "stageTimeoutDiagSnippetsHeading": [
+    "最近进展",
+    "Recent progress"
+  ],
+  "stageTimeoutDiagToolsHeading": [
+    "最近工具调用",
+    "Recent tool calls"
+  ],
+  "stageTimeoutDiagTurnStarted": [
+    "回合始于 {0}",
+    "Turn started {0}"
+  ],
+  "stageTimeoutDiagUnavailable": [
+    "暂未获取到运行诊断摘要。",
+    "Runtime diagnostics are temporarily unavailable."
+  ],
+  "stageTimeoutDiagUnsupported": [
+    "当前宿主机连接不支持读取运行诊断时间线。",
+    "This host connection does not support timeline diagnostics."
   ],
   "stageTimeoutEscalatedAt": [
     "超时提醒始于 {0}",
@@ -8259,42 +8340,6 @@
   "stageTimeoutTitle": [
     "阶段运行超过设定阈值",
     "Stage run passed its threshold"
-  ],
-  "stageTimeoutTriageBannerTitle": [
-    "超时排查任务",
-    "Timeout triage task"
-  ],
-  "stageTimeoutTriageCanceled": [
-    "自动排查已取消",
-    "Auto triage canceled"
-  ],
-  "stageTimeoutTriageDelivered": [
-    "排查结论已提交",
-    "Triage report delivered"
-  ],
-  "stageTimeoutTriageFailed": [
-    "自动排查启动失败，已回落收件箱",
-    "Auto triage failed; fell back to inbox"
-  ],
-  "stageTimeoutTriageLaunching": [
-    "自动排查启动中",
-    "Launching auto triage"
-  ],
-  "stageTimeoutTriagePending": [
-    "自动排查已排队",
-    "Auto triage queued"
-  ],
-  "stageTimeoutTriageRunning": [
-    "自动排查运行中",
-    "Auto triage running"
-  ],
-  "stageTimeoutTriageSkipped": [
-    "已跳过自动排查，已回落收件箱",
-    "Auto triage skipped; fell back to inbox"
-  ],
-  "stageTimeoutTriageSourceLine": [
-    "来源阶段「{0}」（{1}）",
-    "Source stage “{0}” ({1})"
   ],
   "stageWaitActive": [
     "当前阶段正在等待外部事件。",
@@ -9737,15 +9782,15 @@
     "The timer is running. The workflow resumes when it ends; no action is needed."
   ],
   "timeoutDefaultHint": [
-    "默认 60 分钟，留空关闭。作用于所有未设超时的代理阶段（含存量模板、直跑与任务分发）。",
-    "Defaults to 60 minutes; leave empty to disable. Applies to agent stages without an explicit timeout (including existing templates, direct runs, and task dispatch)."
+    "默认 60 分钟，留空关闭。仅统计连续活跃运行时间（暂停等人或等待权限后重新起算，断联恢复自动扣除断联时长）；作用于所有未设超时的代理阶段。",
+    "Defaults to 60 minutes; leave empty to disable. Counts only active running time (resets after waiting on a human or permission, and deducts outage time on reconnect). Applies to agent stages without an explicit timeout."
   ],
   "timeoutDefaultInvalid": [
     "全局默认超时须留空关闭，或设为 1 分钟至 30 天内的整秒时长。",
     "Global default timeout must be empty (disabled) or a whole duration between 1 minute and 30 days."
   ],
   "timeoutDefaultLabel": [
-    "全局默认超时兜底",
+    "全局默认阶段超时",
     "Global default stage timeout"
   ],
   "timeoutDefaultPlaceholder": [
@@ -9753,56 +9798,16 @@
     "Leave empty to disable"
   ],
   "timeoutSection": [
-    "阶段超时与排查",
-    "Stage timeouts & triage"
+    "阶段超时",
+    "Stage timeouts"
   ],
   "timeoutSectionLead": [
-    "为未单独配置超时的代理阶段提供全站兜底阈值，并在超时升级时按需后台派发独立只读排查代理。已单独设置超时的阶段始终优先按阶段阈值生效。",
-    "Provide a site-wide fallback timeout for agent stages without an explicit threshold, and optionally dispatch an isolated read-only triage agent on timeout escalation. Per-stage thresholds always take precedence."
+    "为未单独配置超时的代理阶段提供全站兜底阈值；已单独设置超时的阶段始终优先按阶段阈值生效。两类超时均直接进入原任务收件箱，并在超时横幅展示只读运行摘要。",
+    "Provide a site-wide fallback timeout for agent stages without an explicit threshold; per-stage thresholds always take precedence. Both enter the task inbox directly and show read-only runtime diagnostics in the timeout banner."
   ],
   "timeoutSettingsSaved": [
-    "超时与排查设置已保存",
-    "Timeout & triage settings saved"
-  ],
-  "timeoutTriageBoundaryHint": [
-    "注意：若宿主机关闭 Folio MCP 注入且处于无人值守模式，排查代理仍遵守该宿主机自身本机权限边界。",
-    "Note: on unattended hosts with Folio MCP injection disabled, the triage agent still runs under that host's local permission boundary."
-  ],
-  "timeoutTriageEnabledHint": [
-    "命中全局默认兜底超时时，先由排查代理携带结论进收件箱（排查关闭、受限或失败时源任务自动回落进箱）；阶段显式超时仍立即进箱。",
-    "On site-default fallback timeouts, the triage agent brings findings to the inbox (if triage is off, skipped, or fails, the source task falls back to the inbox immediately); explicit stage timeouts still enter the inbox right away."
-  ],
-  "timeoutTriageEnabledLabel": [
-    "超时自动派发排查 Agent",
-    "Auto-dispatch timeout triage agent"
-  ],
-  "timeoutTriageOff": [
-    "关闭",
-    "Off"
-  ],
-  "timeoutTriageOn": [
-    "开启（默认）",
-    "On (default)"
-  ],
-  "timeoutTriagePromptBuiltinMeta": [
-    "内置默认（只读诊断建议）",
-    "Built-in default (read-only diagnosis)"
-  ],
-  "timeoutTriagePromptCustomMeta": [
-    "已自定义",
-    "Custom"
-  ],
-  "timeoutTriagePromptDisclosure": [
-    "排查提示词",
-    "Triage prompt"
-  ],
-  "timeoutTriagePromptHint": [
-    "留空恢复内置英文只读诊断提示词；服务端仍绝不自动取消、打回、交付或代批权限。",
-    "Leave empty to restore the built-in English read-only diagnostic prompt; the server still never auto-cancels, rejects, delivers, or approves permissions."
-  ],
-  "timeoutTriagePromptLabel": [
-    "自定义排查提示词",
-    "Custom triage prompt"
+    "阶段超时设置已保存",
+    "Stage timeout settings saved"
   ],
   "title": [
     "标题",

@@ -263,12 +263,7 @@ export function submitReviewBrief(
       `提交了待审简报 ${briefId}（v${newRev}）。`,
       now,
     );
-    const deliveredTriage = store.timeoutTriage?.markDeliveredByTriageTask(taskId, now);
-    reconcileInboxNotificationTasks(
-      store,
-      deliveredTriage ? [taskId, deliveredTriage.source_task_id] : [taskId],
-      { now },
-    );
+    reconcileInboxNotificationTasks(store, [taskId], { now });
     return presentBriefDetail(store, store.reviewBriefs.getBrief(briefId)!, newRev);
   });
 

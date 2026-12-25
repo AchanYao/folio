@@ -162,7 +162,6 @@ export class Rejections {
       if (run) {
         this.host.captureCachedUsage(run);
         store.auth.revokeRunTokens(run.id, now);
-        store.timeoutTriage?.cancelPendingForRun(run.id, now, "source_rejected");
         store.runs.updateStageRun(run.id, {
           status: "rejected",
           delivery_summary: reason,
@@ -312,7 +311,6 @@ export class Rejections {
         scope_stage_id: freshStage.id,
       };
       store.auth.revokeRunTokens(freshRun.id, now);
-      store.timeoutTriage?.cancelPendingForRun(freshRun.id, now, "source_rejected");
       store.runs.updateStageRun(freshRun.id, {
         status: "rejected",
         delivery_summary: reason,

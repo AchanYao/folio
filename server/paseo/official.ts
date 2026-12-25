@@ -25,7 +25,7 @@ import { inspectDaemonWorkspaceTitle, setDaemonWorkspaceTitle } from "./workspac
 import { updateDaemonAgentLabels } from "./agent-labels.js";
 import { mergePreservedAgentMetadata, normalizeAgent, type RawAgentProject, type RawAgentSnapshot } from "./normalize.js";
 import { conversationMessages, inspectClosedTurnTail, takeConversationExcerpt, type TimelineExcerptLimits } from "./history-excerpt.js";
-import { readTimelineForTriage, type TriageTimelineProjection } from "./triage-snapshot.js";
+import { readTimelineForTimeoutDiagnostic, type TimeoutDiagnosticTimelineProjection } from "./timeout-diagnostics.js";
 import { createDaemonSchedule, daemonScheduleLogs, deleteDaemonSchedule, inspectDaemonSchedule, listDaemonSchedules, pauseDaemonSchedule, resumeDaemonSchedule, runDaemonScheduleOnce, updateDaemonSchedule, type ScheduleCreateInput, type ScheduleRecordRaw, type ScheduleRunOnceResult, type ScheduleRunRaw, type ScheduleUpdateInput } from "./schedule-session.js";
 
 export type { CatalogProject, CreateAgentOptions, CreatedAgent, CreationLedgerSnapshot, HistoryAgentRecord, ProviderSwitchCall, WaitReceipt };
@@ -49,7 +49,7 @@ export type DeskSession = {
   listAgents(options?: { includeBackground?: true; includeArchived?: true }): Promise<NormalizedAgent[]>;
   listHistoryAgents(options: { includeArchived: boolean; includeBackground: boolean; maxPages: number }): Promise<HistoryAgentListing>;
   readAgentTimelineExcerpt(agentId: string, limits?: TimelineExcerptLimits): Promise<TimelineExcerpt>;
-  readTriageTimeline?(agentId: string): Promise<TriageTimelineProjection | null>;
+  readTimeoutDiagnosticTimeline?(agentId: string): Promise<TimeoutDiagnosticTimelineProjection | null>;
   archiveAgent(agentId: string): Promise<{ archivedAt: string }>;
   archiveWorkspace(workspaceId: string): Promise<{ workspaceId: string; archivedAt: string | null; error: string | null }>;
   subscribeAgents(
@@ -460,7 +460,7 @@ export class OfficialSession implements DeskSession {
   }
 
   inspectClosedTurn(agentId: string, snapshot: NormalizedAgent): Promise<ClosedTurnInspection> { return inspectClosedTurnTail(this.client.agents.ref(agentId).timeline, agentId, snapshot); }
-  readTriageTimeline(agentId: string): Promise<TriageTimelineProjection | null> { return readTimelineForTriage(this.client.agents.ref(agentId).timeline, agentId); }
+  readTimeoutDiagnosticTimeline(agentId: string): Promise<TimeoutDiagnosticTimelineProjection | null> { return readTimelineForTimeoutDiagnostic(this.client.agents.ref(agentId).timeline, agentId); }
 
   async matchPromptTurn(agentId: string, messageId: string, expected: PromptTurn): Promise<string | null> {
     // A reused dispatch can sit behind later human turns. Walk the public timeline

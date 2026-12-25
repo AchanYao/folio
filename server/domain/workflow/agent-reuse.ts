@@ -463,7 +463,7 @@ export class AgentReuseFlow {
           pending_switch_json: null,
         } : {}),
         // Fallback reuse continues the same run, so the failed candidate's clock stays.
-        ...(online ? { status: "running" as const, ...(switching ? {} : { started_at: now }) } : {}), updated_at: now });
+        ...(online ? { status: "running" as const, ...(switching ? {} : { started_at: now, active_running_since: now }) } : {}), updated_at: now });
       if (run.connection_id) {
         store.runs.confirmPendingStagePrompt(run.id, now, {
           connectionId: run.connection_id,

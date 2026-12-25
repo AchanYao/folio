@@ -54,6 +54,7 @@ export type StageRunRow = {
   interrupted_resume_count?: number;
   interrupted_resume_snapshot_at?: string | null;
   started_at: string;
+  active_running_since?: string | null;
   finished_at: string | null;
   updated_at: string;
   auto_reject_parked: number;
@@ -345,9 +346,9 @@ export class StageRunsStore {
         `INSERT INTO stage_runs(
           id, task_id, task_stage_id, attempt, kind, status, connection_id, paseo_agent_id, paseo_agent_title,
           paseo_workspace_id, paseo_endpoint_generation, provider, candidate_index, fallback_history_json, spawn_nonce, unreconciled_nonce, pending_switch_json, rejection_json, cwd, wake_at,
-          delivery_summary, delivered_by, last_message, error, started_at, finished_at, updated_at, auto_reject_parked,
+          delivery_summary, delivered_by, last_message, error, started_at, active_running_since, finished_at, updated_at, auto_reject_parked,
           role_id, role_name, role_version, role_prompt_hash, role_prompt_delivery
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id,
@@ -375,6 +376,7 @@ export class StageRunsStore {
         row.last_message,
         row.error,
         row.started_at,
+        row.active_running_since ?? null,
         row.finished_at,
         row.updated_at,
         row.auto_reject_parked,
@@ -427,6 +429,7 @@ export class StageRunsStore {
         | "interrupted_resume_count"
         | "interrupted_resume_snapshot_at"
         | "started_at"
+        | "active_running_since"
         | "finished_at"
         | "auto_reject_parked"
         | "usage_json"
@@ -451,8 +454,16 @@ export class StageRunsStore {
     if (next.status !== "running" || next.auto_reject_parked === 1) {
       next.timeout_escalated_at = null;
     }
-    // A replacement or resumed Agent can continue under the same run ID and deferral.
-    if (next.auto_reject_parked === 1 || next.status === "delivered" || next.status === "rejected" || next.status === "error" || next.status === "canceled") {
+    // A replacement or resumed Agent can continue under the same run ID, while parking clears stale deferrals.
+    if (
+      next.auto_reject_parked === 1
+      || next.status === "awaiting_delivery"
+      || next.status === "waiting_human"
+      || next.status === "delivered"
+      || next.status === "rejected"
+      || next.status === "error"
+      || next.status === "canceled"
+    ) {
       next.timeout_snoozed_until = null;
     }
     if (next.status !== "starting" && next.status !== "running") {
@@ -474,7 +485,7 @@ export class StageRunsStore {
       .prepare(
         `UPDATE stage_runs SET status = ?, paseo_agent_id = ?, paseo_agent_title = ?, provider = ?, candidate_index = ?,
          fallback_history_json = ?, spawn_nonce = ?, unreconciled_nonce = ?, create_retry_count = ?, pending_switch_json = ?, handoff_json = ?, reuse_dispatch_json = ?, reuse_baseline_json = ?, agent_token_id = ?, connection_id = ?, cwd = ?,
-         paseo_workspace_id = ?, paseo_endpoint_generation = ?, delivery_summary = ?, delivered_by = ?, last_message = ?, error = ?, started_at = ?, finished_at = ?, updated_at = ?,
+         paseo_workspace_id = ?, paseo_endpoint_generation = ?, delivery_summary = ?, delivered_by = ?, last_message = ?, error = ?, started_at = ?, active_running_since = ?, finished_at = ?, updated_at = ?,
          auto_reject_parked = ?, paseo_unreachable_at = ?, paseo_unreachable_reason = ?, outage_delivery_blocked_at = ?, runtime_interrupted_json = ?, interrupted_resume_count = ?, interrupted_resume_snapshot_at = ?, workspace_created_by_folio = ?, workspace_creation_nonce = ?, workspace_creation_cwd = ?, workspace_restore_suggested = ?, paseo_session_failure = ?, paseo_runtime_collected = ?,
          usage_json = ?, timeout_escalated_at = ?, timeout_snoozed_until = ?, timeout_escalation_count = ?, timeout_source = ?, timeout_effective_seconds = ?,
          role_id = ?, role_name = ?, role_version = ?, role_prompt_hash = ?, role_prompt_delivery = ? WHERE id = ?`,
@@ -503,6 +514,7 @@ export class StageRunsStore {
         next.last_message,
         next.error,
         next.started_at,
+        next.active_running_since ?? null,
         next.finished_at,
         next.updated_at,
         next.auto_reject_parked,
@@ -602,12 +614,8 @@ export class StageRunsStore {
         WHERE r.kind = 'agent' AND r.status = 'running' AND t.workflow_state = 'running'
           AND r.paseo_unreachable_at IS NULL
           AND r.auto_reject_parked = 0 AND r.timeout_escalated_at IS NULL
-          AND (
-            s.timeout_seconds IS NOT NULL
-            OR NOT EXISTS (SELECT 1 FROM timeout_triage_runs tr WHERE tr.triage_task_id = t.id)
-          )
           AND (r.timeout_snoozed_until IS NULL OR r.timeout_snoozed_until <= ?)
-          AND unixepoch(r.started_at) + COALESCE(s.timeout_seconds, ?) <= unixepoch(?)`)
+          AND unixepoch(COALESCE(r.active_running_since, r.started_at)) + COALESCE(s.timeout_seconds, ?) <= unixepoch(?)`)
         .all(nowIso, defaultTimeoutSeconds, nowIso) as StageRunRow[];
     }
     return this.db.prepare(`SELECT r.* FROM stage_runs r
@@ -617,7 +625,7 @@ export class StageRunsStore {
         AND s.timeout_seconds IS NOT NULL AND r.paseo_unreachable_at IS NULL
         AND r.auto_reject_parked = 0 AND r.timeout_escalated_at IS NULL
         AND (r.timeout_snoozed_until IS NULL OR r.timeout_snoozed_until <= ?)
-        AND unixepoch(r.started_at) + s.timeout_seconds <= unixepoch(?)`)
+        AND unixepoch(COALESCE(r.active_running_since, r.started_at)) + s.timeout_seconds <= unixepoch(?)`)
       .all(nowIso, nowIso) as StageRunRow[];
   }
 
@@ -679,9 +687,6 @@ export class StageRunsStore {
              AND r.unreconciled_nonce IS NOT NULL
              AND r.spawn_nonce IS NOT NULL
              AND r.unreconciled_nonce = r.spawn_nonce
-           )
-           AND NOT EXISTS (
-             SELECT 1 FROM timeout_triage_runs tr WHERE tr.triage_task_id = t.id
            )${exceptTaskId ? " AND t.id <> ?" : ""}`,
       )
       .get(...(exceptTaskId ? [projectId, exceptTaskId] : [projectId])) as { n: number };
@@ -718,9 +723,6 @@ export class StageRunsStore {
            AND r.unreconciled_nonce IS NOT NULL
            AND r.spawn_nonce IS NOT NULL
            AND r.unreconciled_nonce = r.spawn_nonce
-         )
-         AND NOT EXISTS (
-           SELECT 1 FROM timeout_triage_runs tr WHERE tr.triage_task_id = t.id
          )${exceptTaskId ? " AND t.id <> ?" : ""}`,
     ).all(...(exceptTaskId ? [projectId, exceptTaskId] : [projectId])) as Array<{
       task_id: string;

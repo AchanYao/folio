@@ -95,7 +95,7 @@ export class CreationBindingFlow {
       const usageHistory = updateUsageHistory({ ...current, ...binding, paseo_agent_id: agentId }, snapshot?.lastUsage
         ? { usage: snapshot.lastUsage, updatedAt: snapshot.updatedAt, observedAt: now } : null);
       store.runs.updateStageRun(current.id, {
-        ...(current.paseo_unreachable_at ? {} : { status: "running" as const, ...(switchPlan ? {} : { started_at: now }) }),
+        ...(current.paseo_unreachable_at ? {} : { status: "running" as const, ...(switchPlan ? {} : { started_at: now, active_running_since: now }) }),
         paseo_agent_id: agentId,
         paseo_agent_title: title,
         unreconciled_nonce: null,

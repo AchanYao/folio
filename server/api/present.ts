@@ -393,6 +393,7 @@ export function presentStageRun(row: StageRunRow): Omit<StageRunDto, "paseoWorks
     ...(row.paseo_session_failure ? { paseoSessionFailure: row.paseo_session_failure } : {}),
     ...(row.workspace_restore_suggested === 1 ? { workspaceRestoreSuggested: true } : {}),
     startedAt: row.started_at,
+    activeRunningSince: row.active_running_since ?? null,
     finishedAt: row.finished_at,
     updatedAt: row.updated_at,
     spawnNonce: row.spawn_nonce,

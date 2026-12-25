@@ -123,7 +123,14 @@ export class TerminalCommit {
     const body = `Paseo 通信已恢复。${outcome}`;
     const repeat = once && store.collaboration.listActivity(task.id).some((row) => row.kind === "paseo_recovered" && row.body === body);
     store.transaction(() => {
-      store.runs.updateStageRun(run.id, { paseo_unreachable_at: null, paseo_unreachable_reason: null, updated_at: now });
+      const latest = store.runs.getStageRun(run.id);
+      if (!latest?.paseo_unreachable_at) return;
+      store.runs.updateStageRun(run.id, {
+        paseo_unreachable_at: null,
+        paseo_unreachable_reason: null,
+        ...shiftClockForOutage(latest, now),
+        updated_at: now,
+      });
       store.tasks.updateTask(task.id, { workflow_state: "running", status: host.humanBlockHeld(task) ? "blocked" : "in_progress", updated_at: now });
       if (!repeat) host.activity(task.id, "paseo_recovered", body);
       if (!deferReconcile) reconcileInboxNotificationTasks(store, [task.id], { now });
@@ -138,7 +145,14 @@ export class TerminalCommit {
     if (!fresh?.paseo_unreachable_at || !task || task.current_run_id !== run.id) return;
     const now = host.stamp();
     store.transaction(() => {
-      store.runs.updateStageRun(run.id, { paseo_unreachable_at: null, paseo_unreachable_reason: null, updated_at: now });
+      const latest = store.runs.getStageRun(run.id);
+      if (!latest?.paseo_unreachable_at) return;
+      store.runs.updateStageRun(run.id, {
+        paseo_unreachable_at: null,
+        paseo_unreachable_reason: null,
+        ...shiftClockForOutage(latest, now),
+        updated_at: now,
+      });
       store.tasks.updateTask(task.id, { workflow_state: "running", status: host.humanBlockHeld(task) ? "blocked" : "in_progress", updated_at: now });
       reconcileInboxNotificationTasks(store, [task.id], { now });
     });
@@ -203,7 +217,7 @@ export class TerminalCommit {
     if (host.stopped() || !latest || !latestTask || latestTask.current_run_id !== latest.id || !OPEN_RUN_STATUS[latest.status]) return true;
     host.forgetAgentNote(connectionId, agentId);
     host.advanceTurnGeneration(latest.id);
-    this.resumeRun(latest, false);
+    this.resumeRun(latest, false, false, false, { resetActiveClock: true });
     host.follow(latest.id);
     host.activity(fresh.task_id, "outage_delivery_resumed", "宿主机通信已恢复，已自动唤醒原代理核对状态并重试交付。");
     return true;
@@ -238,17 +252,7 @@ export class TerminalCommit {
         updated_at: now,
       });
       host.activity(current.task_id, activityKind, runtimeInterruptedText(info));
-      const parkedTriage = store.timeoutTriage?.markFailedByTriageTask(
-        current.task_id,
-        now,
-        "triage_runtime_interrupted",
-        { respectPendingBrief: true },
-      );
-      reconcileInboxNotificationTasks(
-        store,
-        parkedTriage ? [current.task_id, parkedTriage.source_task_id] : [current.task_id],
-        { now },
-      );
+      reconcileInboxNotificationTasks(store, [current.task_id], { now });
     });
     void host.drainWaitingSlots(task.project_id);
   }
@@ -326,7 +330,7 @@ export class TerminalCommit {
     if (host.stopped() || !latest || !latestTask || latestTask.current_run_id !== latest.id || !OPEN_RUN_STATUS[latest.status]) return;
     host.forgetAgentNote(connectionId, agentId);
     host.advanceTurnGeneration(latest.id);
-    this.resumeRun(latest, false);
+    this.resumeRun(latest, false, false, false, { resetActiveClock: true });
     host.follow(latest.id);
     host.activity(fresh.task_id, "runtime_interrupted_resumed",
       `运行中回合曾因宿主机重启或进程回收中断，已自动发送续跑指令（第 ${attempt}/${MAX_INTERRUPTED_RESUMES} 次）并恢复跟踪。`);
@@ -429,17 +433,7 @@ export class TerminalCommit {
       } else if (!collected) {
         host.activity(run.task_id, "awaiting_delivery", "代理已停下，但没有调用交付。可以在 Paseo 里继续对话，或在 Folio 里通过或打回。");
       }
-      const parkedTriage = store.timeoutTriage?.markFailedByTriageTask(
-        run.task_id,
-        now,
-        "triage_stopped_without_delivery",
-        { respectPendingBrief: true },
-      );
-      reconcileInboxNotificationTasks(
-        store,
-        parkedTriage ? [run.task_id, parkedTriage.source_task_id] : [run.task_id],
-        { now },
-      );
+      reconcileInboxNotificationTasks(store, [run.task_id], { now });
     });
     if (task && !alreadyParked) void host.drainWaitingSlots(task.project_id);
   }
@@ -457,17 +451,7 @@ export class TerminalCommit {
       store.runs.updateStageRun(run.id, { status: "awaiting_delivery", error: safe, updated_at: now });
       store.tasks.updateTask(task.id, { workflow_state: "awaiting_delivery", ...(host.humanBlockHeld(task) ? {} : { status: "in_progress" as const }), updated_at: now });
       host.activity(task.id, "execution_error", safe);
-      const parkedTriage = store.timeoutTriage?.markFailedByTriageTask(
-        task.id,
-        now,
-        "triage_execution_error",
-        { respectPendingBrief: true },
-      );
-      reconcileInboxNotificationTasks(
-        store,
-        parkedTriage ? [task.id, parkedTriage.source_task_id] : [task.id],
-        { now },
-      );
+      reconcileInboxNotificationTasks(store, [task.id], { now });
     });
     void host.drainWaitingSlots(task.project_id);
   }
@@ -586,15 +570,9 @@ export class TerminalCommit {
         paseo_session_failure: sessionFailure ?? null, reuse_baseline_json: null, pending_switch_json: null, finished_at: now, updated_at: now });
       host.advanceTurnGeneration(current.id);
       store.auth.revokeRunTokens(current.id, now);
-      store.timeoutTriage?.cancelPendingForRun(current.id, now, "source_failed");
-      const failedTriage = store.timeoutTriage?.markFailedByTriageTask(current.task_id, now, "triage_run_failed");
       store.tasks.updateTask(current.task_id, { workflow_state: "failed", status: "blocked", updated_at: now });
       host.activity(current.task_id, "stage_failed", safe);
-      reconcileInboxNotificationTasks(
-        store,
-        failedTriage ? [current.task_id, failedTriage.source_task_id] : [current.task_id],
-        { now },
-      );
+      reconcileInboxNotificationTasks(store, [current.task_id], { now });
       failedTaskProjectId = task?.project_id ?? null;
       return current.id;
     });
@@ -604,7 +582,13 @@ export class TerminalCommit {
     if (failedTaskProjectId) void host.drainWaitingSlots(failedTaskProjectId);
   }
 
-  resumeRun(run: StageRunRow, follow = true, keepParkedMessage = false, deferReconcile = false): void {
+  resumeRun(
+    run: StageRunRow,
+    follow = true,
+    keepParkedMessage = false,
+    deferReconcile = false,
+    options?: { resetActiveClock?: boolean },
+  ): void {
     const { store, host } = this.deps;
     if (run.auto_reject_parked === 1) return;
     const now = host.stamp();
@@ -619,10 +603,15 @@ export class TerminalCommit {
       // A late first binding can still be in `starting` until a live check.
       // A replacement already has a running origin, recorded before its respawn.
       const firstActivation = freshRun.status === "starting" && !parseHistory(freshRun.fallback_history_json).some(({ mode }) => mode === "respawn");
+      const resetActiveClock = Boolean(options?.resetActiveClock)
+        || freshRun.status !== "running"
+        || freshTask.workflow_state === "blocked";
       const clearLastMessage = !keepParkedMessage && (freshRun.status === "awaiting_delivery" || freshRun.status === "waiting_human");
       store.runs.updateStageRun(freshRun.id, { status: "running", error: null, paseo_runtime_collected: 0,
         ...(clearLastMessage ? { last_message: null } : {}),
-        ...(firstActivation ? { started_at: now } : {}), updated_at: now });
+        ...(firstActivation ? { started_at: now } : {}),
+        ...(resetActiveClock ? { active_running_since: now, timeout_escalated_at: null, timeout_snoozed_until: null } : {}),
+        updated_at: now });
       store.tasks.updateTask(freshTask.id, {
         workflow_state: "running",
         ...(humanHeld ? {} : { status: "in_progress" as const }),
@@ -633,4 +622,25 @@ export class TerminalCommit {
     host.activity(run.task_id, "stage_resumed", "Paseo 里的代理继续运行，阶段恢复跟踪。");
     if (follow && !host.isTracked(run.id)) host.follow(run.id);
   }
+}
+
+function shiftClockForOutage(fresh: StageRunRow, now: string): { active_running_since?: string; timeout_snoozed_until?: string } {
+  if (!fresh.paseo_unreachable_at || fresh.status !== "running") return {};
+  const unreachableMs = Date.parse(fresh.paseo_unreachable_at);
+  const nowMs = Date.parse(now);
+  if (!Number.isFinite(unreachableMs) || !Number.isFinite(nowMs)) return {};
+  const outageMs = Math.max(0, nowMs - unreachableMs);
+  if (outageMs === 0) return {};
+  const patch: { active_running_since?: string; timeout_snoozed_until?: string } = {};
+  const baseMs = Date.parse(fresh.active_running_since ?? fresh.started_at);
+  if (Number.isFinite(baseMs)) {
+    patch.active_running_since = new Date(Math.min(nowMs, baseMs + outageMs)).toISOString();
+  }
+  if (fresh.timeout_snoozed_until) {
+    const snoozedMs = Date.parse(fresh.timeout_snoozed_until);
+    if (Number.isFinite(snoozedMs) && snoozedMs > unreachableMs) {
+      patch.timeout_snoozed_until = new Date(snoozedMs + outageMs).toISOString();
+    }
+  }
+  return patch;
 }

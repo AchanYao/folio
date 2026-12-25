@@ -269,13 +269,11 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     schedulingPolicy: { type: "string", enum: ["continue_current", "earlier_first"], description: "continue_current prioritizes resuming active tasks; earlier_first prioritizes tasks submitted earlier." },
     version: field("number", "Current version, non-negative integer"),
   }, ["schedulingPolicy", "version"]),
-  get_timeout_settings: schema("Read site-wide stage timeout fallback and automatic timeout triage settings. Admin only.", {}),
-  update_timeout_settings: schema("Update site-wide stage timeout fallback and automatic timeout triage settings. Admin only. version must match the current version; stale versions return 409.", {
-    defaultTimeoutSeconds: field(["number", "null"], "Global default timeout in seconds for agent stages without an explicit threshold (integer 60 to 2592000), or null to disable fallback. Omit to keep."),
-    triageEnabled: field("boolean", "Whether to automatically dispatch an isolated timeout triage agent when an agent stage times out. Omit to keep."),
-    triagePromptTemplate: field("string", "Optional custom timeout triage instructions (0 to 20000 characters); pass empty string to restore the built-in English read-only diagnostic prompt. Omit to keep."),
+  get_timeout_settings: schema("Read site-wide stage timeout fallback settings. Admin only.", {}),
+  update_timeout_settings: schema("Update site-wide stage timeout fallback settings. Admin only. version must match the current version; stale versions return 409. Retired triageEnabled and triagePromptTemplate fields are rejected with 400.", {
+    defaultTimeoutSeconds: field(["number", "null"], "Global default timeout in seconds for agent stages without an explicit threshold (integer 60 to 2592000), or null to disable fallback."),
     version: field("number", "Current version, non-negative integer"),
-  }, ["version"]),
+  }, ["defaultTimeoutSeconds", "version"]),
   create_project: schema("Create a project. Admin only. Non-default projects can configure a default host, working directory, and default model to run a single stage without a workflow template.", {
     name: field("string", "Project name"),
     summary: field("string", "Summary"),

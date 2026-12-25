@@ -1,8 +1,9 @@
 import type { Hono } from "hono";
 import { FOLIO_LANGUAGE_HEADER, MAX_JSON_BYTES } from "@shared/dto/common.js";
-import { isStageTimeoutSeconds } from "@shared/stage-timeout.js";
+import { isStageTimeoutSeconds, type StageTimeoutDiagnosticResponseDto } from "@shared/stage-timeout.js";
 import type { AdminOptions } from "../agent/admin.js";
 import { assertTaskNotClosed } from "../../domain/task-closure.js";
+import { observedPermissions } from "../../domain/workflow/rules.js";
 import { startTask } from "../../domain/tasks/service.js";
 import { migrateTaskTemplate, previewTaskTemplateMigration } from "../../domain/template-migration.js";
 import { parseTaskStagePolicy } from "../../domain/templates/stages.js";
@@ -13,8 +14,29 @@ import { readJsonObject } from "../../http-body.js";
 import { optionalNextAction, requiredRunId, text } from "../../http/validate.js";
 import { requestLanguage } from "../../i18n.js";
 import { presentTask, presentTaskStage, presentTaskStages } from "../present.js";
-import { readBody, readStrictBody, requireHuman, requireTask, type AppEnv } from "./context.js";
+import { readBody, readStrictBody, requireHuman, requireTask, type AppEnv, type FolioAppOptions } from "./context.js";
 import { linkStages } from "./links.js";
+
+const DEFAULT_TIMEOUT_DIAGNOSTIC_TIMEOUT_MS = 5_000;
+
+async function readDiagnosticWithTimeout(
+  work: Promise<StageTimeoutDiagnosticResponseDto>,
+  timeoutMs: number,
+): Promise<StageTimeoutDiagnosticResponseDto> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<StageTimeoutDiagnosticResponseDto>((resolve) => {
+        timer = setTimeout(() => resolve({ available: false, reason: "unavailable", diagnostic: null }), timeoutMs);
+      }),
+    ]);
+  } catch {
+    return { available: false, reason: "unavailable", diagnostic: null };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 function candidateIndexOf(value: unknown): number | undefined {
   if (value === undefined) return undefined;
@@ -32,7 +54,7 @@ function extendSecondsOf(value: unknown): number | undefined {
   return value;
 }
 
-export function mountHumanWorkflowApi(app: Hono<AppEnv>, opts: AdminOptions): void {
+export function mountHumanWorkflowApi(app: Hono<AppEnv>, opts: AdminOptions & Pick<FolioAppOptions, "demo" | "timeoutDiagnosticTimeoutMs">): void {
   app.post("/api/tasks/:id/setup-proposal/apply", async (c) => {
     const actor = requireHuman(c, opts.store);
     const result = await applySetupProposal(opts.store, opts.engine, c.req.param("id"), await readBody(c), actor);
@@ -140,6 +162,57 @@ export function mountHumanWorkflowApi(app: Hono<AppEnv>, opts: AdminOptions): vo
       reason, nextAction, expectedRunId, expectedUnreconciled, ...(candidateIndex === undefined ? {} : { candidateIndex }),
     });
     return c.json({ task: presentTask(opts.store.tasks.getTask(task.id)!) });
+  });
+
+  app.get("/api/tasks/:id/stages/:stageId/timeout/diagnostics", async (c) => {
+    requireHuman(c, opts.store);
+    c.header("Cache-Control", "no-store");
+    const task = requireTask(opts.store, c.req.param("id"));
+    assertTaskNotClosed(task);
+    const stageId = c.req.param("stageId");
+    const stage = opts.store.workflow.getActiveTaskStage(stageId);
+    const run = task.current_run_id ? opts.store.runs.getStageRun(task.current_run_id) : null;
+    const requestedRunId = c.req.query("runId")?.trim();
+    if (
+      !stage
+      || stage.task_id !== task.id
+      || stage.kind !== "agent"
+      || task.current_stage_id !== stageId
+      || !run
+      || run.task_stage_id !== stageId
+      || run.kind !== "agent"
+      || (requestedRunId !== undefined && requestedRunId !== "" && requestedRunId !== run.id)
+    ) {
+      throw httpError(409, "stale_run", "workflow.run_not_current");
+    }
+    if (
+      run.status !== "running"
+      || !run.timeout_escalated_at
+      || run.auto_reject_parked === 1
+      || task.workflow_state !== "running"
+      || run.paseo_unreachable_at != null
+      || observedPermissions(opts.store, run).length > 0
+    ) {
+      throw httpError(409, "timeout_not_active", "workflow.timeout_not_active");
+    }
+    if (opts.demo) {
+      return c.json<StageTimeoutDiagnosticResponseDto>({ available: false, reason: "demo_mode", diagnostic: null });
+    }
+    if (!run.connection_id || !run.paseo_agent_id || run.paseo_endpoint_generation == null) {
+      return c.json<StageTimeoutDiagnosticResponseDto>({ available: false, reason: "unavailable", diagnostic: null });
+    }
+    const timeoutMs = opts.timeoutDiagnosticTimeoutMs ?? DEFAULT_TIMEOUT_DIAGNOSTIC_TIMEOUT_MS;
+    const response = await readDiagnosticWithTimeout(
+      opts.bridge.readTimeoutDiagnosticSnapshot({
+        connectionId: run.connection_id,
+        agentId: run.paseo_agent_id,
+        activeRunningSince: run.active_running_since ?? run.started_at,
+        now: new Date(),
+        expectedEndpointGeneration: run.paseo_endpoint_generation,
+      }),
+      timeoutMs,
+    );
+    return c.json<StageTimeoutDiagnosticResponseDto>(response);
   });
 
   app.post("/api/tasks/:id/stages/:stageId/timeout/snooze", async (c) => {

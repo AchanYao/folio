@@ -2,7 +2,6 @@ import { useId } from "react";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { ExternalLink } from "lucide-react";
 import type { RuntimeInterruptedCause, StageStopReasonDto, StageWaitDto, WorkflowTemplateDto } from "@shared/dto/workflow";
-import type { TimeoutTriageStatus } from "@shared/stage-timeout";
 import { EvidenceWarning } from "./acceptance";
 import { Button } from "@/components/ui/button";
 import { elapsedMs, formatDuration, formatWhen, quoteTitle } from "@/lib/format";
@@ -11,6 +10,7 @@ import { useLanguage, useTranslator, type Translator } from "@/lib/language";
 import { display, type DisplayText, type MessageKey } from "@/lib/messages";
 import type { DetailView } from "./detail-view";
 import { WorkflowBar } from "./workflow-bar";
+import { TimeoutDiagnostics } from "./timeout-diagnostics";
 import type { DetailPayload, RejectDraft } from "./types";
 
 const STOP_LABEL: Record<StageStopReasonDto["kind"], MessageKey> = {
@@ -89,16 +89,6 @@ const STAGE_WAIT_EVENT: Record<StageWaitDto["conditions"][number]["eventType"], 
   "task.done": "stageWaitDone",
   "task.closed": "stageWaitClosed",
   "task.terminal": "stageWaitTerminal",
-};
-
-const TRIAGE_STATUS_LABEL: Record<TimeoutTriageStatus, MessageKey> = {
-  pending: "stageTimeoutTriagePending",
-  launching: "stageTimeoutTriageLaunching",
-  running: "stageTimeoutTriageRunning",
-  delivered: "stageTimeoutTriageDelivered",
-  failed: "stageTimeoutTriageFailed",
-  skipped: "stageTimeoutTriageSkipped",
-  canceled: "stageTimeoutTriageCanceled",
 };
 
 function StageWaitNotice({ taskId, expectedRunId, wait, pending, onCancel }: {
@@ -214,50 +204,27 @@ export function DecisionPanel({
       </div>}
       {showMcpOff ? <p>{mcpOffCopy}</p> : null}
       {stop ? <StopReasonBlock reason={stop} t={t} /> : null}
-      {data.timeoutTriage?.role === "triage" && (
-        <div className="timeout-warning" role="status">
-          <strong>{t("stageTimeoutTriageBannerTitle")}</strong>
-          <p className="tiny">
-            {t(
-              "stageTimeoutTriageSourceLine",
-              data.timeoutTriage.sourceStageName || data.timeoutTriage.sourceStageId,
-              t(data.timeoutTriage.sourceTimeoutSource === "site_default" ? "stageTimeoutSourceDefault" : "stageTimeoutSourceStage"),
-            )}
-            {" · "}
-            <button type="button" className="linkish" onClick={() => onOpenTask(data.timeoutTriage!.role === "triage" ? data.timeoutTriage!.sourceTaskId : task.id)}>
-              {data.timeoutTriage.sourceTaskTitle || data.timeoutTriage.sourceTaskId}
-            </button>
-          </p>
-        </div>
-      )}
       {timeoutActive && run && current && (() => {
         const effectiveSeconds = run.timeoutEffectiveSeconds ?? current.timeoutSeconds;
         const timeoutSource = run.timeoutSource ?? (current.timeoutSeconds !== null ? "stage" : "site_default");
-        const sourceTriage = data.timeoutTriage?.role === "source" ? data.timeoutTriage : null;
+        const activeStart = run.activeRunningSince ?? run.startedAt;
         return (
           <div className="timeout-warning" role="alert">
             <strong>{t("stageTimeoutTitle")}</strong>
             <p className="tabular-nums">{t("stageTimeoutBodyWithSource",
-              formatDuration(elapsedMs(run.startedAt, run.finishedAt)),
+              formatDuration(elapsedMs(activeStart, run.finishedAt)),
               effectiveSeconds === null ? t("notSpecified") : formatDuration(effectiveSeconds * 1000),
               t(timeoutSource === "site_default" ? "stageTimeoutSourceDefault" : "stageTimeoutSourceStage"))}</p>
             <p className="tiny tabular-nums">
               {t("stageTimeoutEscalatedAt", formatWhen(run.timeoutEscalatedAt!, language, "absolute"))}
               {" · "}{t("runTimeoutCount", run.timeoutEscalationCount)}
             </p>
-            {sourceTriage ? (
-              <p className="tiny">
-                {t(TRIAGE_STATUS_LABEL[sourceTriage.status])}
-                {sourceTriage.triageTaskId ? (
-                  <>
-                    {" · "}
-                    <button type="button" className="linkish" onClick={() => onOpenTask(sourceTriage.triageTaskId!)}>
-                      {sourceTriage.triageTaskTitle || sourceTriage.triageTaskId}
-                    </button>
-                  </>
-                ) : null}
-              </p>
-            ) : null}
+            <TimeoutDiagnostics
+              taskId={task.id}
+              stageId={current.id}
+              runId={run.id}
+              escalatedAt={run.timeoutEscalatedAt!}
+            />
             <div className="detail-actions">
               <Button type="button" size="sm" variant="outline" className="timeout-continue" disabled={workflowPending || posting || decisionsLocked}
                 onClick={() => void onAct(`/api/tasks/${task.id}/stages/${current.id}/timeout/snooze`, { expectedRunId: run.id })}>

@@ -14,8 +14,6 @@ export function isTimeoutPolicy(value: unknown): value is TimeoutPolicyDto {
   const record = value as Record<string, unknown>;
   const validDefault = record.defaultTimeoutSeconds === null || isStageTimeoutSeconds(record.defaultTimeoutSeconds);
   return validDefault
-    && typeof record.triageEnabled === "boolean"
-    && typeof record.triagePromptTemplate === "string"
     && typeof record.version === "number"
     && Number.isInteger(record.version)
     && record.version >= 0

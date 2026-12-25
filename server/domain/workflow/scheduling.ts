@@ -461,14 +461,13 @@ export class Scheduling {
     const human = stage.kind === "human_only";
     const delay = stage.kind === "delay";
     const needsSlot = !human && !delay;
-    const bypassSlot = needsSlot && Boolean(this.store.timeoutTriage?.isTriageTask(task.id));
-    const bucket = needsSlot && !bypassSlot ? stageBucket(stageLimitOf(stage)) : null;
+    const bucket = needsSlot ? stageBucket(stageLimitOf(stage)) : null;
     const admission = bucket ? stageAdmission(stageLimitOf(stage), this.slotOccupants(project.id, task.id)) : null;
     const stageFull = admission != null && !admission.ok;
-    const full = needsSlot && !bypassSlot && project.max_concurrency > 0 && this.store.runs.countRunningTasks(project.id, task.id) >= project.max_concurrency;
+    const full = needsSlot && project.max_concurrency > 0 && this.store.runs.countRunningTasks(project.id, task.id) >= project.max_concurrency;
     // earlier_first also waits when an older same-project task is already queued, even if a slot is free.
-    const yieldToBatch = !full && !stageFull && needsSlot && !bypassSlot && this.olderBatchCompetitorWaiting(task, stage);
-    const yieldToEarlier = !full && !stageFull && !yieldToBatch && !bypassSlot && this.hasEarlierWaitingTask(project, task, stage, needsSlot);
+    const yieldToBatch = !full && !stageFull && needsSlot && this.olderBatchCompetitorWaiting(task, stage);
+    const yieldToEarlier = !full && !stageFull && !yieldToBatch && this.hasEarlierWaitingTask(project, task, stage, needsSlot);
     const wait = full || stageFull || yieldToEarlier || yieldToBatch;
     const slotBody = full
       ? `项目同时运行上限是 ${project.max_concurrency}，任务在排队。`
@@ -695,7 +694,6 @@ export class Scheduling {
   }
 
   private occupiesSlot(task: TaskRow): boolean {
-    if (this.store.timeoutTriage?.isTriageTask(task.id)) return false;
     const current = task.current_run_id ? this.store.runs.getStageRun(task.current_run_id) : null;
     if (current && isUnreconciledRun(current) && !current.paseo_agent_id) return false;
     if (task.workflow_state === "running") return true;

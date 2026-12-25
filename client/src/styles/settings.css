@@ -363,9 +363,7 @@
   .settings-page #settings-paseo-workspace-labels .ui-disclosure-summary,
   .settings-page #settings-dispatch textarea,
   .settings-page #settings-dispatch .ui-disclosure-summary,
-  .settings-page #settings-timeout textarea,
   .settings-page #settings-timeout .ui-select,
-  .settings-page #settings-timeout .ui-disclosure-summary,
   .settings-page #settings-dispatch .model-candidate-row button,
   .settings-page #settings-dispatch .model-candidates-actions button,
   .settings-page #settings-about .settings-about-link { min-height: 44px; }

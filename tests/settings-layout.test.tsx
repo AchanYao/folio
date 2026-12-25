@@ -28,7 +28,7 @@ async function mount(language: "zh-CN" | "en") {
     if (url === "/api/meta") return Response.json({ demo: false, authRequired: true });
     if (url === "/api/auth/me") return Response.json({ csrf: "csrf", humanName: "User", authRequired: true });
     if (url === "/api/settings/scheduling") return Response.json({ schedulingPolicy: "continue_current", version: 0, updatedAt: null });
-    if (url === "/api/settings/timeout") return Response.json({ defaultTimeoutSeconds: 3600, triageEnabled: true, triagePrompt: "", version: 0, updatedAt: null });
+    if (url === "/api/settings/timeout") return Response.json({ defaultTimeoutSeconds: 3600, version: 0, updatedAt: null });
     if (url === "/api/settings/free-sessions") return Response.json({ showOnBoard: false, version: 0, updatedAt: null });
     if (url === "/api/settings/paseo-workspace-labels") return Response.json({ enabled: true, rules: [{ id: "source", builtin: true, enabled: true, labelName: "Folio", labelColor: "indigo", trigger: { kind: "source" } }, { id: "attention", builtin: true, enabled: true, labelName: "Needs you", labelColor: "pink", trigger: { kind: "inbox_attention" } }], version: 0, updatedAt: null });
     if (url === "/api/settings/dispatch") return Response.json({ enabled: true, connectionId: null, cwd: "", modelCandidates: [], promptTemplate: "", version: 0, updatedAt: null });
@@ -49,7 +49,7 @@ async function mount(language: "zh-CN" | "en") {
 
 it.each([
   ["zh-CN", {
-    lead: "显示名、收件箱、全站调度规则、各项目并发上限、阶段超时与排查、游离会话、任务类型、Paseo 工作区标签，以及任务分发配置。",
+    lead: "显示名、收件箱、全站调度规则、各项目并发上限、阶段超时、游离会话、任务类型、Paseo 工作区标签，以及任务分发配置。",
     profile: "这台 Folio 上你的显示名。之后的人工操作会用它，已有记录不变。",
     inbox: "在收件箱或看板待验收连续处理完一条后，停在当前任务或自动打开下一条。",
     unlimited: "0 表示不限制",
@@ -59,7 +59,7 @@ it.each([
     dispatch: "任务分发",
   }],
   ["en", {
-    lead: "Display name, inbox, the site scheduling rule, each project's concurrency limit, stage timeouts & triage, unmanaged sessions, task types, Paseo workspace labels, and task dispatch configuration.",
+    lead: "Display name, inbox, the site scheduling rule, each project's concurrency limit, stage timeouts, unmanaged sessions, task types, Paseo workspace labels, and task dispatch configuration.",
     profile: "Your display name on this Folio. Later human actions use it. Existing records stay unchanged.",
     inbox: "After you finish an item in the inbox or board review queue, stay on it or open the next one.",
     unlimited: "0 means unlimited",

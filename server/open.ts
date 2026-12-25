@@ -9,7 +9,6 @@ import { seedDemoIfEmpty } from "./demo.js";
 import { reconcileUnfinishedDispatches } from "./domain/dispatch.js";
 import { attachInboxReconciler, seedInboxNotificationLedgerIfNeeded } from "./domain/inbox-reconcile.js";
 import { OutboundWebhookDispatcher } from "./domain/outbound-webhooks.js";
-import { TimeoutTriageDispatcher } from "./domain/timeout-triage.js";
 import type { OutboundWebhookLookup, OutboundWebhookSender } from "./outbound-webhook-sender.js";
 import { PaseoBridge } from "./paseo/bridge.js";
 import type { DeskSession, OpenConfig } from "./paseo/official.js";
@@ -33,7 +32,6 @@ export type OpenedFolio = {
   workspaceLabelSync: WorkspaceLabelSync;
   workspaceTitleSync: WorkspaceTitleSync;
   outboundWebhooks: OutboundWebhookDispatcher;
-  timeoutTriage: TimeoutTriageDispatcher;
   secrets: ConnectionSecrets;
   observability: Observability;
   dataDir: string;
@@ -74,6 +72,7 @@ export function openFolio(
     outboundWebhookLeaseMs?: number;
     outboundWebhookRetryDelaysMs?: readonly number[];
     outboundWebhookActiveQueueLimit?: number;
+    timeoutDiagnosticTimeoutMs?: number;
   },
 ): OpenedFolio {
   const config = loadOpenConfig(env);
@@ -169,13 +168,6 @@ export function openFolio(
     activeQueueLimit: extras?.outboundWebhookActiveQueueLimit,
     now: extras?.now,
   });
-  const timeoutTriage = new TimeoutTriageDispatcher({
-    store,
-    bridge,
-    startWorkflow: (taskId, actor, startOptions) => engine.startWorkflow(taskId, actor, startOptions),
-    demo,
-    now: extras?.now,
-  });
   const storage = extras?.storage ?? createAttachmentStorage(env, dataDir);
   rememberAttachmentBackend(store.settings, storage.backend);
   void drainPendingAttachmentDeletes(store.collaboration, storage).catch((error: unknown) => {
@@ -202,6 +194,7 @@ export function openFolio(
     paseoWebBaseUrl: config.paseoWebBaseUrl,
     beforeShareWrite: extras?.beforeShareWrite,
     onPaseoWorkspaceLabelsSaved: () => workspaceLabelSync.reconcileAll(),
+    timeoutDiagnosticTimeoutMs: extras?.timeoutDiagnosticTimeoutMs,
   };
   const app = createApp(options);
   store.collaboration.settleInterruptedCommentNotifications();
@@ -222,16 +215,14 @@ export function openFolio(
     workspaceLabelSync,
     workspaceTitleSync,
     outboundWebhooks,
-    timeoutTriage,
     secrets,
     observability,
     dataDir,
     demo,
-    start: () => startFolio(bridge, engine, workspaceLabelSync, workspaceTitleSync, outboundWebhooks, timeoutTriage),
+    start: () => startFolio(bridge, engine, workspaceLabelSync, workspaceTitleSync, outboundWebhooks),
     close: async () => {
       if (walMaintenanceTimer) clearInterval(walMaintenanceTimer);
       stopPassphraseObserver?.();
-      await timeoutTriage.close();
       await outboundWebhooks.close();
       await engine.close();
       await workspaceTitleSync.close();
@@ -250,7 +241,6 @@ async function startFolio(
   workspaceLabelSync: WorkspaceLabelSync,
   workspaceTitleSync: WorkspaceTitleSync,
   outboundWebhooks: OutboundWebhookDispatcher,
-  timeoutTriage: TimeoutTriageDispatcher,
 ): Promise<void> {
   try {
     await withTimeout(bridge.restoreWatches(), 15_000);
@@ -258,7 +248,6 @@ async function startFolio(
     console.warn("[folio] 恢复 Paseo 连接未完成", error instanceof Error ? error.name : "error");
   }
   await engine.start();
-  timeoutTriage.start();
   workspaceLabelSync.start();
   workspaceTitleSync.start();
   outboundWebhooks.start();
