@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.1.2](https://github.com/AchanYao/folio/compare/v0.1.1...v0.1.2) (2026-12-26)
+
+
+### Features
+
+* add global default stage timeout fallback and auto timeout triage agent ([740394d](https://github.com/AchanYao/folio/commit/740394df1a6f101117d63261974b358d5135352e))
+* **agent:** default stage taskId from paired context headers ([b4ceb6f](https://github.com/AchanYao/folio/commit/b4ceb6fab0c56d400df69f956dbc1185a9fc5108))
+* **auth:** add fine-grained client token permissions and expiration ([e8a80b6](https://github.com/AchanYao/folio/commit/e8a80b66ec1b5054e3ec2fd1525b1192e7e16cdb))
+* **cli:** add zero-dependency thin CLI bundle and FOLIO_CLI_ONLY=1 install mode ([941e508](https://github.com/AchanYao/folio/commit/941e508f842f49f942604e2602008c9a3fe62555))
+* **dispatch:** prefer triggering source host in auto-detect mode ([bd2533e](https://github.com/AchanYao/folio/commit/bd2533e6790b724c495242c322c8f62b57c68ebd))
+* **events:** upgrade GitHub webhook adapter, terminal identity release, and routing matchers ([15150cd](https://github.com/AchanYao/folio/commit/15150cdc5ff83028b43897456f46becb6d2a27be))
+* **hosts:** persist host order and apply it to auto-detect dispatch ([43f551e](https://github.com/AchanYao/folio/commit/43f551e5f0e27412206c6e428ca43f7903d275b6))
+* **lightbox:** add gallery navigation, browse-default pan, zoom, and collapsible sidebar ([414e087](https://github.com/AchanYao/folio/commit/414e0878a6c43471564726f0fc967a7d2d6a41ee))
+* **review-brief:** support pinned attachments and inline sandboxed visual preview ([baf1478](https://github.com/AchanYao/folio/commit/baf1478811741f7c7b823ea80fca76821b710180))
+* support attaching existing Paseo sessions to target workflow stages ([6925c98](https://github.com/AchanYao/folio/commit/6925c98e111a77a788b28b871dca89086800a3a0))
+* **templates:** default reuseStageAgent to true for new workflow templates ([98a0cf9](https://github.com/AchanYao/folio/commit/98a0cf924ece493b76703dbf93eb4ec0879c46c4))
+* **workflow:** configure Fast for stage model candidates ([f5a054f](https://github.com/AchanYao/folio/commit/f5a054f78b1dc0196533ff6b95cc7142ef70e3a1))
+* **workflow:** preflight runtime environment across all pending agent stages ([2673df6](https://github.com/AchanYao/folio/commit/2673df64e982994cc83d1e3d45d60389f2b272bd))
+
+
+### Bug Fixes
+
+* **ci:** pin LF line endings for thin CLI bundle on Windows ([a9a8283](https://github.com/AchanYao/folio/commit/a9a828380252e4ef9b295d4ae1ea2181e1d2201c))
+* **i18n:** close bilingual coverage gaps and expand static guards ([5269496](https://github.com/AchanYao/folio/commit/5269496a85f58069f1dee49d4a275a429b257262))
+* **inbox:** clear stale handled state when a task reenters on a new round ([2c28e62](https://github.com/AchanYao/folio/commit/2c28e625473f8674172e5af8eb7f961e988e734b))
+* **timeout:** retire auto triage, track active running clock, and add inline diagnostics ([dde3257](https://github.com/AchanYao/folio/commit/dde325738d4cdf2b9e6c644110d683479171d5e1))
+* **workflow:** enforce reject hard limit on regular admin send-backs ([69212f5](https://github.com/AchanYao/folio/commit/69212f5525077283cc1cda85a2bfb77fbeeda81d))
+* **workflow:** track Paseo waitingOn state and hold explicit concurrencyKey during awaiting_delivery ([397aa08](https://github.com/AchanYao/folio/commit/397aa08fea5d40f56ac3525ebb75164fde1588b1))
+
+
+### Performance Improvements
+
+* **tasks,web:** add read indexes, slim list/connection payloads, and switch web to SSE tail refresh ([14ec309](https://github.com/AchanYao/folio/commit/14ec3091e772f3984fa8360198556366b11f55a6))
+* **webhooks,workspace:** add inbound phase metrics, defer zero-config env probes, and deblock workspace sync ([4e833b5](https://github.com/AchanYao/folio/commit/4e833b58e427b1f390f2319a286b80a97c562185))
+* **workflow:** decouple dispatch_task remote launches and split starts to background ([9364aa0](https://github.com/AchanYao/folio/commit/9364aa0706aca4be7caff7c6513543cf122a74cf))
+* **workflow:** defer remote wakeups and split lightweight project catalog probe ([235d320](https://github.com/AchanYao/folio/commit/235d32041889783aa60a2fc4c3ce8ce4fef73dcf))
+
 ## [0.1.1](https://github.com/AchanYao/folio/compare/v0.1.0...v0.1.1) (2026-12-24)
 
 
