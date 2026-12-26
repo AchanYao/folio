@@ -45,6 +45,7 @@ export type WaitReceipt = {
   lastMessage: string | null;
   turnId?: string | null;
   finalActivity?: FinalActivity | null;
+  waitingOn?: number;
   lastUsage?: AgentUsageDto;
   usageUpdatedAt?: string;
   usageScopeKey?: string | null;

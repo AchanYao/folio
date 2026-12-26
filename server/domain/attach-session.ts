@@ -1,4 +1,5 @@
 import type { AgentUsageDto, NormalizedAgent } from "@shared/dto/connection.js";
+import { isAgentWaitingOnWork } from "@shared/liveness.js";
 import { selectPendingStage } from "@shared/pending-stage.js";
 import { newId } from "../crypto.js";
 import { assertProjectActive } from "../default-project.js";
@@ -12,18 +13,18 @@ import type { TaskRow } from "../store/tasks.js";
 import type { TaskStageRow } from "../store/workflow.js";
 import {
   aliasEndpointsForAttach,
-  assertAttachWorkspace,
+  assertAdoptConcurrencyCapacity,
   assertCanAttach,
   assertConnectionMatchesServerId,
   assertEnterable,
   assertNoUnmetBlocks,
-  assertSessionEligible,
   assertStageBindable,
   assertWorktreeMutable,
   attachAgentLockKey,
   decideAttachWorkspace,
   freezeWorktree,
   humanHeld,
+  inspectAndVerifyWorkspace,
   requireOpenTask,
   resolveAttachConnection,
   resolveExistingTarget,
@@ -75,10 +76,11 @@ export type AttachContext = {
   store: FolioStore;
   ready(connectionId: string): boolean;
   inspect(connectionId: string, agentId: string): Promise<LiveAnswer<NormalizedAgent | null>>;
+  cachedAgent?(connectionId: string, agentId: string): NormalizedAgent | null;
   stamp(): string;
   liveServerId?(connectionId: string): string | null;
   exclusive?<T>(keys: readonly string[], fn: () => Promise<T>): Promise<T>;
-  primeAndFollowRunning?(connectionId: string, agent: NormalizedAgent, runId: string): void;
+  primeAndFollowRunning?(connectionId: string, agent: NormalizedAgent, runId: string, follow?: boolean): void;
   advanceAfterDeliveryInTx?(
     task: TaskRow,
     run: StageRunRow,
@@ -185,23 +187,16 @@ async function executeAttachExisting(
     expectedConnectionId: plan.expectedConnectionId,
   });
   assertSessionUnbound(ctx, task.id, connRef.connection.id, connRef.connection.endpoint_generation, connRef.serverId, input.agentId);
-  const { agent, endpointGeneration, serverId } = await inspectEligibleSession(ctx, connRef.connection.id, connRef.connection.endpoint_generation, input, connRef.serverId);
   const stages = plan.kind === "template" ? plan.stages : listExistingStages(ctx.store, plan.stageId);
   const target = plan.kind === "template"
     ? plan.stages.find((stage) => stage.id === plan.templateStageId)
     : stages.find((stage) => stage.id === plan.stageId);
   if (!target) throw goneStage();
   const worktreeEnabled = worktreeEnabledFor(task, project, input.worktree);
-  const workspace = await assertAttachWorkspace({
-    ctx,
-    project,
-    stages,
-    target,
-    taskId: plan.kind === "template" ? null : task.id,
-    connectionId: connRef.connection.id,
-    agent,
-    worktreeEnabled,
-    expectedWorkspaceId: input.workspaceId,
+  const { agent, endpointGeneration, serverId, workspace } = await inspectAndVerifyWorkspace({
+    ctx, project, stages, target, taskId: plan.kind === "template" ? null : task.id,
+    connectionId: connRef.connection.id, endpointGeneration: connRef.connection.endpoint_generation,
+    input, resolvedServerId: connRef.serverId, worktreeEnabled,
   });
   assertSessionUnbound(ctx, task.id, connRef.connection.id, endpointGeneration, serverId, agent.id);
   const usage = reuseUsageBaseline(ctx.store.runs.listStageRuns(task.id), {
@@ -249,21 +244,14 @@ async function executeCreateAndAttach(
     expectedConnectionId: plan.expectedConnectionId,
   });
   assertSessionUnbound(ctx, null, connRef.connection.id, connRef.connection.endpoint_generation, connRef.serverId, input.agentId);
-  const { agent, endpointGeneration, serverId } = await inspectEligibleSession(ctx, connRef.connection.id, connRef.connection.endpoint_generation, input, connRef.serverId);
   const target = plan.stages.find((stage) => stage.id === plan.templateStageId);
   if (!target) throw goneStage();
   const syntheticTask = { worktree_enabled: prepared.worktreeColumns.worktree_enabled ?? null };
   const worktreeEnabled = worktreeEnabledFor(syntheticTask, project, input.worktree);
-  await assertAttachWorkspace({
-    ctx,
-    project,
-    stages: plan.stages,
-    target,
-    taskId: null,
-    connectionId: connRef.connection.id,
-    agent,
-    worktreeEnabled,
-    expectedWorkspaceId: input.workspaceId,
+  const { agent, endpointGeneration, serverId } = await inspectAndVerifyWorkspace({
+    ctx, project, stages: plan.stages, target, taskId: null,
+    connectionId: connRef.connection.id, endpointGeneration: connRef.connection.endpoint_generation,
+    input, resolvedServerId: connRef.serverId, worktreeEnabled,
   });
   assertSessionUnbound(ctx, null, connRef.connection.id, endpointGeneration, serverId, agent.id);
   const usage = reuseUsageBaseline([], {
@@ -339,6 +327,7 @@ type CommittedAttach = {
   skippedStageIds: string[];
   mode: AttachMode;
   adoptedRunning: boolean;
+  followAdopted: boolean;
   settlement: DeliverySettlement | null;
 };
 
@@ -485,6 +474,7 @@ function writeAttachInTx(params: {
   const store = ctx.store;
   const stagesToSkip = taskStages.filter((earlier) => earlier.position < stage.position && earlier.status !== "delivered" && earlier.status !== "skipped");
   assertAttachSessionPermissions(store, actor, task.id, task.status, wasUnstaged, stagesToSkip);
+  if (mode === "adopt") assertAdoptConcurrencyCapacity(store, task.project_id, task.id, stage);
   const skippedStageIds: string[] = [];
   for (const earlier of stagesToSkip) {
     store.workflow.updateTaskStage(earlier.id, { status: "skipped", updated_at: now });
@@ -498,7 +488,8 @@ function writeAttachInTx(params: {
   }
   const runId = newId("run");
   const summary = mode === "deliver" ? (input.summary ?? "").trim() : null;
-  const adoptedRunning = mode === "adopt" && agent.status === "running";
+  const followAdopted = mode === "adopt" && agent.status === "running";
+  const adoptedRunning = followAdopted || (mode === "adopt" && isAgentWaitingOnWork(agent));
   const runStatus = mode === "deliver" ? "delivered" : adoptedRunning ? "running" : "awaiting_delivery";
   const rejectionJson = task.current_stage_id === stage.id ? task.pending_stage_rejection_json ?? null : null;
   store.runs.insertStageRun({
@@ -540,7 +531,7 @@ function writeAttachInTx(params: {
     { baseline: usage.baseline, updatedAt: usage.updatedAt },
   );
   store.runs.updateStageRun(runId, {
-    paseo_runtime_collected: agent.status === "closed" ? 1 : 0,
+    paseo_runtime_collected: agent.status === "closed" && !adoptedRunning ? 1 : 0,
     ...(history ? { usage_json: history } : {}),
     updated_at: now,
   });
@@ -571,7 +562,7 @@ function writeAttachInTx(params: {
       updated_at: now,
     });
     reconcileInboxNotificationTasks(store, [task.id], { now });
-    return { taskId: task.id, runId, skippedStageIds, mode, adoptedRunning, settlement: null };
+    return { taskId: task.id, runId, skippedStageIds, mode, adoptedRunning, followAdopted, settlement: null };
   }
 
   store.workflow.updateTaskStage(stage.id, { status: "delivered", updated_at: now });
@@ -615,7 +606,7 @@ function writeAttachInTx(params: {
     input.nextAction ?? "",
     now,
   );
-  return { taskId: task.id, runId, skippedStageIds, mode, adoptedRunning: false, settlement };
+  return { taskId: task.id, runId, skippedStageIds, mode, adoptedRunning: false, followAdopted: false, settlement };
 }
 
 async function finalizeAttach(
@@ -626,7 +617,7 @@ async function finalizeAttach(
   agent: NormalizedAgent,
 ): Promise<AttachSessionResult> {
   if (committed.adoptedRunning) {
-    ctx.primeAndFollowRunning?.(connectionId, agent, committed.runId);
+    ctx.primeAndFollowRunning?.(connectionId, agent, committed.runId, committed.followAdopted);
   }
   if (committed.settlement) {
     ctx.settleDelivery?.(committed.settlement);
@@ -694,32 +685,6 @@ function recordLabelSyncFailure(ctx: AttachContext, taskId: string, rawError: st
     // Label sync is strictly best-effort and must never fail the core attach.
   }
   return { synced: false, error: safe };
-}
-
-async function inspectEligibleSession(
-  ctx: AttachContext,
-  connectionId: string,
-  endpointGeneration: number,
-  input: AttachSessionInput,
-  resolvedServerId: string | null,
-): Promise<{ agent: NormalizedAgent; endpointGeneration: number; serverId: string | null }> {
-  if (!ctx.ready(connectionId)) throw httpError(409, "paseo_unreachable", "session.host_offline");
-  const inspected = await ctx.inspect(connectionId, input.agentId);
-  if (!inspected.ok) {
-    throw new HttpError(409, "paseo_unreachable", inspected.reason, undefined, "Paseo could not be reached to verify the session.");
-  }
-  const agent = inspected.value;
-  if (!agent || agent.id !== input.agentId) {
-    throw httpError(404, "agent_missing", "session.agent_missing");
-  }
-  const connection = ctx.store.connections.getConnection(connectionId);
-  if (!connection || connection.endpoint_generation !== endpointGeneration) {
-    throw httpError(409, "paseo_unreachable", "session.endpoint_changed");
-  }
-  if (input.serverId) assertConnectionMatchesServerId(connection, input.serverId, ctx.liveServerId, true);
-  assertSessionEligible(agent);
-  const liveServerId = ctx.liveServerId?.(connectionId)?.trim() || null;
-  return { agent, endpointGeneration, serverId: liveServerId ?? resolvedServerId };
 }
 
 function assertSessionUnbound(

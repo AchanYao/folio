@@ -50,6 +50,14 @@ export const stageErrors = {
   "session.attach_create_stage_id_forbidden": { zh: "新建任务并关联会话时只能使用 templateStageId，不能传 stageId。", en: "create_task with attachSession accepts templateStageId, not stageId." },
   "session.attach_create_template_id_forbidden": { zh: "新建任务并关联会话时请在顶层传入 templateId，不要在 attachSession 中指定模板。", en: "Pass templateId at the top level when creating a task; attachSession cannot specify templateId." },
   "session.attach_object": { zh: "attachSession 需要是 JSON 对象。", en: "attachSession must be a JSON object." },
+  "session.attach_concurrency_key_full": {
+    zh: "目标阶段的共享并发键当前已满（可能包含正在运行或停在待交付的占用任务），无法以接管模式关联会话。",
+    en: "The target stage's shared concurrency key is full (including any running or awaiting-delivery occupant), so this session cannot be attached in adopt mode.",
+  },
+  "session.state_changed": {
+    zh: "查证期间会话状态持续变化，未能确认一致快照，请稍后重试。",
+    en: "The session state kept changing while it was being verified, so no consistent snapshot could be confirmed. Please retry.",
+  },
   "session.archive_human_only": { zh: "只有登录的人可以归档游离会话。", en: "Only a signed-in person can archive an unmanaged session." },
   "session.archive_host_offline": { zh: "宿主机不在线，不能归档游离会话。", en: "The host is offline, so the unmanaged session cannot be archived." },
   "session.archive_unreachable": { zh: "无法连到宿主机核实会话状态，没有归档。", en: "Could not reach the host to verify the session; nothing was archived." },

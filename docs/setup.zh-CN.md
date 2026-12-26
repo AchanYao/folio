@@ -81,9 +81,9 @@ $env:FOLIO_CLI_ONLY='1'; irm https://raw.githubusercontent.com/AchanYao/folio/ma
 | 页面 | 顶部示例提示条，代理目录为空 | 没有示例提示条 |
 | 守护进程 | 不连接，也不会伪造会话 | 连接你自己的 Paseo 守护进程 |
 
-本机直连文档建议端点为 `ws://127.0.0.1:6767/ws`（<https://paseo.sh/docs/sdk>，及 `@getpaseo/client@0.20.3` 说明）。端口和密码以实际机器为准；官方客户端启动方式为 `npx @getpaseo/cli`。
+本机直连文档建议端点为 `ws://127.0.0.1:6767/ws`（<https://paseo.sh/docs/sdk>，及 `@getpaseo/client@0.22.4` 说明）。端口和密码以实际机器为准；官方客户端启动方式为 `npx @getpaseo/cli`。
 
-其他设备走 Paseo relay。配对链接解析和中继 WebSocket 地址来自 `@getpaseo/protocol@0.20.3`（`parseConnectionOfferFromUrl`、`parseRelayConnectionUri`、`buildRelayWebSocketUrl`），并将 `e2ee.daemonPublicKeyB64` 交给 `createPaseoClient`。
+其他设备走 Paseo relay。配对链接解析和中继 WebSocket 地址来自 `@getpaseo/protocol@0.22.4`（`parseConnectionOfferFromUrl`、`parseRelayConnectionUri`、`buildRelayWebSocketUrl`），并将 `e2ee.daemonPublicKeyB64` 交给 `createPaseoClient`。
 
 1. 确认 Paseo 守护进程已经在监听，并记下自定义端口或密码。
 2. 启动 Folio 并登录日常库（不要用示例模式）。
@@ -99,7 +99,7 @@ $env:FOLIO_CLI_ONLY='1'; irm https://raw.githubusercontent.com/AchanYao/folio/ma
 - **快照：** 实时，或上次观察留下的过期快照
 - **执行：** `running` 且有 `activeTurn` 才是正在执行。断线后原先的 running 变为「执行未确认」，不是心跳正常。
 
-公开的 `PaseoClient` 不返回守护进程版本；连上仅表示 `@getpaseo/client@0.20.3` 握手通过。连接失败会区分地址拒绝连接、认证失败、守护进程缺少当前 SDK 能力及握手超时（缺少能力或需更新宿主时显示脱敏的 SDK 错误原文片段）。
+公开的 `PaseoClient` 不返回守护进程版本；连上仅表示 `@getpaseo/client@0.22.4` 握手通过。连接失败会区分地址拒绝连接、认证失败、守护进程缺少当前 SDK 能力及握手超时（缺少能力或需更新宿主时显示脱敏的 SDK 错误原文片段）。
 
 断线后 SDK 的 `reconnect.enabled` 会重连并重新拉取目录。等待中的回合丢失结果时记为「结果未知」，不会自动重发；进程重启时，未确认的派发同样改成未知。
 

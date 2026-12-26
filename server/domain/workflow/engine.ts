@@ -463,9 +463,9 @@ export class WorkflowEngine {
   private attachContext(): AttachContext {
     return {
       store: this.store, stamp: () => this.stamp(), knownSecrets: () => this.bridge.knownSecrets(),
-      ready: (id) => this.observations.ready(id), inspect: (id, aid) => this.observations.inspect(id, aid),
+      ready: (id) => this.observations.ready(id), inspect: (id, aid) => this.observations.inspect(id, aid), cachedAgent: (id, aid) => this.bridge.cachedAgent(id, aid),
       liveServerId: (id) => this.bridge.liveServerId(id), exclusive: (keys, fn) => this.exclusiveKeys(keys, fn),
-      primeAndFollowRunning: (cid, agent, runId) => { this.flows.observationsCommit.primeAttachedAgent(cid, agent, 0); this.flows.observationsCommit.followCreated(runId); },
+      primeAndFollowRunning: (cid, agent, runId, follow = true) => { this.flows.observationsCommit.primeAttachedAgent(cid, agent, 0); if (follow) this.flows.observationsCommit.followCreated(runId); else this.flows.observationsCommit.verifyAttachedWaiting(runId); },
       advanceAfterDeliveryInTx: (t, r, s, a, sum, na, now) => this.flows.delivery.advanceAfterDeliveryInTx(t, r, s, a, sum, na, now),
       settleDelivery: (settlement) => this.flows.delivery.settleDelivery(settlement),
       updateAgentLabels: (cid, aid, labels, gen) => this.bridge.updateAgentLabels(cid, aid, labels, gen),

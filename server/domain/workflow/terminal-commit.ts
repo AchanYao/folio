@@ -1,11 +1,12 @@
 import type { NormalizedAgent } from "@shared/dto/connection.js";
 import type { PaseoSessionFailure, RuntimeInterruptedCause, RuntimeInterruptedInfo } from "@shared/dto/workflow.js";
+import { isAgentWaitingOnWork } from "@shared/liveness.js";
 import { redactSensitiveText } from "../../redact.js";
 import type { FolioStore } from "../../store/index.js";
 import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
-import type { ObservationTicket, WaitReceipt, WorkflowPaseoPort } from "../ports/paseo.js";
+import type { ObservationTarget, ObservationTicket, WaitReceipt, WorkflowPaseoPort } from "../ports/paseo.js";
 import { sameEndpoint } from "../ports/paseo-helpers.js";
 import type { WorkflowObservations } from "../workflow-observations.js";
 import type { ModelSwitchFlow } from "./model-switch-flow.js";
@@ -32,8 +33,8 @@ const SESSION_FAILURE: Record<PaseoSessionFailure, string> = {
 
 export type RunResult = WaitReceipt;
 
-type AgentNoteView = { turnId: string | null; status: string; permissions: number };
-type WatchView = { serial: number; turnId: string | null; boundAtStart: boolean };
+type AgentNoteView = { turnId: string | null; status: string; permissions: number; waitingOn: number };
+type WatchView = { serial: number; turnId: string | null; boundAtStart: boolean; sawIdle?: boolean; wokeAfterIdle?: boolean };
 
 export type TerminalCommitHost = {
   stopped(): boolean;
@@ -52,6 +53,7 @@ export type TerminalCommitHost = {
   captureCachedUsage(run: StageRunRow): void;
   quotaFailureIsCurrent(run: StageRunRow, agent: NormalizedAgent): boolean;
   follow(runId: string): void;
+  requestLiveCheck(target: ObservationTarget, supersede?: boolean): void;
   isTracked(runId: string): boolean;
   untrack(runId: string): void;
   watch(runId: string): WatchView | undefined;
@@ -362,7 +364,11 @@ export class TerminalCommit {
       if (note && host.agentNote(ticket.connectionId, ticket.agentId) !== note) return;
       if (run.status !== "running" && !(confirmedSnapshot && result.status === "error")) return;
       if (this.receiptRejected(run, result, watchSerial)) {
-        this.rewatchLiveTurn(run, watchSerial);
+        if (result.status === "idle" && (result.waitingOn ?? 0) > 0) {
+          host.requestLiveCheck(ticket);
+        } else {
+          this.rewatchLiveTurn(run, watchSerial);
+        }
         return;
       }
       const safeLast = result.lastMessage ? redactSensitiveText(result.lastMessage, bridge.knownSecrets()) : null;
@@ -374,6 +380,24 @@ export class TerminalCommit {
         if (pending.length > 0) {
           this.clearOutageDeliveryBlock(run);
           this.parkPermission(run, pending[0] || "需要人在 Paseo 里处理权限。");
+          return;
+        }
+        const cached = run.connection_id && run.paseo_agent_id
+          ? bridge.cachedAgent(run.connection_id, run.paseo_agent_id) : null;
+        const latestNote = run.connection_id && run.paseo_agent_id
+          ? host.agentNote(run.connection_id, run.paseo_agent_id) : undefined;
+        const waitingOn = result.waitingOn !== undefined
+          ? result.waitingOn
+          : (latestNote?.waitingOn ?? cached?.waitingOn ?? 0);
+        const activeWatch = watchSerial != null ? host.watch(run.id) : undefined;
+        if (waitingOn > 0) {
+          if (cached != null && (!isAgentWaitingOnWork(cached) || cached.pendingPermissions.length > 0)) {
+            host.requestLiveCheck(ticket);
+          }
+          return;
+        }
+        if (activeWatch?.wokeAfterIdle) {
+          host.requestLiveCheck(ticket);
           return;
         }
         if (await this.wakeBlockedOutageDelivery(run, false)) return;

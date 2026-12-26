@@ -25,6 +25,13 @@ export type ExecutionKind =
   | "unconfirmed"
   | "unknown";
 
+export function isAgentWaitingOnWork(
+  agent: Pick<NormalizedAgent, "status" | "resumable" | "waitingOn">,
+): boolean {
+  return (agent.status === "idle" || (agent.status === "closed" && agent.resumable !== false))
+    && (agent.waitingOn ?? 0) > 0;
+}
+
 export function classifyExecution(
   agent: NormalizedAgent,
 ): Exclude<ExecutionKind, "none" | "unconfirmed"> {
@@ -32,6 +39,7 @@ export function classifyExecution(
     return "permission";
   }
   if (agent.status === "error" || agent.attentionReason === "error") return "error";
+  if (isAgentWaitingOnWork(agent)) return "running";
   if (agent.status === "closed") return "closed";
   if (agent.status === "initializing") return "initializing";
   if (agent.status === "running" || agent.activeTurn) return "running";

@@ -176,7 +176,7 @@ describe("workflow recovery and failover", () => {
         error: null,
         lastMessage: null,
         final: { id: "agt", status: "error", lastError: "429 rate limit", updatedAt: "2026-11-23T00:00:08.000Z" },
-      })).toEqual({ status: "error", error: "429 rate limit", lastMessage: null });
+      })).toEqual({ status: "error", error: "429 rate limit", lastMessage: null, waitingOn: 0 });
     });
     it("collapses legacy duplicate open runs to the newest one", async () => {
       const session = new FakeSession();

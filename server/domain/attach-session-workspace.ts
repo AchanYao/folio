@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { NormalizedAgent } from "@shared/dto/connection.js";
 import { selectPendingStage } from "@shared/pending-stage.js";
+import { stageAdmission } from "@shared/stage-concurrency.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import { HttpError, httpError } from "../errors.js";
 import { effectiveWorktreeEnabled, type StartWorktree } from "../project-fields.js";
@@ -12,7 +13,7 @@ import type { WorkflowStageRow } from "../store/templates.js";
 import type { TaskStageRow } from "../store/workflow.js";
 import { resolveServerId, sameEndpoint } from "./ports/paseo-helpers.js";
 import { isTaskClosed } from "./task-closure.js";
-import { isBlockSatisfied, type WorkflowActor } from "./workflow/rules.js";
+import { isBlockSatisfied, stageLimitOf, type WorkflowActor } from "./workflow/rules.js";
 
 const OPEN_STATUS: Record<string, true> = {
   starting: true, running: true, waiting_human: true, waiting_timer: true, awaiting_delivery: true,
@@ -43,6 +44,7 @@ export type AttachLiveInspector = {
   store: FolioStore;
   ready(connectionId: string): boolean;
   inspect(connectionId: string, agentId: string): Promise<{ ok: true; value: NormalizedAgent | null } | { ok: false; reason: string; unreachable: boolean }>;
+  cachedAgent?(connectionId: string, agentId: string): NormalizedAgent | null;
   liveServerId?(connectionId: string): string | null;
 };
 
@@ -462,6 +464,25 @@ export function assertNoUnmetBlocks(store: FolioStore, task: TaskRow): void {
   if (unmet.length > 0) throw httpError(409, "waiting_dependencies", "session.blocked");
 }
 
+export function assertAdoptConcurrencyCapacity(
+  store: FolioStore,
+  projectId: string,
+  taskId: string,
+  stage: TaskStageRow,
+): void {
+  if (stage.kind !== "agent" || !stage.concurrency_key?.trim()) return;
+  const occupants = store.runs.listStageSlotOccupants(projectId, taskId).map((row) => ({
+    kind: row.kind,
+    id: row.stage_id,
+    sourceStageId: row.source_stage_id,
+    maxConcurrency: row.max_concurrency,
+    concurrencyKey: row.concurrency_key,
+  }));
+  if (!stageAdmission(stageLimitOf(stage), occupants).ok) {
+    throw httpError(409, "stage_concurrency_full", "session.attach_concurrency_key_full");
+  }
+}
+
 export function assertEnterable(task: TaskRow, runs: StageRunRow[]): StageRunRow | null {
   const open = runs.filter((run) => OPEN_STATUS[run.status] === true);
   if (task.workflow_state === "waiting_dependencies") {
@@ -498,6 +519,88 @@ export function assertSessionEligible(agent: NormalizedAgent): void {
   if (agent.labels?.["folio.task_id"]?.trim()) {
     throw httpError(409, "session_owned_by_folio", "session.owned_by_folio");
   }
+}
+
+function attachStateFingerprint(agent: NormalizedAgent): string {
+  const perms = agent.pendingPermissions.map((permission) => permission.id).join(",");
+  return [
+    agent.status,
+    agent.waitingOn ?? 0,
+    agent.archivedAt ?? "",
+    agent.resumable === false ? "0" : "1",
+    `${agent.pendingPermissions.length}:${perms}`,
+    agent.labels?.["folio.task_id"]?.trim() ?? "",
+    agent.workspaceId ?? "",
+    agent.cwd,
+    agent.isWorktree === true ? "1" : "0",
+    agent.mainRepoRoot ?? "",
+  ].join("\0");
+}
+
+export function attachSnapshotChanged(
+  inspected: NormalizedAgent,
+  cachedBefore: NormalizedAgent | null,
+  cachedAfter: NormalizedAgent | null,
+): boolean {
+  if (!cachedAfter) return cachedBefore !== null;
+  if (cachedAfter.updatedAt < inspected.updatedAt) return false;
+  const afterFp = attachStateFingerprint(cachedAfter);
+  if (afterFp === attachStateFingerprint(inspected)) return false;
+  if (cachedAfter.updatedAt > inspected.updatedAt) return true;
+  return !cachedBefore || cachedBefore.updatedAt !== cachedAfter.updatedAt || afterFp !== attachStateFingerprint(cachedBefore);
+}
+
+export async function inspectEligibleSession(
+  ctx: AttachLiveInspector,
+  connectionId: string,
+  endpointGeneration: number,
+  input: { agentId: string; serverId?: string },
+  resolvedServerId: string | null,
+): Promise<{ agent: NormalizedAgent; endpointGeneration: number; serverId: string | null }> {
+  if (!ctx.ready(connectionId)) throw httpError(409, "paseo_unreachable", "session.host_offline");
+  const inspected = await ctx.inspect(connectionId, input.agentId);
+  if (!inspected.ok) {
+    throw new HttpError(409, "paseo_unreachable", inspected.reason, undefined, "Paseo could not be reached to verify the session.");
+  }
+  const agent = inspected.value;
+  if (!agent || agent.id !== input.agentId) {
+    throw httpError(404, "agent_missing", "session.agent_missing");
+  }
+  const connection = ctx.store.connections.getConnection(connectionId);
+  if (!connection || connection.endpoint_generation !== endpointGeneration) {
+    throw httpError(409, "paseo_unreachable", "session.endpoint_changed");
+  }
+  if (input.serverId) assertConnectionMatchesServerId(connection, input.serverId, ctx.liveServerId, true);
+  assertSessionEligible(agent);
+  const liveServerId = ctx.liveServerId?.(connectionId)?.trim() || null;
+  return { agent, endpointGeneration, serverId: liveServerId ?? resolvedServerId };
+}
+
+export async function inspectAndVerifyWorkspace(params: {
+  ctx: AttachLiveInspector;
+  project: ProjectRow;
+  stages: Array<TaskStageRow | WorkflowStageRow>;
+  target: TaskStageRow | WorkflowStageRow;
+  taskId: string | null;
+  connectionId: string;
+  endpointGeneration: number;
+  input: { agentId: string; serverId?: string; workspaceId?: string };
+  resolvedServerId: string | null;
+  worktreeEnabled: boolean;
+}): Promise<{ agent: NormalizedAgent; endpointGeneration: number; serverId: string | null; workspace: WorkspaceResolution }> {
+  const { ctx, project, stages, target, taskId, connectionId, endpointGeneration, input, resolvedServerId, worktreeEnabled } = params;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const cachedBefore = ctx.cachedAgent?.(connectionId, input.agentId) ?? null;
+    const inspected = await inspectEligibleSession(ctx, connectionId, endpointGeneration, input, resolvedServerId);
+    const workspace = await assertAttachWorkspace({
+      ctx, project, stages, target, taskId, connectionId, agent: inspected.agent, worktreeEnabled, expectedWorkspaceId: input.workspaceId,
+    });
+    const cachedAfter = ctx.cachedAgent?.(connectionId, inspected.agent.id) ?? null;
+    if (!attachSnapshotChanged(inspected.agent, cachedBefore, cachedAfter)) {
+      return { ...inspected, workspace };
+    }
+  }
+  throw httpError(409, "workflow_busy", "session.state_changed");
 }
 
 export function humanHeld(store: FolioStore, task: TaskRow): boolean {

@@ -113,6 +113,8 @@ export type NormalizedAgent = {
   archivedAt: string | null;
   updatedAt: string;
   background: boolean;
+  /** Number of awaited subagents or background work items keeping this session active while idle/closed. */
+  waitingOn?: number;
   workspaceId: string | null;
   /** Omitted by legacy snapshots. Do not retain the provider's persistence handle. */
   resumable?: boolean;

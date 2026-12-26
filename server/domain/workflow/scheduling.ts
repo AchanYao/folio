@@ -5,7 +5,7 @@ import { newId } from "../../crypto.js";
 import { HttpError } from "../../errors.js";
 import { readSchedulingPolicy } from "../../scheduling-settings.js";
 import type { FolioStore } from "../../store/index.js";
-import { isUnreconciledRun, type StageRejection, type StageRunRow } from "../../store/stage-runs.js";
+import type { StageRejection, StageRunRow } from "../../store/stage-runs.js";
 import type { ProjectRow, TaskRow } from "../../store/tasks.js";
 import type { TaskStageRow } from "../../store/workflow.js";
 import { isTaskClosed } from "../task-closure.js";
@@ -17,6 +17,8 @@ import {
   humanBlockHeld,
   issueToken,
   markWaiting,
+  occupiesProjectSlot,
+  occupiesStageBucket,
   openRuns,
   recordActivity,
   stageLimitOf,
@@ -519,12 +521,15 @@ export class Scheduling {
     const yieldToBatch = !full && !stageFull && needsSlot && this.olderBatchCompetitorWaiting(task, stage);
     const yieldToEarlier = !full && !stageFull && !yieldToBatch && this.hasEarlierWaitingTask(project, task, stage, needsSlot, skipEarlierIds);
     const wait = full || stageFull || yieldToEarlier || yieldToBatch;
+    const effectiveLimit = bucket && admission && Number.isFinite(admission.minActiveLimit)
+      ? Math.min(bucket.limit, admission.minActiveLimit)
+      : (bucket?.limit ?? 0);
     const slotBody = full
       ? `项目同时运行上限是 ${project.max_concurrency}，任务在排队。`
       : stageFull && bucket?.concurrencyKey
-        ? `共享并发键「${bucket.concurrencyKey}」同时只能跑 ${bucket.limit} 个，当前已有 ${admission?.activeCount ?? 0} 个，任务在排队。`
+        ? `共享并发键「${bucket.concurrencyKey}」上限 ${effectiveLimit} 个，当前已有 ${admission?.activeCount ?? 0} 个占用（含待交付任务），任务在排队。`
       : stageFull
-        ? `阶段同时运行上限是 ${bucket?.limit ?? 0}，当前已有 ${admission?.activeCount ?? 0} 个，任务在排队。`
+        ? `阶段同时运行上限是 ${effectiveLimit}，当前已有 ${admission?.activeCount ?? 0} 个，任务在排队。`
       : yieldToBatch
         ? "同批更早的任务还没入队，任务在排队。"
         : "有更早提交的任务在等槽，任务在排队。";
@@ -740,13 +745,16 @@ export class Scheduling {
 
   enforceCapacity(taskId: string): void {
     const task = this.store.tasks.getTask(taskId);
-    if (!task || !this.occupiesSlot(task)) return;
+    if (!task) return;
+    const holdsProject = occupiesProjectSlot(this.store, task);
+    const stage = task.current_stage_id ? this.store.workflow.getTaskStage(task.current_stage_id) : null;
+    const holdsStage = occupiesStageBucket(this.store, task, stage);
+    if (!holdsProject && !holdsStage) return;
     const project = this.store.tasks.getProject(task.project_id);
     if (!project) return;
-    const projectFull = project.max_concurrency > 0 && this.store.runs.countRunningTasks(project.id, task.id) >= project.max_concurrency;
-    const stage = task.current_stage_id ? this.store.workflow.getTaskStage(task.current_stage_id) : null;
+    const projectFull = holdsProject && project.max_concurrency > 0 && this.store.runs.countRunningTasks(project.id, task.id) >= project.max_concurrency;
     const bucket = stage ? stageBucket(stageLimitOf(stage)) : null;
-    const stageFull = stage != null && this.stageBucketFull(stage, project.id, task.id);
+    const stageFull = holdsStage && stage != null && this.stageBucketFull(stage, project.id, task.id);
     if (!projectFull && !stageFull) return;
     const now = this.host.stamp();
     this.store.transaction(() => {
@@ -770,16 +778,6 @@ export class Scheduling {
       recordActivity(this.store, task.id, { kind: "system", name: "Folio" }, "waiting_slot", body, now);
       reconcileInboxNotificationTasks(this.store, [task.id], { now });
     });
-  }
-
-  private occupiesSlot(task: TaskRow): boolean {
-    const current = task.current_run_id ? this.store.runs.getStageRun(task.current_run_id) : null;
-    if (current && isUnreconciledRun(current) && !current.paseo_agent_id) return false;
-    if (task.workflow_state === "running") return true;
-    if (task.workflow_state === "blocked" && current) {
-      return current.status === "running" || current.status === "starting";
-    }
-    return false;
   }
 
   private cancelOpenRuns(taskId: string, now: string): void {

@@ -22,7 +22,10 @@ async function bootSync(options: { session?: FakeSession } = {}) {
   const root = await mkdtemp(path.join(tmpdir(), "folio-ws-labels-edge-"));
   const dataDir = path.join(root, "desk");
   const session = options.session ?? new FakeSession();
-  if (options.session === undefined) session.workspaceLabelsSupported = true;
+  if (options.session === undefined) {
+    session.workspaceLabelsSupported = true;
+    session.holdWaits = true;
+  }
   const desk = openFolio(
     { DESK_DEMO: "0", DESK_DATA_DIR: dataDir },
     { opener: () => session, waitTimeoutMs: 50, workspaceLabelSyncDebounceMs: 0 },

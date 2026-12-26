@@ -22,12 +22,12 @@ Repo constraints and pointers for **Folio（案牍）** (global rules: agent's g
    - Scopes: `folio_run_` = one open run (`STAGE_TOOLS`); `desk_` = `admin` (`human_only` approval needs `canApproveHumanStages`). `DESK_DEMO=1` requires `demo` in `DESK_DATA_DIR`.
 
 2. **Paseo SDK**
-   - `@getpaseo/client` + `@getpaseo/protocol` pinned to `0.20.3` (`SDK_PIN`, `tests/paseo-sdk-contract.test.ts`); only `server/paseo/official.ts` imports `@getpaseo/client/internal/daemon-client`.
+   - `@getpaseo/client` + `@getpaseo/protocol` pinned to `0.22.4` (`SDK_PIN`, `tests/paseo-sdk-contract.test.ts`); only `server/paseo/official.ts` imports `@getpaseo/client/internal/daemon-client`.
    - **Never approve Paseo tool permissions** from Folio.
    - Never fabricate live status on disconnect, auto-resend unconfirmed dispatches, or treat timeout as cancel/completion.
 
 3. **Workflow & Acceptance**
-   - Kinds: `agent | human_only | delay`. Stop without delivery → `awaiting_delivery` (releases slot, ignores stale receipts).
+   - Kinds: `agent | human_only | delay`. Stop without delivery → `awaiting_delivery` (releases project slot and anonymous stage limit, keeps explicit `concurrencyKey` locked until resolved, ignores stale receipts).
    - Trailing `agent` (`autoAdvance: true`) / `delay` → `done / completed`; `human_only` / `autoAdvance: false` pause; unstaged tasks need `POST /api/tasks/:id/accept`. UI acceptance uses `acceptanceAction` + `expectedRunId`.
    - Workspace isolation (`shared/workspace-isolation.ts`): per `(connectionId, cwd)` at most one `isolateWorkspace = true`; later stages reuse it or fail (no cwd fallback or 2nd worktree).
    - `connections.inject_folio_mcp` off: inject only `FOLIO_TASK_ID` + `FOLIO_STAGE_RUN_ID` (no `FOLIO_BASE_URL`/`FOLIO_TOKEN`/`mcpServers`/`toolPolicy`); startup/reuse prompts and `mode: "stage"` stay concise with no auth guidance sermon. Host `connections.system_prompt` (optional, trimmed ≤20,000 chars) passes through to Paseo native `config.systemPrompt` for new stage agents regardless of MCP injection (omitted when empty; never restarts running sessions).

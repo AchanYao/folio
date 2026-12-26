@@ -42,6 +42,8 @@ export type RawAgentSnapshot = {
   archivedAt?: string | null;
   updatedAt?: string;
   background?: boolean;
+  backgroundWork?: { count?: number | null; runningCount?: number | null } | null;
+  waitingOn?: number | null;
   workspaceId?: string | null;
   persistence?: { sessionId?: string } | null;
   providerUnavailable?: boolean;
@@ -52,6 +54,16 @@ export type RawAgentSnapshot = {
   lastUsage?: Partial<AgentUsageDto> | null;
   usageScopeKey?: string | null;
 };
+
+function nonNegativeInt(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null;
+}
+
+function normalizedWaitingOn(raw: RawAgentSnapshot): number {
+  const explicit = nonNegativeInt(raw.waitingOn);
+  if (explicit !== null) return explicit;
+  return nonNegativeInt(raw.backgroundWork?.runningCount) ?? nonNegativeInt(raw.backgroundWork?.count) ?? 0;
+}
 
 function normalizedUsage(raw: RawAgentSnapshot["lastUsage"]): AgentUsageDto | null {
   if (!raw) return null;
@@ -155,6 +167,7 @@ export function normalizeAgent(raw: RawAgentSnapshot, project?: RawAgentProject 
     archivedAt: raw.archivedAt ?? null,
     updatedAt: raw.updatedAt ?? new Date(0).toISOString(),
     background: Boolean(raw.background),
+    waitingOn: normalizedWaitingOn(raw),
     workspaceId: raw.workspaceId ?? null,
     ...(lastUsage ? { lastUsage } : {}),
     ...(usageScopeKey ? { usageScopeKey } : {}),

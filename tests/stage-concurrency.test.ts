@@ -140,6 +140,9 @@ describe("stage concurrency admission", () => {
     expect(fx.session.creates).toHaveLength(creates);
     expect(fx.desk.store.tasks.getTask(second)?.workflow_state).toBe("waiting_slot");
     expect(await slotWait(fx, second)).toMatchObject({ reason: "concurrency_key", concurrencyKey: "ship", limit: 1, activeCount: 1 });
+    expect(fx.desk.store.collaboration.listActivity(second).some((row) => (
+      row.kind === "waiting_slot" && row.body.includes("共享并发键「ship」上限 1 个") && row.body.includes("当前已有 1 个占用")
+    ))).toBe(true);
 
     const other = await otherProject(fx);
     const foreignTemplate = await makeTemplate(fx, [agentStage("推送", 0, { concurrencyKey: "ship" })]);

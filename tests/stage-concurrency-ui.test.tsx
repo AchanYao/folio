@@ -58,7 +58,11 @@ it("explains a stage queue in Chinese and English", () => {
   const base = { task: task(), stage: stage(), run: null, latest: undefined, stageCount: 1, primary: null, sendBack: false, paseoUnreachable: false, finalAgent: null, mcpInjected: null, permissionPending: false };
   const zh = detailStatus({ ...base, language: "zh-CN", t: t("zh-CN"), slotWait: { reason: "concurrency_key", limit: 1, concurrencyKey: "push-main", activeCount: 1 } });
   expect(zh.detail).toContain("push-main");
-  expect(zh.detail).toContain("最多跑 1 个");
+  expect(zh.detail).toContain("上限 1 个");
+  expect(zh.detail).toContain("占用");
+  const enKey = detailStatus({ ...base, language: "en", t: t("en"), slotWait: { reason: "concurrency_key", limit: 1, concurrencyKey: "push-main", activeCount: 1 } });
+  expect(enKey.detail).toContain("push-main");
+  expect(enKey.detail).toContain("holding");
   const en = detailStatus({ ...base, language: "en", t: t("en"), slotWait: { reason: "stage_limit", limit: 1, concurrencyKey: null, activeCount: 1 } });
   expect(en.detail).toContain("this stage allows 1");
   const earlier = detailStatus({ ...base, language: "zh-CN", t: t("zh-CN"), slotWait: { reason: "earlier_first", limit: 2, concurrencyKey: null, activeCount: 1 } });

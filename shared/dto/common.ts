@@ -51,7 +51,7 @@ export type TokenDto = {
 
 export const SUGGESTED_DAEMON_URL = "ws://127.0.0.1:6767/ws";
 
-export const SDK_PIN = "0.20.3";
+export const SDK_PIN = "0.22.4";
 
 export type ExplainedError = { code: string; message: string; hint: string; translations?: ErrorTranslationsDto };
 

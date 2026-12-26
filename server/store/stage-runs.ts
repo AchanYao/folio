@@ -693,7 +693,11 @@ export class StageRunsStore {
     return row.n;
   }
 
-  /** Tasks currently holding a project slot, with the stage that holds it. Same predicate as countRunningTasks. */
+  /**
+   * Tasks currently occupying a stage concurrency bucket.
+   * Matches countRunningTasks for active runs, and also keeps explicit concurrencyKey
+   * buckets locked while a run is parked in awaiting_delivery (excluding auto_reject_parked).
+   */
   listStageSlotOccupants(projectId: string, exceptTaskId?: string): Array<{
     task_id: string;
     stage_id: string;
@@ -714,6 +718,15 @@ export class StageRunsStore {
              t.workflow_state = 'blocked'
              AND r.id IS NOT NULL
              AND r.status IN ('starting', 'running')
+           )
+           OR (
+             t.workflow_state = 'awaiting_delivery'
+             AND s.kind = 'agent'
+             AND s.concurrency_key IS NOT NULL
+             AND trim(s.concurrency_key) <> ''
+             AND r.id IS NOT NULL
+             AND r.status = 'awaiting_delivery'
+             AND COALESCE(r.auto_reject_parked, 0) = 0
            )
          )
          AND NOT (

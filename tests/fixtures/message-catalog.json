@@ -8044,8 +8044,8 @@
     "Queued behind an earlier task waiting for the same slot. It continues when that task is ahead."
   ],
   "slotWaitKey": [
-    "正在排队，共享并发键「{0}」同时最多跑 {1} 个，当前 {2} 个在跑，空出后会自动继续。",
-    "Queued on shared key “{0}” ({1} at a time, {2} running). It continues when one finishes."
+    "正在排队，共享并发键「{0}」上限 {1} 个，当前已有 {2} 个占用（含待交付任务），处理或完成后会自动继续。",
+    "Queued on shared key “{0}” (limit {1}, {2} holding, including any awaiting delivery). It continues once resolved or finished."
   ],
   "slotWaitProject": [
     "正在排队，项目同时运行上限是 {0}，当前 {1} 个任务占用槽位，空出后会自动继续。",

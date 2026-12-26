@@ -29,7 +29,8 @@ import {
   ScheduleUpdateRequestSchema,
 } from "@getpaseo/protocol/schedule/rpc-schemas";
 import { finishFromWait, openLiveSession, type DeskSession } from "../server/paseo/official.js";
-import { normalizeAgent } from "../server/paseo/normalize.js";
+import { mergePreservedAgentMetadata, normalizeAgent } from "../server/paseo/normalize.js";
+import { SDK_PIN } from "@shared/dto/common.js";
 import { truncateUtf16 } from "@shared/text.js";
 type Host = { url: string; inbound: Array<Record<string, unknown>>; close: () => Promise<void> };
 type TimelinePage = {
@@ -152,6 +153,60 @@ describe("locked Paseo SDK wire contract", () => {
       await session.close();
       await daemon.close();
     }
+  });
+
+  it("decodes waitingOn on the 0.22.4 wire protocol, preserves explicit 0, and falls back to legacy backgroundWork", async () => {
+    expect(SDK_PIN).toBe("0.22.4");
+    const daemon = await host(true, undefined, (id) => {
+      if (id === "agt_waiting") {
+        return { agent: { ...agentSnapshot(), id, status: "idle", waitingOn: 2, backgroundWork: { count: 0, runningCount: 0 } }, project: null, error: null };
+      }
+      if (id === "agt_explicit_zero") {
+        return { agent: { ...agentSnapshot(), id, status: "idle", waitingOn: 0, backgroundWork: { count: 3, runningCount: 2 } }, project: null, error: null };
+      }
+      if (id === "agt_legacy_running_count") {
+        return { agent: { ...agentSnapshot(), id, status: "idle", backgroundWork: { count: 4, runningCount: 2 } }, project: null, error: null };
+      }
+      if (id === "agt_legacy_count_only") {
+        return { agent: { ...agentSnapshot(), id, status: "idle", backgroundWork: { count: 3 } }, project: null, error: null };
+      }
+      return { agent: { ...agentSnapshot(), id, status: "idle" }, project: null, error: null };
+    });
+    const session = open(daemon.url);
+    try {
+      await session.connect();
+      await expect(session.refreshAgent("agt_waiting")).resolves.toMatchObject({ status: "idle", waitingOn: 2 });
+      await expect(session.refreshAgent("agt_explicit_zero")).resolves.toMatchObject({ status: "idle", waitingOn: 0 });
+      await expect(session.refreshAgent("agt_legacy_running_count")).resolves.toMatchObject({ status: "idle", waitingOn: 2 });
+      await expect(session.refreshAgent("agt_legacy_count_only")).resolves.toMatchObject({ status: "idle", waitingOn: 3 });
+      await expect(session.refreshAgent("agt_plain")).resolves.toMatchObject({ status: "idle", waitingOn: 0 });
+    } finally {
+      await session.close();
+      await daemon.close();
+    }
+
+    const previous = normalizeAgent({ id: "agt_meta", cwd: "/repo", workspaceId: "ws_1", waitingOn: 2, branch: "feat/x" });
+    const next = normalizeAgent({ id: "agt_meta", cwd: "/repo", workspaceId: "ws_1", waitingOn: 0 });
+    expect(mergePreservedAgentMetadata(previous, next)).toMatchObject({ waitingOn: 0, branch: "feat/x" });
+
+    const idleWait = finishFromWait({
+      status: "idle",
+      error: null,
+      lastMessage: "delegated",
+      final: { id: "agt_wait", status: "idle", waitingOn: 2 },
+    });
+    expect(idleWait.waitingOn).toBe(2);
+    expect(idleWait.finalActivity).toBeUndefined();
+
+    const errorWait = finishFromWait({
+      status: "error",
+      error: "boom",
+      lastMessage: null,
+      final: { id: "agt_err", status: "error", lastError: "boom", waitingOn: 2 },
+    });
+    expect(errorWait.status).toBe("error");
+    expect(errorWait.waitingOn).toBe(2);
+    expect(errorWait.finalActivity).toBeUndefined();
   });
 
   it.each(["comment opener", "comment steered into manual turn", "no active turn yet", "terminal comment error", "stale snapshot"] as const)(

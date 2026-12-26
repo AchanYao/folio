@@ -1020,6 +1020,7 @@ export function finishFromWait(result: {
     lastMessage: result.lastMessage,
     ...(turnId ? { turnId } : {}),
     ...(finalActivity ? { finalActivity } : {}),
+    ...(finalAgent ? { waitingOn: finalAgent.waitingOn ?? 0 } : {}),
     ...(finalAgent?.lastUsage ? { lastUsage: finalAgent.lastUsage, usageUpdatedAt: finalAgent.updatedAt } : {}),
     ...(finalAgent?.lastUsage && finalAgent.usageScopeKey ? { usageScopeKey: finalAgent.usageScopeKey } : {}),
   };

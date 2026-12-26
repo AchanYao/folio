@@ -46,7 +46,7 @@ export const workflowMessages = messageCatalog({
   itResumesWhenASlot: ["正在排队，项目并发槽位空出后会自动继续，无需人工介入。", "The task is queued and will continue automatically when a project slot opens. No action is needed."],
   slotWaitProject: ["正在排队，项目同时运行上限是 {0}，当前 {1} 个任务占用槽位，空出后会自动继续。", "Queued because the project limit is {0} and {1} tasks hold a slot. It continues when one opens."],
   slotWaitStage: ["正在排队，这个阶段同时最多跑 {0} 个，当前 {1} 个在跑，空出后会自动继续。", "Queued because this stage allows {0} at a time and {1} are running. It continues when one finishes."],
-  slotWaitKey: ["正在排队，共享并发键「{0}」同时最多跑 {1} 个，当前 {2} 个在跑，空出后会自动继续。", "Queued on shared key “{0}” ({1} at a time, {2} running). It continues when one finishes."],
+  slotWaitKey: ["正在排队，共享并发键「{0}」上限 {1} 个，当前已有 {2} 个占用（含待交付任务），处理或完成后会自动继续。", "Queued on shared key “{0}” (limit {1}, {2} holding, including any awaiting delivery). It continues once resolved or finished."],
   slotWaitEarlier: ["正在排队，有更早提交的任务还在等同一个槽，轮到时会自动继续。", "Queued behind an earlier task waiting for the same slot. It continues when that task is ahead."],
   stagePolicyConcurrency: ["阶段并发", "Stage concurrency"],
   stagePolicyConcurrencyValue: ["最多 {0} 个", "Up to {0}"],

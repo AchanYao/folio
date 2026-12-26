@@ -81,9 +81,9 @@ $env:FOLIO_CLI_ONLY='1'; irm https://raw.githubusercontent.com/AchanYao/folio/ma
 | Page | Demo banner, empty agent catalog | No demo banner |
 | Daemon | Not connected, no invented sessions | Connects to your own Paseo daemon |
 
-The documented local endpoint is `ws://127.0.0.1:6767/ws` (<https://paseo.sh/docs/sdk> and notes for `@getpaseo/client@0.20.3`). Port and password depend on that machine; the official CLI starts with `npx @getpaseo/cli`.
+The documented local endpoint is `ws://127.0.0.1:6767/ws` (<https://paseo.sh/docs/sdk> and notes for `@getpaseo/client@0.22.4`). Port and password depend on that machine; the official CLI starts with `npx @getpaseo/cli`.
 
-For other devices, Folio uses Paseo relay. Pairing-link parsing and the relay WebSocket address use `@getpaseo/protocol@0.20.3` (`parseConnectionOfferFromUrl`, `parseRelayConnectionUri`, and `buildRelayWebSocketUrl`), passing `e2ee.daemonPublicKeyB64` to `createPaseoClient`.
+For other devices, Folio uses Paseo relay. Pairing-link parsing and the relay WebSocket address use `@getpaseo/protocol@0.22.4` (`parseConnectionOfferFromUrl`, `parseRelayConnectionUri`, and `buildRelayWebSocketUrl`), passing `e2ee.daemonPublicKeyB64` to `createPaseoClient`.
 
 1. Confirm your Paseo daemon is listening. Note its port and password if customized.
 2. Start Folio and sign in to the daily database (not demo mode).
@@ -99,7 +99,7 @@ For other devices, Folio uses Paseo relay. Pairing-link parsing and the relay We
 - **Snapshot:** live, or a stale snapshot left from the last observation
 - **Execution:** `running` with an `activeTurn` is actual execution. After a disconnect, a previous running state becomes **Stale snapshot; execution unconfirmed** — never a healthy heartbeat.
 
-The public `PaseoClient` does not expose the daemon version; connecting confirms only the `@getpaseo/client@0.20.3` handshake. Connection errors distinguish refused address, authentication failure, missing SDK capability, and handshake timeout (with a redacted SDK error excerpt when capabilities are missing or the host needs updating).
+The public `PaseoClient` does not expose the daemon version; connecting confirms only the `@getpaseo/client@0.22.4` handshake. Connection errors distinguish refused address, authentication failure, missing SDK capability, and handshake timeout (with a redacted SDK error excerpt when capabilities are missing or the host needs updating).
 
 After a disconnect, SDK `reconnect.enabled` reconnects and lists the catalog again. A waited turn that lost its result is recorded as **Result unknown; not resent** and is never automatically resent; on process restart, an unconfirmed dispatch becomes unknown the same way.
 

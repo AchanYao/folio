@@ -7,7 +7,7 @@ import type { ModelCandidate } from "@shared/dto/connection.js";
 import { hashToken, newId } from "../../crypto.js";
 import type { FolioStore } from "../../store/index.js";
 import type { TaskStageRow } from "../../store/workflow.js";
-import type { StageRunRow } from "../../store/stage-runs.js";
+import { isUnreconciledRun, type StageRunRow } from "../../store/stage-runs.js";
 import type { ProjectRow, TaskLinkRow, TaskRow } from "../../store/tasks.js";
 import { httpError } from "../../errors.js";
 import { redactSensitiveText } from "../../redact.js";
@@ -44,6 +44,21 @@ export function stageLimitOf(stage: Pick<TaskStageRow, "id" | "kind" | "source_s
     maxConcurrency: stage.max_concurrency,
     concurrencyKey: stage.concurrency_key,
   };
+}
+
+export function occupiesProjectSlot(store: FolioStore, task: TaskRow): boolean {
+  const current = task.current_run_id ? store.runs.getStageRun(task.current_run_id) : null;
+  if (current && isUnreconciledRun(current) && !current.paseo_agent_id) return false;
+  if (task.workflow_state === "running") return true;
+  return task.workflow_state === "blocked" && current != null && (current.status === "running" || current.status === "starting");
+}
+
+export function occupiesStageBucket(store: FolioStore, task: TaskRow, stage: TaskStageRow | null): boolean {
+  if (occupiesProjectSlot(store, task)) return true;
+  if (task.workflow_state !== "awaiting_delivery" || !stage || stage.kind !== "agent") return false;
+  if (!stage.concurrency_key?.trim() || !task.current_run_id) return false;
+  const current = store.runs.getStageRun(task.current_run_id);
+  return current != null && current.status === "awaiting_delivery" && current.auto_reject_parked === 0;
 }
 export const TERMINAL_RUN_STATUS: Record<string, true> = {
   delivered: true,
