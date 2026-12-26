@@ -476,7 +476,7 @@ function agent(name: string, position: number, isolate: boolean, extra: { cwd?: 
 }
 
 async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
-  const response = await json(desk, auth, "POST", "/api/templates", { name: `模板-${stages.length}`, stages, catalogConnectionId: catalogConnectionFor(desk.store) });
+  const response = await json(desk, auth, "POST", "/api/templates", { name: `模板-${stages.length}`, stages, reuseStageAgent: false, catalogConnectionId: catalogConnectionFor(desk.store) });
   expect(response.status).toBe(201);
   const body: unknown = await response.json();
   if (!body || typeof body !== "object" || !("template" in body)) throw new Error("missing template");

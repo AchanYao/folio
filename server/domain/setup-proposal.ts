@@ -562,7 +562,7 @@ function normalizeTemplate(store: FolioStore, value: unknown, knownSecrets: read
     rejectLimitPrompt: redact(rejectLimitPromptOf(record.rejectLimitPrompt), knownSecrets),
     archiveAgentOnStageDeliver: flag(record, "archiveAgentOnStageDeliver"),
     archiveWorkspaceOnWorkflowComplete: flag(record, "archiveWorkspaceOnWorkflowComplete"),
-    reuseStageAgent: flag(record, "reuseStageAgent"),
+    reuseStageAgent: flag(record, "reuseStageAgent", true),
     stages,
   };
 }
@@ -793,8 +793,8 @@ function readSelection(row: SetupProposalRow): SetupSelection | null {
   return JSON.parse(row.selection_json) as SetupSelection;
 }
 
-function flag(record: Record<string, unknown>, key: "archiveAgentOnStageDeliver" | "archiveWorkspaceOnWorkflowComplete" | "reuseStageAgent"): boolean {
-  return parseWorkflowFlag(record, key) === 1;
+function flag(record: Record<string, unknown>, key: "archiveAgentOnStageDeliver" | "archiveWorkspaceOnWorkflowComplete" | "reuseStageAgent", defaultValue = false): boolean {
+  return (parseWorkflowFlag(record, key) ?? (defaultValue ? 1 : 0)) === 1;
 }
 
 function assertUnique(keys: string[], label: string) {

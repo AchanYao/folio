@@ -1493,6 +1493,7 @@ async function makeTemplate(
     name: `模板-${stages[0]?.name}`,
     stages,
     rejectLimitPrompt,
+    reuseStageAgent: false,
     catalogConnectionId: catalogConnectionFor(desk.store),
   });
   expect(response.status).toBe(201);

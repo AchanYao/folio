@@ -121,6 +121,7 @@ async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: str
     name: `模板-${stages.length}`,
     stages,
     catalogConnectionId: catalogConnectionFor(desk.store),
+    reuseStageAgent: false,
     ...(archive ? { archiveAgentOnStageDeliver: true, archiveWorkspaceOnWorkflowComplete: true } : {}),
   });
   expect(response.status).toBe(201);

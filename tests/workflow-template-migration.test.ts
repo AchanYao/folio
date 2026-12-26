@@ -407,7 +407,7 @@ describe("task template migration", () => {
   });
 
   it("keeps the reuse preference in each snapshot until explicitly migrated", async () => {
-    const f = await setup();
+    const f = await setup(undefined, undefined, undefined, undefined, undefined, { prompts: [], reuseStageAgent: false });
     const bad = await f.request(`/templates/${f.template.id}`, "PATCH", { reuseStageAgent: null });
     expect(bad.status).toBe(400);
     expect(await bad.json()).toMatchObject({ error: { code: "bad_field" } });

@@ -340,7 +340,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     stages: field("array", "Stage list", { items: STAGE_ITEM }),
     archiveAgentOnStageDeliver: field("boolean", "Archive the agent after stage delivery. Defaults to false."),
     archiveWorkspaceOnWorkflowComplete: field("boolean", "Archive the dedicated workspace when the workflow completes or the task is closed. Defaults to false. When both archive options are enabled, normal completion waits for the final stage agent archive to confirm first."),
-    reuseStageAgent: field("boolean", "Prefer reusing the same stage agent. Defaults to false."),
+    reuseStageAgent: field("boolean", "Prefer reusing the same stage agent. Defaults to true."),
   }, ["name", "stages"]),
   update_template: schema("Update a workflow template. Admin only. Provide id or templateId (validated at runtime). version must match the current template version; stale versions return 409. When migrateTasks is omitted or true, open tasks still bound to this template are migrated after saving; pass false to update only the template for future tasks. Returns a non-blocking promptCheck with duplicate-paragraph and long-stage reminders.", {
     id: field("string", "Template ID"),

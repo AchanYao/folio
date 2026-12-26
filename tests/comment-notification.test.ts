@@ -31,7 +31,7 @@ async function setup({ archive = false, start = true }: { archive?: boolean; sta
   await bridge.watch(connectionId);
   const { project } = await (await request("POST", "/api/projects", { name: "Review", defaultConnectionId: connectionId, defaultCwd: "/repo" })).json();
   const { template } = await (await request("POST", "/api/templates", {
-    name: "Review", catalogConnectionId: connectionId, archiveAgentOnStageDeliver: archive,
+    name: "Review", catalogConnectionId: connectionId, archiveAgentOnStageDeliver: archive, reuseStageAgent: false,
     stages: [
       { kind: "agent", name: "Review", provider: "codex/gpt", autoAdvance: true },
       { kind: "agent", name: "Verify", provider: "codex/gpt", autoAdvance: true },

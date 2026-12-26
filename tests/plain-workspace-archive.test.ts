@@ -107,6 +107,7 @@ async function makeTemplate(
     catalogConnectionId: catalogConnectionFor(desk.store),
     archiveAgentOnStageDeliver: archive.agent ?? false,
     archiveWorkspaceOnWorkflowComplete: archive.workspace ?? false,
+    reuseStageAgent: false,
   });
   expect(response.status).toBe(201);
   const body = await response.json() as { template: { id: string } };

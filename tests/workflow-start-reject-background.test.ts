@@ -76,7 +76,7 @@ async function makeTemplate(
   const response = await json(desk, auth, "POST", "/api/templates", {
     name: `模板-${Math.random()}`,
     catalogConnectionId: catalogConnectionFor(desk.store),
-    ...(options.reuseStageAgent ? { reuseStageAgent: true } : {}),
+    reuseStageAgent: options.reuseStageAgent ?? false,
     stages: stages.map((stage) => ({
       kind: "agent",
       promptTemplate: `${stage.name}角色`,

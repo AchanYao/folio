@@ -862,6 +862,7 @@ async function makeTemplate(
   const response = await json(desk, auth, "POST", "/api/templates", {
     name: `模板-${stages[0]?.name}`,
     catalogConnectionId: catalogConnectionFor(desk.store),
+    reuseStageAgent: false,
     ...extra,
     stages,
   });

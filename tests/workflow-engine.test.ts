@@ -578,6 +578,7 @@ async function makeTemplate(
   const response = await json(desk, auth, "POST", "/api/templates", {
     name: `模板-${stages[0]?.name}`,
     ...(catalogConnectionId ? { catalogConnectionId } : {}),
+    reuseStageAgent: false,
     stages,
   });
   expect(response.status).toBe(201);

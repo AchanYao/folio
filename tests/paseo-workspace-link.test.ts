@@ -1020,6 +1020,7 @@ async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: str
   const response = await json(desk, auth, "POST", "/api/templates", {
     name: "模板",
     ...(needsCatalog ? { catalogConnectionId: catalogConnectionFor(desk.store) } : {}),
+    reuseStageAgent: false,
     stages,
   });
   expect(response.status).toBe(201);

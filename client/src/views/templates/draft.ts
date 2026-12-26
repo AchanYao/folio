@@ -101,7 +101,7 @@ export function blankStage(kind: StageKind): StageDraft {
 }
 
 export function blankEditor(): EditorState {
-  return { id: null, version: null, name: "", description: "", maxRejects: "3", rejectLimitPrompt: "", catalogConnectionId: "", archiveAgentOnStageDeliver: false, archiveWorkspaceOnWorkflowComplete: false, reuseStageAgent: false, stages: [blankStage("agent")] };
+  return { id: null, version: null, name: "", description: "", maxRejects: "3", rejectLimitPrompt: "", catalogConnectionId: "", archiveAgentOnStageDeliver: false, archiveWorkspaceOnWorkflowComplete: false, reuseStageAgent: true, stages: [blankStage("agent")] };
 }
 
 export function fromTemplate(template: WorkflowTemplateDto): EditorState {

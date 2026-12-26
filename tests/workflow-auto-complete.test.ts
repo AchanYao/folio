@@ -2236,6 +2236,7 @@ async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: str
     name: `自动完成-${stages.length}-${Math.random().toString(36).slice(2, 8)}`,
     maxRejects,
     ...(needsCatalog ? { catalogConnectionId: catalogConnectionFor(desk.store) } : {}),
+    reuseStageAgent: false,
     stages,
   });
   expect(response.status).toBe(201);

@@ -317,6 +317,7 @@ async function makeTemplate(fx: { desk: OpenedFolio; auth: { cookie: string; csr
   const response = await json(fx.desk, fx.auth, "POST", "/api/templates", {
     name: `模板-${Math.random()}`,
     catalogConnectionId: catalogConnectionFor(fx.desk.store),
+    reuseStageAgent: false,
     stages,
   });
   expect(response.status, await response.clone().text()).toBe(201);

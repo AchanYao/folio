@@ -63,6 +63,7 @@ async function setup(stages: unknown[], options: { archiveWorkspace?: boolean } 
   const template = await request("POST", "/api/templates", {
     name: "先交付工作区模板",
     catalogConnectionId: connectionId,
+    reuseStageAgent: false,
     stages,
     ...(options.archiveWorkspace ? { archiveWorkspaceOnWorkflowComplete: true } : {}),
   });

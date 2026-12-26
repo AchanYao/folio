@@ -98,9 +98,8 @@ describe("reject policy ui", () => {
     expect(host.querySelector('form a[href$="workflow-templates.md#send-back"]')).not.toBeNull();
     const reuse = host.querySelector<HTMLInputElement>('input[aria-labelledby="reuse-stage-agent-label"]')!;
     const archiveAgent = host.querySelector<HTMLInputElement>('input[aria-labelledby="archiveAgentOnStageDeliver-label"]')!;
-    expect(reuse.hasAttribute("aria-describedby")).toBe(false);
-    expect(host.textContent).not.toContain("pending permissions");
-    await act(async () => reuse.click());
+    expect(reuse.checked).toBe(true);
+    expect(reuse.hasAttribute("aria-describedby")).toBe(true);
     expect(host.textContent).toMatch(/stage Agent on re-entry.*if confirmed unavailable.*offline/);
     expect(host.textContent).not.toMatch(/pending permissions|Archived Agents are not reused/);
     await act(async () => archiveAgent.click());

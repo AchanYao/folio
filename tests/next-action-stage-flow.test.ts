@@ -418,6 +418,7 @@ async function makeTemplate(desk: OpenedFolio, auth: Auth, stages: unknown[], ex
   const response = await json(desk, auth, "POST", "/api/templates", {
     name: "下一步流程",
     catalogConnectionId: catalogConnectionFor(desk.store),
+    reuseStageAgent: false,
     stages,
     ...extra,
   });

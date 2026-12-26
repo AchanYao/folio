@@ -159,7 +159,7 @@ export function createTemplate(
     reject_limit_prompt: rejectLimitPromptOf(body.rejectLimitPrompt),
     archive_agent_on_stage_deliver: parseWorkflowFlag(body, "archiveAgentOnStageDeliver"),
     archive_workspace_on_workflow_complete: parseWorkflowFlag(body, "archiveWorkspaceOnWorkflowComplete"),
-    reuse_stage_agent: parseWorkflowFlag(body, "reuseStageAgent"),
+    reuse_stage_agent: parseWorkflowFlag(body, "reuseStageAgent") ?? 1,
     created_at: now,
     updated_at: now,
   }, stages, audit);

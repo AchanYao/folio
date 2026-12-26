@@ -135,16 +135,27 @@ export class TemplatesStore {
   insertWorkflowTemplate(row: WorkflowTemplateInsert, stages?: WorkflowStageInput[], audit?: TemplateChangeAudit): void {
     const tx = this.db.transaction(() => {
       const version = row.version ?? 0;
+      const archiveAgent = row.archive_agent_on_stage_deliver ?? 0;
+      const archiveWorkspace = row.archive_workspace_on_workflow_complete ?? 0;
+      const reuseStageAgent = row.reuse_stage_agent ?? 1;
       this.db
         .prepare(`INSERT INTO workflow_templates(id, name, description, catalog_connection_id, max_rejects, reject_limit_prompt, created_at, updated_at,
           archive_agent_on_stage_deliver, archive_workspace_on_workflow_complete, reuse_stage_agent, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(row.id, row.name, row.description, row.catalog_connection_id, row.max_rejects, row.reject_limit_prompt, row.created_at, row.updated_at,
-          row.archive_agent_on_stage_deliver ?? 0, row.archive_workspace_on_workflow_complete ?? 0, row.reuse_stage_agent ?? 0, version);
+          archiveAgent, archiveWorkspace, reuseStageAgent, version);
       if (stages) {
         assertStageRoleIdsExistInTx(this.db, stages.map((stage) => stage.role_id));
         this.insertWorkflowStageRows(row.id, stages, row.updated_at);
       }
-      if (audit) this.audit.insert("workflow_template.created", { id: row.id, name: row.name }, audit.actor, audit.affected({ before: null, after: { row, stages: this.listWorkflowStages(row.id) } }), row.created_at);
+      if (audit) {
+        const storedRow = {
+          ...row,
+          archive_agent_on_stage_deliver: archiveAgent,
+          archive_workspace_on_workflow_complete: archiveWorkspace,
+          reuse_stage_agent: reuseStageAgent,
+        };
+        this.audit.insert("workflow_template.created", { id: row.id, name: row.name }, audit.actor, audit.affected({ before: null, after: { row: storedRow, stages: this.listWorkflowStages(row.id) } }), row.created_at);
+      }
     });
     tx.immediate();
   }
@@ -371,14 +382,16 @@ export class TemplatesStore {
       .all(templateId) as { id: string }[]).map(({ id }) => id);
   }
 
-  insertWorkflowTemplateIfAbsent(row: Omit<WorkflowTemplateRow, keyof WorkflowPolicyInput | "version"> & { version?: number }, stages: WorkflowStageInput[]): boolean {
+  insertWorkflowTemplateIfAbsent(row: WorkflowTemplateInsert, stages: WorkflowStageInput[]): boolean {
     let created = false;
     const tx = this.db.transaction(() => {
       const floor = row.id === STANDARD_TEMPLATE_ID ? this.readReseedFloor(STANDARD_TEMPLATE_RESEED_FLOOR_KEY) : 0;
       const version = Math.max(row.version ?? 0, floor);
       const info = this.db
-        .prepare("INSERT OR IGNORE INTO workflow_templates(id, name, description, catalog_connection_id, max_rejects, reject_limit_prompt, version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(row.id, row.name, row.description, row.catalog_connection_id, row.max_rejects, row.reject_limit_prompt, version, row.created_at, row.updated_at);
+        .prepare(`INSERT OR IGNORE INTO workflow_templates(id, name, description, catalog_connection_id, max_rejects, reject_limit_prompt,
+          archive_agent_on_stage_deliver, archive_workspace_on_workflow_complete, reuse_stage_agent, version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(row.id, row.name, row.description, row.catalog_connection_id, row.max_rejects, row.reject_limit_prompt,
+          row.archive_agent_on_stage_deliver ?? 0, row.archive_workspace_on_workflow_complete ?? 0, row.reuse_stage_agent ?? 1, version, row.created_at, row.updated_at);
       if (info.changes !== 1) return;
       this.insertWorkflowStageRows(row.id, stages, row.updated_at);
       created = true;
@@ -427,6 +440,7 @@ export function seedStandardWorkflowTemplate(templates: TemplatesStore): { id: s
       catalog_connection_id: null,
       max_rejects: 3,
       reject_limit_prompt: "",
+      reuse_stage_agent: 1,
       created_at: now,
       updated_at: now,
     },

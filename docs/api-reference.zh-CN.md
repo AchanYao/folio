@@ -65,6 +65,8 @@ FOLIO_BASE_URL=http://127.0.0.1:47321 FOLIO_TOKEN=desk_... npm run mcp
 | 初始化提案 | `POST /setup-task`、`GET /tasks/:id/setup-proposal/context`、`POST /tasks/:id/setup-proposal`、`POST /tasks/:id/setup-proposal/history/sessions`、`POST /tasks/:id/setup-proposal/history/session` | 管理 / 初始化阶段 |
 | 宿主机、定时任务与事件 | `GET /connections`、`GET /connections/:id/catalog`、`GET /schedules`、`GET /task-events`、`GET /task-events/stream`（SSE）、`GET/POST /event-sources`、`PATCH/DELETE /event-sources/:id`、`GET /events`、`POST /events/dry-run`、`POST /events/ingest` | 管理 |
 
+注：新建流程模板（`POST /templates` 或 MCP `create_template`）时，省略 `reuseStageAgent` 默认取 `true`（显式布尔值按原值保存，非布尔值返回 `400 bad_field`），两项自动归档开关仍默认 `false`。标准模板初始化（`POST /templates/seed-defaults`，人类与管理 REST）不读取请求体：仅在首次创建或删除后重建时开启 `reuseStageAgent`，重复调用命中已有标准模板时不改写已存值也不升版本。更新模板（`PATCH /templates/:id` 或 MCP `update_template`）时，省略 `reuseStageAgent` 保留原值。模板分享 v1 导入仍须显式提供 `reuseStageAgent`（缺失返回 `400 bad_template_share`）。
+
 注：`POST /api/agent/v1/tasks/:id/done` 始终以 `403 human_accept_required` 拒绝代理调用；`folio_run_` 阶段令牌禁止调用 `POST /api/agent/v1/tasks/:id/accept`、`POST /api/agent/v1/tasks/:id/reject-unstaged`、`POST /api/agent/v1/tasks/:id/briefs/:briefId/decide` 及 `PATCH /api/agent/v1/tasks/:id/briefs/:briefId/annotations/:annId`。持有 `tasks:accept` 的 `desk_` 令牌可通过 REST 调用 `/accept`（同时覆盖无流程待验收任务与末段已交付的 `auto_advance=0` 工作流阶段）与 `/reject-unstaged`，持有 `briefs:decide`（末段/人工门禁完成阶段时叠加 `tasks:accept` 或 `workflow:approve_human`）的令牌可调用 `/briefs/:briefId/decide`（保持 `actor_type = "agent"` 真实归因，并遵守 `409 paseo_unreachable` 与 `409 review_brief_pending` 门禁）。
 
 ## 流式任务附件 HTTP 数据面

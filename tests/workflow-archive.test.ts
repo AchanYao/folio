@@ -41,7 +41,7 @@ async function setup() {
   };
   const projectId = (await (await request("POST", "/api/projects", { name: "测试", defaultConnectionId: connectionId, defaultCwd: "/repo" })).json()).project.id as string;
   async function template(stages: unknown[], archiveAgentOnStageDeliver?: boolean, archiveWorkspaceOnWorkflowComplete?: boolean) {
-    const result = await request("POST", "/api/templates", { name: "归档测试", catalogConnectionId: connectionId, stages, archiveAgentOnStageDeliver, archiveWorkspaceOnWorkflowComplete });
+    const result = await request("POST", "/api/templates", { name: "归档测试", catalogConnectionId: connectionId, stages, archiveAgentOnStageDeliver, archiveWorkspaceOnWorkflowComplete, reuseStageAgent: false });
     expect(result.status).toBeLessThan(300);
     return (await result.json()).template as WorkflowTemplateDto;
   }
@@ -909,7 +909,7 @@ describe("workflow template archive settings", () => {
       return mcp ? JSON.parse(data.result.content[0].text) : data;
     }
     const created = (await templateRequest(undefined, { name: "配置", stages: [humanStage] })).template;
-    expect(created).toMatchObject(flags(false, false));
+    expect(created).toMatchObject(flags(false, false, true));
     expect((await templateRequest(created.id, { archiveAgentOnStageDeliver: true, reuseStageAgent: true })).template).toMatchObject(flags(true, false, true));
     const before = await f.task(created.id);
     expect((await templateRequest(created.id, { archiveWorkspaceOnWorkflowComplete: true })).template).toMatchObject(flags(true, true, true));

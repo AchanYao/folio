@@ -369,14 +369,15 @@ describe("agent mcp and admin", () => {
     expect(await save({ ...fields, reuseStageAgent: "true" })).toMatchObject({ status: 400 });
     expect(desk.store.templates.listWorkflowTemplates()).toEqual(before);
     const created = await save(fields);
-    expect(created).toMatchObject({ status: surface === "REST" ? 201 : 200, data: { template: { reuseStageAgent: false } } });
+    expect(created).toMatchObject({ status: surface === "REST" ? 201 : 200, data: { template: { reuseStageAgent: true } } });
     const id = created.data.template.id as string;
-    expect((await save({ reuseStageAgent: true }, id)).data).toMatchObject({ template: { reuseStageAgent: true } });
-    expect((await save({ name: "更新名称" }, id)).data).toMatchObject({ template: { name: "更新名称", reuseStageAgent: true } });
+    expect((await save({ reuseStageAgent: false }, id)).data).toMatchObject({ template: { reuseStageAgent: false } });
+    expect((await save({ name: "更新名称" }, id)).data).toMatchObject({ template: { name: "更新名称", reuseStageAgent: false } });
     const saved = desk.store.templates.getWorkflowTemplate(id);
     expect(await save({ name: "不能写入", reuseStageAgent: null }, id)).toMatchObject({ status: 400 });
     expect(desk.store.templates.getWorkflowTemplate(id)).toEqual(saved);
-    expect((await save({ reuseStageAgent: false }, id)).data).toMatchObject({ template: { reuseStageAgent: false } });
+    expect((await save({ reuseStageAgent: true }, id)).data).toMatchObject({ template: { reuseStageAgent: true } });
+    expect((await save({ name: "保持开启" }, id)).data).toMatchObject({ template: { name: "保持开启", reuseStageAgent: true } });
   });
 
   it("reserves closing for admin, validates the requested run, and disallows reopening", async () => {

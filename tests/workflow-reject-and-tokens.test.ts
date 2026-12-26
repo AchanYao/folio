@@ -361,6 +361,7 @@ describe("workflow reject and tokens", () => {
       const response = await json(desk, auth, "POST", "/api/templates", {
         name: `模板-${stages.length}-${Math.random()}`,
         ...(needsCatalog ? { catalogConnectionId: catalogConnectionFor(desk.store) } : {}),
+        reuseStageAgent: false,
         stages,
       });
       expect(response.status).toBe(201);
@@ -512,6 +513,7 @@ describe("workflow reject and tokens", () => {
       const response = await json(desk, auth, "POST", "/api/templates", {
         name: `模板-${stages.length}-${Math.random()}`,
         ...(needsCatalog ? { catalogConnectionId: catalogConnectionFor(desk.store) } : {}),
+        reuseStageAgent: false,
         stages,
       });
       expect(response.status).toBe(201);
@@ -673,6 +675,7 @@ describe("workflow reject and tokens", () => {
       const response = await json(desk, auth, "POST", "/api/templates", {
         name: `模板-${stages.length}`,
         ...(needsCatalog ? { catalogConnectionId: catalogConnectionFor(desk.store) } : {}),
+        reuseStageAgent: false,
         stages,
       });
       expect(response.status).toBe(201);
@@ -1080,6 +1083,7 @@ describe("workflow reject and tokens", () => {
       const response = await json(desk, auth, "POST", "/api/templates", {
         name: `模板-${stages.length}-${Math.random()}`,
         ...(needsCatalog ? { catalogConnectionId: catalogConnectionFor(desk.store) } : {}),
+        reuseStageAgent: false,
         stages,
       });
       expect(response.status).toBe(201);

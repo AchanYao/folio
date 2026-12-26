@@ -193,19 +193,31 @@ describe("template create draft", () => {
       await act(async () => { link?.click(); });
       expect(input.checked).toBe(true);
     };
-    const expectQuietEditor = () => {
+    const expectDefaultEditor = () => {
+      for (const input of [agent(), workspace()]) {
+        expect(input.checked).toBe(false);
+        expect(input.hasAttribute("aria-describedby")).toBe(false);
+      }
+      expect(reuse().checked).toBe(true);
+      expect(hintText(reuse())).toMatch(/重入同阶段.*续用.*新建.*断联.*不新建/);
+      expect(hintText(reuse())).not.toMatch(/待批权限|已归档 Agent 不复用/);
+      expect(host.textContent).not.toMatch(/阶段按顺序执行|选填|默认勾选|不重试|核对共用|状态未知时不新建/);
+      expect(host.querySelectorAll('form a[href$="#auto-archive"]')).toHaveLength(0);
+      expect(host.querySelectorAll('form a[href$="#reuse-stage-agent"]')).toHaveLength(1);
+    };
+    const expectAllUnchecked = () => {
       for (const input of [agent(), workspace(), reuse()]) {
         expect(input.checked).toBe(false);
         expect(input.hasAttribute("aria-describedby")).toBe(false);
       }
-      expect(host.textContent).not.toMatch(/阶段按顺序执行|选填|默认勾选|不重试|核对共用|状态未知时不新建/);
       expect(host.querySelectorAll('form a[href$="#auto-archive"], form a[href$="#reuse-stage-agent"]')).toHaveLength(0);
     };
-    expectQuietEditor();
-    await act(async () => { reuse().click(); });
-    expect(hintText(reuse())).toMatch(/重入同阶段.*续用.*新建.*断联.*不新建/);
-    expect(hintText(reuse())).not.toMatch(/待批权限|已归档 Agent 不复用/);
+    expectDefaultEditor();
     await expectRuleLink(reuse(), "workflow-templates.zh-CN.md", "reuse-stage-agent");
+    await act(async () => { reuse().click(); });
+    expectAllUnchecked();
+    await act(async () => { reuse().click(); });
+    expectDefaultEditor();
     await act(async () => { agent().click(); });
     expect(hintText(agent())).toMatch(/交付后归档.*本次.*Agent.*不重试/);
     expect(hintText(agent())).not.toContain("Workspace 复用");
@@ -232,7 +244,7 @@ describe("template create draft", () => {
     expect(hintText(workspace())).not.toContain("末段 Agent");
     expect(hintText(reuse())).not.toContain("已归档 Agent 不复用");
     await act(async () => { workspace().click(); reuse().click(); });
-    expectQuietEditor();
+    expectAllUnchecked();
     await act(async () => {
       setControl("模板名称", "归档设置");
       setControl("阶段名称", "人工处理");
@@ -266,6 +278,30 @@ describe("template create draft", () => {
     expect([agent().checked, workspace().checked]).toEqual([true, true]);
     expect(reuse().checked).toBe(true);
     expect(control("模板名称").value).toBe("归档设置 副本");
+
+    // Uncheck reuse on a fresh blank draft, save, and verify it stays off when reopened.
+    await act(async () => { button("放弃草稿").click(); });
+    await act(async () => { button("新建模板").click(); });
+    expect(reuse().checked).toBe(true);
+    await act(async () => {
+      setControl("模板名称", "关闭复用");
+      setControl("阶段名称", "人工处理");
+      setControl("阶段类型", "human_only");
+      reuse().click();
+    });
+    expect(reuse().checked).toBe(false);
+    await act(async () => { button("创建模板").click(); });
+    const offTemplate = desk.store.templates.listWorkflowTemplates().find(({ name }) => name === "关闭复用");
+    expect(offTemplate?.reuse_stage_agent).toBe(0);
+    await act(async () => { button("编辑模板").click(); });
+    expect(reuse().checked).toBe(false);
+    // Copying a disabled template keeps reuse unchecked.
+    await act(async () => { button("复制").click(); });
+    expect(reuse().checked).toBe(false);
+    // Starting another blank draft resets reuse back to checked.
+    await act(async () => { button("放弃草稿").click(); });
+    await act(async () => { button("新建模板").click(); });
+    expect([agent().checked, workspace().checked, reuse().checked]).toEqual([false, false, true]);
   });
 
   it("rejects an invalid delay in a hidden stage, then saves the corrected template with its stage ids", async () => {

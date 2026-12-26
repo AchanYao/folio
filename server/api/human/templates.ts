@@ -103,7 +103,7 @@ export function mountHumanTemplatesApi(app: Hono<AppEnv>, opts: { store: FolioSt
       reject_limit_prompt: rejectLimitPromptOf(body.rejectLimitPrompt),
       archive_agent_on_stage_deliver: parseWorkflowFlag(body, "archiveAgentOnStageDeliver") ?? 0,
       archive_workspace_on_workflow_complete: parseWorkflowFlag(body, "archiveWorkspaceOnWorkflowComplete") ?? 0,
-      reuse_stage_agent: parseWorkflowFlag(body, "reuseStageAgent") ?? 0,
+      reuse_stage_agent: parseWorkflowFlag(body, "reuseStageAgent") ?? 1,
       created_at: now,
       updated_at: now,
     };

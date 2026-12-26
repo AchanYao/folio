@@ -439,6 +439,7 @@ describe("task row persistence", () => {
       next_action: "看进度条，通过或打回最后一段。",
       acceptance_criteria: "人点过人工验收之后才算完成。",
       template_id: STANDARD_TEMPLATE_ID,
+      reuse_stage_agent: 1,
       current_stage_id: humanStage.id,
       workflow_state: "waiting_human",
       current_run_id: humanRun.id,

@@ -1005,7 +1005,7 @@ async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: stri
 }
 
 async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: unknown[], maxRejects = 3): Promise<string> {
-  const response = await json(desk, auth, "POST", "/api/templates", { name: `模板-${Math.random()}`, stages, maxRejects, catalogConnectionId: catalogConnectionFor(desk.store) });
+  const response = await json(desk, auth, "POST", "/api/templates", { name: `模板-${Math.random()}`, stages, maxRejects, reuseStageAgent: false, catalogConnectionId: catalogConnectionFor(desk.store) });
   expect(response.status).toBe(201);
   return ((await response.json()) as { template: { id: string } }).template.id;
 }

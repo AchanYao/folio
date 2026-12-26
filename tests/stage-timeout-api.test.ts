@@ -423,6 +423,7 @@ function createTemplate(desk: Desk, stages: StageIn[]): Promise<Response> {
   return humanJson(desk, "POST", "/api/templates", {
     name: `超时模板-${Math.random().toString(36).slice(2, 8)}`,
     ...(stages.some((stage) => stage.kind === "agent") ? { catalogConnectionId: catalogConnectionFor(desk.store) } : {}),
+    reuseStageAgent: false,
     stages,
   });
 }
