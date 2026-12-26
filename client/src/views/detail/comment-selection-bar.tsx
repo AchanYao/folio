@@ -4,9 +4,8 @@ import { Button } from "@/components/ui/button";
 import { useTranslator } from "@/lib/language";
 import { hasModalDialog, isComposingEvent } from "@/lib/shortcuts";
 import { formatCommentQuote } from "./comment-outline";
+import { getReadingBounds, type Bounds, type Rect } from "./comment-dock-geometry";
 
-type Rect = { top: number; bottom: number; left: number; right: number; width: number; height: number };
-type Bounds = { top: number; bottom: number; left: number; right: number };
 type SelectionFingerprint = {
   commentId: string;
   text: string;
@@ -32,22 +31,7 @@ function elementOf(node: Node): Element | null {
 }
 
 function visibleBounds(article: HTMLElement): Bounds {
-  const viewport = document.documentElement;
-  const width = viewport.clientWidth || window.innerWidth || Number.MAX_SAFE_INTEGER;
-  const height = viewport.clientHeight || window.innerHeight || Number.MAX_SAFE_INTEGER;
-  const scrollport = article.closest<HTMLElement>(".inbox-detail, .content");
-  const port = scrollport?.getBoundingClientRect();
-  const measured = Boolean(scrollport && (scrollport.clientWidth > 0 || scrollport.clientHeight > 0));
-  const left = measured && port ? Math.max(0, port.left) : 0;
-  const right = measured && port ? Math.min(width, port.left + scrollport!.clientWidth) : width;
-  const top = measured && port ? Math.max(0, port.top) : 0;
-  let bottom = measured && port ? Math.min(height, port.top + scrollport!.clientHeight) : height;
-  const rail = scrollport?.closest(".shell")?.querySelector<HTMLElement>(".rail");
-  if (rail && getComputedStyle(rail).position === "fixed") {
-    const railTop = rail.getBoundingClientRect().top;
-    if (railTop > 0) bottom = Math.min(bottom, railTop);
-  }
-  return { top, left, right, bottom };
+  return getReadingBounds(article);
 }
 
 function rawSelectionFingerprint(): SelectionFingerprint | null {
@@ -107,7 +91,7 @@ function pickSelection(): PickedSelection | null {
 export function CommentSelectionBar({ enabled, resetKey, onFollow }: {
   enabled: boolean;
   resetKey: string;
-  onFollow: (commentId: string, kind: "question" | "change_request", quote: string) => void;
+  onFollow: (commentId: string, kind: "question" | "change_request", quote: string, sourceRect: Rect) => void;
 }) {
   const t = useTranslator();
   const [picked, setPicked] = useState<PickedSelection | null>(null);
@@ -124,6 +108,10 @@ export function CommentSelectionBar({ enabled, resetKey, onFollow }: {
   useEffect(() => {
     if (!enabled) return;
     const update = () => {
+      if (hasModalDialog()) {
+        setPicked(null);
+        return;
+      }
       const next = pickSelection();
       if (!next) {
         // Keep dismissed fingerprint when the same selection merely scrolled out of visibleBounds.
@@ -190,9 +178,21 @@ export function CommentSelectionBar({ enabled, resetKey, onFollow }: {
     let y = coarse
       ? (below + height <= bounds.bottom || above < bounds.top ? below : above)
       : (above >= bounds.top ? above : below);
-    if (height > 0 && bounds.bottom > bounds.top && (y < bounds.top || y + height > bounds.bottom)) {
-      setPicked(null);
-      return;
+    if (height > 0 && bounds.bottom > bounds.top) {
+      if (y < bounds.top || y + height > bounds.bottom) {
+        const minY = bounds.top + 4;
+        const maxY = bounds.bottom - height - 4;
+        if (maxY < minY) {
+          const fallbackMax = bounds.bottom - height;
+          if (fallbackMax < bounds.top) {
+            setPicked(null);
+            return;
+          }
+          y = Math.min(Math.max(y, bounds.top), fallbackMax);
+        } else {
+          y = Math.min(Math.max(y, minY), maxY);
+        }
+      }
     }
     if (height === 0 && y < bounds.top) y = bounds.top;
     const left = Math.min(
@@ -210,9 +210,10 @@ export function CommentSelectionBar({ enabled, resetKey, onFollow }: {
     if (!picked) return;
     const quote = formatCommentQuote(picked.text);
     const commentId = picked.commentId;
+    const sourceRect = picked.rect;
     window.getSelection()?.removeAllRanges();
     setPicked(null);
-    onFollow(commentId, kind, quote);
+    onFollow(commentId, kind, quote, sourceRect);
   }
 
   return createPortal(

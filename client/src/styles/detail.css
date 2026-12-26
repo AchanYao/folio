@@ -281,6 +281,21 @@
 }
 .comment-item + .comment-item { border-top: 1px solid hsl(var(--border)); border-top-left-radius: 0; border-top-right-radius: 0; }
 .comment-item[data-status="addressed"] .comment-item-text { color: hsl(var(--muted-foreground)); }
+.comment-item[data-following="true"],
+.activity-entry[data-following="true"] {
+  background: hsl(var(--primary) / .032);
+  box-shadow: inset 3px 0 0 hsl(var(--primary));
+}
+:root[data-theme="dark"] .comment-item[data-following="true"]:not([data-highlight="true"]),
+:root[data-theme="dark"] .activity-entry[data-following="true"]:not([data-highlight="true"]) {
+  background: hsl(var(--primary) / .055);
+}
+.comment-following-flag {
+  font-size: 12px;
+  font-weight: 500;
+  color: hsl(var(--primary));
+  white-space: nowrap;
+}
 .comment-item[data-highlight="true"],
 .activity-entry[data-highlight="true"] {
   border-color: hsl(var(--primary));
@@ -358,11 +373,38 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
   padding: 6px 8px;
   border: 1px solid hsl(var(--border));
   border-radius: var(--radius);
   background: hsl(var(--muted) / .5);
   font-size: 12px;
+}
+.comment-follow-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: calc(var(--radius) - 2px);
+  background: transparent;
+  color: hsl(var(--primary));
+  font-size: 12px;
+  font-weight: 550;
+  text-align: start;
+  cursor: pointer;
+}
+.comment-follow-jump:hover { background: hsl(var(--accent)); }
+.comment-follow-jump:focus-visible { outline: 2px solid hsl(var(--primary)); outline-offset: -2px; }
+.comment-follow-jump > span:first-of-type { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.comment-follow-jump-hint { color: hsl(var(--muted-foreground)); font-weight: 400; white-space: nowrap; }
+.comment-follow-banner-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 .comment-intent-field { display: inline-flex; align-items: center; gap: 8px; width: fit-content; max-width: 100%; }
 .comment-intent-field .ui-select { min-width: 6.5rem; }
@@ -438,11 +480,143 @@
   text-align: start;
   overflow-wrap: anywhere;
 }
+.comment-stage-options[data-floating="true"] {
+  position: fixed;
+  inset-inline: auto;
+  bottom: auto;
+  z-index: 49;
+}
 .comment-stage-options button:is(:hover, [aria-selected="true"]) { background: hsl(var(--muted)); }
-@media (pointer: coarse) {
-  .comment-stage-options button { min-height: 44px; }
+@media (max-width: 960px), (any-pointer: coarse) {
+  .comment-stage-options > [role="option"] { min-height: 44px; }
+}
+.activity-panel[data-docked="true"] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+.activity-panel[data-docked="true"] > .activity {
+  padding-bottom: var(--comment-dock-kb-space, 0px);
 }
 .comment-composer { border-top: 1px solid hsl(var(--border)); margin-top: 4px; padding-top: 12px; padding-bottom: max(0px, env(safe-area-inset-bottom)); }
+.comment-composer[data-docked="true"] {
+  position: sticky;
+  bottom: 0;
+  z-index: 8;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  margin-top: auto;
+  margin-inline: -4px;
+  padding: 8px 12px 10px;
+  gap: 6px;
+  background: hsl(var(--dialog-surface));
+  border: 1px solid hsl(var(--border));
+  border-top: 2px solid hsl(var(--primary));
+  border-bottom-width: 0;
+  border-radius: var(--radius) var(--radius) 0 0;
+  box-shadow: 0 -8px 24px hsl(var(--dialog-shadow));
+}
+.content .comment-composer[data-docked="true"] { bottom: var(--comment-dock-bottom, -16px); }
+.comment-composer[data-docked="true"] .comment-follow-banner {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.comment-composer[data-docked="true"] .comment-follow-jump {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.comment-composer[data-docked="true"] .comment-stage-field,
+.comment-composer[data-docked="true"] .comment-stage-field .field { gap: 0; }
+.comment-composer[data-docked="true"] .comment-stage-field { position: static; }
+.comment-composer[data-docked="true"] .comment-stage-options {
+  inset-inline: 12px;
+  bottom: calc(100% + 6px);
+  z-index: 12;
+}
+.comment-composer[data-docked="true"] .comment-stage-field .field-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.comment-composer[data-docked="true"] .comment-editor textarea {
+  min-height: 68px;
+  max-height: min(148px, calc(var(--comment-dock-vv-h, 100dvh) * 0.24));
+}
+.comment-composer[data-docked="true"] .comment-draft-bar {
+  max-height: min(92px, calc(var(--comment-dock-vv-h, 100dvh) * 0.16));
+  overflow-y: auto;
+  align-content: flex-start;
+}
+.comment-composer[data-docked="true"] .comment-composer-tray {
+  max-height: min(176px, calc(var(--comment-dock-vv-h, 100dvh) * 0.26));
+  overflow-y: auto;
+}
+.comment-composer[data-docked="true"][data-short-vv="true"] {
+  padding: 6px 10px 6px;
+  gap: 4px;
+}
+.comment-composer[data-docked="true"][data-short-vv="true"] .comment-follow-jump-hint { display: none; }
+.comment-composer[data-docked="true"][data-short-vv="true"] .comment-editor textarea {
+  min-height: 44px;
+  max-height: min(84px, calc(var(--comment-dock-vv-h, 100dvh) * 0.2));
+}
+.comment-composer[data-docked="true"][data-short-vv="true"] .comment-draft-bar {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-height: 36px;
+  padding-bottom: 2px;
+}
+.comment-composer[data-docked="true"][data-short-vv="true"] .comment-draft-pill {
+  flex: 0 0 auto;
+  min-height: 26px;
+  max-height: 30px;
+}
+.comment-composer[data-docked="true"][data-short-vv="true"] .comment-draft-remove {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+}
+.comment-composer-tray-slot { min-width: 0; }
+.comment-composer-tray-slot > .comment-composer-tray { max-height: inherit; overflow-y: auto; }
+.comment-composer-tray-portal {
+  z-index: 48;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow-y: auto;
+  border-radius: var(--radius);
+  background: hsl(var(--dialog-surface));
+  box-shadow: 0 8px 24px hsl(var(--dialog-shadow));
+}
+.comment-composer-tray-portal > .comment-composer-tray {
+  background: hsl(var(--dialog-surface));
+}
+.comment-composer[data-docked="true"][data-short-vv="true"] .comment-composer-tray {
+  max-height: none;
+}
+.comment-composer[data-docked="true"] .comment-intent-field .ui-select { min-width: 5.5rem; }
+@media (prefers-reduced-motion: no-preference) {
+  .comment-composer[data-docked="true"] {
+    animation: comment-dock-enter var(--motion-entry) var(--motion-ease);
+  }
+  @keyframes comment-dock-enter {
+    from { opacity: 0.88; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+}
 .secret, .feedback span {
   background: hsl(var(--emphasis));
   color: hsl(var(--emphasis-foreground));
@@ -450,7 +624,7 @@
 }
 .comment-selection-bar {
   position: fixed;
-  z-index: 32;
+  z-index: 55;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -625,6 +799,17 @@
   justify-content: space-between;
   gap: 8px;
 }
+.comment-composer-primary-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.comment-composer-shortcut {
+  color: hsl(var(--muted-foreground));
+  white-space: nowrap;
+}
 .comment-composer-tools {
   display: inline-flex;
   flex-wrap: wrap;
@@ -667,6 +852,7 @@
   border: 1px solid hsl(var(--border));
   flex-shrink: 0;
 }
+.comment-draft-pill > .tiny { white-space: nowrap; flex-shrink: 0; }
 .comment-draft-label { min-width: 0; max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .comment-draft-remove {
   display: inline-flex;
@@ -928,6 +1114,7 @@ button.comment-ref-item:focus-visible { outline: 2px solid hsl(var(--primary)); 
 @media (max-width: 960px), (any-pointer: coarse) {
   .comment-intent-field .ui-select { min-height: 44px; }
   .comment-composer-actions > .ui-button,
+  .comment-composer-primary-group > .ui-button,
   .comment-composer-tools .ui-button,
   .comment-tray-head .ui-button,
   .comment-tray-file-btn,

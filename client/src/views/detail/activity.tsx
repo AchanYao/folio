@@ -3,7 +3,6 @@ import { useLanguage, useTranslator } from "@/lib/language";
 import { notify, usePending } from "@/components/ui/feedback";
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ClipboardEvent, DragEvent, FormEvent } from "react";
-import { Link2, Paperclip } from "lucide-react";
 import type {
   AcceptanceChecklistItemDto,
   ArtifactDto,
@@ -11,7 +10,6 @@ import type {
   CommentDto,
   CommentEntityRefDto,
   CommentMention,
-  CommentNotification,
 } from "@shared/dto/collaboration";
 import type { StageRunDto, TaskStageDto } from "@shared/dto/workflow";
 import {
@@ -20,52 +18,39 @@ import {
   COMMENT_REFS_MAX,
 } from "@shared/comment-semantics";
 import type { CommentKind } from "@shared/vocab";
-import { COMMENT_KINDS } from "@shared/vocab";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
-import { Select } from "@/components/ui/select";
 import { api } from "@/lib/api";
 import { MAX_ATTACHMENT_BYTES, errorText } from "@/lib/labels";
 import { isImageMime, type LightboxOpenRequest } from "./attachment-media";
 import { buildAnnotationStatsByAttachment } from "./comment-attachments-view";
 import { CommentCard, kindLabel } from "./comment-card";
+import { CommentComposer } from "./comment-composer";
+import type { ComposerTray, PendingUploadDraft } from "./comment-composer-extras";
 import {
-  ComposerDraftBar,
-  ComposerMediaTray,
-  ComposerRefsTray,
-  type ComposerTray,
-  type PendingUploadDraft,
-} from "./comment-composer-extras";
+  findCommentScrollport,
+  getReadingBounds,
+  getVisualViewportHeight,
+  measureFollowAnchorRect,
+  scrollTargetIntoSafeBand,
+  scrollToRevealInDockBand,
+  syncDockedComposerLayout,
+  type Rect,
+} from "./comment-dock-geometry";
 import { buildFollowDraft, resolveFollowStage } from "./comment-outline";
 import { CommentSelectionBar } from "./comment-selection-bar";
-import { CommentStageField } from "./comment-stage-field";
+import {
+  buildOpenEntries,
+  commentTimeline,
+  groupRows,
+  sameMentions,
+  trimmedDraft,
+} from "./comment-timeline-utils";
 import { notificationSummary } from "./comment-notifications";
 
 type CommentStage = Pick<TaskStageDto, "id" | "kind" | "name" | "position"> & { status?: TaskStageDto["status"] };
 type CommentRun = Pick<StageRunDto, "id" | "taskStageId"> & { attempt?: number };
-const GROUP_WINDOW_MS = 5 * 60 * 1000;
-type Row = {
-  rowKey: string;
-  commentId: string;
-  at: string;
-  actorType: "human" | "agent" | "system";
-  actorName: string;
-  body: string;
-  mentions: CommentMention[];
-  notifications: CommentNotification[];
-  comment: CommentDto;
-};
-type Group = { key: string; actorType: Row["actorType"]; actorName: string; rows: Row[] };
-type RevealTarget = { id: string | null; itemId: string | null; section?: number | null; block: "nearest" | "center"; highlight: boolean };
-type OpenEntry = {
-  key: string;
-  commentId: string;
-  itemId: string | null;
-  ref: string;
-  kind: CommentKind;
-  summary: string;
-};
+type RevealTarget = { id: string | null; itemId: string | null; section?: number | null; block: "nearest" | "center"; highlight: boolean; inSafeBand?: boolean };
 
 export function ActivityPanel({
   taskId,
@@ -133,8 +118,20 @@ export function ActivityPanel({
   const op = usePending();
   const [error, setError] = useState<DisplayText | null>(null);
   const feed = useRef<HTMLDivElement>(null);
+  const composerFormRef = useRef<HTMLFormElement>(null);
   const revealTarget = useRef<RevealTarget | null>(null);
   const earlierAnchor = useRef<{ height: number; top: number } | null>(null);
+  const pendingFollowAvoidance = useRef<{ commentId: string; itemId: string | null; sourceRect: Rect | null } | null>(null);
+  const lastAvoidedRef = useRef<{
+    commentId: string;
+    itemId: string | null;
+    scrollTop: number;
+    vvHeight: number;
+    anchorOffset: { top: number; height: number } | null;
+  } | null>(null);
+  const userScrolledAwayRef = useRef(false);
+  const [followAvoidTick, setFollowAvoidTick] = useState(0);
+  const [pinnedStartCommentId, setPinnedStartCommentId] = useState<string | null>(null);
   const commentById = useMemo(() => new Map(comments.map((comment) => [comment.id, comment])), [comments]);
   const attachmentsById = useMemo(() => new Map(attachments.map((item) => [item.id, item])), [attachments]);
   const artifactsById = useMemo(() => new Map(artifacts.map((item) => [item.id, item])), [artifacts]);
@@ -143,32 +140,20 @@ export function ActivityPanel({
   const annotationStatsByAttachment = useMemo(() => buildAnnotationStatsByAttachment(comments), [comments]);
   const rows = useMemo(() => commentTimeline(comments), [comments]);
   const [windowSize, setWindowSize] = useState(20);
-  const hiddenCount = Math.max(0, rows.length - windowSize);
+  const effectiveWindowSize = useMemo(() => {
+    if (!pinnedStartCommentId) return windowSize;
+    const pinnedIndex = rows.findIndex((row) => row.commentId === pinnedStartCommentId);
+    if (pinnedIndex < 0) return windowSize;
+    return Math.max(windowSize, rows.length - pinnedIndex);
+  }, [pinnedStartCommentId, rows, windowSize]);
+  const hiddenCount = Math.max(0, rows.length - effectiveWindowSize);
   const visibleRows = useMemo(
-    () => (hiddenCount > 0 ? rows.slice(rows.length - windowSize) : rows),
-    [rows, hiddenCount, windowSize],
+    () => (hiddenCount > 0 ? rows.slice(rows.length - effectiveWindowSize) : rows),
+    [rows, hiddenCount, effectiveWindowSize],
   );
+  const docked = !readOnly && followTarget !== null;
   const groups = useMemo(() => groupRows(visibleRows), [visibleRows]);
-  const openEntries = useMemo<OpenEntry[]>(() => {
-    const entries: OpenEntry[] = [];
-    for (const comment of comments) {
-      const commentReference = comment.ref || `#C${comment.seq}`;
-      if (comment.status === "open") {
-        entries.push({
-          key: `${comment.id}:comment`, commentId: comment.id, itemId: null, ref: commentReference,
-          kind: comment.kind, summary: comment.summary || comment.body.slice(0, 200),
-        });
-      }
-      for (const item of comment.items ?? []) {
-        if (item.status !== "open") continue;
-        entries.push({
-          key: `${comment.id}:${item.id}`, commentId: comment.id, itemId: item.id,
-          ref: `${commentReference}.${item.id}`, kind: item.kind, summary: item.text,
-        });
-      }
-    }
-    return entries;
-  }, [comments]);
+  const openEntries = useMemo(() => buildOpenEntries(comments), [comments]);
   const followRefLabel = followTarget
     ? (() => {
         const target = commentById.get(followTarget.commentId);
@@ -232,7 +217,20 @@ export function ActivityPanel({
       return;
     }
     revealTarget.current = null;
-    target.scrollIntoView({ block: reveal.block, inline: "nearest" });
+    const scrollport = findCommentScrollport(box);
+    if (reveal.inSafeBand && scrollport) {
+      scrollTargetIntoSafeBand(scrollport, target, getReadingBounds(box));
+      lastAvoidedRef.current = {
+        commentId: reveal.id ?? "",
+        itemId: reveal.itemId,
+        scrollTop: scrollport.scrollTop,
+        vvHeight: getVisualViewportHeight(),
+        anchorOffset: null,
+      };
+      userScrolledAwayRef.current = false;
+    } else {
+      target.scrollIntoView({ block: reveal.block, inline: "nearest" });
+    }
     if (reveal.highlight && reveal.id) {
       setHighlight({ commentId: reveal.id, itemId: reveal.itemId, section: reveal.section ?? null });
       if (highlightTimer.current !== null) window.clearTimeout(highlightTimer.current);
@@ -240,18 +238,142 @@ export function ActivityPanel({
     }
   }, [rows, windowSize, expanded, revealTick]);
 
+  useLayoutEffect(() => {
+    const dock = composerFormRef.current;
+    if (!dock) return;
+    return syncDockedComposerLayout(dock, docked);
+  }, [docked]);
+
+  useLayoutEffect(() => {
+    if (!docked || !followTarget) {
+      lastAvoidedRef.current = null;
+      userScrolledAwayRef.current = false;
+      return;
+    }
+    const box = feed.current;
+    const dock = composerFormRef.current;
+    const scrollport = findCommentScrollport(box);
+    if (!box || !dock || !scrollport) return;
+
+    const onScroll = () => {
+      const last = lastAvoidedRef.current;
+      if (!last) return;
+      if (Math.abs(scrollport.scrollTop - last.scrollTop) > 24) {
+        userScrolledAwayRef.current = true;
+      }
+    };
+    const onVvResize = () => {
+      const nextHeight = getVisualViewportHeight();
+      const last = lastAvoidedRef.current;
+      if (!last || userScrolledAwayRef.current) return;
+      if (nextHeight > last.vvHeight) {
+        last.vvHeight = nextHeight;
+        return;
+      }
+      if (nextHeight === last.vvHeight) return;
+      requestAnimationFrame(() => {
+        const latestLast = lastAvoidedRef.current;
+        if (!latestLast || dock.dataset.docked !== "true" || userScrolledAwayRef.current) return;
+        const latestHeight = getVisualViewportHeight();
+        if (latestHeight >= latestLast.vvHeight) return;
+        const safeBounds = getReadingBounds(box, { includeDock: false });
+        const dockRect = dock.getBoundingClientRect();
+        if (dockRect.height <= 0) return;
+        const card = latestLast.itemId
+          ? null
+          : box.querySelector<HTMLElement>(`[data-comment-id="${CSS.escape(followTarget.commentId)}"]`);
+        const anchorRect = latestLast.anchorOffset && card
+          ? (() => {
+              const cardRect = card.getBoundingClientRect();
+              const top = cardRect.top + latestLast.anchorOffset.top;
+              return { top, bottom: top + latestLast.anchorOffset.height };
+            })()
+          : measureFollowAnchorRect(box, followTarget.commentId, followTarget.itemId, Math.max(0, safeBounds.bottom - dockRect.height - safeBounds.top - 16));
+        if (!anchorRect) return;
+        const effectiveDockTop = Math.min(dockRect.top, safeBounds.bottom - dockRect.height);
+        const safeBottom = effectiveDockTop - 8;
+        if (anchorRect.bottom <= safeBottom && latestHeight > latestLast.vvHeight - 20) return;
+        scrollToRevealInDockBand(scrollport, anchorRect, safeBounds.top, effectiveDockTop, 8);
+        lastAvoidedRef.current = {
+          commentId: followTarget.commentId,
+          itemId: followTarget.itemId,
+          scrollTop: scrollport.scrollTop,
+          vvHeight: latestHeight,
+          anchorOffset: latestLast.anchorOffset,
+        };
+      });
+    };
+    scrollport.addEventListener("scroll", onScroll, { passive: true });
+    const vv = window.visualViewport;
+    vv?.addEventListener("resize", onVvResize);
+    return () => {
+      scrollport.removeEventListener("scroll", onScroll);
+      vv?.removeEventListener("resize", onVvResize);
+    };
+  }, [docked, followTarget]);
+
+  useLayoutEffect(() => {
+    const pending = pendingFollowAvoidance.current;
+    if (!pending) return;
+    pendingFollowAvoidance.current = null;
+    const box = feed.current;
+    const dock = composerFormRef.current;
+    if (!box || !dock || dock.dataset.docked !== "true") return;
+    const scrollport = findCommentScrollport(box);
+    if (!scrollport) return;
+    const dockRect = dock.getBoundingClientRect();
+    if (dockRect.height <= 0) return;
+    const safeBounds = getReadingBounds(box, { includeDock: false });
+    const safeTop = safeBounds.top;
+    const effectiveDockTop = Math.min(dockRect.top, safeBounds.bottom - dockRect.height);
+    const safeBandHeight = Math.max(0, effectiveDockTop - safeTop - 12);
+    const anchorRect = pending.sourceRect && pending.sourceRect.height > 0
+      ? { top: pending.sourceRect.top, bottom: pending.sourceRect.bottom }
+      : measureFollowAnchorRect(box, pending.commentId, pending.itemId, safeBandHeight);
+    let anchorOffset: { top: number; height: number } | null = null;
+    if (pending.sourceRect && pending.sourceRect.height > 0 && !pending.itemId) {
+      const card = box.querySelector<HTMLElement>(`[data-comment-id="${CSS.escape(pending.commentId)}"]`);
+      if (card) {
+        const cardRect = card.getBoundingClientRect();
+        anchorOffset = { top: pending.sourceRect.top - cardRect.top, height: pending.sourceRect.height };
+      }
+    }
+    if (anchorRect) scrollToRevealInDockBand(scrollport, anchorRect, safeTop, effectiveDockTop);
+    lastAvoidedRef.current = {
+      commentId: pending.commentId,
+      itemId: pending.itemId,
+      scrollTop: scrollport.scrollTop,
+      vvHeight: getVisualViewportHeight(),
+      anchorOffset,
+    };
+    userScrolledAwayRef.current = false;
+  }, [followAvoidTick]);
+
   function loadEarlier() {
     const box = feed.current;
-    const port = box?.closest<HTMLElement>(".inbox-detail, .content");
+    const port = findCommentScrollport(box);
     if (port) earlierAnchor.current = { height: port.scrollHeight, top: port.scrollTop };
-    setWindowSize((size) => size + 20);
+    const nextSize = effectiveWindowSize + 20;
+    if (followTarget || op.pending) {
+      const nextStartId = rows[Math.max(0, rows.length - nextSize)]?.commentId ?? null;
+      if (nextStartId) setPinnedStartCommentId(nextStartId);
+    } else {
+      setPinnedStartCommentId(null);
+    }
+    setWindowSize(nextSize);
   }
 
-  function locateTarget(commentId: string, itemId: string | null = null) {
+  function locateTarget(commentId: string, itemId: string | null = null, inSafeBand = false) {
     const rowIndex = rows.findIndex((row) => row.commentId === commentId);
     if (rowIndex >= 0) {
       const needed = rows.length - rowIndex;
-      setWindowSize((size) => Math.max(size, needed));
+      setWindowSize((size) => Math.max(size, effectiveWindowSize, needed));
+      if (pinnedStartCommentId) {
+        const pinnedIndex = rows.findIndex((row) => row.commentId === pinnedStartCommentId);
+        if (pinnedIndex >= 0 && rowIndex < pinnedIndex) {
+          setPinnedStartCommentId(followTarget || op.pending ? rows[rowIndex]!.commentId : null);
+        }
+      }
     }
     setExpanded((current) => {
       if (current.has(commentId)) return current;
@@ -259,7 +381,7 @@ export function ActivityPanel({
       next.add(commentId);
       return next;
     });
-    revealTarget.current = { id: commentId, itemId, block: "center", highlight: true };
+    revealTarget.current = { id: commentId, itemId, block: "center", highlight: true, inSafeBand };
     setRevealTick((value) => value + 1);
   }
 
@@ -274,21 +396,43 @@ export function ActivityPanel({
     setRevealTick((value) => value + 1);
   }
 
-  function startFollow(commentId: string, itemId: string | null, kind: "question" | "change_request", quote: string | null = null) {
+  function startFollow(
+    commentId: string,
+    itemId: string | null,
+    kind: "question" | "change_request",
+    quote: string | null = null,
+    sourceRect: Rect | null = null,
+  ) {
     setError(null);
+    // Discard any stale ordinary-post auto-reveal so it cannot yank the user away while following.
+    revealTarget.current = null;
+    if (!pinnedStartCommentId) {
+      const oldestVisibleCommentId = visibleRows[0]?.commentId ?? null;
+      if (oldestVisibleCommentId) setPinnedStartCommentId(oldestVisibleCommentId);
+    }
+    const sameTarget = followTarget !== null
+      && followTarget.commentId === commentId
+      && followTarget.itemId === itemId;
     setFollowTarget({ commentId, itemId });
     setIntent(kind);
     const target = commentById.get(commentId);
     const stage = target ? resolveFollowStage(target, runs, currentStageId, eligible) : null;
     const auto = autoDraft.current;
-    const untouched = body.trim().length === 0
-      || (auto !== null && body === auto.body && sameMentions(mentions, auto.mentions));
+    const matchesAuto = auto !== null && body === auto.body && sameMentions(mentions, auto.mentions);
+    const appendSameQuote = quote !== null && sameTarget && body.trim().length > 0;
+    const untouched = !appendSameQuote && (body.trim().length === 0 || matchesAuto);
     const next = untouched
       ? buildFollowDraft({ body: "", mentions: [], quote, stage })
-      : buildFollowDraft({ body, mentions, quote, stage });
+      : buildFollowDraft({ body, mentions, quote, stage, quoteTrailingBreak: appendSameQuote });
     setBody(next.body);
     setMentions(next.mentions);
-    autoDraft.current = untouched && next.body.trim().length > 0 ? { body: next.body, mentions: next.mentions } : null;
+    autoDraft.current = untouched && next.body.trim().length > 0
+      ? { body: next.body, mentions: next.mentions }
+      : appendSameQuote && matchesAuto
+        ? { body: next.body, mentions: next.mentions }
+        : null;
+    pendingFollowAvoidance.current = { commentId, itemId, sourceRect };
+    setFollowAvoidTick((value) => value + 1);
     setFocusTick((value) => value + 1);
   }
 
@@ -301,6 +445,10 @@ export function ActivityPanel({
     }
     setFollowTarget(null);
     setIntent("note");
+    if (pinnedStartCommentId) {
+      setWindowSize((size) => Math.max(size, effectiveWindowSize));
+      setPinnedStartCommentId(null);
+    }
   }
 
   async function patchComment(commentId: string, payload: Record<string, unknown>) {
@@ -428,6 +576,15 @@ export function ActivityPanel({
     }
     if (!op.begin()) return;
     setError(null);
+    const wasFollowing = followTarget !== null;
+    if (wasFollowing) {
+      // Pin the oldest visible comment BEFORE async uploads/POST so concurrent refreshes never evict it.
+      revealTarget.current = null;
+      if (!pinnedStartCommentId) {
+        const oldestVisibleCommentId = visibleRows[0]?.commentId ?? null;
+        if (oldestVisibleCommentId) setPinnedStartCommentId(oldestVisibleCommentId);
+      }
+    }
     try {
       const uploadedIds: string[] = [];
       let workingDrafts = [...pendingUploads];
@@ -496,13 +653,17 @@ export function ActivityPanel({
       setSelectedRefs([]);
       setTray(null);
       submission.current = null;
-      revealTarget.current = {
-        id: result.comment?.id ?? null,
-        itemId: null,
-        block: "nearest",
-        highlight: false,
-      };
-      setRevealTick((value) => value + 1);
+      if (wasFollowing) {
+        revealTarget.current = null;
+      } else {
+        revealTarget.current = {
+          id: result.comment?.id ?? null,
+          itemId: null,
+          block: "nearest",
+          highlight: false,
+        };
+        setRevealTick((value) => value + 1);
+      }
       const receipts = result.comment?.notifications ?? [];
       notify(receipts.length ? wrapMessage("commentPostedWithNotification", notificationSummary(receipts)) : message("commentPosted"));
       onChanged();
@@ -512,7 +673,8 @@ export function ActivityPanel({
   }
 
   return (
-    <fieldset className="section activity-panel" disabled={op.pending} aria-busy={op.pending} data-read-only={readOnly ? "true" : undefined}>
+    <fieldset className="section activity-panel" disabled={op.pending} aria-busy={op.pending}
+      data-read-only={readOnly ? "true" : undefined} data-docked={docked ? "true" : undefined}>
       {openEntries.length > 0 ? (
         <Disclosure className="activity-open-queue" open={queueOpen} onOpenChange={setQueueOpen}
           summary={<span className="comment-open-title">{t("commentOpenQueue")}</span>}
@@ -549,6 +711,8 @@ export function ActivityPanel({
                   runIdSet={runIdSet}
                   annotationStatsByAttachment={annotationStatsByAttachment}
                   expanded={expanded.has(comment.id)}
+                  following={!readOnly && followTarget?.commentId === comment.id && followTarget.itemId === null}
+                  followingItemId={!readOnly && followTarget?.commentId === comment.id ? followTarget.itemId : null}
                   highlight={highlight?.commentId === comment.id && highlight.itemId == null && highlight.section == null}
                   highlightedItemId={highlight?.commentId === comment.id ? highlight.itemId : null}
                   highlightedSection={highlight?.commentId === comment.id ? highlight.section : null}
@@ -572,8 +736,31 @@ export function ActivityPanel({
         ))}
       </div>
       {!readOnly ? (
-        <form
-          className={composerDragging ? "form-grid comment-composer dragging" : "form-grid comment-composer"}
+        <CommentComposer
+          formRef={composerFormRef}
+          docked={docked}
+          dragging={composerDragging}
+          pending={op.pending}
+          body={body}
+          mentions={mentions}
+          intent={intent}
+          followTarget={followTarget}
+          followRefLabel={followRefLabel}
+          eligible={eligible}
+          focusTick={focusTick}
+          pendingUploads={pendingUploads}
+          selectedAttachmentIds={selectedAttachmentIds}
+          selectedArtifactIds={selectedArtifactIds}
+          selectedRefs={selectedRefs}
+          tray={tray}
+          attachments={attachments}
+          artifacts={artifacts}
+          acceptanceItems={acceptanceItems}
+          stages={stages}
+          archivedStages={archivedStages}
+          runs={runs}
+          attachmentsById={attachmentsById}
+          artifactsById={artifactsById}
           onSubmit={send}
           onDragOver={(event) => {
             if (readOnly || op.pending || !event.dataTransfer?.types?.includes("Files")) return;
@@ -584,155 +771,25 @@ export function ActivityPanel({
             if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setComposerDragging(false);
           }}
           onDrop={handleComposerDrop}
-        >
-          {followTarget ? (
-            <div className="comment-follow-banner" data-follow-ref={followRefLabel ?? undefined}>
-              <span>{followRefLabel ? t("commentFollowing", followRefLabel) : t("commentFollowDeleted")}</span>
-              <Button type="button" size="sm" variant="outline" onClick={cancelFollow}>
-                {t("commentCancelFollow")}
-              </Button>
-            </div>
-          ) : null}
-          <label className="comment-intent-field">
-            <span className="tiny">{t("commentIntent")}</span>
-            <Select aria-label={t("commentIntent")} value={intent} onChange={(event) => setIntent(event.target.value as CommentKind)}>
-              {COMMENT_KINDS.map((kind) => <option key={kind} value={kind}>{kindLabel(t, kind)}</option>)}
-            </Select>
-          </label>
-          <CommentStageField
-            body={body}
-            mentions={mentions}
-            options={eligible}
-            focusTick={focusTick}
-            onPaste={handleComposerPaste}
-            onChange={(nextBody, nextMentions) => { setBody(nextBody); setMentions(nextMentions); }}
-          />
-          {composerDragging ? <p className="tiny comment-drop-hint">{t("commentDropActive")}</p> : null}
-          <ComposerDraftBar
-            pendingUploads={pendingUploads}
-            selectedAttachmentIds={selectedAttachmentIds}
-            selectedArtifactIds={selectedArtifactIds}
-            selectedRefs={selectedRefs}
-            attachmentsById={attachmentsById}
-            artifactsById={artifactsById}
-            onRemovePending={removePendingUpload}
-            onRemoveAttachment={toggleExistingAttachment}
-            onRemoveArtifact={toggleExistingArtifact}
-            onRemoveRef={(kind, id) => toggleEntityRef({ kind, id, label: "" })}
-          />
-          {tray === "media" ? (
-            <ComposerMediaTray
-              attachments={attachments}
-              artifacts={artifacts}
-              selectedAttachmentIds={selectedAttachmentIds}
-              selectedArtifactIds={selectedArtifactIds}
-              pendingCount={pendingUploads.length}
-              onPickFiles={addPendingFiles}
-              onToggleAttachment={toggleExistingAttachment}
-              onToggleArtifact={toggleExistingArtifact}
-            />
-          ) : null}
-          {tray === "refs" ? (
-            <ComposerRefsTray
-              acceptanceItems={acceptanceItems}
-              stages={stages}
-              archivedStages={archivedStages}
-              runs={runs}
-              artifacts={artifacts}
-              attachments={attachments}
-              selectedRefs={selectedRefs}
-              onToggleRef={toggleEntityRef}
-              onClose={() => setTray(null)}
-            />
-          ) : null}
-          <div className="comment-composer-actions">
-            <Button type="submit">{t("postComment")}</Button>
-            <div className="comment-composer-tools">
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                aria-expanded={tray === "media"}
-                title={t("commentAttachMediaTitle")}
-                onClick={() => setTray((current) => (current === "media" ? null : "media"))}
-              >
-                <Paperclip size={14} aria-hidden="true" />
-                <span>{t("commentAttachMedia")}</span>
-                {pendingUploads.length + selectedAttachmentIds.length + selectedArtifactIds.length > 0 ? (
-                  <Badge tone="neutral">{pendingUploads.length + selectedAttachmentIds.length + selectedArtifactIds.length}</Badge>
-                ) : null}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                aria-expanded={tray === "refs"}
-                title={t("commentAddRefTitle")}
-                onClick={() => setTray((current) => (current === "refs" ? null : "refs"))}
-              >
-                <Link2 size={14} aria-hidden="true" />
-                <span>{t("commentAddRef")}</span>
-                {selectedRefs.length > 0 ? <Badge tone="neutral">{selectedRefs.length}</Badge> : null}
-              </Button>
-            </div>
-          </div>
-        </form>
+          onPaste={handleComposerPaste}
+          onBodyChange={(nextBody, nextMentions) => { setBody(nextBody); setMentions(nextMentions); }}
+          onIntentChange={setIntent}
+          onJumpToFollow={() => {
+            if (!followTarget) return;
+            setTray(null);
+            locateTarget(followTarget.commentId, followTarget.itemId, true);
+          }}
+          onCancelFollow={cancelFollow}
+          onAddFiles={addPendingFiles}
+          onRemovePending={removePendingUpload}
+          onToggleAttachment={toggleExistingAttachment}
+          onToggleArtifact={toggleExistingArtifact}
+          onToggleRef={toggleEntityRef}
+          onSetTray={setTray}
+        />
       ) : null}
-      <CommentSelectionBar enabled={!readOnly} resetKey={taskId}
-        onFollow={(commentId, kind, quote) => startFollow(commentId, null, kind, quote)} />
+      <CommentSelectionBar enabled={!readOnly && !op.pending} resetKey={taskId}
+        onFollow={(commentId, kind, quote, sourceRect) => startFollow(commentId, null, kind, quote, sourceRect)} />
     </fieldset>
   );
-}
-
-function commentTimeline(comments: CommentDto[]): Row[] {
-  return comments.map((item) => ({
-    rowKey: `c:${item.id}`,
-    commentId: item.id,
-    at: item.createdAt,
-    actorType: item.actorType,
-    actorName: item.actorName,
-    body: item.body,
-    mentions: item.mentions ?? [],
-    notifications: item.notifications ?? [],
-    comment: item,
-  })).sort((left, right) => left.at.localeCompare(right.at));
-}
-
-function groupRows(rows: Row[]): Group[] {
-  const groups: Group[] = [];
-  for (const row of rows) {
-    const previous = groups.at(-1);
-    if (previous && previous.actorType === row.actorType && previous.actorName === row.actorName) {
-      const last = previous.rows.at(-1)!;
-      if (Date.parse(row.at) - Date.parse(last.at) <= GROUP_WINDOW_MS) {
-        previous.rows.push(row);
-        continue;
-      }
-    }
-    groups.push({ key: `g:${row.rowKey}`, actorType: row.actorType, actorName: row.actorName, rows: [row] });
-  }
-  return groups;
-}
-
-function trimmedDraft(body: string, mentions: CommentMention[]) {
-  const text = body.trim();
-  const lead = body.length - body.trimStart().length;
-  const tail = body.trimEnd().length;
-  return {
-    body: text,
-    mentions: mentions.flatMap((mention) => {
-      if (mention.end <= lead || mention.start >= tail) return [];
-      const start = Math.max(0, mention.start - lead);
-      const end = Math.min(text.length, mention.end - lead);
-      return end > start ? [{ ...mention, start, end }] : [];
-    }),
-  };
-}
-
-function sameMentions(left: readonly CommentMention[], right: readonly CommentMention[]) {
-  return left.length === right.length && left.every((mention, index) => {
-    const other = right[index]!;
-    return mention.stageId === other.stageId && mention.label === other.label
-      && mention.start === other.start && mention.end === other.end;
-  });
 }

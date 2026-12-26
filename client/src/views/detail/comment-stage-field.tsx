@@ -1,10 +1,12 @@
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
-import type { ClipboardEvent, ReactNode, Ref } from "react";
+import type { ClipboardEvent, CSSProperties, ReactNode, Ref } from "react";
+import { createPortal } from "react-dom";
 import type { CommentMention } from "@shared/dto/collaboration";
 import type { TaskStageDto } from "@shared/dto/workflow";
 import { commentMentionLabel } from "@shared/comment-mentions";
 import { Field } from "@/components/ui/field";
 import { useTranslator } from "@/lib/language";
+import { getOverlayPortalTarget, getReadingBounds, getVisualViewportBox } from "./comment-dock-geometry";
 
 type Stage = Pick<TaskStageDto, "id" | "name" | "position">;
 type Token = { start: number; end: number; query: string };
@@ -40,7 +42,7 @@ function MentionOverlay({ body, mentions, viewportRef }: { body: string; mention
   return <div ref={viewportRef} className="comment-mention-overlay" aria-hidden="true">{parts}</div>;
 }
 
-export function CommentStageField({ body, mentions, options, onChange, focusTick, label, placeholder, onPaste }: {
+export function CommentStageField({ body, mentions, options, onChange, focusTick, label, placeholder, onPaste, docked = false, preventScroll = false, onMentionMenuOpen }: {
   body: string;
   mentions: CommentMention[];
   options: Stage[];
@@ -49,6 +51,9 @@ export function CommentStageField({ body, mentions, options, onChange, focusTick
   label?: string;
   placeholder?: string;
   onPaste?: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
+  docked?: boolean;
+  preventScroll?: boolean;
+  onMentionMenuOpen?: () => void;
 }) {
   const t = useTranslator();
   const menuId = useId();
@@ -59,6 +64,9 @@ export function CommentStageField({ body, mentions, options, onChange, focusTick
   const replacementRange = useRef<{ start: number; end: number } | null>(null);
   const [token, setToken] = useState<Token | null>(null);
   const [index, setIndex] = useState(0);
+  const [floatingMenu, setFloatingMenu] = useState<{ style: CSSProperties; host: HTMLElement } | null>(null);
+  const [inlineMaxHeight, setInlineMaxHeight] = useState<number | null>(null);
+  const prevHasMenuRef = useRef(false);
   const mentionedIds = new Set(mentions.map((mention) => mention.stageId));
   const available = options.filter((stage) => !mentionedIds.has(stage.id));
   const matches = token ? available.filter((stage) => stage.name.toLowerCase().includes(token.query.toLowerCase())) : [];
@@ -92,7 +100,7 @@ export function CommentStageField({ body, mentions, options, onChange, focusTick
   const focusEnd = useEffectEvent(() => {
     const textarea = input.current;
     if (!textarea) return;
-    textarea.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    if (!preventScroll) textarea.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     textarea.focus({ preventScroll: true });
     textarea.setSelectionRange(textarea.value.length, textarea.value.length);
   });
@@ -101,6 +109,114 @@ export function CommentStageField({ body, mentions, options, onChange, focusTick
     focusEnd();
   }, [focusTick]);
 
+  const hasMenu = Boolean(active);
+  const notifyMentionMenuOpen = useEffectEvent(() => {
+    onMentionMenuOpen?.();
+  });
+  useLayoutEffect(() => {
+    if (hasMenu && !prevHasMenuRef.current) notifyMentionMenuOpen();
+    prevHasMenuRef.current = hasMenu;
+  }, [hasMenu]);
+
+  const updateMenuPlacement = useEffectEvent(() => {
+    const textarea = input.current;
+    if (!hasMenu || !docked || !textarea) {
+      setFloatingMenu((prev) => (prev === null ? prev : null));
+      setInlineMaxHeight((prev) => (prev === null ? prev : null));
+      return;
+    }
+    const dock = textarea.closest<HTMLElement>('.comment-composer[data-docked="true"]');
+    if (!dock) {
+      setFloatingMenu((prev) => (prev === null ? prev : null));
+      setInlineMaxHeight((prev) => (prev === null ? prev : null));
+      return;
+    }
+    const dockRect = dock.getBoundingClientRect();
+    const taRect = textarea.getBoundingClientRect();
+    const vv = getVisualViewportBox();
+    const reading = getReadingBounds(dock, { includeDock: false });
+    const safeTop = Math.max(vv.top + 6, reading.top + 6);
+    const spaceAboveDock = Math.max(0, Math.floor(dockRect.top - safeTop - 6));
+
+    // When comfortable space exists above the docked bar, keep the menu anchored right above the bar.
+    if (spaceAboveDock >= 96 || dockRect.height === 0) {
+      const nextMax = spaceAboveDock > 0 ? Math.min(160, spaceAboveDock) : null;
+      setFloatingMenu((prev) => (prev === null ? prev : null));
+      setInlineMaxHeight((prev) => (prev === nextMax ? prev : nextMax));
+      return;
+    }
+
+    // Short / keyboard-constrained viewport: portal fixed into the roomiest unobstructed band, never covering sticky chrome or dialogs.
+    const { host, zIndex } = getOverlayPortalTarget(dock, "menu");
+    const layoutHeight = document.documentElement.clientHeight || window.innerHeight || vv.bottom;
+    const spaceBelowTa = Math.max(0, Math.floor(vv.bottom - taRect.bottom - 8));
+    const spaceAboveTa = Math.max(0, Math.floor(taRect.top - safeTop - 4));
+    const left = Math.max(vv.left + 8, Math.min(dockRect.left + 12, vv.right - 200));
+    const width = Math.max(180, Math.min(dockRect.width - 24, vv.right - left - 8));
+    let style: CSSProperties;
+    if (spaceAboveDock >= 44 && spaceAboveDock >= spaceBelowTa && spaceAboveDock >= spaceAboveTa) {
+      const maxHeight = Math.max(44, Math.min(160, spaceAboveDock));
+      style = {
+        bottom: `${Math.round(layoutHeight - dockRect.top + 6)}px`,
+        left: `${Math.round(left)}px`,
+        width: `${Math.round(width)}px`,
+        maxHeight: `${maxHeight}px`,
+        zIndex,
+      };
+    } else if (spaceBelowTa >= spaceAboveTa && spaceBelowTa >= 44) {
+      const maxHeight = Math.max(44, Math.min(160, spaceBelowTa));
+      style = {
+        top: `${Math.round(Math.max(safeTop, taRect.bottom + 4))}px`,
+        left: `${Math.round(left)}px`,
+        width: `${Math.round(width)}px`,
+        maxHeight: `${maxHeight}px`,
+        zIndex,
+      };
+    } else {
+      const maxHeight = Math.max(44, Math.min(160, Math.floor(vv.bottom - safeTop - 6)));
+      const clampedBottom = Math.max(6, Math.round(layoutHeight - Math.max(safeTop + maxHeight, dockRect.top - 6)));
+      style = {
+        bottom: `${clampedBottom}px`,
+        left: `${Math.round(left)}px`,
+        width: `${Math.round(width)}px`,
+        maxHeight: `${maxHeight}px`,
+        zIndex,
+      };
+    }
+    setFloatingMenu((prev) => (
+      prev && prev.host === host
+        && prev.style.top === style.top && prev.style.bottom === style.bottom
+        && prev.style.left === style.left && prev.style.width === style.width
+        && prev.style.maxHeight === style.maxHeight && prev.style.zIndex === style.zIndex
+        ? prev
+        : { style, host }
+    ));
+    setInlineMaxHeight((prev) => (prev === null ? prev : null));
+  });
+
+  useLayoutEffect(() => {
+    if (!hasMenu || !docked) {
+      setFloatingMenu((prev) => (prev === null ? prev : null));
+      setInlineMaxHeight((prev) => (prev === null ? prev : null));
+      return;
+    }
+    updateMenuPlacement();
+    const vv = window.visualViewport;
+    const onMove = () => updateMenuPlacement();
+    window.addEventListener("resize", onMove);
+    window.addEventListener("scroll", onMove, true);
+    vv?.addEventListener("resize", onMove);
+    vv?.addEventListener("scroll", onMove);
+    return () => {
+      window.removeEventListener("resize", onMove);
+      window.removeEventListener("scroll", onMove, true);
+      vv?.removeEventListener("resize", onMove);
+      vv?.removeEventListener("scroll", onMove);
+    };
+  }, [hasMenu, docked, entries.length, body]);
+
+  const isFloatingMenu = Boolean(floatingMenu);
+  const floatingMenuMaxHeight = floatingMenu?.style.maxHeight;
   useLayoutEffect(() => {
     const box = menu.current;
     const row = activeId ? document.getElementById(activeId) : null;
@@ -109,7 +225,7 @@ export function CommentStageField({ body, mentions, options, onChange, focusTick
     const selected = row.getBoundingClientRect();
     if (selected.top < bounds.top) box.scrollTop += selected.top - bounds.top;
     if (selected.bottom > bounds.bottom) box.scrollTop += selected.bottom - bounds.bottom;
-  }, [activeId]);
+  }, [activeId, isFloatingMenu, inlineMaxHeight, floatingMenuMaxHeight]);
 
   function updateToken(text: string, start: number, end: number) {
     // A typed @ is only a menu trigger; it never becomes a target without an explicit choice.
@@ -226,7 +342,7 @@ export function CommentStageField({ body, mentions, options, onChange, focusTick
         replacementRange.current = null;
       }
     }}>
-      <Field label={label ?? t("comment")} hint={options.length ? t("commentStageHint") : t("commentShortcutHint")}>
+      <Field label={label ?? t("comment")} hint={docked ? undefined : (options.length ? t("commentStageHint") : t("commentShortcutHint"))}>
         <div className="comment-editor">
           <MentionOverlay body={body} mentions={mentions} viewportRef={overlay} />
           <textarea ref={input} value={body} placeholder={placeholder ?? t("writeToPeopleInLater")}
@@ -322,17 +438,25 @@ export function CommentStageField({ body, mentions, options, onChange, focusTick
             }} />
         </div>
       </Field>
-      {active ? <div id={menuId} ref={menu} className="comment-stage-options" role="listbox" aria-label={t("commentStageList")}>
-        {matches.map((stage) => <button key={stage.id} id={`${menuId}-${stage.id}`} type="button" role="option" data-stage-id={stage.id}
-          aria-selected={active.kind === "stage" && stage.id === active.stage.id} tabIndex={-1}
-          onMouseDown={(event) => event.preventDefault()} onClick={() => insertMentions([stage])}>
-          <span className="tiny">#{stage.position + 1}</span><span>{stage.name}</span>
-        </button>)}
-        {canAddAll ? <button id={`${menuId}-all`} type="button" role="option" data-action="all"
-          aria-selected={active.kind === "all"} tabIndex={-1} onMouseDown={(event) => event.preventDefault()} onClick={() => insertMentions(available)}>
-          <span className="tiny" aria-hidden="true">…</span><span>{t("commentStageAllNamed")}</span>
-        </button> : null}
-      </div> : null}
+      {active ? (() => {
+        const menuStyle: CSSProperties | undefined = floatingMenu?.style
+          ?? (inlineMaxHeight !== null ? { maxHeight: `${inlineMaxHeight}px` } : undefined);
+        const menuNode = (
+          <div id={menuId} ref={menu} className="comment-stage-options" role="listbox" aria-label={t("commentStageList")}
+            data-floating={floatingMenu ? "true" : undefined} style={menuStyle}>
+            {matches.map((stage) => <button key={stage.id} id={`${menuId}-${stage.id}`} type="button" role="option" data-stage-id={stage.id}
+              aria-selected={active.kind === "stage" && stage.id === active.stage.id} tabIndex={-1}
+              onMouseDown={(event) => event.preventDefault()} onClick={() => insertMentions([stage])}>
+              <span className="tiny">#{stage.position + 1}</span><span>{stage.name}</span>
+            </button>)}
+            {canAddAll ? <button id={`${menuId}-all`} type="button" role="option" data-action="all"
+              aria-selected={active.kind === "all"} tabIndex={-1} onMouseDown={(event) => event.preventDefault()} onClick={() => insertMentions(available)}>
+              <span className="tiny" aria-hidden="true">…</span><span>{t("commentStageAllNamed")}</span>
+            </button> : null}
+          </div>
+        );
+        return floatingMenu ? createPortal(menuNode, floatingMenu.host) : menuNode;
+      })() : null}
     </div>
   );
 }

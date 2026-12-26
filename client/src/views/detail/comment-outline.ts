@@ -95,11 +95,13 @@ export function buildFollowDraft({
   mentions,
   quote,
   stage,
+  quoteTrailingBreak = false,
 }: {
   body: string;
   mentions: readonly CommentMention[];
   quote: string | null;
   stage: FollowStage | null;
+  quoteTrailingBreak?: boolean;
 }): { body: string; mentions: CommentMention[] } {
   const label = stage ? commentMentionLabel(stage) : "";
   if (body.trim().length === 0) {
@@ -119,7 +121,8 @@ export function buildFollowDraft({
   if (mentions.length === 0 && label) parts.push(`${label} `);
   if (parts.length === 0) return { body, mentions: [...mentions] };
   const separator = body.endsWith("\n\n") ? "" : body.endsWith("\n") ? "\n" : "\n\n";
-  const tail = parts.join("\n\n");
+  const trailing = quote && quoteTrailingBreak && !(mentions.length === 0 && label) ? "\n\n" : "";
+  const tail = `${parts.join("\n\n")}${trailing}`;
   const nextBody = `${body}${separator}${tail}`;
   const nextMentions = [...mentions];
   if (mentions.length === 0 && stage) {

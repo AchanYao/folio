@@ -40,6 +40,8 @@ export type CommentCardProps = {
   highlight: boolean;
   highlightedItemId: string | null;
   highlightedSection?: number | null;
+  following?: boolean;
+  followingItemId?: string | null;
   parentComment: CommentDto | null;
   stageName: string | null;
   onToggleExpand: (open: boolean) => void;
@@ -89,6 +91,7 @@ export function shouldCollapseComment(comment: CommentDto): boolean {
 
 export function CommentCard({
   comment, row, firstInGroup, readOnly, expanded, highlight, highlightedItemId, highlightedSection = null,
+  following = false, followingItemId = null,
   parentComment, stageName, onToggleExpand, onFollow, onPatch, onJump, onSectionJump,
   taskId = comment.taskId,
   attachmentsById = EMPTY_ATTACHMENTS,
@@ -140,7 +143,9 @@ export function CommentCard({
   return (
     <article className="activity-entry" data-comment-id={comment.id} data-comment-ref={refLabel}
       data-actor-kind={row.actorType} data-first-in-group={firstInGroup ? "true" : "false"}
-      data-kind={comment.kind} data-status={comment.status ?? "none"} data-highlight={highlight ? "true" : undefined}>
+      data-kind={comment.kind} data-status={comment.status ?? "none"}
+      data-following={following ? "true" : undefined}
+      data-highlight={highlight ? "true" : undefined}>
       <header className="comment-head">
         <div className="comment-head-main">
           {firstInGroup ? (
@@ -163,6 +168,7 @@ export function CommentCard({
                 </button>
               ) : <span className="tiny comment-follow-deleted">{t("commentFollowDeleted")}</span>
             ) : null}
+            {following ? <span className="comment-following-flag">{t("commentFollowingFlag")}</span> : null}
           </div>
         </div>
       </header>
@@ -219,6 +225,7 @@ export function CommentCard({
         <div className="comment-items">
           {visibleItems.map((item) => (
             <CommentItemRow key={item.id} comment={comment} item={item} readOnly={readOnly}
+              following={followingItemId === item.id}
               highlighted={highlightedItemId === item.id}
               onFollow={onFollow} onPatch={onPatch} />
           ))}
@@ -318,10 +325,11 @@ function CommentOutline({ headings, showAll, onShowAll, onJump }: {
   );
 }
 
-function CommentItemRow({ comment, item, readOnly, highlighted, onFollow, onPatch }: {
+function CommentItemRow({ comment, item, readOnly, following, highlighted, onFollow, onPatch }: {
   comment: CommentDto;
   item: CommentItemDto;
   readOnly: boolean;
+  following: boolean;
   highlighted: boolean;
   onFollow: CommentCardProps["onFollow"];
   onPatch: CommentCardProps["onPatch"];
@@ -331,7 +339,7 @@ function CommentItemRow({ comment, item, readOnly, highlighted, onFollow, onPatc
   const itemTitle = (label: string) => t("commentScopedActionTitle", refLabel, label);
   return (
     <div className="comment-item" data-comment-item={`${comment.id}:${item.id}`} data-item-ref={refLabel}
-      data-status={item.status} data-highlight={highlighted ? "true" : undefined}>
+      data-status={item.status} data-following={following ? "true" : undefined} data-highlight={highlighted ? "true" : undefined}>
       <div className="comment-item-head">
         <span className="comment-ref">{comment.ref || commentRef(comment.seq)}.{item.id}</span>
         <Badge tone="neutral">{kindLabel(t, item.kind)}</Badge>
@@ -341,6 +349,7 @@ function CommentItemRow({ comment, item, readOnly, highlighted, onFollow, onPatc
         {item.status === "addressed" && item.resolvedBy ? (
           <span className="tiny">{t("commentResolvedBy", item.resolvedBy)}</span>
         ) : null}
+        {following ? <span className="comment-following-flag">{t("commentFollowingFlag")}</span> : null}
         {!readOnly ? (
           <div className="comment-item-actions">
             {item.status === "open" ? (
