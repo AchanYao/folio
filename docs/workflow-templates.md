@@ -20,6 +20,10 @@ Template create and update endpoints (human REST, admin REST, and MCP `create_te
 - [Workspace isolation](#workspace-isolation)
 - [Delay stages](#delay)
 
+## Fast per candidate
+
+In an Agent stage's candidate pool, choose **Fast → Inherit default / On / Off** for a model that exposes Fast. The setting follows that candidate when reordered and resets when you replace the model. It applies before the first turn, including when a stage is sent back or switches to a different candidate. Inherit uses the executing Paseo host's default; it does not copy the previous candidate's selection. If the host cannot confirm support, Folio uses the host default and records why in task activity. Saving the template alone does not change tasks already started, running sessions, or global defaults.
+
 <a name="send-back"></a>
 
 ## Send-back limits and guidance

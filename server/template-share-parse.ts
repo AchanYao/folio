@@ -61,7 +61,8 @@ export function previewTemplateImport(value: unknown, deps: ShareParseDeps): Tem
       }
       for (const candidateValue of stage.modelCandidates) {
         const candidate = shareObject(candidateValue, `${label}的候选模型`);
-        shareFields(candidate, `${label}的候选模型`, ["provider", "modeId", "thinkingOptionId"]);
+        shareFields(candidate, `${label}的候选模型`, ["provider", "modeId", "thinkingOptionId"], ["fast"]);
+        if (Object.hasOwn(candidate, "fast") && typeof candidate.fast !== "boolean") throw httpError(400, "bad_models", "patch.candidate_fast");
         shareText(candidate.provider, "候选模型", 1, 200);
         if (candidate.modeId !== null) shareText(candidate.modeId, "模式", 0, 2000);
         if (candidate.thinkingOptionId !== null) shareText(candidate.thinkingOptionId, "思考档位", 0, 2000);

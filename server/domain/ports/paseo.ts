@@ -51,7 +51,14 @@ export type WaitReceipt = {
   usageScopeKey?: string | null;
 };
 
-export type CreateAgentOptions = {
+export type FastCapability = "fast_mode" | "service_tier" | "unsupported" | "unavailable";
+export type FastUnavailable = "unsupported" | "unavailable";
+export type CandidateFast = {
+  fast?: boolean;
+  onFastUnavailable?: (reason: FastUnavailable) => void;
+};
+
+export type CreateAgentOptions = CandidateFast & {
   provider: string;
   cwd: string;
   title: string;
@@ -174,16 +181,13 @@ export type CreationInspectResult =
   | { supported: false }
   | { supported: true; snapshot: CreationLedgerSnapshot | null; error: string | null };
 
-export type SwitchAgentModelOptions = {
+export type SwitchAgentModelOptions = CandidateFast & {
   provider: string;
   modeId?: string | null;
   thinkingOptionId?: string | null;
 };
 
-export type SwitchAgentProviderOptions = {
-  provider: string;
-  modeId?: string | null;
-  thinkingOptionId?: string | null;
+export type SwitchAgentProviderOptions = SwitchAgentModelOptions & {
   text: string;
   messageId: string;
 };
@@ -289,9 +293,10 @@ export type WorkflowPaseoPort = SetupTaskPaseoPort & WorkflowArchivePaseoPort & 
   cachedAgents(connectionId: string): NormalizedAgent[];
   createAgent(connectionId: string, options: CreateAgentOptions, expectedEndpointGeneration: number): Promise<CreatedAgent & { endpointGeneration: number }>;
   send(connectionId: string, agentId: string, text: string, options: PaseoSendOptions, expectedEndpointGeneration?: number): Promise<void>;
-  switchAgentModel(connectionId: string, agentId: string, options: SwitchAgentModelOptions, expectedEndpointGeneration?: number): Promise<void>;
+  /** Recheck workflow ownership after bridge preflight, before calling Paseo. */
+  switchAgentModel(connectionId: string, agentId: string, options: SwitchAgentModelOptions, expectedEndpointGeneration: number, canSubmit?: () => boolean, source?: NormalizedAgent): Promise<void>;
   providerSwitching(connectionId: string): boolean | null;
-  switchAgentProvider(connectionId: string, agentId: string, options: SwitchAgentProviderOptions, expectedEndpointGeneration: number): Promise<ProviderSwitchCall>;
+  switchAgentProvider(connectionId: string, agentId: string, options: SwitchAgentProviderOptions, expectedEndpointGeneration: number, canSubmit?: () => boolean): Promise<ProviderSwitchCall>;
   liveServerId(connectionId: string): string | null;
   updateAgentLabels(connectionId: string, agentId: string, labels: Record<string, string>, expectedEndpointGeneration: number): Promise<void>;
 };

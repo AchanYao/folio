@@ -10,6 +10,7 @@ const ROUTINE_ACTIVITY_KINDS = new Set<string>([
   "waiting_dependencies",
   "stage_agent_reused",
   "stage_agent_reuse_skipped",
+  "stage_fast_unavailable",
   "paseo_agent_archived",
   "paseo_workspace_archived",
   "paseo_archive_skipped",

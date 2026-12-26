@@ -141,14 +141,17 @@ export function StageEditor({
                     count={stage.candidates.length}
                     candidate={candidate}
                     catalog={catalog}
+                    catalogConnectionId={activeConnectionId}
+                    cwd={stage.cwd.trim()}
                     choices={choices}
                     importing={importing}
                     drop={edge}
                     dragging={draggedCandidate === candidateIndex}
                     onDragStart={candidateReorder.onHandlePointerDown}
-                    onProvider={(provider) => onChange({ candidates: replaceAt(stage.candidates, candidateIndex, sanitizeOnSwitch(catalog, { ...candidate, provider })) })}
+                    onProvider={(provider) => onChange({ candidates: replaceAt(stage.candidates, candidateIndex, sanitizeOnSwitch(catalog, { ...candidate, provider, fast: undefined })) })}
                     onMode={(modeId) => onChange({ candidates: replaceAt(stage.candidates, candidateIndex, { ...candidate, modeId }) })}
                     onThinking={(thinkingOptionId) => onChange({ candidates: replaceAt(stage.candidates, candidateIndex, { ...candidate, thinkingOptionId }) })}
+                    onFast={(fast) => onChange({ candidates: replaceAt(stage.candidates, candidateIndex, { ...candidate, fast }) })}
                     onMove={(delta) => onChange({ candidates: reorderList(stage.candidates, candidateIndex, candidateIndex + (delta > 0 ? delta + 1 : delta)) })}
                     onDelete={() => onChange({ candidates: stage.candidates.filter((_, item) => item !== candidateIndex) })}
                   />

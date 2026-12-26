@@ -1,7 +1,7 @@
 import { createPaseoApi, type ConnectionState, type PaseoClient, type PaseoLogger } from "@getpaseo/client";
 import { AgentProviderSwitchError, DaemonClient, type DaemonClientConfig } from "@getpaseo/client/internal/daemon-client";
 import { CreationSubscribeResponseSchema } from "@getpaseo/protocol/messages";
-import type { NormalizedAgent, RunStatus } from "@shared/dto/connection.js";
+import type { ModelCandidate, NormalizedAgent, RunStatus } from "@shared/dto/connection.js";
 import { catalogRootKey } from "@shared/catalog-root.js";
 import { httpError } from "../errors.js";
 import {
@@ -9,6 +9,7 @@ import {
   type CatalogProject, type ClosedTurnInspection, type CreateAgentOptions,
   type CreatedAgent, type CreationInspectResult, type CreationLedgerSnapshot, type CreationPhase,
   type FinalActivity,
+  type FastCapability,
   type HistoryAgentRecord,
   type PaseoCatalog,
   type PromptTurn, type ProviderSwitchCall, type SetWorkspaceLabelResult, type SetWorkspaceTitleResult,
@@ -19,6 +20,7 @@ import {
 import { commandFailureKind, isTempWorktreePath } from "../domain/ports/paseo-helpers.js";
 import { explainConnectError, isCapabilityError, type ExplainedError } from "./explain.js";
 import { buildCatalogProviders } from "./catalog-profiles.js";
+import { readFastCapability, type FastOptions, type FastSession } from "./fast-option.js";
 import { ensureDefaultTaskDirectory } from "./default-task-dir.js";
 import { daemonSupportsWorkspaceLabels, inspectDaemonWorkspaceLabels, setDaemonWorkspaceLabel } from "./workspace-labels.js";
 import { inspectDaemonWorkspaceTitle, setDaemonWorkspaceTitle } from "./workspace-title.js";
@@ -41,7 +43,7 @@ export type { CatalogProject, CreateAgentOptions, CreatedAgent, CreationLedgerSn
  */
 export type DeskConnectionState = { status: string; reason?: string; attempt?: number; epoch?: number };
 
-export type DeskSession = {
+export type DeskSession = FastSession & {
   connect(): Promise<void>;
   close(): Promise<void>;
   getConnectionState(): DeskConnectionState;
@@ -66,22 +68,21 @@ export type DeskSession = {
     options: { messageId: string; activeTurnBehavior: "steer" | "interrupt" },
   ): Promise<void>;
   waitForFinish(agentId: string, timeoutMs: number): Promise<WaitReceipt>;
-  createAgent(options: CreateAgentOptions): Promise<CreatedAgent>;
+  createAgent(options: CreateAgentOptions, fastOptions?: FastOptions): Promise<CreatedAgent>;
   /**
    * One-shot read of the host's creation ledger. `{ supported: false }` means
    * the host has no ledger. A thrown `not_live` / `unknown` is not "never created".
    */
   inspectCreationLive(idempotencyKey: string, expectedServerId: string | null): Promise<CreationInspectResult>;
-  switchAgentModel(agentId: string, options: SwitchAgentModelOptions): Promise<void>;
+  switchAgentModel(agentId: string, options: SwitchAgentModelOptions, fastOptions?: FastOptions): Promise<void>;
   /** `true` when the connected host advertises it, `false` when it does not, `null` before the handshake. */
   providerSwitching(): boolean | null;
-  switchAgentProvider(agentId: string, options: SwitchAgentProviderOptions): Promise<ProviderSwitchCall>;
+  switchAgentProvider(agentId: string, options: SwitchAgentProviderOptions, fastOptions?: FastOptions): Promise<ProviderSwitchCall>;
   supportsWorkspaceLabels(): boolean | null;
   inspectWorkspaceLabels(workspaceId: string): Promise<WorkspaceLabelsInspection>;
   setWorkspaceLabel(workspaceId: string, label: WorkspaceLabelSpec, assigned: boolean): Promise<SetWorkspaceLabelResult>;
   inspectWorkspaceTitle(workspaceId: string): Promise<WorkspaceTitleInspection>;
   setWorkspaceTitle(workspaceId: string, title: string): Promise<SetWorkspaceTitleResult>;
-  updateAgentLabels?(agentId: string, labels: Record<string, string>): Promise<void>;
   listCatalog(): Promise<PaseoCatalog>;
   listCatalogProjects?(): Promise<CatalogProject[]>;
   ensureDefaultTaskDirectory?(): Promise<string | null>;
@@ -525,12 +526,13 @@ export class OfficialSession implements DeskSession {
     return finishFromWait(result);
   }
 
-  async createAgent(options: CreateAgentOptions): Promise<CreatedAgent> {
+  async createAgent(options: CreateAgentOptions, fastOptions?: FastOptions): Promise<CreatedAgent> {
     if (options.workspaceId && options.worktree) throw new Error("workspaceId 和 worktree 不能同时使用。");
     const config = {
       provider: options.provider,
       ...(options.modeId ? { modeId: options.modeId } : {}),
       ...(options.thinkingOptionId ? { thinkingOptionId: options.thinkingOptionId } : {}),
+      ...(fastOptions ? { options: fastOptions } : {}),
       ...(options.systemPrompt ? { systemPrompt: options.systemPrompt } : {}),
       ...(options.mcpServers ? { mcpServers: options.mcpServers as NonNullable<Parameters<PaseoClient["agents"]["create"]>[0]["config"]["mcpServers"]> } : {}),
       ...(options.toolPolicy ? { toolPolicy: options.toolPolicy as NonNullable<Parameters<PaseoClient["agents"]["create"]>[0]["config"]["toolPolicy"]> } : {}),
@@ -606,16 +608,17 @@ export class OfficialSession implements DeskSession {
     };
   }
 
-  async switchAgentModel(agentId: string, options: SwitchAgentModelOptions): Promise<void> {
+  async switchAgentModel(agentId: string, options: SwitchAgentModelOptions, fastOptions?: FastOptions): Promise<void> {
     const modelId = modelIdOf(options.provider);
     const daemon = this.daemon;
     if (!daemon) throw new Error("这条连接不能切换模型。");
-    const config = runtimeAgentConfig(options, modelId);
+    if (fastOptions && Object.values(fastOptions).includes(null) && !daemon.getLastServerInfoMessage()?.features?.providerOptionControls) throw new Error("Paseo 不支持移除 Fast 覆盖。");
+    const config = { ...runtimeAgentConfig(options, modelId), ...(fastOptions ? { options: fastOptions } : {}) };
     try {
-      await daemon.applyAgentConfig(agentId, config);
+      await daemon.applyAgentConfig(agentId, config, fastOptions ? { expectedProvider: options.provider.split("/", 1)[0]! } : undefined);
       return;
     } catch (error) {
-      if (commandFailureKind(error) !== "rejected") throw error;
+      if (fastOptions || commandFailureKind(error) !== "rejected") throw error;
       await daemon.setAgentModel(agentId, modelId);
       if (config.thinkingOptionId) await daemon.setAgentThinkingOption(agentId, config.thinkingOptionId);
       if (config.modeId) await daemon.setAgentMode(agentId, config.modeId);
@@ -635,7 +638,7 @@ export class OfficialSession implements DeskSession {
   setWorkspaceTitle(workspaceId: string, title: string): Promise<SetWorkspaceTitleResult> { return setDaemonWorkspaceTitle(this.getConnectionState().status === "connected", this.daemon, workspaceId, title); }
   updateAgentLabels(agentId: string, labels: Record<string, string>): Promise<void> { return updateDaemonAgentLabels(this.getConnectionState().status === "connected", this.daemon, agentId, labels); }
 
-  async switchAgentProvider(agentId: string, options: SwitchAgentProviderOptions): Promise<ProviderSwitchCall> {
+  async switchAgentProvider(agentId: string, options: SwitchAgentProviderOptions, fastOptions?: FastOptions): Promise<ProviderSwitchCall> {
     const daemon = this.daemon;
     if (!daemon || this.getConnectionState().status !== "connected") {
       throw Object.assign(new Error("这条连接当前不是实时的，原对话切换没有发送。"), { code: "not_live" as const });
@@ -651,6 +654,7 @@ export class OfficialSession implements DeskSession {
         ...(model ? { model } : {}),
         ...(options.modeId ? { modeId: options.modeId } : {}),
         ...(options.thinkingOptionId ? { thinkingOptionId: options.thinkingOptionId } : {}),
+        ...(fastOptions ? { providerOptions: fastOptions } : {}),
         text: options.text,
         messageId: options.messageId,
       });
@@ -670,6 +674,8 @@ export class OfficialSession implements DeskSession {
       throw error;
     }
   }
+
+  candidateFastCapability(candidate: ModelCandidate, cwd?: string): Promise<FastCapability> { return readFastCapability(this.client, candidate, cwd); }
 
   async listCatalog(): Promise<PaseoCatalog> {
     const [{ providers, profiles }, projects] = await Promise.all([

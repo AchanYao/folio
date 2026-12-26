@@ -1,8 +1,8 @@
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import type { ClosedTurnInspection } from "../server/domain/ports/paseo.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ClosedTurnInspection, FastCapability } from "../server/domain/ports/paseo.js";
 import { buildInbox } from "../server/domain/inbox.js";
 import type { OpenedFolio } from "../server/open.js";
 import { openFolio } from "../server/open.js";
@@ -65,6 +65,64 @@ function ts(): string {
 }
 
 describe("late recovery receipts after hard-limit park", () => {
+  it.each([["same", "discovery"], ["cross", "discovery"], ["cross", "label write"]] as const)("does not send a %s-provider switch after the run parks during Fast %s", async (family, gate) => {
+    const entered = deferred<void>();
+    const release = deferred<void>();
+    class PendingFastSession extends FakeSession {
+      async candidateFastCapability(): Promise<FastCapability> {
+        if (gate === "discovery") {
+          entered.resolve();
+          await release.promise;
+        }
+        return "fast_mode";
+      }
+      override async updateAgentLabels(agentId: string, labels: Record<string, string>) {
+        if (gate === "label write" && Object.keys(labels).some((key) => key.startsWith("folio.fast."))) {
+          entered.resolve();
+          await release.promise;
+        }
+        await super.updateAgentLabels(agentId, labels);
+      }
+    }
+    const session = new PendingFastSession();
+    session.holdWaits = true;
+    session.providerSwitchSupported = true;
+    const desk = await boot(session);
+    const auth = await login(desk.app, desk.passphrase);
+    const connectionId = await connect(desk, auth, true);
+    const projectId = await makeProject(desk, auth, connectionId, 0);
+    const provider = family === "same" ? "antigravity/backup" : "gemini/pro";
+    const templateId = await makeTemplate(desk, auth, [{
+      name: "实现", kind: "agent", position: 0, autoAdvance: true,
+      modelCandidates: [{ provider: "antigravity/claude" }, { provider, fast: true }],
+    }], 3, true);
+    const taskId = await makeTask(desk, auth, projectId, templateId, "Fast 查证竞态");
+    const admin = await issueAdmin(desk, auth, "admin");
+    expect((await humanJson(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+    await desk.bridge.drain();
+    const current = desk.store.tasks.getTask(taskId)!;
+    const runId = current.current_run_id!;
+    desk.store.tasks.updateTask(taskId, { auto_reject_count: 6, updated_at: ts() });
+    const dispatch = vi.spyOn(desk.bridge, family === "same" ? "switchAgentModel" : "switchAgentProvider");
+    session.releaseWait({ status: "error", error: "429 rate limit", lastMessage: "quota hit" });
+    try {
+      await entered.promise;
+      const parked = await agentJson(desk, admin, "POST", `/api/agent/v1/tasks/${taskId}/stages/${current.current_stage_id}/reject`, {
+        expectedRunId: runId, reason: "超限挂起",
+      });
+      expect(parked.status).toBe(409);
+      expect(await parked.json()).toMatchObject({ error: { code: "auto_reject_limit" } });
+      expectParked(desk, taskId, runId, 6);
+    } finally {
+      release.resolve();
+    }
+    await Promise.allSettled([dispatch.mock.results[0]!.value]);
+    await desk.bridge.drain();
+    expectParked(desk, taskId, runId, 6);
+    expect(session.switches).toEqual([]);
+    expect(session.providerSwitches).toEqual([]);
+  });
+
   for (const outcome of ["reject", "resolve"] as const) {
     it(`discards late runtime-interrupted resume send (${outcome}) after admin reject parks run`, async () => {
       const session = new FakeSession();

@@ -631,6 +631,7 @@ function parseModelCandidates(raw: string): ModelCandidate[] {
       provider: record.provider,
       modeId: typeof record.modeId === "string" ? record.modeId : null,
       thinkingOptionId: typeof record.thinkingOptionId === "string" ? record.thinkingOptionId : null,
+      ...(typeof record.fast === "boolean" ? { fast: record.fast } : {}),
     });
   }
   return candidates;
@@ -665,6 +666,7 @@ function parseFallbackHistory(raw: string): ModelSwitchEvent[] {
       ...(typeof record.fromThinkingOptionId === "string" || record.fromThinkingOptionId === null ? { fromThinkingOptionId: record.fromThinkingOptionId } : {}),
       ...(typeof record.toModeId === "string" || record.toModeId === null ? { toModeId: record.toModeId } : {}),
       ...(typeof record.toThinkingOptionId === "string" || record.toThinkingOptionId === null ? { toThinkingOptionId: record.toThinkingOptionId } : {}),
+      ...(typeof record.toFast === "boolean" ? { toFast: record.toFast } : {}),
     });
   }
   return events;

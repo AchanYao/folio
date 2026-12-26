@@ -12,6 +12,7 @@ import type { TaskStageRow } from "../../store/workflow.js";
 import { stageEnvMissingText } from "../../stage-env.js";
 import { updateUsageHistory } from "../task-cost.js";
 import { sameEndpoint } from "../ports/paseo-helpers.js";
+import { candidateFastSettings } from "../ports/paseo-fast.js";
 import type { CreateAgentOptions, CreatedAgent } from "../ports/paseo.js";
 import { waitResumeText } from "../stage-waits.js";
 import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
@@ -388,6 +389,7 @@ export class CreationWorkspace {
       prompt,
       modeId: selected.modeId ?? null,
       thinkingOptionId: selected.thinkingOptionId ?? null,
+      ...candidateFastSettings(selected.fast, (body) => host.activity(task.id, "stage_fast_unavailable", body)),
       ...(systemPrompt ? { systemPrompt } : {}),
       idempotencyKey: `${run.id}:${nonce}`,
       labels: {

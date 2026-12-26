@@ -11,9 +11,10 @@ import type { TaskRow } from "../../store/tasks.js";
 import type { WorkflowObservations } from "../workflow-observations.js";
 import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import type { CommandOutcome, CreateAgentOptions, CreatedAgent, ObservationTicket, WorkflowPaseoPort } from "../ports/paseo.js";
+import { candidateFastSettings } from "../ports/paseo-fast.js";
 import { MAX_CREATE_RETRIES, OPEN_RUN_STATUS, RETARGETED_RUN, stagePromptRecord } from "./rules.js";
 import {
-  continuationText, currentModel, faultHistory, handoffFromPendingSwitch, metaOf, parseHistory, parsePendingSwitch, skipSentence, storedHandoff, switchMeta,
+  continuationText, currentModel, faultHistory, handoffFromPendingSwitch, metaOf, parseHistory, parsePendingSwitch, pendingModel, skipSentence, storedHandoff, switchMeta,
   type PendingSwitch, type ReuseBaseline, type SwitchMeta,
 } from "./model-switch-state.js";
 import { workspaceSpawnFields, type WorkspacePlacement } from "./workspace-placement.js";
@@ -239,11 +240,7 @@ export class ModelSwitchFlow {
     if (run.external_session === 1) return;
     if (pending.transport === "continue") return;
     if (this.deps.host.stopped() || this.deps.host.isLaunching(run.id) || !run.connection_id) return;
-    const selected: ModelCandidate = {
-      provider: pending.targetProvider,
-      modeId: pending.targetModeId,
-      thinkingOptionId: pending.targetThinkingOptionId,
-    };
+    const selected = pendingModel(pending);
     if (!selected.provider || pending.targetCandidateIndex < 0) {
       this.deps.host.failRun(run, "切换目标缺少模型。");
       return;
@@ -394,7 +391,7 @@ export class ModelSwitchFlow {
   // Engine-facing replay of a persisted `continue` switch whose intent never reached
   // the host. Everything the provider call needs is already on the run and the plan.
   async resumeProviderContinue(run: StageRunRow, pending: PendingSwitch, stillOnEndpoint: () => boolean): Promise<void> {
-    const next: ModelCandidate = { provider: pending.targetProvider, modeId: pending.targetModeId, thinkingOptionId: pending.targetThinkingOptionId };
+    const next = pendingModel(pending);
     await this.provider.resumeProviderContinue(
       run, pending, run.connection_id ?? "", run.paseo_agent_id ?? "", next, pending.targetCandidateIndex,
       run.provider ?? "", metaOf(pending), pending.reason, pending.lastMessage, stillOnEndpoint,
@@ -459,7 +456,8 @@ export class ModelSwitchFlow {
         provider: next.provider,
         modeId: next.modeId ?? null,
         thinkingOptionId: next.thinkingOptionId ?? null,
-      }));
+        ...candidateFastSettings(next.fast, (body) => this.deps.host.activity(run.task_id, "stage_fast_unavailable", body)),
+      }, run.paseo_endpoint_generation ?? 0, stillOnEndpoint));
       if (!stillOnEndpoint()) return;
       if (outcome.kind === "accepted") {
         // Same session is not reconfigured. folio.mcp=1 is written only when that session was created with MCP.

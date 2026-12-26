@@ -7,6 +7,7 @@ import type { AgentUsageDto, ModelCandidate, ModelSwitchMode, NormalizedAgent } 
 import type { ModelSwitchSource } from "@shared/model-switch.js";
 import type { WorkflowObservations } from "../workflow-observations.js";
 import type { ProviderSwitchCall, WorkflowPaseoPort } from "../ports/paseo.js";
+import { candidateFastSettings } from "../ports/paseo-fast.js";
 import { agentOnTarget, continuationText, faultHistory, metaOf, parseHistory, parsePendingSwitch, type PendingSwitch, type SwitchMeta } from "./model-switch-state.js";
 import { canContinueAcrossProviderForRole } from "./role-prompt.js";
 import { RETARGETED_RUN } from "./rules.js";
@@ -134,6 +135,7 @@ export class ProviderContinueFlow {
     if (!stillOnEndpoint()) return false;
     const fresh = this.deps.store.runs.getStageRun(run.id) ?? run;
     const armed: PendingSwitch = { ...pending, phase: "armed", resumed: false };
+    const messageId = armed.messageId ?? armed.nonce;
     if (!this.deps.store.transaction(() => {
       const current = this.deps.store.runs.getStageRun(run.id);
       if (!current || current.status !== "running" || current.paseo_agent_id !== agentId) return false;
@@ -148,8 +150,9 @@ export class ProviderContinueFlow {
     const generation = this.deps.observations.connectionGeneration(connectionId);
     const outcome = await this.deps.observations.command(() => this.deps.bridge.switchAgentProvider(connectionId, agentId, {
       provider: next.provider, modeId: next.modeId ?? null, thinkingOptionId: next.thinkingOptionId ?? null,
-      text, messageId: pending.messageId ?? pending.nonce,
-    }, endpoint));
+      ...candidateFastSettings(next.fast, (body) => this.deps.host.activity(run.task_id, "stage_fast_unavailable", body)),
+      text, messageId,
+    }, endpoint, () => stillOnEndpoint() && this.currentContinueRun(run.id, agentId, messageId, { phase: "armed" }) !== null));
     const current = this.deps.store.runs.getStageRun(run.id) ?? run;
     const pendingNow = parsePendingSwitch(current.pending_switch_json);
     const sameIntent = pendingNow?.transport === "continue"

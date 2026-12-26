@@ -69,6 +69,8 @@ FOLIO_BASE_URL=http://127.0.0.1:47321 FOLIO_TOKEN=desk_... npm run mcp
 
 注：`POST /api/agent/v1/tasks/:id/done` 始终以 `403 human_accept_required` 拒绝代理调用；`folio_run_` 阶段令牌禁止调用 `POST /api/agent/v1/tasks/:id/accept`、`POST /api/agent/v1/tasks/:id/reject-unstaged`、`POST /api/agent/v1/tasks/:id/briefs/:briefId/decide` 及 `PATCH /api/agent/v1/tasks/:id/briefs/:briefId/annotations/:annId`。持有 `tasks:accept` 的 `desk_` 令牌可通过 REST 调用 `/accept`（同时覆盖无流程待验收任务与末段已交付的 `auto_advance=0` 工作流阶段）与 `/reject-unstaged`，持有 `briefs:decide`（末段/人工门禁完成阶段时叠加 `tasks:accept` 或 `workflow:approve_human`）的令牌可调用 `/briefs/:briefId/decide`（保持 `actor_type = "agent"` 真实归因，并遵守 `409 paseo_unreachable` 与 `409 review_brief_pending` 门禁）。通过 MCP `reject_stage` 或 `POST /api/agent/v1/tasks/:id/stages/:stageId/reject` 发起的管理令牌常规打回与阶段令牌共用任务级硬上限（`2 * maxRejects`），超限返回 `409 auto_reject_limit`（不会吊销管理令牌）；显式 `briefs/:briefId/decide` 打回决策与已完成流程重开不受该上限拦截，详见 [打回阈值与引导](workflow-templates.zh-CN.md#send-back)。
 
+代理阶段的 `modelCandidates` 条目可传可选布尔字段 `fast`：`true` 开启，`false` 关闭，省略则沿用实际执行宿主机默认值。其他类型（含 `null`）返回 `400 bad_models`。模板写入、自定义流程启动、流程补丁和模板分享 v1 均保留该字段。它不参与候选去重，也不是项目、分发或全局切模设置。
+
 ## 流式任务附件 HTTP 数据面
 
 始终通过 HTTP 直接流式传输文件字节，不经过 MCP 或 JSON/base64，也不跟随重定向。

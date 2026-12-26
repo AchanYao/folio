@@ -11,7 +11,7 @@ export type Catalog = ModelCatalog & {
   source?: "live" | "snapshot";
 };
 
-export type CandidateDraft = { key: string; provider: string; modeId: string; thinkingOptionId: string };
+export type CandidateDraft = { key: string; provider: string; modeId: string; thinkingOptionId: string; fast?: boolean };
 
 export type DelayMode = "relative" | "absolute" | "daily";
 

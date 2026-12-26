@@ -142,6 +142,7 @@ export const stageErrors = {
   "patch.candidates_list": { zh: "候选模型需要是列表。", en: "Model candidates must be a list." },
   "patch.candidates_too_many": { zh: "候选模型太多。", en: "Too many model candidates." },
   "patch.candidate_malformed": { zh: "候选模型格式不对。", en: "Invalid model candidate format." },
+  "patch.candidate_fast": { zh: "候选模型的 Fast 必须为布尔值，沿用默认时请省略。", en: "Candidate fast must be a boolean; omit it to inherit the default." },
   "patch.candidates_duplicate": { zh: "候选模型不能重复。", en: "Model candidates cannot repeat." },
   "patch.model_format": { zh: "模型必须是 provider/model。", en: "The model must be provider/model." },
   "patch.reason_length": { zh: "原因须为 1–4000 字符。", en: "The reason must be 1–4000 characters." },

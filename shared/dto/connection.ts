@@ -4,6 +4,7 @@ export type ModelCandidate = {
   provider: string;
   modeId?: string | null;
   thinkingOptionId?: string | null;
+  fast?: boolean;
 };
 
 /** Dispatch candidates may pin the host that owns the model. */
@@ -36,6 +37,7 @@ export type ModelSwitchEvent = {
   fromThinkingOptionId?: string | null;
   toModeId?: string | null;
   toThinkingOptionId?: string | null;
+  toFast?: boolean;
 };
 
 export function normalizeStageModels(input: {
@@ -48,6 +50,7 @@ export function normalizeStageModels(input: {
     provider: item.provider.trim(),
     modeId: item.modeId ?? null,
     thinkingOptionId: item.thinkingOptionId ?? null,
+    ...(typeof item.fast === "boolean" ? { fast: item.fast } : {}),
   }));
   if (explicit.length > 0) {
     const first = explicit[0];

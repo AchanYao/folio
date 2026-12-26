@@ -739,6 +739,7 @@ function candidatesOf(stage: StoredSetupStage): ModelCandidate[] {
         provider: record.provider,
         modeId: typeof record.modeId === "string" ? record.modeId : null,
         thinkingOptionId: typeof record.thinkingOptionId === "string" ? record.thinkingOptionId : null,
+        ...(typeof record.fast === "boolean" ? { fast: record.fast } : {}),
       }];
     });
   }

@@ -15,6 +15,7 @@ export type SwitchMeta = {
   fromThinkingOptionId: string | null;
   toModeId: string | null;
   toThinkingOptionId: string | null;
+  toFast?: boolean;
 };
 
 // Session baseline kept when a same-session continuation replaces the failed turn.
@@ -86,6 +87,7 @@ export function parsePendingSwitch(raw: string | null): PendingSwitch | null {
       fromThinkingOptionId: typeof value.fromThinkingOptionId === "string" ? value.fromThinkingOptionId : null,
       toModeId: typeof value.toModeId === "string" ? value.toModeId : null,
       toThinkingOptionId: typeof value.toThinkingOptionId === "string" ? value.toThinkingOptionId : null,
+      ...(typeof value.toFast === "boolean" ? { toFast: value.toFast } : {}),
     };
   } catch {
     return null;
@@ -101,6 +103,11 @@ export function currentModel(run: StageRunRow, candidates: ModelCandidate[]): Mo
   return { provider, modeId: null, thinkingOptionId: null };
 }
 
+export function pendingModel(pending: PendingSwitch): ModelCandidate {
+  return { provider: pending.targetProvider, modeId: pending.targetModeId, thinkingOptionId: pending.targetThinkingOptionId,
+    ...(pending.toFast === undefined ? {} : { fast: pending.toFast }) };
+}
+
 export function switchMeta(from: ModelCandidate, to: ModelCandidate, plan: Extract<ModelSwitchDecision, { action: "switch" }>): SwitchMeta {
   return {
     source: plan.source,
@@ -110,6 +117,7 @@ export function switchMeta(from: ModelCandidate, to: ModelCandidate, plan: Extra
     fromThinkingOptionId: from.thinkingOptionId ?? null,
     toModeId: to.modeId ?? null,
     toThinkingOptionId: to.thinkingOptionId ?? null,
+    ...(to.fast === undefined ? {} : { toFast: to.fast }),
   };
 }
 
@@ -122,6 +130,7 @@ export function metaOf(pending: PendingSwitch): SwitchMeta {
     fromThinkingOptionId: pending.fromThinkingOptionId,
     toModeId: pending.toModeId,
     toThinkingOptionId: pending.toThinkingOptionId,
+    ...(pending.toFast === undefined ? {} : { toFast: pending.toFast }),
   };
 }
 
@@ -133,6 +142,7 @@ export function faultHistory(from: ModelCandidate, to: ModelCandidate, reason: s
     fromThinkingOptionId: meta.fromThinkingOptionId,
     toModeId: meta.toModeId,
     toThinkingOptionId: meta.toThinkingOptionId,
+    ...(meta.toFast === undefined ? {} : { toFast: meta.toFast }),
     reason,
     switchedAt,
     mode,

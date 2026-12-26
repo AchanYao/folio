@@ -1,7 +1,7 @@
 import type { ConnectionPhase, SubscriptionPhase } from "@shared/liveness.js";
 import { deriveLiveness, type SnapshotFreshness } from "@shared/liveness.js";
 import type { HostSchedulesDto, ScheduleDetailDto, ScheduleRunDto, ScheduleSummaryDto } from "@shared/dto/schedules.js";
-import type { AgentActivityPreviewDto, NormalizedAgent } from "@shared/dto/connection.js";
+import type { AgentActivityPreviewDto, ModelCandidate, NormalizedAgent } from "@shared/dto/connection.js";
 import type { FolioStore } from "../store/index.js";
 import { HttpError, httpError } from "../errors.js";
 import type { ConnectionSecrets } from "../secrets.js";
@@ -19,6 +19,9 @@ import { readLiveTimeoutDiagnosticSnapshot } from "./timeout-diagnostics.js";
 import type { StageTimeoutDiagnosticResponseDto } from "@shared/stage-timeout.js";
 import type { CatalogProject, CreateAgentOptions, CreatedAgent, CreationInspectResult, PaseoCatalog, PaseoPort, PromptTurn, ProviderSwitchCall, SetupHistoryListing, SetWorkspaceLabelResult, SetWorkspaceTitleResult, SwitchAgentModelOptions, SwitchAgentProviderOptions, TimelineExcerpt, WaitReceipt, WorkflowConnectionState, WorkspaceLabelsInspection, WorkspaceLabelSpec, WorkspaceTitleInspection } from "../domain/ports/paseo.js";
 import type { ConnectionRuntimeView } from "./bridge-types.js";
+import { ownsFast } from "../domain/ports/paseo-fast.js";
+import { beforeFastSend, resolveCandidateFast, fastOwnership, fastPatch, switchFastOptions, throwUnsentFast, type FastOptions } from "./fast-option.js";
+import { redactCatalog, redactCatalogProjects } from "./catalog-redact.js";
 
 type Runtime = {
   session: DeskSession | null;
@@ -533,7 +536,10 @@ export class PaseoBridge implements PaseoPort {
     if (endpointGeneration !== expectedEndpointGeneration || this.store.connections.getConnection(connectionId)?.endpoint_generation !== endpointGeneration) {
       throw new Error("连接端点已变更，这次创建没有发送。");
     }
-    const created = await session.createAgent(options);
+    const key = options.fast === undefined ? undefined : await resolveCandidateFast(session, options, options.cwd, this.fastFence(connectionId, endpointGeneration, session));
+    const created = key
+      ? await session.createAgent({ ...options, labels: { ...options.labels, ...fastOwnership(options.provider, key) } }, fastPatch(options.provider, options.fast, key))
+      : await session.createAgent(options);
     return { ...created, endpointGeneration };
   }
 
@@ -559,9 +565,18 @@ export class PaseoBridge implements PaseoPort {
     return this.requireLive(connectionId).getBranchSuggestions({ cwd, limit: 200 });
   }
 
-  async switchAgentModel(connectionId: string, agentId: string, options: SwitchAgentModelOptions, expectedEndpointGeneration?: number): Promise<void> {
-    const session = expectedEndpointGeneration === undefined ? this.requireLive(connectionId) : this.requireLiveEndpoint(connectionId, expectedEndpointGeneration);
-    await session.switchAgentModel(agentId, options);
+  async switchAgentModel(connectionId: string, agentId: string, options: SwitchAgentModelOptions, expectedEndpointGeneration: number, canSubmit?: () => boolean, source?: NormalizedAgent): Promise<void> {
+    const session = this.requireLiveEndpoint(connectionId, expectedEndpointGeneration);
+    const assertCurrent = this.fastFence(connectionId, expectedEndpointGeneration, session, canSubmit);
+    // Reuse passes its fenced live observation. Automatic fallback needs a
+    // refresh: directory publication can lag an acknowledged override.
+    const current = source ?? await session.refreshAgent(agentId).catch(throwUnsentFast);
+    assertCurrent();
+    if (!current) throw new Error("宿主机已确认代理不存在。");
+    if (options.fast === undefined && !ownsFast(options.provider, current.labels)) return session.switchAgentModel(agentId, options);
+    const fast = await switchFastOptions({ session, current, agentId, target: options, crossProvider: false, assertCurrent });
+    assertCurrent();
+    return session.switchAgentModel(agentId, options, fast);
   }
 
   providerSwitching(connectionId: string): boolean | null {
@@ -570,12 +585,18 @@ export class PaseoBridge implements PaseoPort {
     return live.session.providerSwitching();
   }
 
-  async switchAgentProvider(connectionId: string, agentId: string, options: SwitchAgentProviderOptions, expectedEndpointGeneration: number): Promise<ProviderSwitchCall> {
+  async switchAgentProvider(connectionId: string, agentId: string, options: SwitchAgentProviderOptions, expectedEndpointGeneration: number, canSubmit?: () => boolean): Promise<ProviderSwitchCall> {
     const session = this.requireLiveEndpoint(connectionId, expectedEndpointGeneration);
     const runtime = this.runtimes.get(connectionId);
     const epoch = runtime?.sessionEpoch;
     const watchGen = runtime?.watchGen;
-    const result = await session.switchAgentProvider(agentId, options);
+    let fast: FastOptions | undefined;
+    if (options.fast !== undefined) {
+      const assertCurrent = this.fastFence(connectionId, expectedEndpointGeneration, session, canSubmit);
+      fast = await switchFastOptions({ session, current: this.cachedAgent(connectionId, agentId), agentId, target: options, crossProvider: true, assertCurrent });
+      assertCurrent();
+    }
+    const result = await session.switchAgentProvider(agentId, options, fast);
     const still = this.runtimes.get(connectionId);
     const connection = this.store.connections.getConnection(connectionId);
     if (!still || still.session !== session || still.sessionEpoch !== epoch || still.watchGen !== watchGen
@@ -586,6 +607,17 @@ export class PaseoBridge implements PaseoPort {
     return result;
   }
 
+  private fastFence(id: string, generation: number, session: DeskSession, canSubmit?: () => boolean) {
+    const runtime = this.runtimes.get(id)!; // Captured synchronously after requireLive.
+    return beforeFastSend(runtime, generation, () => session.getConnectionState(), () => !this.closed
+      && this.runtimes.get(id) === runtime && runtime.session === session && this.store.connections.getConnection(id)?.endpoint_generation === generation, canSubmit);
+  }
+
+  candidateFastCapability(id: string, candidate: ModelCandidate, cwd?: string) {
+    const generation = this.requireConnection(id).endpoint_generation;
+    return this.runCatalogCall(id, () => this.withCatalogSession(id, generation, async (session) => session.candidateFastCapability?.(candidate, cwd) ?? "unavailable"));
+  }
+
   listCatalog(connectionId: string): Promise<PaseoCatalog> {
     return this.listCatalogForGeneration(connectionId, this.requireConnection(connectionId).endpoint_generation);
   }
@@ -593,7 +625,7 @@ export class PaseoBridge implements PaseoPort {
     const seq = this.store.connections.reserveModelCatalogFetch(connectionId, generation);
     if (seq == null) throw this.endpointChanged();
     return this.runCatalogCall(connectionId, async () => {
-      const catalog = await this.withCatalogSession(connectionId, generation, async (s) => this.redactCatalog(await s.listCatalog()));
+      const catalog = await this.withCatalogSession(connectionId, generation, async (s) => redactCatalog(await s.listCatalog(), this.secrets.allValues()));
       if (!this.store.connections.saveModelCatalog({ connectionId, endpointGeneration: generation, seq, providers: catalog.providers, profiles: catalog.profiles ?? [], fetchedAt: new Date().toISOString() })) this.assertEndpointGeneration(connectionId, generation);
       return catalog;
     });
@@ -604,15 +636,11 @@ export class PaseoBridge implements PaseoPort {
       const projects = await this.withCatalogSession(connectionId, generation, async (s) => (typeof s.listCatalogProjects === "function" ? completeCatalogProjects({ providers: [], workspaces: [], projects: await s.listCatalogProjects() }) : null));
       const resolved = projects ?? (await this.listCatalogForGeneration(connectionId, generation)).projects ?? [];
       this.assertEndpointGeneration(connectionId, generation);
-      return this.redactProjects(resolved);
+      return redactCatalogProjects(resolved, this.secrets.allValues());
     });
   }
   private assertEndpointGeneration(connectionId: string, expected: number): void {
     if (this.store.connections.getConnection(connectionId)?.endpoint_generation !== expected) throw this.endpointChanged();
-  }
-  private redactProjects(projects: CatalogProject[]): CatalogProject[] {
-    const secrets = this.secrets.allValues();
-    return projects.map((project) => ({ ...project, name: redactSensitiveText(project.name, secrets) }));
   }
   private async runCatalogCall<T>(connectionId: string, fn: () => Promise<T>): Promise<T> {
     try { return await fn(); } catch (error) {
@@ -1373,25 +1401,5 @@ export class PaseoBridge implements PaseoPort {
 
   private phase(status: string): ConnectionPhase {
     return PHASES.has(status as ConnectionPhase) ? (status as ConnectionPhase) : "error";
-  }
-
-  private redactCatalog(catalog: PaseoCatalog): PaseoCatalog {
-    const secrets = this.secrets.allValues();
-    return {
-      ...catalog,
-      projects: this.redactProjects(completeCatalogProjects(catalog)),
-      providers: catalog.providers.map((item) => ({
-        ...item,
-        status: redactSensitiveText(item.status, secrets),
-        ...(item.error !== undefined ? { error: item.error == null ? null : redactSensitiveText(item.error, secrets) } : {}),
-        ...(item.message !== undefined ? { message: item.message == null ? null : redactSensitiveText(item.message, secrets) } : {}),
-      })),
-      ...(catalog.profiles !== undefined ? {
-        profiles: catalog.profiles.map((profile) => ({
-          ...profile,
-          name: redactSensitiveText(profile.name, secrets),
-        })),
-      } : {}),
-    };
   }
 }

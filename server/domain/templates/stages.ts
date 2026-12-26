@@ -140,10 +140,12 @@ function parseCandidates(value: unknown): ModelCandidate[] {
   return value.map((item) => {
     if (!item || typeof item !== "object" || Array.isArray(item)) throw httpError(400, "bad_models", "patch.candidate_malformed");
     const record = item as Record<string, unknown>;
+    if (Object.hasOwn(record, "fast") && typeof record.fast !== "boolean") throw httpError(400, "bad_models", "patch.candidate_fast");
     const candidate = {
       provider: text(record.provider, "候选模型", 1, 200),
       modeId: blankToNull(record.modeId),
       thinkingOptionId: blankToNull(record.thinkingOptionId),
+      ...(typeof record.fast === "boolean" ? { fast: record.fast } : {}),
     };
     assertProviderModel(candidate.provider);
     const key = `${candidate.provider}\0${candidate.modeId ?? ""}\0${candidate.thinkingOptionId ?? ""}`;

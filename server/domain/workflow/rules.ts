@@ -424,12 +424,13 @@ export function candidates(stage: TaskStageRow): ModelCandidate[] {
   const list = Array.isArray(parsed)
     ? parsed.flatMap((item) => {
         if (!item || typeof item !== "object") return [];
-        const record = item as { provider?: unknown; modeId?: unknown; thinkingOptionId?: unknown };
+        const record = item as Record<string, unknown>;
         if (typeof record.provider !== "string" || record.provider.trim() === "") return [];
         return [{
           provider: record.provider.trim(),
           modeId: typeof record.modeId === "string" ? record.modeId : null,
           thinkingOptionId: typeof record.thinkingOptionId === "string" ? record.thinkingOptionId : null,
+          ...(typeof record.fast === "boolean" ? { fast: record.fast } : {}),
         }];
       })
     : [];

@@ -75,6 +75,7 @@ it("loads template choices from the shared snapshot and still refreshes on reque
   vi.spyOn(api, "request").mockImplementation(async (path) => {
     calls.push(String(path));
     if (path === "/api/templates") return { templates: [] };
+    if (path.startsWith("/api/connections/con_saved/catalog/fast?")) return { fast: path.includes("paseo%2Fgrok") };
     if (path === "/api/connections/con_saved/catalog") {
       return {
         providers: [{ id: "paseo", label: "Paseo", enabled: true, status: "ok", modes: [{ id: "plan", label: "Plan" }], models: [{ id: "next", label: "Next", thinkingOptions: [{ id: "low", label: "Low" }] }] }],
@@ -98,6 +99,7 @@ it("loads template choices from the shared snapshot and still refreshes on reque
   await choose("选择宿主机以加载模型列表", "con_saved");
   expect(option("模型 1", "paseo/grok")).toBeTruthy();
   await choose("模型 1", "paseo/grok");
+  expect(option("候选模型 1 的 Fast", "false")).toBeTruthy();
   expect(option("模式 1", "agent")).toBeTruthy();
   expect(option("思考档位 1", "high")).toBeTruthy();
   expect(button("刷新可用模型")).toBeTruthy();
@@ -108,9 +110,10 @@ it("loads template choices from the shared snapshot and still refreshes on reque
   expect(text()).toContain("项目目录未随模型快照保存");
 
   await click("刷新可用模型");
-  expect(calls.filter((path) => path.includes("/catalog"))).toEqual(["/api/connections/con_saved/catalog"]);
+  expect(calls.filter((path) => path.endsWith("/catalog"))).toEqual(["/api/connections/con_saved/catalog"]);
   expect(option("模型 1", "paseo/next")).toBeTruthy();
   await choose("模型 1", "paseo/next");
+  expect(document.querySelector('[aria-label="候选模型 1 的 Fast"]')).toBeNull();
   expect([...selectByLabel("选择 Paseo 项目").options].some((item) => item.textContent?.includes("实时项目"))).toBe(true);
   expect(option("模式 1", "plan")).toBeTruthy();
   expect(option("思考档位 1", "low")).toBeTruthy();
@@ -118,7 +121,7 @@ it("loads template choices from the shared snapshot and still refreshes on reque
   await choose("选择宿主机以加载模型列表", "con_empty");
   expect(text()).toContain("该宿主机当前无可用模型，仍可手工填写。");
   expect(document.querySelector<HTMLInputElement>('[aria-label="模型 1"]')).toBeTruthy();
-  expect(calls.filter((path) => path.includes("/catalog"))).toHaveLength(1);
+  expect(calls.filter((path) => path.endsWith("/catalog"))).toHaveLength(1);
 });
 
 it("keeps the previous template models when an explicit refresh fails", async () => {

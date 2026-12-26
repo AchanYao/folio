@@ -208,6 +208,7 @@ function fromStage(stage: WorkflowStageDto | PortableStage): StageDraft {
     provider: item.provider,
     modeId: item.modeId ?? "",
     thinkingOptionId: item.thinkingOptionId ?? "",
+    ...(item.fast === undefined ? {} : { fast: item.fast }),
   }));
   if ("timeoutSeconds" in stage && typeof stage.timeoutSeconds === "number") {
     const split = splitTimeout(stage.timeoutSeconds);
@@ -318,6 +319,7 @@ export function stagePayload(stage: StageDraft, position: number, stages: StageD
     provider: item.provider.trim(),
     modeId: item.modeId.trim() || null,
     thinkingOptionId: item.thinkingOptionId.trim() || null,
+    ...(item.fast === undefined ? {} : { fast: item.fast }),
   }));
   if (candidates.length > 16) draftIssue("templateCandidateLimit");
   if (stage.cwd.trim().length > 2000) draftIssue("templateDirectoryLength");
@@ -330,7 +332,7 @@ export function stagePayload(stage: StageDraft, position: number, stages: StageD
     if ((item.modeId?.length ?? 0) > 2000 || (item.thinkingOptionId?.length ?? 0) > 2000) {
       draftIssue("templateCandidateOptionLength");
     }
-    const key = JSON.stringify(item);
+    const key = JSON.stringify([item.provider, item.modeId, item.thinkingOptionId]);
     if (seen.has(key)) draftIssue("templateCandidateDuplicate");
     seen.add(key);
   }

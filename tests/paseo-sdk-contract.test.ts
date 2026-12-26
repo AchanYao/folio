@@ -606,6 +606,33 @@ describe("locked Paseo SDK wire contract", () => {
     await legacy.close();
   });
 
+  it("sends Fast on the first prompt and never degrades a rejected Fast patch to model-only setters", async () => {
+    const modern = await host(true, undefined, undefined, undefined, undefined, true, true);
+    const legacy = await host(false, undefined, undefined, undefined, undefined, false, true);
+    const session = open(modern.url);
+    const fallback = open(legacy.url);
+    try {
+      await session.connect();
+      await fallback.connect();
+      await session.createAgent({ provider: "omp/viate/sol", cwd: "/work/app", title: "Candidate Fast", prompt: "first turn" }, { fast_mode: false });
+      const created = CreateAgentRequestMessageSchema.parse(message(modern.inbound, "create_agent_request"));
+      expect(created).toMatchObject({ initialPrompt: "first turn", config: { providerOptions: { fast_mode: false } } });
+
+      await session.switchAgentModel("agt_contract", { provider: "omp/viate/backup" }, { fast_mode: null });
+      expect(message(modern.inbound, "agent.config.apply.request")).toMatchObject({ config: { options: { fast_mode: null } } });
+      await session.switchAgentProvider("agt_contract", { provider: "codex/sol", text: "continue", messageId: "msg_fast" }, { service_tier: "priority" });
+      expect(message(modern.inbound, "agent.provider.switch.request")).toMatchObject({ provider: "codex", providerOptions: { service_tier: "priority" }, text: "continue" });
+
+      await expect(fallback.switchAgentModel("agt_contract", { provider: "omp/viate/backup" }, { fast_mode: false })).rejects.toThrow("apply unavailable");
+      expect(legacy.inbound.some((item) => item.type === "set_agent_model_request")).toBe(false);
+    } finally {
+      await session.close();
+      await fallback.close();
+      await modern.close();
+      await legacy.close();
+    }
+  });
+
   it("places a create on an existing workspace and rejects workspaceId together with a new worktree", async () => {
     const modern = await host(true);
     const session = open(modern.url);
@@ -867,7 +894,7 @@ async function host(allowApply: boolean, directory?: (hasCursor: boolean) => {
   snapshot?: Record<string, unknown> | null;
   error?: string | null;
   invalid?: boolean;
-}, switching = false): Promise<Host> {
+}, switching = false, providerOptionControls = false): Promise<Host> {
   const inbound: Array<Record<string, unknown>> = [];
   const http = createServer();
   const sockets = new WebSocketServer({ server: http });
@@ -885,7 +912,7 @@ async function host(allowApply: boolean, directory?: (hasCursor: boolean) => {
               status: "server_info",
               protocolVersion: 1,
               serverId: "srv_folio_contract",
-              features: { agentConfigApply: allowApply, creationLifecycle: ledger?.lifecycle === true, workspaceMultiplicity: true, backgroundWorkspaces: true, wholeTurnTimeline: true, ...(switching ? { providerSwitching: true } : {}) },
+              features: { agentConfigApply: allowApply, creationLifecycle: ledger?.lifecycle === true, workspaceMultiplicity: true, backgroundWorkspaces: true, wholeTurnTimeline: true, ...(switching ? { providerSwitching: true } : {}), ...(providerOptionControls ? { providerOptionControls: true } : {}) },
             },
           },
         }));

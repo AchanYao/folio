@@ -40,6 +40,7 @@ const STAGE_ITEM: JsonField = {
           provider: { type: "string", description: "provider/model (required)" },
           modeId: { type: "string", description: "Mode ID (optional)" },
           thinkingOptionId: { type: "string", description: "Thinking level (optional)" },
+          fast: { type: "boolean", description: "Candidate Fast override: true to enable, false to disable, omit to inherit the host default" },
         },
         required: ["provider"],
       },

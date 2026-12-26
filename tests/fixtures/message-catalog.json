@@ -9137,6 +9137,11 @@
     "导出模板",
     "Export template"
   ],
+  "templateFastInherit": ["沿用默认", "Inherit default"],
+  "templateFastN": ["候选模型 {0} 的 Fast", "Fast for candidate {0}"],
+  "templateFastOff": ["关闭", "Off"],
+  "templateFastOn": ["开启", "On"],
+  "templateFastUnverified": ["未确认模型支持 Fast。可保留已存设置或恢复默认。", "Fast support is unconfirmed. Keep the saved setting or inherit the default."],
   "templateFetchModels": [
     "拉取可用模型",
     "Fetch available models"

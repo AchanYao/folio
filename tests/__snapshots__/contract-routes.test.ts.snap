@@ -128,6 +128,7 @@ exports[`route contract > snapshots every human and agent method and path 1`] = 
     "GET /api/connections/:id/agents/:agentId/activity",
     "GET /api/connections/:id/branches",
     "GET /api/connections/:id/catalog",
+    "GET /api/connections/:id/catalog/fast",
     "GET /api/connections/:id/schedules",
     "GET /api/connections/:id/schedules/:scheduleId",
     "GET /api/connections/:id/schedules/:scheduleId/logs",

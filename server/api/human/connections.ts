@@ -414,4 +414,19 @@ export function mountHumanConnectionsApi(
       throw httpError(502, "paseo_unavailable", "paseo.directory_unavailable");
     }
   });
+
+  app.get("/api/connections/:id/catalog/fast", async (c) => {
+    requireHuman(c, opts.store);
+    const id = c.req.param("id");
+    if (!opts.store.connections.getConnection(id)) throw httpError(404, "not_found", "connection.not_found");
+    const provider = c.req.query("provider")?.trim() ?? "";
+    const slash = provider.indexOf("/");
+    if (provider.length > 200 || slash <= 0 || !provider.slice(slash + 1).trim()) throw httpError(400, "bad_models", "patch.model_format");
+    const modeId = c.req.query("modeId")?.trim() || null;
+    const thinkingOptionId = c.req.query("thinkingOptionId")?.trim() || null;
+    const cwd = c.req.query("cwd")?.trim() || undefined;
+    if ([modeId, thinkingOptionId, cwd].some((value) => value && value.length > 2000)) throw httpError(400, "bad_models", "patch.candidate_malformed");
+    const capability = await opts.bridge.candidateFastCapability(id, { provider, modeId, thinkingOptionId }, cwd).catch(() => "unavailable");
+    return c.json({ fast: capability === "unavailable" ? null : capability !== "unsupported" });
+  });
 }

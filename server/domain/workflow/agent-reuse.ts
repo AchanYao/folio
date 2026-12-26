@@ -7,6 +7,7 @@ import type { TaskRow } from "../../store/tasks.js";
 import { rememberModelSwitchEvent } from "../../model-switch.js";
 import { reusesExistingWorkspaceInStages } from "../stage-env-validation.js";
 import { sameEndpoint } from "../ports/paseo-helpers.js";
+import { candidateFastSettings, ownsFast } from "../ports/paseo-fast.js";
 import type { WorkflowObservations } from "../workflow-observations.js";
 import type { WorkflowPaseoPort } from "../ports/paseo.js";
 import { reuseUsageBaseline, updateUsageHistory } from "../task-cost.js";
@@ -172,10 +173,12 @@ export class AgentReuseFlow {
       return provider === selected.provider && (!selected.modeId || snapshot.modeId === selected.modeId)
         && (!selected.thinkingOptionId || snapshot.thinkingOptionId === selected.thinkingOptionId);
     };
-    if (!configMatches(agent)) {
+    if (!configMatches(agent) || selected.fast !== undefined || ownsFast(selected.provider, agent.labels)) {
+      const source = agent;
       const switched = await observations.command(() => bridge.switchAgentModel(connectionId, agentId, {
         provider: selected.provider, modeId: selected.modeId ?? null, thinkingOptionId: selected.thinkingOptionId ?? null,
-      }, endpointGeneration));
+        ...candidateFastSettings(selected.fast, (body) => host.activity(task.id, "stage_fast_unavailable", body)),
+      }, endpointGeneration, () => stillCurrent() && sameDispatchSettings(), source));
       if (!stillCurrent()) return null;
       if (!sameDispatchSettings()) return defer("切换模型期间宿主机连接或设置已变化。");
       if (switched.kind === "rejected") return skip(switched.reason);
