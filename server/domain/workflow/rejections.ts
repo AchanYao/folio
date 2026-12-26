@@ -59,10 +59,19 @@ export type RejectStageInput = {
   internalBriefId?: string | null;
   commentStageRunId?: string | null;
   skipSupersedeStageId?: string | null;
+  exemptAutoRejectLimit?: boolean;
 };
 
 export type PreparedRejectFollowUp = {
+  kind: "rejected" | "parked";
   projectId: string;
+  comment: CommentRow;
+  rejectedRunId: string | null;
+  prepared: StageMaterial | null;
+};
+
+type RejectTxResult = {
+  kind: "rejected" | "parked";
   comment: CommentRow;
   rejectedRunId: string | null;
   prepared: StageMaterial | null;
@@ -105,32 +114,23 @@ export class Rejections {
     if (!reason) throw httpError(400, "bad_field", "workflow.reject_reason_required");
     const pointed = task.current_run_id ? store.runs.getStageRun(task.current_run_id) : null;
     assertPaseoAction(pointed, actor);
-    const run = pointed && pointed.task_stage_id === current.id && OPEN_RUN_STATUS[pointed.status] === true ? pointed : null;
     const now = this.host.stamp();
-    const comment: CommentRow & { actor_type: "human" | "agent" } = {
-      id: newId("cmt"),
-      task_id: taskId,
-      stage_run_id: input.commentStageRunId !== undefined ? input.commentStageRunId : (run?.id ?? null),
-      actor_type: actor.kind === "agent" ? "agent" as const : "human" as const,
-      actor_name: actor.name,
-      body: input.commentBody ?? reason,
-      created_at: now,
-      kind: "review" as const,
-      status: null,
-      scope: "stage" as const,
-      scope_stage_id: current.id,
-      ...(input.internalBriefId ? { internal_brief_id: input.internalBriefId } : {}),
-    };
-    const prepared = store.transaction(() => {
+    const outcome: RejectTxResult = store.transaction(() => {
       const freshTask = store.tasks.getTask(taskId);
+      if (!freshTask) throw httpError(404, "not_found", "task.not_found");
       const freshTarget = store.workflow.getActiveTaskStage(target.id);
-      if (!freshTask || !freshTarget || freshTarget.task_id !== taskId) return null;
-      const freshCurrent = freshTask.current_stage_id ? store.workflow.getTaskStage(freshTask.current_stage_id) : null;
-      if (freshCurrent && freshCurrent.position > freshTarget.position && freshTarget.allow_agent_dispatch === 1) {
-        throw httpError(400, "bad_stage", "workflow.reject_dispatch_stage");
+      if (!freshTarget || freshTarget.task_id !== taskId) {
+        throw httpError(400, "bad_stage", "workflow.reject_target_not_found");
       }
       assertTaskNotClosed(freshTask);
       assertExpectedRun(freshTask, input.expectedRunId);
+      const freshCurrent = freshTask.current_stage_id ? store.workflow.getTaskStage(freshTask.current_stage_id) : null;
+      if (!freshCurrent) throw httpError(409, "no_stage", "workflow.reject_no_current_stage");
+      assertStageRunAligned(store, freshTask, freshCurrent.id);
+      if (freshTarget.position > freshCurrent.position) throw httpError(400, "bad_stage", "workflow.reject_target_current_or_earlier");
+      if (freshCurrent.position > freshTarget.position && freshTarget.allow_agent_dispatch === 1) {
+        throw httpError(400, "bad_stage", "workflow.reject_dispatch_stage");
+      }
       const freshRun = freshTask.current_run_id ? store.runs.getStageRun(freshTask.current_run_id) : null;
       assertPaseoAction(freshRun, actor);
       const index = input.candidateIndex;
@@ -146,7 +146,6 @@ export class Rejections {
       if (input.expectedUnreconciled !== undefined && isUnreconciledRun(freshRun) !== input.expectedUnreconciled) {
         throw httpError(409, "stale_reject_context", "workflow.reject_context_stale");
       }
-      store.workflow.cancelActiveStageWaits(taskId, now);
       const resetStageIds = store.workflow.listTaskStages(taskId)
         .filter((stage) => stage.position >= freshTarget.position && stage.id !== input.skipSupersedeStageId)
         .map((stage) => stage.id);
@@ -158,51 +157,89 @@ export class Rejections {
         );
         if (wouldSupersedeLiveBrief) throw insufficientPermissionError(["briefs:decide"]);
       }
+      const reopening = workflowAlreadyDone(freshTask);
+      const adminLimited = actor.kind === "agent" && actor.allowWorkflowAdmin === true && !input.exemptAutoRejectLimit;
+      if (adminLimited && !reopening) {
+        const hardLimit = rejectHardLimit(freshTask.max_rejects);
+        if (freshTask.auto_reject_count >= hardLimit) {
+          if (shouldRejectOnlyAtHardLimit(store, freshTask, freshCurrent, freshRun)) {
+            throw httpError(409, "auto_reject_limit", "workflow.auto_reject_limit_rejected");
+          }
+          const parked = this.parkAtHardLimitInTx(freshTask, freshCurrent, freshRun!, hardLimit, reason, now);
+          return { kind: "parked" as const, comment: parked, rejectedRunId: freshRun!.id, prepared: null };
+        }
+      }
+      const openRun = freshRun && freshRun.task_stage_id === freshCurrent.id && OPEN_RUN_STATUS[freshRun.status] === true
+        ? freshRun
+        : null;
+      const comment: CommentRow & { actor_type: "human" | "agent" } = {
+        id: newId("cmt"),
+        task_id: taskId,
+        stage_run_id: input.commentStageRunId !== undefined ? input.commentStageRunId : (openRun?.id ?? null),
+        actor_type: actor.kind === "agent" ? "agent" as const : "human" as const,
+        actor_name: actor.name,
+        body: input.commentBody ?? reason,
+        created_at: now,
+        kind: "review" as const,
+        status: null,
+        scope: "stage" as const,
+        scope_stage_id: freshCurrent.id,
+        ...(input.internalBriefId ? { internal_brief_id: input.internalBriefId } : {}),
+      };
+      store.workflow.cancelActiveStageWaits(taskId, now);
       store.reviewBriefs.supersedeLiveBriefsForStages(taskId, resetStageIds, now, actor.name);
-      if (run) {
-        this.host.captureCachedUsage(run);
-        store.auth.revokeRunTokens(run.id, now);
-        store.runs.updateStageRun(run.id, {
+      if (openRun) {
+        this.host.captureCachedUsage(openRun);
+        store.auth.revokeRunTokens(openRun.id, now);
+        store.runs.updateStageRun(openRun.id, {
           status: "rejected",
           delivery_summary: reason,
           finished_at: now,
           updated_at: now,
           auto_reject_parked: 0,
         });
-        this.host.advanceTurnGeneration(run.id);
+        this.host.advanceTurnGeneration(openRun.id);
       }
       store.collaboration.insertComment(comment);
       store.tasks.resetAcceptanceChecks(taskId);
       const candidateNote = selected && index !== undefined ? `（指定候选模型 ${selected.provider}，第 ${index + 1} 项）` : "";
-      this.host.activity(taskId, actor, "stage_rejected", `打回到${target.name}：${reason}${candidateNote}`, now);
+      this.host.activity(taskId, actor, "stage_rejected", `打回到${freshTarget.name}：${reason}${candidateNote}`, now);
       store.workflow.appendTaskEvent({
         type: "stage.rejected",
         taskId,
         projectId: freshTask.project_id,
-        stageId: current.id,
-        stageRunId: run?.id ?? null,
+        stageId: freshCurrent.id,
+        stageRunId: openRun?.id ?? null,
         at: now,
-        payload: { stageName: current.name, targetStageId: freshTarget.id, targetStageName: freshTarget.name, reason },
+        payload: { stageName: freshCurrent.name, targetStageId: freshTarget.id, targetStageName: freshTarget.name, reason },
       });
-      store.workflow.resetTaskStagesFrom(taskId, target.position, now);
-      const reopening = workflowAlreadyDone(freshTask);
+      store.workflow.resetTaskStagesFrom(taskId, freshTarget.position, now);
       store.tasks.updateTask(taskId, {
         auto_reject_count: reopening ? 1 : freshTask.auto_reject_count + 1,
         next_action: input.nextAction ?? "",
         ...(reopening ? { status: "in_progress" as const } : {}),
         updated_at: now,
       });
-      const prepared = this.host.prepareStageInTx(taskId, target.id, actor, { rejectionJson: stageRejectionJson(comment, current, index) });
+      const prepared = this.host.prepareStageInTx(taskId, freshTarget.id, actor, { rejectionJson: stageRejectionJson(comment, freshCurrent, index) });
       reconcileInboxNotificationTasks(store, [taskId], { includeDependents: reopening, now });
-      return prepared;
+      return { kind: "rejected" as const, comment, rejectedRunId: openRun?.id ?? null, prepared };
     });
-    return { projectId: task.project_id, comment, rejectedRunId: run?.id ?? null, prepared };
+    return {
+      kind: outcome.kind,
+      projectId: task.project_id,
+      comment: outcome.comment,
+      rejectedRunId: outcome.rejectedRunId,
+      prepared: outcome.prepared,
+    };
   }
 
   settleReject(follow: PreparedRejectFollowUp): void {
     publishComment(follow.comment);
     if (follow.rejectedRunId) this.host.forgetRun(follow.rejectedRunId);
-    this.settleBackground(follow.projectId, follow.prepared);
+    this.settleBackground(follow.projectId, follow.kind === "rejected" ? follow.prepared : null);
+    if (follow.kind === "parked") {
+      throw httpError(409, "auto_reject_limit", "workflow.auto_reject_limit_parked");
+    }
   }
 
   async rejectStage(
@@ -261,35 +298,10 @@ export class Rejections {
       }
       const hardLimit = rejectHardLimit(freshTask.max_rejects);
       if (freshTask.auto_reject_count >= hardLimit) {
-        const limitMessage = `自动打回已达硬上限（${freshTask.auto_reject_count}/${hardLimit}）`;
-        const parked = {
-          id: newId("cmt"),
-          task_id: task.id,
-          stage_run_id: freshRun.id,
-          actor_type: "system" as const,
-          actor_name: "Folio",
-          body: `${limitMessage}。本次未打回。原因：${reason}`,
-          created_at: now,
-          kind: "review" as const,
-          status: null,
-          scope: "stage" as const,
-          scope_stage_id: freshStage.id,
-        };
-        store.auth.revokeRunTokens(freshRun.id, now);
-        store.runs.updateStageRun(freshRun.id, { status: "waiting_human", auto_reject_parked: 1, updated_at: now });
-        this.host.advanceTurnGeneration(freshRun.id);
-        // 看板上的人工受阻只改 status。触顶停靠不能把它盖成待验收，否则批准会直接结单。
-        const humanHeld = this.host.humanBlockHeld(freshTask);
-        store.tasks.updateTask(task.id, {
-          workflow_state: "waiting_human",
-          ...(humanHeld ? {} : { status: "awaiting_review" as const }),
-          current_stage_id: freshStage.id,
-          next_action: "",
-          updated_at: now,
-        });
-        store.collaboration.insertComment(parked);
-        this.host.activity(task.id, { kind: "system", name: "Folio" }, "auto_reject_limited", `${limitMessage}：${reason}`);
-        reconcileInboxNotificationTasks(store, [task.id], { now });
+        if (store.reviewBriefs.getPendingBriefForTask(task.id, freshStage.id) !== null) {
+          throw httpError(409, "auto_reject_limit", "workflow.auto_reject_limit_rejected");
+        }
+        const parked = this.parkAtHardLimitInTx(freshTask, freshStage, freshRun, hardLimit, reason, now);
         return { kind: "parked" as const, comment: parked, prepared: null };
       }
       store.workflow.cancelActiveStageWaits(task.id, now);
@@ -349,6 +361,52 @@ export class Rejections {
     if (outcome.kind === "parked") throw httpError(409, "auto_reject_limit", "workflow.auto_reject_limit");
   }
 
+  private parkAtHardLimitInTx(
+    task: TaskRow,
+    stage: TaskStageRow,
+    run: StageRunRow,
+    hardLimit: number,
+    reason: string,
+    now: string,
+  ): CommentRow {
+    const store = this.store;
+    const limitMessage = `自动打回已达硬上限（${task.auto_reject_count}/${hardLimit}）`;
+    const parked: CommentRow = {
+      id: newId("cmt"),
+      task_id: task.id,
+      stage_run_id: run.id,
+      actor_type: "system" as const,
+      actor_name: "Folio",
+      body: `${limitMessage}。本次未打回。原因：${reason}`,
+      created_at: now,
+      kind: "review" as const,
+      status: null,
+      scope: "stage" as const,
+      scope_stage_id: stage.id,
+    };
+    store.auth.revokeRunTokens(run.id, now);
+    store.runs.updateStageRun(run.id, {
+      status: "waiting_human",
+      auto_reject_parked: 1,
+      finished_at: null,
+      updated_at: now,
+    });
+    this.host.advanceTurnGeneration(run.id);
+    // 看板上的人工受阻只改 status。触顶停靠不能把它盖成待验收，否则批准会直接结单。
+    const humanHeld = this.host.humanBlockHeld(task);
+    store.tasks.updateTask(task.id, {
+      workflow_state: "waiting_human",
+      ...(humanHeld ? {} : { status: "awaiting_review" as const }),
+      current_stage_id: stage.id,
+      next_action: "",
+      updated_at: now,
+    });
+    store.collaboration.insertComment(parked);
+    this.host.activity(task.id, { kind: "system", name: "Folio" }, "auto_reject_limited", `${limitMessage}。本次未打回：${reason}`, now);
+    reconcileInboxNotificationTasks(store, [task.id], { now });
+    return parked;
+  }
+
   private settleBackground(projectId: string, prepared: StageMaterial | null): void {
     if (this.host.stopped()) return;
     const launch = prepared?.kind === "agent" ? this.host.spawnAgent(prepared.run, prepared.token) : undefined;
@@ -396,6 +454,30 @@ export class Rejections {
       return requireTask(store, taskId);
     });
   }
+}
+
+function shouldRejectOnlyAtHardLimit(
+  store: FolioStore,
+  task: TaskRow,
+  stage: TaskStageRow,
+  run: StageRunRow | null,
+): boolean {
+  if (!run || run.task_stage_id !== stage.id) return true;
+  if (run.kind !== "agent") return true;
+  if (run.auto_reject_parked === 1) return true;
+  if (run.status !== "running" && run.status !== "awaiting_delivery") return true;
+  if (
+    task.workflow_state === "waiting_dependencies"
+    || task.workflow_state === "waiting_slot"
+    || task.workflow_state === "waiting_timer"
+    || task.workflow_state === "waiting_human"
+    || task.workflow_state === "failed"
+  ) {
+    return true;
+  }
+  if (store.workflow.activeStageWait(task.id) !== null) return true;
+  if (store.reviewBriefs.getPendingBriefForTask(task.id, stage.id) !== null) return true;
+  return false;
 }
 
 function resolveAgentRejectTarget(stage: TaskStageRow, stages: TaskStageRow[], raw: unknown): TaskStageRow {

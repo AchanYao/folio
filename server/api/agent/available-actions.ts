@@ -95,12 +95,14 @@ export function workflowAvailableActions(store: FolioStore, actor: FolioActor, t
     if (actor.kind !== "agent") return [];
     const actions: AvailableAction[] = [];
     if (stage && !run?.paseo_unreachable_at) {
-      actions.push({
-        tool: "reject_stage",
-        when: "Rerun the failed stage only when its bound stage, host, and directory are correct.",
-        required: { taskId: task.id, stageId: stage.id, targetStageId, expectedRunId: currentRunId, reason: null },
-        note: "Pass targetStageId for the earlier stage; omitting it restarts the current stage. reject_stage reruns the bound stage, host, and directory only; it never changes the project or template. If the project or template is wrong, do not send back; close and recreate the task.",
-      });
+      if (!rejectLimitReached) {
+        actions.push({
+          tool: "reject_stage",
+          when: "Rerun the failed stage only when its bound stage, host, and directory are correct.",
+          required: { taskId: task.id, stageId: stage.id, targetStageId, expectedRunId: currentRunId, reason: null },
+          note: "Pass targetStageId for the earlier stage; omitting it restarts the current stage. reject_stage reruns the bound stage, host, and directory only; it never changes the project or template. If the project or template is wrong, do not send back; close and recreate the task.",
+        });
+      }
       actions.push({
         tool: "patch_task_workflow",
         when: "Adjust later unstarted stages before rerunning.",
@@ -217,7 +219,7 @@ export function workflowAvailableActions(store: FolioStore, actor: FolioActor, t
       required: { taskId: task.id, stageRunId: run.id },
     });
   }
-  if (canReject && (state === "running" || state === "awaiting_delivery" || state === "waiting_human" || state === "waiting_timer" || waitingForStage) && stage && (!run || (run.status !== "starting" && !run.paseo_unreachable_at))) {
+  if (canReject && !rejectLimitReached && (state === "running" || state === "awaiting_delivery" || state === "waiting_human" || state === "waiting_timer" || waitingForStage) && stage && (!run || (run.status !== "starting" && !run.paseo_unreachable_at))) {
     actions.push({
       tool: "reject_stage",
       when: "Send the current stage back to an earlier stage with a reason.",

@@ -337,6 +337,7 @@ export async function decideReviewBrief(
         internalBriefId: briefId,
         commentStageRunId: freshBrief.active_run_id,
         skipSupersedeStageId: sameStage ? freshBrief.task_stage_id : null,
+        exemptAutoRejectLimit: true,
       });
       commentId = rejectFollow.comment.id;
 

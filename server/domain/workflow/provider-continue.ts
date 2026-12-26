@@ -116,11 +116,13 @@ export class ProviderContinueFlow {
       return this.dispatchProviderContinue(run, pending, connectionId, agentId, next, nextIndex, fromProvider, meta, reason, lastMessage, stillOnEndpoint);
     }
     const answer = await this.deps.observations.inspect(connectionId, agentId);
+    const current = this.currentContinueRun(run.id, agentId);
+    if (!current) return false;
     if (!answer.ok || !answer.value) {
-      this.parkContinue(this.deps.store.runs.getStageRun(run.id) ?? run, pending, "原对话切换结果待核实，未另建代理。", "provider_switch_unverified", answer.ok ? "" : answer.reason);
+      this.parkContinue(current, pending, "原对话切换结果待核实，未另建代理。", "provider_switch_unverified", answer.ok ? "" : answer.reason);
       return false;
     }
-    await this.settleObservedProviderContinue(run, answer.value, pending);
+    await this.settleObservedProviderContinue(current, answer.value, pending);
     return false;
   }
 
@@ -223,7 +225,7 @@ export class ProviderContinueFlow {
     const applied = this.deps.store.transaction(() => {
       const current = this.deps.store.runs.getStageRun(run.id);
       const task = current ? this.deps.store.tasks.getTask(current.task_id) : null;
-      if (!current || !task || task.current_run_id !== current.id) return false;
+      if (!current || !task || task.current_run_id !== current.id || current.auto_reject_parked === 1) return false;
       if (current.status !== "running" && current.status !== "awaiting_delivery") return false;
       const history = parseHistory(current.fallback_history_json);
       const recorded = history.at(-1)?.mode === "continue" && history.at(-1)?.toProvider === pending.targetProvider;
@@ -278,8 +280,8 @@ export class ProviderContinueFlow {
       return;
     }
     const proof = await this.deps.observations.openingPrompt(connectionId, agent, run.paseo_endpoint_generation ?? 0);
-    const fresh = this.deps.store.runs.getStageRun(run.id) ?? run;
-    if (fresh.status !== "running" || fresh.paseo_agent_id !== agentId || !this.deps.host.runOnCurrentEndpoint(fresh)) return;
+    const fresh = this.currentContinueRun(run.id, agentId, messageId, { phase: "landed" });
+    if (!fresh) return;
     if (!proof.ok) {
       this.parkContinue(fresh, pending, "原对话切换结果待核实，未另建代理。", "provider_switch_unverified", proof.reason);
       return;
@@ -300,16 +302,24 @@ export class ProviderContinueFlow {
       return;
     }
     const resumed: PendingSwitch = { ...pending, phase: "landed", resumed: true };
-    this.deps.store.runs.updateStageRun(fresh.id, { pending_switch_json: JSON.stringify(resumed), updated_at: this.deps.stamp() });
+    const wrote = this.deps.store.transaction(() => {
+      const current = this.currentContinueRun(fresh.id, agentId, messageId, { phase: "landed" });
+      if (!current) return false;
+      this.deps.store.runs.updateStageRun(current.id, { pending_switch_json: JSON.stringify(resumed), updated_at: this.deps.stamp() });
+      return true;
+    });
+    if (!wrote) return;
     const send = await this.deps.observations.command(() => this.deps.bridge.send(connectionId, agentId, text, {
       messageId, activeTurnBehavior: "interrupt",
     }, fresh.paseo_endpoint_generation ?? 0));
+    const latest = this.currentContinueRun(fresh.id, agentId, messageId, { phase: "landed", resumed: true });
+    if (!latest) return;
     if (send.kind === "accepted") {
-      this.clearContinuePending(fresh.id);
-      this.deps.host.followCreated(fresh.id);
+      this.clearContinuePending(latest.id);
+      this.deps.host.followCreated(latest.id);
       return;
     }
-    this.parkContinue(fresh, resumed, "原对话已切换，首轮尚未启动，未另建代理。", "provider_switch_unverified", send.reason);
+    this.parkContinue(latest, resumed, "原对话已切换，首轮尚未启动，未另建代理。", "provider_switch_unverified", send.reason);
   }
 
   async settleObservedProviderContinue(run: StageRunRow, agent: NormalizedAgent, pending: PendingSwitch): Promise<void> {
@@ -325,9 +335,34 @@ export class ProviderContinueFlow {
 
   clearContinuePending(runId: string): void {
     const current = this.deps.store.runs.getStageRun(runId);
-    if (!current?.pending_switch_json) return;
+    if (!current?.pending_switch_json || current.auto_reject_parked === 1) return;
     if (parsePendingSwitch(current.pending_switch_json)?.transport !== "continue") return;
     this.deps.store.runs.updateStageRun(runId, { pending_switch_json: null, updated_at: this.deps.stamp() });
+  }
+
+  private currentContinueRun(
+    runId: string,
+    agentId: string,
+    messageId?: string,
+    expected?: { phase: PendingSwitch["phase"]; resumed?: boolean },
+  ): StageRunRow | null {
+    const latest = this.deps.store.runs.getStageRun(runId);
+    const task = latest ? this.deps.store.tasks.getTask(latest.task_id) : null;
+    if (!latest || !task || task.current_run_id !== latest.id) return null;
+    if (latest.auto_reject_parked === 1 || latest.status !== "running") return null;
+    if (latest.paseo_agent_id !== agentId || !this.deps.host.runOnCurrentEndpoint(latest)) return null;
+    if (messageId !== undefined && expected !== undefined) {
+      const pending = parsePendingSwitch(latest.pending_switch_json);
+      if (
+        pending?.transport !== "continue"
+        || (pending.messageId ?? pending.nonce) !== messageId
+        || pending.phase !== expected.phase
+        || (expected.resumed !== undefined && Boolean(pending.resumed) !== expected.resumed)
+      ) {
+        return null;
+      }
+    }
+    return latest;
   }
 
   private parkContinue(run: StageRunRow, pending: PendingSwitch, sentence: string, reasonCode: string, error: string): void {

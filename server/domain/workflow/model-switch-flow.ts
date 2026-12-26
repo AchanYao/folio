@@ -11,7 +11,7 @@ import type { TaskRow } from "../../store/tasks.js";
 import type { WorkflowObservations } from "../workflow-observations.js";
 import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import type { CommandOutcome, CreateAgentOptions, CreatedAgent, ObservationTicket, WorkflowPaseoPort } from "../ports/paseo.js";
-import { MAX_CREATE_RETRIES, RETARGETED_RUN, stagePromptRecord } from "./rules.js";
+import { MAX_CREATE_RETRIES, OPEN_RUN_STATUS, RETARGETED_RUN, stagePromptRecord } from "./rules.js";
 import {
   continuationText, currentModel, faultHistory, handoffFromPendingSwitch, metaOf, parseHistory, parsePendingSwitch, skipSentence, storedHandoff, switchMeta,
   type PendingSwitch, type ReuseBaseline, type SwitchMeta,
@@ -684,8 +684,13 @@ export class ModelSwitchFlow {
     ruleId: string | null;
     ruleName: string | null;
   }): void {
+    const current = this.deps.store.runs.getStageRun(run.id);
+    const task = current ? this.deps.store.tasks.getTask(current.task_id) : null;
+    if (!current || !task || task.current_run_id !== current.id || current.auto_reject_parked === 1 || !OPEN_RUN_STATUS[current.status]) {
+      return;
+    }
     const safe = redactSensitiveText(input.error, this.deps.bridge.knownSecrets());
-    this.deps.host.parkExecutionError(run, safe ? `${input.sentence}\n${safe}` : input.sentence);
+    this.deps.host.parkExecutionError(current, safe ? `${input.sentence}\n${safe}` : input.sentence);
     this.deps.host.activity(run.task_id, "model_switch_failed", input.sentence);
     rememberModelSwitchEvent(this.deps.store, {
       outcome: "failed",

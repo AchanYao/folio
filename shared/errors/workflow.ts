@@ -40,8 +40,8 @@ export const workflowErrors = {
     zh: "阶段运行已失败，请打回重做。",
     en: "Send the failed stage back to redo it.",
     hint: {
-      zh: "reject_stage 只会按当前已绑定的阶段、宿主机与目录重跑，不会更换项目或模板。原配置正确时再打回（传 stageId、targetStageId、expectedRunId、reason）；项目或模板有误请勿打回，应关闭本任务后重建。",
-      en: "reject_stage only reruns the currently bound stage, host, and directory; it does not change the project or template. Send back only when the original configuration is right (pass stageId, targetStageId, expectedRunId, reason). If the project or template is wrong, do not send back; close this task and create a new one.",
+      zh: "reject_stage 只会按当前已绑定的阶段、宿主机与目录重跑，不会更换项目或模板。原配置正确且未达自动打回硬上限时再打回（传 stageId、targetStageId、expectedRunId、reason）；已达上限请交由人工处理；项目或模板有误请勿打回，应关闭本任务后重建。",
+      en: "reject_stage only reruns the currently bound stage, host, and directory; it does not change the project or template. Send back only when the original configuration is right and the automatic send-back hard limit has not been reached (pass stageId, targetStageId, expectedRunId, reason); once the limit is reached, leave it to a human. If the project or template is wrong, do not send back; close this task and create a new one.",
     },
   },
   "workflow.stage_env_missing": {
@@ -72,7 +72,18 @@ export const workflowErrors = {
   "workflow.reject_context_stale": { zh: "代理的对账状态已变化，请根据当前状态重新决定是否打回。", en: "The Agent's verification status changed. Check the current state before deciding whether to send it back." },
   "workflow.run_ended": { zh: "这次运行已经结束。", en: "This run has already ended." },
   "workflow.reject_reason_too_long": { zh: "打回原因太长。", en: "Send-back reason is too long." },
-  "workflow.auto_reject_limit": { zh: "自动打回已达硬上限，任务已交给人工。当前令牌已失效。", en: "Automatic send-backs have reached the hard limit; the task is handed to a human. The current token is revoked." },
+  "workflow.auto_reject_limit": {
+    zh: "自动打回已达硬上限，本次未打回，任务已交给人工。当前令牌已失效。",
+    en: "Automatic send-backs have reached the hard limit; no send-back was performed and the task is handed to a human. The current token is revoked.",
+  },
+  "workflow.auto_reject_limit_parked": {
+    zh: "自动打回已达硬上限，本次未打回，当前运行已暂停并交给人工处理。",
+    en: "Automatic send-backs have reached the hard limit; no send-back was performed. The current run is paused for human review.",
+  },
+  "workflow.auto_reject_limit_rejected": {
+    zh: "自动打回已达硬上限，本次未打回，原有状态未改变，请交由人工处理。",
+    en: "Automatic send-backs have reached the hard limit; no send-back was performed and existing state is unchanged. Leave the decision to a human.",
+  },
   "workflow.reject_count_reset_reason_invalid": { zh: "重置原因须为不超过 4000 字符的文字。", en: "The reset reason must be text of at most 4000 characters." },
   "workflow.reject_target_earlier_only": { zh: "只能打回到更早的阶段。", en: "You can only send back to an earlier stage." },
   "workflow.reject_target_required": { zh: "没有默认打回目标，必须指定更早的阶段。", en: "There is no default send-back target; specify an earlier stage." },

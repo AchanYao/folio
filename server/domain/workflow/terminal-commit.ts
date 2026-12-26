@@ -170,7 +170,7 @@ export class TerminalCommit {
 
   async wakeBlockedOutageDelivery(run: StageRunRow, collected: boolean): Promise<boolean> {
     const { store, bridge, host } = this.deps;
-    const claim = store.transaction((): { fresh: StageRunRow; blockedOutageAt: string } | null => {
+    const claim = store.transaction((): { fresh: StageRunRow; blockedOutageAt: string; turnGeneration: number } | null => {
       const current = store.runs.getStageRun(run.id);
       if (!current?.outage_delivery_blocked_at) return null;
       const blockedOutageAt = current.outage_delivery_blocked_at;
@@ -191,11 +191,11 @@ export class TerminalCommit {
         && current.paseo_agent_id,
       );
       return sendable
-        ? { fresh: { ...current, outage_delivery_blocked_at: null, updated_at: now }, blockedOutageAt }
+        ? { fresh: { ...current, outage_delivery_blocked_at: null, updated_at: now }, blockedOutageAt, turnGeneration: host.turnGenerationOf(current.id) }
         : null;
     });
     if (!claim) return false;
-    const { fresh, blockedOutageAt } = claim;
+    const { fresh, blockedOutageAt, turnGeneration } = claim;
     const connectionId = fresh.connection_id ?? "";
     const agentId = fresh.paseo_agent_id ?? "";
     try {
@@ -204,25 +204,56 @@ export class TerminalCommit {
         activeTurnBehavior: "steer",
       }, fresh.paseo_endpoint_generation ?? 0);
     } catch (error) {
-      if (host.stopped()) return true;
-      const latest = store.runs.getStageRun(fresh.id);
-      const latestTask = store.tasks.getTask(fresh.task_id);
-      if (!latest || !latestTask || latestTask.current_run_id !== latest.id || !OPEN_RUN_STATUS[latest.status]) return true;
+      const owned = this.recoveryStillOwned(
+        fresh.id,
+        agentId,
+        turnGeneration,
+        { running: true, awaiting_delivery: true, starting: true },
+        { allowHumanBlock: true },
+      );
+      if (!owned) return true;
       const detail = error instanceof Error ? redactSensitiveText(error.message, bridge.knownSecrets()) : "";
       host.activity(fresh.task_id, "outage_delivery_resume_failed",
         `宿主机通信已恢复，但自动唤醒原代理失败，已退回待交付收件箱供人工处理。${detail}`);
-      this.parkIdle(latest, collected);
+      this.parkIdle(owned.run, collected);
       return true;
     }
-    const latest = store.runs.getStageRun(fresh.id);
-    const latestTask = store.tasks.getTask(fresh.task_id);
-    if (host.stopped() || !latest || !latestTask || latestTask.current_run_id !== latest.id || !OPEN_RUN_STATUS[latest.status]) return true;
+    const owned = this.recoveryStillOwned(fresh.id, agentId, turnGeneration, { running: true, awaiting_delivery: true, starting: true });
+    if (!owned) return true;
     host.forgetAgentNote(connectionId, agentId);
-    host.advanceTurnGeneration(latest.id);
-    this.resumeRun(latest, false, false, false, { resetActiveClock: true });
-    host.follow(latest.id);
+    host.advanceTurnGeneration(owned.run.id);
+    this.resumeRun(owned.run, false, false, false, { resetActiveClock: true });
+    host.follow(owned.run.id);
     host.activity(fresh.task_id, "outage_delivery_resumed", "宿主机通信已恢复，已自动唤醒原代理核对状态并重试交付。");
     return true;
+  }
+
+  private recoveryStillOwned(
+    runId: string,
+    agentId: string,
+    expectedGeneration: number,
+    allowedStatuses: Readonly<Record<string, true>>,
+    options?: { allowHumanBlock?: boolean },
+  ): { run: StageRunRow; task: TaskRow } | null {
+    const { store, host } = this.deps;
+    if (host.stopped()) return null;
+    if (host.turnGenerationOf(runId) !== expectedGeneration) return null;
+    const latest = store.runs.getStageRun(runId);
+    const latestTask = latest ? store.tasks.getTask(latest.task_id) : null;
+    const connection = latest?.connection_id ? store.connections.getConnection(latest.connection_id) : null;
+    if (
+      !latest || !latestTask
+      || latestTask.current_run_id !== latest.id
+      || !allowedStatuses[latest.status]
+      || latest.auto_reject_parked === 1
+      || latest.external_session === 1
+      || (!options?.allowHumanBlock && host.humanBlockHeld(latestTask))
+      || latest.paseo_agent_id !== agentId
+      || !sameEndpoint(latest, connection)
+    ) {
+      return null;
+    }
+    return { run: latest, task: latestTask };
   }
 
   /** Cleanly park an interrupted run with an explicit, structured alert. */
@@ -234,29 +265,35 @@ export class TerminalCommit {
     const { store, host } = this.deps;
     const current = store.runs.getStageRun(run.id);
     const task = current ? store.tasks.getTask(current.task_id) : null;
-    if (!current || !task || task.current_run_id !== current.id || !OPEN_RUN_STATUS[current.status]) return;
+    if (!current || !task || task.current_run_id !== current.id || !OPEN_RUN_STATUS[current.status] || current.auto_reject_parked === 1) return;
     const serialized = JSON.stringify(info);
     if (current.status === "awaiting_delivery" && current.paseo_runtime_collected === 1 && current.runtime_interrupted_json === serialized) return;
-    this.clearOutageDeliveryBlock(current);
     const now = host.stamp();
-    host.untrack(current.id);
-    store.transaction(() => {
-      store.runs.updateStageRun(current.id, {
+    const parked = store.transaction(() => {
+      const fresh = store.runs.getStageRun(current.id);
+      const freshTask = fresh ? store.tasks.getTask(fresh.task_id) : null;
+      if (!fresh || !freshTask || freshTask.current_run_id !== fresh.id || !OPEN_RUN_STATUS[fresh.status] || fresh.auto_reject_parked === 1) return null;
+      if (fresh.status === "awaiting_delivery" && fresh.paseo_runtime_collected === 1 && fresh.runtime_interrupted_json === serialized) return null;
+      this.clearOutageDeliveryBlock(fresh);
+      store.runs.updateStageRun(fresh.id, {
         status: "awaiting_delivery",
-        error: current.status === "awaiting_delivery" ? current.error : null,
+        error: fresh.status === "awaiting_delivery" ? fresh.error : null,
         paseo_runtime_collected: 1,
         runtime_interrupted_json: serialized,
         updated_at: now,
       });
-      store.tasks.updateTask(current.task_id, {
+      store.tasks.updateTask(fresh.task_id, {
         workflow_state: "awaiting_delivery",
-        ...(host.humanBlockHeld(task) ? {} : { status: "in_progress" as const }),
+        ...(host.humanBlockHeld(freshTask) ? {} : { status: "in_progress" as const }),
         updated_at: now,
       });
-      host.activity(current.task_id, activityKind, runtimeInterruptedText(info));
-      reconcileInboxNotificationTasks(store, [current.task_id], { now });
+      host.activity(fresh.task_id, activityKind, runtimeInterruptedText(info));
+      reconcileInboxNotificationTasks(store, [fresh.task_id], { now });
+      return freshTask.project_id;
     });
-    host.scheduleSlotDrain(task.project_id);
+    if (!parked) return;
+    host.untrack(current.id);
+    host.scheduleSlotDrain(parked);
   }
 
   /**
@@ -268,7 +305,7 @@ export class TerminalCommit {
     const { store, bridge, host } = this.deps;
     const snapshotAt = agent.updatedAt;
     type Claim =
-      | { kind: "claimed"; fresh: StageRunRow; attempt: number }
+      | { kind: "claimed"; fresh: StageRunRow; attempt: number; turnGeneration: number }
       | { kind: "alert"; latest: StageRunRow | null; info: RuntimeInterruptedInfo }
       | { kind: "none" };
     const claim = store.transaction((): Claim => {
@@ -303,14 +340,19 @@ export class TerminalCommit {
         interrupted_resume_snapshot_at: snapshotAt,
         updated_at: now,
       });
-      return { kind: "claimed", fresh: { ...current, interrupted_resume_count: attempt, interrupted_resume_snapshot_at: snapshotAt }, attempt };
+      return {
+        kind: "claimed",
+        fresh: { ...current, interrupted_resume_count: attempt, interrupted_resume_snapshot_at: snapshotAt },
+        attempt,
+        turnGeneration: host.turnGenerationOf(current.id),
+      };
     });
     if (claim.kind === "none") return;
     if (claim.kind === "alert") {
       if (claim.latest) this.parkInterrupted(claim.latest, claim.info);
       return;
     }
-    const { fresh, attempt } = claim;
+    const { fresh, attempt, turnGeneration } = claim;
     const connectionId = fresh.connection_id ?? "";
     const agentId = fresh.paseo_agent_id ?? "";
     try {
@@ -319,21 +361,24 @@ export class TerminalCommit {
         activeTurnBehavior: "steer",
       }, fresh.paseo_endpoint_generation ?? 0);
     } catch (error) {
-      if (host.stopped()) return;
-      const latest = store.runs.getStageRun(fresh.id);
-      const latestTask = latest ? store.tasks.getTask(latest.task_id) : null;
-      if (!latest || !latestTask || latestTask.current_run_id !== latest.id || !OPEN_RUN_STATUS[latest.status]) return;
+      const owned = this.recoveryStillOwned(
+        fresh.id,
+        agentId,
+        turnGeneration,
+        { running: true, starting: true },
+        { allowHumanBlock: true },
+      );
+      if (!owned) return;
       const detail = redactSensitiveText(error instanceof Error ? error.message : "发送失败", bridge.knownSecrets()).slice(0, 160);
-      this.parkInterrupted(latest, interruptedInfo("resume_failed", null, detail, attempt, host.stamp()), "runtime_interrupted_resume_failed");
+      this.parkInterrupted(owned.run, interruptedInfo("resume_failed", null, detail, attempt, host.stamp()), "runtime_interrupted_resume_failed");
       return;
     }
-    const latest = store.runs.getStageRun(fresh.id);
-    const latestTask = latest ? store.tasks.getTask(latest.task_id) : null;
-    if (host.stopped() || !latest || !latestTask || latestTask.current_run_id !== latest.id || !OPEN_RUN_STATUS[latest.status]) return;
+    const owned = this.recoveryStillOwned(fresh.id, agentId, turnGeneration, { running: true, starting: true });
+    if (!owned) return;
     host.forgetAgentNote(connectionId, agentId);
-    host.advanceTurnGeneration(latest.id);
-    this.resumeRun(latest, false, false, false, { resetActiveClock: true });
-    host.follow(latest.id);
+    host.advanceTurnGeneration(owned.run.id);
+    this.resumeRun(owned.run, false, false, false, { resetActiveClock: true });
+    host.follow(owned.run.id);
     host.activity(fresh.task_id, "runtime_interrupted_resumed",
       `运行中回合曾因宿主机重启或进程回收中断，已自动发送续跑指令（第 ${attempt}/${MAX_INTERRUPTED_RESUMES} 次）并恢复跟踪。`);
   }
@@ -442,51 +487,60 @@ export class TerminalCommit {
 
   parkIdle(run: StageRunRow, collected = false): void {
     const { store, host } = this.deps;
-    this.clearOutageDeliveryBlock(run);
-    const alreadyParked = run.status === "awaiting_delivery" && !run.paseo_unreachable_at;
-    if (alreadyParked && (!collected || run.paseo_runtime_collected)) return;
     const now = host.stamp();
-    const task = store.tasks.getTask(run.task_id);
-    host.untrack(run.id);
-    store.transaction(() => {
-      store.runs.updateStageRun(run.id, { status: "awaiting_delivery", error: run.status === "awaiting_delivery" ? run.error : null,
+    const parked = store.transaction((): { projectId: string; wasParked: boolean } | null => {
+      const current = store.runs.getStageRun(run.id);
+      const task = current ? store.tasks.getTask(current.task_id) : null;
+      if (!current || !task || task.current_run_id !== current.id || !OPEN_RUN_STATUS[current.status] || current.auto_reject_parked === 1) return null;
+      this.clearOutageDeliveryBlock(current);
+      const alreadyParked = current.status === "awaiting_delivery" && !current.paseo_unreachable_at;
+      if (alreadyParked && (!collected || current.paseo_runtime_collected)) return null;
+      store.runs.updateStageRun(current.id, { status: "awaiting_delivery", error: current.status === "awaiting_delivery" ? current.error : null,
         ...(collected ? { paseo_runtime_collected: 1 } : {}), updated_at: now });
-      store.tasks.updateTask(run.task_id, { workflow_state: "awaiting_delivery", ...(task && !host.humanBlockHeld(task) ? { status: "in_progress" as const } : {}), updated_at: now });
-      if (collected && !run.paseo_runtime_collected) {
-        host.activity(run.task_id, "paseo_runtime_collected", "远端代理进程已闲置回收，原会话保留。可在 Paseo 继续对话，或在 Folio 里通过或打回。");
+      store.tasks.updateTask(current.task_id, { workflow_state: "awaiting_delivery", ...(!host.humanBlockHeld(task) ? { status: "in_progress" as const } : {}), updated_at: now });
+      if (collected && !current.paseo_runtime_collected) {
+        host.activity(current.task_id, "paseo_runtime_collected", "远端代理进程已闲置回收，原会话保留。可在 Paseo 继续对话，或在 Folio 里通过或打回。");
       } else if (!collected) {
-        host.activity(run.task_id, "awaiting_delivery", "代理已停下，但没有调用交付。可以在 Paseo 里继续对话，或在 Folio 里通过或打回。");
+        host.activity(current.task_id, "awaiting_delivery", "代理已停下，但没有调用交付。可以在 Paseo 里继续对话，或在 Folio 里通过或打回。");
       }
-      reconcileInboxNotificationTasks(store, [run.task_id], { now });
+      reconcileInboxNotificationTasks(store, [current.task_id], { now });
+      return { projectId: task.project_id, wasParked: alreadyParked };
     });
-    if (task && !alreadyParked) host.scheduleSlotDrain(task.project_id);
+    if (!parked) return;
+    host.untrack(run.id);
+    if (!parked.wasParked) host.scheduleSlotDrain(parked.projectId);
   }
 
   parkExecutionError(run: StageRunRow, error: string): void {
     const { store, bridge, host } = this.deps;
-    this.clearOutageDeliveryBlock(run);
     const safe = redactSensitiveText(error, bridge.knownSecrets());
-    if (run.status === "awaiting_delivery" && run.error === safe) return;
     const now = host.stamp();
-    const task = store.tasks.getTask(run.task_id);
-    if (!task || task.current_run_id !== run.id) return;
-    host.untrack(run.id);
-    store.transaction(() => {
-      store.runs.updateStageRun(run.id, { status: "awaiting_delivery", error: safe, updated_at: now });
+    const projectId = store.transaction(() => {
+      const current = store.runs.getStageRun(run.id);
+      const task = current ? store.tasks.getTask(current.task_id) : null;
+      if (!current || !task || task.current_run_id !== current.id || !OPEN_RUN_STATUS[current.status] || current.auto_reject_parked === 1) return null;
+      this.clearOutageDeliveryBlock(current);
+      if (current.status === "awaiting_delivery" && current.error === safe) return null;
+      store.runs.updateStageRun(current.id, { status: "awaiting_delivery", error: safe, updated_at: now });
       store.tasks.updateTask(task.id, { workflow_state: "awaiting_delivery", ...(host.humanBlockHeld(task) ? {} : { status: "in_progress" as const }), updated_at: now });
       host.activity(task.id, "execution_error", safe);
       reconcileInboxNotificationTasks(store, [task.id], { now });
+      return task.project_id;
     });
-    host.scheduleSlotDrain(task.project_id);
+    if (!projectId) return;
+    host.untrack(run.id);
+    host.scheduleSlotDrain(projectId);
   }
 
   parkPermission(run: StageRunRow, message: string): void {
     const { store, bridge, host } = this.deps;
-    this.clearOutageDeliveryBlock(run);
     const safe = redactSensitiveText(message, bridge.knownSecrets());
     const now = host.stamp();
     store.transaction(() => {
-      const task = store.tasks.getTask(run.task_id);
+      const current = store.runs.getStageRun(run.id);
+      const task = current ? store.tasks.getTask(current.task_id) : null;
+      if (!current || !task || task.current_run_id !== current.id || !OPEN_RUN_STATUS[current.status] || current.auto_reject_parked === 1) return;
+      this.clearOutageDeliveryBlock(current);
       // 记在改 workflow_state 之前。之后 resumeRun 只能靠这条记录分辨人工受阻和纯权限阻塞。
       if (
         task

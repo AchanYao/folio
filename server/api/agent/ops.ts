@@ -103,8 +103,11 @@ function buildStageContext(
   const stages = store.workflow.listTaskStages(task.id);
   const hasAgentPerm = (perm: import("@shared/token-permissions.js").TokenPermission) =>
     actor.kind !== "agent" || actor.permissionSet.has(perm);
+  const workflowDone = task.status === "done" || task.workflow_state === "completed";
+  const rejectLimitReached = !workflowDone && task.auto_reject_count >= rejectHardLimit(task.max_rejects);
   const canReject = stage != null
     && stages.some(({ position, allow_agent_dispatch }) => position < stage.position && allow_agent_dispatch !== 1)
+    && !rejectLimitReached
     && hasAgentPerm("workflow:write");
   const defaultReject = stage?.default_reject_position != null
     ? stages.find(({ position, allow_agent_dispatch }) => position === stage.default_reject_position && position < stage.position && allow_agent_dispatch !== 1)
@@ -158,13 +161,15 @@ function buildStageContext(
     : inject
       ? "When finished, call deliver_stage with a delivery summary. Omit stageRunId or use this run's ID, never an old run ID. Only the current open run can be delivered. Human-only stages require authorization."
       : "Writing a delivery summary in your reply does not deliver this stage or advance the workflow. Call deliver_stage with the current taskId and stageRunId, or stop without claiming delivery.";
-  const rejectGuidance = !inject
-    ? canReject
-      ? "Call reject_stage with the current stageId, targetStageId, expectedRunId, and a reason, or leave the blocker for a human in Folio."
-      : "There is no earlier stage to send this task back to."
-    : canReject
-      ? `With a stage token, call reject_stage with a reason to send work back to an earlier stage only. ${defaultReject ? `Omitting targetStageId sends the task back to "${defaultReject.name}".` : "Supply targetStageId."} Once the hard limit is reached, further automatic send-backs are blocked and handed to a human. Admins must supply the current stageId and expectedRunId.`
-      : "A stage token cannot send this task back because there is no earlier stage.";
+  const rejectGuidance = rejectLimitReached
+    ? "Automatic send-backs have reached the hard limit. Leave the decision to a human."
+    : !inject
+      ? canReject
+        ? "Call reject_stage with the current stageId, targetStageId, expectedRunId, and a reason, or leave the blocker for a human in Folio."
+        : "There is no earlier stage to send this task back to."
+      : canReject
+        ? `With a stage token, call reject_stage with a reason to send work back to an earlier stage only. ${defaultReject ? `Omitting targetStageId sends the task back to "${defaultReject.name}".` : "Supply targetStageId."} Once the hard limit is reached, further automatic send-backs are blocked and handed to a human. Admins must supply the current stageId and expectedRunId.`
+        : "A stage token cannot send this task back because there is no earlier stage.";
   const editGuidance = canEditTask
     ? "Use the current stage token to call update_task and edit the task requirements. A reason is required and changes are recorded automatically."
     : stageAllowsEdit && !inject
