@@ -1,7 +1,7 @@
 {
   "name": "folio",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Folio（案牍）：本机优先的人与多代理任务台",
   "type": "module",
   "engines": {
