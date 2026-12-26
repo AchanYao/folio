@@ -247,6 +247,7 @@ exports[`route contract > snapshots every human and agent method and path 1`] = 
     "POST /api/templates/import/preview",
     "POST /api/templates/seed-defaults",
     "POST /api/tokens",
+    "PUT /api/connections/order",
     "PUT /api/model-switch/config",
     "PUT /api/tasks/:id/acceptance-checks/:itemKey",
   ],

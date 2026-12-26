@@ -32,7 +32,7 @@ const removedMethods = [
   "clearModelCatalog",
 ] as const;
 
-function connection(id: string, createdAt: string): ConnectionRow {
+function connection(id: string, createdAt: string, sortOrder = 0): ConnectionRow {
   return {
     id,
     name: id,
@@ -44,6 +44,7 @@ function connection(id: string, createdAt: string): ConnectionRow {
     system_prompt: "",
     server_id: "srv_old",
     endpoint_generation: 0,
+    sort_order: sortOrder,
     created_at: createdAt,
     updated_at: createdAt,
   };
@@ -86,8 +87,8 @@ it("keeps connections and observations on ConnectionsStore, including the FolioS
   const direct = new ConnectionsStore(mounted.desk.db);
   for (const name of removedMethods) expect(name in mounted.desk).toBe(false);
 
-  const older = connection("con_older", "2026-01-01T00:00:00.000Z");
-  const newer = connection("con_newer", "2026-01-01T00:00:01.000Z");
+  const older = connection("con_older", "2026-01-01T00:00:00.000Z", 0);
+  const newer = connection("con_newer", "2026-01-01T00:00:01.000Z", 1);
   direct.insertConnection(older);
   mounted.connections.insertConnection(newer);
   expect(direct.listConnections()).toEqual([older, newer]);

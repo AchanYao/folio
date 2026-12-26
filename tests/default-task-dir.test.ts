@@ -75,7 +75,7 @@ describe("ensureDefaultTaskDirectory", () => {
   it("reuses an existing tasks directory via addProject and fails safely when it is not a directory", async () => {
     const existing = daemon({
       create: [{ directoryPath: "~/.folio/tasks", project: null, error: "exists", errorCode: "directory_exists" }],
-      add: { project: { projectId: "prj_tasks", projectRootPath: "/real/home/.folio/tasks", projectCustomName: null }, error: null, errorCode: null },
+      add: { project: { projectId: "prj_tasks", projectRootPath: "/real/home/.folio/tasks", projectKind: "directory", projectCustomName: null }, error: null, errorCode: null },
     });
     await expect(ensureDefaultTaskDirectory(existing.client)).resolves.toBe("/real/home/.folio/tasks");
     expect(existing.calls).toEqual([
@@ -86,10 +86,30 @@ describe("ensureDefaultTaskDirectory", () => {
 
     const existingCustom = daemon({
       create: [{ directoryPath: "~/.folio/tasks", project: null, error: "exists", errorCode: "directory_exists" }],
-      add: { project: { projectId: "prj_tasks", projectRootPath: "/real/tasks", projectCustomName: "My Tasks" }, error: null, errorCode: null },
+      add: { project: { projectId: "prj_tasks", projectRootPath: "/real/tasks", projectKind: "directory", projectCustomName: "My Tasks" }, error: null, errorCode: null },
     });
     await expect(ensureDefaultTaskDirectory(existingCustom.client)).resolves.toBe("/real/tasks");
     expect(existingCustom.calls.some((call) => call.method === "rename")).toBe(false);
+
+    const existingGit = daemon({
+      create: [{ directoryPath: "~/.folio/tasks", project: null, error: "exists", errorCode: "directory_exists" }],
+      add: { project: { projectId: "prj_tasks_git", projectRootPath: "/real/home/.folio/tasks", projectKind: "git", projectCustomName: null }, error: null, errorCode: null },
+    });
+    await expect(ensureDefaultTaskDirectory(existingGit.client)).resolves.toBeNull();
+    expect(existingGit.calls.some((call) => call.method === "rename")).toBe(false);
+
+    const existingMissingKind = daemon({
+      create: [{ directoryPath: "~/.folio/tasks", project: null, error: "exists", errorCode: "directory_exists" }],
+      add: { project: { projectId: "prj_tasks_unknown", projectRootPath: "/real/home/.folio/tasks", projectCustomName: null }, error: null, errorCode: null },
+    });
+    await expect(ensureDefaultTaskDirectory(existingMissingKind.client)).resolves.toBeNull();
+    expect(existingMissingKind.calls.some((call) => call.method === "rename")).toBe(false);
+
+    const createdGit = daemon({
+      create: [{ directoryPath: "/Users/u/.folio/tasks", project: { projectId: "prj_git", projectRootPath: "/Users/u/.folio/tasks", projectKind: "git", projectCustomName: null }, error: null, errorCode: null }],
+    });
+    await expect(ensureDefaultTaskDirectory(createdGit.client)).resolves.toBeNull();
+    expect(createdGit.calls.some((call) => call.method === "rename")).toBe(false);
 
     const notDirectory = daemon({
       create: [{ directoryPath: "~/.folio/tasks", project: null, error: "exists", errorCode: "directory_exists" }],

@@ -21,7 +21,8 @@ import { useInboxWorkspace } from "@/features/overview/use-inbox-workspace";
 import { ApiError, api } from "@/lib/api";
 import { isDispatchConfig } from "@/lib/dispatch-settings";
 import { isFreeSessionSettings } from "@/lib/free-session-settings";
-import { message } from "@/lib/messages";
+import { errorText } from "@/lib/labels";
+import { message, type DisplayText } from "@/lib/messages";
 import { LanguageProvider, useTranslator } from "@/lib/language";
 import { isSharePath, type View } from "@/lib/page-route";
 import { notifyStageTimeouts } from "@/lib/notifications";
@@ -149,6 +150,55 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
   const taskTypeResource = useResource<TaskTypeDto>("/api/task-types", "taskTypes", revision + taskTypesTick, onExpired, true, false);
   const inboxResource = useResource<InboxItemDto>("/api/inbox", "items", revision + inboxTick, onExpired, true, sharedPollMs);
   const connectionResource = useResource<ConnectionDto>(connectionsPath, "connections", revision + connectionsTick, onExpired, true, connectionsPollMs);
+  const connectionResourceRef = useRef(connectionResource);
+  connectionResourceRef.current = connectionResource;
+  const needsFullConnectionsRef = useRef(needsFullConnections);
+  needsFullConnectionsRef.current = needsFullConnections;
+  const hostOrderLockRef = useRef(false);
+  const [hostOrderPending, setHostOrderPending] = useState(false);
+  const [hostOrderError, setHostOrderError] = useState<DisplayText | null>(null);
+  const clearHostOrderError = useCallback(() => setHostOrderError(null), []);
+  const reorderConnections = useCallback(async (nextIds: string[]): Promise<{ ok: true } | { ok: false; busy?: boolean; error?: DisplayText }> => {
+    if (hostOrderLockRef.current) return { ok: false, busy: true };
+    hostOrderLockRef.current = true;
+    setHostOrderPending(true);
+    setHostOrderError(null);
+    const startReadSeq = connectionResourceRef.current.getReadSeq();
+    try {
+      const response = await api.request<{ connections: ConnectionDto[] }>("/api/connections/order", {
+        method: "PUT",
+        body: JSON.stringify({ connectionIds: nextIds }),
+      });
+      connectionResourceRef.current.applyMutation((current) => {
+        const readAdvanced = connectionResourceRef.current.getReadSeq() > startReadSeq;
+        if (readAdvanced) {
+          const confirmedIds = new Set(response.connections.map((item) => item.id));
+          const sameMembers = current.length === confirmedIds.size && current.every((item) => confirmedIds.has(item.id));
+          // Keep the newer GET's membership intact (including an empty list) when hosts changed concurrently.
+          if (!sameMembers) return current;
+        }
+        if (needsFullConnectionsRef.current) return response.connections;
+        const existingById = new Map(current.map((item) => [item.id, item]));
+        return response.connections.map((item) => existingById.get(item.id) ?? item);
+      });
+      setHostOrderError(null);
+      notify(message("hostOrderSaved"));
+      return { ok: true };
+    } catch (err: unknown) {
+      const text = errorText(err);
+      if (err instanceof ApiError && err.status === 401) {
+        onExpired();
+        return { ok: false, error: text };
+      }
+      setHostOrderError(text);
+      connectionResourceRef.current.applyMutation((current) => current);
+      if (viewRef.current !== "agents") notify(text);
+      return { ok: false, error: text };
+    } finally {
+      hostOrderLockRef.current = false;
+      setHostOrderPending(false);
+    }
+  }, [onExpired]);
   const tokenResource = useResource<TokenDto>("/api/tokens", "tokens", revision, onExpired, view === "agents", false);
   const { data: projects } = projectResource;
   const { data: taskTypes } = taskTypeResource;
@@ -521,7 +571,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
         />
       ) : null}
       {view === "insights" ? <Insights projects={projects} revision={revision} onOpenProject={board.openProjectOnBoard} onExpired={onExpired} /> : null}
-      {view === "agents" ? <Agents connections={connections} tokens={tokens} projects={projects} fineGrainedTokens={meta.capabilities?.fineGrainedTokens === 1} onChange={() => setRevision((value) => value + 1)} onOpenTask={board.openTask} onboarding={guide.host} /> : null}
+      {view === "agents" ? <Agents connections={connections} tokens={tokens} projects={projects} fineGrainedTokens={meta.capabilities?.fineGrainedTokens === 1} hostOrderPending={hostOrderPending} hostOrderError={hostOrderError} onClearHostOrderError={clearHostOrderError} onReorderConnections={reorderConnections} onChange={() => setRevision((value) => value + 1)} onOpenTask={board.openTask} onboarding={guide.host} /> : null}
       {view === "modelSwitch" ? <ModelSwitch connections={connections} /> : null}
       {view === "templates" ? <Templates connections={connections} onChanged={(deletedTemplateId) => {
           if (deletedTemplateId) templateResource.applyMutation((current) => current.filter((item) => item.id !== deletedTemplateId));

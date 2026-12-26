@@ -98,7 +98,7 @@ export const settingsMessages = messageCatalog({
   dispatchOn: ["开启", "On"],
   dispatchOff: ["关闭", "Off"],
   dispatchDefaultHost: ["默认宿主机", "Default host"],
-  dispatchDefaultHostHint: ["不指定时自动探测可用宿主机。", "When unset, an available host is detected automatically."],
+  dispatchDefaultHostHint: ["不指定时优先匹配触发来源宿主机，否则按宿主机页排序优先选择在线宿主机。", "When unset, prefers the triggering source host; otherwise prefers available online hosts in the Hosts page order."],
   dispatchAutoDetect: ["自动探测", "Auto-detect"],
   dispatchCwd: ["默认工作目录", "Default working directory"],
   dispatchCwdHint: ["仅用于默认项目任务分发代理的工作目录，可留空；项目直接执行请在对应项目配置默认目录。", "Working directory for the default-project task dispatcher only; may be left empty. Configure a project's default directory for that project's direct runs."],

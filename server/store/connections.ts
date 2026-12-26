@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import type { ModelCatalogProvider, ModelCatalogSnapshot, PaseoAgentProfileSummary } from "@shared/dto/connection.js";
+import { httpError } from "../errors.js";
 
 export type ConnectionRow = {
   id: string;
@@ -12,6 +13,7 @@ export type ConnectionRow = {
   system_prompt: string;
   server_id: string | null;
   endpoint_generation: number;
+  sort_order: number;
   created_at: string;
   updated_at: string;
 };
@@ -37,32 +39,66 @@ export class ConnectionsStore {
   ) {}
 
   listConnections(): ConnectionRow[] {
-    return this.db.prepare("SELECT * FROM connections ORDER BY created_at ASC").all() as ConnectionRow[];
+    return this.db.prepare("SELECT * FROM connections ORDER BY sort_order ASC, created_at ASC, id ASC").all() as ConnectionRow[];
   }
 
   getConnection(id: string): ConnectionRow | null {
     return (this.db.prepare("SELECT * FROM connections WHERE id = ?").get(id) as ConnectionRow | undefined) ?? null;
   }
 
-  insertConnection(row: ConnectionRow): void {
-    this.db
-      .prepare(
-        "INSERT INTO connections(id, name, url, transport, relay_security, watch_enabled, inject_folio_mcp, system_prompt, server_id, endpoint_generation, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      )
-      .run(
-        row.id,
-        row.name,
-        row.url,
-        row.transport,
-        row.relay_security,
-        row.watch_enabled,
-        row.inject_folio_mcp,
-        row.system_prompt,
-        row.server_id,
-        row.endpoint_generation,
-        row.created_at,
-        row.updated_at,
-      );
+  insertConnection(row: Omit<ConnectionRow, "sort_order"> & { sort_order?: number }): void {
+    const insert = () => {
+      const sortOrder = row.sort_order
+        ?? (this.db.prepare("SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order FROM connections").get() as { next_order: number }).next_order;
+      this.db
+        .prepare(
+          "INSERT INTO connections(id, name, url, transport, relay_security, watch_enabled, inject_folio_mcp, system_prompt, server_id, endpoint_generation, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .run(
+          row.id,
+          row.name,
+          row.url,
+          row.transport,
+          row.relay_security,
+          row.watch_enabled,
+          row.inject_folio_mcp,
+          row.system_prompt,
+          row.server_id,
+          row.endpoint_generation,
+          sortOrder,
+          row.created_at,
+          row.updated_at,
+        );
+    };
+    if (row.sort_order === undefined) this.db.transaction(insert).immediate();
+    else insert();
+  }
+
+  reorderConnections(connectionIds: readonly string[], updatedAt: string): ConnectionRow[] {
+    if (!Array.isArray(connectionIds)) {
+      throw httpError(400, "bad_field", "connection.reorder_invalid");
+    }
+    const seen = new Set<string>();
+    for (const id of connectionIds) {
+      if (typeof id !== "string" || id.length === 0 || id.trim() !== id || seen.has(id)) {
+        throw httpError(400, "bad_field", "connection.reorder_invalid");
+      }
+      seen.add(id);
+    }
+    return this.db.transaction(() => {
+      const current = this.listConnections();
+      if (connectionIds.length !== current.length || !current.every((row) => seen.has(row.id))) {
+        throw httpError(409, "conflict", "connection.reorder_stale");
+      }
+      const byId = new Map(current.map((row) => [row.id, row]));
+      const update = this.db.prepare("UPDATE connections SET sort_order = ?, updated_at = ? WHERE id = ?");
+      connectionIds.forEach((id, index) => {
+        if (byId.get(id)!.sort_order !== index) {
+          update.run(index, updatedAt, id);
+        }
+      });
+      return this.listConnections();
+    }).immediate();
   }
 
   updateConnection(

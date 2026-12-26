@@ -62,16 +62,25 @@ describe("zero-config default task directory resolution", () => {
     expect(desk.store.workflow.listTaskStages(created.taskId)[0]).toMatchObject({ connection_id: hostB, cwd: TASKS_DIR });
     expect(session.defaultTaskDirectoryCalls).toBe(4);
 
-    // Next start finds the existing ~/.folio/tasks project and performs no write RPC.
+    // Next start tries higher-ranked hostA first (one ensure attempt, returning null) before reusing hostB's existing ~/.folio/tasks.
     session.catalogResults.push(
       catalog("model-a", [GIT_OCEAN]),
       catalog("model-b", [{ id: "p_tasks", name: "folio-task", rootPath: TASKS_DIR, kind: "directory" }]),
     );
-    const repeated = await createAndStart(desk, auth, "复用已有 tasks");
+    const repeated = await createAndStart(desk, auth, "顺延复用已有 tasks");
     expect((await repeated.start).status).toBe(200);
     expect(desk.store.workflow.listTaskStages(repeated.taskId)[0]).toMatchObject({ connection_id: hostB, cwd: TASKS_DIR });
-    expect(session.defaultTaskDirectoryCalls).toBe(4);
+    expect(session.defaultTaskDirectoryCalls).toBe(5);
     expect(desk.store.tasks.getProject(DEFAULT_PROJECT_ID)).toMatchObject({ default_connection_id: null, default_cwd: "" });
+
+    // Once the higher-ranked host itself has ~/.folio/tasks, it is picked directly with no write RPC.
+    session.catalogResults.push(
+      catalog("model-a", [{ id: "p_tasks_a", name: "folio-task", rootPath: TASKS_DIR, kind: "directory" }]),
+    );
+    const directReuse = await createAndStart(desk, auth, "复用排前宿主机的已有 tasks");
+    expect((await directReuse.start).status).toBe(200);
+    expect(desk.store.workflow.listTaskStages(directReuse.taskId)[0]).toMatchObject({ connection_id: hostA, cwd: TASKS_DIR });
+    expect(session.defaultTaskDirectoryCalls).toBe(5);
     expect(hostA).not.toBe(hostB);
   });
 

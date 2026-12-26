@@ -278,94 +278,130 @@ export async function resolveTaskEnv(
         const hostProfiles = fresh?.profiles ?? fetchedItem?.profiles;
         return explicitModels.length > 0 ? explicitModels : resolveAutoModelCandidates(hostProfiles, hostCatalog);
       };
-      let preferredFallback: ResolvedTaskEnv | null = null;
+      let preferredFallback: { env: ResolvedTaskEnv; probed: HostEnvProbe } | null = null;
       let remaining = online;
-      if (preferredLiveId) {
+      if (preferredLiveId && bridge.isLive(preferredLiveId)) {
         const probed = await fetchHostEnvProbe(store, bridge, preferredLiveId, explicitModels);
-        if (isProbeCurrent(store, preferredLiveId, probed)) {
+        if (isHostCurrentAndLive(store, bridge, preferredLiveId, probed)) {
           const preferredCwd = await resolveSingleHostCwd(store, bridge, preferredLiveId, project, probed.projects, probed.generation);
-          if (isProbeCurrent(store, preferredLiveId, probed)) {
+          if (isHostCurrentAndLive(store, bridge, preferredLiveId, probed)) {
             const preferredCandidates = resolveHostCandidates(preferredLiveId, probed.fetched);
-            if (preferredCwd && preferredCandidates.length > 0) {
-              return { connectionId: preferredLiveId, cwd: preferredCwd, candidates: preferredCandidates, endpointGeneration: probed.generation, cwdSource: "auto" };
-            }
-            preferredFallback = { connectionId: preferredLiveId, cwd: preferredCwd || null, candidates: preferredCandidates, endpointGeneration: probed.generation, cwdSource: "auto" };
+            const preferredEnv: ResolvedTaskEnv = {
+              connectionId: preferredLiveId,
+              cwd: preferredCwd || null,
+              candidates: preferredCandidates,
+              endpointGeneration: probed.generation,
+              cwdSource: "auto",
+            };
+            if (preferredCwd && preferredCandidates.length > 0) return preferredEnv;
+            preferredFallback = { env: preferredEnv, probed };
           }
         }
         remaining = online.filter((conn) => conn.id !== preferredLiveId);
       }
-      if (remaining.length === 0 && preferredFallback) {
-        return preferredFallback;
+      if (remaining.length === 0 && preferredFallback && isHostCurrentAndLive(store, bridge, preferredFallback.env.connectionId, preferredFallback.probed)) {
+        return preferredFallback.env;
       }
       const probedHosts = new Map<string, HostEnvProbe>();
-      let chosen: { id: string; cwd: string | null; probed: HostEnvProbe } | null = null;
-      for (const connection of remaining) {
+      const ensuredSpecialCwdByHost = new Map<string, string>();
+
+      // Phase 1: probe online hosts in sort_order, checking or creating each host's
+      // dedicated ~/.folio/tasks directory before advancing so a lower-ranked host
+      // with an older directory cannot preempt a higher-ranked host.
+      for (let index = 0; index < remaining.length; index += 1) {
+        const connection = remaining[index]!;
+        if (!bridge.isLive(connection.id)) continue;
         const probed = await fetchHostEnvProbe(store, bridge, connection.id, explicitModels);
         probedHosts.set(connection.id, probed);
-        if (!isProbeCurrent(store, connection.id, probed)) continue;
-        const special = specialHostDirectory(probed.projects, project);
-        if (special) {
-          chosen = { id: connection.id, cwd: special.rootPath, probed };
-          break;
-        }
-      }
-      if (!chosen && typeof bridge.ensureDefaultTaskDirectory === "function") {
-        for (const connection of remaining) {
-          const probed = probedHosts.get(connection.id);
-          if (!probed || !isProbeCurrent(store, connection.id, probed)) continue;
-          let ensured: string | null;
+        if (!isHostCurrentAndLive(store, bridge, connection.id, probed)) continue;
+        let specialCwd = specialHostDirectory(probed.projects, project)?.rootPath ?? null;
+        if (!specialCwd && typeof bridge.ensureDefaultTaskDirectory === "function") {
           try {
-            ensured = await bridge.ensureDefaultTaskDirectory(connection.id);
+            const ensured = await bridge.ensureDefaultTaskDirectory(connection.id);
+            if (!isHostCurrentAndLive(store, bridge, connection.id, probed)) continue;
+            specialCwd = safeEnsuredDirectory(ensured, probed.projects);
           } catch {
-            ensured = null;
+            if (!isHostCurrentAndLive(store, bridge, connection.id, probed)) continue;
+            specialCwd = null;
           }
-          if (!isProbeCurrent(store, connection.id, probed)) continue;
-          if (ensured && ensured.trim()) {
-            chosen = { id: connection.id, cwd: ensured.trim(), probed };
-            break;
+        }
+        if (specialCwd) {
+          ensuredSpecialCwdByHost.set(connection.id, specialCwd);
+          const candidates = resolveHostCandidates(connection.id, probed.fetched);
+          if (candidates.length > 0 && isHostCurrentAndLive(store, bridge, connection.id, probed)) {
+            // Before returning a lower-ranked dedicated host, check whether any
+            // higher-ranked already-probed dedicated host got fresh models meanwhile.
+            for (let earlierIndex = 0; earlierIndex < index; earlierIndex += 1) {
+              const earlier = remaining[earlierIndex]!;
+              const earlierCwd = ensuredSpecialCwdByHost.get(earlier.id);
+              const earlierProbe = probedHosts.get(earlier.id);
+              if (!earlierCwd || !earlierProbe || !isHostCurrentAndLive(store, bridge, earlier.id, earlierProbe)) continue;
+              const earlierCandidates = resolveHostCandidates(earlier.id, earlierProbe.fetched);
+              if (earlierCandidates.length > 0) {
+                return {
+                  connectionId: earlier.id,
+                  cwd: earlierCwd,
+                  candidates: earlierCandidates,
+                  endpointGeneration: earlierProbe.generation,
+                  cwdSource: "auto",
+                };
+              }
+            }
+            return {
+              connectionId: connection.id,
+              cwd: specialCwd,
+              candidates,
+              endpointGeneration: probed.generation,
+              cwdSource: "auto",
+            };
           }
         }
       }
-      if (!chosen) {
-        let best: { id: string; cwd: string; tier: number; probed: HostEnvProbe } | null = null;
-        for (const connection of remaining) {
-          const probed = probedHosts.get(connection.id);
-          if (!probed || !isProbeCurrent(store, connection.id, probed)) continue;
-          const candidate = bestSafeDirectory(store, connection.id, probed.projects);
-          if (candidate && (!best || candidate.tier < best.tier)) {
-            best = { id: connection.id, cwd: candidate.cwd, tier: candidate.tier, probed };
+
+      // Phase 2: evaluate still-live, still-current probed hosts in sort_order,
+      // combining any newly ensured dedicated directory with refreshed models.
+      // Complete hosts win by tier (0 dedicated, 1-3 safe non-Git) then sort_order.
+      let bestComplete: { tier: number; env: ResolvedTaskEnv } | null = null;
+      const phase2Incomplete: ResolvedTaskEnv[] = [];
+      for (const connection of remaining) {
+        const probed = probedHosts.get(connection.id);
+        if (!probed || !isHostCurrentAndLive(store, bridge, connection.id, probed)) continue;
+        const dedicatedCwd = ensuredSpecialCwdByHost.get(connection.id) ?? specialHostDirectory(probed.projects, project)?.rootPath ?? null;
+        const dir = dedicatedCwd
+          ? { cwd: dedicatedCwd, tier: 0 }
+          : bestSafeDirectory(store, connection.id, probed.projects);
+        const candidates = resolveHostCandidates(connection.id, probed.fetched);
+        const env: ResolvedTaskEnv = {
+          connectionId: connection.id,
+          cwd: dir?.cwd ?? null,
+          candidates,
+          endpointGeneration: probed.generation,
+          cwdSource: "auto",
+        };
+        if (dir && candidates.length > 0) {
+          if (!bestComplete || dir.tier < bestComplete.tier) {
+            bestComplete = { tier: dir.tier, env };
           }
-        }
-        const firstCurrent = remaining.find((conn) => {
-          const probed = probedHosts.get(conn.id);
-          return Boolean(probed && isProbeCurrent(store, conn.id, probed));
-        });
-        if (best) {
-          chosen = { id: best.id, cwd: best.cwd, probed: best.probed };
-        } else if (firstCurrent) {
-          chosen = { id: firstCurrent.id, cwd: null, probed: probedHosts.get(firstCurrent.id)! };
         } else {
-          const fallbackHost = remaining[0];
-          const fallbackProbe = fallbackHost ? probedHosts.get(fallbackHost.id) : undefined;
-          return { connectionId: fallbackHost?.id ?? null, cwd: null, candidates: [], endpointGeneration: fallbackProbe?.generation ?? null, cwdSource: "auto" };
+          phase2Incomplete.push(env);
         }
       }
-      if (!isProbeCurrent(store, chosen.id, chosen.probed)) {
-        return { connectionId: chosen.id, cwd: null, candidates: [], endpointGeneration: chosen.probed.generation, cwdSource: "auto" };
+      if (bestComplete) return bestComplete.env;
+
+      const gaps = (item: ResolvedTaskEnv) => (item.cwd ? 0 : 1) + (item.candidates.length > 0 ? 0 : 1);
+      const validPreferred = preferredFallback && isHostCurrentAndLive(store, bridge, preferredFallback.env.connectionId, preferredFallback.probed)
+        ? [preferredFallback.env]
+        : [];
+      const allIncomplete = [...validPreferred, ...phase2Incomplete];
+      if (allIncomplete.length > 0) {
+        let best = allIncomplete[0]!;
+        for (let i = 1; i < allIncomplete.length; i += 1) {
+          const item = allIncomplete[i]!;
+          if (gaps(item) < gaps(best)) best = item;
+        }
+        return best;
       }
-      connectionId = chosen.id;
-      cwd = chosen.cwd;
-      fetched = chosen.probed.fetched;
-      const fresh = store.connections.getModelCatalog(connectionId);
-      catalog = fresh ?? fetched;
-      profiles = fresh?.profiles ?? fetched?.profiles;
-      const otherCandidates = explicitModels.length > 0 ? explicitModels : resolveAutoModelCandidates(profiles, catalog);
-      if (preferredFallback && (!cwd || otherCandidates.length === 0)) {
-        const gaps = (item: ResolvedTaskEnv) => (item.cwd ? 0 : 1) + (item.candidates.length > 0 ? 0 : 1);
-        const other: ResolvedTaskEnv = { connectionId, cwd: cwd || null, candidates: otherCandidates, endpointGeneration: chosen.probed.generation, cwdSource: "auto" };
-        return gaps(preferredFallback) < gaps(other) ? preferredFallback : other;
-      }
-      return { connectionId, cwd: cwd || null, candidates: otherCandidates, endpointGeneration: chosen.probed.generation, cwdSource: "auto" };
+      return { connectionId: null, cwd: null, candidates: explicitModels, endpointGeneration: null, cwdSource: "auto" };
     }
   }
   const candidates = explicitModels.length > 0 ? explicitModels : resolveAutoModelCandidates(profiles, catalog);
@@ -385,6 +421,24 @@ function currentGeneration(store: FolioStore, connectionId: string | null): numb
 
 function isProbeCurrent(store: FolioStore, connectionId: string, probe: HostEnvProbe): boolean {
   return !probe.endpointChanged && probe.generation !== null && currentGeneration(store, connectionId) === probe.generation;
+}
+
+function isHostCurrentAndLive(
+  store: FolioStore,
+  bridge: SetupTaskPaseoPort,
+  connectionId: string | null,
+  probe: HostEnvProbe,
+): boolean {
+  return Boolean(connectionId && bridge.isLive(connectionId) && isProbeCurrent(store, connectionId, probe));
+}
+
+function safeEnsuredDirectory(ensured: string | null, projects: readonly CatalogProject[]): string | null {
+  const trimmed = ensured?.trim() ?? "";
+  if (!trimmed || isTempWorktreePath(trimmed)) return null;
+  const key = catalogRootKey(trimmed);
+  const existing = projects.find((item) => catalogRootKey(item.rootPath) === key);
+  if (existing && !safeCatalogDirectory(existing)) return null;
+  return trimmed;
 }
 
 async function fetchHostEnvProbe(
@@ -434,10 +488,11 @@ async function resolveSingleHostCwd(
   if (bridge.isLive(connectionId) && typeof bridge.ensureDefaultTaskDirectory === "function") {
     try {
       const ensured = await bridge.ensureDefaultTaskDirectory(connectionId);
-      if (!stillCurrent()) return null;
-      if (ensured && ensured.trim()) return ensured.trim();
+      if (!stillCurrent() || !bridge.isLive(connectionId)) return null;
+      const safe = safeEnsuredDirectory(ensured, projects);
+      if (safe) return safe;
     } catch {
-      if (!stillCurrent()) return null;
+      if (!stillCurrent() || !bridge.isLive(connectionId)) return null;
       // fall through to non-Git safe directories
     }
   }

@@ -3,7 +3,6 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { SUGGESTED_DAEMON_URL, type ExplainedError, type TokenDto } from "@shared/dto/common";
 import type { ConnectionDto } from "@shared/dto/connection";
-import { isActiveFleetAgent } from "@shared/fleet-tree";
 import type { ProjectDto } from "@shared/dto/task";
 import { Button } from "@/components/ui/button";
 import { OnboardingHostBanner } from "@/components/onboarding-banner";
@@ -11,13 +10,14 @@ import { Dialog } from "@/components/ui/dialog";
 import { Disclosure } from "@/components/ui/disclosure";
 import { Field } from "@/components/ui/field";
 import { SessionFleetBoard } from "@/features/hosts/fleet-tree";
+import { HostList } from "@/features/hosts/host-list";
 import { effectiveTokenStatus, TokenSecretDialog, TokensPanel, type IssuedTokenResult } from "@/features/hosts/tokens-panel";
 import { api } from "@/lib/api";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
 import { formatWhen } from "@/lib/format";
 import { errorText } from "@/lib/labels";
 import { useLanguage, useTranslator } from "@/lib/language";
-import { display, message, type DisplayText, type MessageKey } from "@/lib/messages";
+import { display, message, type DisplayText } from "@/lib/messages";
 
 type Catalog = {
   providers: Array<{ id: string; label?: string; models: Array<{ id: string; label?: string }> }>;
@@ -26,11 +26,6 @@ type Catalog = {
 };
 
 type Run = (action: () => Promise<void>) => Promise<void>;
-
-const connectionLabels: Record<ConnectionDto["connection"], MessageKey> = {
-  idle: "hostNotConnected", connecting: "hostConnecting", connected: "hostConnected",
-  disconnected: "hostDisconnected", disposed: "hostDisposed", error: "hostConnectionFailed",
-};
 
 function connectionErrorText(error: ExplainedError): DisplayText {
   const full = ({ message, hint }: { message: string; hint?: string }) => hint ? `${message} ${hint}` : message;
@@ -42,6 +37,10 @@ export function Agents({
   tokens,
   projects = [],
   fineGrainedTokens = true,
+  hostOrderPending = false,
+  hostOrderError = null,
+  onClearHostOrderError,
+  onReorderConnections,
   onChange,
   onOpenTask,
   onboarding = null,
@@ -50,6 +49,10 @@ export function Agents({
   tokens: TokenDto[];
   projects?: readonly ProjectDto[];
   fineGrainedTokens?: boolean;
+  hostOrderPending?: boolean;
+  hostOrderError?: DisplayText | null;
+  onClearHostOrderError?: () => void;
+  onReorderConnections?: (connectionIds: string[]) => Promise<{ ok: true } | { ok: false; busy?: boolean; error?: DisplayText }>;
   onChange: () => void;
   onOpenTask?: (taskId: string) => void;
   onboarding?: { connected: boolean; onBack: () => void } | null;
@@ -60,15 +63,48 @@ export function Agents({
   const [tab, setTab] = useState<"hosts" | "tokens">("hosts");
   const [adding, setAdding] = useState(false);
   const [selected, setSelected] = useState(connections[0]?.id ?? "");
+  const [orderDraft, setOrderDraft] = useState<string[] | null>(null);
   const [error, setError] = useState<DisplayText | null>(null);
+  const shownError = error ?? (tab === "hosts" ? hostOrderError : null);
   const [issuedToken, setIssuedToken] = useState<IssuedTokenResult | null>(null);
   const op = usePending();
-  const busy = op.pending;
+  const busy = op.pending || hostOrderPending;
   const [creating, setCreating] = useState(false);
   const mainAction = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
-  const current = connections.find((item) => item.id === selected) ?? connections[0];
+  const mountedRef = useRef(true);
+  const orderedConnections = (() => {
+    if (!orderDraft) return connections;
+    const byId = new Map(connections.map((item) => [item.id, item]));
+    const ordered: ConnectionDto[] = [];
+    const placed = new Set<string>();
+    for (const hostId of orderDraft) {
+      const item = byId.get(hostId);
+      if (!item || placed.has(hostId)) continue;
+      ordered.push(item);
+      placed.add(hostId);
+    }
+    for (const item of connections) {
+      if (!placed.has(item.id)) ordered.push(item);
+    }
+    return ordered;
+  })();
+  const current = orderedConnections.find((item) => item.id === selected) ?? orderedConnections[0];
   const activeTokensCount = tokens.filter((token) => effectiveTokenStatus(token) === "active").length;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!hostOrderPending) setOrderDraft(null);
+  }, [connections, hostOrderPending]);
+
+  useEffect(() => {
+    if (!current) return;
+    if (selected !== current.id) setSelected(current.id);
+  }, [current, selected]);
 
   useLayoutEffect(() => {
     if (creating || !restoreFocus.current) return;
@@ -82,10 +118,12 @@ export function Agents({
     setAdding(false);
     setCreating(false);
     setError(null);
+    onClearHostOrderError?.();
   }
 
   function beginForm(next: boolean) {
     setError(null);
+    onClearHostOrderError?.();
     setCreating(next);
   }
 
@@ -96,12 +134,14 @@ export function Agents({
 
   function changeAdding(next: boolean) {
     setError(null);
+    onClearHostOrderError?.();
     setAdding(next);
   }
 
   async function run(action: () => Promise<void>) {
     if (!op.begin()) return;
     setError(null);
+    onClearHostOrderError?.();
     try {
       await action();
       onChange();
@@ -110,6 +150,20 @@ export function Agents({
       onChange();
     } finally {
       op.end();
+    }
+  }
+
+  async function handleReorder(nextIds: string[]) {
+    if (busy || !onReorderConnections) return;
+    if (current && selected !== current.id) setSelected(current.id);
+    setError(null);
+    onClearHostOrderError?.();
+    setOrderDraft(nextIds);
+    const result = await onReorderConnections(nextIds);
+    if (!mountedRef.current) return;
+    setOrderDraft(null);
+    if (!result.ok && !result.busy && result.error) {
+      setError(result.error);
     }
   }
 
@@ -125,29 +179,17 @@ export function Agents({
         <button type="button" role="tab" id={`${id}-hosts`} aria-controls={`${id}-host-panel`} aria-selected={tab === "hosts"} onClick={() => showTab("hosts")}>{t("hostsTab", connections.length)}</button>
         <button type="button" role="tab" id={`${id}-tokens`} aria-controls={`${id}-token-panel`} aria-selected={tab === "tokens"} onClick={() => showTab("tokens")}>{t("tokensTab", activeTokensCount)}</button>
       </div>
-      {error && !adding ? <p className="note bad" role="alert">{display(error, language)}</p> : null}
+      {shownError && !adding ? <p className="note bad" role="alert">{display(shownError, language)}</p> : null}
       {tab === "hosts" ? (
         <div key="hosts" className={current ? "view-entry master" : "view-entry"} role="tabpanel" id={`${id}-host-panel`} aria-labelledby={`${id}-hosts`}>
           {!current ? <div className="panel empty"><p>{t("noHosts")}</p></div> : <>
-          <section className="panel">
-            {connections.map((connection) => {
-              const active = connection.agents.filter(isActiveFleetAgent).length;
-              const fresh = connection.freshness === "live" ? "live" : connection.connection === "error" ? "error" : "stale";
-              return (
-                <button key={connection.id} type="button" className="row-link" data-active={connection.id === current?.id} onClick={() => setSelected(connection.id)}>
-                  <div className="chips">
-                    <span className="status-dot" data-kind={fresh} aria-hidden="true" />
-                    <strong>{connection.name}</strong>
-                    <span className="chip">{t(connection.transport === "relay" ? "relay" : "local")}</span>
-                    {connection.injectFolioMcp ? null : <span className="chip" data-kind="stale">{t("hostNotInjecting")}</span>}
-                    <span className="chip" data-kind={fresh}>{connection.retrying ? t("hostRetryAttempt", connection.retryAttempt) : t(connectionLabels[connection.connection])}</span>
-                  </div>
-                  <div className="tiny">{display(connection.placeText ?? connection.place, language)}</div>
-                  <div className="tiny">{t("hostSessionCounts", active, connection.agents.length)}</div>
-                </button>
-              );
-            })}
-          </section>
+          <HostList
+            connections={orderedConnections}
+            selectedId={current.id}
+            busy={busy}
+            onSelect={setSelected}
+            onReorder={(ids) => { void handleReorder(ids); }}
+          />
           <section className="panel">
             <ConnectionDetail key={current.id} connection={current} projects={projects} busy={busy} onRun={run} onDelete={() => setSelected("")} onRefresh={onChange} onOpenTask={onOpenTask} />
           </section>
@@ -169,36 +211,49 @@ export function Agents({
           />
         </div>
       )}
-      <Dialog open={adding} onOpenChange={(next) => { if (!busy) changeAdding(next); }} title={t("addHost")} className="hosts-dialog" onCloseAutoFocus={(event) => {
+      <Dialog open={adding} onOpenChange={(next) => { if (!op.pending) changeAdding(next); }} title={t("addHost")} className="hosts-dialog" onCloseAutoFocus={(event) => {
         event.preventDefault();
         mainAction.current?.focus();
       }}>
         {error && <p className="note bad" role="alert">{display(error, language)}</p>}
-        <ConnectionForm busy={busy} onCancel={() => changeAdding(false)} onCreate={(body) => run(async () => {
-          const { autoConnect, ...payload } = body;
-          const created = await api.request<{ connection: ConnectionDto }>("/api/connections", { method: "POST", body: JSON.stringify(payload) });
-          setSelected(created.connection.id);
-          setAdding(false);
-          notify(message("hostAdded"));
-          if (autoConnect) {
-            await api.request(`/api/connections/${created.connection.id}/watch`, { method: "POST", body: "{}" });
-          }
-        })} />
+        <ConnectionForm fieldsDisabled={op.pending} submitDisabled={busy} onCancel={() => changeAdding(false)} onCreate={(body) => {
+          if (busy) return;
+          void run(async () => {
+            const { autoConnect, ...payload } = body;
+            const created = await api.request<{ connection: ConnectionDto }>("/api/connections", { method: "POST", body: JSON.stringify(payload) });
+            setSelected(created.connection.id);
+            setAdding(false);
+            notify(message("hostAdded"));
+            if (autoConnect) {
+              await api.request(`/api/connections/${created.connection.id}/watch`, { method: "POST", body: "{}" });
+            }
+          });
+        }} />
       </Dialog>
       <TokenSecretDialog issued={issuedToken} onClose={() => setIssuedToken(null)} returnFocusRef={mainAction} />
     </div>
   );
 }
 
-function FormActions({ submit, onCancel }: { submit: string; onCancel: () => void }) {
+function FormActions({ submit, submitDisabled = false, onCancel }: { submit: string; submitDisabled?: boolean; onCancel: () => void }) {
   const t = useTranslator();
   return <div className="form-actions">
-    <Button type="submit">{submit}</Button>
+    <Button type="submit" disabled={submitDisabled}>{submit}</Button>
     <Button type="button" variant="ghost" onClick={onCancel}>{t("cancel")}</Button>
   </div>;
 }
 
-function ConnectionForm({ busy, onCancel, onCreate }: { busy: boolean; onCancel: () => void; onCreate: (body: { name: string; url: string; password?: string; autoConnect: boolean }) => void }) {
+function ConnectionForm({
+  fieldsDisabled,
+  submitDisabled,
+  onCancel,
+  onCreate,
+}: {
+  fieldsDisabled: boolean;
+  submitDisabled: boolean;
+  onCancel: () => void;
+  onCreate: (body: { name: string; url: string; password?: string; autoConnect: boolean }) => void;
+}) {
   const t = useTranslator();
   const [nameDraft, setNameDraft] = useState<string>();
   const name = nameDraft ?? t("hostDefaultName");
@@ -208,9 +263,10 @@ function ConnectionForm({ busy, onCancel, onCreate }: { busy: boolean; onCancel:
   return (
     <form className="form-grid" onSubmit={(event: FormEvent) => {
       event.preventDefault();
+      if (submitDisabled) return;
       onCreate({ name, url, password: password || undefined, autoConnect });
     }}>
-      <fieldset className="form-grid" disabled={busy}>
+      <fieldset className="form-grid" disabled={fieldsDisabled}>
         <Field label={t("name")}><input value={name} onChange={(event) => setNameDraft(event.target.value)} /></Field>
         <Field label={t("hostEndpoint")}>
           <textarea value={url} rows={3} onChange={(event) => setUrl(event.target.value)} placeholder={t("hostEndpointExample", SUGGESTED_DAEMON_URL)} />
@@ -220,7 +276,7 @@ function ConnectionForm({ busy, onCancel, onCreate }: { busy: boolean; onCancel:
           <input type="checkbox" checked={autoConnect} onChange={(event) => setAutoConnect(event.target.checked)} />
           {t("connectAfterAdding")}
         </label>
-        <FormActions submit={t("addHost")} onCancel={onCancel} />
+        <FormActions submit={t("addHost")} submitDisabled={submitDisabled} onCancel={onCancel} />
       </fieldset>
     </form>
   );

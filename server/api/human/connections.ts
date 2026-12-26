@@ -5,7 +5,7 @@ import { buildFleetForest, flattenFleetForest, isCriticalFleetAttention } from "
 import { newId } from "../../crypto.js";
 import { ExternalHttpError, HttpError, httpError } from "../../errors.js";
 import { text } from "../../http/validate.js";
-import { explainedErrorBody, LEGACY_LANGUAGE } from "../../i18n.js";
+import { explainedErrorBody, LEGACY_LANGUAGE, type RequestLanguage } from "../../i18n.js";
 import type { PaseoBridge } from "../../paseo/bridge.js";
 import { explainedToHttpError, readExplained } from "../../paseo/explain.js";
 import { resolveServerId } from "../../paseo/current-workspace.js";
@@ -116,6 +116,47 @@ function chosenPassword(
   return undefined;
 }
 
+function listConnectionViews(
+  opts: { bridge: PaseoBridge; store: FolioStore; paseoWebBaseUrl: string },
+  request: RequestLanguage | undefined,
+  options: { includeAgents: boolean; includeClosedAgents: boolean; includeModelCatalog: boolean },
+) {
+  // Snapshots ride the connection list so both pages share one read and never
+  // hit the host until someone explicitly fetches. Liveness stays on the view.
+  const connections = opts.bridge.view().map((connection) => {
+    const fleetSummary = buildConnectionFleetSummary(connection.agents);
+    const agents = options.includeAgents
+      ? withStageBindings(
+          opts.store,
+          opts.paseoWebBaseUrl,
+          connection.id,
+          options.includeClosedAgents ? connection.agents : connection.agents.filter((agent) => agent.status !== "closed"),
+        )
+      : [];
+    return {
+      ...connection,
+      agents,
+      fleetSummary,
+      modelCatalog: options.includeModelCatalog ? opts.store.connections.getModelCatalog(connection.id) : null,
+    };
+  });
+  if (!request?.explicit) return connections;
+  const relayUrls = new Map(opts.store.connections.listConnections().filter((row) => row.transport === "relay").map((row) => [row.id, row.url]));
+  return connections.map((connection) => {
+    const relayUrl = relayUrls.get(connection.id);
+    const localizedError = connection.lastError ? explainedErrorBody(connection.lastError, request) : null;
+    return {
+      ...connection,
+      placeText: { "zh-CN": connection.place, en: relayUrl ? relayPlace(relayUrl, "en") : connection.place },
+      lastError: localizedError,
+      overviewText: {
+        "zh-CN": localizedError?.translations?.["zh-CN"].message ?? localizedError?.message ?? connection.place,
+        en: localizedError?.translations?.en.message ?? localizedError?.message ?? (relayUrl ? relayPlace(relayUrl, "en") : connection.place),
+      },
+    };
+  });
+}
+
 export function mountHumanConnectionsApi(
   app: Hono<AppEnv>,
   opts: { store: FolioStore; bridge: PaseoBridge; engine: WorkflowEngine; secrets: ConnectionSecrets; paseoWebBaseUrl: string },
@@ -125,41 +166,27 @@ export function mountHumanConnectionsApi(
     const includeAgents = parseBooleanQuery(c.req.query("includeAgents"), "includeAgents") ?? true;
     const includeClosedAgents = parseBooleanQuery(c.req.query("includeClosedAgents"), "includeClosedAgents") ?? true;
     const includeModelCatalog = parseBooleanQuery(c.req.query("includeModelCatalog"), "includeModelCatalog") ?? true;
-    // Snapshots ride the connection list so both pages share one read and never
-    // hit the host until someone explicitly fetches. Liveness stays on the view.
-    const connections = opts.bridge.view().map((connection) => {
-      const fleetSummary = buildConnectionFleetSummary(connection.agents);
-      const agents = includeAgents
-        ? withStageBindings(
-            opts.store,
-            opts.paseoWebBaseUrl,
-            connection.id,
-            includeClosedAgents ? connection.agents : connection.agents.filter((agent) => agent.status !== "closed"),
-          )
-        : [];
-      return {
-        ...connection,
-        agents,
-        fleetSummary,
-        modelCatalog: includeModelCatalog ? opts.store.connections.getModelCatalog(connection.id) : null,
-      };
+    const connections = listConnectionViews(opts, c.get("requestLanguage"), {
+      includeAgents,
+      includeClosedAgents,
+      includeModelCatalog,
     });
-    const request = c.get("requestLanguage");
-    if (!request?.explicit) return c.json({ connections, suggestedUrl: SUGGESTED_DAEMON_URL });
-    const relayUrls = new Map(opts.store.connections.listConnections().filter((row) => row.transport === "relay").map((row) => [row.id, row.url]));
-    return c.json({ connections: connections.map((connection) => {
-      const relayUrl = relayUrls.get(connection.id);
-      const localizedError = connection.lastError ? explainedErrorBody(connection.lastError, request) : null;
-      return {
-        ...connection,
-        placeText: { "zh-CN": connection.place, en: relayUrl ? relayPlace(relayUrl, "en") : connection.place },
-        lastError: localizedError,
-        overviewText: {
-          "zh-CN": localizedError?.translations?.["zh-CN"].message ?? localizedError?.message ?? connection.place,
-          en: localizedError?.translations?.en.message ?? localizedError?.message ?? (relayUrl ? relayPlace(relayUrl, "en") : connection.place),
-        },
-      };
-    }), suggestedUrl: SUGGESTED_DAEMON_URL });
+    return c.json({ connections, suggestedUrl: SUGGESTED_DAEMON_URL });
+  });
+
+  app.put("/api/connections/order", async (c) => {
+    requireHuman(c, opts.store);
+    const body = await readBody(c);
+    if (!Array.isArray(body.connectionIds)) {
+      throw httpError(400, "bad_field", "connection.reorder_invalid");
+    }
+    opts.store.connections.reorderConnections(body.connectionIds as string[], new Date().toISOString());
+    const connections = listConnectionViews(opts, c.get("requestLanguage"), {
+      includeAgents: true,
+      includeClosedAgents: true,
+      includeModelCatalog: true,
+    });
+    return c.json({ connections });
   });
 
   app.post("/api/connections", async (c) => {

@@ -16,6 +16,7 @@ export function useResource<T>(
   const [loaded, setLoaded] = useState(false);
   const [retry, setRetry] = useState(0);
   const dataVersion = useRef(0);
+  const settledLoadSeq = useRef(0);
   const loadRef = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => {
@@ -34,6 +35,7 @@ export function useResource<T>(
         const result = await api.request<Record<string, T[]>>(path, { signal: controller.signal });
         if (controller.signal.aborted || version !== dataVersion.current || ticket < settled) return;
         settled = ticket;
+        settledLoadSeq.current += 1;
         const next = result[field];
         setData(Array.isArray(next) ? next : []);
         setLoaded(true);
@@ -63,6 +65,7 @@ export function useResource<T>(
 
   return {
     data, error, loaded, retry: () => setRetry((value) => value + 1),
+    getReadSeq: () => settledLoadSeq.current,
     applyMutation(update: (current: T[]) => T[]) {
       // Discard reads started before this mutation; the next load reconciles with the server.
       dataVersion.current += 1;

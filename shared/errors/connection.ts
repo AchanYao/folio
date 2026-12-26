@@ -9,4 +9,6 @@ export const connectionErrors = {
   "connection.pairing_link_unavailable": { zh: "当前宿主机配置不完整，无法生成配对链接。", en: "This host configuration is incomplete, so a pairing link cannot be generated." },
   "connection.agent_not_found": { zh: "宿主机上找不到该会话。", en: "Session not found on this host." },
   "connection.activity_unavailable": { zh: "暂时读不到该会话的近期动态。", en: "Could not load recent session activity right now." },
+  "connection.reorder_invalid": { zh: "宿主机排序参数无效或包含重复项。", en: "Host order payload is invalid or contains duplicates." },
+  "connection.reorder_stale": { zh: "宿主机列表已发生变化，请刷新后重试。", en: "The host list has changed. Refresh and try again." },
 } as const satisfies ErrorCatalog;

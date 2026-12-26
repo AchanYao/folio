@@ -1,10 +1,22 @@
 import { DEFAULT_PROJECT_NAME } from "@shared/default-project.js";
+import { isTempWorktreePath } from "../domain/ports/paseo-helpers.js";
 
 type ProjectDescriptor = {
   projectId?: string | null;
   projectRootPath?: string | null;
   projectCustomName?: string | null;
+  projectKind?: string | null;
 } | null | undefined;
+
+function isSafeDirectoryProjectKind(kind: string | null | undefined): boolean {
+  return kind === "directory" || kind === "non_git";
+}
+
+function safeResolvedPath(value: string | null | undefined): string | null {
+  const trimmed = value?.trim() ?? "";
+  if (!trimmed || isTempWorktreePath(trimmed)) return null;
+  return trimmed;
+}
 
 type CreateDirectoryResult = {
   directoryPath?: string | null;
@@ -48,14 +60,21 @@ export async function ensureDefaultTaskDirectory(daemon: unknown): Promise<strin
       result = await client.createProjectDirectory({ parentPath: parent?.directoryPath || "~/.folio", name: "tasks" });
     }
     if (result?.directoryPath && !result.error) {
+      const kind = result.project?.projectKind;
+      if (kind != null && !isSafeDirectoryProjectKind(kind)) return null;
+      const resolved = safeResolvedPath(result.project?.projectRootPath || result.directoryPath);
+      if (!resolved) return null;
       await renameBestEffort(result.project?.projectId);
-      return result.directoryPath;
+      return resolved;
     }
     if (result?.errorCode === "directory_exists" && result.directoryPath) {
       const added = await client.addProject(result.directoryPath);
       if (!added || added.error || added.errorCode || !added.project) return null;
+      if (!isSafeDirectoryProjectKind(added.project.projectKind)) return null;
+      const resolved = safeResolvedPath(added.project.projectRootPath || result.directoryPath);
+      if (!resolved) return null;
       if (!added.project.projectCustomName?.trim()) await renameBestEffort(added.project.projectId);
-      return added.project.projectRootPath || result.directoryPath;
+      return resolved;
     }
     return null;
   } catch {

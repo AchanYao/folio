@@ -1498,8 +1498,8 @@
     "Default host"
   ],
   "dispatchDefaultHostHint": [
-    "不指定时自动探测可用宿主机。",
-    "When unset, an available host is detected automatically."
+    "不指定时优先匹配触发来源宿主机，否则按宿主机页排序优先选择在线宿主机。",
+    "When unset, prefers the triggering source host; otherwise prefers available online hosts in the Hosts page order."
   ],
   "dispatchEnabled": [
     "启用任务分发",
@@ -2797,6 +2797,10 @@
     "已关闭",
     "Closed"
   ],
+  "hostDragOrder": [
+    "拖拽调整「{0}」顺序",
+    "Drag to reorder {0}"
+  ],
   "hostEndpoint": [
     "本机地址或中继配对链接",
     "Local WebSocket address or relay pairing link"
@@ -2829,6 +2833,14 @@
     "可用模型",
     "Available models"
   ],
+  "hostMoveDown": [
+    "下移「{0}」",
+    "Move {0} down"
+  ],
+  "hostMoveUp": [
+    "上移「{0}」",
+    "Move {0} up"
+  ],
   "hostNoActiveSessions": [
     "没有活跃会话。",
     "No active sessions."
@@ -2856,6 +2868,14 @@
   "hostNotInjecting": [
     "未注入 MCP",
     "MCP injection off"
+  ],
+  "hostOrderHint": [
+    "拖拽或上下移动调整顺序；自动探测优先选择排在前面的在线宿主机。",
+    "Drag or use arrows to reorder. Auto-detect prefers online hosts listed first."
+  ],
+  "hostOrderSaved": [
+    "宿主机顺序已保存",
+    "Host order saved"
   ],
   "hostPairingLinkCopied": [
     "已复制配对链接。此链接等同该宿主机访问凭证，请勿外传；退出或关闭 Folio 不会使其失效。",
