@@ -461,8 +461,8 @@ export class WorkflowEngine {
     return performAttachExternalSession(this.attachContext(), taskId, actor, input);
   }
 
-  async createTaskAndAttachSession(actor: WorkflowActor, createBody: Record<string, unknown>, input: AttachSessionInput): Promise<AttachSessionResult> {
-    return performCreateAndAttachExternalSession(this.attachContext(), actor, createBody, input);
+  async createTaskAndAttachSession(actor: WorkflowActor, createBody: Record<string, unknown>, input: AttachSessionInput, options?: { allowCreationWatchIntent?: boolean; beforeInsertInTx?: () => void; beforeAttachInTx?: (info: { taskId: string; connectionId: string; endpointGeneration: number; serverId: string; agentId: string }) => void }): Promise<AttachSessionResult> {
+    return performCreateAndAttachExternalSession(this.attachContext(), actor, createBody, input, options);
   }
 
   async archiveUnmanagedAgent(connectionId: string, agentId: string, actor: WorkflowActor): Promise<ArchiveUnmanagedAgentResult> {

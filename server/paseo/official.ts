@@ -9,7 +9,7 @@ import {
   type CatalogProject, type ClosedTurnInspection, type CreateAgentOptions,
   type CreatedAgent, type CreationInspectResult, type CreationLedgerSnapshot, type CreationPhase,
   type FinalActivity, type FastCapability, type HistoryAgentRecord,
-  type MessageDeliveryCheck, type MessageDeliveryCheckOptions, type PaseoCatalog,
+  type MessageDeliveryCheck, type MessageDeliveryCheckOptions, type MessageDeliveryHostAnchor, type PaseoCatalog,
   type PromptTurn, type ProviderSwitchCall, type SetWorkspaceLabelResult, type SetWorkspaceTitleResult,
   type SettledTurnIdentity, type SettledTurnUsageProof,
   type SwitchAgentModelOptions, type SwitchAgentProviderOptions,
@@ -24,7 +24,7 @@ import { ensureDefaultTaskDirectory } from "./default-task-dir.js";
 import { daemonSupportsWorkspaceLabels, inspectDaemonWorkspaceLabels, setDaemonWorkspaceLabel } from "./workspace-labels.js";
 import { inspectDaemonWorkspaceTitle, setDaemonWorkspaceTitle } from "./workspace-title.js";
 import { updateDaemonAgentLabels } from "./agent-labels.js";
-import { inspectAgentMessageDelivery } from "./message-delivery.js";
+import { captureAgentHostAnchor, inspectAgentMessageDelivery } from "./message-delivery.js";
 import { mergePreservedAgentMetadata, normalizeAgent, type RawAgentProject, type RawAgentSnapshot } from "./normalize.js";
 import { conversationMessages, inspectClosedTurnTail, takeConversationExcerpt, type TimelineExcerptLimits } from "./history-excerpt.js";
 import { verifySettledTurnUsage } from "./settled-turn-usage.js";
@@ -65,7 +65,7 @@ export type DeskSession = FastSession & {
   verifySettledTurnUsage(agentId: string, snapshot: NormalizedAgent, identity: SettledTurnIdentity): Promise<SettledTurnUsageProof>;
   matchPromptTurn(agentId: string, messageId: string, expected: PromptTurn): Promise<string | null>;
   send(agentId: string, text: string, options: { messageId: string; activeTurnBehavior: "steer" | "interrupt" | "queue" }): Promise<void>;
-  inspectMessageDelivery?(agentId: string, options: MessageDeliveryCheckOptions): Promise<MessageDeliveryCheck>;
+  captureHostAnchor?(agentId: string): Promise<MessageDeliveryHostAnchor | null>; inspectMessageDelivery?(agentId: string, options: MessageDeliveryCheckOptions): Promise<MessageDeliveryCheck>;
   waitForFinish(agentId: string, timeoutMs: number): Promise<WaitReceipt>;
   createAgent(options: CreateAgentOptions, fastOptions?: FastOptions): Promise<CreatedAgent>;
   /**
@@ -76,6 +76,7 @@ export type DeskSession = FastSession & {
   switchAgentModel(agentId: string, options: SwitchAgentModelOptions, fastOptions?: FastOptions): Promise<void>;
   /** `true` when the connected host advertises it, `false` when it does not, `null` before the handshake. */
   providerSwitching(): boolean | null;
+  supportsNonAgentMessageQueue?(): boolean | null;
   switchAgentProvider(agentId: string, options: SwitchAgentProviderOptions, fastOptions?: FastOptions): Promise<ProviderSwitchCall>;
   supportsWorkspaceLabels(): boolean | null;
   inspectWorkspaceLabels(workspaceId: string): Promise<WorkspaceLabelsInspection>;
@@ -511,7 +512,8 @@ export class OfficialSession implements DeskSession {
   async send(agentId: string, text: string, options: { messageId: string; activeTurnBehavior: "steer" | "interrupt" | "queue" }): Promise<void> {
     await this.client.agents.ref(agentId).send(text, { messageId: options.messageId, activeTurnBehavior: options.activeTurnBehavior });
   }
-  inspectMessageDelivery(agentId: string, options: MessageDeliveryCheckOptions): Promise<MessageDeliveryCheck> { return inspectAgentMessageDelivery(this.client, agentId, options); }
+  captureHostAnchor(agentId: string) { return captureAgentHostAnchor(this.client, agentId); }
+  inspectMessageDelivery(agentId: string, options: MessageDeliveryCheckOptions) { return inspectAgentMessageDelivery(this.client, agentId, options); }
 
   async waitForFinish(agentId: string, timeoutMs: number) {
     const handle = this.client.agents.ref(agentId);
@@ -623,6 +625,12 @@ export class OfficialSession implements DeskSession {
     const info = this.daemon.getLastServerInfoMessage();
     if (!info) return null;
     return info.features?.providerSwitching === true;
+  }
+  supportsNonAgentMessageQueue(): boolean | null {
+    if (this.getConnectionState().status !== "connected" || !this.daemon) return null;
+    const info = this.daemon.getLastServerInfoMessage();
+    if (!info) return null;
+    return info.features?.nonAgentMessageQueue === true;
   }
   supportsWorkspaceLabels(): boolean | null { return daemonSupportsWorkspaceLabels(this.getConnectionState().status === "connected", this.daemon); }
   inspectWorkspaceLabels(workspaceId: string): Promise<WorkspaceLabelsInspection> { return inspectDaemonWorkspaceLabels(this.getConnectionState().status === "connected", this.daemon, workspaceId); }

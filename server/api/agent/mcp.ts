@@ -11,7 +11,8 @@ import { resolveAgentToolTaskId } from "./stage-task-context.js";
 import { adminDispatchAllowed, runDispatchAllowed } from "./dispatch-access.js";
 import { assertMcpToolEntryAuthorized, canListMcpTool } from "./permissions.js";
 import { toolHasTaskIdProp, toolSchema } from "./mcp-schemas.js";
-import { callSessionWatchTool, isSessionWatchTool, listSessionWatchToolSchemas } from "./mcp-session-watch-schemas.js";
+import { SESSION_WATCH_TOOLS } from "@shared/dto/session-watches.js";
+import { callSessionWatchTool, isSessionWatchTool, sessionWatchToolSchema } from "./mcp-session-watch-schemas.js";
 import { ExternalHttpError, HttpError, httpError } from "../../errors.js";
 import { AGENT_LANGUAGE, errorBody } from "../../i18n.js";
 import { responseFinished } from "../../response-finished.js";
@@ -84,7 +85,6 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
 ): void {
   app.post("/api/agent/v1/mcp", async (c) => {
     const actor = c.get("folioActor");
-    const watchActor = c.get("folioWatchActor");
     let message: JsonRpcRequest;
     try {
       const raw = await readBoundedBody(c.req.raw, MAX_JSON_BYTES, httpError(413, "too_large", "body.json_too_large"));
@@ -113,9 +113,6 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
         return c.json({ jsonrpc: "2.0", id, result: {} });
       }
       if (message.method === "tools/list") {
-        if (watchActor) {
-          return c.json({ jsonrpc: "2.0", id, result: { tools: listSessionWatchToolSchemas() } });
-        }
         const runReject = runRejectListed(opts.store, actor);
         const runEdit = runEditTaskAllowed(opts.store, actor);
         const runSpawn = runSpawnListed(opts.store, actor);
@@ -123,7 +120,7 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
         const runSetup = runSetupProposalAllowed(opts.store, actor);
         const runDispatch = runDispatchAllowed(opts.store, actor);
         const names = actor.kind === "agent"
-          ? [...STAGE_TOOLS, "spawn_child_tasks", ...SETUP_TOOLS, ...DISPATCH_TOOLS, ...ADMIN_TOOLS].filter((toolName) => canListMcpTool(actor, toolName))
+          ? [...STAGE_TOOLS, "spawn_child_tasks", ...SETUP_TOOLS, ...DISPATCH_TOOLS, ...SESSION_WATCH_TOOLS, ...ADMIN_TOOLS].filter((toolName) => canListMcpTool(actor, toolName))
           : [
               ...STAGE_TOOLS,
               ...(runSpawn ? ["spawn_child_tasks" as const] : []),
@@ -138,10 +135,14 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
           jsonrpc: "2.0",
           id,
           result: {
-            tools: names.map((name) => toolSchema(
-              name,
-              requireTaskId,
-              runReject && name === "reject_stage" ? "run-reject" : runEdit && name === "update_task" ? "run-edit" : "default",
+            tools: names.map((name) => (
+              isSessionWatchTool(name)
+                ? sessionWatchToolSchema(name)
+                : toolSchema(
+                  name,
+                  requireTaskId,
+                  runReject && name === "reject_stage" ? "run-reject" : runEdit && name === "update_task" ? "run-edit" : "default",
+                )
             )),
           },
         });
@@ -160,18 +161,30 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
         try {
           if (!name) return c.json({ jsonrpc: "2.0", id, error: { code: -32602, message: renderError("agent.mcp_tool_name_required", "en") } });
           if (isSessionWatchTool(name)) {
+            if (actor.kind !== "agent") {
+              outcome = "denied";
+              return c.json({ jsonrpc: "2.0", id, result: toolError(403, "forbidden", renderError("agent.tool_forbidden", "en")) });
+            }
             try {
-              const payload = await callSessionWatchTool(opts.sessionWatches, watchActor, actor, name, parsedArgs === null ? (() => { throw httpError(400, "bad_field", "body.not_object"); })() : args);
+              assertMcpToolEntryAuthorized(actor, name);
+              if (parsedArgs === null) {
+                throw httpError(400, "bad_field", "body.not_object");
+              }
+              const contextHeaders = extractStageContextHeaders((headerName) => c.req.header(headerName));
+              const resolved = resolveAgentToolTaskId(opts.store, name, args, contextHeaders, name !== "list_task_subscriptions");
+              const rawAgentHeader = c.req.header("x-folio-source-agent-id");
+              const rawServerHeader = c.req.header("x-folio-source-server-id");
+              const headers = {
+                ...(rawAgentHeader !== undefined ? { agentId: rawAgentHeader } : {}),
+                ...(rawServerHeader !== undefined ? { serverId: rawServerHeader } : {}),
+              };
+              const payload = await callSessionWatchTool(opts.sessionWatches, actor, name, resolved.args, headers);
               outcome = "ok";
               return c.json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(payload) }] } });
             } catch (error) {
               if (error instanceof HttpError && error.status === 403) outcome = "denied";
               throw error;
             }
-          }
-          if (watchActor) {
-            outcome = "denied";
-            return c.json({ jsonrpc: "2.0", id, result: toolError(403, "forbidden", renderError("agent.tool_forbidden", "en")) });
           }
           if (name === "spawn_child_tasks" && actor.kind === "run" && !runSpawnListed(opts.store, actor)) {
             outcome = "denied";

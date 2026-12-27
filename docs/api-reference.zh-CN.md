@@ -9,7 +9,7 @@
 - **人类 Web 接口（`/api/*`，不含 `/api/agent/*` 与 `/api/hooks/*`）**：使用 HttpOnly `folio_session` Cookie 鉴权；所有变更请求同时校验 `x-desk-csrf` 与同主机 `Origin`。界面语言协商使用请求头 `x-folio-language`（`en` 或 `zh-CN`）。
 - **代理接口（`/api/agent/v1/*`）**：仅接受 `Authorization: Bearer <token>`（不接受浏览器会话 Cookie）。代理 REST 与 MCP 的 Schema 及系统响应统一采用英文契约。
   - **阶段令牌（`folio_run_...`）**：绑定单次开放阶段运行（仅允许 `STAGE_TOOLS` 与该阶段显式授权的条件工具）。
-  - **客户端令牌（`desk_...`）**：按 5 大模块 12 项原子权限精细授权（支持 `readonly`/`worker`/`paseo_plugin`/`full_admin` 预设与可选有效期，签发后不可原地改权），在 `/api/agent/v1/*` 与 `POST /api/agent/v1/mcp` 下统一默认拒绝；按所授权限可代过 `human_only` 阶段（`workflow:approve_human`）、拍板结构化审阅简报（`briefs:decide`）及经 REST 显式终验或退回无流程任务（`tasks:accept` 对应 `POST /api/agent/v1/tasks/:id/accept`、`POST /api/agent/v1/tasks/:id/reject-unstaged`，MCP 不暴露 `accept_task`）；不能读取密钥、修改站点口令，也不能调用 `POST /api/agent/v1/tasks/:id/done`。
+  - **客户端令牌（`desk_...`）**：按 5 大模块 13 项原子权限精细授权（含高危 `session_watches:write`，支持 `readonly`/`worker`/`paseo_plugin`/`full_admin` 预设与可选有效期，签发后不可原地改权），在 `/api/agent/v1/*` 与 `POST /api/agent/v1/mcp` 下统一默认拒绝；按所授权限可代过 `human_only` 阶段（`workflow:approve_human`）、拍板结构化审阅简报（`briefs:decide`）及经 REST 显式终验或退回无流程任务（`tasks:accept` 对应 `POST /api/agent/v1/tasks/:id/accept`、`POST /api/agent/v1/tasks/:id/reject-unstaged`，MCP 不暴露 `accept_task`）；不能读取密钥、修改站点口令，也不能调用 `POST /api/agent/v1/tasks/:id/done`。
 - **限时只读进展链接**：公开地址 `/share#<token>` 调用 `GET /api/share` 时仅通过请求头 `X-Folio-Share-Token` 传递凭据，不放进 URL 查询参数。
 - **Host 白名单**：默认仅接受环回地址（`127.0.0.1`、`localhost`、`::1`）或 `DESK_ALLOWED_HOSTS` 点名放行的主机名（禁止 `*`）。
 
@@ -17,8 +17,8 @@
 
 | 方法与路径 | 鉴权 | 核心字段 |
 | --- | --- | --- |
-| `GET /health` | 无 | `ok`、`demo`、`sdk`、`version`（来自 `package.json` 的当前 Folio 运行版本）、`capabilities`（`reviewBriefs`、`adminAccept`、`fineGrainedTokens`） |
-| `GET /api/meta` | 无 | `name`、`demo`、`authRequired`、`dataDirName`、`appVersion`、`sdkVersion`、`sdkPin`、`sdkOk`、`suggestedUrl`、`capabilities` |
+| `GET /health` | 无 | `ok`、`demo`、`sdk`、`version`（来自 `package.json` 的当前 Folio 运行版本）、`siteId`、`capabilities`（`reviewBriefs`、`adminAccept`、`fineGrainedTokens`、`sessionWatches`、`sessionWatchHandoff`） |
+| `GET /api/meta` | 无 | `name`、`demo`、`authRequired`、`dataDirName`、`appVersion`、`sdkVersion`、`sdkPin`、`sdkOk`、`suggestedUrl`、`siteId`、`capabilities`（`reviewBriefs`、`adminAccept`、`fineGrainedTokens`、`sessionWatches`、`sessionWatchHandoff`） |
 
 ## Agent MCP
 
@@ -28,7 +28,7 @@
 - **协议**：JSON-RPC 2.0（`initialize`、`ping`、`notifications/initialized`、`tools/list`、`tools/call`）。`initialize` 返回 `serverInfo: { name: "folio", version: "<appVersion>" }`。
 - **令牌作用域**：
   - `folio_run_` 阶段令牌仅暴露 `STAGE_TOOLS` 与当前阶段启用的条件工具（`reject_stage`、`update_task`、`spawn_child_tasks`、`patch_task_workflow`、`SETUP_TOOLS`、`DISPATCH_TOOLS`）；任务级调用可省略 `taskId`，且只能查询自身 `runId`。
-  - `desk_` 客户端令牌按所授权限动态裁剪并暴露 `STAGE_TOOLS`、`spawn_child_tasks`、`SETUP_TOOLS`、`DISPATCH_TOOLS` 与 `ADMIN_TOOLS` 的子集（`tools/list` 允许合法返回 `[]`），schema 的 `required` 仍保留 `taskId`，仅在携带合法成对 `x-folio-task-id` + `x-folio-stage-run-id` 请求头时允许在服务端白名单的 16 个只读与强锚点阶段工具中省略 `taskId`（详见 [单次 CLI 调用（`folio tool`）与阶段归属](#单次-cli-调用folio-tool与阶段归属)）。
+  - `desk_` 客户端令牌按所授权限动态裁剪并暴露 `STAGE_TOOLS`、`spawn_child_tasks`、`SETUP_TOOLS`、`DISPATCH_TOOLS`、`SESSION_WATCH_TOOLS` 与 `ADMIN_TOOLS` 的子集（`tools/list` 允许合法返回 `[]`），schema 的 `required` 仍保留 `taskId`，仅在携带合法成对 `x-folio-task-id` + `x-folio-stage-run-id` 请求头时允许在服务端白名单的 16 个只读与强锚点阶段工具中省略 `taskId`（详见 [单次 CLI 调用（`folio tool`）与阶段归属](#单次-cli-调用folio-tool与阶段归属)）。
 
 ### 工具目录（`shared/agent-tools.ts`）
 
@@ -38,6 +38,7 @@
 | 阶段条件授权 | `reject_stage`（存在前置阶段时）、`update_task`（启用 `allowAgentEditTask` 时）、`spawn_child_tasks`（启用 `allowAgentSpawnTasks` 时）、`patch_task_workflow`（启用 `allowAgentEditFutureStages` 时） |
 | 初始化提案（`SETUP_TOOLS`） | `get_setup_context`、`list_setup_history`、`read_setup_history_session`、`submit_setup_proposal` |
 | 任务分发（`DISPATCH_TOOLS`） | `get_dispatch_context`、`dispatch_task` |
+| 会话订阅（`SESSION_WATCH_TOOLS`） | `subscribe_task`、`list_task_subscriptions`、`unsubscribe_task`（仅限持有 `session_watches:write` 的 `desk_` 令牌） |
 | 管理工具（`ADMIN_TOOLS`） | `get_inbox`、`list_projects`、`create_project`、`update_project`、`get_scheduling_settings`、`update_scheduling_settings`、`list_templates`、`create_template`、`update_template`、`delete_template`、`list_tasks`、`create_task`、`update_task`、`close_task`、`start_workflow`、`attach_session`、`patch_task_workflow`、`approve_stage`、`reject_stage`、`reset_reject_count`、`link_tasks`、`list_connections`、`ingest_external_event`、`list_external_events`、`list_schedules`、`preview_task_template_migration`、`migrate_task_template`、`get_model_switch_config`、`update_model_switch_config`、`test_model_switch`、`list_model_switch_events`、`list_task_events`、`cancel_stage_wait`、`create_setup_task`、`get_dispatch_config`、`update_dispatch_config`、`list_task_types`、`create_task_type`、`update_task_type`、`get_project_metrics`、`list_roles`、`get_role`、`create_role`、`update_role`、`delete_role` |
 
 ### stdio MCP 适配器
@@ -52,7 +53,7 @@ FOLIO_BASE_URL=http://127.0.0.1:47321 FOLIO_TOKEN=desk_... npm run mcp
 
 | 模块 | 路由 | 适用令牌 |
 | --- | --- | --- |
-| 令牌自省 | `GET /token` | 任意有效 `desk_` 客户端令牌（`Cache-Control: no-store`，返回已授 `permissions`/`scope`/`expiresAt`；`folio_run_` 返 `403`） |
+| 令牌自省 | `GET /token` | 任意有效 `desk_` 客户端令牌（`Cache-Control: no-store`，返回已授 `permissions`/`scope`/`expiresAt`/`sessionWatchInvalidationGen`；`folio_run_` 返 `403`） |
 | 任务与上下文 | `GET /tasks`、`POST /tasks`、`GET /tasks/:id`、`PATCH /tasks/:id`、`DELETE /tasks/:id`、`GET /tasks/:id/context`（`mode=stage\|full`、`includeOmitted=true`）、`GET /tasks/:id/linked/:linkedTaskId`、`GET /inbox` | 阶段（本任务只读/上下文/授权改正文）/ 客户端（`tasks:read`/`tasks:write`/`tasks:delete`） |
 | 评论、运行、产物与证据 | `GET/POST /tasks/:id/comments`、`GET/PATCH/DELETE /tasks/:id/comments/:commentId`（评论追加不可变，`DELETE` 返回 `403 forbidden`）、`GET /tasks/:id/runs`、`GET /tasks/:id/runs/:runId`、`POST /tasks/:id/artifacts`、`GET/POST /tasks/:id/evidences` | 阶段（本任务）/ 管理 |
 | 结构化审阅简报 | `GET/POST /tasks/:id/briefs`、`GET /tasks/:id/briefs/:briefId`、`POST /tasks/:id/briefs/:briefId/decide`、`PATCH /tasks/:id/briefs/:briefId/annotations/:annId` | 阶段（读取与提交简报）/ 管理（含拍板与批注状态更新） |
@@ -109,7 +110,7 @@ printf '{"taskId":"tsk_...","body":"..."}' | folio tool call add_comment
 - **16 个白名单工具允许省略 `taskId`**（须携带指向同一真实任务的成对 `x-folio-task-id` + `x-folio-stage-run-id` HTTP 请求头；请求体 `sourceTaskId`/`sourceStageRunId` 不可替代请求头，若同时传入须一致）：
   - **9 个只读阶段工具：** `get_task_context`、`get_task_comments`、`get_stage_runs`、`get_linked_task`（`linkedTaskId` 仍必填）、`get_review_brief`、`get_setup_context`、`list_setup_history`、`read_setup_history_session`、`get_dispatch_context`。
   - **7 个强锚点阶段写工具：** `update_comment_status`、`wait_for_task_events`、`dispatch_task`、`reject_stage`、`patch_task_workflow`（以上 4 个 `expectedRunId` 锚定工具在省略 `taskId` 时均须传非空字符串 `expectedRunId`）、`deliver_stage`、`submit_review_brief`（回退且省略 `stageRunId` 时按已确认同会话复用归一化并在事务内核验等于 `current_run_id`，旧阶段会话返回 `409`；显式传 `null`/空白/非字符串 `stageRunId` 返回 `400 bad_field`）。
-- **15 个禁回退工具始终必须显式传入 `taskId`**（带阶段头省略时返回 `400 bad_field` 且零写入）：`add_comment`、`add_evidence`（跨任务写入同时须显式传 `stageRunId: null` 或目标运行）、`submit_setup_proposal`、`spawn_child_tasks`、`add_artifact`、`update_task`（`folio_run_` 窄写路径不变）、`close_task`、`start_workflow`、`attach_session`、`approve_stage`、`reset_reject_count`、`link_tasks`、`preview_task_template_migration`、`migrate_task_template`、`cancel_stage_wait`。
+- **17 个禁回退工具始终必须显式传入 `taskId`**（带阶段头省略时返回 `400 bad_field` 且零写入）：`add_comment`、`add_evidence`（跨任务写入同时须显式传 `stageRunId: null` 或目标运行）、`submit_setup_proposal`、`spawn_child_tasks`、`add_artifact`、`update_task`（`folio_run_` 窄写路径不变）、`close_task`、`start_workflow`、`attach_session`、`approve_stage`、`reset_reject_count`、`link_tasks`、`preview_task_template_migration`、`migrate_task_template`、`cancel_stage_wait`、`subscribe_task`、`unsubscribe_task`。
 - **2 个全局可选过滤查询**（`list_task_events`、`list_model_switch_events`）永不补齐 `taskId`，省略继续查询全部任务。
 - 显式 `taskId` 始终优先（显式传 `""`/纯空白/`null`/非字符串返回 `400 bad_field`）；残缺/伪造/跨单/头体冲突上下文返回 `400 bad_field` 且不泄露跨任务存在性；非对象 `params.arguments` 返回 `400 bad_field`；无头外部调用维持 `taskId cannot be empty.`。
 
@@ -160,16 +161,31 @@ GitHub 适配器原生支持 12 类 `X-GitHub-Event`，未命中规则时按事�
 
 在「外部事件」页头切换到「出站通知」（`/events?tab=outbound`），可配置带 `X-Folio-Signature-256` 签名的标准 JSON（`schemaVersion: 1`）出站任务事件通知，通过轻量中继对接飞书、企微、Telegram 机器人或外部工单回写。目标地址与签名密钥保存在 `secrets.json`（`0600`），保存或轮换后不再明文回显；默认仅允许公开 HTTPS 并拦截内网、云元数据、重定向与自环，对接本机或内网中继须显式配置 `FOLIO_WEBHOOK_ALLOWED_ORIGINS`。出站通知仅限已登录人类工作台管理（公网暴露前请启用站点口令），示例模式禁止任何真实外呼。
 
-## 普通会话按任务 ID 订阅提醒（`folio_watch_`）
+## 普通会话按任务 ID 订阅提醒（`session_watches:write`）
 
-普通交互 Paseo 会话可按任务编号订阅已有 Folio 任务的提醒（需人工处理、异常待查、完成或关闭），不依赖建单渠道，不接管阶段，也不授予审批、发布或修改任务权限：
+普通交互 Paseo 会话统一使用现有 `desk_` API 令牌的细粒度权限 **`session_watches:write`**（共 13 项权限）订阅 Folio 任务提醒（需人工处理、异常待查、完成或关闭）。旧专用 `folio_watch_` 令牌与 `/api/session-watches/grants*` 管理入口已退役（`401` / `404`）。
 
-- **可信会话绑定（人类管理接口）：** `GET /api/session-watches/grants`、`POST /api/session-watches/grants` 与 `DELETE /api/session-watches/grants/:id`（需 `folio_session` + CSRF + 同源）签发与吊销绑定到 `(connectionId, endpointGeneration, serverId, paseoAgentId)`（要求在线宿主机真实 `serverId` 与完全匹配的稳定 `agent.id`，拒绝别名或标题解析）及可选具备 `tasks:read` 的父级客户端令牌的 `folio_watch_` 凭证。普通 `desk_` 令牌、`x-folio-source-agent-id` 请求头、`PASEO_AGENT_ID` 或自报会话编号一律拒绝并返回 `403 session_identity_unverified`；阶段令牌 `folio_run_` 返回 `403 forbidden`。
-- **会话订阅接口与 MCP 工具（仅限 `folio_watch_`）：**
-  - `POST /api/agent/v1/session-watches`（MCP `subscribe_task`）：按 `taskId` 订阅已有任务并当场返回当前进度（已完成任务附脱敏限长交付摘要，重复订阅时将尚未发起的同轮待办提醒原子对齐），已完成或关闭的任务直接给出结果且不保留活跃订阅。
-  - `GET /api/agent/v1/session-watches`（MCP `list_task_subscriptions`）：复核凭证、父令牌、真实宿主机身份与远端会话资格后列出当前会话自己的活跃订阅。
-  - `DELETE /api/agent/v1/session-watches/:taskId`（MCP `unsubscribe_task`）：仅取消当前宿主机当前会话对该任务的订阅，不影响其他会话或宿主。
-- **投递语义：** 通过 `activeTurnBehavior: "queue"` 与确定性 `messageId` 排队发送（忙时不打断），断线与重启后自动合并已解决或被覆盖的状态，对回执未确认的发送跨离线/重连与不完整分页持久保留不确定性、绝不盲目重发，并在异步核验返回后发送前重新校验在线宿主、准确会话与归档/阶段资格；撤权、宿主机/端点变更或会话归档后立即停止且不泄露缓存内容。
+- **权限、预设与一次性升级：**
+  - `session_watches:write` 属于「任务与协作」模块下的**高危**独立权限，无任何蕴含关系（仅返回订阅所需的最小任务进度，不含 `tasks:read` 或评论/证据/附件/历史）。
+  - **代订风险：** 持有 `session_watches:write` 的调用方可显式指定其他普通交互对话（`paseoAgentId` 及可选 `serverId`/`connectionId`），可能使对方在未主动要求的情况下收到任务信息并被唤醒。订阅记录与回执按 `tokenId` 与 `sourceKind`（`manual` / `creation`）严格隔离，即使两枚全权令牌也互不可见、互不可退。
+  - 新签 `paseo_plugin`（9 项）与 `full_admin`（13 项）预设包含 `session_watches:write`；`readonly` 与 `worker` 不含。首次从 12 项旧库升级时，仅对权限集合**严格等于**旧 12 项全集的令牌补入第 13 项（保留原哈希、有效期与吊销状态）；旧受限令牌（含旧 8 项插件令牌）绝不自动扩权。
+  - `/health` 与 `/api/meta` 一致声明 `siteId` 与 `capabilities: { sessionWatches: 1, sessionWatchHandoff: 1 }`。`GET /api/agent/v1/token` 增量返回 `sessionWatchInvalidationGen`（`Cache-Control: no-store`）。
+- **手动订阅接口与 MCP 工具（`desk_` + `session_watches:write`；`folio_run_` 返回 `403`）：**
+  - `POST /api/agent/v1/session-watches`（MCP `subscribe_task`）：`{ taskId, paseoAgentId?, serverId?, connectionId? }`。
+  - `GET /api/agent/v1/session-watches`（MCP `list_task_subscriptions`）：`{ paseoAgentId?, serverId?, connectionId? }`。
+  - `DELETE /api/agent/v1/session-watches/:taskId`（MCP `unsubscribe_task`）：`{ taskId, paseoAgentId?, serverId?, connectionId? }`，支持离线退订且零唤醒。
+  - 省略全部显式目标字段时读取 `x-folio-source-agent-id`（及可选 `x-folio-source-server-id`）；任一显式字段出现即忽略环境头且 `paseoAgentId` 必填。多在线命中或多别名未指 `connectionId` 返回 `409`；无命中且有未排除离线连接返回 `503 paseo_unreachable`；已归档、后台或阶段会话返回 `403 session_watch_ineligible`。`subscribe_task` 与 `unsubscribe_task` 始终要求显式 `taskId`（不从阶段上下文头补齐）。
+- **建单提醒意愿、5 个交接操作与人类切点控制面：**
+  - 仅 Agent REST `POST /api/agent/v1/tasks` 接受可选 `creationWatchIntent: { handoffId, siteId, serverId, paseoAgentId, connectionId?, wakeEnabled, expiresAt? }`（MCP `create_task`、人类建单、子任务与初始化建单显式携带均返 `400`）。`wakeEnabled: false` 不写证明且不要求订阅权。
+  - 5 个交接路由（`desk_` + `session_watches:write`）：`POST /api/agent/v1/session-watch-handoff/watches`、`POST /api/agent/v1/session-watch-handoff/migrations`（`mode: "preflight" | "final"`）、`GET /api/agent/v1/session-watch-handoff/receipts/:handoffId`、`POST /api/agent/v1/session-watch-handoff/watches/:taskId/cancel`、`POST /api/agent/v1/session-watch-handoff/invalidate`。
+  - 人类切点控制面（`folio_session` + CSRF + 同源，Bearer 返回 `401`）：`POST /api/session-watches/cutovers`、`GET /api/session-watches/cutovers`、`DELETE /api/session-watches/cutovers/:id`。规范校验公式：
+    - `recordKey = sha256("folio-session-watch-record:v1\n" + canonicalJson([1, siteId, serverId, fullAgentId, taskId, canonicalBusinessBaseUrl, normalizeIsoUtc(legacyCreatedAt)]))`
+    - `coreDigest = sha256("folio-session-watch-core:v1\n" + canonicalJson(normalizedRecord))`（严格白名单，不含 `connectionId`，缺省可选字段归一为 `null`/`null`/`0`）。
+  - 交接流程：停旧发送并核清在途 SDK/CLI → 人类冻结切点清单 → 新令牌 `preflight` → `final` → 收到持久 `accepted` 回执后退役本地旧账。
+- **投递语义与不保证项：**
+  - `manual` 与 `creation`（含 `migration`）按 `(serverId, paseoAgentId, taskId)` 共享物理投递头，按真实轮次（`inbox_notification_state.entered_seq` 或规范终态事件 seq）合并提醒，固定 `activeTurnBehavior: "queue"` 与 `messageId = folio-watch:v2:<headId>:<kind>:s<eventSeq>:<sha256[0:10]>`。
+  - 发送前预检 `nonAgentMessageQueue === true`；不支持则保持排队、不调用 `send()`、不置未知标记。查证仅认宿主原生身份（`item.id`/`clientMessageId`、载荷哈希、`epoch` 与原生序号锚点），无墙钟截断。任一结果不明的发送锁存 `has_unknown_attempt = 1`，仅做只读退避查证，零盲发零换键。
+  - **已知不保证项：** ① 若宿主 `send` 默认 `unarchive = true`，最后核验至宿主准入飞行窗内发生归档且 Folio 尚未获知时，请求仍可能入队并解档；② 停旧排空前的并存期不追溯去重；③ 切点前缺独立因果证明的旧轮次保持 `pending(delivery_unverified)` 待核，直至旧轮退出或真实新边沿到达；④ 无口令站点的控制面独立性等同本机/可达主机边界，需隔离本机插件时请启用站点口令。
 
 ## 已弃用的遗留兼容入口
 

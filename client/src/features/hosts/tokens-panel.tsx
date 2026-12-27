@@ -33,7 +33,7 @@ import { message, type MessageKey } from "@/lib/messages";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-const PRIVILEGE_PERMS = new Set<TokenPermission>(["tasks:delete", "config:write", "setup_history:read"]);
+const PRIVILEGE_PERMS = new Set<TokenPermission>(["tasks:delete", "session_watches:write", "config:write", "setup_history:read"]);
 const READONLY_PERMS = new Set<TokenPermission>(["tasks:read", "events:read", "config:read"]);
 
 const MODULE_LABELS: Record<TokenPermissionModuleId, MessageKey> = {
@@ -55,6 +55,7 @@ const PERMISSION_COPY: Record<TokenPermission, { label: MessageKey; desc: Messag
   "tasks:read": { label: "tokenPermTasksRead", desc: "tokenPermTasksReadDesc" },
   "tasks:write": { label: "tokenPermTasksWrite", desc: "tokenPermTasksWriteDesc" },
   "tasks:delete": { label: "tokenPermTasksDelete", desc: "tokenPermTasksDeleteDesc" },
+  "session_watches:write": { label: "tokenPermSessionWatchesWrite", desc: "tokenPermSessionWatchesWriteDesc", note: "tokenPermSessionWatchesWriteNote" },
   "workflow:write": { label: "tokenPermWorkflowWrite", desc: "tokenPermWorkflowWriteDesc" },
   "workflow:approve_human": { label: "tokenPermWorkflowApproveHuman", desc: "tokenPermWorkflowApproveHumanDesc" },
   "briefs:decide": { label: "tokenPermBriefsDecide", desc: "tokenPermBriefsDecideDesc" },
@@ -159,6 +160,7 @@ export function TokensPanel({
   busy,
   creating,
   fineGrainedSupported,
+  sessionWatchesSupported = true,
   onCancelCreate,
   onIssued,
   onRun,
@@ -167,6 +169,7 @@ export function TokensPanel({
   busy: boolean;
   creating: boolean;
   fineGrainedSupported: boolean;
+  sessionWatchesSupported?: boolean;
   onCancelCreate: () => void;
   onIssued: (issued: IssuedTokenResult) => void;
   onRun: (action: () => Promise<void>) => Promise<void>;
@@ -183,6 +186,7 @@ export function TokensPanel({
         <TokenCreateForm
           busy={busy}
           fineGrainedSupported={fineGrainedSupported}
+          sessionWatchesSupported={sessionWatchesSupported}
           onCancel={onCancelCreate}
           onIssue={(payload) => onRun(async () => {
             const issued = await api.request<IssuedTokenResult>("/api/tokens", {
@@ -230,11 +234,13 @@ export function TokensPanel({
 function TokenCreateForm({
   busy,
   fineGrainedSupported,
+  sessionWatchesSupported,
   onCancel,
   onIssue,
 }: {
   busy: boolean;
   fineGrainedSupported: boolean;
+  sessionWatchesSupported: boolean;
   onCancel: () => void;
   onIssue: (payload: IssuePayload) => void;
 }) {
@@ -249,8 +255,26 @@ function TokenCreateForm({
   const bounds = useMemo(() => customDateBounds(nowRef), [nowRef]);
   const [customDate, setCustomDate] = useState<string>(() => bounds.defaultDate);
 
+  const visibleModules = useMemo(
+    () => TOKEN_PERMISSION_MODULES.map((mod) => ({
+      ...mod,
+      permissions: sessionWatchesSupported ? mod.permissions : mod.permissions.filter((p) => p !== "session_watches:write"),
+    })),
+    [sessionWatchesSupported],
+  );
+  const availableCount = sessionWatchesSupported ? TOKEN_PERMISSIONS.length : TOKEN_PERMISSIONS.length - 1;
   const selectedSet = useMemo(() => new Set(selected), [selected]);
-  const matchedPreset = useMemo(() => matchTokenPreset(selected), [selected]);
+  const matchedPreset = useMemo(() => {
+    if (sessionWatchesSupported) return matchTokenPreset(selected);
+    const normalized = normalizeTokenPermissions(selected);
+    for (const presetId of TOKEN_PRESET_IDS) {
+      const preset = TOKEN_PRESETS[presetId].filter((perm) => perm !== "session_watches:write");
+      if (preset.length === normalized.length && preset.every((perm, idx) => normalized[idx] === perm)) {
+        return presetId;
+      }
+    }
+    return null;
+  }, [selected, sessionWatchesSupported]);
   const customExpiryIso = useMemo(
     () => (expiryMode === "custom" ? resolveCustomExpiryIso(customDate, nowRef) : null),
     [expiryMode, customDate, nowRef],
@@ -292,7 +316,8 @@ function TokenCreateForm({
   }, [selected, expiryMode, t, language]);
 
   function applyPreset(presetId: TokenPresetId) {
-    setSelected([...TOKEN_PRESETS[presetId]]);
+    const preset = TOKEN_PRESETS[presetId];
+    setSelected(sessionWatchesSupported ? [...preset] : preset.filter((perm) => perm !== "session_watches:write"));
   }
 
   function togglePermission(permission: TokenPermission) {
@@ -425,7 +450,7 @@ function TokenCreateForm({
                 {matchedPreset === null && selected.length > 0 ? (
                   <Badge tone="neutral">{t("tokenCustomBadge")}</Badge>
                 ) : null}
-                <span className="tiny num">{t("tokenSelectedCount", selected.length)}</span>
+                <span className="tiny num">{t("tokenSelectedCount", selected.length, availableCount)}</span>
               </div>
             </div>
             <div className="seg token-preset-seg" role="group" aria-label={t("tokenPresetSectionLabel")}>
@@ -444,7 +469,7 @@ function TokenCreateForm({
             <p className="tiny token-preset-desc">{presetDescription}</p>
 
             <div className="token-perm-matrix">
-              {TOKEN_PERMISSION_MODULES.map((mod) => {
+              {visibleModules.map((mod) => {
                 const modSelected = mod.permissions.filter((perm) => selectedSet.has(perm)).length;
                 return (
                   <div key={mod.id} className="token-perm-group">
@@ -678,7 +703,7 @@ export function TokenSecretDialog({
               </div>
               <div>
                 <dt>{t("tokenDialogGranted")}</dt>
-                <dd className="num">{t("tokenDialogSummary", presetLabel, permissions.length, riskSummary)}</dd>
+                <dd className="num">{t("tokenDialogSummary", presetLabel, permissions.length, riskSummary, TOKEN_PERMISSIONS.length)}</dd>
               </div>
             </dl>
             <div className="token-secret-perms">

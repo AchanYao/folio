@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { ADMIN_TOOLS, DISPATCH_TOOLS, SETUP_TOOLS, STAGE_TOOLS } from "../shared/agent-tools.js";
+import { SESSION_WATCH_TOOLS } from "../shared/dto/session-watches.js";
 import { TOKEN_PERMISSIONS, TOKEN_PRESETS, type TokenPermission } from "../shared/token-permissions.js";
 import {
   AGENT_MCP_TOOL_POLICIES,
@@ -77,11 +78,11 @@ describe("fine-grained tokens: policy bijection, default-deny, and introspection
       .map((route) => `${route.method} ${route.path}`)
       .sort();
     expect(Object.keys(AGENT_ROUTE_POLICIES).sort()).toEqual(mountedAgentRoutes);
-    expect(mountedAgentRoutes).toHaveLength(113);
+    expect(mountedAgentRoutes).toHaveLength(118);
 
-    const mcpToolNames = [...STAGE_TOOLS, "spawn_child_tasks", ...SETUP_TOOLS, ...DISPATCH_TOOLS, ...ADMIN_TOOLS].sort();
+    const mcpToolNames = [...STAGE_TOOLS, "spawn_child_tasks", ...SETUP_TOOLS, ...DISPATCH_TOOLS, ...SESSION_WATCH_TOOLS, ...ADMIN_TOOLS].sort();
     expect(Object.keys(AGENT_MCP_TOOL_POLICIES).sort()).toEqual(mcpToolNames);
-    expect(mcpToolNames).toHaveLength(71);
+    expect(mcpToolNames).toHaveLength(74);
 
     const fullActor = {
       kind: "agent" as const,
@@ -126,6 +127,7 @@ describe("fine-grained tokens: policy bijection, default-deny, and introspection
       scope: "scoped",
       canApproveHumanStages: false,
       permissions: [...TOKEN_PRESETS.readonly],
+      sessionWatchInvalidationGen: 0,
       createdAt: expect.any(String),
       expiresAt: null,
     });

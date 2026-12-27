@@ -1,7 +1,24 @@
+/** Exact pre-session-watch 12-permission set (frozen for one-time legacy upgrade matching). */
+export const LEGACY_12_TOKEN_PERMISSIONS = [
+  "tasks:read",
+  "tasks:write",
+  "tasks:delete",
+  "workflow:write",
+  "workflow:approve_human",
+  "briefs:decide",
+  "tasks:accept",
+  "events:read",
+  "events:ingest",
+  "config:read",
+  "config:write",
+  "setup_history:read",
+] as const;
+
 export const TOKEN_PERMISSIONS = [
   "tasks:read",
   "tasks:write",
   "tasks:delete",
+  "session_watches:write",
   "workflow:write",
   "workflow:approve_human",
   "briefs:decide",
@@ -34,6 +51,7 @@ export const TOKEN_PERMISSION_CATALOG: readonly TokenPermissionMeta[] = [
   { id: "tasks:read", module: "tasks", risk: "standard" },
   { id: "tasks:write", module: "tasks", risk: "standard", implies: ["tasks:read"] },
   { id: "tasks:delete", module: "tasks", risk: "high" },
+  { id: "session_watches:write", module: "tasks", risk: "high" },
   { id: "workflow:write", module: "workflow", risk: "standard" },
   { id: "workflow:approve_human", module: "approvals", risk: "high" },
   { id: "briefs:decide", module: "approvals", risk: "high" },
@@ -49,7 +67,7 @@ export const TOKEN_PERMISSION_MODULES: readonly {
   id: TokenPermissionModuleId;
   permissions: readonly TokenPermission[];
 }[] = [
-  { id: "tasks", permissions: ["tasks:read", "tasks:write", "tasks:delete"] },
+  { id: "tasks", permissions: ["tasks:read", "tasks:write", "tasks:delete", "session_watches:write"] },
   { id: "workflow", permissions: ["workflow:write"] },
   { id: "approvals", permissions: ["workflow:approve_human", "briefs:decide", "tasks:accept"] },
   { id: "events", permissions: ["events:read", "events:ingest"] },
@@ -75,6 +93,7 @@ export const TOKEN_PRESETS: Readonly<Record<TokenPresetId, readonly TokenPermiss
   paseo_plugin: [
     "tasks:read",
     "tasks:write",
+    "session_watches:write",
     "workflow:write",
     "workflow:approve_human",
     "briefs:decide",

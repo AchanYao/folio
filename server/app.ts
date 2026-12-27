@@ -89,13 +89,22 @@ export function createApp(opts: FolioAppOptions): Hono<AppEnv> {
 
   const appVersion = opts.appVersion ?? readAppVersion();
 
-  const capabilities = { reviewBriefs: 1, reviewBriefAttachments: 1, adminAccept: true, fineGrainedTokens: 1 };
+  const capabilities = {
+    reviewBriefs: 1,
+    reviewBriefAttachments: 1,
+    adminAccept: true,
+    fineGrainedTokens: 1,
+    sessionWatches: 1,
+    sessionWatchHandoff: 1,
+  };
+  const siteId = () => opts.store.sessionWatches.siteId();
 
   app.get("/health", (c) => c.json({
     ok: true,
     demo: opts.demo,
     sdk: opts.sdkVersion,
     version: appVersion,
+    siteId: siteId(),
     capabilities,
   }));
 
@@ -110,6 +119,7 @@ export function createApp(opts: FolioAppOptions): Hono<AppEnv> {
       sdkPin: opts.sdkPin,
       sdkOk: opts.sdkVersion === opts.sdkPin,
       suggestedUrl: SUGGESTED_DAEMON_URL,
+      siteId: siteId(),
       capabilities,
     }),
   );

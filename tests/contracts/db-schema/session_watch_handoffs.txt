@@ -1,0 +1,38 @@
+table session_watch_handoffs
+
+[columns]
+cancel_slot_json TEXT
+connection_id TEXT
+core_digest TEXT
+created_at TEXT NOT NULL
+creation_event_seq INTEGER
+cutover_id TEXT
+cutover_seq INTEGER
+endpoint_generation INTEGER
+handoff_id TEXT NOT NULL
+id TEXT PRIMARY KEY
+kind TEXT NOT NULL CHECK(kind IN ('creation', 'migration_manifest', 'migration', 'cancel', 'invalidate'))
+paseo_agent_id TEXT
+phase TEXT NOT NULL CHECK(phase IN ('proof_only', 'manifest', 'preflight', 'final', 'final_alias', 'committed', 'aborted'))
+proof_expires_at TEXT
+reason TEXT
+record_key TEXT
+request_digest TEXT
+result TEXT NOT NULL
+server_id TEXT
+start_phase TEXT CHECK(start_phase IS NULL OR start_phase IN ('not_started', 'pending_start', 'starting', 'started', 'start_failed_kept', 'aborted_deleted'))
+task_id TEXT
+token_id TEXT NOT NULL
+token_invalidation_gen INTEGER NOT NULL DEFAULT 0 CHECK(token_invalidation_gen >= 0)
+updated_at TEXT NOT NULL
+watch_expires_at TEXT
+
+[constraints]
+UNIQUE(token_id, kind, handoff_id)
+
+[indexes]
+CREATE UNIQUE INDEX idx_session_watch_handoffs_active_manifest ON session_watch_handoffs(record_key) WHERE kind = 'migration_manifest' AND result = 'active'
+CREATE UNIQUE INDEX idx_session_watch_handoffs_final_record ON session_watch_handoffs(record_key) WHERE kind = 'migration' AND phase = 'final' AND record_key IS NOT NULL
+CREATE UNIQUE INDEX idx_session_watch_handoffs_manifest_item ON session_watch_handoffs(cutover_id, record_key) WHERE kind = 'migration_manifest'
+CREATE INDEX idx_session_watch_handoffs_pending_unverified ON session_watch_handoffs(task_id) WHERE kind = 'migration' AND phase = 'final' AND result = 'pending' AND reason = 'delivery_unverified'
+CREATE INDEX idx_session_watch_handoffs_token_pending ON session_watch_handoffs(token_id, result, watch_expires_at) WHERE kind = 'migration' AND phase = 'final' AND result = 'pending'

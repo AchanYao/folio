@@ -20,7 +20,7 @@ async function mount({ connections = [], tokens = [] }: {
   localStorage.setItem("folio.interface-language", "en");
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
-    if (url === "/api/meta") return Response.json({ demo: false, capabilities: { fineGrainedTokens: 1 } });
+    if (url === "/api/meta") return Response.json({ demo: false, capabilities: { fineGrainedTokens: 1, sessionWatches: 1 } });
     if (url === "/api/auth/me") return Response.json({ csrf: "csrf", humanName: "Owner" });
     if (url === "/api/inbox") return Response.json({ items: [] });
     if (url === "/api/connections") return Response.json({ connections });
@@ -80,8 +80,8 @@ async function mount({ connections = [], tokens = [] }: {
 
 const page = () => document.querySelector<HTMLElement>('.page-wrap:has([role="tablist"])')!;
 const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')!;
-const englishDangerRisk = /High-privilege warning: includes 6 high-risk permissions/i;
-const chineseDangerRisk = /高危站点特权提示：包含 6 项高危权限/;
+const englishDangerRisk = /High-privilege warning: includes 7 high-risk permissions/i;
+const chineseDangerRisk = /高危站点特权提示：包含 7 项高危权限/;
 const button = (label: string, within: ParentNode = page()) => [...within.querySelectorAll("button")].find((item) => item.textContent?.trim() === label);
 async function click(label: string, within: ParentNode = page()) {
   const item = button(label, within);

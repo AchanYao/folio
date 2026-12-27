@@ -38,7 +38,7 @@ Folio 将多个本机编码代理的工作收拢为可验收的线性任务流�
 | **全局角色与任务类型** | 可复用的全局角色通过 Paseo 原生 `systemPrompt` 注入；全局单选任务类型贯通看板、筛选与模板。 |
 | **结构化审阅与收件箱** | 「需要你处理」收件箱支持按优先级、等最久或阻塞最多排序；人工逐条验收清单与按需结构化证据包解耦。 |
 | **Paseo 多宿主机编排** | 保存多台本机 WebSocket 或端到端加密 relay 连接，提供传输、快照、执行三层真实状态。 |
-| **MCP、`folio tool` 与 Webhook** | HTTP/stdio MCP、单次 `folio tool` 调用、25 MiB 流式附件 HTTP 数据面、入站/GitHub Webhook 与签名出站通知（[接口与 MCP](docs/api-reference.zh-CN.md)）。 |
+| **MCP、`folio tool` 与 Webhook** | HTTP/stdio MCP、单次 `folio tool` 调用、细粒度 API 令牌权限（含普通会话任务订阅与代订 `session_watches:write`）、25 MiB 流式附件 HTTP 数据面、入站/GitHub Webhook 与签名出站通知（[接口与 MCP](docs/api-reference.zh-CN.md)）。 |
 | **本机优先与双语界面** | 默认环回 SQLite 存储，支持简体中文与 English、明暗主题自动切换、可折叠侧栏与可收藏直链。 |
 
 ## 快速开始

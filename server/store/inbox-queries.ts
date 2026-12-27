@@ -499,7 +499,7 @@ export class InboxQueriesStore {
       const marks = batch.map(() => "?").join(", ");
       const rows = this.db
         .prepare(
-          `SELECT task_id, reason, run_id, cycle_key, updated_at
+          `SELECT task_id, reason, run_id, cycle_key, entered_seq, updated_at
              FROM inbox_notification_state
             WHERE task_id IN (${marks})`,
         )

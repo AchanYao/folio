@@ -23,6 +23,9 @@ type ChildTaskSpec = {
 
 export function parseChildTaskBody(body: Record<string, unknown>, parentProjectId: string): { autoStart: boolean; tasks: ChildTaskSpec[] } {
   rejectRetiredResourceFields(body);
+  if (body.creationWatchIntent !== undefined) {
+    throw httpError(400, "bad_field", "agent.session_watch_creation_intent_forbidden");
+  }
   if (body.projectId !== undefined && body.projectId !== parentProjectId) {
     throw httpError(403, "cross_project", "task_event.child_cross_project");
   }
@@ -137,6 +140,9 @@ function parseChild(value: unknown, parentProjectId: string): ChildTaskSpec {
   }
   const record = value as Record<string, unknown>;
   rejectRetiredResourceFields(record);
+  if (record.creationWatchIntent !== undefined) {
+    throw httpError(400, "bad_field", "agent.session_watch_creation_intent_forbidden");
+  }
   if (record.projectId !== undefined && record.projectId !== parentProjectId) {
     throw httpError(403, "cross_project", "task_event.child_cross_project");
   }

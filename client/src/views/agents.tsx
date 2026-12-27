@@ -37,6 +37,7 @@ export function Agents({
   tokens,
   projects = [],
   fineGrainedTokens = true,
+  sessionWatchesSupported = true,
   hostOrderPending = false,
   hostOrderError = null,
   onClearHostOrderError,
@@ -49,6 +50,7 @@ export function Agents({
   tokens: TokenDto[];
   projects?: readonly ProjectDto[];
   fineGrainedTokens?: boolean;
+  sessionWatchesSupported?: boolean;
   hostOrderPending?: boolean;
   hostOrderError?: DisplayText | null;
   onClearHostOrderError?: () => void;
@@ -202,6 +204,7 @@ export function Agents({
             busy={busy}
             creating={creating}
             fineGrainedSupported={fineGrainedTokens}
+            sessionWatchesSupported={sessionWatchesSupported}
             onCancelCreate={closeForm}
             onIssued={(issued) => {
               setCreating(false);

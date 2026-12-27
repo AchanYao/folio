@@ -12,7 +12,9 @@ import type { StageRunRow } from "../../store/stage-runs.js";
 import type { DispatchSourceHeaders } from "../../domain/dispatch-env.js";
 import type { AttachLabelSyncResult } from "../../domain/attach-session.js";
 import type { WorkflowEngine } from "../../domain/workflow/engine.js";
+import type { SessionWatchHandoffReceiptDto } from "@shared/dto/session-watches.js";
 import type { SessionWatchService } from "../../domain/session-watches.js";
+import { parseCreationWatchIntent } from "../../domain/session-watch-canonical.js";
 import { parseAttachSessionBody } from "../shared/attach-session.js";
 import { optionalTaskTemplateId } from "../../domain/templates/preference.js";
 import { maxRejectsOf, parseCatalogConnectionId, parseStages, parseWorkflowFlag, rejectLimitPromptOf } from "../../domain/templates/stages.js";
@@ -213,19 +215,44 @@ export type CreateTaskOutcome = {
   run?: StageRunRow;
   skippedStageIds?: string[];
   labelSync?: AttachLabelSyncResult;
+  creationWatch?: SessionWatchHandoffReceiptDto;
 };
+
+class ReplayCreationProofSignal {
+  constructor(readonly proof: import("../../store/session-watch-handoffs.js").SessionWatchHandoffRow) {}
+}
 
 export async function createTaskAndMaybeStart(
   opts: AdminOptions,
   actor: DeskAgentActor,
   body: Record<string, unknown>,
-  options?: { dispatchSource?: DispatchSourceHeaders },
+  options?: { dispatchSource?: DispatchSourceHeaders; allowCreationWatchIntent?: boolean },
 ): Promise<CreateTaskOutcome> {
   rejectRetiredResourceFields(body);
   assertTaskCreatePermissions(actor, body);
   if (body.autoStart !== undefined && typeof body.autoStart !== "boolean") {
     throw httpError(400, "bad_field", "project.auto_start_boolean");
   }
+  if (body.creationWatchIntent !== undefined && !options?.allowCreationWatchIntent) {
+    throw httpError(400, "bad_field", "agent.session_watch_creation_intent_forbidden");
+  }
+  const rawIntent = body.creationWatchIntent !== undefined
+    ? parseCreationWatchIntent(body.creationWatchIntent, Date.now())
+    : null;
+  const intent = rawIntent?.wakeEnabled ? rawIntent : null;
+  if (intent && opts.sessionWatches) {
+    opts.sessionWatches.handoff.precheckCreationIntent(actor, intent);
+    const existingProof = opts.sessionWatches.handoff.findExistingCreationProof(actor.tokenId, intent, body);
+    if (existingProof) {
+      return replayExistingCreationProof(opts, actor, body, existingProof, options?.dispatchSource);
+    }
+  }
+  const checkExistingProofInTx = intent && opts.sessionWatches
+    ? () => {
+      const existing = opts.sessionWatches!.handoff.findExistingCreationProof(actor.tokenId, intent, body);
+      if (existing) throw new ReplayCreationProofSignal(existing);
+    }
+    : undefined;
   if (body.attachSession !== undefined && body.attachSession !== null) {
     if (typeof body.attachSession !== "object" || Array.isArray(body.attachSession)) {
       throw httpError(400, "bad_field", "session.attach_object");
@@ -237,17 +264,58 @@ export async function createTaskAndMaybeStart(
       throw httpError(400, "bad_field", "session.attach_custom_conflict");
     }
     const attachInput = parseAttachSessionBody(body.attachSession as Record<string, unknown>, { forCreate: true });
-    const attached = await opts.engine.createTaskAndAttachSession(
-      workflowActorFromAgent(actor),
-      body,
-      attachInput,
-    );
+    let capturedProof: { handoffId: string; result: "accepted" | "ignored" | "pending"; reason: string | null; tokenInvalidationGen: number; taskId: string; startPhase: "not_started" | "pending_start" | "starting" | "started" | "start_failed_kept" | "aborted_deleted" | null } | null = null;
+    let attached;
+    try {
+      attached = await opts.engine.createTaskAndAttachSession(
+        workflowActorFromAgent(actor),
+        body,
+        attachInput,
+        {
+          allowCreationWatchIntent: options?.allowCreationWatchIntent,
+          ...(checkExistingProofInTx ? { beforeInsertInTx: checkExistingProofInTx } : {}),
+          ...(intent && opts.sessionWatches ? {
+            beforeAttachInTx: (info) => {
+              const selfAttached = info.serverId === intent.serverId && info.agentId === intent.paseoAgentId;
+              const intentConnId = intent.connectionId ?? null;
+              const intentConn = intentConnId ? opts.store.connections.getConnection(intentConnId) : null;
+              const row = opts.sessionWatches!.handoff.captureCreationProofInTx({
+                tokenId: actor.tokenId,
+                tokenExpiresAt: actor.expiresAt,
+                taskId: info.taskId,
+                intent,
+                createBody: body,
+                connectionId: intentConnId,
+                endpointGeneration: intentConn?.endpoint_generation ?? 0,
+                autoStart: true,
+                attached: true,
+                selfAttached,
+              });
+              capturedProof = {
+                handoffId: row.handoff_id,
+                result: row.result === "accepted" || row.result === "ignored" ? row.result : "pending",
+                reason: row.reason,
+                tokenInvalidationGen: row.token_invalidation_gen,
+                taskId: info.taskId,
+                startPhase: row.start_phase,
+              };
+            },
+          } : {}),
+        },
+      );
+    } catch (error) {
+      if (error instanceof ReplayCreationProofSignal) {
+        return replayExistingCreationProof(opts, actor, body, error.proof, options?.dispatchSource);
+      }
+      throw error;
+    }
     return {
       task: attached.task,
       run: attached.run,
       started: true,
       skippedStageIds: attached.skippedStageIds,
       labelSync: attached.labelSync,
+      ...(capturedProof ? { creationWatch: capturedProof } : {}),
     };
   }
   const custom = parseStartCustomization(body);
@@ -262,24 +330,158 @@ export async function createTaskAndMaybeStart(
     }
     opts.store.workflow.requireTaskTemplate(project.default_template_id);
   }
-  const task = createTask(opts.store, actor, body);
-  if (body.autoStart !== true) return { task, started: false };
+  let capturedProof: { id: string; handoffId: string; result: "accepted" | "ignored" | "pending"; reason: string | null; tokenInvalidationGen: number; startPhase: "not_started" | "pending_start" | "starting" | "started" | "start_failed_kept" | "aborted_deleted" | null } | null = null;
+  let task: TaskRow;
+  try {
+    task = createTask(opts.store, actor, body, {
+      allowCreationWatchIntent: options?.allowCreationWatchIntent,
+      ...(checkExistingProofInTx ? { beforeInsertInTx: checkExistingProofInTx } : {}),
+      ...(intent && opts.sessionWatches ? {
+        beforeReconcileInTx: (inserted) => {
+          const connId = intent.connectionId ?? null;
+          const conn = connId ? opts.store.connections.getConnection(connId) : null;
+          const row = opts.sessionWatches!.handoff.captureCreationProofInTx({
+            tokenId: actor.tokenId,
+            tokenExpiresAt: actor.expiresAt,
+            taskId: inserted.id,
+            intent,
+            createBody: body,
+            connectionId: connId,
+            endpointGeneration: conn?.endpoint_generation ?? 0,
+            autoStart: body.autoStart === true,
+          });
+          capturedProof = {
+            id: row.id,
+            handoffId: row.handoff_id,
+            result: row.result === "accepted" || row.result === "ignored" ? row.result : "pending",
+            reason: row.reason,
+            tokenInvalidationGen: row.token_invalidation_gen,
+            startPhase: row.start_phase,
+          };
+        },
+      } : {}),
+    });
+  } catch (error) {
+    if (error instanceof ReplayCreationProofSignal) {
+      return replayExistingCreationProof(opts, actor, body, error.proof, options?.dispatchSource);
+    }
+    throw error;
+  }
+  const proofInfo = capturedProof as { id: string; handoffId: string; result: "accepted" | "ignored" | "pending"; reason: string | null; tokenInvalidationGen: number; startPhase: "not_started" | "pending_start" | "starting" | "started" | "start_failed_kept" | "aborted_deleted" | null } | null;
+  if (body.autoStart !== true) {
+    return {
+      task,
+      started: false,
+      ...(proofInfo ? { creationWatch: { handoffId: proofInfo.handoffId, result: proofInfo.result, reason: proofInfo.reason, tokenInvalidationGen: proofInfo.tokenInvalidationGen, taskId: task.id, startPhase: proofInfo.startPhase } } : {}),
+    };
+  }
+  if (proofInfo && opts.sessionWatches) {
+    const claimedStart = opts.sessionWatches.handoff.casStartPhase(proofInfo.id, "pending_start", "starting");
+    if (!claimedStart) {
+      return {
+        task,
+        started: false,
+        startError: "Task start is already in progress with an unknown outcome; refusing to restart.",
+        creationWatch: { handoffId: proofInfo.handoffId, result: proofInfo.result, reason: proofInfo.reason, tokenInvalidationGen: proofInfo.tokenInvalidationGen, taskId: task.id, startPhase: "starting" as const },
+      };
+    }
+  }
   try {
     await startTask(opts, workflowActorFromAgent(actor), task.id, body, { allowCustom: true, ...(options?.dispatchSource ? { dispatchSource: options.dispatchSource } : {}) });
   } catch (error) {
     if (error instanceof HttpError && (error.status === 403 || (custom && (error.status === 400 || error.status === 409)))) {
-      opts.store.tasks.deleteTask(task.id);
+      opts.store.transaction(() => {
+        if (proofInfo && opts.sessionWatches) opts.sessionWatches.handoff.abortCreationProof(proofInfo.id, "creation_aborted");
+        opts.store.tasks.deleteTask(task.id);
+      });
       throw error;
     }
+    if (proofInfo && opts.sessionWatches) opts.sessionWatches.handoff.casStartPhase(proofInfo.id, "starting", "start_failed_kept");
     const latest = opts.store.tasks.getTask(task.id) ?? task;
-    if (error instanceof HttpError && error.code === "no_template") return { task: latest, started: false };
-    return { task: latest, started: false, startError: startFailureText(opts, error) };
+    if (error instanceof HttpError && error.code === "no_template") {
+      return {
+        task: latest,
+        started: false,
+        ...(proofInfo ? { creationWatch: { handoffId: proofInfo.handoffId, result: proofInfo.result, reason: proofInfo.reason, tokenInvalidationGen: proofInfo.tokenInvalidationGen, taskId: task.id, startPhase: "start_failed_kept" as const } } : {}),
+      };
+    }
+    return {
+      task: latest,
+      started: false,
+      startError: startFailureText(opts, error),
+      ...(proofInfo ? { creationWatch: { handoffId: proofInfo.handoffId, result: proofInfo.result, reason: proofInfo.reason, tokenInvalidationGen: proofInfo.tokenInvalidationGen, taskId: task.id, startPhase: "start_failed_kept" as const } } : {}),
+    };
   }
   const latest = opts.store.tasks.getTask(task.id) ?? task;
   if (latest.workflow_state === "failed") {
-    return { task: latest, started: false, startError: failedStartReason(opts, latest.id) };
+    if (proofInfo && opts.sessionWatches) opts.sessionWatches.handoff.casStartPhase(proofInfo.id, "starting", "start_failed_kept");
+    return {
+      task: latest,
+      started: false,
+      startError: failedStartReason(opts, latest.id),
+      ...(proofInfo ? { creationWatch: { handoffId: proofInfo.handoffId, result: proofInfo.result, reason: proofInfo.reason, tokenInvalidationGen: proofInfo.tokenInvalidationGen, taskId: task.id, startPhase: "start_failed_kept" as const } } : {}),
+    };
   }
-  return { task: latest, started: true };
+  if (proofInfo && opts.sessionWatches) opts.sessionWatches.handoff.casStartPhase(proofInfo.id, "starting", "started");
+  return {
+    task: latest,
+    started: true,
+    ...(proofInfo ? { creationWatch: { handoffId: proofInfo.handoffId, result: proofInfo.result, reason: proofInfo.reason, tokenInvalidationGen: proofInfo.tokenInvalidationGen, taskId: task.id, startPhase: "started" as const } } : {}),
+  };
+}
+
+async function replayExistingCreationProof(
+  opts: AdminOptions,
+  actor: DeskAgentActor,
+  body: Record<string, unknown>,
+  proof: import("../../store/session-watch-handoffs.js").SessionWatchHandoffRow,
+  dispatchSource: DispatchSourceHeaders | undefined,
+): Promise<CreateTaskOutcome> {
+  const receipt: SessionWatchHandoffReceiptDto = {
+    handoffId: proof.handoff_id,
+    result: proof.result === "accepted" || proof.result === "ignored" ? proof.result : "pending",
+    reason: proof.reason,
+    tokenInvalidationGen: proof.token_invalidation_gen,
+    taskId: proof.task_id,
+    startPhase: proof.start_phase,
+  };
+  const taskId = proof.task_id ?? "";
+  const task = taskId ? opts.store.tasks.getTask(taskId) : null;
+  if (!task || proof.start_phase === "aborted_deleted") {
+    throw httpError(409, "conflict", "agent.session_watch_handoff_conflict");
+  }
+  if (proof.start_phase === "pending_start" && opts.sessionWatches) {
+    const custom = parseStartCustomization(body);
+    const claimed = opts.sessionWatches.handoff.casStartPhase(proof.id, "pending_start", "starting");
+    if (!claimed) {
+      return { task, started: false, startError: "Task start is already in progress with an unknown outcome; refusing to restart.", creationWatch: { ...receipt, startPhase: "starting" } };
+    }
+    try {
+      await startTask(opts, workflowActorFromAgent(actor), task.id, body, { allowCustom: true, ...(dispatchSource ? { dispatchSource } : {}) });
+    } catch (error) {
+      if (error instanceof HttpError && (error.status === 403 || (custom && (error.status === 400 || error.status === 409)))) {
+        opts.store.transaction(() => {
+          opts.sessionWatches!.handoff.abortCreationProof(proof.id, "creation_aborted");
+          opts.store.tasks.deleteTask(task.id);
+        });
+        throw error;
+      }
+      opts.sessionWatches.handoff.casStartPhase(proof.id, "starting", "start_failed_kept");
+      const latest = opts.store.tasks.getTask(task.id) ?? task;
+      return { task: latest, started: false, startError: startFailureText(opts, error), creationWatch: { ...receipt, startPhase: "start_failed_kept" } };
+    }
+    const latest = opts.store.tasks.getTask(task.id) ?? task;
+    if (latest.workflow_state === "failed") {
+      opts.sessionWatches.handoff.casStartPhase(proof.id, "starting", "start_failed_kept");
+      return { task: latest, started: false, startError: failedStartReason(opts, latest.id), creationWatch: { ...receipt, startPhase: "start_failed_kept" } };
+    }
+    opts.sessionWatches.handoff.casStartPhase(proof.id, "starting", "started");
+    return { task: latest, started: true, creationWatch: { ...receipt, startPhase: "started" } };
+  }
+  if (proof.start_phase === "starting") {
+    return { task, started: false, startError: "Task start is already in progress with an unknown outcome; refusing to restart.", creationWatch: receipt };
+  }
+  return { task, started: proof.start_phase === "started", creationWatch: receipt };
 }
 
 export function patchTaskForActor(store: FolioStore, actor: FolioActor, taskId: string, body: Record<string, unknown>) {

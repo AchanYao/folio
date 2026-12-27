@@ -243,6 +243,9 @@ function stagesFor(language: FolioLanguage, env: ResolvedTaskEnv): WorkflowStage
 }
 
 function parseRequest(body: Record<string, unknown>): { autoStart: boolean; reuseExisting: boolean; connectionId?: string; cwd?: string; modelCandidates?: ModelCandidate[] } {
+  if (body.creationWatchIntent !== undefined) {
+    throw httpError(400, "bad_field", "agent.session_watch_creation_intent_forbidden");
+  }
   if (body.autoStart !== undefined && typeof body.autoStart !== "boolean") {
     throw httpError(400, "bad_field", "setup.auto_start_boolean");
   }

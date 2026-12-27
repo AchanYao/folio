@@ -1,0 +1,32 @@
+table session_watch_sources
+
+[columns]
+activated_after_seq INTEGER NOT NULL DEFAULT 0 CHECK(activated_after_seq >= 0)
+connection_id TEXT NOT NULL
+created_at TEXT NOT NULL
+cursor_seq INTEGER NOT NULL DEFAULT 0 CHECK(cursor_seq >= 0)
+ended_at TEXT
+endpoint_generation INTEGER NOT NULL CHECK(endpoint_generation >= 0)
+expires_at TEXT
+handoff_id TEXT
+head_id TEXT NOT NULL REFERENCES session_watch_heads(id) ON DELETE CASCADE
+id TEXT PRIMARY KEY
+legacy_record_key TEXT
+origin_kind TEXT NOT NULL CHECK(origin_kind IN ('manual', 'creation', 'migration'))
+paseo_agent_id TEXT NOT NULL CHECK(length(trim(paseo_agent_id)) > 0)
+server_id TEXT NOT NULL CHECK(length(trim(server_id)) > 0)
+source_generation INTEGER NOT NULL DEFAULT 1 CHECK(source_generation >= 1)
+source_kind TEXT NOT NULL CHECK(source_kind IN ('manual', 'creation'))
+status TEXT NOT NULL CHECK(status IN ('active', 'terminal_pending', 'canceled', 'revoked', 'expired', 'archived', 'missing', 'ineligible', 'endpoint_changed', 'completed', 'closed'))
+task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE
+token_id TEXT REFERENCES agent_tokens(id) ON DELETE SET NULL
+updated_at TEXT NOT NULL
+
+[constraints]
+CHECK(status NOT IN ('active', 'terminal_pending') OR token_id IS NOT NULL)
+
+[indexes]
+CREATE INDEX idx_session_watch_sources_head_status ON session_watch_sources(head_id, status)
+CREATE INDEX idx_session_watch_sources_task_status ON session_watch_sources(task_id, status)
+CREATE INDEX idx_session_watch_sources_token_status ON session_watch_sources(token_id, source_kind, status) WHERE token_id IS NOT NULL
+CREATE UNIQUE INDEX idx_session_watch_sources_token_target ON session_watch_sources(token_id, source_kind, connection_id, endpoint_generation, server_id, paseo_agent_id, task_id) WHERE token_id IS NOT NULL

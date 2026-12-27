@@ -49,7 +49,7 @@ function warnDeprecated(env: ToolEnv, key: string, message: string): void {
 
 export async function discoverTools(env: ToolEnv): Promise<Array<{ name: string; description?: string; inputSchema?: unknown }>> {
   const legacy = tools.map((tool) => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema }));
-  const runToken = env.token.startsWith("folio_run_") || env.token.startsWith("folio_watch_");
+  const runToken = env.token.startsWith("folio_run_");
   try {
     const body = await api(env, "POST", "/api/agent/v1/mcp", {
       jsonrpc: "2.0",
@@ -148,7 +148,7 @@ export async function callTool(name: string, args: Record<string, unknown>, env:
   if (name === "mark_done" || name === "accept_task") {
     throw new Error("Agents cannot mark a task as done.");
   }
-  if (env.token.startsWith("folio_run_") || env.token.startsWith("folio_watch_")) return forwardMcpTool(name, args, env);
+  if (env.token.startsWith("folio_run_")) return forwardMcpTool(name, args, env);
   if (name === "list_my_tasks") {
     warnDeprecated(env, `tool:${name}`, LEGACY_TOOL_WARNINGS[name]);
     return JSON.stringify(await api(env, "GET", "/api/agent/v1/tasks"), null, 2);
@@ -210,7 +210,7 @@ async function forwardMcpTool(name: string, args: Record<string, unknown>, env: 
 
 async function api(env: ToolEnv, method: string, pathname: string, body?: unknown): Promise<unknown> {
   const stageHeaders: Record<string, string> = {};
-  if (pathname === "/api/agent/v1/mcp" && !env.token.startsWith("folio_run_") && !env.token.startsWith("folio_watch_")) {
+  if (pathname === "/api/agent/v1/mcp" && !env.token.startsWith("folio_run_")) {
     const taskId = env.stageTaskId?.trim();
     const runId = env.stageRunId?.trim();
     const sourceAgentId = normalizeSourceHeader(env.sourceAgentId);

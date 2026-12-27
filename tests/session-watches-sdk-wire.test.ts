@@ -257,7 +257,7 @@ describe("session watch locked Paseo SDK wire contract", () => {
       const res = await s1.inspectMessageDelivery!("agt_1", {
         messageId: "folio-watch:sw_1:g1:attention:r1:s5:1234567890",
       });
-      expect(res).toEqual({ status: "confirmed", matchedLegacy: false });
+      expect(res).toMatchObject({ status: "confirmed", matchedLegacy: false });
     } finally {
       await s1.close();
       await queuedDaemon.close();
@@ -290,13 +290,13 @@ describe("session watch locked Paseo SDK wire contract", () => {
         messageId: "folio-watch:sw_1:g1:completed:r1:s10:abcdef0123",
         legacyExactIds: ["folio-wake:tsk_abc:agt_1"],
       });
-      expect(hit).toEqual({ status: "confirmed", matchedLegacy: true });
+      expect(hit).toMatchObject({ status: "confirmed", matchedLegacy: true });
 
       const miss = await s2.inspectMessageDelivery!("agt_1", {
         messageId: "folio-watch:sw_other:g1:completed:r1:s10:abcdef0123",
         legacyExactIds: ["folio-wake:tsk_other:agt_1"],
       });
-      expect(miss).toEqual({ status: "not_found" });
+      expect(miss.status).toBe("absent_in_window");
     } finally {
       await s2.close();
       await legacyDaemon.close();
@@ -312,7 +312,7 @@ describe("session watch locked Paseo SDK wire contract", () => {
       const unknown = await s3.inspectMessageDelivery!("agt_1", {
         messageId: "folio-watch:sw_1:g1:completed:r1:s10:abcdef0123",
       });
-      expect(unknown).toEqual({ status: "unknown" });
+      expect(unknown.status).toBe("unknown");
     } finally {
       await s3.close();
       await gapDaemon.close();
@@ -343,10 +343,9 @@ describe("session watch locked Paseo SDK wire contract", () => {
     try {
       await s4.connect();
       const truncated = await s4.inspectMessageDelivery!("agt_1", {
-        messageId: "folio-watch:sw_1:g1:completed:r1:s10:abcdef0123",
-        sentNotBeforeIso: "2026-12-27T10:05:00.000Z",
+        messageId: "folio-watch:v2:h1:completed:s10:abcdef0123",
       });
-      expect(truncated).toEqual({ status: "unknown" });
+      expect(truncated.status).toBe("unknown");
     } finally {
       await s4.close();
       await truncatedDaemon.close();
@@ -391,22 +390,21 @@ describe("session watch locked Paseo SDK wire contract", () => {
     const s5 = open(pagedDaemon.url);
     try {
       await s5.connect();
-      // Scanned past sentNotBeforeIso (10:05 > 10:04) -> proven not_found for unique watch ID
-      const provenAbsent = await s5.inspectMessageDelivery!("agt_1", {
-        messageId: "folio-watch:sw_1:g1:completed:r1:s10:abcdef0123",
-        sentNotBeforeIso: "2026-12-27T10:05:00.000Z",
+      // Scanned past native host anchor (seq 20 <= anchor 25) -> absent_in_window (never equated to proven non-admission!)
+      const absentInWindow = await s5.inspectMessageDelivery!("agt_1", {
+        messageId: "folio-watch:v2:h1:completed:s10:abcdef0123",
+        hostAnchor: { timelineEpoch: "ep_1", tailSeq: 25 },
       });
-      expect(provenAbsent).toEqual({ status: "not_found" });
+      expect(absentInWindow.status).toBe("absent_in_window");
 
       // Coordinated folio-wake occupied by [Folio 任务已阻塞] when checking completed -> conflict!
       const conflict = await s5.inspectMessageDelivery!("agt_1", {
         messageId: "folio-wake:tsk_abc:agt_1",
         coordinatedMessageId: true,
         expectedTextPrefixes: ["[Folio 任务提醒] 任务已完成", "[Folio 任务已完成]"],
-        legacySinceIso: "2026-12-27T10:05:00.000Z",
-        sentNotBeforeIso: "2026-12-27T10:05:00.000Z",
+        hostAnchor: { timelineEpoch: "ep_1", tailSeq: 25 },
       });
-      expect(conflict).toEqual({ status: "conflict" });
+      expect(conflict.status).toBe("conflict");
     } finally {
       await s5.close();
       await pagedDaemon.close();

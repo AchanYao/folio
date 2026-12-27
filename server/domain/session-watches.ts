@@ -1,29 +1,30 @@
-import { randomBytes } from "node:crypto";
-import {
-  SESSION_WATCH_TOKEN_PREFIX,
-  type ListTaskSubscriptionsResultDto,
-  type SessionWatchGrantDto,
-  type SessionWatchSubscriptionDto,
-  type SubscribeTaskResultDto,
-  type UnsubscribeTaskResultDto,
+import { randomUUID } from "node:crypto";
+import type {
+  ListTaskSubscriptionsResultDto,
+  SessionWatchSubscriptionDto,
+  SessionWatchTargetInput,
+  SubscribeTaskResultDto,
+  UnsubscribeTaskResultDto,
 } from "@shared/dto/session-watches.js";
-import { isTokenExpired } from "@shared/token-permissions.js";
-import type { SessionWatchActor } from "../actors.js";
-import { hashToken, newId } from "../crypto.js";
+import type { DeskAgentActor } from "../actors.js";
 import { httpError } from "../errors.js";
 import type { FolioStore } from "../store/index.js";
-import type { SessionTaskWatchRow, SessionWatchGrantRow } from "../store/session-watches.js";
+import type { CancelSlotSnapshot } from "../store/session-watch-handoffs.js";
+import type { SessionWatchSourceRow } from "../store/session-watches.js";
 import type { SessionWatchPaseoPort } from "./ports/paseo.js";
 import {
-  deliverSingleWatch,
-  isParentTokenReadable,
-  reconcileWatchesForTask,
+  deliverSingleItem,
+  isSourceTokenValid,
+  reconcileHeadsForTask,
   type SessionWatchDeliveryDeps,
 } from "./session-watch-delivery.js";
+import { SessionWatchHandoffDomain } from "./session-watch-handoff.js";
+import { buildTaskProgressSnapshot, taskTerminalOutcome } from "./session-watch-messages.js";
 import {
-  buildTaskProgressSnapshot,
-  classifyAgentEligibility,
-} from "./session-watch-messages.js";
+  resolveTargetSelector,
+  verifyAndResolveLiveTarget,
+  type TargetSourceHeaders,
+} from "./session-watch-target.js";
 
 const DEFAULT_RETRY_DELAYS_MS = [5_000, 15_000, 30_000, 60_000, 120_000] as const;
 const MAX_DELIVERY_CONCURRENCY = 4;
@@ -37,36 +38,8 @@ export type SessionWatchServiceOptions = {
   now?: () => Date;
 };
 
-export type IssueSessionWatchGrantInput = {
-  connectionId: string;
-  paseoAgentId: string;
-  parentTokenId?: string | null;
-  expiresAt?: string | null;
-};
-
-export type IssueSessionWatchGrantResult = {
-  grant: SessionWatchGrantDto;
-  secret: string;
-};
-
-export function presentSessionWatchGrant(row: SessionWatchGrantRow): SessionWatchGrantDto {
-  return {
-    id: row.id,
-    tokenPrefix: row.token_prefix,
-    connectionId: row.connection_id,
-    endpointGeneration: row.endpoint_generation,
-    serverId: row.server_id,
-    paseoAgentId: row.paseo_agent_id,
-    parentTokenId: row.parent_token_id,
-    requireParentToken: row.require_parent_token === 1,
-    createdAt: row.created_at,
-    expiresAt: row.expires_at,
-    revokedAt: row.revoked_at,
-    lastUsedAt: row.last_used_at,
-  };
-}
-
 export class SessionWatchService {
+  readonly handoff: SessionWatchHandoffDomain;
   private readonly store: FolioStore;
   private readonly bridge: SessionWatchPaseoPort;
   private readonly baseUrl: string;
@@ -75,12 +48,15 @@ export class SessionWatchService {
   private readonly clock: () => Date;
   private readonly deliveryDeps: SessionWatchDeliveryDeps;
 
-  private readonly inFlightWatchIds = new Set<string>();
+  private readonly inFlightDeliveryIds = new Set<string>();
   private readonly inFlightTasks = new Set<Promise<void>>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private unsubscribeCommit: (() => void) | null = null;
   private unsubscribeTaskChange: (() => void) | null = null;
   private unsubscribeConnection: (() => void) | null = null;
+  private unsubscribeAgents: (() => void) | null = null;
+  private unsubscribeArchived: (() => void) | null = null;
+  private readonly observedArchivedKeys = new Set<string>();
   private closing = false;
   private started = false;
 
@@ -99,12 +75,24 @@ export class SessionWatchService {
       clock: this.clock,
       isClosing: () => this.closing,
     };
+    this.handoff = new SessionWatchHandoffDomain(
+      this.store,
+      this.bridge,
+      this.baseUrl,
+      this.clock,
+      this.deliveryDeps,
+      () => {
+        this.pump();
+        this.armTimer();
+      },
+    );
 
     this.unsubscribeCommit = this.store.onCommit((batch) => {
       if (this.closing || batch.events.length === 0) return;
       const taskIds = new Set(batch.events.map((event) => event.taskId));
       let touched = false;
       for (const taskId of taskIds) {
+        if (this.handoff.reconcilePendingMigrations(taskId) > 0) touched = true;
         if (this.reconcileTask(taskId) > 0) touched = true;
       }
       if (touched) {
@@ -117,6 +105,7 @@ export class SessionWatchService {
       if (this.closing || taskIds.length === 0) return;
       let touched = false;
       for (const taskId of new Set(taskIds)) {
+        if (this.handoff.reconcilePendingMigrations(taskId) > 0) touched = true;
         if (this.reconcileTask(taskId) > 0) touched = true;
       }
       if (touched) {
@@ -128,11 +117,39 @@ export class SessionWatchService {
     this.unsubscribeConnection = this.bridge.onWorkflowConnectionState((connectionId, state) => {
       if (this.closing || !state.ready) return;
       const nowIso = this.clock().toISOString();
-      const changed = this.store.sessionWatches.requeueConnectionPending(connectionId, nowIso);
+      const changed = this.store.sessionWatches.requeueConnectionDeliveries(connectionId, nowIso);
       if (changed > 0) {
         this.pump();
         this.armTimer();
       }
+    });
+
+    this.unsubscribeAgents = this.bridge.onAgentsUpdate?.((connectionId, agents) => {
+      if (this.closing || agents.length === 0) return;
+      for (const agent of agents) {
+        if (agent.archivedAt !== null && agent.archivedAt !== undefined && String(agent.archivedAt).trim() !== "") {
+          this.recordObservedArchive(connectionId, agent.id, String(agent.archivedAt).trim());
+        }
+      }
+    }) ?? null;
+
+    this.unsubscribeArchived = this.bridge.onAgentArchived?.((connectionId, agentId, archivedAt) => {
+      if (this.closing) return;
+      this.recordObservedArchive(connectionId, agentId, archivedAt);
+    }) ?? null;
+  }
+
+  private recordObservedArchive(connectionId: string, agentId: string, archivedAt: string): void {
+    const conn = this.store.connections.getConnection(connectionId);
+    const serverId = this.bridge.liveServerId(connectionId)?.trim() || conn?.server_id?.trim() || "";
+    if (!serverId || !agentId.trim()) return;
+    const key = `${serverId}\u0000${agentId}\u0000${archivedAt}`;
+    if (this.observedArchivedKeys.has(key)) return;
+    if (this.observedArchivedKeys.size > 4096) this.observedArchivedKeys.clear();
+    this.observedArchivedKeys.add(key);
+    const nowIso = this.clock().toISOString();
+    this.store.transaction(() => {
+      this.store.sessionWatches.archiveRecipientGuard(serverId, agentId, nowIso);
     });
   }
 
@@ -141,7 +158,9 @@ export class SessionWatchService {
     this.started = true;
     const nowIso = this.clock().toISOString();
     this.store.sessionWatches.recoverInterruptedSending(nowIso);
-    this.reconcileAllActiveWatches();
+    this.store.sessionWatches.expireOverdueSources(nowIso);
+    this.handoff.reconcilePendingMigrations();
+    this.reconcileAllActiveHeads();
     this.pump();
     this.armTimer();
   }
@@ -154,6 +173,10 @@ export class SessionWatchService {
     this.unsubscribeTaskChange = null;
     this.unsubscribeConnection?.();
     this.unsubscribeConnection = null;
+    this.unsubscribeAgents?.();
+    this.unsubscribeAgents = null;
+    this.unsubscribeArchived?.();
+    this.unsubscribeArchived = null;
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
@@ -164,7 +187,10 @@ export class SessionWatchService {
   async drainOnce(): Promise<void> {
     if (this.closing) return;
     for (let pass = 0; pass < 8; pass += 1) {
-      this.reconcileAllActiveWatches();
+      const nowIso = this.clock().toISOString();
+      this.store.sessionWatches.expireOverdueSources(nowIso);
+      this.handoff.reconcilePendingMigrations();
+      this.reconcileAllActiveHeads();
       this.pump();
       if (this.inFlightTasks.size === 0) break;
       await Promise.allSettled([...this.inFlightTasks]);
@@ -172,163 +198,146 @@ export class SessionWatchService {
     this.armTimer();
   }
 
-  async issueGrant(input: IssueSessionWatchGrantInput): Promise<IssueSessionWatchGrantResult> {
-    const connectionId = input.connectionId.trim();
-    const paseoAgentId = input.paseoAgentId.trim();
-    if (!connectionId) throw httpError(400, "bad_field", "field.required", { label: "connectionId" });
-    if (!paseoAgentId) throw httpError(400, "bad_field", "field.required", { label: "paseoAgentId" });
-
-    const connection = this.store.connections.getConnection(connectionId);
-    if (!connection) throw httpError(404, "not_found", "connection.not_found");
-    if (!this.bridge.isLive(connectionId)) {
-      throw httpError(503, "paseo_unreachable", "agent.session_watch_host_offline");
-    }
-    const initialServerId = this.bridge.liveServerId(connectionId)?.trim() ?? "";
-    if (!initialServerId) {
-      throw httpError(503, "paseo_unreachable", "agent.session_watch_host_offline");
-    }
-
-    const parentTokenId = input.parentTokenId?.trim() || null;
-    if (parentTokenId) this.assertParentTokenReadable(parentTokenId);
-
-    let expiresAt: string | null = null;
-    if (input.expiresAt !== undefined && input.expiresAt !== null && input.expiresAt !== "") {
-      const parsed = Date.parse(input.expiresAt);
-      if (!Number.isFinite(parsed) || parsed <= this.clock().getTime()) {
-        throw httpError(400, "bad_field", "agent.session_watch_expires_invalid");
-      }
-      expiresAt = new Date(parsed).toISOString();
-    }
-
-    const liveAgent = await this.bridge.inspectLive(connectionId, paseoAgentId).catch(() => {
-      throw httpError(503, "paseo_unreachable", "agent.session_watch_host_offline");
-    });
-    const boundToStage = liveAgent
-      ? this.store.sessionWatches.isAgentBoundToStageRun(connectionId, liveAgent.id)
-      : false;
-    const eligibility = classifyAgentEligibility(liveAgent, paseoAgentId, boundToStage);
-    if (eligibility !== "eligible") {
-      throw httpError(403, "session_watch_ineligible", "agent.session_watch_ineligible");
-    }
-
-    const liveServerId = this.bridge.liveServerId(connectionId)?.trim() ?? "";
-    if (!liveServerId) {
-      throw httpError(503, "paseo_unreachable", "agent.session_watch_host_offline");
-    }
-    if (liveServerId !== initialServerId) {
-      throw httpError(409, "endpoint_changed", "agent.session_watch_endpoint_changed");
-    }
-    const freshConnection = this.store.connections.getConnection(connectionId);
-    if (
-      !freshConnection
-      || freshConnection.endpoint_generation !== connection.endpoint_generation
-      || (freshConnection.server_id && freshConnection.server_id !== liveServerId)
-    ) {
-      throw httpError(409, "endpoint_changed", "agent.session_watch_endpoint_changed");
-    }
-
-    const secret = `${SESSION_WATCH_TOKEN_PREFIX}${randomBytes(24).toString("base64url")}`;
-    const nowIso = this.clock().toISOString();
-    const row: SessionWatchGrantRow = {
-      id: newId("swg"),
-      token_hash: hashToken(secret),
-      token_prefix: secret.slice(0, 18),
-      connection_id: freshConnection.id,
-      endpoint_generation: freshConnection.endpoint_generation,
-      server_id: liveServerId,
-      paseo_agent_id: liveAgent!.id,
-      parent_token_id: parentTokenId,
-      require_parent_token: parentTokenId ? 1 : 0,
-      created_at: nowIso,
-      expires_at: expiresAt,
-      revoked_at: null,
-      last_used_at: null,
-    };
-    this.store.transaction(() => {
-      if (parentTokenId) this.assertParentTokenReadable(parentTokenId);
-      const txConn = this.store.connections.getConnection(connectionId);
-      if (
-        !txConn
-        || txConn.endpoint_generation !== freshConnection.endpoint_generation
-        || (txConn.server_id && txConn.server_id !== liveServerId)
-      ) {
-        throw httpError(409, "endpoint_changed", "agent.session_watch_endpoint_changed");
-      }
-      if (this.store.sessionWatches.isAgentBoundToStageRun(connectionId, liveAgent!.id)) {
-        throw httpError(403, "session_watch_ineligible", "agent.session_watch_ineligible");
-      }
-      this.store.sessionWatches.insertGrant(row);
-    });
-    return { grant: presentSessionWatchGrant(row), secret };
-  }
-
-  listGrants(): SessionWatchGrantDto[] {
-    return this.store.sessionWatches.listGrants().map(presentSessionWatchGrant);
-  }
-
-  revokeGrant(grantId: string): boolean {
-    const nowIso = this.clock().toISOString();
-    return this.store.transaction(() => {
-      const revoked = this.store.sessionWatches.revokeGrant(grantId, nowIso);
-      if (!revoked) return false;
-      this.store.sessionWatches.revokeWatchesForGrant(grantId, nowIso);
-      return true;
-    });
-  }
-
-  authenticateWatchToken(rawToken: string): SessionWatchActor {
-    const nowMs = this.clock().getTime();
-    const grant = this.store.sessionWatches.findGrantByHash(hashToken(rawToken));
-    if (!grant || grant.revoked_at !== null || isTokenExpired(grant.expires_at, nowMs)) {
-      throw httpError(401, "agent_auth", "agent.token_invalid");
-    }
-    this.validateGrantBinding(grant, nowMs);
-    this.store.sessionWatches.touchGrantUsed(grant.id, new Date(nowMs).toISOString());
-    return {
-      kind: "session_watch",
-      grantId: grant.id,
-      tokenPrefix: grant.token_prefix,
-      connectionId: grant.connection_id,
-      endpointGeneration: grant.endpoint_generation,
-      serverId: grant.server_id,
-      paseoAgentId: grant.paseo_agent_id,
-      parentTokenId: grant.parent_token_id,
-      requireParentToken: grant.require_parent_token === 1,
-      name: `SessionWatch(${grant.token_prefix})`,
-    };
-  }
-
-  async subscribeTask(actor: SessionWatchActor, rawTaskId: string): Promise<SubscribeTaskResultDto> {
+  async subscribeTask(
+    actor: DeskAgentActor,
+    rawTaskId: string,
+    target: SessionWatchTargetInput = {},
+    headers?: TargetSourceHeaders,
+  ): Promise<SubscribeTaskResultDto> {
     const taskId = rawTaskId.trim();
     if (!taskId) throw httpError(400, "bad_field", "field.required", { label: "taskId" });
-    await this.assertLiveSessionEligible(actor);
+    const selector = resolveTargetSelector(target, headers);
+    if (!selector) throw httpError(400, "bad_field", "agent.session_identity_unverified");
 
-    const nowIso = this.clock().toISOString();
+    // Pre-capture [B, commit] watermark & cancel-slot watermarks BEFORE first await.
+    const baselineSeq = this.store.workflow.maxTaskEventSeq();
+    const initialTask = this.store.tasks.getTask(taskId);
+    if (!initialTask) throw httpError(404, "not_found", "task.not_found");
+    const wasTerminalAtB = taskTerminalOutcome(initialTask) !== null;
+    const preHostCancelGen = selector.serverId
+      ? this.store.sessionWatches.handoffs.captureCancelSlot({
+        tokenId: actor.tokenId,
+        sourceKind: "manual",
+        connectionId: selector.connectionId ?? "",
+        endpointGeneration: 0,
+        serverId: selector.serverId,
+        paseoAgentId: selector.paseoAgentId,
+        taskId,
+      })
+      : null;
+
+    // Pre-capture cancel slots across all candidate connections for this agent/task.
+    const preCancelByTarget = new Map<string, CancelSlotSnapshot>();
+    const knownConns = this.store.connections.listConnections();
+    for (const c of knownConns) {
+      const sid = this.bridge.liveServerId(c.id)?.trim() || c.server_id?.trim() || "";
+      if (!sid) continue;
+      if (selector.serverId && sid !== selector.serverId) continue;
+      if (selector.connectionId && c.id !== selector.connectionId) continue;
+      const key = `${c.id}\u0000${c.endpoint_generation}\u0000${sid}`;
+      preCancelByTarget.set(
+        key,
+        this.store.sessionWatches.handoffs.captureCancelSlot({
+          tokenId: actor.tokenId,
+          sourceKind: "manual",
+          connectionId: c.id,
+          endpointGeneration: c.endpoint_generation,
+          serverId: sid,
+          paseoAgentId: selector.paseoAgentId,
+          taskId,
+        }),
+      );
+    }
+
+    const nowIso0 = this.clock().toISOString();
+    const verified = await verifyAndResolveLiveTarget(this.store, this.bridge, selector, nowIso0);
     const knownSecrets = this.bridge.knownSecrets();
-    return this.store.transaction((): SubscribeTaskResultDto => {
-      this.revalidateActorInTx(actor);
+
+    const result = this.store.transaction((): SubscribeTaskResultDto => {
+      const nowMs = this.clock().getTime();
+      const nowIso = new Date(nowMs).toISOString();
+
+      if (!isSourceTokenValid(this.store, actor.tokenId, nowMs)) {
+        throw httpError(401, "agent_auth", "agent.token_invalid");
+      }
+
+      // Check cancel-slot fence for the final selected target.
+      const targetKey = `${verified.connectionId}\u0000${verified.endpointGeneration}\u0000${verified.serverId}`;
+      const preSnap = preCancelByTarget.get(targetKey);
+      if (preSnap && !this.store.sessionWatches.handoffs.isCancelSlotEqual(preSnap)) {
+        throw httpError(409, "conflict", "agent.session_watch_conflict");
+      }
+      if (!preSnap && preHostCancelGen) {
+        const currentHostGen = this.store.sessionWatches.handoffs.getGuardGen("cancel_slot", preHostCancelGen.hostKey);
+        if (currentHostGen !== preHostCancelGen.hostGen) {
+          throw httpError(409, "conflict", "agent.session_watch_conflict");
+        }
+      }
+      if (!preSnap && !preHostCancelGen) {
+        // Fallback: check host slot was not bumped to > 0 during async inspect.
+        const currentHostSnap = this.store.sessionWatches.handoffs.captureCancelSlot({
+          tokenId: actor.tokenId,
+          sourceKind: "manual",
+          connectionId: verified.connectionId,
+          endpointGeneration: verified.endpointGeneration,
+          serverId: verified.serverId,
+          paseoAgentId: verified.paseoAgentId,
+          taskId,
+        });
+        if (currentHostSnap.exactGen > 0 || currentHostSnap.hostGen > 0) {
+          // Only reject if bumped after baseline (we didn't know serverId beforehand, so check exact).
+          const headSlot = this.store.sessionWatches.handoffs.getGuardGen("cancel_slot", currentHostSnap.hostKey);
+          if (headSlot > 0) {
+            throw httpError(409, "conflict", "agent.session_watch_conflict");
+          }
+        }
+      }
+
+      if (this.store.sessionWatches.handoffs.getRecipientArchivedGen(verified.serverId, verified.paseoAgentId) !== verified.archivedGuardGen) {
+        throw httpError(403, "session_watch_ineligible", "agent.session_watch_ineligible");
+      }
+
       const task = this.store.tasks.getTask(taskId);
       if (!task) throw httpError(404, "not_found", "task.not_found");
-      const maxSeq = this.store.workflow.maxTaskEventSeq();
       const snap = buildTaskProgressSnapshot(this.store, task, this.baseUrl, knownSecrets);
-      const existing = this.store.sessionWatches.getWatchByTarget({
-        connectionId: actor.connectionId,
-        endpointGeneration: actor.endpointGeneration,
-        serverId: actor.serverId,
-        paseoAgentId: actor.paseoAgentId,
+
+      const existing = this.store.sessionWatches.getSourceByTokenTarget({
+        tokenId: actor.tokenId,
+        sourceKind: "manual",
+        connectionId: verified.connectionId,
+        endpointGeneration: verified.endpointGeneration,
+        serverId: verified.serverId,
+        paseoAgentId: verified.paseoAgentId,
         taskId: task.id,
       });
 
-      if (snap.outcome !== null) {
-        if (existing && existing.status === "active") {
-          this.store.sessionWatches.endWatch({
-            id: existing.id,
-            expectedGeneration: existing.watch_generation,
-            status: snap.outcome,
-            nowIso,
-            cursorSeq: maxSeq,
-          });
-        }
+      // Case 1: Repeat POST while already active or terminal_pending -> strictly idempotent, never end source or advance watermark!
+      if (existing && existing.status === "active") {
+        return {
+          subscribed: true,
+          created: false,
+          alreadySubscribed: true,
+          alreadyTerminal: snap.outcome !== null,
+          outcome: snap.outcome,
+          watch: presentSource(existing, snap.progress),
+          progress: snap.progress,
+        };
+      }
+      if (existing && existing.status === "terminal_pending") {
+        return {
+          subscribed: false,
+          created: false,
+          alreadySubscribed: true,
+          alreadyTerminal: true,
+          terminalPending: true,
+          outcome: snap.outcome,
+          watch: null,
+          progress: snap.progress,
+        };
+      }
+
+      // Case 2: Already terminal at B (no live source) -> return current progress, no active source, no delivery.
+      if (wasTerminalAtB) {
         return {
           subscribed: false,
           created: false,
@@ -340,83 +349,86 @@ export class SessionWatchService {
         };
       }
 
-      if (existing && existing.status === "active") {
-        const cycleKey = snap.evaluated?.cycleKey ?? null;
-        const shouldClearPending = existing.pending_state !== "idle" && existing.pending_state !== "sending";
-        this.store.sessionWatches.alignActiveWatchOnRead({
-          id: existing.id,
-          expectedGeneration: existing.watch_generation,
-          grantId: actor.grantId,
-          cursorSeq: maxSeq,
-          activeAttentionKey: cycleKey,
-          lastNotifiedKey: cycleKey ?? existing.last_notified_key,
-          lastNotifiedSeq: cycleKey !== null ? maxSeq : existing.last_notified_seq,
-          clearPendingAndBumpGeneration: shouldClearPending,
-          updatedAt: nowIso,
-        });
-        const refreshed = this.store.sessionWatches.getWatch(existing.id) ?? existing;
-        return {
-          subscribed: true,
-          created: false,
-          alreadySubscribed: true,
-          alreadyTerminal: false,
-          outcome: null,
-          watch: presentWatch(refreshed, snap.progress),
-          progress: snap.progress,
-        };
-      }
+      // Case 3: Non-terminal at B, became terminal inside [B, commit] -> one-shot terminal_pending source.
+      const head = this.store.sessionWatches.ensureHead({
+        id: `swh_${randomUUID().replace(/-/g, "").slice(0, 16)}`,
+        serverId: verified.serverId,
+        paseoAgentId: verified.paseoAgentId,
+        taskId: task.id,
+        cursorSeq: baselineSeq,
+        nowIso,
+      });
 
-      const attentionKey = snap.evaluated?.cycleKey ?? null;
-      const attentionRound = attentionKey ? 1 : 0;
-      const lastNotifiedSeq = attentionKey ? maxSeq : 0;
-      let saved: SessionTaskWatchRow;
+      const isTerminalInWindow = snap.outcome !== null;
+      const sourceStatus = isTerminalInWindow ? "terminal_pending" : "active";
+      const tokenRow = this.store.auth.getToken(actor.tokenId);
+      const expiresAt = tokenRow?.expires_at ?? null;
+
+      let saved: SessionWatchSourceRow;
       if (existing) {
-        const reactivated = this.store.sessionWatches.reactivateWatch({
+        if (existing.status === "terminal_pending" && isTerminalInWindow) {
+          return {
+            subscribed: false,
+            created: false,
+            alreadySubscribed: true,
+            alreadyTerminal: true,
+            terminalPending: true,
+            outcome: snap.outcome,
+            watch: null,
+            progress: snap.progress,
+          };
+        }
+        const reactivated = this.store.sessionWatches.reactivateSource({
           id: existing.id,
-          expectedGeneration: existing.watch_generation,
-          grantId: actor.grantId,
-          serverId: actor.serverId,
-          cursorSeq: maxSeq,
-          activeAttentionKey: attentionKey,
-          activeAttentionRound: attentionRound,
-          lastNotifiedKey: attentionKey,
-          lastNotifiedSeq,
-          nowIso,
+          expectedGeneration: existing.source_generation,
+          originKind: "manual",
+          status: sourceStatus,
+          cursorSeq: baselineSeq,
+          activatedAfterSeq: baselineSeq,
+          expiresAt,
+          handoffId: null,
+          legacyRecordKey: null,
+          updatedAt: nowIso,
         });
         if (!reactivated) throw httpError(409, "conflict", "agent.session_watch_conflict");
         saved = reactivated;
       } else {
         saved = {
-          id: newId("sw"),
-          grant_id: actor.grantId,
-          connection_id: actor.connectionId,
-          endpoint_generation: actor.endpointGeneration,
-          server_id: actor.serverId,
-          paseo_agent_id: actor.paseoAgentId,
+          id: `sws_${randomUUID().replace(/-/g, "").slice(0, 16)}`,
+          head_id: head.id,
+          token_id: actor.tokenId,
+          source_kind: "manual",
+          origin_kind: "manual",
+          connection_id: verified.connectionId,
+          endpoint_generation: verified.endpointGeneration,
+          server_id: verified.serverId,
+          paseo_agent_id: verified.paseoAgentId,
           task_id: task.id,
-          status: "active",
-          watch_generation: 1,
-          cursor_seq: maxSeq,
-          active_attention_key: attentionKey,
-          active_attention_round: attentionRound,
-          last_notified_key: attentionKey,
-          last_notified_seq: lastNotifiedSeq,
-          pending_kind: null,
-          pending_key: null,
-          pending_reason: null,
-          pending_round: 0,
-          pending_event_seq: 0,
-          pending_message_id: null,
-          pending_message_text: null,
-          pending_state: "idle",
-          pending_attempts: 0,
-          pending_next_attempt_at: null,
-          pending_last_error: null,
+          status: sourceStatus,
+          source_generation: 1,
+          cursor_seq: baselineSeq,
+          activated_after_seq: baselineSeq,
+          expires_at: expiresAt,
+          handoff_id: null,
+          legacy_record_key: null,
           created_at: nowIso,
           updated_at: nowIso,
           ended_at: null,
         };
-        this.store.sessionWatches.insertWatch(saved);
+        this.store.sessionWatches.insertSource(saved);
+      }
+
+      if (isTerminalInWindow) {
+        return {
+          subscribed: false,
+          created: true,
+          alreadySubscribed: false,
+          alreadyTerminal: true,
+          terminalPending: true,
+          outcome: snap.outcome,
+          watch: null,
+          progress: snap.progress,
+        };
       }
 
       return {
@@ -425,64 +437,180 @@ export class SessionWatchService {
         alreadySubscribed: false,
         alreadyTerminal: false,
         outcome: null,
-        watch: presentWatch(saved, snap.progress),
+        watch: presentSource(saved, snap.progress),
         progress: snap.progress,
       };
     });
+
+    // Reconcile immediately so B < E or B < T queues 1 delivery without waiting.
+    reconcileHeadsForTask(this.deliveryDeps, taskId);
+    this.pump();
+    this.armTimer();
+    return result;
   }
 
-  async listSubscriptions(actor: SessionWatchActor): Promise<ListTaskSubscriptionsResultDto> {
-    await this.assertLiveSessionEligible(actor);
+  async listSubscriptions(
+    actor: DeskAgentActor,
+    target: SessionWatchTargetInput = {},
+    headers?: TargetSourceHeaders,
+  ): Promise<ListTaskSubscriptionsResultDto> {
+    const selector = resolveTargetSelector(target, headers);
+    if (!selector) throw httpError(400, "bad_field", "agent.session_identity_unverified");
+    const nowIso = this.clock().toISOString();
+    const verified = await verifyAndResolveLiveTarget(this.store, this.bridge, selector, nowIso);
     const knownSecrets = this.bridge.knownSecrets();
+
     const subscriptions = this.store.transaction(() => {
-      this.revalidateActorInTx(actor);
-      const rows = this.store.sessionWatches.listActiveWatchesForSession(
-        actor.connectionId,
-        actor.endpointGeneration,
-        actor.serverId,
-        actor.paseoAgentId,
-      );
+      const nowMs = this.clock().getTime();
+      if (!isSourceTokenValid(this.store, actor.tokenId, nowMs)) {
+        throw httpError(401, "agent_auth", "agent.token_invalid");
+      }
+      if (this.store.sessionWatches.handoffs.getRecipientArchivedGen(verified.serverId, verified.paseoAgentId) !== verified.archivedGuardGen) {
+        throw httpError(403, "session_watch_ineligible", "agent.session_watch_ineligible");
+      }
+      // Strictly list active manual sources for THIS token & target (hides terminal_pending and creation sources).
+      const rows = this.store.sessionWatches.listLiveSourcesForToken({
+        tokenId: actor.tokenId,
+        sourceKind: "manual",
+        connectionId: verified.connectionId,
+        endpointGeneration: verified.endpointGeneration,
+        serverId: verified.serverId,
+        paseoAgentId: verified.paseoAgentId,
+        includeTerminalPending: false,
+      });
       const items: SessionWatchSubscriptionDto[] = [];
       for (const row of rows) {
         const task = this.store.tasks.getTask(row.task_id);
         if (!task) continue;
         const snap = buildTaskProgressSnapshot(this.store, task, this.baseUrl, knownSecrets);
-        items.push(presentWatch(row, snap.progress));
+        items.push(presentSource(row, snap.progress));
       }
       return items;
     });
     return { subscriptions };
   }
 
-  unsubscribeTask(actor: SessionWatchActor, rawTaskId: string): UnsubscribeTaskResultDto {
+  unsubscribeTask(
+    actor: DeskAgentActor,
+    rawTaskId: string,
+    target: SessionWatchTargetInput = {},
+    headers?: TargetSourceHeaders,
+  ): UnsubscribeTaskResultDto {
     const taskId = rawTaskId.trim();
     if (!taskId) throw httpError(400, "bad_field", "field.required", { label: "taskId" });
-    const nowIso = this.clock().toISOString();
-    return this.store.transaction(() => {
-      this.revalidateActorInTx(actor);
-      const existing = this.store.sessionWatches.getWatchByTarget({
-        connectionId: actor.connectionId,
-        endpointGeneration: actor.endpointGeneration,
-        serverId: actor.serverId,
-        paseoAgentId: actor.paseoAgentId,
-        taskId,
-      });
-      if (!existing || existing.status !== "active") {
-        return { unsubscribed: true as const, wasActive: false, taskId };
+    const selector = resolveTargetSelector(target, headers);
+    if (!selector) throw httpError(400, "bad_field", "agent.session_identity_unverified");
+
+    const out = this.store.transaction((): UnsubscribeTaskResultDto => {
+      const nowMs = this.clock().getTime();
+      const nowIso = new Date(nowMs).toISOString();
+      if (!isSourceTokenValid(this.store, actor.tokenId, nowMs)) {
+        throw httpError(401, "agent_auth", "agent.token_invalid");
       }
-      const changed = this.store.sessionWatches.endWatch({
-        id: existing.id,
-        expectedGeneration: existing.watch_generation,
-        status: "canceled",
-        nowIso,
+
+      // Disambiguate matching active/terminal_pending manual sources for this token & selector.
+      const matching = this.store.sessionWatches.listLiveSourcesForToken({
+        tokenId: actor.tokenId,
+        sourceKind: "manual",
+        taskId,
+        paseoAgentId: selector.paseoAgentId,
+        ...(selector.serverId ? { serverId: selector.serverId } : {}),
+        ...(selector.connectionId ? { connectionId: selector.connectionId } : {}),
+        includeTerminalPending: true,
       });
-      return { unsubscribed: true as const, wasActive: changed, taskId };
+
+      if (matching.length > 1 && !selector.connectionId) {
+        throw httpError(409, "conflict", "agent.session_watch_ambiguous_target");
+      }
+
+      let wasActive = false;
+      for (const row of matching) {
+        if (row.status === "active") wasActive = true;
+        this.store.sessionWatches.endSource(row.id, "canceled", nowIso);
+        this.store.sessionWatches.handoffs.bumpCancelSlot({
+          tokenId: actor.tokenId,
+          sourceKind: "manual",
+          connectionId: row.connection_id,
+          endpointGeneration: row.endpoint_generation,
+          serverId: row.server_id,
+          paseoAgentId: row.paseo_agent_id,
+          taskId,
+          nowIso,
+        });
+      }
+
+      // Bump cancel slot for the unambiguous target even when no live row exists (prevents racing async POST),
+      // without polluting unrelated hosts!
+      if (selector.serverId) {
+        this.store.sessionWatches.handoffs.bumpCancelSlot({
+          tokenId: actor.tokenId,
+          sourceKind: "manual",
+          serverId: selector.serverId,
+          paseoAgentId: selector.paseoAgentId,
+          taskId,
+          nowIso,
+        });
+      } else if (matching.length === 0) {
+        if (selector.connectionId) {
+          const conn = this.store.connections.getConnection(selector.connectionId);
+          const sid = conn ? (this.bridge.liveServerId(conn.id)?.trim() || conn.server_id?.trim() || "") : "";
+          if (conn && sid) {
+            this.store.sessionWatches.handoffs.bumpCancelSlot({
+              tokenId: actor.tokenId,
+              sourceKind: "manual",
+              connectionId: conn.id,
+              endpointGeneration: conn.endpoint_generation,
+              serverId: sid,
+              paseoAgentId: selector.paseoAgentId,
+              taskId,
+              nowIso,
+            });
+          }
+        } else {
+          const allConns = this.store.connections.listConnections()
+            .map((c) => ({ conn: c, sid: this.bridge.liveServerId(c.id)?.trim() || c.server_id?.trim() || "" }));
+          const hasUnknownServerId = allConns.some((item) => !item.sid);
+          const knownConns = allConns.filter((item) => Boolean(item.sid));
+          const distinctHosts = new Set(knownConns.map((item) => item.sid));
+          if (hasUnknownServerId || distinctHosts.size > 1) {
+            throw httpError(409, "conflict", "agent.session_watch_ambiguous_target");
+          }
+          if (knownConns.length === 1) {
+            const only = knownConns[0]!;
+            this.store.sessionWatches.handoffs.bumpCancelSlot({
+              tokenId: actor.tokenId,
+              sourceKind: "manual",
+              connectionId: only.conn.id,
+              endpointGeneration: only.conn.endpoint_generation,
+              serverId: only.sid,
+              paseoAgentId: selector.paseoAgentId,
+              taskId,
+              nowIso,
+            });
+          } else if (knownConns.length > 1) {
+            const [soleServerId] = distinctHosts;
+            this.store.sessionWatches.handoffs.bumpCancelSlot({
+              tokenId: actor.tokenId,
+              sourceKind: "manual",
+              serverId: soleServerId!,
+              paseoAgentId: selector.paseoAgentId,
+              taskId,
+              nowIso,
+            });
+          }
+        }
+      }
+
+      this.store.sessionWatches.abandonQueuedDeliveriesWithoutLiveSources(nowIso);
+      return { unsubscribed: true, wasActive, taskId };
     });
+
+    this.armTimer();
+    return out;
   }
 
-  reconcileAllActiveWatches(): number {
-    const active = this.store.sessionWatches.listAllActiveWatches();
-    const taskIds = new Set(active.map((row) => row.task_id));
+  reconcileAllActiveHeads(): number {
+    const taskIds = this.store.sessionWatches.listActiveHeadTaskIds();
     let changed = 0;
     for (const taskId of taskIds) {
       changed += this.reconcileTask(taskId);
@@ -491,25 +619,25 @@ export class SessionWatchService {
   }
 
   reconcileTask(taskId: string): number {
-    return reconcileWatchesForTask(this.deliveryDeps, taskId);
+    return reconcileHeadsForTask(this.deliveryDeps, taskId);
   }
 
   private pump(): void {
     if (this.closing || this.demo) return;
-    const available = MAX_DELIVERY_CONCURRENCY - this.inFlightWatchIds.size;
+    const available = MAX_DELIVERY_CONCURRENCY - this.inFlightDeliveryIds.size;
     if (available <= 0) return;
     const nowIso = this.clock().toISOString();
-    const due = this.store.sessionWatches.listDuePendingWatches(nowIso, available + this.inFlightWatchIds.size);
+    const due = this.store.sessionWatches.listDueDeliveries(nowIso, available + this.inFlightDeliveryIds.size);
     for (const row of due) {
-      if (this.inFlightWatchIds.size >= MAX_DELIVERY_CONCURRENCY) break;
-      if (this.inFlightWatchIds.has(row.id)) continue;
-      this.inFlightWatchIds.add(row.id);
-      const task = deliverSingleWatch(this.deliveryDeps, row.id, row.watch_generation)
+      if (this.inFlightDeliveryIds.size >= MAX_DELIVERY_CONCURRENCY) break;
+      if (this.inFlightDeliveryIds.has(row.id)) continue;
+      this.inFlightDeliveryIds.add(row.id);
+      const task = deliverSingleItem(this.deliveryDeps, row.id)
         .catch((error: unknown) => {
           console.error("[folio] session watch delivery error", error instanceof Error ? error.name : "error");
         })
         .finally(() => {
-          this.inFlightWatchIds.delete(row.id);
+          this.inFlightDeliveryIds.delete(row.id);
           this.inFlightTasks.delete(task);
           if (!this.closing) {
             this.pump();
@@ -527,131 +655,42 @@ export class SessionWatchService {
       clearTimeout(this.timer);
       this.timer = null;
     }
-    const nextAt = this.store.sessionWatches.nextPendingAttemptAt();
-    if (!nextAt) return;
-    const delayMs = Math.max(25, Math.min(60_000, Date.parse(nextAt) - this.clock().getTime()));
+    const candidates = [
+      this.store.sessionWatches.nextPendingDeliveryAt(),
+      this.store.sessionWatches.handoffs.earliestPendingMigrationExpiry(),
+      this.store.sessionWatches.earliestActiveSourceExpiry(),
+    ].filter((value): value is string => typeof value === "string" && value.length > 0);
+    if (candidates.length === 0) return;
+    const earliestMs = Math.min(...candidates.map((iso) => Date.parse(iso)).filter(Number.isFinite));
+    if (!Number.isFinite(earliestMs)) return;
+    const delayMs = Math.max(25, Math.min(60_000, earliestMs - this.clock().getTime()));
     this.timer = setTimeout(() => {
       this.timer = null;
+      const nowIso = this.clock().toISOString();
+      this.store.sessionWatches.expireOverdueSources(nowIso);
+      this.handoff.reconcilePendingMigrations();
+      this.reconcileAllActiveHeads();
       this.pump();
       this.armTimer();
     }, delayMs);
     this.timer.unref?.();
   }
-
-  private async assertLiveSessionEligible(actor: SessionWatchActor): Promise<void> {
-    if (!this.bridge.isLive(actor.connectionId)) {
-      throw httpError(503, "paseo_unreachable", "agent.session_watch_host_offline");
-    }
-    const liveServerId = this.bridge.liveServerId(actor.connectionId)?.trim() ?? "";
-    if (!liveServerId) {
-      throw httpError(503, "paseo_unreachable", "agent.session_watch_host_offline");
-    }
-    if (liveServerId !== actor.serverId) {
-      this.endSessionWatches(actor, "endpoint_changed");
-      throw httpError(403, "endpoint_changed", "agent.session_watch_endpoint_changed");
-    }
-    let agent;
-    try {
-      agent = await this.bridge.inspectLive(actor.connectionId, actor.paseoAgentId);
-    } catch {
-      throw httpError(503, "paseo_unreachable", "agent.session_watch_host_offline");
-    }
-    const liveServerAfter = this.bridge.liveServerId(actor.connectionId)?.trim() ?? "";
-    if (!liveServerAfter) {
-      throw httpError(503, "paseo_unreachable", "agent.session_watch_host_offline");
-    }
-    if (liveServerAfter !== actor.serverId) {
-      this.endSessionWatches(actor, "endpoint_changed");
-      throw httpError(403, "endpoint_changed", "agent.session_watch_endpoint_changed");
-    }
-    const bound = this.store.sessionWatches.isAgentBoundToStageRun(actor.connectionId, actor.paseoAgentId);
-    const eligibility = classifyAgentEligibility(agent, actor.paseoAgentId, bound);
-    if (eligibility !== "eligible") {
-      this.endSessionWatches(actor, eligibility);
-      throw httpError(403, "session_watch_ineligible", "agent.session_watch_ineligible");
-    }
-    const cached = this.bridge.cachedAgent(actor.connectionId, actor.paseoAgentId);
-    if (cached !== null) {
-      const cachedEligibility = classifyAgentEligibility(cached, actor.paseoAgentId, bound);
-      if (cachedEligibility !== "eligible") {
-        this.endSessionWatches(actor, cachedEligibility);
-        throw httpError(403, "session_watch_ineligible", "agent.session_watch_ineligible");
-      }
-    }
-  }
-
-  private endSessionWatches(actor: SessionWatchActor, status: "archived" | "missing" | "ineligible" | "endpoint_changed"): void {
-    this.store.sessionWatches.endActiveWatchesForSession({
-      connectionId: actor.connectionId,
-      endpointGeneration: actor.endpointGeneration,
-      serverId: actor.serverId,
-      paseoAgentId: actor.paseoAgentId,
-      status,
-      nowIso: this.clock().toISOString(),
-    });
-  }
-
-  private revalidateActorInTx(actor: SessionWatchActor): void {
-    const nowMs = this.clock().getTime();
-    const grant = this.store.sessionWatches.getGrant(actor.grantId);
-    if (!grant || grant.revoked_at !== null || isTokenExpired(grant.expires_at, nowMs)) {
-      throw httpError(401, "agent_auth", "agent.token_invalid");
-    }
-    this.validateGrantBinding(grant, nowMs);
-  }
-
-  private validateGrantBinding(grant: SessionWatchGrantRow, nowMs: number): void {
-    const grantServerId = grant.server_id.trim();
-    if (!grantServerId) {
-      throw httpError(403, "endpoint_changed", "agent.session_watch_endpoint_changed");
-    }
-    if (grant.require_parent_token === 1 && !isParentTokenReadable(this.store, grant.parent_token_id, nowMs)) {
-      throw httpError(401, "agent_auth", "agent.token_invalid");
-    }
-    const conn = this.store.connections.getConnection(grant.connection_id);
-    if (
-      !conn
-      || conn.endpoint_generation !== grant.endpoint_generation
-      || (conn.server_id ? conn.server_id.trim() !== grantServerId : false)
-    ) {
-      this.store.sessionWatches.endActiveWatchesForSession({
-        connectionId: grant.connection_id,
-        endpointGeneration: grant.endpoint_generation,
-        serverId: grantServerId,
-        paseoAgentId: grant.paseo_agent_id,
-        status: "endpoint_changed",
-        nowIso: new Date(nowMs).toISOString(),
-      });
-      throw httpError(403, "endpoint_changed", "agent.session_watch_endpoint_changed");
-    }
-    const liveServerId = this.bridge.liveServerId(grant.connection_id)?.trim() ?? "";
-    if (liveServerId && liveServerId !== grantServerId) {
-      this.store.sessionWatches.endActiveWatchesForSession({
-        connectionId: grant.connection_id,
-        endpointGeneration: grant.endpoint_generation,
-        serverId: grantServerId,
-        paseoAgentId: grant.paseo_agent_id,
-        status: "endpoint_changed",
-        nowIso: new Date(nowMs).toISOString(),
-      });
-      throw httpError(403, "endpoint_changed", "agent.session_watch_endpoint_changed");
-    }
-  }
-
-  private assertParentTokenReadable(tokenId: string): void {
-    if (!isParentTokenReadable(this.store, tokenId, this.clock().getTime())) {
-      throw httpError(403, "insufficient_permission", "agent.insufficient_permission", { permissions: "tasks:read" });
-    }
-  }
 }
 
-function presentWatch(row: SessionTaskWatchRow, progress: SessionWatchSubscriptionDto["progress"]): SessionWatchSubscriptionDto {
+function presentSource(row: SessionWatchSourceRow, progress: SessionWatchSubscriptionDto["progress"]): SessionWatchSubscriptionDto {
   return {
     id: row.id,
     taskId: row.task_id,
     status: row.status,
-    watchGeneration: row.watch_generation,
+    sourceKind: row.source_kind,
+    originKind: row.origin_kind,
+    connectionId: row.connection_id,
+    endpointGeneration: row.endpoint_generation,
+    serverId: row.server_id,
+    paseoAgentId: row.paseo_agent_id,
+    watchGeneration: row.source_generation,
     cursorSeq: row.cursor_seq,
+    expiresAt: row.expires_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     progress,

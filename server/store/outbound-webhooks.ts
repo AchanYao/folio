@@ -50,6 +50,7 @@ export type InboxNotificationStateRow = {
   reason: string;
   run_id: string | null;
   cycle_key: string;
+  entered_seq?: number | null;
   updated_at: string;
 };
 
@@ -555,15 +556,16 @@ export class OutboundWebhooksStore {
   upsertInboxState(row: InboxNotificationStateRow): void {
     this.db
       .prepare(
-        `INSERT INTO inbox_notification_state(task_id, reason, run_id, cycle_key, updated_at)
-         VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO inbox_notification_state(task_id, reason, run_id, cycle_key, entered_seq, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(task_id) DO UPDATE SET
            reason = excluded.reason,
            run_id = excluded.run_id,
            cycle_key = excluded.cycle_key,
+           entered_seq = excluded.entered_seq,
            updated_at = excluded.updated_at`,
       )
-      .run(row.task_id, row.reason, row.run_id, row.cycle_key, row.updated_at);
+      .run(row.task_id, row.reason, row.run_id, row.cycle_key, row.entered_seq ?? null, row.updated_at);
   }
 
   deleteInboxState(taskId: string): void {

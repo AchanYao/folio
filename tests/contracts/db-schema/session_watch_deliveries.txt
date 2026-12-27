@@ -1,0 +1,38 @@
+table session_watch_deliveries
+
+[columns]
+attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0)
+canonical_payload_hash TEXT NOT NULL
+claim_nonce TEXT
+connection_id TEXT NOT NULL
+created_at TEXT NOT NULL
+cycle_key TEXT NOT NULL
+delivery_state TEXT NOT NULL CHECK(delivery_state IN ('queued', 'sending', 'confirmed', 'unconfirmed', 'abandoned'))
+endpoint_generation INTEGER NOT NULL CHECK(endpoint_generation >= 0)
+event_seq INTEGER NOT NULL DEFAULT 0 CHECK(event_seq >= 0)
+has_unknown_attempt INTEGER NOT NULL DEFAULT 0 CHECK(has_unknown_attempt IN (0, 1))
+head_generation INTEGER NOT NULL DEFAULT 1 CHECK(head_generation >= 1)
+head_id TEXT NOT NULL REFERENCES session_watch_heads(id) ON DELETE CASCADE
+host_anchor_json TEXT
+id TEXT PRIMARY KEY
+is_legacy_readonly INTEGER NOT NULL DEFAULT 0 CHECK(is_legacy_readonly IN (0, 1))
+kind TEXT NOT NULL CHECK(kind IN ('attention', 'completed', 'closed'))
+last_error TEXT
+legacy_candidate_ids_json TEXT
+legacy_watch_id TEXT
+message_id TEXT NOT NULL
+message_text TEXT NOT NULL
+next_attempt_at TEXT
+paseo_agent_id TEXT NOT NULL CHECK(length(trim(paseo_agent_id)) > 0)
+reason TEXT
+replaced_from_delivery_id TEXT
+server_id TEXT NOT NULL CHECK(length(trim(server_id)) > 0)
+task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE
+updated_at TEXT NOT NULL
+
+[indexes]
+CREATE INDEX idx_session_watch_deliveries_due ON session_watch_deliveries(delivery_state, next_attempt_at) WHERE delivery_state IN ('queued', 'sending', 'unconfirmed')
+CREATE INDEX idx_session_watch_deliveries_head ON session_watch_deliveries(head_id, delivery_state)
+CREATE UNIQUE INDEX idx_session_watch_deliveries_legacy ON session_watch_deliveries(legacy_watch_id) WHERE is_legacy_readonly = 1
+CREATE UNIQUE INDEX idx_session_watch_deliveries_msg ON session_watch_deliveries(message_id) WHERE is_legacy_readonly = 0
+CREATE UNIQUE INDEX idx_session_watch_deliveries_round ON session_watch_deliveries(head_id, kind, cycle_key, event_seq) WHERE is_legacy_readonly = 0 AND delivery_state <> 'abandoned'

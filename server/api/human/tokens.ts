@@ -137,7 +137,7 @@ export function mountHumanTokensApi(app: Hono<AppEnv>, opts: { store: FolioStore
     const nowIso = new Date().toISOString();
     opts.store.transaction(() => {
       opts.store.auth.revokeToken(id, nowIso);
-      opts.store.sessionWatches.revokeWatchesForParentToken(id, nowIso);
+      opts.store.sessionWatches.revokeAllForToken(id, nowIso);
     });
     disconnectTokenStreams(id);
     return c.json({ ok: true });

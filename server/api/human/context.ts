@@ -1,7 +1,7 @@
 import type { Context } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import { MAX_JSON_BYTES } from "@shared/dto/common.js";
-import type { FolioActor, SessionWatchActor } from "../../actors.js";
+import type { FolioActor } from "../../actors.js";
 import { newId } from "../../crypto.js";
 import type { WorkflowEngine } from "../../domain/workflow/engine.js";
 import type { OutboundWebhookDispatcher } from "../../domain/outbound-webhooks.js";
@@ -45,7 +45,7 @@ export type FolioAppOptions = {
 
 export type Human = { kind: "human"; name: string };
 
-export type AppEnv = { Variables: { folioActor: FolioActor; folioWatchActor?: SessionWatchActor; allowedHosts: Record<string, true>; requestLanguage: RequestLanguage } };
+export type AppEnv = { Variables: { folioActor: FolioActor; allowedHosts: Record<string, true>; requestLanguage: RequestLanguage } };
 
 export function requireHuman<E extends { Variables: object }>(c: Context<E>, store: FolioStore, forceWriteChecks = false): Human {
   const session = requireSession(c, store);

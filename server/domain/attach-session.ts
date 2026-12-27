@@ -135,6 +135,11 @@ export async function performCreateAndAttachExternalSession(
   actor: WorkflowActor,
   createBody: Record<string, unknown>,
   input: AttachSessionInput,
+  options?: {
+    allowCreationWatchIntent?: boolean;
+    beforeInsertInTx?: () => void;
+    beforeAttachInTx?: (info: { taskId: string; connectionId: string; endpointGeneration: number; serverId: string; agentId: string }) => void;
+  },
 ): Promise<AttachSessionResult> {
   assertCanAttach(actor);
   const mode = validateAttachInput(input);
@@ -145,7 +150,7 @@ export async function performCreateAndAttachExternalSession(
     throw httpError(400, "bad_field", "session.attach_create_template_id_forbidden");
   }
   const createActor = { kind: actor.kind === "human" ? "human" as const : "agent" as const, name: actor.name };
-  const prepared = prepareTaskCreate(ctx.store, createActor, createBody, ctx.stamp());
+  const prepared = prepareTaskCreate(ctx.store, createActor, createBody, ctx.stamp(), { allowCreationWatchIntent: options?.allowCreationWatchIntent });
   const project = ctx.store.tasks.getProject(prepared.projectId);
   if (!project) throw httpError(404, "not_found", "project.not_found");
   assertProjectActive(project);
@@ -162,7 +167,7 @@ export async function performCreateAndAttachExternalSession(
   const lockKeys = [
     attachAgentLockKey(ctx.store, ctx.liveServerId, initialConn.connection.id, input.agentId, initialConn.serverId),
   ];
-  return runExclusive(ctx, lockKeys, () => executeCreateAndAttach(ctx, actor, createActor, prepared, input, mode));
+  return runExclusive(ctx, lockKeys, () => executeCreateAndAttach(ctx, actor, createActor, prepared, input, mode, options?.beforeAttachInTx, options?.beforeInsertInTx));
 }
 
 async function executeAttachExisting(
@@ -231,6 +236,8 @@ async function executeCreateAndAttach(
   prepared: PreparedTaskCreate,
   input: AttachSessionInput,
   mode: AttachMode,
+  beforeAttachInTx?: (info: { taskId: string; connectionId: string; endpointGeneration: number; serverId: string; agentId: string }) => void,
+  beforeInsertInTx?: () => void,
 ): Promise<AttachSessionResult> {
   const project = ctx.store.tasks.getProject(prepared.projectId);
   if (!project) throw httpError(404, "not_found", "project.not_found");
@@ -263,6 +270,7 @@ async function executeCreateAndAttach(
   }, agent);
 
   const committed = ctx.store.transaction(() => {
+    beforeInsertInTx?.();
     const now = ctx.stamp();
     const freshProject = ctx.store.tasks.getProject(prepared.projectId);
     if (!freshProject) throw httpError(404, "not_found", "project.not_found");
@@ -296,6 +304,7 @@ async function executeCreateAndAttach(
       expectedWorkspaceId: input.workspaceId,
     });
     const insertedTask = insertPreparedTaskInTx(ctx.store, createActor, prepared, now);
+    beforeAttachInTx?.({ taskId: insertedTask.id, connectionId: connection.id, endpointGeneration, serverId: serverId ?? "", agentId: agent.id });
     freezeWorktree(ctx.store, insertedTask, freshProject, input.worktree, now);
     ctx.store.workflow.bindTaskTemplate(insertedTask.id, plan.templateId, now);
     const taskStages = ctx.store.workflow.listTaskStages(insertedTask.id);

@@ -1,0 +1,29 @@
+table session_watch_guards
+
+[columns]
+business_base_url TEXT
+connection_id TEXT
+created_at TEXT NOT NULL
+endpoint_generation INTEGER
+generation INTEGER NOT NULL DEFAULT 0 CHECK(generation >= 0)
+guard_key TEXT NOT NULL
+guard_type TEXT NOT NULL CHECK(guard_type IN ('cancel_slot', 'cancel_intent', 'invalidate_token_creation', 'recipient_archived', 'migration_cutover'))
+id TEXT PRIMARY KEY
+paseo_agent_id TEXT
+payload_json TEXT
+record_key TEXT
+revoked_at TEXT
+server_id TEXT
+site_id TEXT
+status TEXT CHECK(status IS NULL OR status IN ('active', 'superseded', 'revoked'))
+supersedes_cutover_id TEXT
+task_id TEXT
+token_id TEXT
+token_invalidation_gen INTEGER
+updated_at TEXT NOT NULL
+
+[constraints]
+UNIQUE(guard_type, guard_key)
+
+[indexes]
+CREATE INDEX idx_session_watch_guards_cutover_token ON session_watch_guards(guard_type, token_id, status) WHERE guard_type = 'migration_cutover'

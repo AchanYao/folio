@@ -31,10 +31,12 @@ async function mount({
   tokens = [],
   language = "zh-CN",
   fineGrainedTokens = true,
+  sessionWatches = true,
 }: {
   tokens?: TokenDto[];
   language?: "zh-CN" | "en";
   fineGrainedTokens?: boolean;
+  sessionWatches?: boolean;
 } = {}) {
   window.history.replaceState(null, "", "/hosts");
   localStorage.setItem("folio.interface-language", language);
@@ -44,7 +46,9 @@ async function mount({
     if (url === "/api/meta") {
       return Response.json({
         demo: false,
-        ...(fineGrainedTokens ? { capabilities: { fineGrainedTokens: 1 } } : { capabilities: {} }),
+        ...(fineGrainedTokens
+          ? { capabilities: { fineGrainedTokens: 1, ...(sessionWatches ? { sessionWatches: 1 } : {}) } }
+          : { capabilities: {} }),
       });
     }
     if (url === "/api/auth/me") return Response.json({ csrf: "csrf", humanName: "Owner" });
@@ -133,7 +137,7 @@ describe("fine-grained tokens UI (/hosts Tokens tab, AC-6)", () => {
     expect(form).not.toBeNull();
     // B8: token name input explicitly declares type="text"
     expect(form.querySelector<HTMLInputElement>('input[type="text"]')).not.toBeNull();
-    expect(form.textContent).toContain("已选 3 / 12 项权限");
+    expect(form.textContent).toContain("已选 3 / 13 项权限");
     expect(form.querySelector(".token-risk-banner")?.getAttribute("data-tone")).toBe("neutral");
     expect(form.textContent).toContain("autoAdvance");
 
@@ -147,7 +151,7 @@ describe("fine-grained tokens UI (/hosts Tokens tab, AC-6)", () => {
 
     // Switching to worker preset enables tasks:write -> locks tasks:read with aria-disabled="true" & 自动包含
     await clickButton("常规协作", form);
-    expect(form.textContent).toContain("已选 5 / 12 项权限");
+    expect(form.textContent).toContain("已选 5 / 13 项权限");
     expect(form.querySelector(".token-risk-banner")?.getAttribute("data-tone")).toBe("neutral");
     const tasksReadBox = form.querySelector<HTMLInputElement>('input[type="checkbox"][value="tasks:read"]')!;
     expect(tasksReadBox.checked).toBe(true);
@@ -160,8 +164,8 @@ describe("fine-grained tokens UI (/hosts Tokens tab, AC-6)", () => {
 
     // Selecting Paseo plugin -> warning banner (approval high-risk); Full admin -> danger banner (privilege high-risk)
     await clickButton("Paseo 插件", form);
-    expect(form.textContent).toContain("已选 8 / 12 项权限");
-    expect(form.querySelector(".token-risk-banner")?.getAttribute("data-tone")).toBe("warning");
+    expect(form.textContent).toContain("已选 9 / 13 项权限");
+    expect(form.querySelector(".token-risk-banner")?.getAttribute("data-tone")).toBe("danger");
 
     await clickButton("完全管理", form);
     expect(form.querySelector(".token-risk-banner")?.getAttribute("data-tone")).toBe("danger");
@@ -171,7 +175,7 @@ describe("fine-grained tokens UI (/hosts Tokens tab, AC-6)", () => {
     const eventsIngestBox = form.querySelector<HTMLInputElement>('input[type="checkbox"][value="events:ingest"]')!;
     await act(async () => eventsIngestBox.click());
     expect(form.textContent).toContain("自定义");
-    expect(form.textContent).toContain("已选 9 / 12 项权限");
+    expect(form.textContent).toContain("已选 10 / 13 项权限");
 
     // Unchecking all permissions -> disabled submit + danger alert
     await clickButton("只读查询", form);
@@ -179,7 +183,7 @@ describe("fine-grained tokens UI (/hosts Tokens tab, AC-6)", () => {
       const box = form.querySelector<HTMLInputElement>(`input[type="checkbox"][value="${perm}"]`)!;
       await act(async () => box.click());
     }
-    expect(form.textContent).toContain("已选 0 / 12 项权限");
+    expect(form.textContent).toContain("已选 0 / 13 项权限");
     expect(findButton("签发令牌", form)?.disabled).toBe(true);
     expect(form.querySelector('[role="alert"]')?.textContent).toContain("至少勾选 1 项权限");
 
@@ -339,7 +343,7 @@ describe("fine-grained tokens UI (/hosts Tokens tab, AC-6)", () => {
     const fetchMock = await mount({ tokens, language: "zh-CN" });
     await clickButton("令牌 (3)");
     expect(page().textContent).toContain("1 天内到期");
-    expect(page().textContent).toContain("完全管理 · 12/12");
+    expect(page().textContent).toContain("完全管理 · 13/13");
 
     // Submit custom date end-to-end
     await clickButton("新建令牌");

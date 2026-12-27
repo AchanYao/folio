@@ -65,31 +65,83 @@ export const agentErrors = {
   "agent.mcp_unknown_tool": { zh: "没有这个工具：{name}", en: "Unknown tool: {name}" },
   "agent.mcp_method_not_found": { zh: "方法不存在。", en: "Method not found." },
   "agent.session_identity_unverified": {
-    zh: "无法验证当前普通对话身份。来源请求头、环境变量或自报会话编号不能证明本人，请使用绑定当前会话的 folio_watch_ 凭证。",
-    en: "Cannot verify the calling interactive session identity. Source headers, environment variables, and self-reported session IDs do not prove caller identity; use a session-bound folio_watch_ credential.",
+    zh: "无法唯一定位目标普通对话。请提供完整的 paseoAgentId（及必要的 serverId/connectionId），或在唯一可核实的宿主环境下附带 x-folio-source-agent-id 请求头。",
+    en: "Cannot uniquely resolve the target interactive session. Pass an explicit full paseoAgentId (plus serverId/connectionId if needed), or send x-folio-source-agent-id in a uniquely resolvable host context.",
   },
   "agent.session_watch_ineligible": {
-    zh: "当前会话不符合普通交互会话关注条件（已归档、后台会话、Folio 阶段会话或不存在）。",
-    en: "This session is not eligible for ordinary interactive task subscriptions (archived, background, Folio stage session, or missing).",
+    zh: "目标会话不符合普通交互会话关注条件（已归档、后台会话、Folio 阶段会话或不存在）。",
+    en: "Target session is not eligible for ordinary interactive task subscriptions (archived, background, Folio stage session, or missing).",
   },
   "agent.session_watch_host_offline": {
-    zh: "宿主机连接当前不可用，无法核验当前会话资格。",
-    en: "The Paseo host connection is currently offline, so session eligibility cannot be verified.",
+    zh: "宿主机连接当前不可用，无法核验目标会话资格。",
+    en: "The Paseo host connection is currently offline, so target session eligibility cannot be verified.",
   },
   "agent.session_watch_endpoint_changed": {
-    zh: "宿主机连接端点或站点已变更，原会话关注凭证已失效。",
-    en: "The Paseo host endpoint or site changed; this session watch credential is no longer valid.",
+    zh: "宿主机连接端点或站点已变更，原会话关注绑定已失效。",
+    en: "The Paseo host endpoint or site changed; this session watch binding is no longer valid.",
   },
   "agent.session_watch_expires_invalid": {
-    zh: "过期时间必须是晚于当前时间的合法 ISO 时间戳。",
-    en: "expiresAt must be a valid ISO timestamp in the future.",
+    zh: "过期时间必须是合法且未过期的 UTC ISO 时间戳（建单提醒最长 14 天）。",
+    en: "expiresAt must be a valid future UTC ISO timestamp (at most 14 days for creation watch intents).",
   },
   "agent.session_watch_disallowed_field": {
-    zh: "不允许指定目标会话、宿主机、站点或令牌字段（{field}）；订阅仅作用于当前已验证会话。",
-    en: "Field {field} is not allowed; session subscriptions apply strictly to the verified calling session.",
+    zh: "不允许传入字段 {field}。",
+    en: "Field {field} is not allowed.",
   },
   "agent.session_watch_conflict": {
-    zh: "订阅状态已变化，请重试。",
-    en: "Subscription state changed concurrently; please retry.",
+    zh: "订阅状态已变化或存在冲突，请重试。",
+    en: "Subscription state changed concurrently or conflicted; please retry.",
+  },
+  "agent.session_watch_ambiguous_target": {
+    zh: "匹配到多个在线目标会话或连接别名，请显式指定 serverId 与 connectionId。",
+    en: "Multiple live sessions or connection aliases match this target; specify serverId and connectionId explicitly.",
+  },
+  "agent.session_watch_target_not_found": {
+    zh: "在已在线核验的连接中未找到指定普通对话。",
+    en: "The target interactive session was not found on any verified online connection.",
+  },
+  "agent.session_watch_site_mismatch": {
+    zh: "站点标识 siteId 与当前 Folio 站点不一致。",
+    en: "siteId does not match this Folio site.",
+  },
+  "agent.session_watch_origin_mismatch": {
+    zh: "businessBaseUrl 与当前站点规范业务地址不一致。",
+    en: "businessBaseUrl does not match this site's canonical business base URL.",
+  },
+  "agent.session_watch_migration_out_of_scope": {
+    zh: "该迁移记录不在所选人类切点清单的授权范围内。",
+    en: "This migration record is not covered by the specified human cutover manifest.",
+  },
+  "agent.session_watch_creation_intent_forbidden": {
+    zh: "只有 Agent REST 建单接口 POST /api/agent/v1/tasks 允许携带 creationWatchIntent。",
+    en: "creationWatchIntent is only accepted on Agent REST POST /api/agent/v1/tasks.",
+  },
+  "agent.session_watch_cutover_not_found": {
+    zh: "未找到切点清单或当前令牌无权访问。",
+    en: "Cutover manifest not found or not accessible to this token.",
+  },
+  "agent.session_watch_cutover_revoked": {
+    zh: "切点清单已吊销或已被替代。",
+    en: "Cutover manifest has been revoked or superseded.",
+  },
+  "agent.session_watch_handoff_not_found": {
+    zh: "未找到对应的交接回执或当前令牌无权访问。",
+    en: "Handoff receipt not found or not accessible to this token.",
+  },
+  "agent.session_watch_handoff_conflict": {
+    zh: "交接幂等键、记录摘要或参数与既有记录冲突。",
+    en: "Handoff idempotency key, record digest, or parameters conflict with an existing record.",
+  },
+  "agent.session_watch_invalidation_gen_conflict": {
+    zh: "expectedInvalidationGen 与当前令牌建单失效代际不一致。",
+    en: "expectedInvalidationGen does not match the current token creation invalidation generation.",
+  },
+  "agent.session_watch_queue_unsupported": {
+    zh: "目标宿主机未声明 nonAgentMessageQueue 能力，暂不支持安全排队提醒。",
+    en: "The target Paseo host does not advertise nonAgentMessageQueue support; queued notifications cannot be sent safely.",
+  },
+  "agent.session_watch_starting_unknown": {
+    zh: "任务启动请求已发出且结果尚待确认，禁止重复启动。",
+    en: "Task start is already in progress with an unknown outcome; refusing to restart.",
   },
 } as const satisfies ErrorCatalog;

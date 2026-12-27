@@ -38,7 +38,7 @@ Folio brings work from local coding agents into one reviewable task board driven
 | **Roles & Task Types** | Reusable global roles injected via Paseo `systemPrompt` and single-select task types across projects, filters, and templates. |
 | **Structured Reviews & Inbox** | **Needs your attention** inbox sorted by priority, wait time, or downstream impact, plus human acceptance checklists and opt-in evidence packs. |
 | **Paseo Multi-Host Control** | Save multiple local WebSocket or E2E-encrypted relay connections with three-layer live status (transport, snapshot, execution). |
-| **MCP, `folio tool` & Webhooks** | HTTP/stdio MCP, single-shot `folio tool`, 25 MiB streaming HTTP attachments, inbound/GitHub webhooks, and signed outbound notifications ([API & MCP](docs/api-reference.md)). |
+| **MCP, `folio tool` & Webhooks** | HTTP/stdio MCP, single-shot `folio tool`, fine-grained API token permissions (incl. delegated ordinary session task subscriptions `session_watches:write`), 25 MiB streaming HTTP attachments, inbound/GitHub webhooks, and signed outbound notifications ([API & MCP](docs/api-reference.md)). |
 | **Local-First & Bilingual UI** | Loopback-only SQLite by default, English and Simplified Chinese interface, light/dark themes, collapsible sidebar, and bookmarkable URLs. |
 
 ## Quick Start

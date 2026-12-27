@@ -73,8 +73,17 @@ export type PreparedTaskCreate = {
 };
 
 /** Validate and build a task insert payload without touching SQLite. */
-export function prepareTaskCreate(store: FolioStore, actor: TaskWriteActor, body: Record<string, unknown>, now = new Date().toISOString()): PreparedTaskCreate {
+export function prepareTaskCreate(
+  store: FolioStore,
+  actor: TaskWriteActor,
+  body: Record<string, unknown>,
+  now = new Date().toISOString(),
+  options?: { allowCreationWatchIntent?: boolean },
+): PreparedTaskCreate {
   rejectRetiredResourceFields(body);
+  if (body.creationWatchIntent !== undefined && !options?.allowCreationWatchIntent) {
+    throw httpError(400, "bad_field", "agent.session_watch_creation_intent_forbidden");
+  }
   const project = resolveTaskProject(store, body.projectId);
   assertProjectActive(project);
   const status = body.status ? parseStatus(body.status, "patch") : undefined;
@@ -135,11 +144,18 @@ export function insertPreparedTaskInTx(store: FolioStore, actor: TaskWriteActor,
 }
 
 /** One atomic create: validate, insert the row, record「建立了任务。」, and refresh the project timestamp. */
-export function createTask(store: FolioStore, actor: TaskWriteActor, body: Record<string, unknown>): TaskRow {
+export function createTask(
+  store: FolioStore,
+  actor: TaskWriteActor,
+  body: Record<string, unknown>,
+  options?: { allowCreationWatchIntent?: boolean; beforeInsertInTx?: () => void; beforeReconcileInTx?: (inserted: TaskRow) => void },
+): TaskRow {
   const now = new Date().toISOString();
-  const prepared = prepareTaskCreate(store, actor, body, now);
+  const prepared = prepareTaskCreate(store, actor, body, now, options);
   return store.transaction(() => {
+    options?.beforeInsertInTx?.();
     const inserted = insertPreparedTaskInTx(store, actor, prepared, now);
+    options?.beforeReconcileInTx?.(inserted);
     reconcileInboxNotificationTasks(store, [inserted.id], { now });
     return store.tasks.getTask(inserted.id) ?? inserted;
   });

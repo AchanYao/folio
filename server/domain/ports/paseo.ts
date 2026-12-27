@@ -231,11 +231,16 @@ export class IncompleteArchiveDirectory extends Error {
 
 type PaseoSendOptions = { messageId: string; activeTurnBehavior: "steer" | "interrupt" | "queue" };
 
+export type MessageDeliveryHostAnchor = {
+  timelineEpoch: string | null;
+  tailSeq: number | null;
+};
+
 export type MessageDeliveryCheckOptions = {
   messageId: string;
-  /** Earliest timestamp at which `messageId` could have been sent (guards paged absence proof). */
-  sentNotBeforeIso?: string | null;
-  /** True when `messageId` is shared with legacy wake coordination (requires semantic+time match). */
+  /** Expected canonical payload hash (sha256 hex) for v2 delivery matching. */
+  canonicalPayloadHash?: string | null;
+  /** True when `messageId` is shared with legacy wake coordination (requires semantic match). */
   coordinatedMessageId?: boolean;
   /** Expected leading text prefixes for semantic verification of a coordinated `messageId`. */
   expectedTextPrefixes?: readonly string[];
@@ -247,15 +252,16 @@ export type MessageDeliveryCheckOptions = {
   legacyPrefixTextPrefixes?: readonly string[];
   /** Optional substrings (at least one must match when non-empty) to distinguish legacy attention reasons. */
   legacyPrefixAnySubstrings?: readonly string[];
-  /** Strict lower bound timestamp for matching a legacy wake to the current round. */
-  legacySinceIso?: string | null;
+  /** Native host timeline anchor captured before first send (replaces wall-clock floor). */
+  hostAnchor?: MessageDeliveryHostAnchor | null;
 };
 
 export type MessageDeliveryCheck =
-  | { status: "confirmed"; matchedLegacy: boolean }
-  | { status: "conflict" }
-  | { status: "not_found" }
-  | { status: "unknown" };
+  | { status: "confirmed"; matchedLegacy: boolean; hostAnchor?: MessageDeliveryHostAnchor | null; recipientArchived?: boolean }
+  | { status: "conflict"; hostAnchor?: MessageDeliveryHostAnchor | null; recipientArchived?: boolean }
+  | { status: "absent_in_window"; hostAnchor?: MessageDeliveryHostAnchor | null; recipientArchived?: boolean }
+  | { status: "not_found"; hostAnchor?: MessageDeliveryHostAnchor | null; recipientArchived?: boolean }
+  | { status: "unknown"; hostAnchor?: MessageDeliveryHostAnchor | null; recipientArchived?: boolean };
 
 /** Methods session-watches actually calls. */
 export type SessionWatchPaseoPort = {
@@ -265,7 +271,11 @@ export type SessionWatchPaseoPort = {
   knownSecrets(): string[];
   track(work: Promise<void>): void;
   onWorkflowConnectionState(listener: (connectionId: string, state: WorkflowConnectionState) => void): () => void;
+  onAgentsUpdate?(listener: (connectionId: string, agents: NormalizedAgent[]) => void): () => void;
+  onAgentArchived?(listener: (connectionId: string, agentId: string, archivedAt: string, endpointGeneration: number) => void): () => void;
   inspectLive(connectionId: string, agentId: string): Promise<NormalizedAgent | null>;
+  supportsNonAgentMessageQueue?(connectionId: string): boolean | null;
+  captureHostAnchor?(connectionId: string, agentId: string, expectedEndpointGeneration: number): Promise<MessageDeliveryHostAnchor | null>;
   send(connectionId: string, agentId: string, text: string, options: PaseoSendOptions, expectedEndpointGeneration?: number): Promise<void>;
   inspectMessageDelivery(
     connectionId: string,

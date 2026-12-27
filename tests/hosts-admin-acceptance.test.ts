@@ -112,6 +112,7 @@ describe("hosts account acceptance", () => {
       "get_task_context", "get_task_comments", "get_stage_runs", "get_linked_task", "add_comment", "update_comment_status", "add_artifact", "add_evidence", "submit_review_brief", "get_review_brief", "deliver_stage", "wait_for_task_events", "spawn_child_tasks",
       "get_setup_context", "list_setup_history", "read_setup_history_session", "submit_setup_proposal",
       "get_dispatch_context", "dispatch_task",
+      "subscribe_task", "list_task_subscriptions", "unsubscribe_task",
       "get_inbox", "list_projects", "create_project", "update_project", "list_templates", "create_template", "update_template",
       "get_scheduling_settings", "update_scheduling_settings",
       "get_timeout_settings", "update_timeout_settings",

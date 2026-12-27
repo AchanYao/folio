@@ -65,11 +65,14 @@ export type MetaDto = {
   sdkPin: string;
   sdkOk: boolean;
   suggestedUrl: string;
+  siteId?: string;
   capabilities?: {
     reviewBriefs?: number;
     reviewBriefAttachments?: number;
     adminAccept?: boolean;
     fineGrainedTokens?: number;
+    sessionWatches?: number;
+    sessionWatchHandoff?: number;
   };
 };
 

@@ -36,7 +36,7 @@ import { mountAgentInsightsRoutes, parseAgentProjectsIncludeArchived } from "./i
 import { mountAgentReviewBriefRoutes, presentAgentTaskDetailExtensions } from "./review-brief-routes.js";
 import { mountAgentRoleRoutes } from "./roles-routes.js";
 import { mountAgentPromptTemplateRoutes } from "./prompt-templates-routes.js";
-import { authenticateSessionWatchBearer, mountAgentSessionWatchRoutes } from "./session-watch-routes.js";
+import { mountAgentSessionWatchRoutes } from "./session-watch-routes.js";
 import { mountModelSwitchRoutes } from "../shared/model-switch.js";
 import { presentSchedulingSettings, saveSchedulingSettings } from "../../scheduling-settings.js";
 import { declareFromAgent, eventStreamResponse, listEvents, readEventFilter, readEventStreamFilter, workflowActorFromAgent } from "../../task-event-http.js";
@@ -116,8 +116,6 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
       return;
     }
     const endpoint = matchedRoutes(c).find((route) => route.path.startsWith("/api/agent/") && !route.path.includes("*"));
-    const watchActor = authenticateSessionWatchBearer(opts.sessionWatches, raw, endpoint?.method === "ALL" ? c.req.method : (endpoint?.method ?? c.req.method), endpoint?.path);
-    if (watchActor) { c.set("folioWatchActor", watchActor); await next(); return; }
     const actor = authenticateClientToken(opts.store, raw);
     if (endpoint) assertAgentRouteAuthorized(actor, endpoint.method === "ALL" ? c.req.method : endpoint.method, endpoint.path);
     c.set("folioActor", actor);
@@ -128,7 +126,8 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const actor = actorOf(c);
     if (actor.kind !== "agent") throw httpError(403, "forbidden", "agent.admin_only");
     c.header("Cache-Control", "no-store");
-    return c.json(presentSelfToken(actor));
+    const invGen = opts.store.sessionWatches.handoffs.getTokenInvalidationGen(actor.tokenId);
+    return c.json(presentSelfToken(actor, invGen));
   });
 
   app.get("/api/agent/v1/tasks", (c) => {
@@ -579,12 +578,16 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   app.post("/api/agent/v1/tasks", async (c) => {
     const actor = requireAdmin(c);
     const body = await readJson(c);
-    const created = await createTaskAndMaybeStart(opts, actor, body, { dispatchSource: extractDispatchSourceHeaders((name) => c.req.header(name)) });
+    const created = await createTaskAndMaybeStart(opts, actor, body, {
+      dispatchSource: extractDispatchSourceHeaders((name) => c.req.header(name)),
+      allowCreationWatchIntent: true,
+    });
     return c.json({
       task: presentTask(created.task),
       started: created.started,
       ...(created.run ? { run: presentStageRun(created.run), skippedStageIds: created.skippedStageIds, labelSync: created.labelSync } : {}),
       ...(created.startError ? { startError: created.startError } : {}),
+      ...(created.creationWatch ? { creationWatch: created.creationWatch } : {}),
     }, 201);
   });
 

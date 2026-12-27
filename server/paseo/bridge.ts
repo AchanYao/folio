@@ -90,6 +90,7 @@ export class PaseoBridge implements PaseoPort {
   private runtimes = new Map<string, Runtime>();
   private tails = new Set<Promise<void>>();
   private agentListeners = new Set<(connectionId: string, agents: NormalizedAgent[]) => void>();
+  private agentArchivedListeners = new Set<(connectionId: string, agentId: string, archivedAt: string, endpointGeneration: number) => void>();
   private onlineListeners = new Set<(connectionId: string) => void>();
   private workflowListeners = new Set<(connectionId: string, state: WorkflowConnectionState) => void>();
   private serverIdListeners = new Set<(connectionId: string, serverId: string) => void>();
@@ -368,6 +369,7 @@ export class PaseoBridge implements PaseoPort {
     const clean = redactAgentSnapshot(fresh, this.secrets.allValues());
     still.agents.set(clean.id, clean);
     this.observations.persistAgent(connectionId, clean, new Date().toISOString());
+    if (clean.archivedAt && String(clean.archivedAt).trim()) this.notifyAgentArchived(connectionId, clean.id, String(clean.archivedAt).trim(), endpointGeneration);
     return clean;
   }
 
@@ -481,12 +483,18 @@ export class PaseoBridge implements PaseoPort {
     runtime.agents.set(agentId, clean);
     runtime.observedAt = new Date().toISOString();
     this.observations.persistAgent(connectionId, clean, runtime.observedAt);
+    this.notifyAgentArchived(connectionId, agentId, archivedAt, expectedEndpointGeneration);
+  }
+
+  private notifyAgentArchived(cid: string, aid: string, at: string, gen: number): void {
+    for (const fn of this.agentArchivedListeners) { try { fn(cid, aid, at, gen); } catch (e) { console.warn("[folio] 代理归档监听失败", e instanceof Error ? e.name : "error"); } }
   }
 
   async send(connectionId: string, agentId: string, text: string, options: { messageId: string; activeTurnBehavior: "steer" | "interrupt" | "queue" }, expectedEndpointGeneration?: number): Promise<void> {
     const session = expectedEndpointGeneration === undefined ? this.requireLive(connectionId) : this.requireLiveEndpoint(connectionId, expectedEndpointGeneration);
     await session.send(agentId, text, options);
   }
+  async captureHostAnchor(cid: string, aid: string, gen: number) { return this.requireLiveEndpoint(cid, gen).captureHostAnchor?.(aid) ?? null; }
   async inspectMessageDelivery(connectionId: string, agentId: string, options: MessageDeliveryCheckOptions, expectedEndpointGeneration: number) {
     const session = this.requireLiveEndpoint(connectionId, expectedEndpointGeneration);
     return session.inspectMessageDelivery ? session.inspectMessageDelivery(agentId, options) : { status: "unknown" as const };
@@ -582,8 +590,11 @@ export class PaseoBridge implements PaseoPort {
 
   providerSwitching(connectionId: string): boolean | null {
     const live = this.runtimes.get(connectionId);
-    if (!live?.session || live.connection !== "connected") return null;
-    return live.session.providerSwitching();
+    return live?.session && live.connection === "connected" ? live.session.providerSwitching() : null;
+  }
+  supportsNonAgentMessageQueue(connectionId: string): boolean | null {
+    const live = this.runtimes.get(connectionId);
+    return live?.session && live.connection === "connected" && live.session.supportsNonAgentMessageQueue ? live.session.supportsNonAgentMessageQueue() : null;
   }
 
   async switchAgentProvider(connectionId: string, agentId: string, options: SwitchAgentProviderOptions, expectedEndpointGeneration: number, canSubmit?: () => boolean): Promise<ProviderSwitchCall> {
@@ -776,15 +787,10 @@ export class PaseoBridge implements PaseoPort {
     await this.withSchedule(connectionId, (session) => session.deleteSchedule(scheduleId), "write");
   }
 
-  onAgentsUpdate(listener: (connectionId: string, agents: NormalizedAgent[]) => void): () => void {
-    this.agentListeners.add(listener);
-    return () => { this.agentListeners.delete(listener); };
-  }
+  onAgentsUpdate(listener: (connectionId: string, agents: NormalizedAgent[]) => void): () => void { this.agentListeners.add(listener); return () => { this.agentListeners.delete(listener); }; }
+  onAgentArchived(listener: (connectionId: string, agentId: string, archivedAt: string, endpointGeneration: number) => void): () => void { this.agentArchivedListeners.add(listener); return () => { this.agentArchivedListeners.delete(listener); }; }
 
-  onConnectionOnline(listener: (connectionId: string) => void): () => void {
-    this.onlineListeners.add(listener);
-    return () => { this.onlineListeners.delete(listener); };
-  }
+  onConnectionOnline(listener: (connectionId: string) => void): () => void { this.onlineListeners.add(listener); return () => { this.onlineListeners.delete(listener); }; }
 
   workflowConnectionState(connectionId: string): WorkflowConnectionState {
     if (this.closed) return IDLE_WORKFLOW_STATE;
@@ -961,7 +967,7 @@ export class PaseoBridge implements PaseoPort {
     const session = this.requireLive(connectionId);
     if (this.store.connections.getConnection(connectionId)?.endpoint_generation !== expectedEndpointGeneration
       || this.runtimes.get(connectionId)?.endpointGeneration !== expectedEndpointGeneration) {
-      throw new Error("Paseo 连接端点已变更。");
+      throw liveReadError("not_live", "Paseo 连接端点已变化。");
     }
     return session;
   }
@@ -1252,10 +1258,7 @@ export class PaseoBridge implements PaseoPort {
     }
   }
 
-  onServerIdChanged(listener: (connectionId: string, serverId: string) => void): () => void {
-    this.serverIdListeners.add(listener);
-    return () => { this.serverIdListeners.delete(listener); };
-  }
+  onServerIdChanged(listener: (connectionId: string, serverId: string) => void): () => void { this.serverIdListeners.add(listener); return () => { this.serverIdListeners.delete(listener); }; }
 
   private rememberServerId(id: string, session: DeskSession, endpointGeneration: number): void {
     const next = session.getServerId?.()?.trim() ?? "";

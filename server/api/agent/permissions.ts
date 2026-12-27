@@ -61,9 +61,16 @@ export const AGENT_ROUTE_POLICIES: Readonly<Record<string, RoutePermissionPolicy
   "DELETE /api/agent/v1/tasks/:id/comments/:commentId": { kind: "forbidden" },
   "POST /api/agent/v1/tasks/:id/done": { kind: "forbidden" },
   "POST /api/agent/v1/tasks/:id/reject": { kind: "forbidden" },
-  "GET /api/agent/v1/session-watches": { kind: "forbidden" },
-  "POST /api/agent/v1/session-watches": { kind: "forbidden" },
-  "DELETE /api/agent/v1/session-watches/:taskId": { kind: "forbidden" },
+
+  // Ordinary session task subscriptions & handoff (unified desk_ fine-grained permission)
+  "GET /api/agent/v1/session-watches": all("session_watches:write"),
+  "POST /api/agent/v1/session-watches": all("session_watches:write"),
+  "DELETE /api/agent/v1/session-watches/:taskId": all("session_watches:write"),
+  "POST /api/agent/v1/session-watch-handoff/watches": all("session_watches:write"),
+  "POST /api/agent/v1/session-watch-handoff/migrations": all("session_watches:write"),
+  "GET /api/agent/v1/session-watch-handoff/receipts/:handoffId": all("session_watches:write"),
+  "POST /api/agent/v1/session-watch-handoff/watches/:taskId/cancel": all("session_watches:write"),
+  "POST /api/agent/v1/session-watch-handoff/invalidate": all("session_watches:write"),
 
   // 1. Tasks & Collaboration
   "GET /api/agent/v1/inbox": all("tasks:read"),
@@ -219,6 +226,11 @@ export const AGENT_MCP_TOOL_POLICIES: Readonly<Record<string, McpToolPermissionP
   // DISPATCH_TOOLS (2)
   get_dispatch_context: all("tasks:read", "config:read"),
   dispatch_task: all("workflow:write"),
+
+  // Session watch MCP tools (3, desk_ only, not exposed to folio_run_)
+  subscribe_task: all("session_watches:write"),
+  list_task_subscriptions: all("session_watches:write"),
+  unsubscribe_task: all("session_watches:write"),
 
   // ADMIN_TOOLS (46)
   get_inbox: all("tasks:read"),
@@ -396,7 +408,7 @@ export function assertSetupHistoryScenario(store: FolioStore, actor: FolioActor,
   }
 }
 
-export function presentSelfToken(actor: DeskAgentActor) {
+export function presentSelfToken(actor: DeskAgentActor, sessionWatchInvalidationGen = 0) {
   return {
     kind: "client" as const,
     id: actor.tokenId,
@@ -405,6 +417,7 @@ export function presentSelfToken(actor: DeskAgentActor) {
     scope: actor.scope,
     permissions: [...actor.permissions],
     canApproveHumanStages: actor.canApproveHumanStages,
+    sessionWatchInvalidationGen,
     createdAt: actor.createdAt,
     expiresAt: actor.expiresAt,
   };

@@ -93,6 +93,19 @@ export function terminalCycleKey(outcome: "completed" | "closed"): string {
   return `terminal|${outcome}`;
 }
 
+export function canonicalPayloadHash(text: string): string {
+  return createHash("sha256").update(text.trim(), "utf8").digest("hex");
+}
+
+export function sessionWatchMessageIdV2(input: {
+  headId: string;
+  kind: SessionWatchPendingKind;
+  eventSeq: number;
+  payloadHash: string;
+}): string {
+  return `folio-watch:v2:${input.headId}:${input.kind}:s${input.eventSeq}:${input.payloadHash.slice(0, 10)}`;
+}
+
 export function sessionWatchMessageId(input: {
   watchId: string;
   watchGeneration: number;

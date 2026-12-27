@@ -1,22 +1,18 @@
-import { SESSION_WATCH_TOOLS, type SessionWatchToolName } from "@shared/dto/session-watches.js";
-import type { FolioActor, SessionWatchActor } from "../../actors.js";
+import {
+  SESSION_WATCH_TOOLS,
+  type SessionWatchTargetInput,
+  type SessionWatchToolName,
+} from "@shared/dto/session-watches.js";
+import type { DeskAgentActor, FolioActor } from "../../actors.js";
 import type { SessionWatchService } from "../../domain/session-watches.js";
+import { assertExactAllowedKeys } from "../../domain/session-watch-canonical.js";
+import type { TargetSourceHeaders } from "../../domain/session-watch-target.js";
 import { httpError } from "../../errors.js";
 
 const SESSION_WATCH_TOOL_SET: ReadonlySet<string> = new Set(SESSION_WATCH_TOOLS);
 
-const DISALLOWED_TARGET_KEYS = new Set([
-  "agentId",
-  "paseoAgentId",
-  "sourceAgentId",
-  "sessionId",
-  "connectionId",
-  "hostId",
-  "serverId",
-  "siteUrl",
-  "baseUrl",
-  "token",
-]);
+const SUBSCRIBE_KEYS = new Set(["taskId", "paseoAgentId", "serverId", "connectionId"]);
+const LIST_KEYS = new Set(["paseoAgentId", "serverId", "connectionId"]);
 
 export function isSessionWatchTool(name: string): name is SessionWatchToolName {
   return SESSION_WATCH_TOOL_SET.has(name);
@@ -27,14 +23,20 @@ export function listSessionWatchToolSchemas() {
 }
 
 export function sessionWatchToolSchema(name: SessionWatchToolName) {
+  const targetProps = {
+    paseoAgentId: { type: "string", description: "Optional explicit full target interactive Paseo session ID. When any target field is provided, environment source headers are ignored and paseoAgentId is required." },
+    serverId: { type: "string", description: "Optional explicit Paseo host serverId to disambiguate the target session." },
+    connectionId: { type: "string", description: "Optional explicit Folio connectionId to disambiguate multiple connection aliases pointing to the same host." },
+  };
   if (name === "subscribe_task") {
     return {
       name,
-      description: "Subscribe this verified interactive Paseo session to notifications for an existing Folio task. Returns current progress immediately; does not modify the task, attach to a workflow stage, or grant approval/execution permissions.",
+      description: "Subscribe an interactive Paseo session to notifications for an existing Folio task. Defaults to x-folio-source-agent-id when all explicit target fields are omitted. Requires session_watches:write and may notify/wake another interactive session when explicitly targeted. Returns minimal progress only.",
       inputSchema: {
         type: "object",
         properties: {
-          taskId: { type: "string", description: "Existing Folio task ID to subscribe to." },
+          taskId: { type: "string", description: "Existing Folio task ID to subscribe to (always required; never defaulted from stage context headers)." },
+          ...targetProps,
         },
         required: ["taskId"],
         additionalProperties: false,
@@ -44,21 +46,22 @@ export function sessionWatchToolSchema(name: SessionWatchToolName) {
   if (name === "list_task_subscriptions") {
     return {
       name,
-      description: "List active Folio task notification subscriptions belonging strictly to this verified interactive Paseo session.",
+      description: "List active manual Folio task notification subscriptions created by this API token for the target interactive Paseo session.",
       inputSchema: {
         type: "object",
-        properties: {},
+        properties: { ...targetProps },
         additionalProperties: false,
       },
     };
   }
   return {
     name,
-    description: "Unsubscribe this verified interactive Paseo session from notifications for one Folio task. Affects only this session.",
+    description: "Unsubscribe this API token's manual notification subscription for one Folio task on the target interactive Paseo session. Works offline and never wakes the recipient.",
     inputSchema: {
       type: "object",
       properties: {
-        taskId: { type: "string", description: "Folio task ID to unsubscribe from." },
+        taskId: { type: "string", description: "Folio task ID to unsubscribe from (always required; never defaulted from stage context headers)." },
+        ...targetProps,
       },
       required: ["taskId"],
       additionalProperties: false,
@@ -66,51 +69,43 @@ export function sessionWatchToolSchema(name: SessionWatchToolName) {
   };
 }
 
-export function assertNoDisallowedWatchFields(args: Record<string, unknown>, allowedKeys: readonly string[]): void {
-  const allowed = new Set(allowedKeys);
-  for (const key of Object.keys(args)) {
-    if (DISALLOWED_TARGET_KEYS.has(key)) {
-      throw httpError(400, "bad_field", "agent.session_watch_disallowed_field", { field: key });
-    }
-    if (!allowed.has(key)) {
-      throw httpError(400, "bad_field", "field.wrong_type", { label: key });
-    }
-  }
+function readTarget(args: Record<string, unknown>): SessionWatchTargetInput {
+  const target: SessionWatchTargetInput = {};
+  if (args.paseoAgentId !== undefined) target.paseoAgentId = args.paseoAgentId as string;
+  if (args.serverId !== undefined) target.serverId = args.serverId as string;
+  if (args.connectionId !== undefined) target.connectionId = args.connectionId as string;
+  return target;
 }
 
-export function requireSessionWatchActor(
-  watchActor: SessionWatchActor | undefined,
-  actor: FolioActor | undefined,
-): SessionWatchActor {
-  if (watchActor) return watchActor;
-  if (actor?.kind === "agent") {
-    throw httpError(403, "session_identity_unverified", "agent.session_identity_unverified");
+export function requireSessionWatchDeskActor(actor: FolioActor | undefined): DeskAgentActor {
+  if (!actor || actor.kind !== "agent") {
+    throw httpError(403, "forbidden", "agent.tool_forbidden");
   }
-  throw httpError(403, "forbidden", "agent.tool_forbidden");
+  return actor;
 }
 
 export async function callSessionWatchTool(
   service: SessionWatchService | undefined,
-  watchActor: SessionWatchActor | undefined,
   actor: FolioActor | undefined,
   name: SessionWatchToolName,
   args: Record<string, unknown>,
+  headers?: TargetSourceHeaders,
 ): Promise<unknown> {
-  const verified = requireSessionWatchActor(watchActor, actor);
+  const desk = requireSessionWatchDeskActor(actor);
   if (!service) {
     throw httpError(500, "internal", "http.internal");
   }
   if (name === "list_task_subscriptions") {
-    assertNoDisallowedWatchFields(args, []);
-    return service.listSubscriptions(verified);
+    assertExactAllowedKeys(args, LIST_KEYS);
+    return service.listSubscriptions(desk, readTarget(args), headers);
   }
-  assertNoDisallowedWatchFields(args, ["taskId"]);
+  assertExactAllowedKeys(args, SUBSCRIBE_KEYS);
   const taskId = typeof args.taskId === "string" ? args.taskId.trim() : "";
   if (!taskId) {
     throw httpError(400, "bad_field", "field.required", { label: "taskId" });
   }
   if (name === "subscribe_task") {
-    return service.subscribeTask(verified, taskId);
+    return service.subscribeTask(desk, taskId, readTarget(args), headers);
   }
-  return service.unsubscribeTask(verified, taskId);
+  return service.unsubscribeTask(desk, taskId, readTarget(args), headers);
 }
