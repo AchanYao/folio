@@ -16,6 +16,7 @@ import {
 } from "../domain/task-events.js";
 import { STAGE_CONFIG_COLUMNS, type TemplatesStore, type WorkflowStageInput, type WorkflowStageRow, type WorkflowTemplateRow } from "./templates.js";
 import { assertStageRoleIdsExistInTx } from "./roles.js";
+import { assertPromptLength, SHARED_PROMPT_SNAPSHOT_COLUMNS, type PromptTemplatesStore, type SharedPromptSnapshot } from "./prompt-templates.js";
 import type { TaskInsert, TasksStore } from "./tasks.js";
 import {
   listActiveTaskStageSummaries,
@@ -52,7 +53,7 @@ export type StageWaitConditionRow = {
   summary_json: string | null;
 };
 
-export type TaskStageRow = {
+export type TaskStageRow = SharedPromptSnapshot & {
   id: string;
   task_id: string;
   source_stage_id: string | null;
@@ -91,6 +92,9 @@ export type TaskStageRow = {
   updated_at: string;
 };
 
+export const TASK_STAGE_CONFIG_COLUMNS = [...STAGE_CONFIG_COLUMNS, ...SHARED_PROMPT_SNAPSHOT_COLUMNS] as const;
+const TASK_STAGE_INSERT_COLUMNS = ["position", ...TASK_STAGE_CONFIG_COLUMNS];
+
 export type WorkflowStoreHooks = {
   /** Workflow rows and the task row they rebind must commit together. */
   transaction<T>(fn: () => T): T;
@@ -106,6 +110,7 @@ export class WorkflowStore {
     private readonly db: Database.Database,
     private readonly templates: TemplatesStore,
     private readonly tasks: TasksStore,
+    private readonly prompts: PromptTemplatesStore,
     private readonly hooks: WorkflowStoreHooks,
   ) {}
 
@@ -137,8 +142,12 @@ export class WorkflowStore {
   }
 
   updateActiveStagePrompt(taskId: string, stageId: string, prompt: string, timestamp: string): void {
-    this.db.prepare("UPDATE task_stages SET prompt_template = ?, updated_at = ? WHERE task_id = ? AND id = ? AND archived_at IS NULL")
-      .run(prompt, timestamp, taskId, stageId);
+    this.hooks.transaction(() => {
+      const stage = this.getActiveTaskStage(stageId);
+      if (!stage || stage.task_id !== taskId) return;
+      assertPromptLength(stage.shared_prompt_content, prompt);
+      this.db.prepare("UPDATE task_stages SET prompt_template = ?, updated_at = ? WHERE id = ?").run(prompt, timestamp, stageId);
+    });
   }
 
   insertTaskWithTemplate(row: TaskInsert, templateId: string | null): void {
@@ -168,7 +177,7 @@ export class WorkflowStore {
   insertCustomTaskStages(taskId: string, stages: WorkflowStageInput[], timestamp: string): void {
     if (!this.db.inTransaction) throw new Error("insertCustomTaskStages requires an open transaction");
     assertStageRoleIdsExistInTx(this.db, stages.map((stage) => stage.role_id));
-    const columns = ["position", ...STAGE_CONFIG_COLUMNS];
+    const columns = TASK_STAGE_INSERT_COLUMNS;
     const insert = this.db.prepare(
       `INSERT INTO task_stages(id, task_id, source_stage_id, ${columns.join(", ")}, status, carried_workspace_run_id, previous_agent_stage_id, created_at, updated_at)
        VALUES (@id, @taskId, NULL, ${columns.map((column) => `@${column}`).join(", ")}, 'pending', NULL, NULL, @timestamp, @timestamp)`,
@@ -183,6 +192,7 @@ export class WorkflowStore {
         allow_agent_submit_setup_proposal: stage.allow_agent_submit_setup_proposal ?? 0,
         allow_agent_dispatch: stage.allow_agent_dispatch ?? 0,
         role_id: stage.role_id ?? null,
+        ...this.prompts.snapshot(stage),
         id: newId("tstg"),
         taskId,
         timestamp,
@@ -202,7 +212,7 @@ export class WorkflowStore {
   ): void {
     if (!this.db.inTransaction) throw new Error("appendTaskStages requires an open transaction");
     assertStageRoleIdsExistInTx(this.db, inputs.map((input) => input.stage.role_id));
-    const columns = ["position", ...STAGE_CONFIG_COLUMNS];
+    const columns = TASK_STAGE_INSERT_COLUMNS;
     const insert = this.db.prepare(
       `INSERT INTO task_stages(id, task_id, source_stage_id, ${columns.join(", ")}, status, carried_workspace_run_id, previous_agent_stage_id, created_at, updated_at)
        VALUES (@id, @taskId, @sourceId, ${columns.map((column) => `@${column}`).join(", ")}, 'pending', NULL, NULL, @timestamp, @timestamp)`,
@@ -222,6 +232,7 @@ export class WorkflowStore {
         host_weight: stage.host_weight ?? null,
         resource_claims_json: stage.resource_claims_json ?? "[]",
         role_id: stage.role_id ?? null,
+        ...this.prompts.snapshot(stage),
         id: newId("tstg"),
         taskId,
         sourceId: input.source_stage_id,
@@ -250,7 +261,7 @@ export class WorkflowStore {
     delivered = new Map<string, string | null>(),
     previousAgentStages = new Map<string, string>(),
   ): Map<string, string> {
-    const columns: readonly (keyof TaskStageRow)[] = ["position", ...STAGE_CONFIG_COLUMNS];
+    const columns = TASK_STAGE_INSERT_COLUMNS;
     const insert = this.db.prepare(
       `INSERT INTO task_stages(id, task_id, source_stage_id, ${columns.join(", ")}, status, carried_workspace_run_id, previous_agent_stage_id, created_at, updated_at)
        VALUES (@id, @taskId, @sourceId, ${columns.map((column) => `@${column}`).join(", ")}, @status, @workspaceRunId, @previousAgentStageId, @createdAt, @updatedAt)`,
@@ -258,7 +269,7 @@ export class WorkflowStore {
     const ids = new Map<string, string>();
     for (const stage of stages) {
       const id = newId("tstg");
-      insert.run({ ...stage, id, taskId, sourceId: stage.id, createdAt, updatedAt,
+      insert.run({ ...stage, ...this.prompts.snapshot(stage), id, taskId, sourceId: stage.id, createdAt, updatedAt,
         status: delivered.has(stage.id) ? "delivered" : "pending", workspaceRunId: delivered.get(stage.id) ?? null,
         previousAgentStageId: previousAgentStages.get(stage.id) ?? null });
       ids.set(stage.id, id);
@@ -270,14 +281,14 @@ export class WorkflowStore {
   writeWorkflowPatch(input: {
     taskId: string;
     timestamp: string;
-    updates: { id: string; values: Partial<Record<(typeof STAGE_CONFIG_COLUMNS)[number], string | number | null>> }[];
+    updates: { id: string; values: Partial<Record<(typeof TASK_STAGE_CONFIG_COLUMNS)[number], string | number | null>> }[];
     archiveIds: string[];
     inserts: {
       id: string;
       source_stage_id: string | null;
       previous_agent_stage_id: string | null;
       position: number;
-      values: Record<(typeof STAGE_CONFIG_COLUMNS)[number], string | number | null>;
+      values: Record<(typeof TASK_STAGE_CONFIG_COLUMNS)[number], string | number | null>;
     }[];
     layout: { id: string; position: number; default_reject_position: number | null }[];
     policy: {
@@ -296,12 +307,12 @@ export class WorkflowStore {
     const archive = this.db.prepare("UPDATE task_stages SET archived_at = ?, updated_at = ? WHERE id = ? AND task_id = ? AND archived_at IS NULL");
     for (const id of input.archiveIds) archive.run(input.timestamp, input.timestamp, id, input.taskId);
     for (const update of input.updates) {
-      const keys = STAGE_CONFIG_COLUMNS.filter((column) => column !== "default_reject_position" && column !== "kind" && Object.hasOwn(update.values, column));
+      const keys = TASK_STAGE_CONFIG_COLUMNS.filter((column) => column !== "default_reject_position" && column !== "kind" && Object.hasOwn(update.values, column));
       if (!keys.length) continue;
       this.db.prepare(`UPDATE task_stages SET ${keys.map((column) => `${column} = ?`).join(", ")}, updated_at = ? WHERE id = ? AND task_id = ? AND archived_at IS NULL`)
         .run(...keys.map((column) => update.values[column]), input.timestamp, update.id, input.taskId);
     }
-    const columns = ["position", ...STAGE_CONFIG_COLUMNS];
+    const columns = TASK_STAGE_INSERT_COLUMNS;
     const insert = this.db.prepare(
       `INSERT INTO task_stages(id, task_id, source_stage_id, ${columns.join(", ")}, status, carried_workspace_run_id, previous_agent_stage_id, created_at, updated_at)
        VALUES (@id, @taskId, @sourceId, ${columns.map((column) => `@${column}`).join(", ")}, 'pending', NULL, @previousAgentStageId, @timestamp, @timestamp)`,

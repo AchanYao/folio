@@ -27,6 +27,7 @@ prompt_template TEXT NOT NULL DEFAULT ''
 provider TEXT
 resource_claims_json TEXT NOT NULL DEFAULT '[]'
 role_id TEXT
+shared_prompt_id TEXT
 template_id TEXT NOT NULL REFERENCES workflow_templates(id) ON DELETE CASCADE
 thinking_option_id TEXT
 timeout_escalation TEXT
@@ -38,4 +39,5 @@ wait_until_time TEXT
 
 [indexes]
 CREATE INDEX idx_workflow_stages_role ON workflow_stages(role_id) WHERE role_id IS NOT NULL AND archived_at IS NULL
+CREATE INDEX idx_workflow_stages_shared_prompt ON workflow_stages(shared_prompt_id) WHERE shared_prompt_id IS NOT NULL AND archived_at IS NULL
 CREATE INDEX idx_workflow_stages_template ON workflow_stages(template_id, position)

@@ -180,6 +180,7 @@ export function buildHosts(deps: HostDeps): Hosts {
       followCreated: (runId) => flows().observationsCommit.followCreated(runId),
       noteUnreconciledSpawn: (run, body) => flows().creation.noteUnreconciledSpawn(run, body),
       holdForRecovery: (run, reason, unreachable) => flows().observationsCommit.holdForRecovery(run, reason, unreachable),
+      failRun: (run, reason) => flows().observationsCommit.failRun(run, reason),
       markUnreachable: (run, reason) => flows().observationsCommit.markUnreachable(run, reason),
       clearUnreachable: (run, outcome, deferReconcile) => flows().observationsCommit.clearUnreachable(run, outcome, false, deferReconcile),
       activity: (taskId, kind, body) => activity(taskId, SYSTEM, kind, body),

@@ -224,6 +224,15 @@
 .role-ref-task-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .stage-role-picker { display: grid; gap: 6px; }
 .role-picker-summary { margin: 0; overflow-wrap: anywhere; }
+.templates-page-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.templates-page-title h2 { margin: 0; }
+.prompt-templates-page .role-detail-title { font-size: 16px; color: hsl(var(--foreground)); }
+.prompt-templates-page .role-ref-group h4 { font-size: 12px; color: hsl(var(--muted-foreground)); }
+.prompt-templates-page .role-ref-group li + li { padding-top: 6px; border-top: 1px solid hsl(var(--border)); }
+.prompt-reference-row { justify-content: flex-start; }
+.prompt-reference-row > a { flex: 1 1 14rem; }
+.prompt-template-dialog { max-height: calc(100dvh - 32px); overflow: auto; }
+.template-editor .role-prompt-preview, .stage-config-disclosure .role-prompt-preview { border: 0; }
 .run-role-value { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .tabular-nums { font-variant-numeric: tabular-nums; }
 .note.warn {

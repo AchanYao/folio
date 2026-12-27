@@ -130,6 +130,7 @@ function toAudited(side: TemplateAuditSide): AuditedTemplateSide {
         return parsed.ok ? parsed.claims : stage.resource_claims_json;
       })(),
       roleId: stage.role_id,
+      sharedPromptId: stage.shared_prompt_id,
       delaySeconds: stage.delay_seconds,
       waitUntil: stage.wait_until,
       waitUntilTime: stage.wait_until_time,

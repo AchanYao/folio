@@ -26,6 +26,7 @@ import {
   type FrozenStageRole,
 } from "./role-prompt.js";
 import { workspaceSpawnFields, type WorkspacePlacement } from "./workspace-placement.js";
+import { MISSING_STAGE_PROMPT_SNAPSHOT, resolveTaskStageEffectivePrompt, stageRunPromptSnapshot } from "./stage-prompt.js";
 
 // Delegated create dispatch: coordinates the launch lock, workspace resolution,
 // durable spawn nonce, receipt handling, and failure policy while delegating
@@ -428,9 +429,12 @@ export class CreationFlow {
       }
       const nonce = randomBytes(16).toString("base64url");
       const armedAt = host.stamp();
-      const armed = store.transaction((): { kind: "armed"; promptTemplate: string; role: FrozenStageRole | null } | { kind: "missing_role"; error: string } | null => {
+      const armed = store.transaction((): { kind: "armed"; promptTemplate: string; role: FrozenStageRole | null } | { kind: "invalid"; error: string } | null => {
         const current = store.runs.getStageRun(fresh.id);
         if (!current || current.paseo_agent_id || !host.runIsCurrent(fresh.id, expectedStatus, expectedIndex)) return null;
+        const latestStage = store.workflow.getTaskStage(fresh.task_stage_id) ?? stage;
+        const promptTemplate = resolveTaskStageEffectivePrompt(latestStage);
+        if (promptTemplate === null) return { kind: "invalid", error: MISSING_STAGE_PROMPT_SNAPSHOT };
         const retryCount = current.create_retry_count ?? 0;
         if (countRetry) {
           if (current.spawn_nonce !== fresh.spawn_nonce || retryCount >= MAX_CREATE_RETRIES) return null;
@@ -439,18 +443,18 @@ export class CreationFlow {
           token = host.issueToken(current, stage, armedAt);
         } else if (current.spawn_nonce) return null;
         if (!countRetry && placement.mode !== "reuse" && dispatchAutoEnvMismatch(store, task, stage, current, connectionId, endpointGeneration, cwd)) {
-          return { kind: "missing_role", error: STALE_DISPATCH_AUTO_ENV_REASON };
+          return { kind: "invalid", error: STALE_DISPATCH_AUTO_ENV_REASON };
         }
         const roleResolution = resolveStageRoleForSpawn(store, stage, selected.provider);
         if (roleResolution.kind === "missing") {
-          return { kind: "missing_role", error: roleResolution.error };
+          return { kind: "invalid", error: roleResolution.error };
         }
         const frozenRole = roleResolution.kind === "ok" ? roleResolution.role : null;
-        const promptTemplate = store.workflow.getTaskStage(fresh.task_stage_id)?.prompt_template ?? stage.prompt_template;
         store.runs.updateStageRun(fresh.id, {
           spawn_nonce: nonce,
           ...workspaceSpawnFields(current, placement, nonce, cwd),
           ...stageRunRolePatch(frozenRole),
+          ...stageRunPromptSnapshot(latestStage),
           connection_id: connectionId,
           paseo_endpoint_generation: endpointGeneration,
           ...(countRetry ? {
@@ -487,7 +491,7 @@ export class CreationFlow {
         return { kind: "armed", promptTemplate, role: frozenRole };
       });
       if (armed === null) return;
-      if (armed.kind === "missing_role") {
+      if (armed.kind === "invalid") {
         host.failRun(store.runs.getStageRun(fresh.id) ?? fresh, armed.error);
         return;
       }

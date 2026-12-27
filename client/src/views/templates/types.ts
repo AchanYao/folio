@@ -49,6 +49,7 @@ export type StageDraft = {
   resourceClaims: ResourceClaimDraft[];
   roleId: string;
   roleName: string;
+  sharedPromptId?: string;
 };
 
 export type ArchivePolicy = Pick<WorkflowTemplateDto, "archiveAgentOnStageDeliver" | "archiveWorkspaceOnWorkflowComplete">;

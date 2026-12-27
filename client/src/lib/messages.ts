@@ -5,6 +5,7 @@ import { boardMessages } from "@/features/board/messages";
 import { detailMessages } from "@/features/detail/messages";
 import { workflowMessages } from "@/features/workflow/messages";
 import { templateMessages } from "@/features/templates/messages";
+import { promptTemplateMessages } from "@/features/prompt-templates/messages";
 import { hostMessages } from "@/features/hosts/messages";
 import { modelSwitchMessages } from "@/features/model-switch/messages";
 import { settingsMessages } from "@/features/settings/messages";
@@ -31,6 +32,7 @@ export const MESSAGE_CATALOGS = [
   detailMessages,
   workflowMessages,
   templateMessages,
+  promptTemplateMessages,
   hostMessages,
   modelSwitchMessages,
   settingsMessages,
@@ -49,6 +51,7 @@ const messages = {
   ...detailMessages,
   ...workflowMessages,
   ...templateMessages,
+  ...promptTemplateMessages,
   ...hostMessages,
   ...modelSwitchMessages,
   ...settingsMessages,

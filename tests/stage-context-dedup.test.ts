@@ -332,7 +332,7 @@ describe("stage prompt and context deduplication", () => {
       store.runs.confirmPendingStagePrompt("r1", now, { connectionId: "con_1", endpointGeneration: 0, agentId: "agt_1" });
       expect(store.runs.getStageRun("r1")).toMatchObject({ pending_stage_prompt: null, pending_body_hash: null, reused_body_hash: "hash_old" });
       expect(store.runs.latestConfirmedStageState({ taskId: "t1", stageIds: ["s1"], connectionId: "con_1", endpointGeneration: 0, agentId: "agt_1" })).toEqual({
-        prompt: "P", taskBodyHash: "hash_new",
+        prompt: "P", taskBodyHash: "hash_new", sharedPromptId: null,
       });
 
       // Default setPendingStagePrompt (new/respawn create) clears reused_body_hash.

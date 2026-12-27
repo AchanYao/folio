@@ -35,6 +35,7 @@ import { mountAgentTimeoutRoutes } from "./timeout-routes.js";
 import { mountAgentInsightsRoutes, parseAgentProjectsIncludeArchived } from "./insights.js";
 import { mountAgentReviewBriefRoutes, presentAgentTaskDetailExtensions } from "./review-brief-routes.js";
 import { mountAgentRoleRoutes } from "./roles-routes.js";
+import { mountAgentPromptTemplateRoutes } from "./prompt-templates-routes.js";
 import { authenticateSessionWatchBearer, mountAgentSessionWatchRoutes } from "./session-watch-routes.js";
 import { mountModelSwitchRoutes } from "../shared/model-switch.js";
 import { presentSchedulingSettings, saveSchedulingSettings } from "../../scheduling-settings.js";
@@ -720,6 +721,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   mountAgentTimeoutRoutes(app, opts);
   mountAgentInsightsRoutes(app, opts);
   mountAgentRoleRoutes(app, opts);
+  mountAgentPromptTemplateRoutes(app, opts);
   mountAgentSessionWatchRoutes(app, opts);
   mountAgentMcp(app, opts);
 }

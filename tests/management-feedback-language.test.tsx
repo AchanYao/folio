@@ -86,7 +86,7 @@ it("translates the template page, delete dialog, and toasts in place", async () 
     if (method === "POST" || method === "PATCH") { templates = [template]; return { template }; }
     throw new Error(`Unexpected ${method} ${url}`);
   });
-  expect(host.querySelector("h2")?.textContent).toBe("Workflow templates");
+  expect(host.querySelector("h2")?.textContent).toBe("Templates");
   await click(host, "Generate the standard 5-stage workflow");
   await assertToast(host, "Standard development template is ready", "标准研发模板已就绪");
   await click(host, "New template");
@@ -117,7 +117,7 @@ it("translates the template page, delete dialog, and toasts in place", async () 
   });
   expect(dialog.querySelector(".dialog-title")?.textContent).toBe("删除模板");
   expect(dialog.textContent).toContain("将删除模板「模板原文」");
-  expect(host.querySelector("h2")?.textContent).toBe("流程模板");
+  expect(host.querySelector("h2")?.textContent).toBe("模板");
   await act(async () => {
     picker.value = "en";
     picker.dispatchEvent(new Event("change", { bubbles: true }));
@@ -127,7 +127,7 @@ it("translates the template page, delete dialog, and toasts in place", async () 
   expect(confirm, "Confirm deletion").toBeDefined();
   await act(async () => confirm!.click());
   await assertToast(host, "Template deleted", "模板已删除");
-  expect(host.querySelector("h2")?.textContent).toBe("Workflow templates");
+  expect(host.querySelector("h2")?.textContent).toBe("Templates");
 });
 
 it("localizes event toasts, preserves the result, and annotates the secret portal", async () => {

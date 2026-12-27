@@ -327,15 +327,18 @@ function presentWorkflowStage(row: WorkflowStageRow, roleNames?: ReadonlyMap<str
     resourceClaims: presentResourceClaims(row.resource_claims_json),
     roleId: row.role_id ?? null,
     roleName: row.role_id ? roleNames?.get(row.role_id) ?? null : null,
+    ...presentSharedPromptMetadata(row),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
 }
 
+type TaskStagePresentation = { redactResources?: boolean; includeSharedPrompt?: boolean };
+
 export function presentTaskStages(
   store: FolioStore,
   rows: readonly TaskStageRow[],
-  options?: { redactResources?: boolean },
+  options?: TaskStagePresentation,
 ): TaskStageDto[] {
   if (rows.length === 0) return [];
   const roleNames = store.roles.listRoleNamesByIds(rows.map((row) => row.role_id));
@@ -345,9 +348,8 @@ export function presentTaskStages(
 export function presentTaskStage(
   row: TaskStageRow,
   roleNames?: ReadonlyMap<string, string>,
-  options?: { redactResources?: boolean },
+  { redactResources, includeSharedPrompt = true }: TaskStagePresentation = {},
 ): TaskStageDto {
-  const redactResources = options?.redactResources === true;
   return {
     id: row.id,
     taskId: row.task_id,
@@ -380,6 +382,8 @@ export function presentTaskStage(
     resourceClaims: redactResources ? [] : presentResourceClaims(row.resource_claims_json),
     roleId: row.role_id ?? null,
     roleName: row.role_id ? roleNames?.get(row.role_id) ?? null : null,
+    ...presentSharedPromptMetadata(row),
+    ...(includeSharedPrompt && row.shared_prompt_id ? { sharedPromptContent: row.shared_prompt_content } : {}),
     status: row.status,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -428,7 +432,16 @@ export function presentStageRun(row: StageRunRow): Omit<StageRunDto, "paseoWorks
     roleName: row.role_name ?? null,
     roleVersion: row.role_version ?? null,
     rolePromptDelivery: row.role_prompt_delivery ?? null,
+    ...presentSharedPromptMetadata(row),
   };
+}
+
+export function presentSharedPromptMetadata(row: {
+  shared_prompt_id?: string | null; shared_prompt_name?: string | null; shared_prompt_version?: number | null;
+}) {
+  return row.shared_prompt_id ? {
+    sharedPromptId: row.shared_prompt_id, sharedPromptName: row.shared_prompt_name ?? null, sharedPromptVersion: row.shared_prompt_version ?? null,
+  } : {};
 }
 
 export function presentComment(row: CommentRow): CommentDto {

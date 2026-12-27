@@ -250,7 +250,7 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
     } catch (error) {
       if (error instanceof HttpError) {
         const body = errorBody(error, AGENT_LANGUAGE, error instanceof ExternalHttpError);
-        return c.json({ jsonrpc: "2.0", id, result: toolError(error.status, error.code, body.message, body.hint) });
+        return c.json({ jsonrpc: "2.0", id, result: toolError(error.status, error.code, body.message, body.hint, body.details) });
       }
       console.error("[folio]", error instanceof Error ? error.name : "error");
       return c.json({ jsonrpc: "2.0", id, result: toolError(500, "internal", renderError("http.internal", "en")) });
@@ -258,8 +258,8 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
   });
 }
 
-function toolError(status: number, code: string, message: string, hint?: string) {
-  const body = hint === undefined ? { status, code, message } : { status, code, message, hint };
+function toolError(status: number, code: string, message: string, hint?: string, details?: Record<string, unknown>) {
+  const body = { status, code, message, hint, details };
   return { content: [{ type: "text", text: JSON.stringify(body) }], isError: true };
 }
 

@@ -2,6 +2,7 @@ import { STAGE_WAIT_EVENT_TYPES } from "@shared/dto/workflow.js";
 import { COMMENT_ENTITY_REF_KINDS, COMMENT_ITEM_KINDS, COMMENT_KINDS, COMMENT_SCOPES, COMMENT_STATUSES, COMMENT_ITEM_STATUSES, COVERAGE_STATUSES, EVIDENCE_KINDS, EVIDENCE_STATUSES } from "@shared/vocab.js";
 import { httpError } from "../../errors.js";
 import { ROLE_TOOL_SCHEMAS } from "./mcp-role-schemas.js";
+import { PROMPT_TEMPLATE_TOOL_SCHEMAS } from "./mcp-prompt-template-schemas.js";
 import { CONFIRM_REMOVAL_IDS_FIELD, RESOURCE_POOL_LIST_FIELD, STAGE_RESOURCE_FIELDS } from "./mcp-resource-schemas.js";
 import { INFORMATIONAL_DELIVERY_BRIEF_SCHEMA, REVIEW_BRIEF_TOOL_SCHEMAS } from "./review-brief-schemas.js";
 import { ATTACH_SESSION_TOOL, CREATE_TASK_ATTACH_SESSION_FIELD } from "./mcp-attach-schema.js";
@@ -64,6 +65,7 @@ const STAGE_ITEM: JsonField = {
     timeoutEscalation: { type: ["string", "null"], description: "Timeout escalation mode: inbox or inbox_and_notify. Defaults to inbox when a threshold is set; null clears it." },
     ...STAGE_RESOURCE_FIELDS,
     roleId: { type: ["string", "null"], description: "Optional global role ID bound to this agent stage. Omit, blank, or pass null to unbind. Disallowed on non-agent stages." },
+    sharedPromptId: { type: ["string", "null"], description: "Optional shared prompt template ID. Admin and agent stages only. Pass null or blank to unbind." },
   },
 };
 
@@ -428,7 +430,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
   attach_session: ATTACH_SESSION_TOOL,
   patch_task_workflow: schema("Modify upcoming stages or models on a bound task. Admins obey workflow patch constraints; authorized stage tokens may only edit unstarted stages after the current stage. On success, the task detaches from template sync without touching running sessions. Agent stages in update_stage and insert_stage may also set roleId (global role ID or null), hostWeight (0, 1, 2, 3, or null), and resourceClaims (list of global or per_project pool claims, or null); changing resource fields requires config:write and is forbidden for stage tokens.", {
     taskId: field("string", "Task ID. Stage tokens may omit it; if provided, it must match their own task."),
-    ops: field("array", "1 to 60 patch operations: update_stage, insert_stage, remove_stage, reorder_stages, or update_policy", { items: field("object", "Workflow patch") }),
+    ops: field("array", "1 to 60 patch operations: update_stage, insert_stage, remove_stage, reorder_stages, or update_policy. Only admins can set sharedPromptId on agent stages; omit to keep the binding or pass null to unbind.", { items: field("object", "Workflow patch") }),
     reason: field("string", "Reason, 1 to 4000 characters after trimming"),
     expectedStageId: field(["string", "null"], "Current stage ID. Pass null when there is no current stage; cannot be omitted."),
     expectedRunId: field(["string", "null"], "Current run ID. Pass null when there is no active run; cannot be omitted."),
@@ -581,7 +583,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     worktreeEnabled: field(["boolean", "null"], "Worktree toggle to lock on the target project"),
     worktreeBase: field(["string", "null"], "Worktree base ref to lock on the target project"),
     nextAction: field("string", "Next action guidance, up to 500 characters"),
-    stages: field("array", "1 to 5 stages for run_direct; omitted kind defaults to agent. Cannot enable allowAgentDispatch or allowAgentSubmitSetupProposal.", { items: STAGE_ITEM }),
+    stages: field("array", "1 to 5 stages for run_direct; omitted kind defaults to agent. Only admins can set sharedPromptId on agent stages. Cannot enable allowAgentDispatch or allowAgentSubmitSetupProposal.", { items: STAGE_ITEM }),
     summary: field("string", "Completion summary for complete, 1 to 20000 characters"),
     tasks: field("array", "2 to 10 child tasks for split. Tasks routed to the default project must specify templateId or stages; recursive dispatch is forbidden.", {
       items: {
@@ -594,7 +596,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
           priority: { type: "string", description: "Priority: urgent, high, medium, low, or none" },
           projectId: { type: "string", description: "Target project ID; omit to stay in the current project" },
           templateId: { type: "string", description: "Workflow template ID; mutually exclusive with stages" },
-          stages: { type: "array", description: "Custom stages; mutually exclusive with templateId", items: STAGE_ITEM },
+          stages: { type: "array", description: "Custom stages; mutually exclusive with templateId. Only admins can set sharedPromptId on agent stages.", items: STAGE_ITEM },
           worktreeEnabled: { type: ["boolean", "null"], description: "Worktree toggle" },
           worktreeBase: { type: ["string", "null"], description: "Worktree base ref" },
           autoStart: { type: "boolean", description: "Whether to start immediately. Defaults to true." },
@@ -626,6 +628,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     promptTemplate: field("string", "Dispatch prompt template, 0 to 20000 characters; leave blank for the built-in English guidance"),
   }, ["version"]),
   ...ROLE_TOOL_SCHEMAS,
+  ...PROMPT_TEMPLATE_TOOL_SCHEMAS,
 };
 
 function field(type: string | string[], description: string, extra?: Pick<JsonField, "items" | "properties">): JsonField {

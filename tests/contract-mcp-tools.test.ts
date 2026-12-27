@@ -140,12 +140,14 @@ describe("mcp tool contract", () => {
     expect(adminUpdateProject?.inputSchema.required ?? []).toContain("version");
     expect(adminUpdateRole?.inputSchema.properties).toHaveProperty("version");
     expect(adminUpdateRole?.inputSchema.required ?? []).toContain("version");
-    for (const roleTool of ["list_roles", "get_role", "create_role", "update_role", "delete_role"] as const) {
-      expect(names.admin).toContain(roleTool);
+    expect(listed.admin?.find((tool) => tool.name === "update_prompt_template")?.inputSchema.required).toEqual(["version"]);
+    for (const configTool of ["list_roles", "get_role", "create_role", "update_role", "delete_role",
+      "list_prompt_templates", "get_prompt_template", "create_prompt_template", "update_prompt_template", "delete_prompt_template"]) {
+      expect(names.admin).toContain(configTool);
       for (const [catalogName, catalogNames] of Object.entries(names)) {
-        if (catalogName !== "admin") expect(catalogNames).not.toContain(roleTool);
+        if (catalogName !== "admin") expect(catalogNames).not.toContain(configTool);
       }
-      const schema = listed.admin?.find((tool) => tool.name === roleTool);
+      const schema = listed.admin?.find((tool) => tool.name === configTool);
       expect(/[\u3400-\u9fff]/.test(JSON.stringify(schema))).toBe(false);
     }
     assertNarrow(listed.run_with_edit_task ?? [], "update_task", RUN_EDIT_KEYS, ["reason"]);

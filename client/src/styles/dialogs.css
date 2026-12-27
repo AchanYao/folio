@@ -41,7 +41,7 @@
 .migration-dialog { display: flex; flex-direction: column; width: min(600px, calc(100vw - 24px)); overflow: hidden; }
 .migration-scope { display: grid; gap: 4px; margin-bottom: 12px; font-size: 13px; }
 .migration-scope select { width: 100%; min-width: 0; }
-.migration-next { margin-bottom: 12px; }
+.migration-next { margin-bottom: 12px; padding: 6px 8px; border-left: 2px solid hsl(var(--primary)); }
 .migration-body { min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .migration-stages { display: grid; list-style: none; margin: 0; padding: 0; }
 .migration-stages li { display: grid; gap: 6px; padding: 8px 0; border-top: 1px solid hsl(var(--border)); }

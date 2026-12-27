@@ -179,7 +179,7 @@ describe("template save migration prompt", () => {
     await click("Save template");
     await until(() => expect(dialog()?.textContent).toContain("Template saved"));
     expect(dialog()?.getAttribute("lang")).toBe("en");
-    expect(document.querySelector("h2")?.textContent).toBe("Workflow templates");
+    expect(document.querySelector("h2")?.textContent).toBe("Templates");
     expect(dialog()?.textContent).toContain("Cannot migrate now");
     expect(dialog()?.textContent).toContain("A stage run is still open");
     expect(dialog()?.textContent).toContain("Already current: 0 tasks");
@@ -195,7 +195,7 @@ describe("template save migration prompt", () => {
     expect(dialog()?.getAttribute("lang")).toBe("zh-CN");
     expect(dialog()?.textContent).toContain("暂不能迁移");
     expect(dialog()?.textContent).toContain("还在跑");
-    expect(document.querySelector("h2")?.textContent).toBe("流程模板");
+    expect(document.querySelector("h2")?.textContent).toBe("模板");
     await click("关闭");
     await until(() => expect(dialog()).toBeNull());
   });
@@ -244,7 +244,7 @@ describe("template save migration prompt", () => {
     await click("Migrate 2 tasks");
     await until(() => expect(dialog()?.textContent).toContain("Workflow template not found."));
     expect(dialog()?.textContent).not.toContain("流程模板不存在。");
-    expect(document.querySelector(".page-wrap h2")?.textContent).toBe("Workflow templates");
+    expect(document.querySelector(".page-wrap h2")?.textContent).toBe("Templates");
     const picker = document.querySelector(".language-select") as HTMLSelectElement;
     await act(async () => {
       picker.value = "zh-CN";
@@ -252,7 +252,7 @@ describe("template save migration prompt", () => {
     });
     await until(() => expect(dialog()?.textContent).toContain("流程模板不存在。"));
     expect(dialog()?.textContent).not.toContain("Workflow template not found.");
-    expect(document.querySelector(".page-wrap h2")?.textContent).toBe("流程模板");
+    expect(document.querySelector(".page-wrap h2")?.textContent).toBe("模板");
   });
 });
 

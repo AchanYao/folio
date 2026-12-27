@@ -51,6 +51,7 @@ type ComparableStage = {
   resourceClaims?: unknown;
   roleId?: string | null;
   roleName?: string | null;
+  sharedPromptId?: string | null;
   delaySeconds?: number | null;
   waitUntil?: string | null;
   waitUntilTime?: string | null;
@@ -142,7 +143,7 @@ function comparablePortable(stage: PortableStage): ComparableStage {
 const STAGE_FIELDS = [
   "name", "kind", "promptTemplate", "autoAdvance", "isolateWorkspace", "modelCandidates", "defaultRejectPosition",
   "allowAgentEditTask", "allowAgentSpawnTasks", "allowAgentEditFutureStages", "timeoutSeconds", "timeoutEscalation",
-  "hostWeight", "resourceClaims", "roleId", "roleName", "delaySeconds", "waitUntil", "waitUntilTime", "waitTimezone",
+  "hostWeight", "resourceClaims", "roleId", "roleName", "sharedPromptId", "delaySeconds", "waitUntil", "waitUntilTime", "waitTimezone",
 ] as const;
 
 function diffStageLists(before: ComparableStage[], after: ComparableStage[], byId: boolean): TemplateStageChange[] {
@@ -315,6 +316,7 @@ export function diffAuditedTemplates(before: AuditedTemplateSide | null, after: 
         name: stage.name,
         kind: stage.kind,
         ...(stage.roleId ? { roleId: stage.roleId } : {}),
+        ...(stage.sharedPromptId ? { sharedPromptId: stage.sharedPromptId } : {}),
         prompt: boundText(stage.promptTemplate),
       })),
     };

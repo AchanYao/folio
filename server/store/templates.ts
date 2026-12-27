@@ -4,6 +4,7 @@ import type { TemplateChangeAudit } from "../admin-audit.js";
 import { newId } from "../crypto.js";
 import { httpError } from "../errors.js";
 import type { AdminAuditStore } from "./audit.js";
+import type { PromptTemplatesStore } from "./prompt-templates.js";
 import { assertStageRoleIdsExistInTx } from "./roles.js";
 import {
   logWorkflowTemplateDeleted,
@@ -68,6 +69,9 @@ export type WorkflowStageRow = {
   host_weight: number | null;
   resource_claims_json: string;
   role_id: string | null;
+  shared_prompt_id: string | null;
+  shared_prompt_name?: string | null;
+  shared_prompt_version?: number | null;
   created_at: string;
   updated_at: string;
 };
@@ -101,6 +105,7 @@ export type WorkflowStageInput = {
   host_weight?: number | null;
   resource_claims_json?: string;
   role_id?: string | null;
+  shared_prompt_id?: string | null;
 };
 
 export const STAGE_CONFIG_COLUMNS = [
@@ -109,7 +114,7 @@ export const STAGE_CONFIG_COLUMNS = [
   "timeout_seconds", "timeout_escalation",
   "auto_advance", "default_reject_position", "allow_agent_edit_task", "allow_agent_spawn_tasks",
   "allow_agent_edit_future_stages", "allow_agent_submit_setup_proposal", "host_weight", "resource_claims_json",
-  "allow_agent_dispatch", "role_id",
+  "allow_agent_dispatch", "role_id", "shared_prompt_id",
 ] as const satisfies readonly (keyof WorkflowStageInput & keyof WorkflowStageRow)[];
 
 type WorkflowPolicyInput = Partial<Pick<WorkflowTemplateRow, "archive_agent_on_stage_deliver" | "archive_workspace_on_workflow_complete" | "reuse_stage_agent">>;
@@ -122,6 +127,7 @@ export class TemplatesStore {
   constructor(
     private readonly db: Database.Database,
     private readonly audit: AdminAuditStore,
+    private readonly prompts: PromptTemplatesStore,
   ) {}
 
   listWorkflowTemplates(): WorkflowTemplateRow[] {
@@ -321,13 +327,15 @@ export class TemplatesStore {
 
   listWorkflowStages(templateId: string): WorkflowStageRow[] {
     return this.db
-      .prepare("SELECT * FROM workflow_stages WHERE template_id = ? AND archived_at IS NULL ORDER BY position ASC")
+      .prepare(`SELECT s.*, p.name AS shared_prompt_name, p.version AS shared_prompt_version FROM workflow_stages s
+        LEFT JOIN prompt_templates p ON p.id = s.shared_prompt_id WHERE s.template_id = ? AND s.archived_at IS NULL ORDER BY s.position`)
       .all(templateId) as WorkflowStageRow[];
   }
 
   listAllActiveWorkflowStages(): Map<string, WorkflowStageRow[]> {
     const rows = this.db
-      .prepare("SELECT * FROM workflow_stages WHERE archived_at IS NULL ORDER BY template_id ASC, position ASC")
+      .prepare(`SELECT s.*, p.name AS shared_prompt_name, p.version AS shared_prompt_version FROM workflow_stages s
+        LEFT JOIN prompt_templates p ON p.id = s.shared_prompt_id WHERE s.archived_at IS NULL ORDER BY s.template_id, s.position`)
       .all() as WorkflowStageRow[];
     const result = new Map<string, WorkflowStageRow[]>();
     for (const row of rows) {
@@ -415,11 +423,12 @@ export class TemplatesStore {
        ON CONFLICT(id) DO UPDATE SET ${columns.map((column) => `${column} = excluded.${column}`).join(", ")}, updated_at = excluded.updated_at`,
     );
     for (const stage of stages) {
+      this.prompts.snapshot(stage);
       insert.run({ ...stage, allow_agent_spawn_tasks: stage.allow_agent_spawn_tasks ?? 0, timeout_seconds: stage.timeout_seconds ?? null, timeout_escalation: stage.timeout_escalation ?? null,
         host_weight: stage.host_weight ?? null, resource_claims_json: stage.resource_claims_json ?? "[]",
         allow_agent_submit_setup_proposal: stage.allow_agent_submit_setup_proposal ?? 0,
         allow_agent_dispatch: stage.allow_agent_dispatch ?? 0,
-        role_id: stage.role_id ?? null,
+        role_id: stage.role_id ?? null, shared_prompt_id: stage.shared_prompt_id ?? null,
         id: (preserveIds ? stage.id : undefined) ?? newId("stg"), templateId, timestamp });
     }
   }

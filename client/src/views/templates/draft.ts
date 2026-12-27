@@ -3,6 +3,7 @@ import type { StageKind } from "@shared/vocab";
 import type { WorkflowStageDto, WorkflowTemplateDto } from "@shared/dto/workflow";
 import type { PortableStage, TemplateImportPreview, TemplateImportRoleMatch } from "@shared/template-share";
 import { DEFAULT_HOST_WEIGHT, isHostWeight, POOL_CAPACITY_MAX, type ResourceClaimDto } from "@shared/resource-pools";
+import { STAGE_PROMPT_MAX_LENGTH } from "@shared/stage-prompt";
 import { isStageTimeoutSeconds } from "@shared/stage-timeout";
 import { isolationGroupKey, isolationRoles, normalizeIsolation } from "@shared/workspace-isolation";
 import type { CatalogProject } from "@/lib/catalog-projects";
@@ -194,6 +195,7 @@ function fromStage(stage: WorkflowStageDto | PortableStage): StageDraft {
     draft.cwd = stage.cwd ?? "";
     draft.roleId = stage.roleId ?? "";
     draft.roleName = stage.roleName ?? "";
+    draft.sharedPromptId = stage.sharedPromptId ?? "";
     candidates = stage.modelCandidates.length > 0 ? stage.modelCandidates : stage.provider ? [{ provider: stage.provider, modeId: stage.modeId, thinkingOptionId: stage.thinkingOptionId }] : [];
   } else if (stage.kind === "agent") candidates = stage.modelCandidates;
   draft.name = stage.name;
@@ -280,7 +282,7 @@ function draftIssue(key: MessageKey): never { const text = message(key); throw O
 export function stagePayload(stage: StageDraft, position: number, stages: StageDraft[], sourceStageId: string | null) {
   const name = stage.name.trim();
   if (!name || name.length > 80) draftIssue("templateStageNameLength");
-  if (stage.promptTemplate.trim().length > 20000) draftIssue("templateStagePromptLength");
+  if (stage.promptTemplate.length > STAGE_PROMPT_MAX_LENGTH) draftIssue("templateStagePromptLength");
   const targetIndex = stages.findIndex((item) => item.key === stage.defaultRejectKey);
   const base = {
     position,
@@ -376,6 +378,7 @@ export function stagePayload(stage: StageDraft, position: number, stages: StageD
     hostWeight: stage.hostWeight,
     resourceClaims,
     roleId: stage.roleId.trim() || null,
+    ...(stage.sharedPromptId === undefined ? {} : { sharedPromptId: stage.sharedPromptId || null }),
     isolateWorkspace: stage.isolateWorkspace,
     autoAdvance: stage.autoAdvance,
     modelCandidates: candidates,

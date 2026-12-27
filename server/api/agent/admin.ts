@@ -286,7 +286,7 @@ export function patchTaskForActor(store: FolioStore, actor: FolioActor, taskId: 
   if (actor.kind === "run" && actor.taskId !== taskId) {
     throw httpError(403, "forbidden", "agent.stage_token_modify_own_task");
   }
-  return patchTaskWorkflow(store, taskId, parseWorkflowPatchBody(body), actor.kind === "run"
+  return patchTaskWorkflow(store, taskId, parseWorkflowPatchBody(body, actor.kind === "run"), actor.kind === "run"
     ? { kind: "run", name: actor.name, taskId: actor.taskId, stageRunId: actor.stageRunId, tokenId: actor.tokenId }
     : { kind: "admin", name: actor.name, permissions: actor.permissionSet });
 }

@@ -17,6 +17,7 @@ import { mountHumanModelSwitchApi } from "./api/human/model-switch.js";
 import { mountHumanProjectsApi } from "./api/human/projects.js";
 import { mountHumanReviewBriefsApi } from "./api/human/review-briefs.js";
 import { mountHumanRolesApi } from "./api/human/roles.js";
+import { mountHumanPromptTemplatesApi } from "./api/human/prompt-templates.js";
 import { mountHumanSchedulesApi } from "./api/human/schedules.js";
 import { mountHumanSettingsApi } from "./api/human/settings.js";
 import { mountHumanSessionWatchesApi } from "./api/human/session-watches.js";
@@ -123,6 +124,7 @@ export function createApp(opts: FolioAppOptions): Hono<AppEnv> {
   mountHumanWorkflowApi(app, opts);
   mountHumanTemplatesApi(app, opts);
   mountHumanRolesApi(app, opts);
+  mountHumanPromptTemplatesApi(app, opts);
   mountHumanCommentsApi(app, opts);
   mountHumanLinksApi(app, opts);
   mountHumanAttachmentsApi(app, opts);

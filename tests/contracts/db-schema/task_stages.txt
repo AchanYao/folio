@@ -29,6 +29,10 @@ prompt_template TEXT NOT NULL DEFAULT ''
 provider TEXT
 resource_claims_json TEXT NOT NULL DEFAULT '[]'
 role_id TEXT
+shared_prompt_content TEXT
+shared_prompt_id TEXT
+shared_prompt_name TEXT
+shared_prompt_version INTEGER
 source_stage_id TEXT
 status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'active', 'delivered', 'rejected', 'skipped'))
 task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE
@@ -43,4 +47,5 @@ wait_until_time TEXT
 [indexes]
 CREATE INDEX idx_task_stages_active_summary ON task_stages(task_id, position, id, name, kind, archived_at) WHERE archived_at IS NULL
 CREATE INDEX idx_task_stages_role ON task_stages(role_id) WHERE role_id IS NOT NULL AND archived_at IS NULL
+CREATE INDEX idx_task_stages_shared_prompt ON task_stages(shared_prompt_id) WHERE shared_prompt_id IS NOT NULL AND archived_at IS NULL
 CREATE INDEX idx_task_stages_task ON task_stages(task_id, position)

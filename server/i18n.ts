@@ -26,7 +26,7 @@ export const AGENT_LANGUAGE: RequestLanguage = { language: "en", explicit: false
 /** The English rendering of an error, for callers that compose their own bilingual text. */
 export const ENGLISH_REQUEST: RequestLanguage = { language: "en", explicit: true };
 
-type LocalizedErrorBody = LocalizedTextDto & { code: string; translations?: ErrorTranslationsDto };
+type LocalizedErrorBody = LocalizedTextDto & { code: string; translations?: ErrorTranslationsDto; details?: Record<string, unknown> };
 
 /** The parts of an `HttpError` the renderer needs; plain objects are accepted too. */
 export type ErrorBodyInput = {
@@ -38,6 +38,7 @@ export type ErrorBodyInput = {
   errorParams?: ErrorParams;
   hintKey?: ErrorKey;
   hintParams?: ErrorParams;
+  details?: Record<string, unknown>;
 };
 
 export function requestLanguage(headerValue: string | undefined): RequestLanguage {
@@ -68,17 +69,18 @@ export function browserLanguage(acceptLanguage: string | undefined): FolioLangua
 }
 
 export function errorBody(input: ErrorBodyInput, request: RequestLanguage, external = false): LocalizedErrorBody {
+  const base = input.details ? { code: input.code, details: input.details } : { code: input.code };
   const chinese = { message: input.message, hint: input.hint };
-  if (external || (!request.explicit && request.language === "zh-CN")) return { code: input.code, ...chinese };
+  if (external || (!request.explicit && request.language === "zh-CN")) return { ...base, ...chinese };
   const english: LocalizedTextDto = {
     message: input.englishMessage ?? (input.errorKey ? renderError(input.errorKey, "en", input.errorParams) : input.message),
     hint: input.hint === undefined ? undefined : englishHint(input, input.hint),
   };
   if (!request.explicit) {
-    return { code: input.code, message: english.message, ...(english.hint !== undefined ? { hint: english.hint } : {}) };
+    return { ...base, message: english.message, ...(english.hint !== undefined ? { hint: english.hint } : {}) };
   }
   const translations = { "zh-CN": chinese, en: english };
-  return { code: input.code, ...translations[request.language], translations };
+  return { ...base, ...translations[request.language], translations };
 }
 
 function englishHint(input: ErrorBodyInput, hint: string): string {

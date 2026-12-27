@@ -8,6 +8,7 @@ import type { WorkflowStageInput } from "../store/templates.js";
 import type { TaskPriority } from "@shared/vocab.js";
 import { rejectRetiredResourceFields } from "./resource-pools/settings.js";
 import { parseStages } from "./templates/stages.js";
+import { forbidStageTokenPromptBinding } from "../prompt-templates.js";
 
 export type SplitChildSpec = {
   title: string;
@@ -30,6 +31,7 @@ export type DispatchRequest =
 export function parseDispatchRequest(
   body: Record<string, unknown>,
   knownSecrets: readonly string[],
+  stageToken = false,
   store?: FolioStore,
   defaultProjectId?: string | null,
 ): DispatchRequest {
@@ -55,6 +57,7 @@ export function parseDispatchRequest(
     };
   }
   if (action === "run_direct") {
+    if (stageToken && Array.isArray(body.stages)) body.stages.forEach(forbidStageTokenPromptBinding);
     const nextAction = optionalNextAction(body.nextAction);
     const projectId = blankText(body.projectId, 80);
     return {
@@ -77,6 +80,9 @@ export function parseDispatchRequest(
   const rawTasks = body.tasks;
   if (!Array.isArray(rawTasks) || rawTasks.length < 2 || rawTasks.length > 10) {
     throw httpError(400, "bad_field", "dispatch.split_tasks_count");
+  }
+  if (stageToken) for (const task of rawTasks) {
+    if (Array.isArray(task?.stages)) task.stages.forEach(forbidStageTokenPromptBinding);
   }
   const tasks = rawTasks.map((item) => parseSplitChild(item, knownSecrets, store, defaultProjectId));
   return { action, reason, closeParent, tasks };

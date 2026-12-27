@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { RefObject } from "react";
-import { eventsTabPath, inboxSelectionPath, pagePath, parsePagePath, type EventsTab, type View } from "@/lib/page-route";
+import { eventsTabPath, inboxSelectionPath, pagePath, parsePagePath, templatesTabPath, type EventsTab, type TemplatesTab, type View } from "@/lib/page-route";
 
 export const inboxHeadingHash = "#overview-inbox-heading";
 
@@ -73,5 +73,13 @@ export function usePageRoute(contentRef: RefObject<HTMLDivElement | null>) {
     setRoute(parsePagePath(window.location.pathname));
   }
 
-  return { view, taskId, locationSearch, navigate, writeInboxUrl, writeBoardTaskUrl, writeEventsTabUrl };
+  const writeTemplatesTabUrl = useCallback((tab: TemplatesTab) => {
+    const url = templatesTabPath(tab);
+    if (`${window.location.pathname}${window.location.search}` === url) return;
+    window.history.pushState(null, "", url);
+    setLocationSearch(window.location.search);
+    setRoute(parsePagePath(window.location.pathname));
+  }, []);
+
+  return { view, taskId, locationSearch, navigate, writeInboxUrl, writeBoardTaskUrl, writeEventsTabUrl, writeTemplatesTabUrl };
 }

@@ -1178,7 +1178,7 @@ it.each([
 
   for (const [label, pathname, heading] of [
     [labels[0], "/insights", language === "en" ? "Insights" : "质量度量"],
-    [labels[1], "/templates", language === "en" ? "Workflow templates" : "流程模板"],
+    [labels[1], "/templates", language === "en" ? "Templates" : "模板"],
     [labels[2], "/roles", language === "en" ? "Roles" : "角色"],
     [labels[3], "/events", language === "en" ? "External events" : "外部事件"],
     [labels[4], "/schedules", language === "en" ? "Schedules" : "定时任务"],

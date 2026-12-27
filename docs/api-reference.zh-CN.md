@@ -61,6 +61,7 @@ FOLIO_BASE_URL=http://127.0.0.1:47321 FOLIO_TOKEN=desk_... npm run mcp
 | 任务关联 | `POST /tasks/:id/links`、`PATCH/DELETE /tasks/:id/links/:linkId` | 管理 |
 | 项目、度量与流程模板 | `GET/POST /projects`、`PATCH/DELETE /projects/:id`、`GET /insights`、`GET/POST /templates`、`POST /templates/seed-defaults`、`GET/PATCH/DELETE /templates/:id`、`GET /templates/:id/references`、`GET /templates/:id/audits` | 管理 |
 | 全局角色 | `GET/POST /roles`、`GET/PATCH/DELETE /roles/:id`、`GET /roles/:id/references` | 管理 |
+| 提示词模板 | `GET/POST /prompt-templates`、`GET/PATCH/DELETE /prompt-templates/:id`、`GET /prompt-templates/:id/references` | 管理；读取需 `config:read`，引用清单另需 `tasks:read`，写入需 `config:write` |
 | 调度、超时、分发与换模型 | `GET/PATCH /settings/scheduling`、`GET/PATCH /settings/timeout`、`GET/PATCH /settings/dispatch`、`GET /tasks/:id/dispatch/context`、`POST /tasks/:id/dispatch`、`GET/PUT /model-switch/config`、`POST /model-switch/config/reset-builtins`、`GET/DELETE /model-switch/cooldowns`、`POST /model-switch/test`、`GET /model-switch/events` | 管理（分发上下文/派发也对授权阶段开放） |
 | 初始化提案 | `POST /setup-task`、`GET /tasks/:id/setup-proposal/context`、`POST /tasks/:id/setup-proposal`、`POST /tasks/:id/setup-proposal/history/sessions`、`POST /tasks/:id/setup-proposal/history/session` | 管理 / 初始化阶段 |
 | 宿主机、定时任务与事件 | `GET /connections`、`GET /connections/:id/catalog`、`GET /schedules`、`GET /task-events`、`GET /task-events/stream`（SSE）、`GET/POST /event-sources`、`PATCH/DELETE /event-sources/:id`、`GET /events`、`POST /events/dry-run`、`POST /events/ingest` | 管理 |
@@ -70,6 +71,8 @@ FOLIO_BASE_URL=http://127.0.0.1:47321 FOLIO_TOKEN=desk_... npm run mcp
 注：`POST /api/agent/v1/tasks/:id/done` 始终以 `403 human_accept_required` 拒绝代理调用；`folio_run_` 阶段令牌禁止调用 `POST /api/agent/v1/tasks/:id/accept`、`POST /api/agent/v1/tasks/:id/reject-unstaged`、`POST /api/agent/v1/tasks/:id/briefs/:briefId/decide` 及 `PATCH /api/agent/v1/tasks/:id/briefs/:briefId/annotations/:annId`。持有 `tasks:accept` 的 `desk_` 令牌可通过 REST 调用 `/accept`（同时覆盖无流程待验收任务与末段已交付的 `auto_advance=0` 工作流阶段）与 `/reject-unstaged`，持有 `briefs:decide`（末段/人工门禁完成阶段时叠加 `tasks:accept` 或 `workflow:approve_human`）的令牌可调用 `/briefs/:briefId/decide`（保持 `actor_type = "agent"` 真实归因，并遵守 `409 paseo_unreachable` 与 `409 review_brief_pending` 门禁）。通过 MCP `reject_stage` 或 `POST /api/agent/v1/tasks/:id/stages/:stageId/reject` 发起的管理令牌常规打回与阶段令牌共用任务级硬上限（`2 * maxRejects`），超限返回 `409 auto_reject_limit`（不会吊销管理令牌）；显式 `briefs/:briefId/decide` 打回决策与已完成流程重开不受该上限拦截，详见 [打回阈值与引导](workflow-templates.zh-CN.md#send-back)。
 
 代理阶段的 `modelCandidates` 条目可传可选布尔字段 `fast`：`true` 开启，`false` 关闭，省略则沿用实际执行宿主机默认值。其他类型（含 `null`）返回 `400 bad_models`。模板写入、自定义流程启动、流程补丁和模板分享 v1 均保留该字段。它不参与候选去重，也不是项目、分发或全局切模设置。
+
+提示词模板另有五个管理工具：`list_prompt_templates`、`get_prompt_template`、`create_prompt_template`、`update_prompt_template`、`delete_prompt_template`。更新须提供当前 `version`。新任务启动时读取流程绑定的最新版；在途任务保留已冻结的版本，直到显式迁移。仍绑定提示词模板的流程会阻止删除该提示词模板，且不能以 v1 导出。
 
 ## 流式任务附件 HTTP 数据面
 

@@ -15,6 +15,7 @@ import { isTaskClosed } from "../task-closure.js";
 import { faultHistory, parseHistory, skipSentence, type PendingSwitch, type ReuseBaseline, type SwitchMeta } from "./model-switch-state.js";
 import { noteRolePromptFallbackActivity, resolveStageRoleForSpawn, stageRunRolePatch, type FrozenStageRole } from "./role-prompt.js";
 import { OPEN_RUN_STATUS, stagePromptRecord } from "./rules.js";
+import { MISSING_STAGE_PROMPT_SNAPSHOT, resolveTaskStageEffectivePrompt, stageRunPromptSnapshot } from "./stage-prompt.js";
 import { workspaceSpawnFields, type WorkspacePlacement } from "./workspace-placement.js";
 
 export type SwitchResumeHelpersDeps = {
@@ -270,7 +271,7 @@ export function rebindPendingSwitchHostInTx(
 export type ArmRespawnOutcome =
   | { kind: "armed"; token: string; frozenPrompt: string; frozenRole: FrozenStageRole | null }
   | { kind: "queued" }
-  | { kind: "stale"; missingRoleError: string | null };
+  | { kind: "stale"; configurationError?: string };
 
 export function armRespawnSwitchInTx(
   deps: Pick<SwitchResumeHelpersDeps, "store" | "eligibility" | "humanBlockHeld" | "captureCachedUsage" | "issueToken" | "activity">,
@@ -286,34 +287,37 @@ export function armRespawnSwitchInTx(
   return deps.store.transaction((): ArmRespawnOutcome => {
     const current = deps.store.runs.getStageRun(run.id);
     const freshTask = deps.store.tasks.getTask(task.id);
-    if (!current || !freshTask || isTaskClosed(freshTask) || !stillRunning()) return { kind: "stale", missingRoleError: null };
+    if (!current || !freshTask || isTaskClosed(freshTask) || !stillRunning()) return { kind: "stale" };
     const existingResume = parseResourceResumeJson(current.resource_resume_json);
     if (existingResume.ok && existingResume.resume && existingResume.resume.messageId !== resumeMessageId) {
-      return { kind: "stale", missingRoleError: null };
+      return { kind: "stale" };
     }
+    const latestStage = deps.store.workflow.getTaskStage(run.task_stage_id) ?? stage;
+    const frozenPrompt = resolveTaskStageEffectivePrompt(latestStage);
+    if (frozenPrompt === null) return { kind: "stale", configurationError: MISSING_STAGE_PROMPT_SNAPSHOT };
     let hostQueued = false;
     if (switchedHost) {
       const rebind = evaluateHostRebindInTx(deps.store, {
         task: freshTask, stage, nextConnectionId: connectionId, nextEndpointGeneration: endpointGeneration,
         mode: "start", eligibility: deps.eligibility(),
       });
-      if (!rebind.ok) return { kind: "stale", missingRoleError: null };
+      if (!rebind.ok) return { kind: "stale" };
       hostQueued = !rebind.admissible;
     }
     const roleResolution = resolveStageRoleForSpawn(deps.store, stage, next.provider);
-    if (roleResolution.kind === "missing") return { kind: "stale", missingRoleError: roleResolution.error };
+    if (roleResolution.kind === "missing") return { kind: "stale", configurationError: roleResolution.error };
     const frozenRole = roleResolution.kind === "ok" ? roleResolution.role : null;
     deps.captureCachedUsage(run);
     deps.store.auth.revokeRunTokens(run.id, now);
     if (!hostQueued) {
       const token = deps.issueToken(run, stage, now);
       const tokenRow = deps.store.auth.findRunTokenByHash(hashToken(token));
-      if (!tokenRow) return { kind: "stale", missingRoleError: null };
-      const frozenPrompt = deps.store.workflow.getTaskStage(run.task_stage_id)?.prompt_template ?? stage.prompt_template;
+      if (!tokenRow) return { kind: "stale" };
       deps.store.runs.updateStageRun(run.id, {
         status: "starting", paseo_agent_id: null, resource_resume_json: null, spawn_nonce: nonce,
         ...workspaceSpawnFields(current, placement, nonce, cwd),
         ...stageRunRolePatch(frozenRole),
+        ...stageRunPromptSnapshot(latestStage),
         ...(placement.mode === "reuse" && switchedHost
           ? { connection_id: connectionId, paseo_workspace_id: placement.workspaceId, paseo_endpoint_generation: endpointGeneration, workspace_created_by_folio: 0 }
           : {}),

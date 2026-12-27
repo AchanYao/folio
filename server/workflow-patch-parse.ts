@@ -4,6 +4,8 @@ import { normalizeStageModels } from "@shared/dto/connection.js";
 import { isHostWeight, type HostWeight } from "@shared/resource-pools.js";
 import { httpError } from "./errors.js";
 import { parseOptionalStageRoleId } from "./roles.js";
+import { forbidStageTokenPromptBinding, parseSharedPromptId } from "./prompt-templates.js";
+import { assertLocalStagePromptLength } from "./store/prompt-templates.js";
 import type { FolioStore } from "./store/index.js";
 import type { StartCustomization, StartPolicy } from "./domain/task-workflow.js";
 import type { StageFieldPatch, WorkflowPatchOp } from "./domain/workflow-patch.js";
@@ -14,7 +16,7 @@ const POLICY_KEYS = ["maxRejects", "rejectLimitPrompt", "archiveAgentOnStageDeli
 const FIELD_KEYS = [
   "name", "promptTemplate", "autoAdvance", "defaultRejectPosition", "provider", "modeId", "thinkingOptionId", "modelCandidates",
   "timeoutSeconds", "timeoutEscalation", "allowAgentEditTask", "allowAgentEditFutureStages", "allowAgentSubmitSetupProposal", "connectionId", "cwd", "isolateWorkspace",
-  "allowAgentDispatch", "roleId",
+  "allowAgentDispatch", "roleId", "sharedPromptId",
   "delaySeconds", "waitUntil", "waitUntilTime", "waitTimezone", "hostWeight", "resourceClaims",
 ] as const;
 
@@ -52,13 +54,19 @@ export function parseStartCustomization(
   return { mode: "patches", ops: parseWorkflowPatchOps(patches), reason };
 }
 
-export function parseWorkflowPatchBody(body: Record<string, unknown>): {
+export function parseWorkflowPatchBody(body: Record<string, unknown>, stageToken = false): {
   ops: WorkflowPatchOp[];
   reason: string;
   expectedStageId: string | null;
   expectedRunId: string | null;
 } {
   rejectRetiredResourceFields(body);
+  if (stageToken && Array.isArray(body.ops)) {
+    for (const op of body.ops) {
+      if (op?.op === "update_stage") forbidStageTokenPromptBinding(op.fields);
+      if (op?.op === "insert_stage") forbidStageTokenPromptBinding(op.stage);
+    }
+  }
   if (!Object.hasOwn(body, "expectedStageId") || !Object.hasOwn(body, "expectedRunId")) {
     throw httpError(400, "bad_field", "patch.expected_ids_required");
   }
@@ -169,7 +177,12 @@ function fieldsOf(value: unknown, skipIdentity = false): StageFieldPatch {
   const fields: StageFieldPatch = {};
   if (Object.hasOwn(record, "kind") && !skipIdentity) (fields as StageFieldPatch & { kind?: unknown }).kind = record.kind;
   if (Object.hasOwn(record, "name") && !skipIdentity) fields.name = patchText(record.name, "阶段名", 1, 80);
-  if (Object.hasOwn(record, "promptTemplate")) fields.prompt_template = patchText(record.promptTemplate, "阶段说明", 0, 20000);
+  if (Object.hasOwn(record, "sharedPromptId")) fields.shared_prompt_id = parseSharedPromptId(record.sharedPromptId);
+  if (Object.hasOwn(record, "promptTemplate")) {
+    if (typeof record.promptTemplate !== "string") throw httpError(400, "bad_field", "field.must_be_text", { label: "阶段说明" });
+    assertLocalStagePromptLength(record.promptTemplate, fields.shared_prompt_id === undefined ? undefined : fields.shared_prompt_id !== null);
+    fields.prompt_template = record.promptTemplate;
+  }
   if (Object.hasOwn(record, "autoAdvance")) fields.auto_advance = flag(record.autoAdvance, "自动推进");
   if (Object.hasOwn(record, "defaultRejectPosition")) fields.default_reject_position = positionOrNull(record.defaultRejectPosition);
   if (Object.hasOwn(record, "allowAgentEditTask")) fields.allow_agent_edit_task = flag(record.allowAgentEditTask, "允许编辑任务正文");

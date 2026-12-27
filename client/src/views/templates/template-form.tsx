@@ -3,10 +3,12 @@ import type { FormEvent, MouseEvent } from "react";
 import { GripVertical } from "lucide-react";
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { RoleDto } from "@shared/dto/role";
+import type { PromptTemplateDto } from "@shared/dto/prompt-template";
 import type { ProjectDto } from "@shared/dto/task";
 import type { WorkflowTemplateDto } from "@shared/dto/workflow";
 import { DEFAULT_HOST_WEIGHT, type ResourcePoolDto } from "@shared/resource-pools";
 import { MAX_REJECT_LIMIT_PROMPT, rejectHardLimit } from "@shared/reject-policy";
+import { effectiveStagePromptLength, STAGE_PROMPT_MAX_LENGTH } from "@shared/stage-prompt";
 import { analyzeTemplatePrompts } from "@shared/template-prompt-lint";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
@@ -28,6 +30,7 @@ export function TemplateForm({
   templates,
   connections,
   roles: globalRoles,
+  prompts,
   projects = [],
   resourcePools = [],
   resourcePoolsLoaded = true,
@@ -47,6 +50,7 @@ export function TemplateForm({
   templates: WorkflowTemplateDto[];
   connections: ConnectionDto[];
   roles: RoleDto[];
+  prompts?: PromptTemplateDto[];
   projects?: ProjectDto[];
   resourcePools?: ResourcePoolDto[];
   resourcePoolsLoaded?: boolean;
@@ -86,6 +90,13 @@ export function TemplateForm({
   const [catalogBusy, setCatalogBusy] = useState(false);
   const catalogTicket = useRef(0);
   const consoleFrameRef = useRef<HTMLElement>(null);
+  const promptLengths = useMemo(() => {
+    const content = new Map(prompts?.map((item) => [item.id, item.content]));
+    return editor.stages.map((item) => item.kind === "agent" && item.sharedPromptId && content.has(item.sharedPromptId)
+      ? effectiveStagePromptLength(content.get(item.sharedPromptId), item.promptTemplate) : undefined);
+  }, [editor.stages, prompts]);
+  const overlong = editor.stages.findIndex((item, index) =>
+    item.promptTemplate.length > STAGE_PROMPT_MAX_LENGTH || (promptLengths[index] ?? 0) > STAGE_PROMPT_MAX_LENGTH);
   useEffect(() => {
     if (initialStagePosition == null) return;
     const frame = consoleFrameRef.current;
@@ -116,11 +127,12 @@ export function TemplateForm({
           position,
           name: s.name,
           promptTemplate: s.promptTemplate,
+          effectivePromptLength: promptLengths[position],
         })),
       },
       otherLintTemplates,
     ),
-    [editor.id, editor.name, editor.stages, otherLintTemplates],
+    [editor.id, editor.name, editor.stages, otherLintTemplates, promptLengths],
   );
   const connectionIds = connections.map((item) => item.id);
   const catalogSelectedId = knownCatalogConnectionId(editor.catalogConnectionId, connectionIds);
@@ -193,7 +205,7 @@ export function TemplateForm({
   const archivesBoth = editor.archiveAgentOnStageDeliver && editor.archiveWorkspaceOnWorkflowComplete;
   const thresholdHint = validThreshold ? t("sendBackThresholdHint", rejectHardLimit(maxRejects)) : validationError !== null && typeof validationError === "object" && "key" in validationError && validationError.key === "sendBackInvalidThreshold" ? undefined : t("sendBackInvalidThreshold");
   function save() {
-    if (busy || catalogBlocked) return;
+    if (busy || catalogBlocked || overlong >= 0) return;
     setValidationError(null);
     setInvalidKey(undefined);
     if (!editor.name.trim() || editor.name.trim().length > 80) {
@@ -336,6 +348,7 @@ export function TemplateForm({
               const boundRoleName = item.kind === "agent" && item.roleId
                 ? (globalRoles.find((entry) => entry.id === item.roleId)?.name ?? item.roleName ?? t("roleDeletedLabel"))
                 : null;
+              const boundPromptName = item.kind === "agent" && item.sharedPromptId ? prompts?.find((entry) => entry.id === item.sharedPromptId)?.name : undefined;
               return (
                 <div key={item.key} className={`stage-index-item${edge ? ` is-drop-${edge}` : ""}${draggedStage === position ? " is-reorder-source" : ""}`} data-reorder-id={item.key} data-reorder-index={position} data-drop={edge ?? undefined}>
                   <button type="button" className="stage-index-select" aria-pressed={item.key === stage?.key} onClick={() => setStageKey(item.key)}>
@@ -348,6 +361,7 @@ export function TemplateForm({
                           : [
                               stageKindLabel(item.kind, language),
                               boundRoleName,
+                              boundPromptName,
                               item.kind === "agent" && item.hostWeight !== DEFAULT_HOST_WEIGHT
                                 ? t("templateStageWeightShort", item.hostWeight)
                                 : null,
@@ -372,6 +386,7 @@ export function TemplateForm({
           followerName={roles.get(index)?.role === "follower" ? (editor.stages[roles.get(index)?.ownerPosition ?? index]?.name.trim() || t("templateFollowerStage", (roles.get(index)?.ownerPosition ?? index) + 1)) : null}
           connections={connections}
           roles={globalRoles}
+          prompts={prompts}
           catalogConnectionId={editor.catalogConnectionId}
           catalogFor={catalogFor}
           catalogError={catalogError}
@@ -419,8 +434,9 @@ export function TemplateForm({
       }}>{t("templateAddStage")}</Button>
       <div className="detail-actions">
         <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>{importing ? t("templateAbandonImport") : t("cancel")}</Button>
-        {importing ? <Button type="button" disabled={busy || catalogBlocked} onClick={save}>{t("templateConfirmImport")}</Button>
-          : <Button type="submit" disabled={busy || catalogBlocked}>{editor.id ? t("templateSave") : t("templateCreate")}</Button>}
+        {importing ? <Button type="button" disabled={busy || catalogBlocked || overlong >= 0} onClick={save}>{t("templateConfirmImport")}</Button>
+          : <Button type="submit" disabled={busy || catalogBlocked || overlong >= 0}>{editor.id ? t("templateSave") : t("templateCreate")}</Button>}
+        {overlong >= 0 && overlong !== index ? <span className="tiny" role="alert">{t("stagePromptTooLongOtherStage", overlong + 1, editor.stages[overlong]?.name || t("templateUnnamed"))}</span> : null}
         {catalogBlocked ? <span className="tiny">{t(connections.length === 0 ? "templateAddHost" : "templateChooseHost")}</span> : null}
         {!importing ? <>
           <Button type="button" variant="outline" onClick={onCopy}>{t("copy")}</Button>

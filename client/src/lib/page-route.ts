@@ -65,3 +65,13 @@ export function eventsTabFromSearch(search: string): EventsTab {
 export function eventsTabPath(tab: EventsTab): string {
   return tab === "outbound" ? `${paths.events}?tab=outbound` : paths.events;
 }
+
+export type TemplatesTab = "workflows" | "prompts";
+
+export function templatesTabFromSearch(search: string): TemplatesTab {
+  return new URLSearchParams(search).get("tab") === "prompts" ? "prompts" : "workflows";
+}
+
+export function templatesTabPath(tab: TemplatesTab): string {
+  return tab === "prompts" ? `${paths.templates}?tab=prompts` : paths.templates;
+}

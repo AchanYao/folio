@@ -249,11 +249,12 @@ export class CreationLedgerFlow {
   }
 
   private settleFailedCreation(run: StageRunRow, snapshot: CreationLedgerSnapshot): void {
-    const { host } = this.deps;
+    const { store, host } = this.deps;
     if (snapshot.outcomeUnknown) {
       this.markSpawnUnreconciled(run, UNRECONCILED_UNKNOWN_OUTCOME_BODY);
       return;
     }
+    store.runs.clearPendingStagePrompt(run.id);
     const reason = snapshot.error?.trim() || "远端创建失败。";
     if (workspaceLost(reason) && !snapshot.agentId) {
       void this.fallbackFailedPlainCreate(run, reason).catch((error: unknown) => host.reportReconcile(error));
@@ -290,9 +291,11 @@ export class CreationLedgerFlow {
   }
 
   private exhaustCreateRetries(run: StageRunRow): void {
-    const fresh = this.deps.store.runs.getStageRun(run.id);
+    const { store, host } = this.deps;
+    const fresh = store.runs.getStageRun(run.id);
     if (!fresh || !this.sameMissingSpawn(fresh, run)) return;
-    this.deps.host.failRun(fresh, `${CREATE_RETRY_EXHAUSTED}请打回当前或更早阶段重做。`);
+    store.runs.clearPendingStagePrompt(fresh.id);
+    host.failRun(fresh, `${CREATE_RETRY_EXHAUSTED}请打回当前或更早阶段重做。`);
   }
 
   private async retryMissingCreate(run: StageRunRow): Promise<void> {

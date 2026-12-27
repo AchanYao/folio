@@ -40,6 +40,8 @@ This index summarizes Folio's external interfaces for integrations, automation, 
 | Dispatch (`DISPATCH_TOOLS`) | `get_dispatch_context`, `dispatch_task` |
 | Admin (`ADMIN_TOOLS`) | `get_inbox`, `list_projects`, `create_project`, `update_project`, `get_scheduling_settings`, `update_scheduling_settings`, `list_templates`, `create_template`, `update_template`, `delete_template`, `list_tasks`, `create_task`, `update_task`, `close_task`, `start_workflow`, `attach_session`, `patch_task_workflow`, `approve_stage`, `reject_stage`, `reset_reject_count`, `link_tasks`, `list_connections`, `ingest_external_event`, `list_external_events`, `list_schedules`, `preview_task_template_migration`, `migrate_task_template`, `get_model_switch_config`, `update_model_switch_config`, `test_model_switch`, `list_model_switch_events`, `list_task_events`, `cancel_stage_wait`, `create_setup_task`, `get_dispatch_config`, `update_dispatch_config`, `list_task_types`, `create_task_type`, `update_task_type`, `get_project_metrics`, `list_roles`, `get_role`, `create_role`, `update_role`, `delete_role` |
 
+The admin catalog also includes `list_prompt_templates`, `get_prompt_template`, `create_prompt_template`, `update_prompt_template`, and `delete_prompt_template`. Updates require the current `version`. Workflow bindings are resolved when a task starts; running tasks keep the version they received until explicitly migrated. A workflow that still binds a prompt template blocks its deletion and cannot be exported as v1.
+
 ### stdio MCP adapter
 
 ```bash
@@ -61,6 +63,7 @@ Proxies `tools/list` and `tools/call` to `POST /api/agent/v1/mcp` and exposes th
 | Task links | `POST /tasks/:id/links`, `PATCH/DELETE /tasks/:id/links/:linkId` | Admin |
 | Projects, insights & templates | `GET/POST /projects`, `PATCH/DELETE /projects/:id`, `GET /insights`, `GET/POST /templates`, `POST /templates/seed-defaults`, `GET/PATCH/DELETE /templates/:id`, `GET /templates/:id/references`, `GET /templates/:id/audits` | Admin |
 | Global roles | `GET/POST /roles`, `GET/PATCH/DELETE /roles/:id`, `GET /roles/:id/references` | Admin |
+| Prompt templates | `GET/POST /prompt-templates`, `GET/PATCH/DELETE /prompt-templates/:id`, `GET /prompt-templates/:id/references` | Admin; reads require `config:read`, references also require `tasks:read`, and writes require `config:write` |
 | Scheduling, timeout, dispatch & model switch | `GET/PATCH /settings/scheduling`, `GET/PATCH /settings/timeout`, `GET/PATCH /settings/dispatch`, `GET /tasks/:id/dispatch/context`, `POST /tasks/:id/dispatch`, `GET/PUT /model-switch/config`, `POST /model-switch/config/reset-builtins`, `GET/DELETE /model-switch/cooldowns`, `POST /model-switch/test`, `GET /model-switch/events` | Admin (dispatch context/action also available to enabled stage) |
 | Setup proposals | `POST /setup-task`, `GET /tasks/:id/setup-proposal/context`, `POST /tasks/:id/setup-proposal`, `POST /tasks/:id/setup-proposal/history/sessions`, `POST /tasks/:id/setup-proposal/history/session` | Admin / Setup stage |
 | Connections, schedules & events | `GET /connections`, `GET /connections/:id/catalog`, `GET /schedules`, `GET /task-events`, `GET /task-events/stream` (SSE), `GET/POST /event-sources`, `PATCH/DELETE /event-sources/:id`, `GET /events`, `POST /events/dry-run`, `POST /events/ingest` | Admin |

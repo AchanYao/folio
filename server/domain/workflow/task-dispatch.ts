@@ -103,7 +103,7 @@ export class TaskDispatchFlow {
 
   async run(taskId: string, actor: WorkflowActor, body: Record<string, unknown>, responseFinished?: Promise<boolean>): Promise<DispatchOutcome> {
     const preTask = requireTask(this.store, taskId);
-    const request = parseDispatchRequest(body, this.host.knownSecrets());
+    const request = parseDispatchRequest(body, this.host.knownSecrets(), Boolean(actor.stageRunId));
     if (actor.kind === "agent" && !actor.stageRunId && actor.tokenPermissions) {
       if (request.action === "complete") {
         requirePermissionSet(actor.tokenPermissions, "workflow:write", "tasks:accept");

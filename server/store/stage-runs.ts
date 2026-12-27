@@ -70,8 +70,13 @@ export type StageRunRow = {
   role_version?: number | null;
   role_prompt_hash?: string | null;
   role_prompt_delivery?: RolePromptDelivery | null;
+  shared_prompt_id?: string | null;
+  shared_prompt_name?: string | null;
+  shared_prompt_version?: number | null;
   resource_resume_json?: string | null;
 };
+
+type DispatchedStagePrompt = Pick<StageRunRow, "shared_prompt_id" | "shared_prompt_name" | "shared_prompt_version"> & { prompt: string };
 
 export function taskBodyHash(task: { description: string; acceptance_criteria: string }): string {
   return createHash("sha256").update(task.description).update("\0").update(task.acceptance_criteria).digest("hex");
@@ -139,8 +144,13 @@ export class StageRunsStore {
   }
 
   clearPendingStagePrompt(id: string): void {
-    this.db.prepare("UPDATE stage_runs SET pending_stage_prompt = NULL, pending_body_hash = NULL, reused_body_hash = NULL WHERE id = ?")
-      .run(id);
+    this.db.prepare(`UPDATE stage_runs
+      SET pending_stage_prompt = NULL, pending_body_hash = NULL, reused_body_hash = NULL,
+        (shared_prompt_id, shared_prompt_name, shared_prompt_version) = (
+          SELECT shared_prompt_id, shared_prompt_name, shared_prompt_version FROM stage_prompt_confirmations
+          WHERE stage_run_id = stage_runs.id ORDER BY id DESC LIMIT 1
+        )
+      WHERE id = ?`).run(id);
   }
 
   // Appends the frozen snapshot under the session that was actually sent.
@@ -155,10 +165,12 @@ export class StageRunsStore {
     const run = this.getStageRun(id);
     if (!run || run.pending_stage_prompt == null || !session.agentId || !session.connectionId) return;
     this.db.prepare(`INSERT INTO stage_prompt_confirmations(
-      task_id, task_stage_id, stage_run_id, connection_id, endpoint_generation, agent_id, prompt, task_body_hash, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      task_id, task_stage_id, stage_run_id, connection_id, endpoint_generation, agent_id, prompt, task_body_hash, created_at,
+      shared_prompt_id, shared_prompt_name, shared_prompt_version
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
       run.task_id, run.task_stage_id, run.id, session.connectionId, session.endpointGeneration,
       session.agentId, run.pending_stage_prompt, run.pending_body_hash ?? null, at,
+      run.shared_prompt_id ?? null, run.shared_prompt_name ?? null, run.shared_prompt_version ?? null,
     );
     this.db.prepare("UPDATE stage_runs SET pending_stage_prompt = NULL, pending_body_hash = NULL WHERE id = ?").run(id);
   }
@@ -169,16 +181,16 @@ export class StageRunsStore {
     connectionId: string;
     endpointGeneration: number;
     agentId: string;
-  }): { prompt: string; taskBodyHash: string | null } | null {
+  }): { prompt: string; taskBodyHash: string | null; sharedPromptId: string | null } | null {
     if (!input.stageIds.length || !input.agentId) return null;
-    const row = this.db.prepare(`SELECT prompt, task_body_hash FROM stage_prompt_confirmations
+    const row = this.db.prepare(`SELECT prompt, task_body_hash AS taskBodyHash, shared_prompt_id AS sharedPromptId FROM stage_prompt_confirmations
       WHERE task_id = ? AND task_stage_id IN (${input.stageIds.map(() => "?").join(", ")})
         AND connection_id = ? AND endpoint_generation = ? AND agent_id = ?
       ORDER BY id DESC LIMIT 1`)
       .get(input.taskId, ...input.stageIds, input.connectionId, input.endpointGeneration, input.agentId) as
-      | { prompt: string; task_body_hash: string | null }
+      | { prompt: string; taskBodyHash: string | null; sharedPromptId: string | null }
       | undefined;
-    return row ? { prompt: row.prompt, taskBodyHash: row.task_body_hash ?? null } : null;
+    return row ?? null;
   }
 
   latestConfirmedStagePrompt(input: {
@@ -191,14 +203,18 @@ export class StageRunsStore {
     return this.latestConfirmedStageState(input)?.prompt ?? null;
   }
 
-  deliveredStagePrompt(run: StageRunRow): string | null {
+  dispatchedStagePrompt(run: StageRunRow, active: boolean): DispatchedStagePrompt | null {
     if (run.kind !== "agent" || run.external_session === 1) return null;
-    if (run.pending_stage_prompt != null) return run.pending_stage_prompt;
-    if (!run.paseo_agent_id) return null;
-    const row = this.db.prepare(`SELECT prompt FROM stage_prompt_confirmations
-      WHERE stage_run_id = ? AND agent_id = ?
-      ORDER BY id DESC LIMIT 1`).get(run.id, run.paseo_agent_id) as { prompt: string } | undefined;
-    return row?.prompt ?? null;
+    if (active && run.pending_stage_prompt != null) {
+      const { shared_prompt_id, shared_prompt_name, shared_prompt_version } = run;
+      return { prompt: run.pending_stage_prompt, shared_prompt_id, shared_prompt_name, shared_prompt_version };
+    }
+    if (active && !run.paseo_agent_id) return null;
+    const row = this.db.prepare(`SELECT prompt, shared_prompt_id, shared_prompt_name, shared_prompt_version
+      FROM stage_prompt_confirmations WHERE stage_run_id = ?${run.paseo_agent_id ? " AND agent_id = ?" : ""}
+      ORDER BY id DESC LIMIT 1`).get(run.id, ...(run.paseo_agent_id ? [run.paseo_agent_id] : [])) as DispatchedStagePrompt | undefined;
+    // Retain an unbound confirmation after a definite rejection, not while a replacement is unresolved.
+    return row && (run.paseo_agent_id || row.shared_prompt_id || run.pending_stage_prompt == null) ? row : null;
   }
 
   private boundStageAgent(taskId: string, stageId: string, beforeRunId?: string): { candidate: StageRunRow; stageIds: string[] } | null {
@@ -444,6 +460,9 @@ export class StageRunsStore {
         | "role_version"
         | "role_prompt_hash"
         | "role_prompt_delivery"
+        | "shared_prompt_id"
+        | "shared_prompt_name"
+        | "shared_prompt_version"
         | "resource_resume_json"
       >
     > & { updated_at: string },
@@ -501,7 +520,8 @@ export class StageRunsStore {
          paseo_workspace_id = ?, paseo_endpoint_generation = ?, delivery_summary = ?, delivered_by = ?, last_message = ?, error = ?, started_at = ?, active_running_since = ?, finished_at = ?, updated_at = ?,
          auto_reject_parked = ?, paseo_unreachable_at = ?, paseo_unreachable_reason = ?, outage_delivery_blocked_at = ?, runtime_interrupted_json = ?, interrupted_resume_count = ?, interrupted_resume_snapshot_at = ?, workspace_created_by_folio = ?, workspace_creation_nonce = ?, workspace_creation_cwd = ?, workspace_restore_suggested = ?, paseo_session_failure = ?, paseo_runtime_collected = ?,
          usage_json = ?, timeout_escalated_at = ?, timeout_snoozed_until = ?, timeout_escalation_count = ?, timeout_source = ?, timeout_effective_seconds = ?,
-         role_id = ?, role_name = ?, role_version = ?, role_prompt_hash = ?, role_prompt_delivery = ?, resource_resume_json = ? WHERE id = ?`,
+         role_id = ?, role_name = ?, role_version = ?, role_prompt_hash = ?, role_prompt_delivery = ?,
+         shared_prompt_id = ?, shared_prompt_name = ?, shared_prompt_version = ?, resource_resume_json = ? WHERE id = ?`,
       )
       .run(
         next.status,
@@ -554,6 +574,9 @@ export class StageRunsStore {
         next.role_version ?? null,
         next.role_prompt_hash ?? null,
         next.role_prompt_delivery ?? null,
+        next.shared_prompt_id ?? null,
+        next.shared_prompt_name ?? null,
+        next.shared_prompt_version ?? null,
         next.resource_resume_json ?? null,
         id,
       );

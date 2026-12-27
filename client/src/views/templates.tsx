@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ConnectionDto } from "@shared/dto/connection";
+import type { PromptTemplateDto } from "@shared/dto/prompt-template";
+import { effectiveStagePromptLength } from "@shared/stage-prompt";
 import type { RoleDto } from "@shared/dto/role";
 import type { ProjectDto } from "@shared/dto/task";
 import type { TemplateTaskMigrationPlan, WorkflowTemplateDto } from "@shared/dto/workflow";
@@ -9,6 +11,9 @@ import type { TemplateImportPreview, TemplateImportRoleMatch } from "@shared/tem
 import { rejectHardLimit } from "@shared/reject-policy";
 import { Button } from "@/components/ui/button";
 import { notify } from "@/components/ui/feedback";
+import { TemplatesHeader } from "@/features/prompt-templates/templates-header";
+import { listPromptTemplates, sharedPromptLabel } from "@/features/prompt-templates/prompt-api";
+import type { TemplatesTab } from "@/lib/page-route";
 import { ApiError, api } from "@/lib/api";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { errorText, stageKindLabel } from "@/lib/labels";
@@ -23,10 +28,11 @@ import { PromptCheckPanel } from "./templates/prompt-check-panel";
 import { TemplateForm } from "./templates/template-form";
 import { ARCHIVE_OPTIONS, type EditorState } from "./templates/types";
 
-export function Templates({ connections, projects = [], onChanged }: { connections: ConnectionDto[]; projects?: ProjectDto[]; onChanged?: (deletedTemplateId?: string) => void }) {
+export function Templates({ connections, projects = [], onChanged, onTab }: { connections: ConnectionDto[]; projects?: ProjectDto[]; onChanged?: (deletedTemplateId?: string) => void; onTab?: (tab: TemplatesTab) => void }) {
   const language = useLanguage(), t = useTranslator();
   const [templates, setTemplates] = useState<WorkflowTemplateDto[]>([]);
   const [roles, setRoles] = useState<RoleDto[]>([]);
+  const [prompts, setPrompts] = useState<PromptTemplateDto[]>([]);
   const [resourcePools, setResourcePools] = useState<ResourcePoolDto[]>([]);
   const [resourcePoolsLoaded, setResourcePoolsLoaded] = useState(false);
   const [resourcePoolsError, setResourcePoolsError] = useState<DisplayText | null>(null);
@@ -110,6 +116,14 @@ export function Templates({ connections, projects = [], onChanged }: { connectio
   }, [load]);
 
   useEffect(() => {
+    let active = true;
+    listPromptTemplates().then((items) => { if (active && Array.isArray(items)) setPrompts(items); }, (err: unknown) => { if (active && onTab) setError(errorText(err)); });
+    return () => { active = false; };
+  }, [onTab]);
+
+  const promptById = useMemo(() => new Map(prompts.map((item) => [item.id, item])), [prompts]);
+
+  useEffect(() => {
     if (!focusImportAfterCancel.current) return;
     focusImportAfterCancel.current = false;
     importButton.current?.focus();
@@ -187,11 +201,11 @@ export function Templates({ connections, projects = [], onChanged }: { connectio
       {
         id: selected.id,
         name: selected.name,
-        stages: selected.stages.map((s) => ({
-          position: s.position,
-          name: s.name,
-          promptTemplate: s.promptTemplate,
-        })),
+        stages: selected.stages.map((s) => {
+          const shared = s.sharedPromptId ? promptById.get(s.sharedPromptId) : undefined;
+          return { position: s.position, name: s.name, promptTemplate: s.promptTemplate,
+            ...(shared ? { effectivePromptLength: effectiveStagePromptLength(shared.content, s.promptTemplate) } : {}) };
+        }),
       },
       templates
         .filter((item) => item.id !== selected.id)
@@ -205,7 +219,7 @@ export function Templates({ connections, projects = [], onChanged }: { connectio
           })),
         })),
     );
-  }, [selected, savedCheckForSelected, templates]);
+  }, [selected, savedCheckForSelected, templates, promptById]);
 
   useEffect(() => {
     if (error) errorRef.current?.scrollIntoView?.({ block: "nearest" });
@@ -213,11 +227,7 @@ export function Templates({ connections, projects = [], onChanged }: { connectio
 
   return (
     <div className="stack page-wrap wide">
-      <header className="page-head">
-        <div>
-          <h2>{t("workflowTemplates")}</h2>
-        </div>
-        <div className="detail-actions">
+      <TemplatesHeader tab="workflows" onTab={onTab}>
           <Button type="button" variant="outline" disabled={busy} onClick={() => void run(async () => {
             const seeded = await api.request<{ template: WorkflowTemplateDto }>("/api/templates/seed-defaults", { method: "POST", body: "{}" });
             onChanged?.();
@@ -226,8 +236,7 @@ export function Templates({ connections, projects = [], onChanged }: { connectio
           })}>{t("templateSeedStandard")}</Button>
           <Button ref={importButton} type="button" variant="outline" disabled={busy || Boolean(editor?.importReview)} onClick={() => setDialog("import")}>{t("templateImport")}</Button>
           <Button type="button" disabled={busy} onClick={() => selectEditor(blankEditor())}>{t("templateNew")}</Button>
-        </div>
-      </header>
+      </TemplatesHeader>
       {error ? <p ref={errorRef} className="note bad" role="alert">{display(error, language)}</p> : null}
       <div className="master">
         <section className="panel">
@@ -247,6 +256,7 @@ export function Templates({ connections, projects = [], onChanged }: { connectio
               templates={templates}
               connections={connections}
               roles={roles}
+              prompts={prompts}
               projects={projects}
               resourcePools={resourcePools}
               resourcePoolsLoaded={resourcePoolsLoaded}
@@ -348,13 +358,14 @@ export function Templates({ connections, projects = [], onChanged }: { connectio
             />
           ) : selected ? <div className="section">
             <div className="pool-head"><strong className="break">{selected.name}</strong><div className="detail-actions">
-              <Button ref={exportButton} type="button" size="sm" variant="outline" onClick={() => setDialog({ exportId: selected.id })}>{t("templateExport")}</Button>
+              <Button ref={exportButton} type="button" size="sm" variant="outline" disabled={selected.stages.some((stage) => stage.sharedPromptId)} onClick={() => setDialog({ exportId: selected.id })}>{t("templateExport")}</Button>
               <Button type="button" size="sm" variant="outline" onClick={() => selectEditor(fromTemplate(selected))}>{t("templateEdit")}</Button>
               <Button type="button" size="sm" variant="quiet-danger" onClick={(event) => {
                 deleteTrigger.current = event.currentTarget;
                 setDeleting({ id: selected.id, name: selected.name, fromEditor: false });
               }}>{t("templateDelete")}</Button>
             </div></div>
+            {selected.stages.some((stage) => stage.sharedPromptId) ? <p className="tiny">{t("templateExportSharedPromptBlocked")}</p> : null}
             <p className="muted">{selected.description || t("templateNoDescription")}</p>
             <p>{t("sendBackThresholdSummary", selected.maxRejects, rejectHardLimit(selected.maxRejects))}</p>
             <div>
@@ -371,6 +382,7 @@ export function Templates({ connections, projects = [], onChanged }: { connectio
                   {[
                     stageKindLabel(stage.kind, language),
                     stage.kind === "agent" && stage.roleId ? t("stageRoleMeta", stage.roleName || t("roleDeletedLabel")) : null,
+                    stage.kind === "agent" && stage.sharedPromptId ? t("stageSharedPromptMeta", sharedPromptLabel(stage, t)) : null,
                     stage.kind === "agent" && stage.hostWeight != null && stage.hostWeight !== DEFAULT_HOST_WEIGHT
                       ? t("templateStageWeightTag", stage.hostWeight)
                       : null,

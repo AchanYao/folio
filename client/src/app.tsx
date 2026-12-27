@@ -24,7 +24,8 @@ import { isFreeSessionSettings } from "@/lib/free-session-settings";
 import { errorText } from "@/lib/labels";
 import { message, type DisplayText } from "@/lib/messages";
 import { LanguageProvider, useTranslator } from "@/lib/language";
-import { isSharePath, type View } from "@/lib/page-route";
+import { isSharePath, templatesTabFromSearch, type View } from "@/lib/page-route";
+import { PromptTemplates } from "@/features/prompt-templates/prompt-templates";
 import { notifyStageTimeouts } from "@/lib/notifications";
 import { useFirstRunGuide } from "@/lib/onboarding";
 import { ThemeProvider } from "@/lib/theme";
@@ -74,7 +75,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
   const closeSearchRef = useRef<() => void>(() => {});
   const finishOpenTaskRef = useRef<(id: string, trigger?: HTMLElement | null, options?: { keepReview?: boolean; pushState?: "board-review" }) => void>(() => {});
   const route = usePageRoute(contentRef);
-  const { view, taskId, locationSearch, navigate, writeInboxUrl, writeBoardTaskUrl, writeEventsTabUrl } = route;
+  const { view, taskId, locationSearch, navigate, writeInboxUrl, writeBoardTaskUrl, writeEventsTabUrl, writeTemplatesTabUrl } = route;
   const [revision, setRevision] = useState(0);
   const [showFreeSessions, setShowFreeSessions] = useState(false);
   const [dispatchEnabled, setDispatchEnabled] = useState(true);
@@ -573,11 +574,12 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
       {view === "insights" ? <Insights projects={projects} revision={revision} onOpenProject={board.openProjectOnBoard} onExpired={onExpired} /> : null}
       {view === "agents" ? <Agents connections={connections} tokens={tokens} projects={projects} fineGrainedTokens={meta.capabilities?.fineGrainedTokens === 1} hostOrderPending={hostOrderPending} hostOrderError={hostOrderError} onClearHostOrderError={clearHostOrderError} onReorderConnections={reorderConnections} onChange={() => setRevision((value) => value + 1)} onOpenTask={board.openTask} onboarding={guide.host} /> : null}
       {view === "modelSwitch" ? <ModelSwitch connections={connections} /> : null}
-      {view === "templates" ? <Templates connections={connections} projects={projects} onChanged={(deletedTemplateId) => {
+      {view === "templates" ? (templatesTabFromSearch(locationSearch) === "prompts"
+        ? <PromptTemplates onTab={writeTemplatesTabUrl} onOpenTask={board.openTask} onChanged={() => setRevision((value) => value + 1)} />
+        : <Templates connections={connections} projects={projects} onTab={writeTemplatesTabUrl} onChanged={(deletedTemplateId) => {
           if (deletedTemplateId) templateResource.applyMutation((current) => current.filter((item) => item.id !== deletedTemplateId));
           setRevision((value) => value + 1);
-        }} />
-      : null}
+        }} />) : null}
       {view === "roles" ? <Roles onOpenTask={board.openTask} onChanged={() => setRevision((value) => value + 1)} /> : null}
       {view === "events" ? <Events projects={projects} onOpenTask={board.openTask} authRequired={authRequired} locationSearch={locationSearch} onSelectTab={(tab) => writeEventsTabUrl(tab, "push")} /> : null}
       {view === "schedules" ? <Schedules connections={connections} projects={projects} onOpenTask={board.openTask} /> : null}

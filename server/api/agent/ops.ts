@@ -1,5 +1,6 @@
 import { rejectHardLimit } from "@shared/reject-policy.js";
 import type { FolioActor } from "../../actors.js";
+import type { TokenPermission } from "@shared/token-permissions.js";
 import type { FolioStore } from "../../store/index.js";
 import { taskBodyHash, type ModelRespawnHandoff, type StageRejection, type StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
@@ -19,19 +20,14 @@ import { summarizeTaskHierarchy } from "../../domain/task-links.js";
 import { publishComment } from "../../events/bus.js";
 import { redactCommentInputRecord } from "../../domain/comment-attachments.js";
 import {
-  presentArtifact,
-  presentAttachment,
-  presentComment,
-  presentStageRun,
-  presentTask,
-  presentTaskLink,
-  presentTaskStages,
-  presentTaskTypeRefFromTask,
+  presentArtifact, presentAttachment, presentComment, presentStageRun,
+  presentTask, presentTaskLink, presentTaskStages, presentTaskTypeRefFromTask,
 } from "../present.js";
 import { assertStageRunCurrent } from "../../domain/stage-run-guard.js";
 import { OPEN_RUN, workflowAvailableActions } from "./available-actions.js";
 import { resolveStageAttribution, type StageContextHeaders } from "./stage-attribution.js";
 import { resolveDefaultedStageRunForWrite } from "./stage-task-context.js";
+import { stagePromptContext } from "./stage-prompt-context.js";
 import { createTaskComment, updateTaskComment, commentHasOpenItems } from "../../domain/comments.js";
 import { buildStageCommentContext, lowestPriorityCommentIndex, selectContextComments } from "../../domain/comment-context.js";
 import {
@@ -101,7 +97,7 @@ function buildStageContext(
   const stageId = run?.task_stage_id ?? task.current_stage_id;
   const stage = stageId ? store.workflow.getTaskStage(stageId) : null;
   const stages = store.workflow.listTaskStages(task.id);
-  const hasAgentPerm = (perm: import("@shared/token-permissions.js").TokenPermission) =>
+  const hasAgentPerm = (perm: TokenPermission) =>
     actor.kind !== "agent" || actor.permissionSet.has(perm);
   const workflowDone = task.status === "done" || task.workflow_state === "completed";
   const rejectLimitReached = !workflowDone && task.auto_reject_count >= rejectHardLimit(task.max_rejects);
@@ -138,14 +134,7 @@ function buildStageContext(
   const external = run?.external_session === 1;
   const inject = !external && (!run?.connection_id || store.connections.getConnection(run.connection_id)?.inject_folio_mcp !== 0);
   const canEditTask = stageAllowsEdit && inject && hasAgentPerm("tasks:write");
-  const deliveredPrompt = run ? store.runs.deliveredStagePrompt(run) : null;
-  const omitPrompt = Boolean(
-    stage
-    && stage.prompt_template.trim() !== ""
-    && deliveredPrompt !== null
-    && deliveredPrompt === stage.prompt_template
-    && !includeOmitted,
-  );
+  const { omitPrompt, fields: promptFields, runPromptFields } = stagePromptContext(store, task, stage, run, includeOmitted);
   const bodyUnchanged = Boolean(
     run
     && run.kind === "agent"
@@ -212,14 +201,13 @@ function buildStageContext(
       roleName: run.role_name ?? null,
       roleVersion: run.role_version ?? null,
       rolePromptDelivery: run.role_prompt_delivery ?? null,
+      ...runPromptFields,
     } : null,
     currentStage: stage ? {
       id: stage.id, position: stage.position, name: stage.name, kind: stage.kind,
       roleId: stage.role_id ?? null,
       roleName: stageRoleName,
-      ...(omitPrompt
-        ? { promptTemplateInPrompt: true, promptTemplateLength: stage.prompt_template.length }
-        : { promptTemplate: stage.prompt_template }),
+      ...promptFields,
       autoAdvance: stage.auto_advance === 1,
       allowAgentEditTask: stageAllowsEdit, defaultRejectPosition: stage.default_reject_position,
       allowAgentSpawnTasks: stage.allow_agent_spawn_tasks === 1,
@@ -289,7 +277,10 @@ function buildTaskContext(store: FolioStore, task: TaskRow, full: boolean, actor
   const context = {
     task: presentTask(task),
     ...(linkedFrom ? {} : { rules: { availableActions: workflowAvailableActions(store, actor, task) } }),
-    stages: presentTaskStages(store, stages, { redactResources: !(actor.kind === "agent" && actor.permissionSet.has("config:read")) }),
+    stages: presentTaskStages(store, stages, {
+      includeSharedPrompt: full && !linkedFrom,
+      redactResources: !(actor.kind === "agent" && actor.permissionSet.has("config:read")),
+    }),
     runs,
     comments,
     commentsMeta: historyMeta(commentRows.length, comments),

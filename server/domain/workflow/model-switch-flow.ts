@@ -32,6 +32,7 @@ import {
   type SwitchResumeHelpersDeps,
 } from "./model-switch-resume.js";
 import { workspaceSpawnFields, type WorkspacePlacement } from "./workspace-placement.js";
+import { MISSING_STAGE_PROMPT_SNAPSHOT, resolveTaskStageEffectivePrompt, stageRunPromptSnapshot } from "./stage-prompt.js";
 import { ProviderContinueFlow } from "./provider-continue.js";
 import {
   noteRolePromptFallbackActivity,
@@ -394,7 +395,7 @@ export class ModelSwitchFlow {
       }
       let frozenPrompt = "";
       let frozenRole: FrozenStageRole | null = null;
-      let missingRoleError: string | null = null;
+      let invalidConfiguration: string | null = null;
       const armed = this.deps.store.transaction(() => {
         const current = this.deps.store.runs.getStageRun(run.id);
         if (!current || current.paseo_agent_id || !this.deps.host.runIsCurrent(current.id, "starting", expectedIndex)) return false;
@@ -403,9 +404,13 @@ export class ModelSwitchFlow {
         if (!plan) return false;
         const retryCount = current.create_retry_count ?? 0;
         if (countRetry && retryCount >= MAX_CREATE_RETRIES) return false;
+        const latestStage = this.deps.store.workflow.getTaskStage(current.task_stage_id) ?? stage;
+        const effective = resolveTaskStageEffectivePrompt(latestStage);
+        if (effective === null) { invalidConfiguration = MISSING_STAGE_PROMPT_SNAPSHOT; return false; }
+        frozenPrompt = effective;
         const roleResolution = resolveStageRoleForSpawn(this.deps.store, stage, selected.provider);
         if (roleResolution.kind === "missing") {
-          missingRoleError = roleResolution.error;
+          invalidConfiguration = roleResolution.error;
           return false;
         }
         frozenRole = roleResolution.kind === "ok" ? roleResolution.role : null;
@@ -423,11 +428,11 @@ export class ModelSwitchFlow {
         const tokenRow = this.deps.store.auth.findRunTokenByHash(hashToken(token));
         if (!tokenRow) return false;
         const recoveredHandoff = current.handoff_json ? null : handoffFromPendingSwitch(current, plan, now, this.deps.bridge.knownSecrets());
-        frozenPrompt = this.deps.store.workflow.getTaskStage(current.task_stage_id)?.prompt_template ?? stage.prompt_template;
         this.deps.store.runs.updateStageRun(current.id, {
           spawn_nonce: nonce,
           ...workspaceSpawnFields(current, placement, nonce, cwd),
           ...stageRunRolePatch(frozenRole),
+          ...stageRunPromptSnapshot(latestStage),
           ...(placement.mode === "reuse" && connectionId !== current.connection_id
             ? { connection_id: connectionId, paseo_workspace_id: placement.workspaceId, paseo_endpoint_generation: endpointGeneration, workspace_created_by_folio: 0 }
             : {}),
@@ -480,8 +485,8 @@ export class ModelSwitchFlow {
         });
         return true;
       });
-      if (missingRoleError) {
-        this.deps.host.failRun(this.deps.store.runs.getStageRun(run.id) ?? run, missingRoleError);
+      if (invalidConfiguration) {
+        this.deps.host.failRun(this.deps.store.runs.getStageRun(run.id) ?? run, invalidConfiguration);
         return;
       }
       if (!armed || !token) return;
@@ -717,7 +722,7 @@ export class ModelSwitchFlow {
       });
       if (switchedHost && armResult.kind !== "stale") this.deps.host.scheduleSlotDrain();
       if (armResult.kind === "stale") {
-        if (armResult.missingRoleError) this.deps.host.failRun(this.deps.store.runs.getStageRun(run.id) ?? run, armResult.missingRoleError);
+        if (armResult.configurationError) this.deps.host.failRun(this.deps.store.runs.getStageRun(run.id) ?? run, armResult.configurationError);
         return;
       }
       if (armResult.kind !== "armed" || !armResult.token) return;

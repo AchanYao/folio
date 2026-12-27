@@ -1,13 +1,14 @@
 import { FOLIO_LANGUAGE_HEADER, type ErrorTranslationsDto, type LocalizedTextDto } from "@shared/dto/common";
 import { display, message as localized, type DisplayText, type Language } from "./messages";
 
-type ErrorBody = { error?: Partial<LocalizedTextDto> & { code?: string; translations?: ErrorTranslationsDto } };
+type ErrorBody = { error?: Partial<LocalizedTextDto> & { code?: string; translations?: ErrorTranslationsDto; details?: Record<string, unknown> } };
 
 export class ApiError extends Error {
   status: number;
   code: string;
   hint?: string;
   displayText: DisplayText;
+  details?: Record<string, unknown>;
 
   constructor(status: number, code: string, message: DisplayText, hint?: string) {
     super(display(message, "zh-CN"));
@@ -21,6 +22,7 @@ export class ApiError extends Error {
     const error = data.error;
     const copies = error?.translations;
     const result = new ApiError(status, error?.code ?? "error", copies?.["zh-CN"].message ?? error?.message ?? fallback, copies?.["zh-CN"].hint ?? error?.hint);
+    result.details = error?.details;
     if (copies) {
       const full = (copy: LocalizedTextDto) => copy.hint ? `${copy.message} ${copy.hint}` : copy.message;
       result.displayText = { "zh-CN": full(copies["zh-CN"]), en: full(copies.en) };

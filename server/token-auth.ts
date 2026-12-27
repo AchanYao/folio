@@ -11,6 +11,7 @@ import { hashToken } from "./crypto.js";
 import { httpError } from "./errors.js";
 import type { TokenRow } from "./store/auth.js";
 import type { FolioStore } from "./store/index.js";
+import { SHARED_PROMPT_SNAPSHOT_COLUMNS } from "./store/prompt-templates.js";
 import { STAGE_CONFIG_COLUMNS, type WorkflowStageInput, type WorkflowStageRow } from "./store/templates.js";
 import type { TaskStageRow } from "./store/workflow.js";
 
@@ -89,9 +90,11 @@ const STAGE_ZERO_DEFAULT_COLS = new Set<string>([
   "isolate_workspace", "auto_advance", "allow_agent_edit_task", "allow_agent_spawn_tasks",
   "allow_agent_edit_future_stages", "allow_agent_submit_setup_proposal", "allow_agent_dispatch",
 ]);
+const STAGE_PERMISSION_COLUMNS = [...STAGE_CONFIG_COLUMNS, ...SHARED_PROMPT_SNAPSHOT_COLUMNS] as const;
+type StagePermissionConfig = Partial<Record<(typeof STAGE_PERMISSION_COLUMNS)[number], unknown>>;
 
-export function stageConfigFingerprint(stage: Partial<Record<(typeof STAGE_CONFIG_COLUMNS)[number], unknown>>): string {
-  return JSON.stringify(STAGE_CONFIG_COLUMNS.map((col) => {
+export function stageConfigFingerprint(stage: StagePermissionConfig, columns: readonly (keyof StagePermissionConfig)[] = STAGE_CONFIG_COLUMNS): string {
+  return JSON.stringify(columns.map((col) => {
     const val = stage[col];
     if (val === undefined) return STAGE_ZERO_DEFAULT_COLS.has(col) ? 0 : null;
     return val;
@@ -112,15 +115,15 @@ export function topologyAfterStage(stage: { id: string; status: string; config: 
     status: stage.status as TaskStageRow["status"],
     allow_agent_dispatch: Number(stage.config.allow_agent_dispatch ?? 0),
     allow_agent_submit_setup_proposal: Number(stage.config.allow_agent_submit_setup_proposal ?? 0),
-    configFingerprint: stageConfigFingerprint(stage.config as Partial<Record<(typeof STAGE_CONFIG_COLUMNS)[number], unknown>>),
+    configFingerprint: stageConfigFingerprint(stage.config, STAGE_PERMISSION_COLUMNS),
   };
 }
 
 /** G5 (+ B3/B5/I4/R2-B3): workflow topology gate protection for patch_task_workflow, start(stagePatches), and migrate_task_template. */
 export function assertWorkflowTopologyPermissions(
   permissions: ReadonlySet<TokenPermission>,
-  beforeStages: readonly (TopologyStage & Partial<Record<(typeof STAGE_CONFIG_COLUMNS)[number], unknown>>)[],
-  afterStages: readonly (TopologyStage & Partial<Record<(typeof STAGE_CONFIG_COLUMNS)[number], unknown>>)[],
+  beforeStages: readonly (TopologyStage & StagePermissionConfig)[],
+  afterStages: readonly (TopologyStage & StagePermissionConfig)[],
 ): void {
   const beforeById = new Map(beforeStages.map((stage) => [stage.id, stage]));
   const afterById = new Map(afterStages.map((stage) => [stage.id, stage]));
@@ -196,8 +199,8 @@ export function assertWorkflowTopologyPermissions(
     if (after.allow_agent_dispatch !== 1) return false;
     const before = beforeById.get(after.id);
     if (!before || before.allow_agent_dispatch !== 1) return true;
-    const beforeFp = before.configFingerprint ?? stageConfigFingerprint(before);
-    const afterFp = after.configFingerprint ?? stageConfigFingerprint(after);
+    const beforeFp = before.configFingerprint ?? stageConfigFingerprint(before, STAGE_PERMISSION_COLUMNS);
+    const afterFp = after.configFingerprint ?? stageConfigFingerprint(after, STAGE_PERMISSION_COLUMNS);
     return beforeFp !== afterFp;
   });
   if (touchesDispatch) {
@@ -210,8 +213,8 @@ export function assertWorkflowTopologyPermissions(
     if (after.allow_agent_submit_setup_proposal !== 1) return false;
     const before = beforeById.get(after.id);
     if (!before || before.allow_agent_submit_setup_proposal !== 1) return true;
-    const beforeFp = before.configFingerprint ?? stageConfigFingerprint(before);
-    const afterFp = after.configFingerprint ?? stageConfigFingerprint(after);
+    const beforeFp = before.configFingerprint ?? stageConfigFingerprint(before, STAGE_PERMISSION_COLUMNS);
+    const afterFp = after.configFingerprint ?? stageConfigFingerprint(after, STAGE_PERMISSION_COLUMNS);
     return beforeFp !== afterFp;
   });
   if (touchesSetupProposal && !permissions.has("setup_history:read")) {

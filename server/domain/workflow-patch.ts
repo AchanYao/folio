@@ -6,9 +6,9 @@ import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.j
 import { effectiveHostWeight, isHostWeight, parseResourceClaimsJson } from "@shared/resource-pools.js";
 import { newId } from "../crypto.js";
 import { type FolioStore } from "../store/index.js";
-import { type TaskStageRow } from "../store/workflow.js";
+import { TASK_STAGE_CONFIG_COLUMNS, type TaskStageRow } from "../store/workflow.js";
 import { type StageRunRow } from "../store/stage-runs.js";
-import { STAGE_CONFIG_COLUMNS } from "../store/templates.js";
+import { assertPromptLength } from "../store/prompt-templates.js";
 import type { ProjectRow, TaskRow } from "../store/tasks.js";
 import type { ConnectionRow } from "../store/connections.js";
 import { HttpError, httpError } from "../errors.js";
@@ -23,12 +23,12 @@ import { isTaskClosed } from "./task-closure.js";
 
 const OPEN_RUNS: Record<string, true> = { starting: true, running: true, waiting_human: true, waiting_timer: true, awaiting_delivery: true };
 const COMMON_FIELDS = ["name", "prompt_template", "auto_advance", "default_reject_position"] as const;
-const AGENT_FIELDS = ["provider", "mode_id", "thinking_option_id", "model_candidates_json", "timeout_seconds", "timeout_escalation", "allow_agent_edit_task", "allow_agent_spawn_tasks", "allow_agent_edit_future_stages", "allow_agent_submit_setup_proposal", "allow_agent_dispatch", "connection_id", "cwd", "isolate_workspace", "host_weight", "resource_claims_json", "role_id"] as const;
+const AGENT_FIELDS = ["provider", "mode_id", "thinking_option_id", "model_candidates_json", "timeout_seconds", "timeout_escalation", "allow_agent_edit_task", "allow_agent_spawn_tasks", "allow_agent_edit_future_stages", "allow_agent_submit_setup_proposal", "allow_agent_dispatch", "connection_id", "cwd", "isolate_workspace", "host_weight", "resource_claims_json", "role_id", "shared_prompt_id"] as const;
 const DELAY_FIELDS = ["delay_seconds", "wait_until", "wait_until_time", "wait_timezone"] as const;
 const ISOLATION_FIELDS: Record<string, true> = { connection_id: true, cwd: true, isolate_workspace: true };
 const POLICY_KEYS = ["max_rejects", "reject_limit_prompt", "archive_agent_on_stage_deliver", "archive_workspace_on_workflow_complete", "reuse_stage_agent"] as const;
 
-type StageColumn = (typeof STAGE_CONFIG_COLUMNS)[number];
+type StageColumn = (typeof TASK_STAGE_CONFIG_COLUMNS)[number];
 type Config = Record<StageColumn, string | number | null>;
 type PolicyKey = (typeof POLICY_KEYS)[number];
 type Policy = Record<PolicyKey, string | number>;
@@ -60,6 +60,7 @@ export type StageFieldPatch = Partial<{
   host_weight: number | null;
   resource_claims_json: string;
   role_id: string | null;
+  shared_prompt_id: string | null;
 }>;
 
 export type WorkflowPatchOp =
@@ -81,6 +82,7 @@ type MutableStage = {
   status: TaskStageRow["status"];
   config: Config;
   explicitReject: boolean;
+  explicitPromptBinding?: boolean;
   previousAgentStageId: string | null;
 };
 
@@ -162,10 +164,17 @@ export function tryCompileWorkflowPatch(
   }
   if (patchedRoleIds.length > 0) assertRoleIdsExist(store, patchedRoleIds);
   for (const stage of built.stages) {
+    const config = stage.config;
+    const local = config.prompt_template as string;
+    if (stage.explicitPromptBinding) {
+      Object.assign(config, store.promptTemplates.snapshot({ kind: config.kind as StageKind, shared_prompt_id: config.shared_prompt_id as string | null, prompt_template: local }));
+    } else if (local !== stage.origin?.prompt_template) {
+      assertPromptLength(config.shared_prompt_content as string | null, local);
+    }
     if (!stage.origin || stage.zone !== "current") continue;
     const weightChanged = effectiveHostWeight({ kind: stage.origin.kind, host_weight: stage.origin.host_weight })
       !== effectiveHostWeight({ kind: String(stage.config.kind), host_weight: (stage.config.host_weight as number | null | undefined) ?? null });
-    const claimsChanged = (stage.origin.resource_claims_json ?? "[]") !== (stage.config.resource_claims_json ?? "[]");
+    const claimsChanged = (stage.origin.resource_claims_json ?? "[]") !== (config.resource_claims_json ?? "[]");
     if ((weightChanged || claimsChanged) && isCurrentStageResourcesFrozen(store, task, stage.id)) {
       return {
         ok: false,
@@ -473,7 +482,7 @@ function summarize(original: TaskStageRow[], next: MutableStage[], policy: Polic
 function changedColumns(stage: MutableStage): Partial<Config> {
   const values: Partial<Config> = {};
   if (!stage.origin) return values;
-  for (const column of STAGE_CONFIG_COLUMNS) {
+  for (const column of TASK_STAGE_CONFIG_COLUMNS) {
     if (column === "kind" || column === "default_reject_position") continue;
     if (stage.origin[column] !== stage.config[column]) values[column] = stage.config[column];
   }
@@ -492,7 +501,7 @@ function activityText(summary: WorkflowPatchSummary): string {
 
 function mutableFromRow(stage: TaskStageRow, zone: Zone): MutableStage {
   const config = {} as Config;
-  for (const column of STAGE_CONFIG_COLUMNS) config[column] = stage[column] as Config[StageColumn];
+  for (const column of TASK_STAGE_CONFIG_COLUMNS) config[column] = stage[column] as Config[StageColumn];
   return { id: stage.id, zone, origin: stage, sourceStageId: stage.source_stage_id, status: stage.status, config, explicitReject: false, previousAgentStageId: stage.previous_agent_stage_id };
 }
 
@@ -507,6 +516,7 @@ function blankStage(id: string, kind: StageKind, sourceStageId: string | null): 
       allow_agent_submit_setup_proposal: 0,
       allow_agent_dispatch: 0,
       host_weight: null, resource_claims_json: "[]", role_id: null,
+      shared_prompt_id: null, shared_prompt_name: null, shared_prompt_version: null, shared_prompt_content: null,
     },
   };
 }
@@ -517,6 +527,10 @@ function assignFields(stage: MutableStage, fields: StageFieldPatch): PatchIssue 
   for (const [key, value] of Object.entries(fields)) {
     if (key === "role_id" && stage.config.kind !== "agent") {
       if (value != null) throw httpError(400, "bad_field", "stage_config.role_agent_only");
+      continue;
+    }
+    if (key === "shared_prompt_id" && stage.config.kind !== "agent") {
+      if (value != null) throw httpError(400, "bad_field", "stage_config.shared_prompt_agent_only");
       continue;
     }
     if (key === "host_weight" && stage.config.kind !== "agent") {
@@ -535,6 +549,7 @@ function assignFields(stage: MutableStage, fields: StageFieldPatch): PatchIssue 
     if (rejected) return rejected;
     stage.config[key as StageColumn] = value as Config[StageColumn];
     if (key === "default_reject_position") stage.explicitReject = true;
+    if (key === "shared_prompt_id") stage.explicitPromptBinding = true;
   }
   if (stage.config.kind === "delay") stage.config.auto_advance = 1;
   return null;
@@ -550,7 +565,7 @@ function checkField(key: string, value: unknown): PatchIssue | null {
   if (key === "name") {
     if (typeof value !== "string" || !value.trim() || value.length > 80) return issue("bad_field", "阶段名需要是 1 到 80 个字符。", "A stage name must be 1 to 80 characters.");
   } else if (key === "prompt_template") {
-    if (typeof value !== "string" || value.length > 20000) return issue("bad_field", "阶段说明太长或不是文字。", "The stage prompt is too long or not text.");
+    if (typeof value !== "string") return issue("bad_field", "阶段说明不是文字。", "The stage prompt is not text.");
   } else if (key === "auto_advance" || key === "allow_agent_edit_task" || key === "allow_agent_spawn_tasks" || key === "allow_agent_edit_future_stages" || key === "allow_agent_submit_setup_proposal" || key === "allow_agent_dispatch" || key === "isolate_workspace") {
     if (value !== 0 && value !== 1) return issue("bad_field", `${key} 需要是 0 或 1。`, `${key} must be 0 or 1.`);
   } else if (key === "default_reject_position" || key === "delay_seconds" || key === "timeout_seconds") {

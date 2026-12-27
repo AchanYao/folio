@@ -65,7 +65,11 @@ export function mountHumanTemplatesApi(app: Hono<AppEnv>, opts: { store: FolioSt
     requireHuman(c, opts.store);
     const row = opts.store.templates.getWorkflowTemplate(c.req.param("id"));
     if (!row) throw httpError(404, "not_found", "template.not_found");
-    const share = exportTemplateShare(presentTemplate(opts.store, row), new Date().toISOString());
+    const template = presentTemplate(opts.store, row);
+    if (template.stages.some((stage) => stage.sharedPromptId)) {
+      throw httpError(400, "template_export_shared_prompt_unsupported", "template.export_shared_prompt_unsupported");
+    }
+    const share = exportTemplateShare(template, new Date().toISOString());
     const yaml = wantsYaml(c.req.query("format"), c.req.header("accept"));
     const body = yaml ? stringifyTemplateShare(share) : JSON.stringify(share);
     if (Buffer.byteLength(body) > MAX_JSON_BYTES) {

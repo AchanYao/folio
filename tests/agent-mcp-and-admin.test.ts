@@ -94,6 +94,11 @@ const ADMIN_TOOLS = [
   "create_role",
   "update_role",
   "delete_role",
+  "list_prompt_templates",
+  "get_prompt_template",
+  "create_prompt_template",
+  "update_prompt_template",
+  "delete_prompt_template",
 ];
 
 describe("agent mcp and admin", () => {

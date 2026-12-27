@@ -48,17 +48,24 @@ describe("workflow patch text", () => {
     expect(englishOf(error)).toBe("Stage name has an invalid length.");
   });
 
-  it("uses one length error for empty and over-long values, and an explicit type message", () => {
+  it("rejects empty required fields and reports the invalid field type", () => {
     const empty = thrown(() => fieldsOf({ name: "   " }));
     expect(empty.message).toBe("阶段名长度不符合要求。");
     expect(englishOf(empty)).toBe("Stage name has an invalid length.");
-    const long = thrown(() => fieldsOf({ promptTemplate: "x".repeat(20001) }));
-    expect(long.message).toBe("阶段说明长度不符合要求。");
-    expect(englishOf(long)).toBe("Stage description has an invalid length.");
     const kind = thrown(() => fieldsOf({ name: 1 }));
     expect(kind.status).toBe(400);
     expect(kind.code).toBe("bad_field");
     expect(kind.message).toBe("阶段名需要是文字。");
     expect(englishOf(kind)).toBe("Stage name must be a string.");
+  });
+
+  it("rejects overlong blank text even when the old or new stage is bound", () => {
+    for (const fields of [{}, { sharedPromptId: "ptpl_1" }, { sharedPromptId: null }]) {
+      const error = thrown(() => fieldsOf({ ...fields, promptTemplate: " \t\n".repeat(6667) }));
+      expect(error).toMatchObject({ status: 400, code: "bad_field", message: "阶段说明长度不符合要求。" });
+      expect(englishOf(error)).toBe("Stage description has an invalid length.");
+    }
+    const error = thrown(() => fieldsOf({ sharedPromptId: null, promptTemplate: "x".repeat(20_001) }));
+    expect(error).toMatchObject({ status: 400, code: "bad_field" });
   });
 });

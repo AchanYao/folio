@@ -11191,5 +11191,236 @@
   "writeToPeopleInLater": [
     "记录补充说明、结论或给后续阶段的备注",
     "Add notes, decisions, or context for later stages"
+  ],
+  "templatesPageTitle": [
+    "模板",
+    "Templates"
+  ],
+  "templatesWorkflowsTab": [
+    "流程模板",
+    "Workflows"
+  ],
+  "promptTemplatesTab": [
+    "提示词模板",
+    "Prompt templates"
+  ],
+  "promptTemplatesSubtitle": [
+    "跨流程复用阶段标准规程。修改后自动作用于新任务。",
+    "Reuse stage procedures across workflows. Updates apply to new tasks."
+  ],
+  "promptTemplateNew": [
+    "新建提示词模板",
+    "New prompt template"
+  ],
+  "promptTemplateEdit": [
+    "编辑提示词模板：{0}",
+    "Edit prompt template: {0}"
+  ],
+  "promptTemplateDelete": [
+    "删除提示词模板",
+    "Delete prompt template"
+  ],
+  "promptTemplateEmpty": [
+    "没有提示词模板。新建一条供代理阶段复用。",
+    "No prompt templates yet. Create one to reuse on agent stages."
+  ],
+  "promptTemplatesLoading": [
+    "正在读取提示词模板…",
+    "Loading prompt templates…"
+  ],
+  "promptTemplateChoose": [
+    "选择或新建提示词模板",
+    "Select or create a prompt template"
+  ],
+  "promptTemplateBackToList": [
+    "返回提示词模板列表",
+    "Back to prompt templates"
+  ],
+  "promptTemplateName": [
+    "名称",
+    "Name"
+  ],
+  "promptTemplateContent": [
+    "模板正文",
+    "Template content"
+  ],
+  "promptTemplateDescription": [
+    "简介",
+    "Summary"
+  ],
+  "promptTemplateUsage": [
+    "请勿写入密钥或访问令牌。修改只影响新任务；在途任务保留快照，可按需迁移。",
+    "Do not include secrets or access tokens. Updates apply to new tasks; open tasks keep their snapshots until explicitly migrated."
+  ],
+  "promptTemplateDeliveryNote": [
+    "绑定后，正文作为共享规程发送给代理。新任务使用最新版本；在途任务保留冻结快照。",
+    "When bound, this content is sent to the agent as its shared procedure. New tasks use the latest version; open tasks keep their frozen snapshot."
+  ],
+  "promptTemplateLoadLatest": [
+    "重新读取最新版本",
+    "Reload latest version"
+  ],
+  "promptTemplateCount": [
+    "{0} / {1}",
+    "{0} / {1}"
+  ],
+  "promptTemplateChars": [
+    "{0} / {1} 字符",
+    "{0} / {1} chars"
+  ],
+  "promptTemplateBytes": [
+    "{0} 字符",
+    "{0} chars"
+  ],
+  "promptTemplateVersion": [
+    "{0} (v{1})",
+    "{0} (v{1})"
+  ],
+  "promptTemplateVersionUpdated": [
+    "v{0} · 更新于 {1}",
+    "v{0} · Updated {1}"
+  ],
+  "promptTemplateBaseVersion": [
+    "基线版本 v{0}",
+    "Base version v{0}"
+  ],
+  "promptTemplateConflict": [
+    "已存在新版 v{0}。草稿已保留；请核对后更新基线再保存。",
+    "Version v{0} is now current. Your draft is intact. Review the latest version before updating the base and saving."
+  ],
+  "promptTemplateAdoptBase": [
+    "更新基线至 v{0}",
+    "Update base to v{0}"
+  ],
+  "promptTemplateConflictRow": [
+    "{0} · {1}：合并后 {2} / {3} 字符",
+    "{0} · {1}: {2} / {3} chars after composition"
+  ],
+  "promptTemplateMoreConflicts": [
+    "另有 {0} 处冲突。",
+    "{0} more conflicts."
+  ],
+  "promptTemplateSaved": [
+    "提示词模板已保存",
+    "Prompt template saved"
+  ],
+  "promptTemplateDeleted": [
+    "提示词模板已删除",
+    "Prompt template deleted"
+  ],
+  "promptTemplateReferences": [
+    "引用清单",
+    "References"
+  ],
+  "promptTemplateWorkflowCount": [
+    "{0} 个流程阶段",
+    "{0} workflow stages",
+    "{0} workflow stage"
+  ],
+  "promptTemplateOpenCount": [
+    "{0} 个在途快照",
+    "{0} open snapshots",
+    "{0} open snapshot"
+  ],
+  "promptTemplateOutdatedCount": [
+    "{0} 个旧版在途",
+    "{0} outdated open snapshots",
+    "{0} outdated open snapshot"
+  ],
+  "promptTemplateWorkflowRefs": [
+    "流程模板阶段 · 阻塞删除",
+    "Workflow stages · block deletion"
+  ],
+  "promptTemplateTaskRefs": [
+    "在途任务快照 · 不阻断删除",
+    "Open task snapshots · do not block deletion"
+  ],
+  "promptTemplateOutdated": [
+    "v{0} · 落后于 v{1}",
+    "v{0} · behind v{1}"
+  ],
+  "promptTemplateCurrent": [
+    "v{0} · 最新",
+    "v{0} · current"
+  ],
+  "promptTemplateNoRefs": [
+    "暂无引用。",
+    "No references."
+  ],
+  "promptTemplateDeleteRule": [
+    "流程模板仍在引用时不能删除。任务的冻结快照不受影响。",
+    "Workflow references block deletion. Frozen task snapshots are unaffected."
+  ],
+  "promptTemplateDeleteQuestion": [
+    "确定删除「{0}」？此操作不可撤销。",
+    "Delete “{0}”? This cannot be undone."
+  ],
+  "promptTemplateDeleteBlocked": [
+    "请先从以下流程模板阶段解绑，再删除「{0}」。",
+    "Unbind “{0}” from these workflow stages before deleting it."
+  ],
+  "promptTemplateDeleteFrozen": [
+    "在途任务会继续使用冻结快照。",
+    "Open tasks will continue to use their frozen snapshots."
+  ],
+  "promptTemplateDiscardTitle": [
+    "放弃未保存的更改？",
+    "Discard unsaved changes?"
+  ],
+  "promptTemplateDiscard": [
+    "放弃更改",
+    "Discard changes"
+  ],
+  "stageSharedPrompt": [
+    "提示词模板",
+    "Prompt template"
+  ],
+  "stageSharedPromptNone": [
+    "未绑定",
+    "Not bound"
+  ],
+  "stageSharedPromptMissing": [
+    "无法读取已绑定的提示词模板。",
+    "The bound prompt template could not be loaded."
+  ],
+  "stageSharedPromptMeta": [
+    "提示词模板：{0}",
+    "Prompt template: {0}"
+  ],
+  "stagePromptSupplement": [
+    "阶段补充提示词（项目差异 / 覆盖说明）",
+    "Stage-specific instructions (project overrides)"
+  ],
+  "stagePromptEffectivePreview": [
+    "预览最终有效提示词",
+    "Preview effective stage prompt"
+  ],
+  "stagePromptCombinedTooLong": [
+    "合并后的有效提示词超过 20,000 个字符，无法保存。",
+    "The combined effective prompt exceeds 20,000 characters and cannot be saved."
+  ],
+  "stagePromptTooLongOtherStage": [
+    "阶段 {0}「{1}」的提示词超出长度限制。",
+    "The prompt for stage {0}, “{1}”, exceeds the length limit."
+  ],
+  "templateExportSharedPromptBlocked": [
+    "包含提示词模板绑定，暂不支持导出。",
+    "Export is unavailable for workflows bound to prompt templates."
+  ],
+  "stagePromptFrozenPreview": [
+    "查看冻结的共享提示词快照",
+    "View frozen shared prompt snapshot"
+  ],
+  "stagePromptFrozenHint": [
+    "全局更新不会改变此快照。如需同步，请预览并确认模板迁移。",
+    "Global edits do not change this snapshot. Preview and confirm a template migration to update it."
+  ],
+  "migrationSharedPromptBefore": [
+    "原有效提示词（{0}）",
+    "Previous effective prompt ({0})"
+  ],
+  "migrationSharedPromptAfter": [
+    "新版有效提示词（{0}）",
+    "Updated effective prompt ({0})"
   ]
 }

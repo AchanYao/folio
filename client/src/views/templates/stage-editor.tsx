@@ -1,8 +1,11 @@
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { RoleDto } from "@shared/dto/role";
+import type { PromptTemplateDto } from "@shared/dto/prompt-template";
 import type { ProjectDto } from "@shared/dto/task";
 import type { ResourcePoolDto } from "@shared/resource-pools";
+import { StagePromptEditor } from "@/features/prompt-templates/stage-prompt-editor";
 import { supportsNativeSystemPrompt } from "@shared/system-prompt-support";
+import { STAGE_PROMPT_MAX_LENGTH } from "@shared/stage-prompt";
 import { MAX_STAGE_PROMPT_CHARS } from "@shared/template-prompt-lint";
 import type { StageKind } from "@shared/vocab";
 import { Button } from "@/components/ui/button";
@@ -30,6 +33,7 @@ export function StageEditor({
   followerName,
   connections,
   roles,
+  prompts = [],
   catalogConnectionId,
   catalogFor,
   catalogError,
@@ -53,6 +57,7 @@ export function StageEditor({
   followerName: string | null;
   connections: ConnectionDto[];
   roles: RoleDto[];
+  prompts?: PromptTemplateDto[];
   catalogConnectionId: string;
   catalogFor: (id: string) => Catalog | null;
   catalogError: { id: string; message: DisplayText } | null;
@@ -108,7 +113,10 @@ export function StageEditor({
       <div className="split stage-pair">
         <Field label={t("templateStageName")} required><input required value={stage.name} onChange={(event) => onChange({ name: event.target.value })} /></Field>
         <Field label={t("templateStageKind")} required>
-          <Select value={stage.kind} onChange={(event) => onChange({ kind: event.target.value as StageKind })}>
+          <Select value={stage.kind} onChange={(event) => {
+            const kind = event.target.value as StageKind;
+            onChange(kind === "agent" ? { kind } : { kind, sharedPromptId: "" });
+          }}>
             {(["agent", "human_only", "delay"] as const).map((kind) => <option key={kind} value={kind}>{stageKindLabel(kind, language)}</option>)}
           </Select>
         </Field>
@@ -118,6 +126,7 @@ export function StageEditor({
           <textarea className="prompt-compact" rows={3} value={stage.promptTemplate} onChange={(event) => onChange({ promptTemplate: event.target.value })} />
         </Field>
       ) : null}
+      {!agent && stage.promptTemplate.length > STAGE_PROMPT_MAX_LENGTH ? <p className="note bad" role="alert">{t("templateStagePromptLength")}</p> : null}
       {agent ? (
         <>
           <div className="section template-candidate-pool">
@@ -202,9 +211,8 @@ export function StageEditor({
               <p className="note warn">{t("stageRoleFallbackWarning", fallbackProviders.join(", "))}</p>
             ) : null}
           </div>
-          <Field label={t("templateRolePrompt")} hint={promptLengthHint}>
-            <textarea className="prompt-compact" rows={3} value={stage.promptTemplate} onChange={(event) => onChange({ promptTemplate: event.target.value })} />
-          </Field>
+          <StagePromptEditor id={stage.sharedPromptId ?? ""} value={stage.promptTemplate} prompts={prompts} unboundHint={promptLengthHint}
+            onBinding={(sharedPromptId) => onChange({ sharedPromptId })} onText={(promptTemplate) => onChange({ promptTemplate })} />
           <Disclosure className="stage-advanced" summary={advancedSummary(stage, followerName, connections, projects, earlier, language)}>
             <div className="stack">
               <Field label={t("templateOverrideConnection")}>

@@ -15,6 +15,7 @@ import { ModelSwitchStore } from "./model-switch.js";
 import { OutboundWebhooksStore } from "./outbound-webhooks.js";
 import { ResourceQueriesStore } from "./resource-queries.js";
 import { ReviewBriefsStore } from "./review-briefs.js";
+import { PromptTemplatesStore } from "./prompt-templates.js";
 import { RolesStore } from "./roles.js";
 import { ScheduleImportsStore } from "./schedule-imports.js";
 import { SessionWatchesStore } from "./session-watches.js";
@@ -56,6 +57,7 @@ export class FolioStore {
   readonly tasks: TasksStore;
   readonly taskTypes: TaskTypesStore;
   readonly roles: RolesStore;
+  readonly promptTemplates: PromptTemplatesStore;
   readonly templates: TemplatesStore;
   readonly workflow: WorkflowStore;
   readonly runs: StageRunsStore;
@@ -144,6 +146,7 @@ export class FolioStore {
     this.workspaceTitleState = new WorkspaceTitleStateStore(this.db);
     this.taskTypes = new TaskTypesStore(this.db);
     this.roles = new RolesStore(this.db);
+    this.promptTemplates = new PromptTemplatesStore(this.db);
     this.tasks = new TasksStore(this.db, this.collaboration, {
       transaction: (fn) => this.transaction(fn),
       appendTaskEvent: (event) => {
@@ -165,8 +168,8 @@ export class FolioStore {
         this.reconcileInbox(taskIds);
       },
     });
-    this.templates = new TemplatesStore(this.db, this.audit);
-    this.workflow = new WorkflowStore(this.db, this.templates, this.tasks, {
+    this.templates = new TemplatesStore(this.db, this.audit, this.promptTemplates);
+    this.workflow = new WorkflowStore(this.db, this.templates, this.tasks, this.promptTemplates, {
       transaction: (fn) => this.transaction(fn),
       knownSecrets: () => this.knownSecretSource(),
       noteCommit: (event, readyTaskIds) => {

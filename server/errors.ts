@@ -6,6 +6,7 @@ export type HttpErrorOptions = {
   hintParams?: ErrorParams;
   /** Explicit English override; wins over the catalog on the human interface. */
   englishMessage?: string;
+  details?: Record<string, unknown>;
 };
 
 export class HttpError extends Error {
@@ -14,6 +15,7 @@ export class HttpError extends Error {
   errorParams?: ErrorParams;
   hintKey?: ErrorKey;
   hintParams?: ErrorParams;
+  details?: Record<string, unknown>;
 
   constructor(
     public status: number,
@@ -50,5 +52,6 @@ export function httpError(
   error.errorParams = params;
   error.hintKey = options?.hintKey;
   error.hintParams = options?.hintParams;
+  error.details = options?.details;
   return error;
 }

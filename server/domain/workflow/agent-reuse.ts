@@ -20,6 +20,7 @@ import { appendStageInstructions, OPEN_RUN_STATUS, STAGE_FIRST_READ, stagePrompt
 import { parseHistory, parsePendingSwitch, respawnHistory, type PendingSwitch, type ReuseBaseline, type SwitchMeta } from "./model-switch-state.js";
 import { buildReusedRoleSnapshot, roleReuseMismatch, stageRunRolePatch, type ReusedRoleSnapshot } from "./role-prompt.js";
 import type { WorkspacePlacement } from "./workspace-placement.js";
+import { MISSING_STAGE_PROMPT_SNAPSHOT, resolveTaskStageEffectivePrompt, stageRunPromptSnapshot } from "./stage-prompt.js";
 
 // Continuation of the previous stage's Paseo agent: the static reuse check, the
 // dispatch, the fallback reuse that follows a cross-provider respawn, and the
@@ -58,6 +59,7 @@ export type AgentReuseHost = {
   followCreated(runId: string): void;
   noteUnreconciledSpawn(run: StageRunRow, body: string): void;
   holdForRecovery(run: StageRunRow, reason: string, unreachable?: boolean): void;
+  failRun(run: StageRunRow, reason: string): void;
   markUnreachable(run: StageRunRow, reason: string): void;
   clearUnreachable(run: StageRunRow, outcome: string, deferReconcile?: boolean): void;
   activity(taskId: string, kind: string, body: string): void;
@@ -211,15 +213,13 @@ export class AgentReuseFlow {
     let prompt = "";
     let dispatch: ReuseDispatch = baseDispatch;
     let payload = "";
-    const prepared = store.transaction((): { kind: "ok" } | { kind: "role_changed"; reason: string } | { kind: "abort" } => {
+    const prepared = store.transaction((): { kind: "ok" | "abort" | "invalid" } | { kind: "skip"; reason: string } => {
       if (!stillCurrent() || !sameDispatchSettings()) return { kind: "abort" };
       const latestStage = store.workflow.getTaskStage(run.task_stage_id) ?? stage;
       const roleMismatch = roleReuseMismatch(store, latestStage, candidate, selected.provider);
-      if (roleMismatch) return { kind: "role_changed", reason: roleMismatch };
-      const roleSnapshot = buildReusedRoleSnapshot(store, latestStage, candidate);
-      dispatch = { ...baseDispatch, roleSnapshot };
-      payload = JSON.stringify(dispatch);
-      const currentPrompt = latestStage.prompt_template;
+      if (roleMismatch) return { kind: "skip", reason: roleMismatch };
+      const currentPrompt = resolveTaskStageEffectivePrompt(latestStage);
+      if (currentPrompt === null) return { kind: "invalid" };
       const latestTask = store.tasks.getTask(task.id) ?? task;
       const bound = store.runs.latestStageAgent(store.runs.getStageRun(run.id) ?? run);
       const lastConfirmed = store.runs.latestConfirmedStageState({
@@ -229,6 +229,12 @@ export class AgentReuseFlow {
         endpointGeneration,
         agentId,
       });
+      if (lastConfirmed?.sharedPromptId && lastConfirmed.prompt.trim() && !currentPrompt.trim()) {
+        return { kind: "skip", reason: "阶段有效提示词已清空" };
+      }
+      const roleSnapshot = buildReusedRoleSnapshot(store, latestStage, candidate);
+      dispatch = { ...baseDispatch, roleSnapshot };
+      payload = JSON.stringify(dispatch);
       const decision = reuseStagePrompt(currentPrompt, lastConfirmed?.prompt ?? null);
       prompt = reuseContinuation(stage.name, run.attempt, run.id, inject, decision.messagePrompt);
       const waitResume = waitResumeText(store, run.id);
@@ -239,6 +245,7 @@ export class AgentReuseFlow {
       const plan = fallback ? parsePendingSwitch(store.runs.getStageRun(run.id)?.pending_switch_json ?? null) : null;
       store.runs.updateStageRun(run.id, { connection_id: connectionId, paseo_endpoint_generation: endpointGeneration,
         spawn_nonce: nonce, reuse_dispatch_json: payload, agent_token_id: originalTokenId,
+        ...stageRunPromptSnapshot(latestStage),
         ...(plan ? { pending_switch_json: JSON.stringify({ ...plan, nonce }) } : {}),
         updated_at: now });
       store.runs.setPendingStagePrompt(run.id, decision.record, {
@@ -247,7 +254,11 @@ export class AgentReuseFlow {
       });
       return { kind: "ok" };
     });
-    if (prepared.kind === "role_changed") return skip(prepared.reason);
+    if (prepared.kind === "skip") return skip(prepared.reason);
+    if (prepared.kind === "invalid") {
+      host.failRun(store.runs.getStageRun(run.id) ?? run, MISSING_STAGE_PROMPT_SNAPSHOT);
+      return null;
+    }
     if (prepared.kind !== "ok") return stillCurrent() ? defer("发送前宿主机连接或设置已变化。") : null;
     host.clearDeferredToken(run.id);
     const outcome = await observations.command(() => bridge.send(connectionId, agentId, prompt, {

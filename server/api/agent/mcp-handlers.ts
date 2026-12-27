@@ -71,6 +71,8 @@ import {
   presentTemplate,
 } from "../present.js";
 import { createRole, deleteRole, getRoleReferences, presentRole, resolveRoleIdArg, updateRole } from "../../roles.js";
+import { callPromptTemplateTool } from "./mcp-prompt-templates.js";
+import { PROMPT_TEMPLATE_TOOL_SCHEMAS } from "./mcp-prompt-template-schemas.js";
 import { parseAttachSessionBody } from "../shared/attach-session.js";
 import { createTaskType, updateTaskType } from "../../task-types.js";
 import type { ConnectionSecrets } from "../../secrets.js";
@@ -253,6 +255,7 @@ export async function callTool(
     return { taskType: presentTaskType(updateTaskType(opts.store, requiredText(args.taskTypeId, "任务类型"), args)) };
   }
   if (name === "list_roles") return { roles: opts.store.roles.listRoles().map(presentRole) };
+  if (Object.hasOwn(PROMPT_TEMPLATE_TOOL_SCHEMAS, name)) return callPromptTemplateTool(opts.store, actor, name, args);
   if (name === "get_role") {
     const roleId = resolveRoleIdArg(args);
     const row = opts.store.roles.getRole(roleId);

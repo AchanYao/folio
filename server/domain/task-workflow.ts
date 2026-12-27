@@ -77,6 +77,11 @@ export function patchTaskWorkflow(
   request: ParsedWorkflowPatch,
   caller: PatchCaller,
 ): { task: TaskRow; stages: TaskStageRow[] } {
+  if (caller.kind === "run" && request.ops.some((op) =>
+    (op.op === "update_stage" && Object.hasOwn(op.fields, "shared_prompt_id"))
+    || (op.op === "insert_stage" && Object.hasOwn(op.stage, "shared_prompt_id")))) {
+    throw httpError(403, "forbidden", "prompt_template.stage_token_forbidden");
+  }
   const actor: PatchActor = { kind: "agent", name: caller.name };
   return store.transaction(() => {
     const task = store.tasks.getTask(taskId);

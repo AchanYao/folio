@@ -8,6 +8,7 @@ import { DEFAULT_HOST_WEIGHT, type StageResourceReadoutDto } from "@shared/resou
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
+import { sharedPromptLabel } from "@/features/prompt-templates/prompt-api";
 import { ExternalLink } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { elapsedMs, formatDuration, formatPercent, formatTokenCount, formatUsd, formatWhen } from "@/lib/format";
@@ -200,6 +201,12 @@ export function Pipeline({
               </Disclosure>
             </>
           )}
+          {open.kind === "agent" && open.sharedPromptId && open.sharedPromptContent != null ? <Disclosure
+            className="stage-config-disclosure" summary={t("stagePromptFrozenPreview")}
+            meta={<span className="tabular-nums">v{open.sharedPromptVersion} · {t("promptTemplateBytes", open.sharedPromptContent.length.toLocaleString(language))}</span>}>
+            <pre className="role-prompt-preview">{open.sharedPromptContent}</pre>
+            <p className="tiny">{t("stagePromptFrozenHint")}</p>
+          </Disclosure> : null}
           {onAttachStage && attachStageId === open.id ? (
             <div className="detail-actions"><Button type="button" variant="outline" size="sm" onClick={() => onAttachStage(open)}>{t("linkFreeSession")}</Button></div>
           ) : null}
@@ -279,6 +286,7 @@ function RunInfo({ run, omit, errorShownAbove, agentLinkShownAbove }: { run: Sta
           </span>
         </>
       ) : null}
+      {run.sharedPromptId ? <><span>{t("stageSharedPrompt")}</span><span className="break tabular-nums">{sharedPromptLabel(run, t)}</span></> : null}
     </div>
     {usage ? (
       <div className="kv run-usage">
@@ -315,6 +323,7 @@ function PolicySection({target, readOnly, roleLabel, ...props}: PolicyProps & {t
   return <section className="console-block"><header><h4>{t("stagePolicy")}</h4>{!readOnly && !editing && <Button type="button" variant="outline" size="sm" onClick={() => setEditing(true)}>{t("editPolicy")}</Button>}</header>
     {!readOnly && editing ? <StagePolicy {...props} onClose={() => setEditing(false)} /> : <dl className="read-values">
       {roleLabel ? <div><dt>{t("stageBoundRole")}</dt><dd className="break">{roleLabel}</dd></div> : null}
+      {props.stage.sharedPromptId ? <div><dt>{t("stageSharedPrompt")}</dt><dd className="break tabular-nums">{sharedPromptLabel(props.stage, t)}</dd></div> : null}
       <div><dt>{t("editTaskContent")}</dt><dd>{props.stage.allowAgentEditTask ? t("allowed") : t("notAllowed")}</dd></div>
       <div><dt>{t("createChildTasks")}</dt><dd>{props.stage.allowAgentSpawnTasks ? t("allowed") : t("notAllowed")}</dd></div>
       <div><dt>{t("editFutureStages")}</dt><dd>{props.stage.allowAgentEditFutureStages ? t("allowed") : t("notAllowed")}</dd></div>
@@ -369,6 +378,7 @@ function StageConfigurationMeta({ stage, roleLabel }: { stage: TaskStageDto; rol
     : "";
   const extraModels = stage.modelCandidates.length > 1 ? ` (+${stage.modelCandidates.length - 1})` : "";
   const flags: string[] = [];
+  if (stage.sharedPromptId) flags.push(t("stageSharedPromptMeta", sharedPromptLabel(stage, t)));
   if (stage.allowAgentEditTask) flags.push(t("stagePolicyShortEditTask"));
   if (stage.allowAgentSpawnTasks) flags.push(t("stagePolicyShortSpawnTasks"));
   if (stage.allowAgentEditFutureStages) flags.push(t("stagePolicyShortEditFuture"));

@@ -7,6 +7,9 @@ created_at TEXT NOT NULL
 endpoint_generation INTEGER NOT NULL
 id INTEGER PRIMARY KEY
 prompt TEXT NOT NULL
+shared_prompt_id TEXT
+shared_prompt_name TEXT
+shared_prompt_version INTEGER
 stage_run_id TEXT NOT NULL
 task_body_hash TEXT
 task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE

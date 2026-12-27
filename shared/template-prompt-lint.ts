@@ -1,5 +1,7 @@
+import { STAGE_PROMPT_WARN_LENGTH } from "./stage-prompt.js";
+
 export const MIN_PROMPT_SEGMENT_CHARS = 40;
-export const MAX_STAGE_PROMPT_CHARS = 3000;
+export const MAX_STAGE_PROMPT_CHARS = STAGE_PROMPT_WARN_LENGTH;
 export const MAX_DUPLICATES_PER_SCOPE = 20;
 export const MAX_MATCHES_PER_DUPLICATE = 10;
 export const PROMPT_EXCERPT_MAX_CHARS = 120;
@@ -8,6 +10,7 @@ export type PromptLintStageInput = {
   position: number;
   name: string;
   promptTemplate: string;
+  effectivePromptLength?: number;
 };
 
 export type PromptLintTemplateInput = {
@@ -314,7 +317,7 @@ export function analyzeTemplatePrompts(
   const localSegments: PromptSegment[] = [];
 
   for (const stage of sortedStages) {
-    const charCount = (stage.promptTemplate ?? "").trim().length;
+    const charCount = stage.effectivePromptLength ?? (stage.promptTemplate ?? "").trim().length;
     if (charCount > maxStagePromptChars) {
       longStages.push({
         stagePosition: stage.position,

@@ -3,11 +3,14 @@ import { isStageKind, isTimeoutEscalationMode, type StageKind, type TimeoutEscal
 import { MAX_REJECT_LIMIT_PROMPT } from "@shared/reject-policy.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import { isStageTimeoutSeconds } from "@shared/stage-timeout.js";
+import { STAGE_PROMPT_MAX_LENGTH } from "@shared/stage-prompt.js";
 import type { FolioStore } from "../../store/index.js";
 import type { WorkflowStageInput } from "../../store/templates.js";
+import { assertLocalStagePromptLength } from "../../store/prompt-templates.js";
 import { httpError } from "../../errors.js";
 import { text } from "../../http/validate.js";
 import { parseOptionalStageRoleId } from "../../roles.js";
+import { parseSharedPromptId } from "../../prompt-templates.js";
 import type { ShareParseDeps } from "../../template-share-parse.js";
 import type { ErrorKey } from "@shared/errors.js";
 import { parseStageResourceFields, rejectRetiredResourceFields } from "../resource-pools/settings.js";
@@ -39,6 +42,9 @@ export function parseStages(
       throw httpError(400, "bad_stages", "stage_config.stage_id");
     }
     const kind = stageKindOf(text(record.kind, "阶段类型", 1, 40));
+    const sharedPromptId = parseSharedPromptId(record.sharedPromptId, kind);
+    const rawPrompt = record.promptTemplate;
+    if (typeof rawPrompt === "string") assertLocalStagePromptLength(rawPrompt, Boolean(sharedPromptId));
     const position = record.position === undefined ? index : positionOf(record.position);
     if (kind === "delay") assertDelayHasNoExecutionConfig(record);
     const timers = timerConfigOf(kind, record);
@@ -64,7 +70,8 @@ export function parseStages(
       position,
       name: text(record.name, "阶段名", 1, 80),
       kind,
-      prompt_template: record.promptTemplate === undefined ? "" : text(record.promptTemplate, "阶段说明", 0, 20000),
+      prompt_template: rawPrompt === undefined ? "" : sharedPromptId && typeof rawPrompt === "string"
+        ? rawPrompt : text(rawPrompt, "阶段说明", 0, STAGE_PROMPT_MAX_LENGTH),
       connection_id: blankToNull(record.connectionId),
       cwd: blankToNull(record.cwd),
       provider: kind === "delay" ? null : models.provider,
@@ -86,6 +93,7 @@ export function parseStages(
       host_weight: resources.hostWeight ?? null,
       resource_claims_json: resources.resourceClaimsJson ?? "[]",
       role_id: roleIdOf(kind, record.roleId),
+      shared_prompt_id: sharedPromptId,
       timeout_seconds: timeout.timeout_seconds,
       timeout_escalation: timeout.timeout_escalation,
     };
@@ -103,6 +111,7 @@ export function parseStages(
   }
   assertWorkspaceIsolation(stages);
   if (opts.forbidSetupSubmitKey) {
+    if (stages.some((stage) => stage.shared_prompt_id)) throw httpError(400, "bad_field", "stage_config.setup_shared_prompt_forbidden");
     if (stages.some((stage) => stage.allow_agent_submit_setup_proposal === 1)) throw httpError(400, "bad_field", opts.forbidSetupSubmitKey);
     if (stages.some((stage) => stage.allow_agent_dispatch === 1)) throw httpError(400, "bad_field", "setup.workflow_dispatch_forbidden");
   }

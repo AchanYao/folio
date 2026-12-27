@@ -24,6 +24,7 @@ export type TemplateAuditStage = {
   host_weight: number | null;
   resource_claims_json: string;
   role_id: string | null;
+  shared_prompt_id?: string | null;
   delay_seconds: number | null;
   wait_until: string | null;
   wait_until_time: string | null;

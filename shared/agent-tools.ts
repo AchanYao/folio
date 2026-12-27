@@ -66,6 +66,11 @@ export const ADMIN_TOOLS = [
   "create_role",
   "update_role",
   "delete_role",
+  "list_prompt_templates",
+  "get_prompt_template",
+  "create_prompt_template",
+  "update_prompt_template",
+  "delete_prompt_template",
 ] as const;
 
 export const SETUP_TOOLS = ["get_setup_context", "list_setup_history", "read_setup_history_session", "submit_setup_proposal"] as const;

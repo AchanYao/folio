@@ -4,10 +4,11 @@ import type { HostWeight, ResourceClaimDto, SlotWaitDto } from "../resource-pool
 import type { FolioLanguage } from "./common.js";
 import type { AgentUsageDto, ModelCandidate, ModelSwitchEvent } from "./connection.js";
 import type { RolePromptDelivery } from "./role.js";
+import type { SharedPromptMetadata } from "./prompt-template.js";
 
 export type StageRunUsageDto = AgentUsageDto & { observedAt: string | null };
 
-export type WorkflowStageDto = {
+export type WorkflowStageDto = SharedPromptMetadata & {
   id: string;
   templateId: string;
   position: number;
@@ -64,7 +65,7 @@ export type WorkflowTemplateDto = {
   stages: WorkflowStageDto[];
 };
 
-export type TaskStageDto = {
+export type TaskStageDto = SharedPromptMetadata & {
   id: string;
   taskId: string;
   sourceStageId: string | null;
@@ -72,6 +73,7 @@ export type TaskStageDto = {
   name: string;
   kind: StageKind;
   promptTemplate: string;
+  sharedPromptContent?: string | null;
   connectionId: string | null;
   cwd: string | null;
   provider: string | null;
@@ -138,7 +140,7 @@ export type StageStopReasonDto = {
   interruption?: RuntimeInterruptedInfo | null;
 };
 
-export type StageRunDto = {
+export type StageRunDto = SharedPromptMetadata & {
   id: string;
   taskId: string;
   taskStageId: string;
@@ -212,7 +214,12 @@ export type TaskTemplateMigrationPreview = {
     next: MigrationStage | null;
     configurationChanged: boolean;
     otherConfigurationChanged: boolean;
-    promptDiff: { before: string; after: string } | null;
+    promptDiff: {
+      before: string;
+      after: string;
+      beforeShared?: SharedPromptMetadata;
+      afterShared?: SharedPromptMetadata;
+    } | null;
     resultStatus: "delivered" | "pending" | "archived_history" | null;
   }[];
   nextStage: MigrationStage | null;

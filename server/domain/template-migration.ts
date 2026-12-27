@@ -5,7 +5,8 @@ import type { FolioLanguage } from "@shared/dto/common.js";
 import type { MigrationStage, TaskTemplateMigrationPreview, WorkflowPatchSummary } from "@shared/dto/workflow.js";
 import { EMPTY_PATCH_SUMMARY } from "@shared/dto/workflow.js";
 import { type FolioStore } from "../store/index.js";
-import { type TaskStageRow } from "../store/workflow.js";
+import { TASK_STAGE_CONFIG_COLUMNS, type TaskStageRow } from "../store/workflow.js";
+import type { PromptTemplateRow } from "../store/prompt-templates.js";
 import { type StageRunRow } from "../store/stage-runs.js";
 import { STAGE_CONFIG_COLUMNS, type WorkflowStageRow } from "../store/templates.js";
 import type { TaskRow } from "../store/tasks.js";
@@ -17,6 +18,7 @@ import { reconcileInboxNotificationTasks } from "./inbox-reconcile.js";
 import { assertStageResourceWriteAuthority, isCurrentStageResourcesFrozen } from "./resource-pools/guards.js";
 import { readSchedulingSettings } from "./resource-pools/settings.js";
 import { hasPendingReviewBrief } from "./workflow/rules.js";
+import { migrationPromptBindingChanged, migrationPromptDiff, migrationPromptTemplates } from "./template-migration-prompt.js";
 import {
   applyWorkflowPatch, isolationField, partitionTaskStages, plannedStageId, tryCompileWorkflowPatch,
   type PatchActor, type StageFieldPatch, type WorkflowPatchOp,
@@ -26,7 +28,7 @@ type Preview = TaskTemplateMigrationPreview;
 type Copy = Record<FolioLanguage, string>;
 const copy = (zh: string, en: string): Copy => ({ "zh-CN": zh, en });
 const COMMON = ["name", "prompt_template", "auto_advance"] as const;
-const AGENT = ["provider", "mode_id", "thinking_option_id", "model_candidates_json", "timeout_seconds", "timeout_escalation", "allow_agent_edit_task", "allow_agent_edit_future_stages", "allow_agent_spawn_tasks", "allow_agent_submit_setup_proposal", "connection_id", "cwd", "isolate_workspace", "host_weight", "resource_claims_json", "role_id"] as const;
+const AGENT = ["provider", "mode_id", "thinking_option_id", "model_candidates_json", "timeout_seconds", "timeout_escalation", "allow_agent_edit_task", "allow_agent_edit_future_stages", "allow_agent_spawn_tasks", "allow_agent_submit_setup_proposal", "connection_id", "cwd", "isolate_workspace", "host_weight", "resource_claims_json", "role_id", "shared_prompt_id"] as const;
 const DELAY = ["delay_seconds", "wait_until", "wait_until_time", "wait_timezone"] as const;
 
 type Skip = { code: string; text: Copy };
@@ -137,7 +139,9 @@ function planMigration(store: FolioStore, taskId: string, language?: FolioLangua
       : !template ? copy("原流程模板已删除。", "The original workflow template was deleted.")
         : copy("原流程模板没有可用阶段。", "The original workflow template has no stages.") });
   }
-  if (blocking.length || !template) {
+  const prompts = blocking.length ? null : migrationPromptTemplates(store, next);
+  if (!blocking.length && !prompts) blocking.push({ code: "bad_prompt_template", text: copy("流程模板引用了不存在的提示词模板，不能迁移。", "The workflow references a missing prompt template and cannot be migrated.") });
+  if (blocking.length || !template || !prompts) {
     return { ops: [], token: null, preview: previewOf(task, null, false, taskCategory, false, false, null, blocking, [], [], EMPTY_PATCH_SUMMARY, [], null, [], language, includeTranslations) };
   }
 
@@ -148,7 +152,7 @@ function planMigration(store: FolioStore, taskId: string, language?: FolioLangua
   const alignment = alignStages(previous, next, removedIds, excludedTemplateIds);
   const dropped = new Set<string>();
   const workspaceIssues: Skip[] = [];
-  let built = buildDraft(store, task, previous, runs, next, zones, alignment, dropped, excludedTemplateIds);
+  let built = buildDraft(store, task, previous, runs, next, zones, alignment, dropped, excludedTemplateIds, prompts);
   for (let attempt = 0; attempt < previous.length + next.length + 2; attempt += 1) {
     let compiled: ReturnType<typeof tryCompileWorkflowPatch>;
     try {
@@ -177,7 +181,7 @@ function planMigration(store: FolioStore, taskId: string, language?: FolioLangua
       }
       dropped.add("*");
     } else dropped.add(id);
-    built = buildDraft(store, task, previous, runs, next, zones, alignment, dropped, excludedTemplateIds);
+    built = buildDraft(store, task, previous, runs, next, zones, alignment, dropped, excludedTemplateIds, prompts);
   }
   if (workspaceIssues.length) {
     built = { ...built, skips: [...built.skips.filter((item) => item.code !== "migration_workspace_broken"), ...workspaceIssues] };
@@ -185,7 +189,7 @@ function planMigration(store: FolioStore, taskId: string, language?: FolioLangua
   const skips = dedupeSkips(built.skips);
   const hasChanges = built.ops.length > 0;
   const blocked = hasChanges ? [] : skips.length ? skips : [{ code: "migration_no_changes", text: copy("当前任务已是最新模板快照，无需迁移。", "This task already uses the latest template snapshot. No migration is needed.") }];
-  const token = hasChanges ? `wp1_${createHash("sha256").update(JSON.stringify([fingerprint(store, task, previous, runs, template.id, template.version, template.updated_at, next), built.ops])).digest("hex")}` : null;
+  const token = hasChanges ? `wp1_${createHash("sha256").update(JSON.stringify([fingerprint(store, task, previous, runs, template.id, template.version, template.updated_at, next), built.ops, [...prompts.values()].map((row) => [row.id, row.version, row.updated_at])])).digest("hex")}` : null;
   return {
     ops: built.ops, token,
     preview: previewOf(task, {
@@ -207,6 +211,7 @@ function buildDraft(
   alignment: ReturnType<typeof alignStages>,
   dropped: Set<string>,
   excludedTemplateIds: Set<string>,
+  prompts: ReadonlyMap<string, PromptTemplateRow>,
 ) {
   const { mapping, ambiguous, blockedTemplateIds } = alignment;
   const structural = !dropped.has("*");
@@ -333,10 +338,12 @@ function buildDraft(
     const kindChanged = mapped.kind !== stage.kind;
     if (kindChanged) skips.push({ code: "migration_current_kind_changed", text: copy(`当前阶段「${stage.name}」的类型已变，不能原地改类型，已保留原类型。`, `Current stage “${stage.name}” changed type. The type stays; it cannot be changed in place.`) });
     const fields = fieldsFrom(mapped, kindChanged, dropped.has(stage.id) || !structural);
+    if (kindChanged && (stage.shared_prompt_id || mapped.shared_prompt_id)) delete fields.prompt_template;
     if (dropped.has(stage.id)) skips.push({ code: "migration_workspace_broken", text: copy(`当前阶段「${stage.name}」的连接、目录或隔离变更会破坏 worktree，已跳过这些字段。`, `Connection, directory, or isolation changes on current stage “${stage.name}” would break its worktree, so those fields were skipped.`) });
     const reject = mapReject(next, mapped, position, represented, position.get(stage.id) ?? stage.position, warnings);
     if (reject !== stage.default_reject_position) fields.default_reject_position = reject;
     const diff = onlyChanges(stage, fields);
+    if (!kindChanged && stage.kind === "agent" && migrationPromptBindingChanged(stage, mapped, prompts)) diff.shared_prompt_id = mapped.shared_prompt_id;
     if (("host_weight" in diff || "resource_claims_json" in diff) && isCurrentStageResourcesFrozen(store, task, stage.id)) {
       delete diff.host_weight;
       delete diff.resource_claims_json;
@@ -362,6 +369,7 @@ function buildDraft(
     const reject = mapReject(next, slot.template, position, represented, position.get(slot.id) ?? slot.origin.position, warnings);
     if (reject !== slot.origin.default_reject_position) fields.default_reject_position = reject;
     const diff = onlyChanges(slot.origin, fields);
+    if (slot.origin.kind === "agent" && migrationPromptBindingChanged(slot.origin, slot.template, prompts)) diff.shared_prompt_id = slot.template.shared_prompt_id;
     if (Object.keys(diff).length) ops.push({ op: "update_stage", stageId: slot.origin.id, fields: diff });
   }
   const policy = policyOp(task, store);
@@ -370,7 +378,7 @@ function buildDraft(
   for (const stage of zones.delivered) {
     const mapped = ambiguous.has(stage.id) ? undefined : mapping.get(stage.id);
     if (!mapped) warnings.push(copy(`已交付阶段「${stage.name}」在新版中已删除、合并或无法对应，原阶段保持不变。`, `Delivered stage “${stage.name}” was removed, merged, or has no match. The original stage stays.`));
-    else if (mapped.position !== stage.position || mapped.kind !== stage.kind || STAGE_CONFIG_COLUMNS.some((column) => !stageColumnEqual(stage, column, mapped[column]))) {
+    else if (mapped.position !== stage.position || mapped.kind !== stage.kind || STAGE_CONFIG_COLUMNS.some((column) => !stageColumnEqual(stage, column, mapped[column])) || migrationPromptBindingChanged(stage, mapped, prompts)) {
       warnings.push(copy(`已交付阶段「${stage.name}」在模板中有变化，不会重跑，原交付保留。`, `Delivered stage “${stage.name}” differs in the template. It will not run again, and the original delivery stays.`));
     }
   }
@@ -379,7 +387,7 @@ function buildDraft(
   if (ops.length > 0 && runs.some((run) => OPEN_STATUS[run.status] === true)) warnings.push(copy("运行中的会话不会被中断或热改；新配置在后续阶段执行或重入时生效。", "The running session is not interrupted or edited live. New settings apply when a later stage runs or this stage is re-entered."));
 
   const removedIds = new Set(removed.map((stage) => stage.id));
-  const stageDiff = diffRows(previous, futureOrder, removedIds, ambiguous, position, withRuns, ops);
+  const stageDiff = diffRows(previous, futureOrder, removedIds, ambiguous, position, withRuns, ops, prompts);
   const nextStage = finalIds.map((id) => {
     const origin = previous.find((stage) => stage.id === id);
     const slot = futureOrder.find((item) => item.id === id);
@@ -509,6 +517,7 @@ function policyOp(task: TaskRow, store: FolioStore): Extract<WorkflowPatchOp, { 
 
 function diffRows(
   previous: TaskStageRow[], futureOrder: Slot[], removed: Set<string>, ambiguous: Set<string>, position: Map<string, number>, runs: Set<string>, ops: WorkflowPatchOp[],
+  prompts: ReadonlyMap<string, PromptTemplateRow>,
 ): Preview["stageDiff"] {
   const updates = new Map<string, StageFieldPatch>();
   for (const op of ops) if (op.op === "update_stage") updates.set(op.stageId, op.fields);
@@ -517,9 +526,8 @@ function diffRows(
     const gone = removed.has(stage.id);
     const nextPosition = position.get(stage.id);
     const nextName = typeof fields?.name === "string" ? fields.name : stage.name;
-    const promptDiff = fields && "prompt_template" in fields && fields.prompt_template !== stage.prompt_template
-      ? { before: stage.prompt_template, after: String(fields.prompt_template) } : null;
-    const other = Boolean(fields && Object.keys(fields).some((key) => key !== "prompt_template" && key !== "default_reject_position"));
+    const promptDiff = migrationPromptDiff(stage, fields, prompts);
+    const other = Boolean(fields && Object.keys(fields).some((key) => key !== "prompt_template" && key !== "shared_prompt_id" && key !== "default_reject_position"));
     const action = ambiguous.has(stage.id) ? "ambiguous" : gone ? "removed" : fields && Object.keys(fields).length ? "updated" : nextPosition != null && nextPosition !== stage.position ? "reordered" : "unchanged";
     return {
       action, configurationChanged: Boolean(promptDiff) || other, otherConfigurationChanged: other, promptDiff,
@@ -584,7 +592,7 @@ function fingerprint(store: FolioStore, task: TaskRow, previous: TaskStageRow[],
   return {
     task: [task.status, task.workflow_state, task.current_stage_id, task.current_run_id, task.closed_at, task.auto_reject_count, task.max_rejects, task.reject_limit_prompt,
       task.archive_agent_on_stage_deliver, task.archive_workspace_on_workflow_complete, task.reuse_stage_agent, task.template_id, task.worktree_enabled],
-    stages: previous.map((stage) => [stage.id, stage.position, stage.status, stage.source_stage_id, ...STAGE_CONFIG_COLUMNS.map((column) => stage[column]), stage.previous_agent_stage_id, stage.carried_workspace_run_id]),
+    stages: previous.map((stage) => [stage.id, stage.position, stage.status, stage.source_stage_id, ...TASK_STAGE_CONFIG_COLUMNS.map((column) => stage[column]), stage.previous_agent_stage_id, stage.carried_workspace_run_id]),
     template: [templateId, templateVersion, templateUpdatedAt, next.map((stage) => [stage.id, stage.position, ...STAGE_CONFIG_COLUMNS.map((column) => stage[column])])],
     links: links.map((link) => [link.id, link.unlock_stage_id, link.target_task_id]),
     project: [project?.default_connection_id ?? null, project?.default_cwd ?? null, project?.worktree_enabled ?? null],

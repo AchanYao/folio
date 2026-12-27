@@ -55,6 +55,9 @@
   .roles-master[data-mobile-view="detail"] .roles-mobile-back { display: flex; margin-bottom: 8px; }
   .roles-mobile-back button { min-height: 44px; }
   .roles-page :is(button, select, input, textarea, summary) { min-height: 44px; }
+  .prompt-templates-page[data-mobile-view="detail"] .templates-page-head :is(.roles-subtitle, .detail-actions) { display: none; }
+  .prompt-templates-page :is(button, a), .prompt-template-dialog button { min-width: 44px; }
+  .prompt-reference-row > a { display: inline-flex; align-items: center; min-height: 44px; }
   .page-head { flex-wrap: wrap; }
   .project-table th:not(:first-child),
   .project-table td:not(:first-child) { white-space: normal; width: auto; text-align: left; }

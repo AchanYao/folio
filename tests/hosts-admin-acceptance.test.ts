@@ -124,6 +124,7 @@ describe("hosts account acceptance", () => {
       "list_task_types", "create_task_type", "update_task_type",
       "get_project_metrics",
       "list_roles", "get_role", "create_role", "update_role", "delete_role",
+      "list_prompt_templates", "get_prompt_template", "create_prompt_template", "update_prompt_template", "delete_prompt_template",
     ].sort());
     const call = async <T>(tool: string, args: Record<string, unknown> = {}) => {
       const { status, body } = await rpc(desk, secret, ++id, "tools/call", { name: tool, arguments: args });

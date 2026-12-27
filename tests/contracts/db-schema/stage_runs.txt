@@ -45,6 +45,9 @@ role_prompt_delivery TEXT
 role_prompt_hash TEXT
 role_version INTEGER
 runtime_interrupted_json TEXT
+shared_prompt_id TEXT
+shared_prompt_name TEXT
+shared_prompt_version INTEGER
 spawn_nonce TEXT
 started_at TEXT NOT NULL
 status TEXT NOT NULL CHECK(status IN ('starting', 'running', 'waiting_human', 'waiting_timer', 'awaiting_delivery', 'delivered', 'rejected', 'error', 'canceled'))

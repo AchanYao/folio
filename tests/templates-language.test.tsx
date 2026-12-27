@@ -86,7 +86,8 @@ it("renders the template list and detail in English and switches the copy in pla
     if (url === "/api/templates") return { templates: [saved, template({ id: "tpl_two", name: "另一个", stages: [saved.stages[0]!, { ...saved.stages[0]!, id: "stg_2", position: 1 }] })] };
     throw new Error(`Unexpected ${url}`);
   });
-  expect(document.querySelector("h2")?.textContent).toBe("Workflow templates");
+  expect(document.querySelector("h2")?.textContent).toBe("Templates");
+  expect(button("Workflows")?.getAttribute("aria-pressed")).toBe("true");
   expect(button("Generate the standard 5-stage workflow")).toBeDefined();
   expect(button("Import template")).toBeDefined();
   expect(button("New template")).toBeDefined();
@@ -100,12 +101,13 @@ it("renders the template list and detail in English and switches the copy in pla
   expect(text()).toContain("Stage name");
   expect(text()).not.toContain("Wait mode");
   await choose("zh-CN");
-  expect(document.querySelector("h2")?.textContent).toBe("流程模板");
+  expect(document.querySelector("h2")?.textContent).toBe("模板");
+  expect(button("流程模板")?.getAttribute("aria-pressed")).toBe("true");
   expect(button("保存模板")).toBeDefined();
   expect(text()).toContain("1 个阶段");
   expect(text()).toContain("阶段名称");
   await choose("en");
-  expect(document.querySelector("h2")?.textContent).toBe("Workflow templates");
+  expect(document.querySelector("h2")?.textContent).toBe("Templates");
 });
 
 it("switches client validation and delay copy without resubmitting", async () => {

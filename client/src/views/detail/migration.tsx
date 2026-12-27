@@ -4,6 +4,8 @@ import type { TaskTemplateMigrationPreview } from "@shared/dto/workflow";
 import { Dialog } from "@/components/ui/dialog";
 import { Disclosure } from "@/components/ui/disclosure";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { sharedPromptLabel } from "@/features/prompt-templates/prompt-api";
 import { notify, usePending } from "@/components/ui/feedback";
 import { api } from "@/lib/api";
 import { errorText, stageKindLabel, stageStatusLabel } from "@/lib/labels";
@@ -114,14 +116,14 @@ export function TemplateMigration({
         title={t("migrateTemplateVersion")}
         description={t("migrationDescription")}
       >
-        {preview?.nextStage ? <p className="note migration-next"><strong>{t("migrationNext")}</strong>{preview.nextStage.name} · {stageKindLabel(preview.nextStage.kind, language)}</p> : null}
+        {preview?.nextStage ? <p className="migration-next break"><strong>{t("migrationNext")}</strong>{preview.nextStage.name} · {stageKindLabel(preview.nextStage.kind, language)}</p> : null}
         <div className="migration-body" tabIndex={preview ? 0 : undefined} aria-label={preview ? t("migrationPreviewDetails") : undefined}>
           {loading ? <p className="tiny" role="status">{t("migrationLoading")}</p> : null}
           {error ? <p className="note bad" role="alert">{display(error, language)}</p> : null}
           {preview ? (
             <div className="stack">
               <div className="chips">
-                <span className="chip">{t(CATEGORY_LABEL[preview.taskCategory])}</span>
+                <Badge tone={preview.taskCategory === "in_progress" ? "primary" : preview.taskCategory === "completed" ? "success" : "neutral"}>{t(CATEGORY_LABEL[preview.taskCategory])}</Badge>
                 <span className="chip">{t(preview.hasChanges ? "migrationHasChanges" : preview.blockingReasons.some((reason) => reason.code !== "migration_no_changes") ? "migrationUnavailable" : "migrationNoChanges")}</span>
                 {!preview.canMigrate && preview.hasChanges ? <span className="chip">{t("migrationUnavailable")}</span> : null}
               </div>
@@ -207,20 +209,26 @@ export function TemplateMigration({
   );
 }
 
-function StagePromptDiff({ before, after }: { before: string; after: string }) {
+type PromptDiff = NonNullable<TaskTemplateMigrationPreview["stageDiff"][number]["promptDiff"]>;
+
+function StagePromptDiff({ before, after, beforeShared, afterShared }: PromptDiff) {
   const t = useTranslator();
-  const prompts = [["migrationPreviousStagePrompt", before], ["migrationUpdatedStagePrompt", after]] as const;
+  const shared = beforeShared || afterShared;
+  const label = (value: PromptDiff["beforeShared"]) => value ? sharedPromptLabel(value, t) : t("stageSharedPromptNone");
+  const prompts = [
+    [shared ? t("migrationSharedPromptBefore", label(beforeShared)) : t("migrationPreviousStagePrompt"), before],
+    [shared ? t("migrationSharedPromptAfter", label(afterShared)) : t("migrationUpdatedStagePrompt"), after],
+  ] as const;
   return (
     <Disclosure className="migration-prompt" summary={t("migrationStagePromptChanged")}>
       <dl className="migration-prompt-values">
-        {prompts.map(([key, value]) => {
-          const label = t(key);
-          return <div key={key}>
+        {prompts.map(([label, value]) => (
+          <div key={label}>
             <dt className="tiny">{label}</dt>
             <dd>{value === "" ? <span className="tiny">{t("migrationEmptyStagePrompt")}</span>
               : <pre tabIndex={0} role="region" aria-label={label}>{value}</pre>}</dd>
-          </div>;
-        })}
+          </div>
+        ))}
       </dl>
     </Disclosure>
   );
