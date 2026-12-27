@@ -794,6 +794,7 @@ describe("Scheduling and Rejections background failure isolation", () => {
           humanBlockHeld: () => false,
           activity: () => undefined,
           captureCachedUsage: () => undefined,
+          prepareLateUsage: () => undefined,
           advanceTurnGeneration: () => undefined,
           forgetRun: () => undefined,
           prepareStageInTx: () => options.prepared,

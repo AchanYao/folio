@@ -27,6 +27,7 @@ export async function performArchiveUnmanagedAgent(input: {
   agentId: string;
   ready(connectionId: string): boolean;
   inspect(connectionId: string, agentId: string): Promise<ObservationAnswer<NormalizedAgent | null>>;
+  onArchived?(connectionId: string, agentId: string, endpointGeneration: number): void;
 }): Promise<ArchiveUnmanagedAgentResult> {
   const { store, bridge, actor, connectionId, agentId } = input;
   if (actor.kind !== "human") {
@@ -61,6 +62,7 @@ export async function performArchiveUnmanagedAgent(input: {
   }
   if (agent.archivedAt !== null) {
     bridge.markAgentArchived(connectionId, agentId, agent.archivedAt, endpointGeneration);
+    input.onArchived?.(connectionId, agentId, endpointGeneration);
     return { ok: true, connectionId, agentId, archivedAt: agent.archivedAt, alreadyArchived: true };
   }
   const execution = classifyExecution(agent);
@@ -87,5 +89,6 @@ export async function performArchiveUnmanagedAgent(input: {
   const archivedAt = result?.archivedAt?.trim();
   if (!archivedAt) throw httpError(502, "paseo_error", "session.archive_failed");
   bridge.markAgentArchived(connectionId, agentId, archivedAt, endpointGeneration);
+  input.onArchived?.(connectionId, agentId, endpointGeneration);
   return { ok: true, connectionId, agentId, archivedAt, alreadyArchived: false };
 }

@@ -44,6 +44,7 @@ export type TaskDispatchHost = {
   stamp(): string;
   knownSecrets(): string[];
   captureCachedUsage(run: StageRunRow): void;
+  prepareLateUsage(run: StageRunRow, status: "delivered" | "rejected"): (() => void) | undefined;
   advanceTurnGeneration(runId: string): void;
   forgetRun(runId: string): void;
   adoptCachedSpawn(runId: string): void;
@@ -79,6 +80,7 @@ type DispatchFollow = {
   completed: { completionId: string } | null;
   closed: boolean;
   splitChildren: SplitChildResult[] | null;
+  lateUsage?: () => void;
 };
 
 export type DispatchOutcome = {
@@ -192,10 +194,14 @@ export class TaskDispatchFlow {
       throw httpError(409, "dispatch_not_last", "workflow.dispatch_not_last");
     }
     assertNoBlockingReviewBrief(store, task.id, stage.id);
-    if (request.action === "route_project_template") return this.prepareRoute(task, stage, run, actor, request, now);
-    if (request.action === "run_direct") return this.prepareDirect(task, stage, run, actor, request, now, autoModels);
-    if (request.action === "complete") return this.prepareComplete(task, stage, run, actor, request, now);
-    return this.prepareSplit(task, stage, run, actor, request, now, autoModels);
+    this.host.captureCachedUsage(run);
+    const lateUsage = this.host.prepareLateUsage(run, "delivered");
+    let prepared: Prepared;
+    if (request.action === "route_project_template") prepared = this.prepareRoute(task, stage, run, actor, request, now);
+    else if (request.action === "run_direct") prepared = this.prepareDirect(task, stage, run, actor, request, now, autoModels);
+    else if (request.action === "complete") prepared = this.prepareComplete(task, stage, run, actor, request, now);
+    else prepared = this.prepareSplit(task, stage, run, actor, request, now, autoModels);
+    return lateUsage ? { ...prepared, follow: { ...prepared.follow, lateUsage } } : prepared;
   }
 
   private prepareRoute(
@@ -252,7 +258,6 @@ export class TaskDispatchFlow {
     const summary = `分发到 ${target.name} / ${template.name}`;
     this.finishRun(task, stage, run, actor, now, summary);
     const materialized = this.materializeNext(store.tasks.getTask(task.id)!, nextStage, target, actor, now, unmet.length > 0);
-    this.retireRun(run.id);
     return {
       action: request.action,
       result: { projectId: target.id, templateId: template.id, nextStageId: nextStage.id },
@@ -331,7 +336,6 @@ export class TaskDispatchFlow {
     this.finishRun(task, stage, run, actor, now, summary);
     const unmet = unmetBlocks(store, task.id);
     const materialized = this.materializeNext(store.tasks.getTask(task.id)!, nextStage, target, actor, now, unmet.length > 0);
-    this.retireRun(run.id);
     return {
       action: request.action,
       result: { projectId: target.id, templateId: null, nextStageId: nextStage.id },
@@ -377,7 +381,6 @@ export class TaskDispatchFlow {
       at: now,
       payload: {},
     });
-    this.retireRun(run.id);
     return {
       action: request.action,
       result: {},
@@ -507,7 +510,6 @@ export class TaskDispatchFlow {
       });
       this.host.activity(task.id, actor, "task_dispatched", redact(`已拆分为 ${created.length} 个子任务，等待人工确认。原因：${request.reason}`, this.host.knownSecrets()), now);
     }
-    this.retireRun(run.id);
     return {
       action: request.action,
       result: { closed: request.closeParent, childTaskIds: childIds },
@@ -597,7 +599,6 @@ export class TaskDispatchFlow {
 
   private finishRun(task: TaskRow, stage: TaskStageRow, run: StageRunRow, actor: WorkflowActor, now: string, summary: string): void {
     const { store } = this;
-    this.host.captureCachedUsage(run);
     store.auth.revokeRunTokens(run.id, now);
     store.runs.updateStageRun(run.id, {
       status: "delivered",
@@ -660,6 +661,8 @@ export class TaskDispatchFlow {
   private async settle(prepared: Prepared, responseFinished?: Promise<boolean>): Promise<DispatchOutcome> {
     const { store, host } = this;
     const follow = prepared.follow;
+    if (!follow.closed) follow.lateUsage?.();
+    this.retireRun(follow.stageRunId);
     publishComment(follow.comment);
     emitFolioEvent({
       type: "stage_delivered",

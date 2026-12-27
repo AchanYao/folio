@@ -34,6 +34,7 @@ import type { StageControlsHost } from "./stage-controls.js";
 import type { TaskContentHost } from "./task-content.js";
 import type { TaskDispatchHost } from "./task-dispatch.js";
 import type { TimersHost } from "./timers.js";
+import { LateUsageSettlement } from "./late-usage-settlement.js";
 
 const SYSTEM: WorkflowActor = { kind: "system", name: "Folio" };
 
@@ -57,6 +58,7 @@ export type Hosts = {
   closure: ClosureHost;
   taskDispatch: TaskDispatchHost;
   timers: TimersHost;
+  lateUsage: LateUsageSettlement;
   eligibility: () => AdmissionEligibility;
 };
 
@@ -73,6 +75,9 @@ export type HostDeps = {
 
 export function buildHosts(deps: HostDeps): Hosts {
   const { store, bridge, observations, core, flows, knownSecrets, archive, resolveProjectModels } = deps;
+  const lateUsage = new LateUsageSettlement({ store, bridge, observations, clock: () => core.now(),
+    stopped: () => core.stopped(), exclusive: (key, fn) => core.exclusive(key, fn) });
+  const prepareLateUsage: DeliveryCommitHost["prepareLateUsage"] = (run, status) => flows().observationsCommit.prepareLateUsage(run, status);
   const activity = (taskId: string, actor: WorkflowActor, kind: string, body: string, at?: string): void => {
     recordActivity(store, taskId, actor, kind, body, at ?? core.stamp());
   };
@@ -104,6 +109,7 @@ export function buildHosts(deps: HostDeps): Hosts {
   });
 
   return {
+    lateUsage,
     // The model-switch collaborator never sees launching or any run-tracking state
     // or any other mutable container. Everything it may do is one of these closures.
     switch: {
@@ -307,6 +313,7 @@ export function buildHosts(deps: HostDeps): Hosts {
       markWaiting: (task, links, stageId) => markWaiting(store, task, links, core.stamp(), stageId),
       humanBlockHeld: (task) => humanBlockHeld(store, task),
       captureCachedUsage: (run) => flows().observationsCommit.captureCachedUsage(run),
+      prepareLateUsage,
       forgetRun: (runId) => core.forgetRun(runId),
       advanceTurnGeneration: (runId) => core.advanceTurnGeneration(runId),
       activity: (taskId, actor, kind, body) => activity(taskId, actor, kind, body),
@@ -347,6 +354,7 @@ export function buildHosts(deps: HostDeps): Hosts {
       humanBlockHeld: (task) => humanBlockHeld(store, task),
       activity: (taskId, actor, kind, body, at) => activity(taskId, actor, kind, body, at),
       captureCachedUsage: (run) => flows().observationsCommit.captureCachedUsage(run),
+      prepareLateUsage,
       advanceTurnGeneration: (runId) => core.advanceTurnGeneration(runId),
       forgetRun: (runId) => core.forgetRun(runId),
       prepareStageInTx: (taskId, stageId, actor, options) => flows().scheduling.prepareStageInTx(taskId, stageId, actor, options),
@@ -380,6 +388,7 @@ export function buildHosts(deps: HostDeps): Hosts {
       stamp: () => core.stamp(),
       knownSecrets: () => knownSecrets(),
       captureCachedUsage: (run) => flows().observationsCommit.captureCachedUsage(run),
+      prepareLateUsage,
       advanceTurnGeneration: (runId) => core.advanceTurnGeneration(runId),
       forgetRun: (runId) => core.forgetRun(runId),
       adoptCachedSpawn: (runId) => flows().creation.adoptCachedSpawn(runId),

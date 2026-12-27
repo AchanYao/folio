@@ -82,6 +82,7 @@ export type AttachContext = {
   liveServerId?(connectionId: string): string | null;
   exclusive?<T>(keys: readonly string[], fn: () => Promise<T>): Promise<T>;
   primeAndFollowRunning?(connectionId: string, agent: NormalizedAgent, runId: string, follow?: boolean): void;
+  onBind?(connectionId: string, agentId: string, endpointGeneration: number): void;
   advanceAfterDeliveryInTx?(
     task: TaskRow,
     run: StageRunRow,
@@ -625,6 +626,7 @@ async function finalizeAttach(
   endpointGeneration: number,
   agent: NormalizedAgent,
 ): Promise<AttachSessionResult> {
+  ctx.onBind?.(connectionId, agent.id, endpointGeneration);
   if (committed.adoptedRunning) {
     ctx.primeAndFollowRunning?.(connectionId, agent, committed.runId, committed.followAdopted);
   }

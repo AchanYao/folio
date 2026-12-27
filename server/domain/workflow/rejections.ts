@@ -39,6 +39,7 @@ export type RejectionsHost = {
   humanBlockHeld(task: TaskRow): boolean;
   activity(taskId: string, actor: WorkflowActor, kind: string, body: string, at?: string): void;
   captureCachedUsage(run: StageRunRow): void;
+  prepareLateUsage(run: StageRunRow, status: "delivered" | "rejected"): (() => void) | undefined;
   advanceTurnGeneration(runId: string): void;
   forgetRun(runId: string): void;
   prepareStageInTx(taskId: string, stageId: string, actor: WorkflowActor, options?: { rejectionJson?: string; isContinuation?: boolean }): StageMaterial | null;
@@ -69,6 +70,7 @@ export type PreparedRejectFollowUp = {
   comment: CommentRow;
   rejectedRunId: string | null;
   prepared: StageMaterial | null;
+  lateUsage?: () => void;
 };
 
 type RejectTxResult = {
@@ -76,6 +78,7 @@ type RejectTxResult = {
   comment: CommentRow;
   rejectedRunId: string | null;
   prepared: StageMaterial | null;
+  lateUsage?: () => void;
 };
 
 export class Rejections {
@@ -197,8 +200,10 @@ export class Rejections {
       };
       store.workflow.cancelActiveStageWaits(taskId, now);
       store.reviewBriefs.supersedeLiveBriefsForStages(taskId, resetStageIds, now, actor.name);
+      let lateUsage: (() => void) | undefined;
       if (openRun) {
         this.host.captureCachedUsage(openRun);
+        lateUsage = this.host.prepareLateUsage(openRun, "rejected");
         store.auth.revokeRunTokens(openRun.id, now);
         store.runs.updateStageRun(openRun.id, {
           status: "rejected",
@@ -237,7 +242,13 @@ export class Rejections {
         isContinuation: false,
       });
       reconcileInboxNotificationTasks(store, [taskId], { includeDependents: reopening, now });
-      return { kind: "rejected" as const, comment, rejectedRunId: openRun?.id ?? null, prepared };
+      return {
+        kind: "rejected" as const,
+        comment,
+        rejectedRunId: openRun?.id ?? null,
+        prepared,
+        ...(lateUsage ? { lateUsage } : {}),
+      };
     });
     return {
       kind: outcome.kind,
@@ -245,10 +256,12 @@ export class Rejections {
       comment: outcome.comment,
       rejectedRunId: outcome.rejectedRunId,
       prepared: outcome.prepared,
+      ...(outcome.lateUsage ? { lateUsage: outcome.lateUsage } : {}),
     };
   }
 
   settleReject(follow: PreparedRejectFollowUp): void {
+    if (follow.kind === "rejected") follow.lateUsage?.();
     publishComment(follow.comment);
     if (follow.rejectedRunId) this.host.forgetRun(follow.rejectedRunId);
     this.settleBackground(follow.projectId, follow.kind === "rejected" ? follow.prepared : null);
@@ -341,6 +354,8 @@ export class Rejections {
         scope: "stage" as const,
         scope_stage_id: freshStage.id,
       };
+      this.host.captureCachedUsage(freshRun);
+      const lateUsage = this.host.prepareLateUsage(freshRun, "rejected");
       store.auth.revokeRunTokens(freshRun.id, now);
       store.runs.updateStageRun(freshRun.id, {
         status: "rejected",
@@ -376,8 +391,9 @@ export class Rejections {
         isContinuation: false,
       });
       reconcileInboxNotificationTasks(store, [task.id], { now });
-      return { kind: "rejected" as const, comment, prepared };
+      return { kind: "rejected" as const, comment, prepared, ...(lateUsage ? { lateUsage } : {}) };
     });
+    if (outcome.kind === "rejected") outcome.lateUsage?.();
     publishComment(outcome.comment);
     this.host.forgetRun(run.id);
     this.settleBackground(task.project_id, outcome.kind === "rejected" ? outcome.prepared : null);

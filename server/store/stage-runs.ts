@@ -555,6 +555,18 @@ export class StageRunsStore {
     return this.db.prepare(`SELECT * FROM stage_runs WHERE status IN (${marks})`).all(...statuses) as StageRunRow[];
   }
 
+  updateStageRunUsage(id: string, usage: string, updatedAt: string): void {
+    this.db.prepare("UPDATE stage_runs SET usage_json = ? WHERE id = ? AND updated_at = ?").run(usage, id, updatedAt);
+  }
+
+  hasOtherOpenRunForAgent(runId: string, connectionId: string, endpointGeneration: number, agentId: string): boolean {
+    const find = this.db.prepare(`SELECT 1 FROM stage_runs
+      WHERE connection_id = ? AND paseo_endpoint_generation IS ? AND paseo_agent_id = ? AND id <> ?
+        AND status IN ('starting', 'running', 'waiting_human', 'waiting_timer', 'awaiting_delivery') LIMIT 1`);
+    return find.get(connectionId, endpointGeneration, agentId, runId) !== undefined
+      || (endpointGeneration === 0 && find.get(connectionId, null, agentId, runId) !== undefined);
+  }
+
   listDeliveredRunsPendingBackfill(connectionId: string, spawnNonces?: readonly string[]): StageRunRow[] {
     const baseSql = `SELECT * FROM stage_runs
       WHERE connection_id = ?

@@ -18,6 +18,7 @@ import { readLiveAgentActivityPreview, type LiveActivitySessionHandle } from "./
 import { readLiveTimeoutDiagnosticSnapshot } from "./timeout-diagnostics.js";
 import type { StageTimeoutDiagnosticResponseDto } from "@shared/stage-timeout.js";
 import type { CatalogProject, CreateAgentOptions, CreatedAgent, CreationInspectResult, MessageDeliveryCheckOptions, PaseoCatalog, PaseoPort, PromptTurn, ProviderSwitchCall, SetupHistoryListing, SetWorkspaceLabelResult, SetWorkspaceTitleResult, SwitchAgentModelOptions, SwitchAgentProviderOptions, TimelineExcerpt, WaitReceipt, WorkflowConnectionState, WorkspaceLabelsInspection, WorkspaceLabelSpec, WorkspaceTitleInspection } from "../domain/ports/paseo.js";
+import type { SettledTurnIdentity, SettledTurnUsageProof } from "../domain/ports/paseo.js";
 import type { ConnectionRuntimeView } from "./bridge-types.js";
 import { ownsFast } from "../domain/ports/paseo-fast.js";
 import { beforeFastSend, resolveCandidateFast, fastOwnership, fastPatch, switchFastOptions, throwUnsentFast, type FastOptions } from "./fast-option.js";
@@ -500,6 +501,7 @@ export class PaseoBridge implements PaseoPort {
   }
 
   inspectClosedTurn(connectionId: string, snapshot: NormalizedAgent, endpointGeneration: number) { return this.requireLiveEndpoint(connectionId, endpointGeneration).inspectClosedTurn(snapshot.id, snapshot); }
+  verifySettledTurnUsage(connectionId: string, snapshot: NormalizedAgent, identity: SettledTurnIdentity, endpointGeneration: number): Promise<SettledTurnUsageProof> { return this.requireLiveEndpoint(connectionId, endpointGeneration).verifySettledTurnUsage(snapshot.id, snapshot, identity); }
   async wait(connectionId: string, agentId: string, timeoutMs: number): Promise<WaitReceipt> {
     const session = this.requireLive(connectionId);
     return session.waitForFinish(agentId, timeoutMs);

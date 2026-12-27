@@ -13,11 +13,11 @@ import { spawnWorkspaceBinding } from "../workflow-archive.js";
 import type { WorkflowObservations } from "../workflow-observations.js";
 import { sameEndpoint } from "../ports/paseo-helpers.js";
 import type { ClosedTurnInspection, ObservationTarget, ObservationTicket, WaitReceipt, WorkflowObservation, WorkflowPaseoPort } from "../ports/paseo.js";
-import { reuseMessageId } from "./agent-reuse.js";
 import type { CreationFlow } from "./creation.js";
 import { classifyInterruptedTurn } from "./interrupted-tools.js";
+import type { LateUsageSettlement } from "./late-usage-settlement.js";
 import type { ModelSwitchFlow } from "./model-switch-flow.js";
-import { parseHistory, parsePendingSwitch, type ReuseBaseline } from "./model-switch-state.js";
+import { parseHistory, parsePendingSwitch, reuseMessageId, type ReuseBaseline } from "./model-switch-state.js";
 import {
   buildInterruptedAlert,
   consumeAgentErrorNote,
@@ -65,6 +65,7 @@ export type ObservationsCommitDeps = {
   observations: WorkflowObservations;
   modelSwitch: ModelSwitchFlow;
   creation: CreationFlow;
+  lateUsage: LateUsageSettlement;
   waitTimeoutMs: number;
   directoryRetryMs: number;
   host: ObservationsCommitHost;
@@ -122,6 +123,7 @@ export class ObservationsCommit {
       case "connection": {
         const { connectionId, generation, state } = event;
         if (state.ready && !observations.currentConnection(connectionId, generation)) return;
+        this.deps.lateUsage.onConnection(connectionId, generation, state.ready);
         for (const run of store.runs.listStageRunsByStatus(["starting", "running", "awaiting_delivery", "waiting_human"])) {
           if (run.connection_id !== connectionId) continue;
           if (state.ready) {
@@ -266,10 +268,14 @@ export class ObservationsCommit {
     if (snapshot?.lastUsage) this.captureUsage(run, snapshot.lastUsage, snapshot.updatedAt, snapshot.usageScopeKey ?? null);
   }
 
+  prepareLateUsage(run: StageRunRow, status: "delivered" | "rejected") {
+    return this.deps.lateUsage.prepare(run, status, this.agentNotes.get(`${run.connection_id}:${run.paseo_agent_id}`), this.watches.get(run.id)?.turnId);
+  }
+
   private async commitWait({ ticket, serial, answer }: Extract<WorkflowObservation, { kind: "wait" }>): Promise<void> {
     const { observations, host } = this.deps;
     const run = this.observedRun(ticket.runId);
-    if (!run) return;
+    if (!run) { if (answer.ok && answer.value.lastUsage) this.deps.lateUsage.onWaitHint(ticket, answer.value.lastUsage); return; }
     // Cumulative counters belong to the session binding, not to the check
     // sequence or to the prompt that happened to end. Execution still needs both.
     if (answer.ok && answer.value.lastUsage && this.matchesSessionBinding(run, ticket)
@@ -320,7 +326,7 @@ export class ObservationsCommit {
     await host.exclusive(ticket.runId, async () => {
       if (host.stopped()) return;
       const run = this.observedRun(ticket.runId);
-      if (!run) return;
+      if (!run) { if (answer.ok) this.deps.lateUsage.onCheck(ticket, answer.value); return; }
       if (answer.ok && answer.value?.id === ticket.agentId && answer.value.lastUsage && this.matchesSessionBinding(run, ticket)
         && observations.currentConnection(ticket.connectionId, ticket.generation)) {
         this.captureUsage(run, answer.value.lastUsage, answer.value.updatedAt, answer.value.usageScopeKey ?? null);
@@ -570,7 +576,8 @@ export class ObservationsCommit {
   }
 
   private onAgents(connectionId: string, generation: number, agents: NormalizedAgent[], first: boolean): void {
-    const { store, observations, creation } = this.deps;
+    const { store, observations, creation, lateUsage } = this.deps;
+    if (lateUsage.hasPendingForConnection(connectionId)) lateUsage.onDirectoryAgents(connectionId, generation, agents);
     creation.claimDirectoryStarts(connectionId, agents);
     const openRuns = store.runs.listOpenCurrentRunsForConnection(connectionId);
     if (openRuns.length === 0) return;

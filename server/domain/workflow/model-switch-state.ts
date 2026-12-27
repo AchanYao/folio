@@ -24,6 +24,8 @@ export type ReuseBaseline = {
   messageId?: string;
 };
 
+export const reuseMessageId = (runId: string, nonce: string) => `reuse:${runId}:${nonce}`;
+
 export type PendingSwitch = {
   nonce: string;
   targetCandidateIndex: number;

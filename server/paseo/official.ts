@@ -11,6 +11,7 @@ import {
   type FinalActivity, type FastCapability, type HistoryAgentRecord,
   type MessageDeliveryCheck, type MessageDeliveryCheckOptions, type PaseoCatalog,
   type PromptTurn, type ProviderSwitchCall, type SetWorkspaceLabelResult, type SetWorkspaceTitleResult,
+  type SettledTurnIdentity, type SettledTurnUsageProof,
   type SwitchAgentModelOptions, type SwitchAgentProviderOptions,
   type TimelineExcerpt, type TimelineMessage, type WaitReceipt,
   type WorkspaceLabelsInspection, type WorkspaceLabelSpec, type WorkspaceTitleInspection,
@@ -26,6 +27,7 @@ import { updateDaemonAgentLabels } from "./agent-labels.js";
 import { inspectAgentMessageDelivery } from "./message-delivery.js";
 import { mergePreservedAgentMetadata, normalizeAgent, type RawAgentProject, type RawAgentSnapshot } from "./normalize.js";
 import { conversationMessages, inspectClosedTurnTail, takeConversationExcerpt, type TimelineExcerptLimits } from "./history-excerpt.js";
+import { verifySettledTurnUsage } from "./settled-turn-usage.js";
 import { readTimelineForTimeoutDiagnostic, type TimeoutDiagnosticTimelineProjection } from "./timeout-diagnostics.js";
 import { createDaemonSchedule, daemonScheduleLogs, deleteDaemonSchedule, inspectDaemonSchedule, listDaemonSchedules, pauseDaemonSchedule, resumeDaemonSchedule, runDaemonScheduleOnce, updateDaemonSchedule, type ScheduleCreateInput, type ScheduleRecordRaw, type ScheduleRunOnceResult, type ScheduleRunRaw, type ScheduleUpdateInput } from "./schedule-session.js";
 
@@ -60,6 +62,7 @@ export type DeskSession = FastSession & {
   refreshAgent(agentId: string): Promise<NormalizedAgent | null>;
   openingPrompt(agentId: string, snapshot: NormalizedAgent): Promise<{ messageId: string | null } | null>;
   inspectClosedTurn(agentId: string, snapshot: NormalizedAgent): Promise<ClosedTurnInspection>;
+  verifySettledTurnUsage(agentId: string, snapshot: NormalizedAgent, identity: SettledTurnIdentity): Promise<SettledTurnUsageProof>;
   matchPromptTurn(agentId: string, messageId: string, expected: PromptTurn): Promise<string | null>;
   send(agentId: string, text: string, options: { messageId: string; activeTurnBehavior: "steer" | "interrupt" | "queue" }): Promise<void>;
   inspectMessageDelivery?(agentId: string, options: MessageDeliveryCheckOptions): Promise<MessageDeliveryCheck>;
@@ -458,6 +461,7 @@ export class OfficialSession implements DeskSession {
   }
 
   inspectClosedTurn(agentId: string, snapshot: NormalizedAgent): Promise<ClosedTurnInspection> { return inspectClosedTurnTail(this.client.agents.ref(agentId).timeline, agentId, snapshot); }
+  verifySettledTurnUsage(agentId: string, snapshot: NormalizedAgent, identity: SettledTurnIdentity): Promise<SettledTurnUsageProof> { return verifySettledTurnUsage(this.client.agents.ref(agentId).timeline, agentId, snapshot, identity); }
   readTimeoutDiagnosticTimeline(agentId: string): Promise<TimeoutDiagnosticTimelineProjection | null> { return readTimelineForTimeoutDiagnostic(this.client.agents.ref(agentId).timeline, agentId); }
 
   async matchPromptTurn(agentId: string, messageId: string, expected: PromptTurn): Promise<string | null> {

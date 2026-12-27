@@ -481,6 +481,7 @@ describe("four-layer collection", () => {
       matchPromptTurn: async () => null,
       openingPrompt: async () => null,
       inspectClosedTurn: async () => ({ kind: "finished", lastMessage: null }),
+      verifySettledTurnUsage: async () => ({ kind: "inconclusive" }),
     };
     const observations = new WorkflowObservations(port, () => undefined, { onReconnect: () => observability.paseoReconnected() });
     try {

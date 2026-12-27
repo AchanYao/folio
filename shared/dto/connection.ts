@@ -118,6 +118,10 @@ export type NormalizedAgent = {
   background: boolean;
   /** Number of awaited subagents or background work items keeping this session active while idle/closed. */
   waitingOn?: number;
+  /** Last admitted user-message timestamp; omitted when the host snapshot did not carry it. */
+  lastUserMessageAt?: string | null;
+  /** A queued next turn is waiting; omitted when the host snapshot did not carry it. */
+  nextTurnPending?: boolean;
   workspaceId: string | null;
   /** Omitted by legacy snapshots. Do not retain the provider's persistence handle. */
   resumable?: boolean;

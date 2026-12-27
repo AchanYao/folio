@@ -35,7 +35,8 @@ export class WorkflowArchive {
   private readonly pendingAgents = new Map<string, Promise<boolean>>();
   private readonly interruptWrites = new Set<() => void>();
 
-  constructor(private store: FolioStore, private bridge: WorkflowArchivePaseoPort, private stamp: () => string) {}
+  constructor(private store: FolioStore, private bridge: WorkflowArchivePaseoPort, private stamp: () => string,
+    private onAgentArchived?: (connectionId: string, agentId: string, endpointGeneration: number) => void) {}
 
   hasPendingAgentArchive(runId: string): boolean {
     return this.pendingAgents.has(runId);
@@ -170,6 +171,7 @@ export class WorkflowArchive {
       return await this.archiveOnce(scope, name, async () => {
         const result = await this.bridge.archiveAgent(connectionId, agentId, generation);
         if (!result.archivedAt?.trim()) throw new ArchiveSkip("Paseo 未确认此 Agent 已归档");
+        this.onAgentArchived?.(connectionId, agentId, generation);
         this.activity(scope, "paseo_agent_archived", `Paseo 已确认 ${name} 已归档。`, agentArchiveActivityId(delivered.id));
       });
     } catch (error) {
@@ -244,6 +246,7 @@ export class WorkflowArchive {
           if (result.error === `Workspace not found: ${workspaceId}`) throw new ArchiveSkip("Paseo 中找不到此 Workspace");
           if (result.error) throw new Error(result.error);
           if (!result.archivedAt?.trim() || result.workspaceId !== workspaceId) throw new ArchiveSkip("Paseo 未确认此 Workspace 已归档");
+          for (const agent of agents) if (agent.workspaceId === workspaceId) this.onAgentArchived?.(connectionId, agent.id, generation);
           this.activity(scope, "paseo_workspace_archived", `Paseo 已确认 ${name} 已归档。`);
         });
       } catch (error) {

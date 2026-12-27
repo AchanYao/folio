@@ -6,6 +6,8 @@ import type {
   ObservationTarget,
   ObservationTicket,
   PromptTurn,
+  SettledTurnIdentity,
+  SettledTurnUsageProof,
   WaitReceipt,
   WorkflowConnectionState,
   WorkflowObservation,
@@ -106,6 +108,11 @@ export class WorkflowObservations {
     return !this.closed && this.ready(connectionId) && this.link(connectionId).generation === generation;
   }
 
+  observedConnectionCurrent(connectionId: string, generation: number): boolean {
+    const link = this.link(connectionId);
+    return !this.closed && link.ready && link.generation === generation;
+  }
+
   current(ticket: ObservationTicket): boolean {
     return this.currentConnection(ticket.connectionId, ticket.generation)
       && (this.checks.get(ticket.runId)?.ticket.check ?? 0) === ticket.check;
@@ -176,6 +183,10 @@ export class WorkflowObservations {
 
   async inspectClosedTurn(connectionId: string, snapshot: NormalizedAgent, endpointGeneration: number): Promise<ObservationAnswer<ClosedTurnInspection>> {
     return this.readCurrent(connectionId, () => this.bridge.inspectClosedTurn(connectionId, snapshot, endpointGeneration));
+  }
+
+  verifySettledTurnUsage(connectionId: string, snapshot: NormalizedAgent, identity: SettledTurnIdentity, endpointGeneration: number): Promise<ObservationAnswer<SettledTurnUsageProof>> {
+    return this.readCurrent(connectionId, () => this.bridge.verifySettledTurnUsage(connectionId, snapshot, identity, endpointGeneration));
   }
 
   private async readCurrent<T>(connectionId: string, call: () => Promise<T>): Promise<ObservationAnswer<T>> {

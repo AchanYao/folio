@@ -712,6 +712,7 @@ describe("TaskDispatchFlow background fault isolation", () => {
         stamp: () => "2026-12-24T00:00:00.000Z",
         knownSecrets: () => [],
         captureCachedUsage: () => undefined,
+        prepareLateUsage: () => undefined,
         advanceTurnGeneration: () => undefined,
         forgetRun: () => undefined,
         adoptCachedSpawn: () => undefined,

@@ -153,6 +153,12 @@ export type WorkflowObservation =
 export type PromptTurn = { kind: "active"; turnId: string }
   | { kind: "observed"; previousTurnId: string | null; snapshot: NormalizedAgent };
 
+export type SettledTurnIdentity = { kind: "turn"; turnId: string }
+  | { kind: "reuse_message"; messageId: string; previousTurnId: string | null }
+  | { kind: "single_initial_turn" };
+
+export type SettledTurnUsageProof = { kind: "verified" } | { kind: "inconclusive" } | { kind: "invalidated" };
+
 export type TimelineMessage = {
   role: "user" | "assistant";
   text: string;
@@ -327,6 +333,7 @@ export type WorkflowObservationPaseoPort = {
   matchPromptTurn(connectionId: string, agentId: string, messageId: string, expected: PromptTurn, endpointGeneration: number): Promise<string | null>;
   openingPrompt(connectionId: string, snapshot: NormalizedAgent, endpointGeneration: number): Promise<{ messageId: string | null } | null>;
   inspectClosedTurn(connectionId: string, snapshot: NormalizedAgent, endpointGeneration: number): Promise<ClosedTurnInspection>;
+  verifySettledTurnUsage(connectionId: string, snapshot: NormalizedAgent, identity: SettledTurnIdentity, endpointGeneration: number): Promise<SettledTurnUsageProof>;
 };
 
 /** Methods WorkflowEngine actually calls, including the slices it passes through. */

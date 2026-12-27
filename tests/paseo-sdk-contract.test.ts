@@ -265,6 +265,33 @@ describe("locked Paseo SDK wire contract", () => {
     }
   });
 
+  it.each(["same turn", "new turn", "drift"] as const)("checks late counters through the locked timeline wire (%s)", async (kind) => {
+    const id = "agt_contract";
+    const timestamp = "2026-11-25T00:00:00.000Z";
+    const usage = { inputTokens: 100, cachedInputTokens: 20, outputTokens: 6, totalCostUsd: 0, contextWindowUsedTokens: 70 };
+    const agent = { ...agentSnapshot(), id, status: "idle", activeTurn: null, lastUserMessageAt: timestamp,
+      updatedAt: timestamp, nextTurnPending: false, usageScopeKey: "scope", lastUsage: usage } as const;
+    const daemon = await host(true, undefined, () => ({ agent, project: null, error: null }), {
+      agent: kind === "drift" ? { ...agent, lastUsage: { ...usage, cachedInputTokens: 21 } } : agent,
+      entries: [{ provider: "omp", timestamp, seqStart: 1, seqEnd: 1, sourceSeqRanges: [{ startSeq: 1, endSeq: 1 }],
+        collapsed: ["identity"], turnId: kind === "new turn" ? "next" : "original", item: { type: "user_message", text: "test" } }],
+    });
+    const session = open(daemon.url);
+    try {
+      await session.connect();
+      const snapshot = await session.refreshAgent(id);
+      expect(snapshot).toMatchObject({ lastUserMessageAt: timestamp, nextTurnPending: false, usageScopeKey: "scope", lastUsage: usage });
+      await expect(session.verifySettledTurnUsage(id, snapshot!, { kind: "turn", turnId: "original" })).resolves.toEqual({
+        kind: kind === "same turn" ? "verified" : kind === "new turn" ? "invalidated" : "inconclusive",
+      });
+      expect(FetchAgentTimelineRequestMessageSchema.parse(message(daemon.inbound, "fetch_agent_timeline_request")))
+        .toMatchObject({ agentId: id, direction: "tail", limit: 32, wholeTurns: true });
+    } finally {
+      await session.close();
+      await daemon.close();
+    }
+  });
+
   it.each(["matched", "unrelated", "rejected-start", "changed-turn", "archived"] as const)("correlates a submitted prompt with the live turn (%s)", async (kind) => {
     const messageId = "reuse:run_contract:nonce";
     const timestamp = "2026-11-25T00:00:00.000Z";

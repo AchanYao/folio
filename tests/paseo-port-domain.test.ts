@@ -63,6 +63,7 @@ function observationPort(ready = false): WorkflowObservationPaseoPort & {
     matchPromptTurn: async () => null,
     openingPrompt: async () => null,
     inspectClosedTurn: async () => ({ kind: "finished", lastMessage: null }),
+    verifySettledTurnUsage: async () => ({ kind: "inconclusive" }),
   };
   return port;
 }

@@ -553,6 +553,7 @@ describe("DeliveryCommit background settlement", () => {
         markWaiting: () => undefined,
         humanBlockHeld: () => false,
         captureCachedUsage: () => undefined,
+        prepareLateUsage: () => undefined,
         forgetRun: () => undefined,
         advanceTurnGeneration: () => undefined,
         activity: () => undefined,
@@ -601,5 +602,50 @@ describe("DeliveryCommit background settlement", () => {
     unexpected.commit.settle(unexpected.follow);
     await unexpected.settled();
     expect(unexpected.calls).toEqual(["launch", "archive", "due", "rejected:boom"]);
+  });
+
+  it("drops a prepared late-usage callback when the delivery transaction rolls back", () => {
+    let prepared = 0;
+    let invoked = 0;
+    const task = { id: "task_1", project_id: "project_1", current_run_id: "run_1", status: "in_progress", workflow_state: "running" };
+    const run = { id: "run_1", task_id: "task_1", status: "awaiting_delivery" };
+    const commit = new DeliveryCommit({
+      store: {
+        tasks: { getTask: () => task },
+        runs: {
+          getStageRun: () => run,
+          updateStageRun: () => {
+            throw new Error("rollback");
+          },
+        },
+        transaction: <T>(fn: () => T) => fn(),
+      },
+      archive: { enqueue: () => undefined },
+      creation: { adoptCachedSpawn: () => undefined },
+      host: {
+        stamp: () => "2026-12-19T00:00:00.000Z",
+        assertCanDeliver: () => undefined,
+        captureCachedUsage: () => undefined,
+        prepareLateUsage: () => {
+          prepared += 1;
+          return () => {
+            invoked += 1;
+          };
+        },
+      },
+    } as unknown as DeliveryCommitDeps);
+    expect(() => commit.commit(
+      task as never,
+      run as never,
+      { id: "stage_1", name: "实现" } as never,
+      { id: "stage_2" } as never,
+      true,
+      { kind: "human", name: "Owner" },
+      "done",
+      "",
+      { bypassReviewBriefGate: true },
+    )).toThrow("rollback");
+    expect(prepared).toBe(1);
+    expect(invoked).toBe(0);
   });
 });

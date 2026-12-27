@@ -44,6 +44,8 @@ export type RawAgentSnapshot = {
   background?: boolean;
   backgroundWork?: { count?: number | null; runningCount?: number | null } | null;
   waitingOn?: number | null;
+  lastUserMessageAt?: string | null;
+  nextTurnPending?: boolean;
   workspaceId?: string | null;
   persistence?: { sessionId?: string } | null;
   providerUnavailable?: boolean;
@@ -168,6 +170,8 @@ export function normalizeAgent(raw: RawAgentSnapshot, project?: RawAgentProject 
     updatedAt: raw.updatedAt ?? new Date(0).toISOString(),
     background: Boolean(raw.background),
     waitingOn: normalizedWaitingOn(raw),
+    ...(raw.lastUserMessageAt === undefined ? {} : { lastUserMessageAt: raw.lastUserMessageAt }),
+    ...(raw.nextTurnPending === undefined ? {} : { nextTurnPending: raw.nextTurnPending }),
     workspaceId: raw.workspaceId ?? null,
     ...(lastUsage ? { lastUsage } : {}),
     ...(usageScopeKey ? { usageScopeKey } : {}),

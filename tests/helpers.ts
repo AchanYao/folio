@@ -18,6 +18,7 @@ import { extractRawTimeoutDiagnosticTimeline, type RawTimeoutDiagnosticTimelineI
 import { matchDeliveryCandidate } from "../server/paseo/message-delivery.js";
 import type { ScheduleCreateInput, ScheduleRecordRaw, ScheduleRunRaw, ScheduleUpdateInput } from "../server/paseo/schedule-session.js";
 import { normalizeNewAgentConfig, splitProviderModel } from "../server/paseo/schedule-session.js";
+import type { SettledTurnIdentity, SettledTurnUsageProof } from "../server/domain/ports/paseo.js";
 
 export class FakeSession implements DeskSession {
   state: { status: string; reason?: string } = { status: "idle" };
@@ -87,6 +88,7 @@ export class FakeSession implements DeskSession {
   /** Scripted tail inspections for resumable closed turns. Empty falls back to `closedTurn`. */
   closedTurns: Array<ClosedTurnInspection | Error> = [];
   closedTurn: ClosedTurnInspection = { kind: "finished", lastMessage: null };
+  async verifySettledTurnUsage(_agentId: string, _agent: NormalizedAgent, _identity: SettledTurnIdentity): Promise<SettledTurnUsageProof> { return { kind: "inconclusive" }; }
   /** Recent chat lines the host would hand to the next provider. Folio must not copy them into the continuation. */
   transcript: string[] = [];
   providerHandoff: { agentId: string; included: string[]; text: string } | null = null;

@@ -50,8 +50,6 @@ import { TaskContent } from "./task-content.js";
 import { TaskDispatchFlow } from "./task-dispatch.js";
 import { Timers } from "./timers.js";
 
-const TIMER: WorkflowActor = { kind: "system", name: "定时器" };
-
 // WorkflowEngine is a facade. It owns the process-local coordination every
 // collaborator shares (launch lock, turn generation, per-run chain, startup
 // reconcile, ready-task list) and the request-shaped entry points. Everything a
@@ -84,7 +82,7 @@ export class WorkflowEngine {
     options?: { now?: () => Date; timerPollMs?: number; connectionGraceMs?: number; directoryRetryMs?: number; missingStartRetries?: number; createConfirmDelaysMs?: number[]; demo?: boolean; onPaseoReconnect?: () => void },
   ) {
     this.clock = options?.now ?? (() => new Date());
-    this.archive = new WorkflowArchive(store, bridge, () => this.stamp());
+    this.archive = new WorkflowArchive(store, bridge, () => this.stamp(), (cid, aid, gen) => this.hosts.lateUsage.invalidateAgent(cid, aid, gen));
     const directoryRetryMs = options?.directoryRetryMs ?? 25;
     this.directoryRetryMs = directoryRetryMs;
     this.observations = new WorkflowObservations(
@@ -114,6 +112,7 @@ export class WorkflowEngine {
       store,
       bridge,
       observations: this.observations,
+      lateUsage: this.hosts.lateUsage,
       stamp: () => this.stamp(),
       directoryRetryMs,
       host: this.hosts.reuse,
@@ -134,6 +133,7 @@ export class WorkflowEngine {
       observations: this.observations,
       modelSwitch: this.flows.modelSwitch,
       creation: this.flows.creation,
+      lateUsage: this.hosts.lateUsage,
       waitTimeoutMs: this.waitTimeoutMs,
       directoryRetryMs,
       host: this.hosts.observations,
@@ -216,7 +216,7 @@ export class WorkflowEngine {
       flushReadyWaits: (options?: { deferRemote?: boolean }) => this.flushReadyWaits(options),
       wakeUnlockedAndDrain: (sourceTaskId, projectId, options) => this.wakeUnlockedAndDrain(sourceTaskId, projectId, options),
       deliverDueDelay: (taskId, runId, responseFinished, batchSeq) =>
-        this.deliverStage(taskId, runId, TIMER, { summary: "定时等待已到期", responseFinished, batchSeq }),
+        this.deliverStage(taskId, runId, { kind: "system", name: "定时器" }, { summary: "定时等待已到期", responseFinished, batchSeq }),
       startWorkflow: (taskId, actor, options) => this.startWorkflow(taskId, actor, options),
     };
   }
@@ -240,6 +240,7 @@ export class WorkflowEngine {
     this.unsubServerId?.();
     this.unsubServerId = null;
     this.observations.close();
+    this.hosts.lateUsage.close();
     this.deferredTokens.clear();
     this.archive.close();
     this.missingStartProbes.clear();
@@ -467,10 +468,9 @@ export class WorkflowEngine {
   async archiveUnmanagedAgent(connectionId: string, agentId: string, actor: WorkflowActor): Promise<ArchiveUnmanagedAgentResult> {
     if (actor.kind !== "human") throw httpError(403, "forbidden", "session.archive_human_only");
     const lockKey = attachAgentLockKey(this.store, (id) => this.bridge.liveServerId(id), connectionId, agentId);
-    return this.exclusive(lockKey, () => performArchiveUnmanagedAgent({
-      store: this.store, bridge: this.bridge, actor, connectionId, agentId,
+    return this.exclusive(lockKey, () => performArchiveUnmanagedAgent({ store: this.store, bridge: this.bridge, actor, connectionId, agentId,
       ready: (id) => this.observations.ready(id), inspect: (id, target) => this.observations.inspect(id, target),
-    }));
+      onArchived: (cid, aid, gen) => this.hosts.lateUsage.invalidateAgent(cid, aid, gen) }));
   }
 
   private exclusiveKeys<T>(keys: readonly string[], fn: () => Promise<T>, index = 0): Promise<T> {
@@ -485,6 +485,7 @@ export class WorkflowEngine {
       primeAndFollowRunning: (cid, agent, runId, follow = true) => { this.flows.observationsCommit.primeAttachedAgent(cid, agent, 0); if (follow) this.flows.observationsCommit.followCreated(runId); else this.flows.observationsCommit.verifyAttachedWaiting(runId); },
       advanceAfterDeliveryInTx: (t, r, s, a, sum, na, now) => this.flows.delivery.advanceAfterDeliveryInTx(t, r, s, a, sum, na, now),
       settleDelivery: (settlement) => this.flows.delivery.settleDelivery(settlement),
+      onBind: (cid, aid, gen) => this.hosts.lateUsage.invalidateAgent(cid, aid, gen),
       eligibility: () => this.hosts.eligibility(),
       scheduleSlotDrain: () => {
         if (!this.stopped) this.track(this.flows.scheduling.drainWaitingSlots(undefined, { deferRemote: true }));

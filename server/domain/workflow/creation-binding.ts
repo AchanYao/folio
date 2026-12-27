@@ -93,7 +93,8 @@ export class CreationBindingFlow {
       }
       const snapshot = found ?? bridge.cachedAgent(connection.id, agentId);
       const usageHistory = updateUsageHistory({ ...current, ...binding, paseo_agent_id: agentId }, snapshot?.lastUsage
-        ? { usage: snapshot.lastUsage, updatedAt: snapshot.updatedAt, observedAt: now } : null);
+        ? { usage: snapshot.lastUsage, updatedAt: snapshot.updatedAt, observedAt: now, usageScopeKey: snapshot.usageScopeKey } : null,
+      undefined, { usageScopeKey: snapshot?.usageScopeKey });
       store.runs.updateStageRun(current.id, {
         ...(current.paseo_unreachable_at ? {} : { status: "running" as const, ...(switchPlan ? {} : { started_at: now, active_running_since: now }) }),
         paseo_agent_id: agentId,
@@ -218,16 +219,12 @@ export class CreationBindingFlow {
     const { store, bridge, host } = this.deps;
     if (run.paseo_agent_id && run.paseo_agent_id !== agentId) return false;
     const now = host.stamp();
-    const snapshot = found ?? bridge.cachedAgent(connectionId, agentId);
-    const nextRun = { ...run, ...binding, paseo_agent_id: agentId };
+    const snapshot = run.paseo_agent_id == null ? found ?? bridge.cachedAgent(connectionId, agentId) : null;
+    const nextRun = { ...run, ...binding, paseo_agent_id: agentId, paseo_endpoint_generation: endpointGeneration };
     const usageHistory = snapshot?.lastUsage
-      ? updateUsageHistory(nextRun, { usage: snapshot.lastUsage, updatedAt: snapshot.updatedAt, observedAt: now })
+      ? updateUsageHistory(nextRun, { usage: snapshot.lastUsage, updatedAt: snapshot.updatedAt, observedAt: now, usageScopeKey: snapshot.usageScopeKey })
       : null;
-    if (run.paseo_agent_id === agentId && (run.paseo_workspace_id || !binding.paseo_workspace_id)) {
-      if (!usageHistory) return true;
-      store.runs.updateStageRun(run.id, { usage_json: usageHistory, updated_at: now });
-      return true;
-    }
+    if (run.paseo_agent_id === agentId && (run.paseo_workspace_id || !binding.paseo_workspace_id)) return true;
     store.runs.updateStageRun(run.id, {
       paseo_agent_id: agentId,
       paseo_agent_title: title,

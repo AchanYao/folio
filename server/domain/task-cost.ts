@@ -7,6 +7,13 @@ import type { TaskRow } from "../store/tasks.js";
 
 const totals = ["inputTokens", "cachedInputTokens", "outputTokens", "totalCostUsd"] as const;
 export type UsageTotalField = (typeof totals)[number];
+const contexts = ["contextWindowUsedTokens", "contextWindowMaxTokens"] as const;
+const usageFields = [...totals, ...contexts] as const;
+
+export type UpdateUsageOptions = {
+  noNewSegment?: boolean;
+  usageScopeKey?: string | null;
+};
 
 export type UsageSegment = {
   paseoAgentId: string;
@@ -78,50 +85,129 @@ export function reuseUsageBaseline(
   return { baseline: totals.some((key) => baseline[key] !== null) ? baseline : null, updatedAt };
 }
 
+/** Late settlement gate: at least one newly reported or strictly increased cumulative total. */
+export function hasNewUsageTotals(previous: AgentUsageDto | null | undefined, next: AgentUsageDto): boolean {
+  return totals.some((key) => {
+    const prev = previous?.[key] ?? null;
+    const value = next[key] ?? null;
+    return value !== null && (prev === null || value > prev);
+  });
+}
+
+function mergeTotals(
+  previous: AgentUsageDto | null | undefined,
+  next: AgentUsageDto,
+): Pick<AgentUsageDto, UsageTotalField> {
+  const merged = {} as Pick<AgentUsageDto, UsageTotalField>;
+  for (const key of totals) {
+    const prev = previous?.[key] ?? null;
+    const value = next[key] ?? null;
+    merged[key] = value === null ? prev : prev === null || value > prev ? value : prev;
+  }
+  return merged;
+}
+
+function sameUsage(left: AgentUsageDto | null | undefined, right: AgentUsageDto | null | undefined): boolean {
+  return usageFields.every((key) => (left?.[key] ?? null) === (right?.[key] ?? null));
+}
+
 export function updateUsageHistory(
   run: StageRunRow,
   observation: { usage: AgentUsageDto; updatedAt?: string; observedAt: string; usageScopeKey?: string | null } | null,
-  reuse?: { baseline: AgentUsageDto | null; updatedAt?: string },
+  reuse?: { baseline: AgentUsageDto | null; updatedAt?: string; usageScopeKey?: string | null },
+  options?: UpdateUsageOptions,
 ): string | null {
   const { paseo_agent_id: agentId, connection_id: connectionId } = run;
   if (!agentId || !connectionId) return null;
   const endpoint = `${connectionId}:${run.paseo_endpoint_generation ?? 0}`;
   const segments = readUsage(run.usage_json);
-  let segment = segments.at(-1);
-  const newSegment = !segment || segment.paseoAgentId !== agentId || segment.endpoint !== endpoint || reuse !== undefined;
-  if (newSegment) {
-    segment = { paseoAgentId: agentId, endpoint, segmentSeq: segments.length, baseline: reuse?.baseline ?? null,
+  const initialCount = segments.length;
+  const initialLast = initialCount > 0 ? JSON.stringify(segments.at(-1)) : null;
+  const last = segments.at(-1);
+  const matches = last !== undefined && last.paseoAgentId === agentId && last.endpoint === endpoint;
+  const noNewSegment = options?.noNewSegment === true;
+  const openSegment = (): UsageSegment => {
+    const segment: UsageSegment = {
+      paseoAgentId: agentId, endpoint, segmentSeq: segments.length, baseline: reuse?.baseline ?? null,
       baselineIncomplete: reuse !== undefined && totals.some((key) => reuse.baseline?.[key] == null),
-      latest: null, snapshotUpdatedAt: reuse?.updatedAt ?? null, observedAt: null };
+      latest: null, snapshotUpdatedAt: reuse?.updatedAt ?? null, observedAt: null,
+      usageScopeKey: options?.usageScopeKey !== undefined ? options.usageScopeKey : reuse?.usageScopeKey ?? null,
+    };
     segments.push(segment);
+    return segment;
+  };
+  if (!observation) {
+    // Existing null-observation behavior still opens a segment on mismatch/reuse.
+    if ((!matches || reuse !== undefined) && !noNewSegment) openSegment();
+    else if (matches && !noNewSegment && options?.usageScopeKey && last.latest === null && last.usageScopeKey == null
+      && !last.baseline && !last.baselineIncomplete && last.openedScopeKey == null) last.usageScopeKey = options.usageScopeKey;
+    else return null;
+    return JSON.stringify({ usage_segments: segments } satisfies UsageHistory);
   }
-  if (observation && segment) {
-    const active = segment;
-    if (segment.openedScopeKey && segment.usageScopeKey && segment.usageScopeKey !== segment.openedScopeKey
-      && observation.usageScopeKey === segment.openedScopeKey) return null;
-    const updatedAt = observation.updatedAt ?? null;
-    const time = updatedAt ? Date.parse(updatedAt) : NaN;
-    const watermark = segment.snapshotUpdatedAt ? Date.parse(segment.snapshotUpdatedAt) : NaN;
-    if (Number.isFinite(watermark) && (!Number.isFinite(time) || time < watermark)) return null;
-    const sameScope = (observation.usageScopeKey ?? null) === (active.usageScopeKey ?? null);
-    if (!newSegment && updatedAt && segment.snapshotUpdatedAt === updatedAt && segment.latest && sameScope
-      && (Object.keys(observation.usage) as Array<keyof AgentUsageDto>).every((key) => observation.usage[key] === active.latest?.[key])) return null;
-    if (!segment.carry && segment.latest && observation.usageScopeKey && segment.usageScopeKey
-      && observation.usageScopeKey !== segment.usageScopeKey) {
+  let segment: UsageSegment;
+  let created = false;
+  if (noNewSegment) {
+    if (!matches || reuse !== undefined) return null;
+    segment = last!;
+  } else if (!matches || reuse !== undefined) {
+    segment = openSegment();
+    created = true;
+  } else {
+    segment = last!;
+  }
+  const obsScope = observation.usageScopeKey ?? null;
+  const activeScope = segment.usageScopeKey ?? null;
+  if (segment.openedScopeKey && segment.usageScopeKey && segment.usageScopeKey !== segment.openedScopeKey
+    && obsScope === segment.openedScopeKey) return null;
+  if (noNewSegment && obsScope !== activeScope) return null;
+  const updatedAt = observation.updatedAt ?? null;
+  const time = updatedAt ? Date.parse(updatedAt) : NaN;
+  const watermark = segment.snapshotUpdatedAt ? Date.parse(segment.snapshotUpdatedAt) : NaN;
+  const stale = Number.isFinite(watermark) && (!Number.isFinite(time) || time < watermark);
+  if (stale) {
+    // A range opened after a provider transition may still have no scope key.
+    // An older unscoped counter might belong to the range frozen in its carry.
+    if (obsScope !== activeScope || (obsScope === null && segment.openedScopeKey !== undefined)) return null;
+    if (!segment.latest) return null;
+    const merged: AgentUsageDto = {
+      ...mergeTotals(segment.latest, observation.usage),
+      contextWindowUsedTokens: segment.latest.contextWindowUsedTokens ?? null,
+      contextWindowMaxTokens: segment.latest.contextWindowMaxTokens ?? null,
+    };
+    if (sameUsage(merged, segment.latest)) return null;
+    segment.latest = merged;
+    return JSON.stringify({ usage_segments: segments } satisfies UsageHistory);
+  }
+  const scopeChanged = obsScope !== null && activeScope !== null && obsScope !== activeScope;
+  if (scopeChanged) {
+    if (!segment.carry && (segment.latest || segment.baseline || segment.baselineIncomplete)) {
       const carry = carryFrom(segment.latest);
-      const opened = segment.usageScopeKey;
+      const opened = segment.usageScopeKey!;
       segment = {
         paseoAgentId: segment.paseoAgentId, endpoint: segment.endpoint, segmentSeq: segments.length,
         baseline: null, baselineIncomplete: false, latest: null, snapshotUpdatedAt: null, observedAt: null,
-        carry, openedScopeKey: opened, usageScopeKey: observation.usageScopeKey,
+        carry, openedScopeKey: opened, usageScopeKey: obsScope,
       };
       segments.push(segment);
+      created = true;
+    } else {
+      segment.latest = null;
     }
-    if (observation.usageScopeKey) segment.usageScopeKey = observation.usageScopeKey;
-    segment.latest = observation.usage;
-    segment.snapshotUpdatedAt = updatedAt ?? segment.snapshotUpdatedAt;
-    segment.observedAt = observation.observedAt;
-  } else if (!newSegment) return null;
+  }
+  const previous = segment.latest;
+  const previousScope = segment.usageScopeKey ?? null;
+  const merged: AgentUsageDto = {
+    ...mergeTotals(previous, observation.usage),
+    contextWindowUsedTokens: observation.usage.contextWindowUsedTokens ?? previous?.contextWindowUsedTokens ?? null,
+    contextWindowMaxTokens: observation.usage.contextWindowMaxTokens ?? previous?.contextWindowMaxTokens ?? null,
+  };
+  if (!created && previous && updatedAt && segment.snapshotUpdatedAt === updatedAt
+    && (obsScope === null || obsScope === previousScope) && sameUsage(merged, previous)) return null;
+  if (observation.usageScopeKey) segment.usageScopeKey = observation.usageScopeKey;
+  segment.latest = merged;
+  if (updatedAt) segment.snapshotUpdatedAt = updatedAt;
+  segment.observedAt = observation.observedAt;
+  if (segments.length === initialCount && JSON.stringify(segments.at(-1)) === initialLast) return null;
   return JSON.stringify({ usage_segments: segments } satisfies UsageHistory);
 }
 

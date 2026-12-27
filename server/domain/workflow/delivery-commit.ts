@@ -34,6 +34,7 @@ export type DeliveryFollowUp = {
   launch: { run: StageRunRow; token: string } | null;
   dueDelayRunId: string | null;
   unlockBatchSeq?: number;
+  lateUsage?: () => void;
 };
 
 export type DeliverySettlement =
@@ -55,6 +56,7 @@ export type DeliveryCommitHost = {
   markWaiting(task: TaskRow, links: TaskLinkRow[], stageId?: string): void;
   humanBlockHeld(task: TaskRow): boolean;
   captureCachedUsage(run: StageRunRow): void;
+  prepareLateUsage(run: StageRunRow, status: "delivered" | "rejected"): (() => void) | undefined;
   forgetRun(runId: string): void;
   advanceTurnGeneration(runId: string): void;
   activity(taskId: string, actor: WorkflowActor, kind: string, body: string): void;
@@ -88,6 +90,7 @@ export type CompleteWorkflowFollowUp = {
   now: string;
   completionId: string;
   emittedStage: { stageRunId: string; summary: string } | null;
+  lateUsage?: () => void;
 };
 
 export type DeliveryCommitDeps = {
@@ -146,6 +149,7 @@ export class DeliveryCommit {
         throw httpError(409, "workflow_blocked", "workflow.close_blocked");
       }
       host.captureCachedUsage(freshRun);
+      const lateUsage = host.prepareLateUsage(freshRun, "delivered");
       store.runs.updateStageRun(freshRun.id, {
         status: "delivered",
         error: null,
@@ -180,6 +184,7 @@ export class DeliveryCommit {
         launch,
         dueDelayRunId,
         ...(unlockBatchSeq !== undefined ? { unlockBatchSeq } : {}),
+        ...(lateUsage ? { lateUsage } : {}),
       };
     });
   }
@@ -377,7 +382,7 @@ export class DeliveryCommit {
       this.deps.creation.adoptCachedSpawn(task.current_run_id);
     }
     const now = host.stamp();
-    const emitted: { stage: { stageRunId: string; summary: string } | null } = { stage: null };
+    const emitted: { stage: { stageRunId: string; summary: string } | null; lateUsage?: () => void } = { stage: null };
     const completionId = store.transaction(() => {
       const freshTask = store.tasks.getTask(taskId);
       if (!freshTask) throw httpError(404, "not_found", "task.not_found");
@@ -415,6 +420,7 @@ export class DeliveryCommit {
         const raw = (input.summary ?? "").trim();
         const summary = humanSummary ? (raw || "验收通过") : raw;
         host.captureCachedUsage(candidate);
+        emitted.lateUsage = host.prepareLateUsage(candidate, "delivered");
         store.runs.updateStageRun(candidate.id, {
           status: "delivered",
           error: null,
@@ -470,11 +476,19 @@ export class DeliveryCommit {
       reconcileInboxNotificationTasks(store, [taskId], { includeDependents: true, now });
       return id;
     });
-    return { taskId, projectId: task.project_id, now, completionId, emittedStage: emitted.stage };
+    return {
+      taskId,
+      projectId: task.project_id,
+      now,
+      completionId,
+      emittedStage: emitted.stage,
+      ...(emitted.lateUsage ? { lateUsage: emitted.lateUsage } : {}),
+    };
   }
 
   settleCompletion(follow: CompleteWorkflowFollowUp, responseFinished?: Promise<boolean>): void {
     const { archive, host } = this.deps;
+    follow.lateUsage?.();
     if (follow.emittedStage) {
       host.forgetRun(follow.emittedStage.stageRunId);
       emitFolioEvent({ type: "stage_delivered", taskId: follow.taskId, stageRunId: follow.emittedStage.stageRunId, at: follow.now, payload: { summary: follow.emittedStage.summary } });
@@ -495,6 +509,7 @@ export class DeliveryCommit {
 
   settle(follow: DeliveryFollowUp, responseFinished?: Promise<boolean>): void {
     const { store, archive, creation, host } = this.deps;
+    follow.lateUsage?.();
     if (follow.stageEvent) {
       host.forgetRun(follow.stageEvent.stageRunId);
       emitFolioEvent({

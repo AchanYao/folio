@@ -17,10 +17,11 @@ import { evaluateHostRebindInTx, type AdmissionEligibility } from "../resource-p
 import { isTaskClosed } from "../task-closure.js";
 import { waitResumeText } from "../stage-waits.js";
 import { appendStageInstructions, OPEN_RUN_STATUS, STAGE_FIRST_READ, stagePromptRecord } from "./rules.js";
-import { parseHistory, parsePendingSwitch, respawnHistory, type PendingSwitch, type ReuseBaseline, type SwitchMeta } from "./model-switch-state.js";
+import { parseHistory, parsePendingSwitch, respawnHistory, reuseMessageId, type PendingSwitch, type ReuseBaseline, type SwitchMeta } from "./model-switch-state.js";
 import { buildReusedRoleSnapshot, roleReuseMismatch, stageRunRolePatch, type ReusedRoleSnapshot } from "./role-prompt.js";
 import type { WorkspacePlacement } from "./workspace-placement.js";
 import { MISSING_STAGE_PROMPT_SNAPSHOT, resolveTaskStageEffectivePrompt, stageRunPromptSnapshot } from "./stage-prompt.js";
+import type { LateUsageSettlement } from "./late-usage-settlement.js";
 
 // Continuation of the previous stage's Paseo agent: the static reuse check, the
 // dispatch, the fallback reuse that follows a cross-provider respawn, and the
@@ -36,10 +37,9 @@ export type ReuseDispatch = {
   baseline: ReuseBaseline;
   usageBaseline?: AgentUsageDto | null;
   usageBaselineUpdatedAt?: string;
+  usageScopeKey?: string | null;
   roleSnapshot?: ReusedRoleSnapshot | null;
 };
-
-export const reuseMessageId = (runId: string, nonce: string) => `reuse:${runId}:${nonce}`;
 
 export type AgentReuseHost = {
   stopped(): boolean;
@@ -74,6 +74,7 @@ export type AgentReuseDeps = {
   store: FolioStore;
   bridge: WorkflowPaseoPort;
   observations: WorkflowObservations;
+  lateUsage: LateUsageSettlement;
   stamp: () => string;
   directoryRetryMs: number;
   host: AgentReuseHost;
@@ -97,7 +98,7 @@ export class AgentReuseFlow {
     placement: WorkspacePlacement, connectionId: string, endpointGeneration: number, token: string,
     fallback?: { sourceAgentId: string },
   ): Promise<{ token: string } | null> {
-    const { store, bridge, observations, host } = this.deps;
+    const { store, bridge, observations, host, lateUsage } = this.deps;
     const history = store.runs.latestStageAgent(run);
     const candidate = history?.candidate;
     const agentId = candidate?.paseo_agent_id;
@@ -150,9 +151,16 @@ export class AgentReuseFlow {
     if (!sameDispatchSettings()) return defer("查证期间宿主机连接或设置已变化。");
     if (!answer.ok) return defer(answer.reason, answer.unreachable);
     let agent = answer.value;
+    if (!agent || agent.archivedAt) lateUsage.invalidateAgent(connectionId, agentId, endpointGeneration);
     if (agent?.status === "unknown") return defer("宿主机未确认原代理状态。", false);
     const reason = incompatible(agent);
     if (!agent || reason) return skip(reason ?? "代理不存在");
+    const settlement = lateUsage.trySettleBeforeReuse(connectionId, agentId, agent, generation);
+    if (settlement) {
+      await settlement;
+      if (!stillCurrent()) return null;
+      if (!sameDispatchSettings()) return defer("查证期间宿主机连接或设置已变化。");
+    }
 
     let originalTokenId: string | null = null;
     if (inject) {
@@ -197,9 +205,16 @@ export class AgentReuseFlow {
       if (!sameDispatchSettings()) return defer("查证期间宿主机连接或设置已变化。");
       if (!answer.ok) return defer(answer.reason, answer.unreachable);
       agent = answer.value;
+      if (!agent || agent.archivedAt) lateUsage.invalidateAgent(connectionId, agentId, endpointGeneration);
       if (agent?.status === "unknown") return defer("宿主机未确认原代理状态。", false);
       const reason = incompatible(agent);
       if (!agent || reason) return skip(reason ?? "代理不存在");
+      const settlement = lateUsage.trySettleBeforeReuse(connectionId, agentId, agent, generation);
+      if (settlement) {
+        await settlement;
+        if (!stillCurrent()) return null;
+        if (!sameDispatchSettings()) return defer("查证期间宿主机连接或设置已变化。");
+      }
       if (!configMatches(agent)) return skip("宿主机未应用本轮模型设置");
     }
 
@@ -207,7 +222,8 @@ export class AgentReuseFlow {
     const usage = reuseUsageBaseline(taskRuns, { agentId, connectionId, endpointGeneration }, agent);
     const baseDispatch: ReuseDispatch = { agentId, title: agent.title, workspaceId: agent.workspaceId ?? workspaceId,
       cwd: agent.cwd || candidate.cwd || run.cwd || "",
-      baseline: { turnId: agent.activeTurn?.turnId ?? null }, usageBaseline: usage.baseline, usageBaselineUpdatedAt: usage.updatedAt };
+      baseline: { turnId: agent.activeTurn?.turnId ?? null }, usageBaseline: usage.baseline,
+      usageBaselineUpdatedAt: usage.updatedAt, usageScopeKey: agent.usageScopeKey ?? null };
     const nonce = randomBytes(16).toString("base64url");
     const now = this.deps.stamp();
     let prompt = "";
@@ -252,6 +268,7 @@ export class AgentReuseFlow {
         bodyHash: taskBodyHash(latestTask),
         reusedBodyHash: lastConfirmed?.taskBodyHash ?? null,
       });
+      lateUsage.invalidateAgent(connectionId, agentId);
       return { kind: "ok" };
     });
     if (prepared.kind === "skip") return skip(prepared.reason);
@@ -516,7 +533,7 @@ export class AgentReuseFlow {
         }, now, bridge.knownSecrets());
       }
       const usageHistory = updateUsageHistory({ ...run, paseo_agent_id: dispatch.agentId }, null,
-        { baseline: dispatch.usageBaseline ?? null, updatedAt: dispatch.usageBaselineUpdatedAt });
+        { baseline: dispatch.usageBaseline ?? null, updatedAt: dispatch.usageBaselineUpdatedAt, usageScopeKey: dispatch.usageScopeKey });
       store.runs.updateStageRun(run.id, { paseo_agent_id: dispatch.agentId, paseo_agent_title: dispatch.title,
         paseo_workspace_id: dispatch.workspaceId, cwd: dispatch.cwd, workspace_created_by_folio: 0,
         reuse_dispatch_json: null, reuse_baseline_json: admitted ? null : JSON.stringify(dispatch.baseline), unreconciled_nonce: null,
