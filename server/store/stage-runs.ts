@@ -110,6 +110,80 @@ export type ModelRespawnHandoff = {
   switchedAt: string;
 };
 
+const STAGE_RUN_UPDATABLE_COLUMNS = [
+  "status",
+  "paseo_agent_id",
+  "paseo_agent_title",
+  "provider",
+  "candidate_index",
+  "fallback_history_json",
+  "spawn_nonce",
+  "unreconciled_nonce",
+  "create_retry_count",
+  "pending_switch_json",
+  "handoff_json",
+  "reuse_dispatch_json",
+  "reuse_baseline_json",
+  "agent_token_id",
+  "connection_id",
+  "cwd",
+  "paseo_workspace_id",
+  "paseo_endpoint_generation",
+  "delivery_summary",
+  "delivered_by",
+  "last_message",
+  "error",
+  "started_at",
+  "active_running_since",
+  "finished_at",
+  "updated_at",
+  "auto_reject_parked",
+  "paseo_unreachable_at",
+  "paseo_unreachable_reason",
+  "outage_delivery_blocked_at",
+  "runtime_interrupted_json",
+  "interrupted_resume_count",
+  "interrupted_resume_snapshot_at",
+  "workspace_created_by_folio",
+  "workspace_creation_nonce",
+  "workspace_creation_cwd",
+  "workspace_restore_suggested",
+  "paseo_session_failure",
+  "paseo_runtime_collected",
+  "usage_json",
+  "timeout_escalated_at",
+  "timeout_snoozed_until",
+  "timeout_escalation_count",
+  "timeout_source",
+  "timeout_effective_seconds",
+  "role_id",
+  "role_name",
+  "role_version",
+  "role_prompt_hash",
+  "role_prompt_delivery",
+  "shared_prompt_id",
+  "shared_prompt_name",
+  "shared_prompt_version",
+  "resource_resume_json",
+] as const;
+
+type StageRunUpdatableColumn = (typeof STAGE_RUN_UPDATABLE_COLUMNS)[number];
+type StageRunUpdatePatch = Partial<Pick<StageRunRow, Exclude<StageRunUpdatableColumn, "updated_at">>> & { updated_at: string };
+
+const STAGE_RUN_ZERO_DEFAULT_COLUMNS: ReadonlySet<StageRunUpdatableColumn> = new Set([
+  "create_retry_count",
+  "interrupted_resume_count",
+  "workspace_restore_suggested",
+  "paseo_runtime_collected",
+  "timeout_escalation_count",
+]);
+
+function normalizeStageRunColumnValue(column: StageRunUpdatableColumn, value: unknown): unknown {
+  if (value === undefined) return STAGE_RUN_ZERO_DEFAULT_COLUMNS.has(column) ? 0 : null;
+  if (value === null && STAGE_RUN_ZERO_DEFAULT_COLUMNS.has(column)) return 0;
+  return value;
+}
+
 /** Stage runs, their children, and agent prompt confirmations. */
 export class StageRunsStore {
   constructor(
@@ -406,70 +480,15 @@ export class StageRunsStore {
     this.noteTaskChange?.(row.task_id);
   }
 
-  updateStageRun(
-    id: string,
-    patch: Partial<
-      Pick<
-        StageRunRow,
-        | "status"
-        | "paseo_agent_id"
-        | "paseo_agent_title"
-        | "paseo_workspace_id"
-        | "paseo_endpoint_generation"
-        | "workspace_created_by_folio"
-        | "workspace_creation_nonce"
-        | "workspace_creation_cwd"
-        | "provider"
-        | "candidate_index"
-        | "fallback_history_json"
-        | "spawn_nonce"
-        | "unreconciled_nonce"
-        | "create_retry_count"
-        | "pending_switch_json"
-        | "handoff_json"
-        | "reuse_dispatch_json"
-        | "reuse_baseline_json"
-        | "agent_token_id"
-        | "connection_id"
-        | "cwd"
-        | "delivery_summary"
-        | "delivered_by"
-        | "last_message"
-        | "error"
-        | "workspace_restore_suggested"
-        | "paseo_session_failure"
-        | "paseo_runtime_collected"
-        | "paseo_unreachable_at"
-        | "paseo_unreachable_reason"
-        | "outage_delivery_blocked_at"
-        | "runtime_interrupted_json"
-        | "interrupted_resume_count"
-        | "interrupted_resume_snapshot_at"
-        | "started_at"
-        | "active_running_since"
-        | "finished_at"
-        | "auto_reject_parked"
-        | "usage_json"
-        | "timeout_escalated_at"
-        | "timeout_snoozed_until"
-        | "timeout_escalation_count"
-        | "timeout_source"
-        | "timeout_effective_seconds"
-        | "role_id"
-        | "role_name"
-        | "role_version"
-        | "role_prompt_hash"
-        | "role_prompt_delivery"
-        | "shared_prompt_id"
-        | "shared_prompt_name"
-        | "shared_prompt_version"
-        | "resource_resume_json"
-      >
-    > & { updated_at: string },
-  ): void {
+  updateStageRun(id: string, patch: StageRunUpdatePatch): void {
     const current = this.getStageRun(id);
     if (!current) return;
-    const next = { ...current, ...patch };
+    const next: StageRunRow = { ...current };
+    for (const column of STAGE_RUN_UPDATABLE_COLUMNS) {
+      if (Object.prototype.hasOwnProperty.call(patch, column) && patch[column] !== undefined) {
+        (next as Record<StageRunUpdatableColumn, StageRunRow[StageRunUpdatableColumn]>)[column] = patch[column] as never;
+      }
+    }
     if (next.status !== "starting" || next.unreconciled_nonce !== next.spawn_nonce) next.unreconciled_nonce = null;
     if (next.status !== "starting") next.reuse_dispatch_json = null;
     if (next.status !== "running" || next.auto_reject_parked === 1) {
@@ -509,77 +528,24 @@ export class StageRunsStore {
       next.interrupted_resume_count = 0;
       next.interrupted_resume_snapshot_at = null;
       next.runtime_interrupted_json = null;
+      next.paseo_runtime_collected = 0;
     }
     if (next.status === "running" || next.status === "delivered" || next.status === "rejected" || next.status === "error" || next.status === "canceled") {
       next.runtime_interrupted_json = null;
     }
-    this.db
-      .prepare(
-        `UPDATE stage_runs SET status = ?, paseo_agent_id = ?, paseo_agent_title = ?, provider = ?, candidate_index = ?,
-         fallback_history_json = ?, spawn_nonce = ?, unreconciled_nonce = ?, create_retry_count = ?, pending_switch_json = ?, handoff_json = ?, reuse_dispatch_json = ?, reuse_baseline_json = ?, agent_token_id = ?, connection_id = ?, cwd = ?,
-         paseo_workspace_id = ?, paseo_endpoint_generation = ?, delivery_summary = ?, delivered_by = ?, last_message = ?, error = ?, started_at = ?, active_running_since = ?, finished_at = ?, updated_at = ?,
-         auto_reject_parked = ?, paseo_unreachable_at = ?, paseo_unreachable_reason = ?, outage_delivery_blocked_at = ?, runtime_interrupted_json = ?, interrupted_resume_count = ?, interrupted_resume_snapshot_at = ?, workspace_created_by_folio = ?, workspace_creation_nonce = ?, workspace_creation_cwd = ?, workspace_restore_suggested = ?, paseo_session_failure = ?, paseo_runtime_collected = ?,
-         usage_json = ?, timeout_escalated_at = ?, timeout_snoozed_until = ?, timeout_escalation_count = ?, timeout_source = ?, timeout_effective_seconds = ?,
-         role_id = ?, role_name = ?, role_version = ?, role_prompt_hash = ?, role_prompt_delivery = ?,
-         shared_prompt_id = ?, shared_prompt_name = ?, shared_prompt_version = ?, resource_resume_json = ? WHERE id = ?`,
-      )
-      .run(
-        next.status,
-        next.paseo_agent_id,
-        next.paseo_agent_title,
-        next.provider,
-        next.candidate_index,
-        next.fallback_history_json,
-        next.spawn_nonce,
-        next.unreconciled_nonce,
-        next.create_retry_count ?? 0,
-        next.pending_switch_json,
-        next.handoff_json ?? null,
-        next.reuse_dispatch_json ?? null,
-        next.reuse_baseline_json ?? null,
-        next.agent_token_id ?? null,
-        next.connection_id,
-        next.cwd,
-        next.paseo_workspace_id,
-        next.paseo_endpoint_generation,
-        next.delivery_summary,
-        next.delivered_by,
-        next.last_message,
-        next.error,
-        next.started_at,
-        next.active_running_since ?? null,
-        next.finished_at,
-        next.updated_at,
-        next.auto_reject_parked,
-        next.paseo_unreachable_at ?? null,
-        next.paseo_unreachable_reason ?? null,
-        next.outage_delivery_blocked_at ?? null,
-        next.runtime_interrupted_json ?? null,
-        next.interrupted_resume_count ?? 0,
-        next.interrupted_resume_snapshot_at ?? null,
-        next.workspace_created_by_folio,
-        next.workspace_creation_nonce,
-        next.workspace_creation_cwd,
-        next.workspace_restore_suggested ?? 0,
-        next.paseo_session_failure ?? null,
-        current.paseo_agent_id === next.paseo_agent_id ? next.paseo_runtime_collected ?? 0 : 0,
-        next.usage_json ?? null,
-        next.timeout_escalated_at ?? null,
-        next.timeout_snoozed_until ?? null,
-        next.timeout_escalation_count ?? 0,
-        next.timeout_source ?? null,
-        next.timeout_effective_seconds ?? null,
-        next.role_id ?? null,
-        next.role_name ?? null,
-        next.role_version ?? null,
-        next.role_prompt_hash ?? null,
-        next.role_prompt_delivery ?? null,
-        next.shared_prompt_id ?? null,
-        next.shared_prompt_name ?? null,
-        next.shared_prompt_version ?? null,
-        next.resource_resume_json ?? null,
-        id,
-      );
+
+    const assignments: string[] = [];
+    const values: unknown[] = [];
+    for (const column of STAGE_RUN_UPDATABLE_COLUMNS) {
+      const currentValue = normalizeStageRunColumnValue(column, current[column]);
+      const nextValue = normalizeStageRunColumnValue(column, next[column]);
+      if (nextValue === currentValue) continue;
+      assignments.push(`${column} = ?`);
+      values.push(nextValue);
+    }
+    if (assignments.length === 0) return;
+
+    this.db.prepare(`UPDATE stage_runs SET ${assignments.join(", ")} WHERE id = ?`).run(...values, id);
     this.noteTaskChange?.(current.task_id);
   }
 

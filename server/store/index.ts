@@ -101,7 +101,10 @@ export class FolioStore {
     this.walTruncateThresholdBytes = Math.max(0, Math.floor(walOptions?.truncateThresholdBytes ?? DEFAULT_WAL_TRUNCATE_THRESHOLD_BYTES));
     this.walIdleMs = Math.max(0, Math.floor(walOptions?.idleMs ?? DEFAULT_WAL_IDLE_MS));
     this.db = new Database(file);
-    this.db.pragma("journal_mode = WAL");
+    const journalMode = this.db.pragma("journal_mode = WAL", { simple: true });
+    if (file !== ":memory:" && typeof journalMode === "string" && journalMode.toLowerCase() === "wal") {
+      this.db.pragma("synchronous = NORMAL");
+    }
     this.db.pragma("foreign_keys = ON");
     this.db.pragma(`busy_timeout = ${DEFAULT_BUSY_TIMEOUT_MS}`);
     if (file !== ":memory:") {
