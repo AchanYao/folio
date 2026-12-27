@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ExternalLink } from "lucide-react";
 import type { CommentEntityRefDto } from "@shared/dto/collaboration";
 import type { ConnectionDto } from "@shared/dto/connection";
@@ -13,6 +13,7 @@ import { formatWhen } from "@/lib/format";
 import { taskStatusLabel, taskTypeOptionLabel } from "@/lib/labels";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { display, message, type DisplayText } from "@/lib/messages";
+import { useMinWidth } from "@/lib/use-min-width";
 import { AcceptanceChecklist, EvidencePack } from "./detail/acceptance";
 import { ActivityPanel } from "./detail/activity";
 import { AttachmentLightbox, type LightboxOpenRequest } from "./detail/attachment-lightbox";
@@ -35,7 +36,7 @@ import { PropertiesPanel } from "./detail/properties";
 import { ReviewBriefHistory } from "./detail/review-brief-history";
 import { ReviewBriefPanel, ReviewBriefReceiptBanner, type BriefReceiptBanner } from "./detail/review-brief-panel";
 import { SetupProposalPanel } from "./detail/setup-proposal";
-import { ShareLinks } from "./detail/share-links";
+import { ShareLinksDialog, ShareLinksTrigger, useShareLinks } from "./detail/share-links";
 import type { InboxDetailBridge } from "./detail/types";
 import { useTaskDetail } from "./detail/use-task-detail";
 
@@ -102,16 +103,20 @@ export function TaskDetail({
   const entityFocusTickRef = useRef(0);
   const jumpCommentTickRef = useRef(0);
   const confirmedLeaveRef = useRef(false);
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const wideChrome = useMinWidth(641);
   const outageDescription = useId();
   const diagnosticLabel = useId();
   const {
-    data, error, tab, setTab, posting, summary, setSummary, handoffStageId, rejectDraft, setRejectDraft,
+    data, error, visit, isCurrentVisit, tab, setTab, posting, summary, setSummary, handoffStageId, rejectDraft, setRejectDraft,
     targetStageId, setTargetStageId, idempotencyKey, embedRef, dockRef, pendingLeave, setPendingLeave,
     leaveReturnFocusRef, guardAction, setActivityDirty, setPropertiesDirty, setBriefDirty,
     workspaceHold, backRef, closeRef, closeDraft, setCloseDraft, attachTarget, setAttachTarget,
     workflow, closeOperation, checkOperation, refreshDetail, checkItem, submitClose, resetRejectCount,
     act, settleQueueAction,
   } = detail;
+  const shareReady = Boolean(data && data.task.id === taskId);
+  const share = useShareLinks(taskId, shareReady);
   const isClosed = Boolean(data && (data.task.status === "closed" || data.task.workflowState === "closed"));
   const needsFullConnections = Boolean(attachTarget) || Boolean(data && tab === "props" && data.stages.length === 0);
   useEffect(() => {
@@ -216,6 +221,36 @@ export function TaskDetail({
   const decisionsLocked = Boolean(inbox?.decisionsLocked || activeReview?.decisionsLocked);
   const narrowInbox = Boolean(inbox && !inbox.wide);
   const hasChrome = Boolean(inbox || activeReview);
+  const inlineShare = hasChrome && !wideChrome;
+  const ensureSelectedTabVisible = useCallback(() => {
+    const strip = tabsRef.current;
+    if (!strip || strip.scrollWidth <= strip.clientWidth) return;
+    const selected = strip.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]');
+    if (!selected) return;
+    const stripRect = strip.getBoundingClientRect();
+    const tabRect = selected.getBoundingClientRect();
+    if (tabRect.left < stripRect.left) {
+      strip.scrollLeft -= stripRect.left - tabRect.left;
+    } else if (tabRect.right > stripRect.right) {
+      strip.scrollLeft += tabRect.right - stripRect.right;
+    }
+  }, []);
+  const linksCount = data?.links.length ?? 0;
+  useLayoutEffect(() => {
+    ensureSelectedTabVisible();
+  }, [tab, data?.task.id, language, linksCount, ensureSelectedTabVisible]);
+  useEffect(() => {
+    const strip = tabsRef.current;
+    if (!strip) return;
+    if (typeof ResizeObserver === "function") {
+      const observer = new ResizeObserver(ensureSelectedTabVisible);
+      observer.observe(strip);
+      for (const button of strip.querySelectorAll('[role="tab"]')) observer.observe(button);
+      return () => observer.disconnect();
+    }
+    window.addEventListener("resize", ensureSelectedTabVisible);
+    return () => window.removeEventListener("resize", ensureSelectedTabVisible);
+  }, [data?.task.id, ensureSelectedTabVisible]);
   const detailClass = inbox ? "detail detail-page inbox-embed" : activeReview ? "detail detail-page review-page page-wrap" : "detail detail-page page-wrap";
   const leaveDialog = (
     <InboxLeaveDialog
@@ -325,24 +360,28 @@ export function TaskDetail({
       onDirtyChange={handlePanelBriefDirty}
       onReceipt={handleBriefReceipt}
       onConflict={async (errDisplay) => {
+        const expectedTaskId = task.id;
+        const expectedVisit = visit;
+        if (!isCurrentVisit(expectedTaskId, expectedVisit)) return;
         const prevStageId = task.currentStageId ?? null;
         const captured = {
           actedFingerprint: inbox?.item ? inboxItemFingerprint(inbox.item) : undefined,
           actedRoundKey: boardReviewRoundKey(data),
         };
         const refreshed = await refreshDetail(false, { fromAction: true });
+        if (!isCurrentVisit(expectedTaskId, expectedVisit)) return;
         const next = message(refreshed ? "stateReloaded" : "stateReloadFailed");
         setBriefReceipt(null);
         setBriefConflict({
-          taskId: task.id,
+          taskId: expectedTaskId,
           text: {
             "zh-CN": `${display(errDisplay, "zh-CN")} ${next["zh-CN"]}`,
             en: `${display(errDisplay, "en")} ${next.en}`,
           },
         });
-        await settleQueueAction("approve", false, true, task.id, task.title, prevStageId, refreshed, captured);
+        await settleQueueAction("approve", false, true, expectedTaskId, task.title, prevStageId, refreshed, captured, expectedTaskId, expectedVisit);
       }}
-      onRefresh={async () => Boolean(await refreshDetail(false))}
+      onRefresh={async () => (isCurrentVisit(task.id, visit) ? Boolean(await refreshDetail(false)) : false)}
       annotationStatsByAttachment={annotationStatsByAttachment}
       goneAttachmentIds={goneAttachmentIds}
       onStorageSwitched={markAttachmentGone}
@@ -350,6 +389,9 @@ export function TaskDetail({
       onOpenHtmlPreview={setHtmlPreviewId}
       onLocateAttachment={(id) => navigateEntity({ kind: "attachment", id, label: id })}
       onActionSettled={async (briefAction, completedStage) => {
+        const expectedTaskId = task.id;
+        const expectedVisit = visit;
+        if (!isCurrentVisit(expectedTaskId, expectedVisit)) return;
         setBriefConflict(null);
         const prevStageId = task.currentStageId ?? null;
         const captured = {
@@ -358,9 +400,10 @@ export function TaskDetail({
         };
         const shouldSettleQueue = briefAction === "reject" || (briefAction === "approve" && completedStage);
         const refreshed = await refreshDetail(false, { fromAction: shouldSettleQueue });
+        if (!isCurrentVisit(expectedTaskId, expectedVisit)) return;
         onChanged();
         if (shouldSettleQueue) {
-          await settleQueueAction(briefAction, true, false, task.id, task.title, prevStageId, refreshed, captured);
+          await settleQueueAction(briefAction, true, false, expectedTaskId, task.title, prevStageId, refreshed, captured, expectedTaskId, expectedVisit);
         }
       }}
     />
@@ -370,17 +413,22 @@ export function TaskDetail({
       {inbox ? <InboxChrome inbox={inbox} onClose={onClose} backRef={backRef} /> : activeReview ? <ReviewChrome review={activeReview} onClose={onClose} backRef={backRef} /> : null}
       {inbox && (!replaceDecisionWithBrief || inbox.handled || inbox.departed) ? <InboxContext inbox={inbox} /> : activeReview ? <ReviewContext review={activeReview} /> : null}
       <header className="task-detail-heading">
-        <div className="chips">
-          {hasChrome ? null : <Button ref={backRef} type="button" variant="ghost" size="sm" onClick={onClose}><ArrowLeft size={14} aria-hidden="true" />{t("backToTasks")}</Button>}
-          {authRequired ? <ShareLinks taskId={task.id} /> : null}
-        </div>
+        {!hasChrome || (authRequired && !inlineShare) ? (
+          <div className="chips">
+            {hasChrome ? null : <Button ref={backRef} type="button" variant="ghost" size="sm" onClick={onClose}><ArrowLeft size={14} aria-hidden="true" />{t("backToTasks")}</Button>}
+            {authRequired && !inlineShare ? <ShareLinksTrigger disabled={!shareReady} onOpen={share.openDialog} /> : null}
+          </div>
+        ) : null}
         <h2 className="break">{task.title}</h2>
         <div className="chips task-detail-meta">
-          <span className="tiny">{task.projectName}</span>
-          {task.taskType ? <span className="tiny">{taskTypeOptionLabel(task.taskType, language)}</span> : null}
-          <span className="chip" data-kind={task.status}>{taskStatusLabel(task.status, language)}</span>
-          {task.priority && task.priority !== "none" ? <PriorityMark priority={task.priority} /> : null}
-          <span className="tiny">{formatWhen(task.updatedAt, language)}</span>
+          <div className="chips task-detail-meta-items">
+            <span className="tiny">{task.projectName}</span>
+            {task.taskType ? <span className="tiny">{taskTypeOptionLabel(task.taskType, language)}</span> : null}
+            <span className="chip" data-kind={task.status}>{taskStatusLabel(task.status, language)}</span>
+            {task.priority && task.priority !== "none" ? <PriorityMark priority={task.priority} /> : null}
+            <span className="tiny">{formatWhen(task.updatedAt, language)}</span>
+          </div>
+          {inlineShare && authRequired ? <ShareLinksTrigger disabled={!shareReady} onOpen={share.openDialog} /> : null}
         </div>
         {parents.length > 0 || childProgress ? (
           <div className="task-detail-hierarchy">
@@ -570,7 +618,7 @@ export function TaskDetail({
         resourceWaitActive={Boolean(data.slotWait || data.resourceResume?.phase === "unknown")}
         currentLabel={action.label}
       />
-      <div className="tabs task-detail-tabs" role="tablist" aria-label={t("taskSections")}>
+      <div ref={tabsRef} className="tabs task-detail-tabs" role="tablist" aria-label={t("taskSections")}>
         <button type="button" role="tab" aria-selected={tab === "activity"} onClick={() => switchTab("activity")}>{t("activityComments")}</button>
         <button type="button" role="tab" aria-selected={tab === "files"} onClick={() => switchTab("files")}>{t("attachmentsArtifacts")}</button>
         <button type="button" role="tab" aria-selected={tab === "links"} onClick={() => switchTab("links")}>{data.links.length ? t("linksWithCount", data.links.length) : t("links")}</button>
@@ -683,6 +731,7 @@ export function TaskDetail({
           />
         ) : null;
       })() : null}
+      {authRequired ? <ShareLinksDialog share={share} /> : null}
       {leaveDialog}
     </div>
   );

@@ -142,7 +142,7 @@ describe("task detail paseo workspace link", () => {
           connectionName: "另一台",
           stageRunId: "run_b",
         }
-        : null);
+        : null, null, id ?? "tsk_1");
     }) as typeof api.request;
     const host = document.createElement("div");
     document.body.append(host);
@@ -337,9 +337,9 @@ function props(taskId: string, revision: number) {
   };
 }
 
-function payload(currentWorkspace: CurrentWorkspaceDto | null, acceptanceAction: AcceptanceAction | null = null) {
+function payload(currentWorkspace: CurrentWorkspaceDto | null, acceptanceAction: AcceptanceAction | null = null, taskId = "tsk_1") {
   const task: TaskDto = {
-    id: "tsk_1",
+    id: taskId,
     projectId: "prj_1",
     projectName: "Folio",
     title: "打开当前 workspace",

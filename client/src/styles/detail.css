@@ -1035,7 +1035,17 @@ button.comment-ref-item:focus-visible { outline: 2px solid hsl(var(--primary)); 
 .task-detail-heading { display: grid; gap: 6px; min-width: 0; }
 .task-detail-heading > .chips:first-child { gap: 8px; }
 .detail .task-detail-heading h2 { font-size: clamp(20px, 2.2vw, 24px); font-weight: 680; line-height: 1.25; }
-.task-detail-meta { overflow-wrap: anywhere; }
+.task-detail-meta {
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px 12px;
+  overflow-wrap: anywhere;
+}
+.task-detail-meta-items {
+  min-width: 0;
+  gap: 6px 8px;
+  align-items: center;
+}
 .task-detail-hierarchy {
   display: flex;
   flex-wrap: wrap;

@@ -78,8 +78,9 @@
     border-right: 0;
   }
   .board { display: flex; flex-direction: column; }
+  .column:not([data-drop-target="true"]) { min-height: 0; }
   .column .done-history { min-height: 44px; }
-  .page-wrap:has(.chip-remove) .column:not(:has(.task-card, .backlog-group-card)) { display: none; }
+  .page-wrap:has(.chip-remove) .column:not(:has(.task-card, .backlog-group-card)):not([data-drop-target="true"]) { display: none; }
   .split { grid-template-columns: 1fr; }
   .stage-pair { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); }
   .inline-add > button { min-height: 44px; }
@@ -94,8 +95,117 @@
   .search-kbd { display: none; }
   .search-clear { width: 44px; height: 44px; }
   .toolbar select { flex: 1 1 calc(50% - 4px); width: auto; min-width: 0; }
+  .board-toolbar {
+    display: grid;
+    gap: 8px;
+    align-items: stretch;
+  }
+  .board-toolbar-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .board-toolbar-row .ui-select {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+  }
+  .board-filter-toggle {
+    flex: 0 0 auto;
+    min-height: 44px;
+    gap: 6px;
+    padding-inline: 12px;
+    white-space: nowrap;
+  }
+  .board-filter-toggle[data-active="true"],
+  .board-filter-toggle[aria-expanded="true"] {
+    border-color: hsl(var(--primary));
+    background: hsl(var(--accent));
+    color: hsl(var(--primary));
+  }
+  .board-filter-panel {
+    display: grid;
+    gap: 8px;
+    padding: 10px;
+    border: 1px solid hsl(var(--border));
+    border-radius: var(--radius);
+    background: hsl(var(--background));
+    min-width: 0;
+  }
+  .board-filter-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+    min-width: 0;
+  }
+  .board-filter-grid .ui-select {
+    flex: initial;
+    width: 100%;
+    min-width: 0;
+  }
+  .board-filter-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .board-filter-actions .waiting-filter {
+    height: auto;
+    min-height: 44px;
+    white-space: normal;
+  }
+  .filter-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    padding-inline-end: 8px;
+    min-height: 44px;
+    margin-bottom: 6px;
+  }
+  .filter-bar::-webkit-scrollbar { display: none; }
+  .filter-bar > * { flex: 0 0 auto; white-space: nowrap; }
+  .filter-bar button.chip-remove {
+    border: 0;
+    background: transparent;
+    padding: 0;
+    min-width: 44px;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .filter-bar button.chip-remove:focus-visible { outline: none; }
+  .filter-bar .chip-remove-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 28px;
+    padding: 0 8px;
+    border: 1px solid hsl(var(--border));
+    border-radius: 999px;
+    background: hsl(var(--background));
+    color: inherit;
+    font-size: inherit;
+    line-height: 1.4;
+  }
+  .filter-bar button.chip-remove:focus-visible .chip-remove-pill {
+    outline: 2px solid hsl(var(--primary));
+    outline-offset: 1px;
+  }
+  .filter-bar .linkish:focus-visible { outline-offset: -2px; }
   .waiting-filter, .toolbar button, .links-panel :is(select, .row-title, button), .waiting-dependencies button { min-height: 44px; }
-  .task-detail-tabs { flex-wrap: wrap; }
+  .task-detail-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .task-detail-tabs::-webkit-scrollbar { display: none; }
+  .task-detail-tabs button { flex: 0 0 auto; }
+  .task-detail-tabs button:focus-visible { outline-offset: -2px; }
   .detail-page .tabs button { min-height: 44px; }
   .hosts-page :is(.page-head, button, summary, .choice), .hosts-dialog .choice { min-height: 44px; }
   .hosts-page .split { grid-template-columns: minmax(0, 1fr); }
@@ -139,6 +249,7 @@
   }
 }
 @media (max-width: 640px) {
+  .board-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .task-list thead { display: none; }
   .task-list,
   .task-list tbody,

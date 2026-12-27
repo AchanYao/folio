@@ -199,6 +199,7 @@ it("uses 1000ms polling while pending on a dynamic task and falls back to 5000ms
   vi.spyOn(api, "request").mockImplementation(() => {
     calls += 1;
     return Promise.resolve(makeDetail({
+      taskId: "tsk_dyn",
       runStatus: "running",
       notifications: [calls === 1 ? pendingReceipt : sentReceipt],
     }));

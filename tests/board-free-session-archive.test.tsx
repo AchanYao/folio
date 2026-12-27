@@ -488,6 +488,10 @@ describe("desktop free-session archive drag", () => {
     await act(async () => {
       window.dispatchEvent(pointer("pointerup", window, { pointerType: "touch", clientX: 48, clientY: 12 }));
     });
+    expect(calls).toEqual([]);
+    const confirmTouch = [...document.querySelectorAll<HTMLButtonElement>(".dialog-content button")].find((btn) => btn.textContent === "确认归档");
+    expect(confirmTouch).toBeTruthy();
+    await act(async () => confirmTouch!.click());
     expect(calls).toEqual(["free-idle"]);
     calls.length = 0;
 
@@ -577,7 +581,9 @@ describe("desktop free-session archive drag", () => {
     await act(async () => {
       window.dispatchEvent(pointer("pointerup", window, { pointerType: "touch", clientX: 48, clientY: 12 }));
     });
-    expect(calls).toEqual(["free-idle"]);
+    expect(calls).toEqual([]);
+    const confirmBtn = [...document.querySelectorAll<HTMLButtonElement>(".dialog-content button")].find((btn) => btn.textContent === "确认归档");
+    expect(confirmBtn).toBeTruthy();
     const releaseClick = new MouseEvent("click", { bubbles: true, cancelable: true });
     const liveCard = freeCard("空闲会话");
     const href = liveCard.getAttribute("href");
@@ -585,6 +591,8 @@ describe("desktop free-session archive drag", () => {
     liveCard.dispatchEvent(releaseClick);
     if (href) liveCard.setAttribute("href", href);
     expect(releaseClick.defaultPrevented).toBe(true);
+    await act(async () => confirmBtn!.click());
+    expect(calls).toEqual(["free-idle"]);
     await act(async () => {
       resolveArchive(ok);
       await archivePending;

@@ -12,43 +12,18 @@ import { compareFinishedDesc, FINISHED_BOARD_PREVIEW_LIMIT } from "@/lib/finishe
 import { partitionBacklogBoard, type BacklogBoardEntry } from "@/lib/backlog-lane";
 import { taskPriorityLabel, taskStatusHint, taskStatusLabel, taskTypeLabel, taskTypeOptionLabel, workflowLabel } from "@/lib/labels";
 import { BoardToolbar } from "@/features/board/board-toolbar";
-import { projectFreeSessions, type BoardFreeSession } from "@/features/board/free-sessions";
+import { evaluateFreeSessionArchiveState, projectFreeSessions, resolveLiveFreeSessionSnapshot, type BoardFreeSession } from "@/features/board/free-sessions";
 import { archiveNoticeFor, noticeFor, type BoardStartResult, type StartNotice } from "@/features/board/board-notices";
-import { findVerticalScroller, TOUCH_CANCEL_PX, TOUCH_LONG_PRESS_MS, touchAutoScrollDelta } from "@/features/board/touch-autoscroll";
+import { useBoardDrag, type DragSubject } from "@/features/board/use-board-drag";
 import type { BoardArchiveResult } from "@/features/board/use-free-session-archive";
 import { BacklogGroupCard } from "./board-backlog-group";
 import { FreeSessionCard, FreeSessionRow } from "./board-free-session";
+import { FreeSessionArchiveDialog, type PendingFreeSessionArchive } from "./board-free-session-archive-dialog";
 import { TaskAgentRow, TaskMarks, triggeredFromLink } from "./board-task-marks";
 
 export type { BoardStartResult } from "@/features/board/board-notices";
 
 const ACTIVE_BOARD_STATUSES = ["backlog", "in_progress", "blocked", "awaiting_review"] as const;
-const DRAG_THRESHOLD_PX = 5;
-
-type DragSubject =
-  | { kind: "task_start"; key: string; taskId: string }
-  | { kind: "free_archive"; key: string; connectionId: string; agentId: string; title: string };
-
-type DragSession = {
-  drag: DragSubject;
-  pointerId: number;
-  pointerType: string;
-  startX: number;
-  startY: number;
-  lastX: number;
-  lastY: number;
-  active: boolean;
-  cancelled: boolean;
-  touch: boolean;
-  timer: number | null;
-  raf: number;
-  target: HTMLElement;
-  move: (event: PointerEvent) => void;
-  end: (event: PointerEvent) => void;
-  key: (event: KeyboardEvent) => void;
-  touchMove: (event: TouchEvent) => void;
-  scroll: () => void;
-};
 
 function canDragStart(task: TaskDto, pending: ReadonlySet<string>, enabled: boolean) {
   return enabled && task.status === "backlog" && task.workflowState === "idle" && !pending.has(task.id);
@@ -151,19 +126,51 @@ export function Board({
   const t = useTranslator();
   const listStale = Boolean(error) && tasks.length > 0;
   const listModeButton = useRef<HTMLButtonElement>(null);
-  const drag = useRef<DragSession | null>(null);
-  const overRef = useRef<string | null>(null);
-  const dragClickTarget = useRef<HTMLElement | null>(null);
   const startRef = useRef(onStartTask);
   const archiveRef = useRef(onArchiveFreeSession);
   const pendingRef = useRef(new Set<string>());
   const pendingFreeRef = useRef(new Set<string>());
   const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(() => new Set());
   const [archivingKeys, setArchivingKeys] = useState<ReadonlySet<string>>(() => new Set());
-  const [draggingId, setDraggingId] = useState<string | null>(null);
-  const [dragKind, setDragKind] = useState<DragSubject["kind"] | null>(null);
-  const [dropStatus, setDropStatus] = useState<string | null>(null);
+  const [pendingArchive, setPendingArchive] = useState<PendingFreeSessionArchive | null>(null);
   const [notice, setNotice] = useState<StartNotice | null>(null);
+  const modeRef = useRef(mode);
+  const showFreeRef = useRef(showFreeSessions);
+  const connectionsRef = useRef(connections);
+  const archivingKeysRef = useRef(archivingKeys);
+  modeRef.current = mode;
+  showFreeRef.current = showFreeSessions;
+  connectionsRef.current = connections;
+  archivingKeysRef.current = archivingKeys;
+  const freeArchiveEnabled = Boolean(showFreeSessions && onArchiveFreeSession);
+  function isArchiveLive(connectionId: string, agentId: string): boolean {
+    if (modeRef.current !== "board" || !showFreeRef.current || !archiveRef.current) return false;
+    return evaluateFreeSessionArchiveState({
+      connections: connectionsRef.current,
+      connectionId,
+      agentId,
+      archivingKeys: archivingKeysRef.current,
+    }).archivable;
+  }
+  const { drag, dragClickTarget, draggingId, dragKind, dragTouch, dropStatus, beginPointerDrag, cancelDrag } = useBoardDrag({
+    mode,
+    freeArchiveEnabled,
+    onStartTask: (taskId) => {
+      if (modeRef.current !== "board") return;
+      void beginStart(taskId);
+    },
+    onArchiveFreeSession: (subject) => {
+      if (!isArchiveLive(subject.connectionId, subject.agentId)) return;
+      const snapshot = resolveLiveFreeSessionSnapshot(connectionsRef.current, subject.connectionId, subject.agentId);
+      void beginArchiveFreeSession(snapshot ? { ...subject, title: snapshot.title, hostName: snapshot.hostName } : subject);
+    },
+    onRequestTouchArchive: (subject) => {
+      if (!isArchiveLive(subject.connectionId, subject.agentId)) return;
+      const snapshot = resolveLiveFreeSessionSnapshot(connectionsRef.current, subject.connectionId, subject.agentId);
+      if (!snapshot) return;
+      setPendingArchive(snapshot);
+    },
+  });
   const [localSort, setLocalSort] = useState<"updated" | "priority">("updated");
   const sort = controlledSort ?? localSort;
   const setSort = controlledOnSort ?? setLocalSort;
@@ -210,41 +217,6 @@ export function Board({
   });
   const hasBoardContent = tasks.length > 0 || freeSessions.length > 0;
 
-  function detach(session: DragSession) {
-    if (session.timer !== null) {
-      window.clearTimeout(session.timer);
-      session.timer = null;
-    }
-    if (session.raf) {
-      window.cancelAnimationFrame(session.raf);
-      session.raf = 0;
-    }
-    window.removeEventListener("pointermove", session.move);
-    window.removeEventListener("pointerup", session.end);
-    window.removeEventListener("pointercancel", session.end);
-    window.removeEventListener("keydown", session.key, true);
-    window.removeEventListener("touchmove", session.touchMove);
-    session.target.style.pointerEvents = "";
-  }
-
-  function finish(session: DragSession) {
-    if (drag.current !== session) return;
-    drag.current = null;
-    detach(session);
-    const over = overRef.current;
-    overRef.current = null;
-    setDraggingId(null);
-    setDragKind(null);
-    setDropStatus(null);
-    if (!session.active) return;
-    // Only the dragged card's own release click is swallowed. Escape finishes while the button is still down,
-    // so the next deliberate pointer gesture clears the suppression instead of a timer that could run too early.
-    dragClickTarget.current = session.target;
-    if (session.cancelled) return;
-    if (session.drag.kind === "task_start" && over === "in_progress") void beginStart(session.drag.taskId);
-    if (session.drag.kind === "free_archive" && over === "finished") void beginArchiveFreeSession(session.drag);
-  }
-
   async function beginStart(taskId: string) {
     const start = startRef.current;
     if (!start || pendingRef.current.has(taskId)) return;
@@ -272,139 +244,6 @@ export function Board({
     }
   }
 
-  function updateDrop(x: number, y: number) {
-    const hit = document.elementFromPoint(x, y);
-    const column = hit instanceof Element ? hit.closest(".board .column") : null;
-    const status = column?.getAttribute("data-status") ?? null;
-    if (overRef.current === status) return;
-    overRef.current = status;
-    setDropStatus(status);
-  }
-
-  function beginPointerDrag(event: ReactPointerEvent<HTMLElement>, subject: DragSubject) {
-    const touch = event.pointerType === "touch";
-    if (drag.current) return;
-    if (touch) {
-      if (subject.kind !== "free_archive") return;
-    } else if (event.pointerType !== "mouse" || event.button !== 0 || window.innerWidth <= 960) {
-      return;
-    }
-    const target = event.currentTarget;
-    const session: DragSession = {
-      drag: subject,
-      pointerId: event.pointerId,
-      pointerType: event.pointerType,
-      startX: event.clientX,
-      startY: event.clientY,
-      lastX: event.clientX,
-      lastY: event.clientY,
-      active: false,
-      cancelled: false,
-      touch,
-      timer: null,
-      raf: 0,
-      target,
-      move: () => {},
-      end: () => {},
-      key: () => {},
-      touchMove: () => {},
-      scroll: () => {},
-    };
-    const activate = () => {
-      if (drag.current !== session || session.active || session.cancelled) return;
-      if (session.timer !== null) {
-        window.clearTimeout(session.timer);
-        session.timer = null;
-      }
-      session.active = true;
-      // The card stays under the pointer, so hit-testing has to see the column beneath it.
-      target.style.pointerEvents = "none";
-      setDraggingId(subject.key);
-      setDragKind(subject.kind);
-      updateDrop(session.lastX, session.lastY);
-      const board = target.closest(".board");
-      const canAutoScroll = (board ? board.scrollWidth > board.clientWidth : false)
-        || findVerticalScroller(target) !== null
-        || document.documentElement.scrollHeight > window.innerHeight;
-      if (touch && canAutoScroll) session.raf = window.requestAnimationFrame(session.scroll);
-    };
-    session.scroll = () => {
-      if (drag.current !== session || !session.active) return;
-      let scrolled = false;
-      const board = target.closest(".board");
-      if (board && board.scrollWidth > board.clientWidth) {
-        const rect = board.getBoundingClientRect();
-        const delta = touchAutoScrollDelta(session.lastX, rect.left, rect.right);
-        if (delta !== 0) {
-          const before = board.scrollLeft;
-          board.scrollLeft = Math.max(0, before + delta);
-          if (board.scrollLeft !== before) scrolled = true;
-        }
-      }
-      const scroller = findVerticalScroller(target);
-      if (scroller) {
-        const rect = scroller.getBoundingClientRect();
-        const deltaY = touchAutoScrollDelta(session.lastY, rect.top, rect.bottom);
-        if (deltaY !== 0) {
-          const before = scroller.scrollTop;
-          scroller.scrollTop = Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight, before + deltaY));
-          if (scroller.scrollTop !== before) scrolled = true;
-        }
-      } else {
-        const deltaY = touchAutoScrollDelta(session.lastY, 0, window.innerHeight);
-        if (deltaY !== 0) {
-          const before = window.scrollY;
-          window.scrollBy(0, deltaY);
-          if (window.scrollY !== before) scrolled = true;
-        }
-      }
-      if (scrolled) updateDrop(session.lastX, session.lastY);
-      session.raf = window.requestAnimationFrame(session.scroll);
-    };
-    session.touchMove = (ev) => {
-      if (drag.current === session && session.active) ev.preventDefault();
-    };
-    session.move = (ev) => {
-      if (drag.current !== session || ev.pointerId !== session.pointerId) return;
-      session.lastX = ev.clientX;
-      session.lastY = ev.clientY;
-      if (!session.active) {
-        const distance = Math.hypot(ev.clientX - session.startX, ev.clientY - session.startY);
-        if (touch) {
-          if (distance >= TOUCH_CANCEL_PX) finish(session);
-          return;
-        }
-        if (distance < DRAG_THRESHOLD_PX) return;
-        activate();
-      }
-      updateDrop(ev.clientX, ev.clientY);
-    };
-    session.end = (ev) => {
-      if (ev.pointerId !== session.pointerId) return;
-      if (ev.type === "pointercancel") session.cancelled = true;
-      finish(session);
-    };
-    session.key = (ev) => {
-      if (ev.key !== "Escape" || drag.current !== session) return;
-      ev.preventDefault();
-      ev.stopImmediatePropagation();
-      session.cancelled = true;
-      finish(session);
-    };
-    drag.current = session;
-    window.addEventListener("pointermove", session.move);
-    window.addEventListener("pointerup", session.end);
-    window.addEventListener("pointercancel", session.end);
-    window.addEventListener("keydown", session.key, true);
-    if (touch) {
-      // Keep native scrolling until the long-press lifts the card, then suppress it for the rest of the drag.
-      window.addEventListener("touchmove", session.touchMove, { passive: false });
-      session.timer = window.setTimeout(activate, TOUCH_LONG_PRESS_MS);
-    } else {
-      try { target.setPointerCapture(event.pointerId); } catch { /* Window listeners still track the gesture. */ }
-    }
-  }
-
   function onCardPointerDown(event: ReactPointerEvent<HTMLButtonElement>, task: TaskDto) {
     if (!canDragStart(task, pendingRef.current, Boolean(startRef.current))) return;
     beginPointerDrag(event, { kind: "task_start", key: task.id, taskId: task.id });
@@ -416,17 +255,67 @@ export function Board({
     if (pendingFreeRef.current.has(key)) return;
     beginPointerDrag(event, {
       kind: "free_archive", key: `free:${key}`,
-      connectionId: session.connectionId, agentId: session.id, title: session.title,
+      connectionId: session.connectionId, agentId: session.id, title: session.title, hostName: session.hostName,
     });
   }
 
+  useEffect(() => {
+    if (mode !== "board" || !freeArchiveEnabled) {
+      cancelDrag(mode !== "board" ? undefined : "free_archive");
+      setPendingArchive(null);
+      return;
+    }
+    const active = drag.current;
+    if (active?.drag.kind === "free_archive") {
+      const live = evaluateFreeSessionArchiveState({
+        connections,
+        connectionId: active.drag.connectionId,
+        agentId: active.drag.agentId,
+        archivingKeys,
+      });
+      if (!live.archivable) cancelDrag("free_archive");
+    }
+  }, [mode, freeArchiveEnabled, connections, archivingKeys, cancelDrag, drag]);
+
   useEffect(() => () => {
-    dragClickTarget.current = null;
-    const session = drag.current;
-    if (!session) return;
-    drag.current = null;
-    detach(session);
-  }, []);
+    cancelDrag();
+    setPendingArchive(null);
+  }, [cancelDrag]);
+
+  const pendingArchiveAvailability = pendingArchive
+    ? evaluateFreeSessionArchiveState({
+      connections,
+      connectionId: pendingArchive.connectionId,
+      agentId: pendingArchive.agentId,
+      archivingKeys,
+    })
+    : { archivable: false as const, reason: "unavailable" as const };
+
+  function confirmPendingArchive() {
+    if (!pendingArchive || modeRef.current !== "board" || !showFreeRef.current || !archiveRef.current) {
+      setPendingArchive(null);
+      return;
+    }
+    const key = `${pendingArchive.connectionId}:${pendingArchive.agentId}`;
+    if (pendingFreeRef.current.has(key)) return;
+    const live = evaluateFreeSessionArchiveState({
+      connections: connectionsRef.current,
+      connectionId: pendingArchive.connectionId,
+      agentId: pendingArchive.agentId,
+      archivingKeys: archivingKeysRef.current,
+    });
+    if (!live.archivable) return;
+    const target = pendingArchive;
+    setPendingArchive(null);
+    void beginArchiveFreeSession({
+      kind: "free_archive",
+      key: `free:${key}`,
+      connectionId: target.connectionId,
+      agentId: target.agentId,
+      title: target.title,
+      hostName: target.hostName,
+    });
+  }
 
   return (
     <div className={mode === "list" ? "page-wrap wide" : "page-wrap lanes"}>
@@ -461,8 +350,10 @@ export function Board({
         <p className="tiny" role="status">{updating ? t("updating") : phase === "loading" ? t("loadingTasks") : t("taskCount", totalCount ?? tasks.length)}</p>
         {filters.map((filter) => (
           <button key={filter.id} type="button" className="chip chip-remove" onClick={filter.clear} aria-label={t("removeFilter", filter.label)}>
-            {filter.label}
-            <span aria-hidden="true">×</span>
+            <span className="chip-remove-pill">
+              {filter.label}
+              <span aria-hidden="true">×</span>
+            </span>
           </button>
         ))}
         {filters.length > 1 || onlyWaiting || onlyFinished ? <button type="button" className="linkish" onClick={onClearFilters}>{t("clearFilters")}</button> : null}
@@ -585,6 +476,12 @@ export function Board({
           {finishedColumn()}
         </div>
       )}
+      <FreeSessionArchiveDialog
+        target={pendingArchive}
+        availability={pendingArchiveAvailability}
+        onCancel={() => setPendingArchive(null)}
+        onConfirm={confirmPendingArchive}
+      />
     </div>
   );
 
@@ -617,7 +514,7 @@ export function Board({
         </header>
         <p className="tiny">{hint}</p>
         <div className="cards">
-          {dropTarget ? <p className="drop-hint">{t(dragKind === "free_archive" ? "boardDropToArchiveFreeSession" : "boardDropToStart")}</p> : null}
+          {dropTarget ? <p className="drop-hint">{t(dragKind === "free_archive" ? (dragTouch ? "boardDropToArchiveFreeSessionTouch" : "boardDropToArchiveFreeSession") : "boardDropToStart")}</p> : null}
           {items.length === 0 && free.length === 0 ? <p className="column-empty">{t("noTasks")}</p> : null}
           {entries.map((entry) => {
             if (entry.kind === "project_group") {

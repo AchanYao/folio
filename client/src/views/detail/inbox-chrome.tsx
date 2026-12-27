@@ -1,4 +1,4 @@
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import type { BoardReviewBridge } from "@/features/board/use-board-review";
@@ -10,10 +10,10 @@ export function InboxChrome({ inbox, onClose, backRef }: { inbox: InboxDetailBri
   const t = useTranslator();
   return (
     <div className="inbox-chrome">
-      <Button ref={backRef} type="button" variant="ghost" size="sm" onClick={onClose}><ArrowLeft size={14} aria-hidden="true" />{t(inbox.wide ? "inboxClosePanel" : "inboxBackToList")}</Button>
+      <Button ref={backRef} type="button" variant="ghost" size="sm" onClick={onClose}><ArrowLeft size={14} aria-hidden="true" /><span className="inbox-chrome-label">{t(inbox.wide ? "inboxClosePanel" : "inboxBackToList")}</span></Button>
       {inbox.index ? <span className="inbox-position">{t("inboxPosition", inbox.index, inbox.total)}</span> : null}
-      <Button type="button" size="sm" variant="outline" disabled={!inbox.canPrevious} onClick={inbox.onPrevious}>{t("inboxPrevious")}</Button>
-      <Button type="button" size="sm" variant="outline" disabled={!inbox.canNext} onClick={inbox.onNext}>{t("inboxNextItem")}</Button>
+      <Button type="button" size="sm" variant="outline" disabled={!inbox.canPrevious} onClick={inbox.onPrevious}><ChevronLeft size={16} className="inbox-chrome-icon" aria-hidden="true" /><span className="inbox-chrome-label">{t("inboxPrevious")}</span></Button>
+      <Button type="button" size="sm" variant="outline" disabled={!inbox.canNext} onClick={inbox.onNext}><ChevronRight size={16} className="inbox-chrome-icon" aria-hidden="true" /><span className="inbox-chrome-label">{t("inboxNextItem")}</span></Button>
       {inbox.wide ? <Button type="button" size="sm" variant="outline" onClick={inbox.onExpand}>{t("inboxExpand")}</Button> : null}
     </div>
   );
@@ -23,17 +23,24 @@ export function ReviewChrome({ review, onClose, backRef }: { review: BoardReview
   const t = useTranslator();
   return (
     <div className="inbox-chrome" role="navigation" aria-label={t("tasks")}>
-      <Button ref={backRef} type="button" variant="ghost" size="sm" onClick={onClose}><ArrowLeft size={14} aria-hidden="true" />{t("backToTasks")}</Button>
-      {review.index ? <span className="inbox-position">{t("boardReviewPosition", review.index, review.total)}</span> : null}
-      <Button type="button" size="sm" variant="outline" disabled={!review.canPrevious} onClick={review.onPrevious}>{t("inboxPrevious")}</Button>
-      <Button type="button" size="sm" variant="outline" disabled={!review.canNext} onClick={review.onNext}>{t("inboxNextItem")}</Button>
+      <Button ref={backRef} type="button" variant="ghost" size="sm" onClick={onClose}><ArrowLeft size={14} aria-hidden="true" /><span className="inbox-chrome-label">{t("backToTasks")}</span></Button>
+      {review.index ? (
+        <span className="inbox-position">
+          <span className="inbox-position-prefix">{t("boardReviewPositionPrefix")}</span>{" "}
+          {review.index} / {review.total}
+        </span>
+      ) : null}
+      <Button type="button" size="sm" variant="outline" disabled={!review.canPrevious} onClick={review.onPrevious}><ChevronLeft size={16} className="inbox-chrome-icon" aria-hidden="true" /><span className="inbox-chrome-label">{t("inboxPrevious")}</span></Button>
+      <Button type="button" size="sm" variant="outline" disabled={!review.canNext} onClick={review.onNext}><ChevronRight size={16} className="inbox-chrome-icon" aria-hidden="true" /><span className="inbox-chrome-label">{t("inboxNextItem")}</span></Button>
       <label className="review-auto-next">
         <input
           type="checkbox"
           checked={review.autoNext}
           onChange={(event) => review.onAutoNextChange(event.target.checked)}
         />
-        <span>{t("boardReviewAutoNext")}</span>
+        <span className="review-auto-next-track" aria-hidden="true" />
+        <span className="review-auto-next-full">{t("boardReviewAutoNext")}</span>
+        <span className="review-auto-next-short" aria-hidden="true">{t("boardReviewAutoNextShort")}</span>
       </label>
     </div>
   );

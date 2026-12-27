@@ -210,3 +210,12 @@
   .console-body,.console-top { padding:12px 14px; }
   .feedback { inset:auto 12px calc(60px + env(safe-area-inset-bottom)) 12px; }
 }
+@media (max-width: 640px) {
+  .stage-config-disclosure .ui-disclosure-meta {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    overflow-wrap: normal;
+  }
+}

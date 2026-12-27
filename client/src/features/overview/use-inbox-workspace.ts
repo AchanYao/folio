@@ -5,6 +5,7 @@ import { notify } from "@/components/ui/feedback";
 import { createDetailCache } from "@/lib/detail-cache";
 import { inboxActionVerb } from "@/lib/inbox-copy";
 import { readInboxAfterAction } from "@/lib/inbox-preference";
+import { useMinWidth } from "@/lib/use-min-width";
 import {
   AUTO_NEXT_ACTION_GUARD_MS,
   applyLiveInbox,
@@ -51,16 +52,6 @@ export type InboxWorkspaceModel = {
   onFreshFailed: (id: string) => void;
   resetPanelScroll: () => void;
 };
-
-function useMinWidth(px: number) {
-  const [matches, setMatches] = useState(() => window.innerWidth >= px);
-  useEffect(() => {
-    const sync = () => setMatches(window.innerWidth >= px);
-    window.addEventListener("resize", sync);
-    return () => window.removeEventListener("resize", sync);
-  }, [px]);
-  return matches;
-}
 
 export function useInboxWorkspace({
   view,

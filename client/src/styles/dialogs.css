@@ -690,3 +690,34 @@
   .html-preview-dialog .ui-button,
   .html-preview-dialog .seg button { min-height: 44px; min-width: 44px; white-space: nowrap; }
 }
+.free-archive-snapshot {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 14px;
+  margin: 0;
+  padding-top: 12px;
+  border-top: 1px solid hsl(var(--border));
+  font-size: 13px;
+  line-height: 1.45;
+}
+.free-archive-snapshot dt { color: hsl(var(--muted-foreground)); white-space: nowrap; }
+.free-archive-snapshot dd { margin: 0; min-width: 0; font-weight: 600; color: hsl(var(--foreground)); overflow-wrap: anywhere; }
+.free-archive-alert {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border: 1px solid hsl(var(--destructive) / 0.25);
+  border-radius: var(--radius);
+  background: hsl(var(--destructive-soft));
+  color: hsl(var(--destructive));
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.free-archive-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; margin-top: 16px; }
+.free-archive-actions .ui-button { min-height: 44px; min-width: 44px; padding-inline: 16px; }
+.free-archive-actions .ui-button:disabled {
+  opacity: 1;
+  background: hsl(var(--muted));
+  color: hsl(var(--muted-foreground));
+  border: 1px solid hsl(var(--border));
+}

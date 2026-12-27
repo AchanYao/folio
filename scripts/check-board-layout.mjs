@@ -158,15 +158,53 @@ for (const engine of ["chromium", "webkit"]) {
               const english = lang === "en";
               const projectFilter = page.getByRole("combobox", { name: project, exact: true });
               const statusFilter = page.getByRole("combobox", { name: status, exact: true });
+              const filterToggle = page.locator(".board-filter-toggle");
+              const ensureFiltersOpen = async () => {
+                if (stacked && await filterToggle.getAttribute("aria-expanded") !== "true") {
+                  await filterToggle.click();
+                }
+              };
+              if (stacked) {
+                const toolbarBox = await page.locator(".board-toolbar").evaluate((el) => {
+                  const row = el.querySelector(".board-toolbar-row");
+                  const sel = row?.querySelector("select");
+                  const btn = row?.querySelector(".board-filter-toggle");
+                  const rowRect = el.getBoundingClientRect();
+                  const selRect = sel?.getBoundingClientRect();
+                  const btnRect = btn?.getBoundingClientRect();
+                  return {
+                    height: rowRect.height,
+                    sameRow: selRect && btnRect ? Math.abs(selRect.top - btnRect.top) < 1 : false,
+                    overflow: el.scrollWidth > el.clientWidth,
+                  };
+                });
+                assert.ok(toolbarBox.height <= 46, `collapsed narrow board toolbar must stay single-row (${toolbarBox.height}px)`);
+                assert.ok(toolbarBox.sameRow, "project select and filter toggle must stay on the same row");
+                assert.ok(!toolbarBox.overflow, "narrow board toolbar must not overflow horizontally");
+              }
               const search = page.locator("input.search");
               const listMode = page.getByRole("button", { name: list, exact: true });
               const boardMode = page.getByRole("button", { name: boardLabel, exact: true });
               const backlog = page.locator('[data-task-id="tsk_board_backlog"]');
               const root = page.locator("html");
+              const setTheme = async (target) => {
+                const label = target === "dark"
+                  ? (english ? "Switch to dark mode" : "切换到深色模式")
+                  : (english ? "Switch to light mode" : "切换到明亮模式");
+                if (width <= 960) {
+                  await page.locator(".manage-toggle").click();
+                  const dialog = page.getByRole("dialog");
+                  await dialog.getByRole("button", { name: label, exact: true }).click();
+                  await dialog.getByRole("button", { name: english ? "Cancel" : "取消", exact: true }).click();
+                } else {
+                  await page.getByRole("button", { name: label, exact: true }).click();
+                }
+              };
               for (const theme of ["light", "dark"]) {
-                if (theme === "dark") await page.getByRole("button", { name: english ? "Switch to dark mode" : "切换到深色模式", exact: true }).click();
+                if (theme === "dark") await setTheme("dark");
                 assert.equal(await root.getAttribute("data-theme"), theme);
                 assert.deepEqual(await board.locator(".column").evaluateAll((lanes) => lanes.map((lane) => lane.getAttribute("aria-label"))), columns);
+                await ensureFiltersOpen();
                 assert.deepEqual((await statusFilter.locator("option").allTextContents()).slice(1), statuses);
                 if (theme === "dark" && screenshots) {
                   await board.scrollIntoViewIfNeeded();
@@ -187,7 +225,7 @@ for (const engine of ["chromium", "webkit"]) {
                 await boardMode.click();
                 await entry.waitFor();
               }
-              await page.getByRole("button", { name: english ? "Switch to light mode" : "切换到明亮模式", exact: true }).click();
+              await setTheme("light");
               const oldTitle = "旧任务 · HistoryNeedle";
               const oldRow = page.locator('.list tr[data-task-id="tsk_board_last"]');
               const oldCard = board.locator('[data-task-id="tsk_board_last"]');
@@ -224,6 +262,7 @@ for (const engine of ["chromium", "webkit"]) {
                 else await page.getByRole("button", { name: back, exact: true }).click();
                 await oldRow.and(page.locator(":focus")).waitFor();
                 assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, "/tasks");
+                await ensureFiltersOpen();
                 assert.equal(await statusFilter.inputValue(), width === 1280 ? "done" : "");
                 if (width === 1280) assert.equal(await page.locator(".chip-remove").filter({ hasText: finishedChip }).count(), 0);
                 else await page.locator(".chip-remove").filter({ hasText: finishedChip }).waitFor();
@@ -244,6 +283,7 @@ for (const engine of ["chromium", "webkit"]) {
                   if (browserBack) await page.goBack();
                   else await page.getByRole("button", { name: back, exact: true }).click();
                   await closedRow.and(page.locator(":focus")).waitFor();
+                  await ensureFiltersOpen();
                   assert.equal(await statusFilter.inputValue(), "");
                   await page.locator(".chip-remove").filter({ hasText: finishedChip }).waitFor();
                 }

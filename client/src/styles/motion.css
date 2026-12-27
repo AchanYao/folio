@@ -48,6 +48,19 @@
   .ui-disclosure-chevron {
     transition: transform var(--motion-feedback) var(--motion-ease);
   }
+  .board-filter-chevron {
+    transition: transform var(--motion-feedback) var(--motion-ease);
+  }
+  .review-auto-next-track {
+    transition:
+      background-color var(--motion-feedback) var(--motion-ease),
+      border-color var(--motion-feedback) var(--motion-ease);
+  }
+  .review-auto-next-track::after {
+    transition:
+      background-color var(--motion-feedback) var(--motion-ease),
+      transform var(--motion-feedback) var(--motion-ease);
+  }
 
   @keyframes overlay-enter {
     from { opacity: 0; }

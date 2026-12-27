@@ -38,10 +38,10 @@ export function CostCard({ summary, currentRunId }: { summary: TaskCostSummaryDt
       summary={<span className="cost-summary">
         <strong>{t("costAndContext")}</strong>
         <span className="cost-metrics">
-          <span>{t("usageCost")} <span className="mono">{costText}</span></span>
-          <span>{t("usageContextWindow")} <span className="mono">{contextSummary}</span></span>
-          <span>{t("usageActiveRun")} <span className="mono">{formatDuration(summary.duration.activeRunMs)}</span></span>
-          <span>{t("usageRejectsTotal", rejects.totalRejects)}</span>
+          <span className="cost-metric" data-missing={summary.totalCostUsd === null ? "true" : undefined}><span className="cost-metric-label">{t("usageCost")} </span><span className="mono">{costText}</span></span>
+          <span className="cost-metric" data-missing={!context ? "true" : undefined}><span className="cost-metric-label">{t("usageContextWindow")} </span><span className="mono">{contextSummary}</span></span>
+          <span className="cost-metric"><span className="cost-metric-label">{t("usageActiveRun")} </span><span className="mono">{formatDuration(summary.duration.activeRunMs)}</span></span>
+          <span className="cost-metric">{t("usageRejectsTotal", rejects.totalRejects)}</span>
         </span>
       </span>}
     >
