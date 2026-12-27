@@ -35,6 +35,7 @@ import { mountAgentTimeoutRoutes } from "./timeout-routes.js";
 import { mountAgentInsightsRoutes, parseAgentProjectsIncludeArchived } from "./insights.js";
 import { mountAgentReviewBriefRoutes, presentAgentTaskDetailExtensions } from "./review-brief-routes.js";
 import { mountAgentRoleRoutes } from "./roles-routes.js";
+import { authenticateSessionWatchBearer, mountAgentSessionWatchRoutes } from "./session-watch-routes.js";
 import { mountModelSwitchRoutes } from "../shared/model-switch.js";
 import { presentSchedulingSettings, saveSchedulingSettings } from "../../scheduling-settings.js";
 import { declareFromAgent, eventStreamResponse, listEvents, readEventFilter, readEventStreamFilter, workflowActorFromAgent } from "../../task-event-http.js";
@@ -113,11 +114,11 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
       await next();
       return;
     }
-    const actor = authenticateClientToken(opts.store, raw);
     const endpoint = matchedRoutes(c).find((route) => route.path.startsWith("/api/agent/") && !route.path.includes("*"));
-    if (endpoint) {
-      assertAgentRouteAuthorized(actor, endpoint.method === "ALL" ? c.req.method : endpoint.method, endpoint.path);
-    }
+    const watchActor = authenticateSessionWatchBearer(opts.sessionWatches, raw, endpoint?.method === "ALL" ? c.req.method : (endpoint?.method ?? c.req.method), endpoint?.path);
+    if (watchActor) { c.set("folioWatchActor", watchActor); await next(); return; }
+    const actor = authenticateClientToken(opts.store, raw);
+    if (endpoint) assertAgentRouteAuthorized(actor, endpoint.method === "ALL" ? c.req.method : endpoint.method, endpoint.path);
     c.set("folioActor", actor);
     await next();
   });
@@ -719,6 +720,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   mountAgentTimeoutRoutes(app, opts);
   mountAgentInsightsRoutes(app, opts);
   mountAgentRoleRoutes(app, opts);
+  mountAgentSessionWatchRoutes(app, opts);
   mountAgentMcp(app, opts);
 }
 

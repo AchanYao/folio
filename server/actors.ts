@@ -21,9 +21,23 @@ type RunActor = {
   name: string;
 };
 
+export type SessionWatchActor = {
+  kind: "session_watch";
+  grantId: string;
+  tokenPrefix: string;
+  connectionId: string;
+  endpointGeneration: number;
+  serverId: string;
+  paseoAgentId: string;
+  parentTokenId: string | null;
+  requireParentToken: boolean;
+  name: string;
+};
+
 export type FolioActor = DeskAgentActor | RunActor;
 
 export type FolioVariables = {
   folioActor: FolioActor;
+  folioWatchActor?: SessionWatchActor;
   allowedHosts: Record<string, true>;
 };

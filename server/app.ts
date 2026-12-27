@@ -19,6 +19,7 @@ import { mountHumanReviewBriefsApi } from "./api/human/review-briefs.js";
 import { mountHumanRolesApi } from "./api/human/roles.js";
 import { mountHumanSchedulesApi } from "./api/human/schedules.js";
 import { mountHumanSettingsApi } from "./api/human/settings.js";
+import { mountHumanSessionWatchesApi } from "./api/human/session-watches.js";
 import { mountHumanSharesApi } from "./api/human/shares.js";
 import { mountHumanTasksApi } from "./api/human/tasks.js";
 import { mountHumanTaskTypesApi } from "./api/human/task-types.js";
@@ -127,6 +128,7 @@ export function createApp(opts: FolioAppOptions): Hono<AppEnv> {
   mountHumanAttachmentsApi(app, opts);
   mountHumanConnectionsApi(app, opts);
   mountHumanTokensApi(app, opts);
+  mountHumanSessionWatchesApi(app, opts);
   mountHumanSchedulesApi(app, opts);
   mountHumanSharesApi(app, opts);
   mountHumanEventApi(app, opts);

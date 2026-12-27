@@ -157,6 +157,17 @@ GitHub 适配器原生支持 12 类 `X-GitHub-Event`，未命中规则时按事�
 
 在「外部事件」页头切换到「出站通知」（`/events?tab=outbound`），可配置带 `X-Folio-Signature-256` 签名的标准 JSON（`schemaVersion: 1`）出站任务事件通知，通过轻量中继对接飞书、企微、Telegram 机器人或外部工单回写。目标地址与签名密钥保存在 `secrets.json`（`0600`），保存或轮换后不再明文回显；默认仅允许公开 HTTPS 并拦截内网、云元数据、重定向与自环，对接本机或内网中继须显式配置 `FOLIO_WEBHOOK_ALLOWED_ORIGINS`。出站通知仅限已登录人类工作台管理（公网暴露前请启用站点口令），示例模式禁止任何真实外呼。
 
+## 普通会话按任务 ID 订阅提醒（`folio_watch_`）
+
+普通交互 Paseo 会话可按任务编号订阅已有 Folio 任务的提醒（需人工处理、异常待查、完成或关闭），不依赖建单渠道，不接管阶段，也不授予审批、发布或修改任务权限：
+
+- **可信会话绑定（人类管理接口）：** `GET /api/session-watches/grants`、`POST /api/session-watches/grants` 与 `DELETE /api/session-watches/grants/:id`（需 `folio_session` + CSRF + 同源）签发与吊销绑定到 `(connectionId, endpointGeneration, serverId, paseoAgentId)`（要求在线宿主机真实 `serverId` 与完全匹配的稳定 `agent.id`，拒绝别名或标题解析）及可选具备 `tasks:read` 的父级客户端令牌的 `folio_watch_` 凭证。普通 `desk_` 令牌、`x-folio-source-agent-id` 请求头、`PASEO_AGENT_ID` 或自报会话编号一律拒绝并返回 `403 session_identity_unverified`；阶段令牌 `folio_run_` 返回 `403 forbidden`。
+- **会话订阅接口与 MCP 工具（仅限 `folio_watch_`）：**
+  - `POST /api/agent/v1/session-watches`（MCP `subscribe_task`）：按 `taskId` 订阅已有任务并当场返回当前进度（已完成任务附脱敏限长交付摘要，重复订阅时将尚未发起的同轮待办提醒原子对齐），已完成或关闭的任务直接给出结果且不保留活跃订阅。
+  - `GET /api/agent/v1/session-watches`（MCP `list_task_subscriptions`）：复核凭证、父令牌、真实宿主机身份与远端会话资格后列出当前会话自己的活跃订阅。
+  - `DELETE /api/agent/v1/session-watches/:taskId`（MCP `unsubscribe_task`）：仅取消当前宿主机当前会话对该任务的订阅，不影响其他会话或宿主。
+- **投递语义：** 通过 `activeTurnBehavior: "queue"` 与确定性 `messageId` 排队发送（忙时不打断），断线与重启后自动合并已解决或被覆盖的状态，对回执未确认的发送跨离线/重连与不完整分页持久保留不确定性、绝不盲目重发，并在异步核验返回后发送前重新校验在线宿主、准确会话与归档/阶段资格；撤权、宿主机/端点变更或会话归档后立即停止且不泄露缓存内容。
+
 ## 已弃用的遗留兼容入口
 
 以下入口仍保留兼容并输出非破坏性弃用警告（CLI/MCP 写 stderr，HTTP 路由返回 `Deprecation: true` 与 `Warning` 响应头），将在后续独立版本移除：

@@ -12,6 +12,7 @@ import type { StageRunRow } from "../../store/stage-runs.js";
 import type { DispatchSourceHeaders } from "../../domain/dispatch-env.js";
 import type { AttachLabelSyncResult } from "../../domain/attach-session.js";
 import type { WorkflowEngine } from "../../domain/workflow/engine.js";
+import type { SessionWatchService } from "../../domain/session-watches.js";
 import { parseAttachSessionBody } from "../shared/attach-session.js";
 import { optionalTaskTemplateId } from "../../domain/templates/preference.js";
 import { maxRejectsOf, parseCatalogConnectionId, parseStages, parseWorkflowFlag, rejectLimitPromptOf } from "../../domain/templates/stages.js";
@@ -46,6 +47,7 @@ export type AdminOptions = {
   bridge: PaseoBridge;
   storage: AttachmentStorage;
   engine: WorkflowEngine;
+  sessionWatches?: SessionWatchService;
 };
 
 export function createProject(store: FolioStore, body: Record<string, unknown>) {

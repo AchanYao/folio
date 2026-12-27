@@ -157,6 +157,17 @@ The GitHub adapter handles 12 `X-GitHub-Event` types with conservative fallback 
 
 Switch to the **Outbound** tab on **External events** (`/events?tab=outbound`) to configure signed outbound task-event webhooks (`schemaVersion: 1` JSON POST signed with `X-Folio-Signature-256`). Target URLs and signing secrets live in `secrets.json` (`0600`) and are never echoed in plaintext after creation or rotation. Outbound requests allow only public HTTPS by default, blocking private networks, cloud metadata addresses, redirects, and self-loops; use a lightweight relay for Feishu, WeCom, or Telegram bots, and configure `FOLIO_WEBHOOK_ALLOWED_ORIGINS` for explicit local or private relay origins. Outbound notifications are managed only from the signed-in human workspace (enable a site passphrase before exposing publicly), and demo mode disables all live outbound calls.
 
+## Ordinary session task subscriptions (`folio_watch_`)
+
+An interactive Paseo session can subscribe to notifications for existing Folio tasks (human attention, abnormal states, completion, or closure) without creating the task from a plugin, attaching to a stage, or gaining task/workflow mutation permissions:
+
+- **Verified session binding (human grant management):** `GET /api/session-watches/grants`, `POST /api/session-watches/grants`, and `DELETE /api/session-watches/grants/:id` (signed-in `folio_session` + CSRF + same-origin) mint and revoke session-bound `folio_watch_` tokens pinned to `(connectionId, endpointGeneration, serverId, paseoAgentId)` (requiring a live host `serverId` and exact canonical `agent.id` match, never aliases or titles) and an optional parent client token requiring `tasks:read`. Ordinary `desk_` tokens, `x-folio-source-agent-id` headers, `PASEO_AGENT_ID`, or self-reported session IDs are rejected with `403 session_identity_unverified`; stage `folio_run_` tokens are rejected with `403 forbidden`.
+- **Session subscription routes & MCP tools (`folio_watch_` only):**
+  - `POST /api/agent/v1/session-watches` (MCP `subscribe_task`) — subscribe this verified session to an existing `taskId`, returning current progress (including redacted completion delivery summaries when available) immediately, coalescing any unsent same-round attention alert on repeat subscription, and ending without an active watch if the task is already completed or closed.
+  - `GET /api/agent/v1/session-watches` (MCP `list_task_subscriptions`) — list active subscriptions for this verified `(connectionId, endpointGeneration, serverId, paseoAgentId)` session after re-checking grant, parent token, host identity, and live session eligibility.
+  - `DELETE /api/agent/v1/session-watches/:taskId` (MCP `unsubscribe_task`) — cancel only this verified session's subscription for `taskId` without affecting other sessions or hosts.
+- **Delivery guarantees:** Notifications are queued with `activeTurnBehavior: "queue"` and deterministic `messageId` (never interrupting active turns), coalesce superseded or resolved alerts across disconnects/restarts, persist `unconfirmed` receipt uncertainty without blind resends across offline periods or truncated timeline pages, re-verify live host identity and session eligibility after async checks immediately before sending, and stop immediately upon revocation, host/endpoint change, or session archival.
+
 ## Deprecated legacy entries
 
 These entries remain for compatibility, emit deprecation warnings (stderr or `Deprecation: true` + `Warning` HTTP headers), and are scheduled for removal in a separate release:

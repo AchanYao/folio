@@ -8,10 +8,8 @@ import {
   IncompleteArchiveDirectory,
   type CatalogProject, type ClosedTurnInspection, type CreateAgentOptions,
   type CreatedAgent, type CreationInspectResult, type CreationLedgerSnapshot, type CreationPhase,
-  type FinalActivity,
-  type FastCapability,
-  type HistoryAgentRecord,
-  type PaseoCatalog,
+  type FinalActivity, type FastCapability, type HistoryAgentRecord,
+  type MessageDeliveryCheck, type MessageDeliveryCheckOptions, type PaseoCatalog,
   type PromptTurn, type ProviderSwitchCall, type SetWorkspaceLabelResult, type SetWorkspaceTitleResult,
   type SwitchAgentModelOptions, type SwitchAgentProviderOptions,
   type TimelineExcerpt, type TimelineMessage, type WaitReceipt,
@@ -25,6 +23,7 @@ import { ensureDefaultTaskDirectory } from "./default-task-dir.js";
 import { daemonSupportsWorkspaceLabels, inspectDaemonWorkspaceLabels, setDaemonWorkspaceLabel } from "./workspace-labels.js";
 import { inspectDaemonWorkspaceTitle, setDaemonWorkspaceTitle } from "./workspace-title.js";
 import { updateDaemonAgentLabels } from "./agent-labels.js";
+import { inspectAgentMessageDelivery } from "./message-delivery.js";
 import { mergePreservedAgentMetadata, normalizeAgent, type RawAgentProject, type RawAgentSnapshot } from "./normalize.js";
 import { conversationMessages, inspectClosedTurnTail, takeConversationExcerpt, type TimelineExcerptLimits } from "./history-excerpt.js";
 import { readTimelineForTimeoutDiagnostic, type TimeoutDiagnosticTimelineProjection } from "./timeout-diagnostics.js";
@@ -62,11 +61,8 @@ export type DeskSession = FastSession & {
   openingPrompt(agentId: string, snapshot: NormalizedAgent): Promise<{ messageId: string | null } | null>;
   inspectClosedTurn(agentId: string, snapshot: NormalizedAgent): Promise<ClosedTurnInspection>;
   matchPromptTurn(agentId: string, messageId: string, expected: PromptTurn): Promise<string | null>;
-  send(
-    agentId: string,
-    text: string,
-    options: { messageId: string; activeTurnBehavior: "steer" | "interrupt" },
-  ): Promise<void>;
+  send(agentId: string, text: string, options: { messageId: string; activeTurnBehavior: "steer" | "interrupt" | "queue" }): Promise<void>;
+  inspectMessageDelivery?(agentId: string, options: MessageDeliveryCheckOptions): Promise<MessageDeliveryCheck>;
   waitForFinish(agentId: string, timeoutMs: number): Promise<WaitReceipt>;
   createAgent(options: CreateAgentOptions, fastOptions?: FastOptions): Promise<CreatedAgent>;
   /**
@@ -508,17 +504,10 @@ export class OfficialSession implements DeskSession {
     return null;
   }
 
-  async send(
-    agentId: string,
-    text: string,
-    options: { messageId: string; activeTurnBehavior: "steer" | "interrupt" },
-  ): Promise<void> {
-    const handle = this.client.agents.ref(agentId);
-    await handle.send(text, {
-      messageId: options.messageId,
-      activeTurnBehavior: options.activeTurnBehavior,
-    });
+  async send(agentId: string, text: string, options: { messageId: string; activeTurnBehavior: "steer" | "interrupt" | "queue" }): Promise<void> {
+    await this.client.agents.ref(agentId).send(text, { messageId: options.messageId, activeTurnBehavior: options.activeTurnBehavior });
   }
+  inspectMessageDelivery(agentId: string, options: MessageDeliveryCheckOptions): Promise<MessageDeliveryCheck> { return inspectAgentMessageDelivery(this.client, agentId, options); }
 
   async waitForFinish(agentId: string, timeoutMs: number) {
     const handle = this.client.agents.ref(agentId);

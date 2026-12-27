@@ -17,7 +17,7 @@ import { presentAgentFleetMetadata } from "./normalize.js";
 import { readLiveAgentActivityPreview, type LiveActivitySessionHandle } from "./agent-activity.js";
 import { readLiveTimeoutDiagnosticSnapshot } from "./timeout-diagnostics.js";
 import type { StageTimeoutDiagnosticResponseDto } from "@shared/stage-timeout.js";
-import type { CatalogProject, CreateAgentOptions, CreatedAgent, CreationInspectResult, PaseoCatalog, PaseoPort, PromptTurn, ProviderSwitchCall, SetupHistoryListing, SetWorkspaceLabelResult, SetWorkspaceTitleResult, SwitchAgentModelOptions, SwitchAgentProviderOptions, TimelineExcerpt, WaitReceipt, WorkflowConnectionState, WorkspaceLabelsInspection, WorkspaceLabelSpec, WorkspaceTitleInspection } from "../domain/ports/paseo.js";
+import type { CatalogProject, CreateAgentOptions, CreatedAgent, CreationInspectResult, MessageDeliveryCheckOptions, PaseoCatalog, PaseoPort, PromptTurn, ProviderSwitchCall, SetupHistoryListing, SetWorkspaceLabelResult, SetWorkspaceTitleResult, SwitchAgentModelOptions, SwitchAgentProviderOptions, TimelineExcerpt, WaitReceipt, WorkflowConnectionState, WorkspaceLabelsInspection, WorkspaceLabelSpec, WorkspaceTitleInspection } from "../domain/ports/paseo.js";
 import type { ConnectionRuntimeView } from "./bridge-types.js";
 import { ownsFast } from "../domain/ports/paseo-fast.js";
 import { beforeFastSend, resolveCandidateFast, fastOwnership, fastPatch, switchFastOptions, throwUnsentFast, type FastOptions } from "./fast-option.js";
@@ -482,15 +482,13 @@ export class PaseoBridge implements PaseoPort {
     this.observations.persistAgent(connectionId, clean, runtime.observedAt);
   }
 
-  async send(
-    connectionId: string,
-    agentId: string,
-    text: string,
-    options: { messageId: string; activeTurnBehavior: "steer" | "interrupt" },
-    expectedEndpointGeneration?: number,
-  ): Promise<void> {
+  async send(connectionId: string, agentId: string, text: string, options: { messageId: string; activeTurnBehavior: "steer" | "interrupt" | "queue" }, expectedEndpointGeneration?: number): Promise<void> {
     const session = expectedEndpointGeneration === undefined ? this.requireLive(connectionId) : this.requireLiveEndpoint(connectionId, expectedEndpointGeneration);
     await session.send(agentId, text, options);
+  }
+  async inspectMessageDelivery(connectionId: string, agentId: string, options: MessageDeliveryCheckOptions, expectedEndpointGeneration: number) {
+    const session = this.requireLiveEndpoint(connectionId, expectedEndpointGeneration);
+    return session.inspectMessageDelivery ? session.inspectMessageDelivery(agentId, options) : { status: "unknown" as const };
   }
 
   async matchPromptTurn(connectionId: string, agentId: string, messageId: string, expected: PromptTurn, endpointGeneration: number): Promise<string | null> {

@@ -10,6 +10,7 @@ import { reconcileUnfinishedDispatches } from "./domain/dispatch.js";
 import { assertResourceMigrationReady } from "./domain/resource-pools/context.js";
 import { attachInboxReconciler, seedInboxNotificationLedgerIfNeeded } from "./domain/inbox-reconcile.js";
 import { OutboundWebhookDispatcher } from "./domain/outbound-webhooks.js";
+import { SessionWatchService } from "./domain/session-watches.js";
 import type { OutboundWebhookLookup, OutboundWebhookSender } from "./outbound-webhook-sender.js";
 import { PaseoBridge } from "./paseo/bridge.js";
 import type { DeskSession, OpenConfig } from "./paseo/official.js";
@@ -33,6 +34,7 @@ export type OpenedFolio = {
   workspaceLabelSync: WorkspaceLabelSync;
   workspaceTitleSync: WorkspaceTitleSync;
   outboundWebhooks: OutboundWebhookDispatcher;
+  sessionWatches: SessionWatchService;
   secrets: ConnectionSecrets;
   observability: Observability;
   dataDir: string;
@@ -73,6 +75,7 @@ export function openFolio(
     outboundWebhookLeaseMs?: number;
     outboundWebhookRetryDelaysMs?: readonly number[];
     outboundWebhookActiveQueueLimit?: number;
+    sessionWatchRetryDelaysMs?: readonly number[];
     timeoutDiagnosticTimeoutMs?: number;
   },
 ): OpenedFolio {
@@ -176,6 +179,14 @@ export function openFolio(
     activeQueueLimit: extras?.outboundWebhookActiveQueueLimit,
     now: extras?.now,
   });
+  const sessionWatches = new SessionWatchService({
+    store,
+    bridge,
+    baseUrl: agentBaseUrl,
+    demo,
+    retryDelaysMs: extras?.sessionWatchRetryDelaysMs,
+    now: extras?.now,
+  });
   const storage = extras?.storage ?? createAttachmentStorage(env, dataDir);
   rememberAttachmentBackend(store.settings, storage.backend);
   void drainPendingAttachmentDeletes(store.collaboration, storage).catch((error: unknown) => {
@@ -199,6 +210,7 @@ export function openFolio(
     storage,
     engine,
     outboundWebhooks,
+    sessionWatches,
     paseoWebBaseUrl: config.paseoWebBaseUrl,
     beforeShareWrite: extras?.beforeShareWrite,
     onPaseoWorkspaceLabelsSaved: () => workspaceLabelSync.reconcileAll(),
@@ -223,14 +235,16 @@ export function openFolio(
     workspaceLabelSync,
     workspaceTitleSync,
     outboundWebhooks,
+    sessionWatches,
     secrets,
     observability,
     dataDir,
     demo,
-    start: () => startFolio(bridge, engine, workspaceLabelSync, workspaceTitleSync, outboundWebhooks),
+    start: () => startFolio(bridge, engine, workspaceLabelSync, workspaceTitleSync, outboundWebhooks, sessionWatches),
     close: async () => {
       if (walMaintenanceTimer) clearInterval(walMaintenanceTimer);
       stopPassphraseObserver?.();
+      await sessionWatches.close();
       await outboundWebhooks.close();
       await engine.close();
       await workspaceTitleSync.close();
@@ -249,6 +263,7 @@ async function startFolio(
   workspaceLabelSync: WorkspaceLabelSync,
   workspaceTitleSync: WorkspaceTitleSync,
   outboundWebhooks: OutboundWebhookDispatcher,
+  sessionWatches: SessionWatchService,
 ): Promise<void> {
   try {
     await withTimeout(bridge.restoreWatches(), 15_000);
@@ -259,6 +274,7 @@ async function startFolio(
   workspaceLabelSync.start();
   workspaceTitleSync.start();
   outboundWebhooks.start();
+  sessionWatches.start();
 }
 
 function withTimeout(work: Promise<void>, ms: number): Promise<void> {

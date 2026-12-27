@@ -223,7 +223,51 @@ export class IncompleteArchiveDirectory extends Error {
   }
 }
 
-type PaseoSendOptions = { messageId: string; activeTurnBehavior: "steer" | "interrupt" };
+type PaseoSendOptions = { messageId: string; activeTurnBehavior: "steer" | "interrupt" | "queue" };
+
+export type MessageDeliveryCheckOptions = {
+  messageId: string;
+  /** Earliest timestamp at which `messageId` could have been sent (guards paged absence proof). */
+  sentNotBeforeIso?: string | null;
+  /** True when `messageId` is shared with legacy wake coordination (requires semantic+time match). */
+  coordinatedMessageId?: boolean;
+  /** Expected leading text prefixes for semantic verification of a coordinated `messageId`. */
+  expectedTextPrefixes?: readonly string[];
+  legacyExactIds?: readonly string[];
+  /** Required leading text prefixes for semantic match on `legacyExactIds` (e.g. `[Folio 任务已完成]`). */
+  legacyExactTextPrefixes?: readonly string[];
+  legacyPrefixes?: readonly string[];
+  /** Required leading text prefixes for semantic match on `legacyPrefixes` (e.g. `[Folio 任务等待人工]`). */
+  legacyPrefixTextPrefixes?: readonly string[];
+  /** Optional substrings (at least one must match when non-empty) to distinguish legacy attention reasons. */
+  legacyPrefixAnySubstrings?: readonly string[];
+  /** Strict lower bound timestamp for matching a legacy wake to the current round. */
+  legacySinceIso?: string | null;
+};
+
+export type MessageDeliveryCheck =
+  | { status: "confirmed"; matchedLegacy: boolean }
+  | { status: "conflict" }
+  | { status: "not_found" }
+  | { status: "unknown" };
+
+/** Methods session-watches actually calls. */
+export type SessionWatchPaseoPort = {
+  isLive(connectionId: string): boolean;
+  liveServerId(connectionId: string): string | null;
+  cachedAgent(connectionId: string, agentId: string): NormalizedAgent | null;
+  knownSecrets(): string[];
+  track(work: Promise<void>): void;
+  onWorkflowConnectionState(listener: (connectionId: string, state: WorkflowConnectionState) => void): () => void;
+  inspectLive(connectionId: string, agentId: string): Promise<NormalizedAgent | null>;
+  send(connectionId: string, agentId: string, text: string, options: PaseoSendOptions, expectedEndpointGeneration?: number): Promise<void>;
+  inspectMessageDelivery(
+    connectionId: string,
+    agentId: string,
+    options: MessageDeliveryCheckOptions,
+    expectedEndpointGeneration: number,
+  ): Promise<MessageDeliveryCheck>;
+};
 
 /** Methods comment notification actually calls. */
 export type CommentNotificationPaseoPort = {
@@ -353,4 +397,4 @@ export type TimeoutDiagnosticPaseoPort = {
 };
 
 /** Full port implemented by the Paseo bridge and injected at the composition root. */
-export type PaseoPort = WorkflowPaseoPort & SetupHistoryPaseoPort & WorkspaceLabelSyncPaseoPort & WorkspaceTitleSyncPaseoPort & TimeoutDiagnosticPaseoPort;
+export type PaseoPort = WorkflowPaseoPort & SetupHistoryPaseoPort & WorkspaceLabelSyncPaseoPort & WorkspaceTitleSyncPaseoPort & TimeoutDiagnosticPaseoPort & SessionWatchPaseoPort;

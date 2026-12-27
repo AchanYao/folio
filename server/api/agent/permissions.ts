@@ -49,7 +49,7 @@ const any = (...permissions: TokenPermission[]): { kind: "any"; permissions: rea
 });
 
 /**
- * Single authoritative default-deny permission policy table for all 104 Agent HTTP routes.
+ * Single authoritative default-deny permission policy table for all 107 Agent HTTP routes.
  * Any route under /api/agent/v1/* absent from this table is denied by default.
  */
 export const AGENT_ROUTE_POLICIES: Readonly<Record<string, RoutePermissionPolicy>> = {
@@ -61,6 +61,9 @@ export const AGENT_ROUTE_POLICIES: Readonly<Record<string, RoutePermissionPolicy
   "DELETE /api/agent/v1/tasks/:id/comments/:commentId": { kind: "forbidden" },
   "POST /api/agent/v1/tasks/:id/done": { kind: "forbidden" },
   "POST /api/agent/v1/tasks/:id/reject": { kind: "forbidden" },
+  "GET /api/agent/v1/session-watches": { kind: "forbidden" },
+  "POST /api/agent/v1/session-watches": { kind: "forbidden" },
+  "DELETE /api/agent/v1/session-watches/:taskId": { kind: "forbidden" },
 
   // 1. Tasks & Collaboration
   "GET /api/agent/v1/inbox": all("tasks:read"),

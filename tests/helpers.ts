@@ -12,9 +12,10 @@ import { readSchedulingSettings, saveSchedulingSettings } from "../server/schedu
 import { FolioStore } from "../server/store/index.js";
 import { hashSecret, hashToken, newId } from "../server/crypto.js";
 import { completeCatalogProjects, type DeskSession, type BranchSuggestions, type CreateAgentOptions, type CreatedAgent, type HistoryAgentListing, type HistoryAgentRecord, type ProviderSwitchCall, type TimelineExcerptLimits, type WaitReceipt } from "../server/paseo/official.js";
-import { IncompleteArchiveDirectory, type CatalogProject, type ClosedTurnInspection, type CreationInspectResult, type PaseoCatalog, type PromptTurn, type SetWorkspaceLabelResult, type SetWorkspaceTitleResult, type SwitchAgentModelOptions, type SwitchAgentProviderOptions, type TimelineExcerpt, type WorkspaceLabelsInspection, type WorkspaceLabelSpec, type WorkspaceTitleInspection } from "../server/domain/ports/paseo.js";
+import { IncompleteArchiveDirectory, type CatalogProject, type ClosedTurnInspection, type CreationInspectResult, type MessageDeliveryCheck, type MessageDeliveryCheckOptions, type PaseoCatalog, type PromptTurn, type SetWorkspaceLabelResult, type SetWorkspaceTitleResult, type SwitchAgentModelOptions, type SwitchAgentProviderOptions, type TimelineExcerpt, type WorkspaceLabelsInspection, type WorkspaceLabelSpec, type WorkspaceTitleInspection } from "../server/domain/ports/paseo.js";
 import { conversationMessages, takeConversationExcerpt } from "../server/paseo/history-excerpt.js";
 import { extractRawTimeoutDiagnosticTimeline, type RawTimeoutDiagnosticTimelineItem, type TimeoutDiagnosticTimelineProjection } from "../server/paseo/timeout-diagnostics.js";
+import { matchDeliveryCandidate } from "../server/paseo/message-delivery.js";
 import type { ScheduleCreateInput, ScheduleRecordRaw, ScheduleRunRaw, ScheduleUpdateInput } from "../server/paseo/schedule-session.js";
 import { normalizeNewAgentConfig, splitProviderModel } from "../server/paseo/schedule-session.js";
 
@@ -27,6 +28,14 @@ export class FakeSession implements DeskSession {
   permissionCalls = 0;
   compatWarning: string | null = null;
   failSend: unknown = null;
+  sendGate: Promise<void> | null = null;
+  onSendStarted: (() => void) | null = null;
+  sendScript: Array<"ok" | Error> = [];
+  queuedMessages = new Map<string, Array<{ id: string; text?: string; enqueuedAt?: string }>>();
+  timelineMessageIds = new Map<string, Array<{ clientMessageId: string; text?: string; timestamp?: string | null }>>();
+  deliveryInspectOverride: ((agentId: string, options: MessageDeliveryCheckOptions) => Promise<MessageDeliveryCheck> | MessageDeliveryCheck) | null = null;
+  enforceReceiptConflict = false;
+  resolveByTitle = false;
   holdWaits = false;
   failSwitch = false;
   failCreate: unknown = null;
@@ -208,7 +217,9 @@ export class FakeSession implements DeskSession {
   async refreshAgent(agentId: string): Promise<NormalizedAgent | null> {
     this.refreshCalls += 1;
     if (this.refreshGate) await this.refreshGate;
-    const agent = this.agents.find((item) => item.id === agentId) ?? null;
+    const agent = this.agents.find((item) => item.id === agentId)
+      ?? (this.resolveByTitle ? this.agents.find((item) => item.title === agentId || item.id.startsWith(agentId)) : undefined)
+      ?? null;
     if (!agent) return null;
     if (agent.workspaceId == null && this.revealWorkspaceId) return { ...agent, workspaceId: this.revealWorkspaceId };
     return agent;
@@ -256,9 +267,46 @@ export class FakeSession implements DeskSession {
     return admitted && latest && latest !== expected.previousTurnId ? latest : null;
   }
 
-  async send(agentId: string, text: string, options: { messageId: string; activeTurnBehavior: "steer" | "interrupt" }): Promise<void> {
+  async send(agentId: string, text: string, options: { messageId: string; activeTurnBehavior: "steer" | "interrupt" | "queue" }): Promise<void> {
+    this.onSendStarted?.();
+    if (this.sendGate) await this.sendGate;
+    const scripted = this.sendScript.shift();
+    if (scripted instanceof Error) throw scripted;
     if (this.failSend) throw this.failSend;
+    if (this.enforceReceiptConflict) {
+      const existingQueue = (this.queuedMessages.get(agentId) ?? []).find((item) => item.id === options.messageId);
+      const existingTimeline = (this.timelineMessageIds.get(agentId) ?? []).find((item) => item.clientMessageId === options.messageId);
+      const existingText = existingQueue?.text ?? existingTimeline?.text;
+      if (existingQueue || existingTimeline) {
+        if (existingText === text) return;
+        throw Object.assign(new Error("agent_request_key_conflict"), { code: "agent_request_key_conflict" });
+      }
+    }
     this.sends.push({ id: agentId, text, messageId: options.messageId, behavior: options.activeTurnBehavior });
+    const list = this.timelineMessageIds.get(agentId) ?? [];
+    list.push({ clientMessageId: options.messageId, text, timestamp: new Date().toISOString() });
+    this.timelineMessageIds.set(agentId, list);
+  }
+
+  async inspectMessageDelivery(agentId: string, options: MessageDeliveryCheckOptions): Promise<MessageDeliveryCheck> {
+    if (this.deliveryInspectOverride) return this.deliveryInspectOverride(agentId, options);
+    let sawConflict = false;
+    for (const item of this.queuedMessages.get(agentId) ?? []) {
+      const ts = item.enqueuedAt ? Date.parse(item.enqueuedAt) : NaN;
+      const matched = matchDeliveryCandidate(item.id, item.text, Number.isFinite(ts) ? ts : null, options);
+      if (matched === "exact" || matched === "legacy") return { status: "confirmed", matchedLegacy: matched === "legacy" };
+      if (matched === "conflict") sawConflict = true;
+    }
+    const entries = this.timelineMessageIds.get(agentId) ?? [];
+    for (let index = entries.length - 1; index >= 0; index -= 1) {
+      const item = entries[index]!;
+      const ts = item.timestamp ? Date.parse(item.timestamp) : NaN;
+      const matched = matchDeliveryCandidate(item.clientMessageId, item.text, Number.isFinite(ts) ? ts : null, options);
+      if (matched === "exact" || matched === "legacy") return { status: "confirmed", matchedLegacy: matched === "legacy" };
+      if (matched === "conflict") sawConflict = true;
+    }
+    if (sawConflict) return { status: "conflict" };
+    return { status: "not_found" };
   }
 
   async waitForFinish(): Promise<WaitReceipt> {
@@ -660,13 +708,25 @@ export function sampleAgent(patch: Partial<NormalizedAgent> = {}): NormalizedAge
   };
 }
 
-export async function boot(options?: { demo?: boolean; session?: FakeSession; now?: () => Date; beforeShareWrite?: () => void | Promise<void> }): Promise<OpenedFolio & { root: string; passphrase: string; session: FakeSession }> {
+export async function boot(options?: {
+  demo?: boolean;
+  session?: FakeSession;
+  now?: () => Date;
+  beforeShareWrite?: () => void | Promise<void>;
+  sessionWatchRetryDelaysMs?: readonly number[];
+}): Promise<OpenedFolio & { root: string; passphrase: string; session: FakeSession }> {
   const root = await mkdtemp(path.join(tmpdir(), options?.demo ? "folio-demo-" : "folio-desk-"));
   const dataDir = path.join(root, options?.demo ? "demo" : "desk");
   const session = options?.session ?? new FakeSession();
   const opened = openFolio(
     { DESK_DEMO: options?.demo ? "1" : "0", DESK_DATA_DIR: dataDir },
-    { opener: () => session, waitTimeoutMs: 30, now: options?.now, beforeShareWrite: options?.beforeShareWrite },
+    {
+      opener: () => session,
+      waitTimeoutMs: 30,
+      now: options?.now,
+      beforeShareWrite: options?.beforeShareWrite,
+      sessionWatchRetryDelaysMs: options?.sessionWatchRetryDelaysMs,
+    },
   );
   const passphrase = options?.demo ? "demo-owner" : fixturePassphrase(opened.store);
   return { ...opened, root, passphrase, session };

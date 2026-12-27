@@ -50,7 +50,7 @@ const HELP = `用法:
   call 省略 <jsonArgs> 时：非 TTY 从 stdin 读取 UTF-8 JSON 对象；TTY 默认 {}。
   call 每次现场读取 FOLIO_TASK_ID / FOLIO_STAGE_RUN_ID 并按非空值附带 x-folio-task-id / x-folio-stage-run-id 请求头；不会修改 args.taskId。
   服务端仅在成对阶段头校验通过时，为 16 个只读与强锚点阶段工具（patch_task_workflow/reject_stage/wait_for_task_events/dispatch_task 还须非空 expectedRunId）默认补齐省略的 taskId；add_comment、add_evidence 及其他写/管理/无锁工具仍须显式传 taskId。
-  call（非 folio_run_ 令牌）还会现场读取合法 PASEO_AGENT_ID 并附带 x-folio-source-agent-id 请求头，供自动探测默认分发优先落位来源宿主机。
+  call（非 folio_run_ / folio_watch_ 令牌）还会现场读取合法 PASEO_AGENT_ID 并附带 x-folio-source-agent-id 请求头，供自动探测默认分发优先落位来源宿主机。
 
 ${CONFIG_HELP_DETAILS}
 `;
@@ -238,7 +238,7 @@ async function callRemoteTool(
   toolName: string,
   args: Record<string, unknown>,
 ): Promise<number> {
-  const contextHeaders = config.token.startsWith("folio_run_")
+  const contextHeaders = config.token.startsWith("folio_run_") || config.token.startsWith("folio_watch_")
     ? {}
     : { ...stageContextHeaders(deps.env), ...dispatchSourceHeaders(deps.env) };
   const response = await rpcPost(deps, config, {

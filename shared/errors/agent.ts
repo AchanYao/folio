@@ -64,4 +64,32 @@ export const agentErrors = {
   "agent.mcp_tool_name_required": { zh: "缺少工具名。", en: "Tool name is required." },
   "agent.mcp_unknown_tool": { zh: "没有这个工具：{name}", en: "Unknown tool: {name}" },
   "agent.mcp_method_not_found": { zh: "方法不存在。", en: "Method not found." },
+  "agent.session_identity_unverified": {
+    zh: "无法验证当前普通对话身份。来源请求头、环境变量或自报会话编号不能证明本人，请使用绑定当前会话的 folio_watch_ 凭证。",
+    en: "Cannot verify the calling interactive session identity. Source headers, environment variables, and self-reported session IDs do not prove caller identity; use a session-bound folio_watch_ credential.",
+  },
+  "agent.session_watch_ineligible": {
+    zh: "当前会话不符合普通交互会话关注条件（已归档、后台会话、Folio 阶段会话或不存在）。",
+    en: "This session is not eligible for ordinary interactive task subscriptions (archived, background, Folio stage session, or missing).",
+  },
+  "agent.session_watch_host_offline": {
+    zh: "宿主机连接当前不可用，无法核验当前会话资格。",
+    en: "The Paseo host connection is currently offline, so session eligibility cannot be verified.",
+  },
+  "agent.session_watch_endpoint_changed": {
+    zh: "宿主机连接端点或站点已变更，原会话关注凭证已失效。",
+    en: "The Paseo host endpoint or site changed; this session watch credential is no longer valid.",
+  },
+  "agent.session_watch_expires_invalid": {
+    zh: "过期时间必须是晚于当前时间的合法 ISO 时间戳。",
+    en: "expiresAt must be a valid ISO timestamp in the future.",
+  },
+  "agent.session_watch_disallowed_field": {
+    zh: "不允许指定目标会话、宿主机、站点或令牌字段（{field}）；订阅仅作用于当前已验证会话。",
+    en: "Field {field} is not allowed; session subscriptions apply strictly to the verified calling session.",
+  },
+  "agent.session_watch_conflict": {
+    zh: "订阅状态已变化，请重试。",
+    en: "Subscription state changed concurrently; please retry.",
+  },
 } as const satisfies ErrorCatalog;

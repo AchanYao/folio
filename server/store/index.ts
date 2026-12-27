@@ -17,6 +17,7 @@ import { ResourceQueriesStore } from "./resource-queries.js";
 import { ReviewBriefsStore } from "./review-briefs.js";
 import { RolesStore } from "./roles.js";
 import { ScheduleImportsStore } from "./schedule-imports.js";
+import { SessionWatchesStore } from "./session-watches.js";
 import { SCHEDULING_SETTING_KEY, SettingsStore } from "./settings.js";
 import { SetupProposalsStore } from "./setup-proposals.js";
 import { SharesStore } from "./shares.js";
@@ -68,6 +69,7 @@ export class FolioStore {
   readonly shares: SharesStore;
   readonly setupProposals: SetupProposalsStore;
   readonly scheduleImports: ScheduleImportsStore;
+  readonly sessionWatches: SessionWatchesStore;
   readonly workspaceLabelState: WorkspaceLabelStateStore;
   readonly workspaceTitleState: WorkspaceTitleStateStore;
   private knownSecretSource: () => readonly string[] = () => [];
@@ -137,6 +139,7 @@ export class FolioStore {
     this.shares = new SharesStore(this.db);
     this.setupProposals = new SetupProposalsStore(this.db);
     this.scheduleImports = new ScheduleImportsStore(this.db);
+    this.sessionWatches = new SessionWatchesStore(this.db);
     this.workspaceLabelState = new WorkspaceLabelStateStore(this.db);
     this.workspaceTitleState = new WorkspaceTitleStateStore(this.db);
     this.taskTypes = new TaskTypesStore(this.db);
