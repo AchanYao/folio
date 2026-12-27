@@ -9,7 +9,7 @@ import { summarizeTaskHierarchy } from "../../domain/task-links.js";
 import { assertTaskNotClosed, isTaskClosed } from "../../domain/task-closure.js";
 import { reconcileInboxNotificationTasks } from "../../domain/inbox-reconcile.js";
 import { createTask, deleteTask, updateTask } from "../../domain/tasks/service.js";
-import { presentSlotWait } from "../../domain/stage-slot.js";
+import { buildEffectivePoolContext, presentResourceResumeForTask, presentSlotWait, presentStageResources } from "../../domain/stage-slot.js";
 import { readStageStopReason } from "../../domain/stage-stop.js";
 import { presentStageWait } from "../../domain/stage-waits.js";
 import { presentSetupProposal } from "../../domain/setup-proposal.js";
@@ -329,6 +329,12 @@ function taskDetail(opts: FolioAppOptions, id: string) {
   const secrets = opts.secrets.allValues();
   const redact = (value: string | null) => value == null ? value : redactSensitiveText(value, secrets);
   const stageRoleNames = store.roles.listRoleNamesByIds([...stages, ...archivedStages].map((stage) => stage.role_id));
+  const poolCtx = buildEffectivePoolContext(store);
+  const stageResources: Record<string, NonNullable<ReturnType<typeof presentStageResources>>> = {};
+  for (const stage of stages) {
+    const readout = presentStageResources(store, task, stage, currentRun, poolCtx);
+    if (readout) stageResources[stage.id] = readout;
+  }
   return {
     task: presentTask(task),
     costSummary: summarizeTaskCost(task, runs, [...stages, ...archivedStages], new Date()),
@@ -343,7 +349,9 @@ function taskDetail(opts: FolioAppOptions, id: string) {
     })(),
     activeBrief: getActiveTaskReviewBriefDetail(store, id),
     briefs: listTaskReviewBriefSummaries(store, id),
-    slotWait: presentSlotWait(store, task),
+    slotWait: presentSlotWait(store, task, opts.engine.slotWaitEligibility()),
+    stageResources,
+    resourceResume: presentResourceResumeForTask(store, opts.bridge, task, currentRun),
     evidencePack,
     acceptanceChecklist: buildChecklist(store, task, evidencePack.evidences),
     acceptanceChecklistRevision: task.acceptance_checklist_revision,

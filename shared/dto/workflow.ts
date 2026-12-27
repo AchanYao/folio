@@ -1,5 +1,6 @@
 import type { StageKind, StageRunStatus, TaskStageStatus, TimeoutEscalationMode } from "../vocab.js";
 import type { TimeoutSource } from "../stage-timeout.js";
+import type { HostWeight, ResourceClaimDto, SlotWaitDto } from "../resource-pools.js";
 import type { FolioLanguage } from "./common.js";
 import type { AgentUsageDto, ModelCandidate, ModelSwitchEvent } from "./connection.js";
 import type { RolePromptDelivery } from "./role.js";
@@ -35,10 +36,10 @@ export type WorkflowStageDto = {
   allowAgentSubmitSetupProposal?: boolean;
   /** Absent on older payloads. True only when this agent stage dispatches tasks in place. */
   allowAgentDispatch?: boolean;
-  /** Null means this stage does not add its own cap. */
-  maxConcurrency: number | null;
-  /** Null means the stage does not share a project concurrency lane. */
-  concurrencyKey: string | null;
+  /** Coarse host compute weight (0|1|2|3); null means default 1 for agent stages. */
+  hostWeight: HostWeight | null;
+  /** Explicit claims against global or per_project resource pools. */
+  resourceClaims: ResourceClaimDto[];
   /** Global role bound to this agent stage, if any. */
   roleId?: string | null;
   /** Current name of the bound role, or null when unbound or deleted. */
@@ -93,8 +94,8 @@ export type TaskStageDto = {
   allowAgentSubmitSetupProposal?: boolean;
   /** Absent on older payloads. True only when this agent stage dispatches tasks in place. */
   allowAgentDispatch?: boolean;
-  maxConcurrency: number | null;
-  concurrencyKey: string | null;
+  hostWeight: HostWeight | null;
+  resourceClaims: ResourceClaimDto[];
   /** Global role bound to this agent stage, if any. */
   roleId?: string | null;
   /** Current name of the bound role, or null when unbound or deleted. */
@@ -104,13 +105,8 @@ export type TaskStageDto = {
   updatedAt: string;
 };
 
-/** Why a task is in `waiting_slot` right now. Absent or null when it is not waiting. */
-export type SlotWaitDto = {
-  reason: "project_limit" | "stage_limit" | "concurrency_key" | "earlier_first";
-  limit: number | null;
-  concurrencyKey: string | null;
-  activeCount: number;
-};
+/** Why a task is waiting for resources right now. Absent or null when it is not waiting. */
+export type { SlotWaitDto };
 
 export type PaseoSessionFailure = "archived" | "missing" | "not_resumable" | "invalid_workspace";
 

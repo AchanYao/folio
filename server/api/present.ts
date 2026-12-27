@@ -13,6 +13,7 @@ import {
 import type { TokenDto } from "@shared/dto/common.js";
 import type { EventRunSummary } from "@shared/event-run-summary.js";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
+import { effectiveHostWeight, parseResourceClaimsJson } from "@shared/resource-pools.js";
 import { emptyTaskStatusCounts } from "../store/task-list-queries.js";
 import type { FolioStore } from "../store/index.js";
 import type { EventSourceRow, ExternalEventRow } from "../store/events.js";
@@ -81,6 +82,7 @@ export function presentTask(row: TaskRow): TaskDto {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     templateId: row.template_id,
+    resourceTemplateId: row.resource_template_id ?? null,
     archiveAgentOnStageDeliver: row.archive_agent_on_stage_deliver === 1,
     archiveWorkspaceOnWorkflowComplete: row.archive_workspace_on_workflow_complete === 1,
     reuseStageAgent: row.reuse_stage_agent === 1,
@@ -121,6 +123,7 @@ export function presentTaskSummary(row: TaskRow): TaskSummaryDto {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     templateId: row.template_id,
+    resourceTemplateId: row.resource_template_id ?? null,
     archiveAgentOnStageDeliver: row.archive_agent_on_stage_deliver === 1,
     archiveWorkspaceOnWorkflowComplete: row.archive_workspace_on_workflow_complete === 1,
     reuseStageAgent: row.reuse_stage_agent === 1,
@@ -242,7 +245,6 @@ export function presentProject(
     defaultCwd: row.default_cwd,
     defaultModelCandidates: parseModelCandidates(row.default_model_candidates_json ?? "[]"),
     defaultPromptTemplate: row.default_prompt_template ?? "",
-    maxConcurrency: row.max_concurrency,
     worktreeBase: row.worktree_base == null || row.worktree_base === "" ? null : row.worktree_base,
     worktreeEnabled: row.worktree_enabled !== 0,
     version: row.version,
@@ -321,8 +323,8 @@ function presentWorkflowStage(row: WorkflowStageRow, roleNames?: ReadonlyMap<str
     allowAgentEditFutureStages: row.allow_agent_edit_future_stages === 1,
     allowAgentSubmitSetupProposal: row.allow_agent_submit_setup_proposal === 1,
     allowAgentDispatch: row.allow_agent_dispatch === 1,
-    maxConcurrency: row.max_concurrency,
-    concurrencyKey: row.concurrency_key,
+    hostWeight: row.kind === "agent" ? effectiveHostWeight(row) : null,
+    resourceClaims: presentResourceClaims(row.resource_claims_json),
     roleId: row.role_id ?? null,
     roleName: row.role_id ? roleNames?.get(row.role_id) ?? null : null,
     createdAt: row.created_at,
@@ -330,13 +332,22 @@ function presentWorkflowStage(row: WorkflowStageRow, roleNames?: ReadonlyMap<str
   };
 }
 
-export function presentTaskStages(store: FolioStore, rows: readonly TaskStageRow[]): TaskStageDto[] {
+export function presentTaskStages(
+  store: FolioStore,
+  rows: readonly TaskStageRow[],
+  options?: { redactResources?: boolean },
+): TaskStageDto[] {
   if (rows.length === 0) return [];
   const roleNames = store.roles.listRoleNamesByIds(rows.map((row) => row.role_id));
-  return rows.map((row) => presentTaskStage(row, roleNames));
+  return rows.map((row) => presentTaskStage(row, roleNames, options));
 }
 
-export function presentTaskStage(row: TaskStageRow, roleNames?: ReadonlyMap<string, string>): TaskStageDto {
+export function presentTaskStage(
+  row: TaskStageRow,
+  roleNames?: ReadonlyMap<string, string>,
+  options?: { redactResources?: boolean },
+): TaskStageDto {
+  const redactResources = options?.redactResources === true;
   return {
     id: row.id,
     taskId: row.task_id,
@@ -365,8 +376,8 @@ export function presentTaskStage(row: TaskStageRow, roleNames?: ReadonlyMap<stri
     allowAgentEditFutureStages: row.allow_agent_edit_future_stages === 1,
     allowAgentSubmitSetupProposal: row.allow_agent_submit_setup_proposal === 1,
     allowAgentDispatch: row.allow_agent_dispatch === 1,
-    maxConcurrency: row.max_concurrency,
-    concurrencyKey: row.concurrency_key,
+    hostWeight: redactResources ? null : (row.kind === "agent" ? effectiveHostWeight(row) : null),
+    resourceClaims: redactResources ? [] : presentResourceClaims(row.resource_claims_json),
     roleId: row.role_id ?? null,
     roleName: row.role_id ? roleNames?.get(row.role_id) ?? null : null,
     status: row.status,
@@ -697,4 +708,9 @@ function parseLabels(raw: string): string[] {
   }
   if (!Array.isArray(value)) return [];
   return value.filter((item): item is string => typeof item === "string");
+}
+
+function presentResourceClaims(raw: string | null | undefined) {
+  const parsed = parseResourceClaimsJson(raw ?? "[]");
+  return parsed.ok ? parsed.claims : [];
 }

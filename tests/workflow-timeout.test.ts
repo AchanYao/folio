@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { buildInbox } from "../server/domain/inbox.js";
 import { WorkflowEngine } from "../server/domain/workflow/engine.js";
 import { onFolioEvent } from "../server/events/bus.js";
-import { authed, boot, catalogConnectionFor, cleanup, login } from "./helpers.js";
+import { authed, boot, catalogConnectionFor, cleanup, login, setProjectConcurrencyPool } from "./helpers.js";
 
 const opened: Awaited<ReturnType<typeof boot>>[] = [];
 afterEach(async () => {
@@ -22,7 +22,8 @@ async function setup(options: { maxConcurrency?: number; nextStage?: boolean; no
   await bridge.watch(connectionId);
   const request = (path: string, method: string, body?: unknown) => app.request(`http://localhost/api${path}`,
     authed(auth, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }));
-  const { project } = await (await request("/projects", "POST", { name: "Timeout", defaultConnectionId: connectionId, defaultCwd: "/repo", maxConcurrency: options.maxConcurrency ?? 0 })).json();
+  const { project } = await (await request("/projects", "POST", { name: "Timeout", defaultConnectionId: connectionId, defaultCwd: "/repo" })).json();
+  if ((options.maxConcurrency ?? 0) > 0) setProjectConcurrencyPool(store, project.id, options.maxConcurrency!);
   const { template } = await (await request("/templates", "POST", { name: "Timeout", catalogConnectionId: connectionId,
     stages: [{ name: "Execution", kind: "agent", modelCandidates: [{ provider: "codex/gpt" }, { provider: "omp/gpt" }], timeoutSeconds: 60 },
       ...(options.nextStage ? [{ name: "Review", kind: "agent", provider: "codex/gpt", timeoutSeconds: 60 }] : [])] })).json();

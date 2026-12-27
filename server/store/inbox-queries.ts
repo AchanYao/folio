@@ -92,6 +92,7 @@ export type InboxRunRow = {
   timeout_escalation_count: number;
   timeout_source?: TimeoutSource | null;
   timeout_effective_seconds?: number | null;
+  resource_resume_json?: string | null;
 };
 
 export type InboxDispatchRow = {
@@ -187,7 +188,7 @@ export class InboxQueriesStore {
                   paseo_unreachable_at, paseo_unreachable_reason,
                   runtime_interrupted_json, started_at, finished_at, updated_at,
                   auto_reject_parked, timeout_escalated_at, timeout_escalation_count,
-                  timeout_source, timeout_effective_seconds
+                  timeout_source, timeout_effective_seconds, resource_resume_json
              FROM stage_runs
             WHERE id IN (${marks})`,
         )

@@ -204,7 +204,7 @@ describe("desktop backlog drag start", () => {
 
   it.each([
     ["waiting_dependencies", "backlog", "有未满足的前置依赖，已进入等前置。"],
-    ["waiting_slot", "backlog", "项目并发已满，已进入等槽位。"],
+    ["waiting_slot", "backlog", "资源池余量不足，已进入排队。"],
     ["waiting_human", "awaiting_review", "已启动，首阶段需人工处理（已移至待验收）。"],
     ["waiting_timer", "awaiting_review", "已启动，进入定时等待（已移至待验收）。"],
     ["blocked", "blocked", "已进入受阻状态。打开详情查看。"],
@@ -371,7 +371,7 @@ describe("desktop backlog drag start", () => {
     await act(async () => {
       pointer("pointerup", window, { clientX: 48, clientY: 12 });
     });
-    expect(document.querySelector(".board-start-note")?.textContent).toContain("This project is at its concurrency limit. The task is waiting for a slot.");
+    expect(document.querySelector(".board-start-note")?.textContent).toContain("Waiting for resource pool capacity. The task is queued.");
     expect(document.body.textContent).not.toContain("Workflow started.");
   });
 });
@@ -386,7 +386,7 @@ describe("board start request", () => {
       id: "prj_1", name: "北窗", summary: "", defaultTemplateId: null, defaultConnectionId: null, defaultCwd: "",
       defaultModelCandidates: [], defaultPromptTemplate: "",
       archivedAt: null,
-      maxConcurrency: 1, worktreeBase: null, version: 0, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+      worktreeBase: null, version: 0, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
       isDefault: false,
       worktreeEnabled: true,
       counts: { backlog: 1, in_progress: 0, blocked: 0, awaiting_review: 0, done: 0, closed: 0 },

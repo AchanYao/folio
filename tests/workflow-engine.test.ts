@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { hashToken } from "../server/crypto.js";
 import type { OpenedFolio } from "../server/open.js";
 import { openFolio } from "../server/open.js";
-import { fixturePassphrase, authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { activeRunningTaskCount, fixturePassphrase, authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, login, setProjectConcurrencyPool } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -33,7 +33,7 @@ describe("workflow engine", () => {
     expect({
       task: [task.status, task.workflow_state],
       run: [run.status, run.error],
-      slots: desk.store.runs.countRunningTasks(task.project_id),
+      slots: activeRunningTaskCount(desk.store, task.project_id),
       tokenRevokedAt: desk.store.auth.findRunTokenByHash(hashToken(originalToken))?.revoked_at,
       creates: session.creates.length,
       remote: session.agents[0]?.status,
@@ -562,11 +562,12 @@ async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: stri
   const response = await json(desk, auth, "POST", "/api/projects", {
     name,
     defaultConnectionId: connectionId,
-    defaultCwd: "/work/app",
-    maxConcurrency,
+    defaultCwd: "/work/app"
   });
   expect(response.status).toBe(201);
-  return ((await response.json()) as { project: { id: string } }).project.id;
+  const projectId = ((await response.json()) as { project: { id: string } }).project.id;
+  if (maxConcurrency > 0) setProjectConcurrencyPool(desk.store, projectId, maxConcurrency);
+  return projectId;
 }
 
 async function makeTemplate(

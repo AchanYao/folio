@@ -91,6 +91,7 @@ export class PaseoBridge implements PaseoPort {
   private agentListeners = new Set<(connectionId: string, agents: NormalizedAgent[]) => void>();
   private onlineListeners = new Set<(connectionId: string) => void>();
   private workflowListeners = new Set<(connectionId: string, state: WorkflowConnectionState) => void>();
+  private serverIdListeners = new Set<(connectionId: string, serverId: string) => void>();
   private opener: (config: OpenConfig) => DeskSession;
   private retryBaseMs: number;
   private retryMaxMs: number;
@@ -1244,30 +1245,32 @@ export class PaseoBridge implements PaseoPort {
     this.observations.applySnapshot(id, clean, runtime.observedAt, watchGen);
     if (runtime.connection !== "connected") this.observations.flush(id);
     this.emitWorkflowState(id);
-    const snapshot = clean;
     for (const listener of this.agentListeners) {
-      try {
-        listener(id, snapshot);
-      } catch (error) {
+      try { listener(id, clean); } catch (error) {
         console.warn("[folio] 代理快照监听失败", error instanceof Error ? error.name : "error");
       }
     }
   }
 
+  onServerIdChanged(listener: (connectionId: string, serverId: string) => void): () => void {
+    this.serverIdListeners.add(listener);
+    return () => { this.serverIdListeners.delete(listener); };
+  }
+
   private rememberServerId(id: string, session: DeskSession, endpointGeneration: number): void {
     const next = session.getServerId?.()?.trim() ?? "";
     const current = this.store.connections.getConnection(id);
-    if (!current || current.endpoint_generation !== endpointGeneration) return;
-    if (!next || current.server_id === next) return;
+    if (!current || current.endpoint_generation !== endpointGeneration || !next || current.server_id === next) return;
     this.store.connections.updateConnection(id, { server_id: next, updated_at: new Date().toISOString() });
+    for (const listener of this.serverIdListeners) {
+      try { listener(id, next); } catch (error) { console.warn("[folio] 宿主机标识变更监听失败", error instanceof Error ? error.name : "error"); }
+    }
   }
 
   private poll(id: string): void {
     const runtime = this.runtime(id);
     clearInterval(runtime.poll);
-    runtime.poll = setInterval(() => {
-      void this.sync(id);
-    }, 2000);
+    runtime.poll = setInterval(() => { void this.sync(id); }, 2000);
     runtime.poll.unref?.();
   }
 
@@ -1366,9 +1369,7 @@ export class PaseoBridge implements PaseoPort {
     if (!runtime || runtime.connection !== "connected" || !runtime.snapshotReady || runtime.announced) return;
     runtime.announced = true;
     for (const listener of this.onlineListeners) {
-      try {
-        listener(id);
-      } catch (error) {
+      try { listener(id); } catch (error) {
         console.warn("[folio] 连接恢复监听失败", error instanceof Error ? error.name : "error");
       }
     }
@@ -1383,9 +1384,7 @@ export class PaseoBridge implements PaseoPort {
     if (runtime.workflowStateSignature === signature) return;
     runtime.workflowStateSignature = signature;
     for (const listener of this.workflowListeners) {
-      try {
-        listener(id, { ...state });
-      } catch (error) {
+      try { listener(id, { ...state }); } catch (error) {
         console.warn("[folio] 连接状态监听失败", error instanceof Error ? error.name : "error");
       }
     }
@@ -1399,7 +1398,5 @@ export class PaseoBridge implements PaseoPort {
     return redactSensitiveText(raw, known).replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi, "[redacted-url]");
   }
 
-  private phase(status: string): ConnectionPhase {
-    return PHASES.has(status as ConnectionPhase) ? (status as ConnectionPhase) : "error";
-  }
+  private phase(status: string): ConnectionPhase { return PHASES.has(status as ConnectionPhase) ? (status as ConnectionPhase) : "error"; }
 }

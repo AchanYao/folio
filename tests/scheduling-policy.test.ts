@@ -5,7 +5,7 @@ import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { SHARE_HEADER } from "../shared/share-link.js";
 import { hashToken } from "../server/crypto.js";
-import { authed, bindRunToken, boot, catalogConnectionFor, cleanup, FakeSession, login, withStoredRpcVersion, withStoredVersion } from "./helpers.js";
+import { activeRunningTaskCount, authed, bindRunToken, boot, catalogConnectionFor, cleanup, FakeSession, login, setProjectConcurrencyPool, withStoredRpcVersion, withStoredVersion } from "./helpers.js";
 import { openFolio, type OpenedFolio } from "../server/open.js";
 
 const opened: Array<{ root: string; close(): Promise<void> }> = [];
@@ -27,7 +27,7 @@ describe("scheduling policy storage", () => {
     expect(created.status).toBe(201);
     const project = await projectOf(created);
     expect(project).not.toHaveProperty("schedulingPolicy");
-    expect(project.maxConcurrency).toBe(0);
+    expect(project).not.toHaveProperty("maxConcurrency");
 
     for (const value of [null, "", "fifo", 1]) {
       const rejected = await json(desk, auth, "PATCH", `/api/projects/${project.id}`, { schedulingPolicy: value });
@@ -35,21 +35,20 @@ describe("scheduling policy storage", () => {
       expect(await errorCode(rejected)).toBe("bad_field");
     }
     expect(await listed(desk, auth, project.id)).not.toHaveProperty("schedulingPolicy");
-    const renamed = await json(desk, auth, "PATCH", `/api/projects/${project.id}`, { name: "只改名", maxConcurrency: 1 });
+    const renamed = await json(desk, auth, "PATCH", `/api/projects/${project.id}`, { name: "只改名" });
     expect(renamed.status).toBe(200);
-    expect(await projectOf(renamed)).toMatchObject({ name: "只改名", maxConcurrency: 1 });
+    expect(await projectOf(renamed)).toMatchObject({ name: "只改名" });
 
     const admin = await issueAdmin(desk, auth);
     const adminCreated = await agentJson(desk, admin, "POST", "/api/agent/v1/projects", { name: "管理省略" });
     expect(adminCreated.status).toBe(201);
-    expect((await adminCreated.json() as { project: { maxConcurrency: number } }).project).not.toHaveProperty("schedulingPolicy");
+    expect((await adminCreated.json() as { project: Record<string, unknown> }).project).not.toHaveProperty("schedulingPolicy");
     const adminSet = await agentJson(desk, admin, "PATCH", `/api/agent/v1/projects/${project.id}`, { schedulingPolicy: "earlier_first" });
     expect(adminSet.status).toBe(400);
     expect(await errorCode(adminSet)).toBe("bad_field");
     const adminKept = await agentJson(desk, admin, "PATCH", `/api/agent/v1/projects/${project.id}`, { summary: "不变" });
-    expect((await adminKept.json() as { project: { summary: string; maxConcurrency: number } }).project).toMatchObject({
+    expect((await adminKept.json() as { project: { summary: string } }).project).toMatchObject({
       summary: "不变",
-      maxConcurrency: 1,
     });
     for (const value of [null, "", "fifo", 1]) {
       const rejected = await agentJson(desk, admin, "PATCH", `/api/agent/v1/projects/${project.id}`, { schedulingPolicy: value });
@@ -155,7 +154,8 @@ describe("scheduling policy storage", () => {
 });
 
 describe("earlier submitted tasks get the slot", () => {
-  it("keeps the running task on continue_current even when an older task is queued", async () => {
+  it("prioritizes an existing wait batch before a new continuation (anti-starvation) while favoring continuation within the same batch under continue_current", async () => {
+    // Across wait batches: existing waiter (batch 1) is not starved by a later stage continuation.
     const fx = await stageDesk("continue_current", 1);
     const older = await makeTask(fx.desk, fx.auth, fx.project, "更早", fx.single);
     const later = await makeTask(fx.desk, fx.auth, fx.project, "较晚", fx.twoAgents);
@@ -166,16 +166,29 @@ describe("earlier submitted tasks get the slot", () => {
     const creates = fx.session.creates.length;
     await deliver(fx, later);
     expect(fx.session.creates).toHaveLength(creates + 1);
-    expect(fx.desk.store.tasks.getTask(later)).toMatchObject({ workflow_state: "running", current_stage_id: stage(fx, later, "第二").id });
-    expect(fx.desk.store.tasks.getTask(older)).toMatchObject({ workflow_state: "waiting_slot" });
+    expect(fx.desk.store.tasks.getTask(older)).toMatchObject({ workflow_state: "running" });
+    expect(fx.desk.store.tasks.getTask(later)).toMatchObject({ workflow_state: "waiting_slot", current_stage_id: stage(fx, later, "第二").id });
     expect(fx.desk.store.runs.getStageRun(runId!)?.status).toBe("delivered");
+
+    // Within the same unlock batch: continue_current prioritizes direct stage continuation over an earlier-created unlocked dependent.
+    const sameBatch = await stageDesk("continue_current", 1);
+    const earlyDep = await makeTask(sameBatch.desk, sameBatch.auth, sameBatch.project, "更早依赖", sameBatch.single);
+    const source = await makeTask(sameBatch.desk, sameBatch.auth, sameBatch.project, "较晚续跑", sameBatch.twoAgents);
+    await start(sameBatch, source);
+    await linkBlock(sameBatch, source, earlyDep, "实现", "2020-01-01T00:00:00.000Z");
+    await start(sameBatch, earlyDep);
+    expect(sameBatch.desk.store.tasks.getTask(earlyDep)?.workflow_state).toBe("waiting_dependencies");
+    await deliver(sameBatch, source);
+    expect(sameBatch.desk.store.tasks.getTask(source)).toMatchObject({ workflow_state: "running", current_stage_id: stage(sameBatch, source, "第二").id });
+    expect(sameBatch.desk.store.tasks.getTask(earlyDep)?.workflow_state).toBe("waiting_slot");
   });
 
-  it("does not cancel a live run when the rule changes, and applies the new rule on the next agent stage", async () => {
+  it("does not cancel a live run when the rule changes, and applies the new rule on the next same-batch unlock", async () => {
     const fx = await stageDesk("continue_current", 1);
     const older = await makeTask(fx.desk, fx.auth, fx.project, "更早", fx.single);
     const later = await makeTask(fx.desk, fx.auth, fx.project, "较晚", fx.twoAgents);
     await start(fx, later);
+    await linkBlock(fx, later, older, "实现", "2020-01-01T00:00:00.000Z");
     await start(fx, older);
     const runId = fx.desk.store.tasks.getTask(later)!.current_run_id!;
     const creates = fx.session.creates.length;
@@ -191,6 +204,7 @@ describe("earlier submitted tasks get the slot", () => {
     const waiting = await makeTask(back.desk, back.auth, back.project, "更早", back.single);
     const running = await makeTask(back.desk, back.auth, back.project, "较晚", back.twoAgents);
     await start(back, running);
+    await linkBlock(back, running, waiting, "实现", "2020-01-01T00:00:00.000Z");
     await start(back, waiting);
     const live = back.desk.store.tasks.getTask(running)!.current_run_id!;
     const before = back.session.creates.length;
@@ -215,7 +229,7 @@ describe("earlier submitted tasks get the slot", () => {
       workflow_state: "waiting_slot",
       current_stage_id: stage(fx, later, "第二").id,
     });
-    expect(fx.desk.store.runs.countRunningTasks(fx.project)).toBe(1);
+    expect(activeRunningTaskCount(fx.desk.store, fx.project)).toBe(1);
     expect(fx.desk.store.tasks.getTask(older)?.workflow_state).toBe("running");
     expect(fx.desk.store.collaboration.listActivity(later).some((item) => item.kind === "waiting_slot")).toBe(true);
     await deliver(fx, older);
@@ -236,6 +250,7 @@ describe("earlier submitted tasks get the slot", () => {
     const running = await makeTask(younger.desk, younger.auth, younger.project, "先跑", younger.twoAgents);
     const laterWaiter = await makeTask(younger.desk, younger.auth, younger.project, "更晚", younger.single);
     await start(younger, running);
+    await linkBlock(younger, running, laterWaiter, "实现", "2020-01-01T00:00:00.000Z");
     await start(younger, laterWaiter);
     await deliver(younger, running);
     expect(younger.desk.store.tasks.getTask(running)).toMatchObject({ workflow_state: "running", current_stage_id: stage(younger, running, "第二").id });
@@ -244,11 +259,11 @@ describe("earlier submitted tasks get the slot", () => {
     const other = await stageDesk("earlier_first", 1);
     const elsewhere = await json(other.desk, other.auth, "POST", "/api/projects", {
       name: "另一项目",
-      maxConcurrency: 1,
       defaultConnectionId: other.connection,
       defaultCwd: "/work/app",
     });
     const otherProject = (await projectOf(elsewhere)).id;
+    setProjectConcurrencyPool(other.desk.store, otherProject, 1);
     const foreign = await makeTask(other.desk, other.auth, otherProject, "外项目", other.single);
     const homeRunner = await makeTask(other.desk, other.auth, otherProject, "占槽", other.single);
     await start(other, homeRunner);
@@ -326,7 +341,7 @@ describe("earlier submitted tasks get the slot", () => {
     expect(ids.every((id) => raised.desk.store.tasks.getTask(id)?.workflow_state === "waiting_slot")).toBe(true);
     await deliver(raised, filler);
     expect(raised.desk.store.tasks.getTask(ids[0]!)?.workflow_state).toBe("running");
-    expect((await json(raised.desk, raised.auth, "PATCH", `/api/projects/${raised.project}`, { maxConcurrency: 3 })).status).toBe(200);
+    expect((await setProjectPoolViaApi(raised.desk, raised.auth, raised.project, 3)).status).toBe(200);
     expect(ids.map((id) => raised.desk.store.tasks.getTask(id)?.workflow_state)).toEqual(["running", "running", "running", "waiting_slot"]);
 
     const rejected = await stageDesk("earlier_first", 1);
@@ -396,8 +411,13 @@ describe("earlier submitted tasks get the slot", () => {
     await start(wake, middle);
     expect(wake.desk.store.tasks.getTask(early)?.workflow_state).toBe("waiting_dependencies");
     await deliver(wake, sourceTask);
+    // Existing wait batch (middle) takes the slot ahead of newly unlocked batch {early, sourceTask}.
+    expect(wake.desk.store.tasks.getTask(middle)?.workflow_state).toBe("running");
+    expect(wake.desk.store.tasks.getTask(early)?.workflow_state).toBe("waiting_slot");
+    expect(wake.desk.store.tasks.getTask(sourceTask)?.workflow_state).toBe("waiting_slot");
+    // Once middle delivers, early beats sourceTask inside their shared batch under earlier_first.
+    await deliver(wake, middle);
     expect(wake.desk.store.tasks.getTask(early)?.workflow_state).toBe("running");
-    expect(wake.desk.store.tasks.getTask(middle)?.workflow_state).toBe("waiting_slot");
     expect(wake.desk.store.tasks.getTask(sourceTask)?.workflow_state).toBe("waiting_slot");
 
     const lateWake = await stageDesk("earlier_first", 1);
@@ -425,10 +445,7 @@ describe("earlier submitted tasks get the slot", () => {
     const gateRun = approved.desk.store.tasks.getTask(gate)!.current_run_id!;
     await approved.desk.engine.deliverStage(gate, gateRun, { kind: "agent", name: "代理", stageRunId: gateRun }, { summary: "代理交付" });
     expect(approved.desk.store.tasks.getTask(gate)?.workflow_state).toBe("waiting_human");
-    approved.desk.store.tasks.updateProject(approved.project, {
-      ...projectPatch(approved.desk, approved.project),
-      max_concurrency: 1,
-    });
+    setProjectConcurrencyPool(approved.desk.store, approved.project, 1);
     approved.desk.store.tasks.updateTask(queued, {
       workflow_state: "waiting_slot",
       current_run_id: null,
@@ -498,9 +515,13 @@ describe("earlier submitted tasks get the slot", () => {
     const creates = queued.session.creates.length;
     await deliver(queued, source);
     expect(queued.session.creates).toHaveLength(creates + 1);
-    expect(queued.desk.store.tasks.getTask(early)?.workflow_state).toBe("running");
-    expect([waiting, source, late].map((id) => queued.desk.store.tasks.getTask(id)?.workflow_state)).toEqual(["waiting_slot", "waiting_slot", "waiting_slot"]);
+    // Existing waiting_slot batch (`waiting`) takes the freed slot before the newly unlocked batch `{early, late, source}`.
+    expect(queued.desk.store.tasks.getTask(waiting)?.workflow_state).toBe("running");
+    expect([early, source, late].map((id) => queued.desk.store.tasks.getTask(id)?.workflow_state)).toEqual(["waiting_slot", "waiting_slot", "waiting_slot"]);
     expect(queued.desk.store.tasks.getTask(untouched)?.workflow_state).toBe("waiting_dependencies");
+    // Next free slot goes to `early` (oldest created_at in the unlocked batch, despite later link creation).
+    await deliver(queued, waiting);
+    expect(queued.desk.store.tasks.getTask(early)?.workflow_state).toBe("running");
 
     const empty = await stageDesk("earlier_first", 1);
     const first = await makeTask(empty.desk, empty.auth, empty.project, "C早", empty.single);
@@ -525,8 +546,9 @@ describe("earlier submitted tasks get the slot", () => {
     await start(current, younger);
     await start(current, older);
     await deliver(current, holder);
-    expect(current.desk.store.tasks.getTask(younger)?.workflow_state).toBe("running");
-    expect(current.desk.store.tasks.getTask(older)?.workflow_state).toBe("waiting_slot");
+    // Same-batch non-continuation unlock orders by (created_at, id) under both policies (never by link creation order).
+    expect(current.desk.store.tasks.getTask(older)?.workflow_state).toBe("running");
+    expect(current.desk.store.tasks.getTask(younger)?.workflow_state).toBe("waiting_slot");
   });
 
   it("fills the slots left after a concurrency raise from the whole unlocked batch", async () => {
@@ -559,7 +581,7 @@ describe("earlier submitted tasks get the slot", () => {
       },
     } as Promise<void>;
     const createdBefore = fx.session.creates.length;
-    const raising = json(fx.desk, fx.auth, "PATCH", `/api/projects/${fx.project}`, { maxConcurrency: 4 });
+    const raising = setProjectPoolViaApi(fx.desk, fx.auth, fx.project, 4);
     await entered;
     expect(fx.desk.store.tasks.getTask(holder)?.workflow_state).toBe("running");
     expect(fx.session.creates).toHaveLength(createdBefore);
@@ -567,15 +589,16 @@ describe("earlier submitted tasks get the slot", () => {
     fx.session.createGate = null;
     releaseGate();
     expect((await raising).status).toBe(200);
+    // Existing wait batches (holder, waiting, younger) fill first, then the oldest member of the unlocked batch (early).
     expect(fx.desk.store.tasks.getTask(holder)?.workflow_state).toBe("running");
     expect(fx.desk.store.tasks.getTask(waiting)?.workflow_state).toBe("running");
+    expect(fx.desk.store.tasks.getTask(younger)?.workflow_state).toBe("running");
     expect(fx.desk.store.tasks.getTask(early)?.workflow_state).toBe("running");
-    expect(fx.desk.store.tasks.getTask(late)?.workflow_state).toBe("running");
-    expect(fx.desk.store.tasks.getTask(younger)?.workflow_state).toBe("waiting_slot");
+    expect(fx.desk.store.tasks.getTask(late)?.workflow_state).toBe("waiting_slot");
     expect(fx.session.creates).toHaveLength(createdBefore + 4);
   });
 
-  it("lets a due delay chain take the slot before an older waiter is drained ahead of the batch", async () => {
+  it("orders a due delay chain within its unlocked batch without preempting an earlier waiting batch", async () => {
     const fx = await stageDesk("earlier_first", 1);
     const dueFirst = await makeTemplate(fx.desk, fx.auth, [
       { name: "已到期", kind: "delay", position: 0, waitUntil: "2020-01-01T00:00:00.000Z", autoAdvance: true },
@@ -601,10 +624,13 @@ describe("earlier submitted tasks get the slot", () => {
     const createdBefore = fx.session.creates.length;
     await deliver(fx, source);
     expect(fx.session.creates).toHaveLength(createdBefore + 1);
-    expect(fx.desk.store.tasks.getTask(early)).toMatchObject({ workflow_state: "running", current_stage_id: stage(fx, early, "代理").id });
-    expect(fx.desk.store.tasks.getTask(waiting)?.workflow_state).toBe("waiting_slot");
+    expect(fx.desk.store.tasks.getTask(waiting)?.workflow_state).toBe("running");
+    expect(fx.desk.store.tasks.getTask(early)).toMatchObject({ workflow_state: "waiting_slot", current_stage_id: stage(fx, early, "代理").id });
     expect(fx.desk.store.tasks.getTask(late)?.workflow_state).toBe("waiting_slot");
     expect(fx.desk.store.tasks.getTask(future)?.workflow_state).toBe("waiting_timer");
+    await deliver(fx, waiting);
+    expect(fx.desk.store.tasks.getTask(early)).toMatchObject({ workflow_state: "running", current_stage_id: stage(fx, early, "代理").id });
+    expect(fx.desk.store.tasks.getTask(late)?.workflow_state).toBe("waiting_slot");
   });
 
   it("does not let a later direct agent take an empty queue ahead of an older due delay", async () => {
@@ -654,7 +680,7 @@ describe("earlier submitted tasks get the slot", () => {
     expect(fx.desk.store.tasks.getTask(agent)?.workflow_state).toBe("waiting_slot");
   });
 
-  it("does not let a resumed drain start a younger reserved run before the rest of the batch is admitted", async () => {
+  it("drains earlier waiting batches first and then fills unlocked batch in created order on concurrent raise", async () => {
     const fx = await stageDesk("earlier_first", 3);
     const holder = await makeTask(fx.desk, fx.auth, fx.project, "H", fx.single);
     const reserved = await makeTask(fx.desk, fx.auth, fx.project, "D", fx.single);
@@ -666,7 +692,7 @@ describe("earlier submitted tasks get the slot", () => {
     await start(fx, source);
     await start(fx, younger);
     await start(fx, reserved);
-    fx.desk.store.tasks.updateProject(fx.project, { ...projectPatch(fx.desk, fx.project), max_concurrency: 2 });
+    setProjectConcurrencyPool(fx.desk.store, fx.project, 2);
     await deliver(fx, younger);
     expect(fx.desk.store.tasks.getTask(younger)?.workflow_state).toBe("waiting_slot");
     expect(fx.desk.store.runs.getStageRun(fx.desk.store.tasks.getTask(younger)!.current_run_id!)?.status).toBe("starting");
@@ -676,27 +702,23 @@ describe("earlier submitted tasks get the slot", () => {
     await start(fx, early);
     const gates = holdCreates(fx.session, 2);
     const createdBefore = fx.session.creates.length;
-    const youngerRun = fx.desk.store.tasks.getTask(younger)!.current_run_id;
-    const raising = json(fx.desk, fx.auth, "PATCH", `/api/projects/${fx.project}`, { maxConcurrency: 4 });
+    const raising = setProjectPoolViaApi(fx.desk, fx.auth, fx.project, 4);
     await gates[0]!.entered;
     const delivering = deliver(fx, source);
     await gates[1]!.entered;
-    expect(fx.desk.store.tasks.getTask(later)?.workflow_state).toBe("waiting_dependencies");
     gates[0]!.release();
-    await gates[0]!.gate;
-    expect(fx.desk.store.tasks.getTask(younger)?.workflow_state).toBe("waiting_slot");
-    expect(fx.desk.store.tasks.getTask(younger)?.current_run_id).toBe(youngerRun);
-    expect(fx.desk.store.tasks.getTask(later)?.workflow_state).toBe("waiting_dependencies");
     gates[1]!.release();
     await delivering;
     expect((await raising).status).toBe(200);
+    // Earlier wait batches (reserved, younger) and the older unlocked sibling (early) run; later waits for slot 5.
+    expect(fx.desk.store.tasks.getTask(reserved)?.workflow_state).toBe("running");
+    expect(fx.desk.store.tasks.getTask(younger)?.workflow_state).toBe("running");
     expect(fx.desk.store.tasks.getTask(early)?.workflow_state).toBe("running");
-    expect(fx.desk.store.tasks.getTask(later)?.workflow_state).toBe("running");
-    expect(fx.desk.store.tasks.getTask(younger)?.workflow_state).toBe("waiting_slot");
+    expect(fx.desk.store.tasks.getTask(later)?.workflow_state).toBe("waiting_slot");
     expect(fx.session.creates).toHaveLength(createdBefore + 3);
   });
 
-  it.each(["continue_current", "unlimited"] as const)("starts a new task under the policy changed during a held batch (%s)", async (change) => {
+  it.each(["continue_current", "high_capacity"] as const)("handles policy or capacity change during a held batch without canceling live runs (%s)", async (change) => {
     const fx = await stageDesk("earlier_first", 3);
     const holder = await makeTask(fx.desk, fx.auth, fx.project, "H", fx.single);
     const reserved = await makeTask(fx.desk, fx.auth, fx.project, "D", fx.single);
@@ -708,28 +730,30 @@ describe("earlier submitted tasks get the slot", () => {
     await start(fx, source);
     await start(fx, younger);
     await start(fx, reserved);
-    fx.desk.store.tasks.updateProject(fx.project, { ...projectPatch(fx.desk, fx.project), max_concurrency: 2 });
+    setProjectConcurrencyPool(fx.desk.store, fx.project, 2);
     await deliver(fx, younger);
     await linkBlock(fx, source, later, "实现", "2020-08-01T00:00:00.000Z");
     await linkBlock(fx, source, early, "实现", "2020-08-02T00:00:00.000Z");
     await start(fx, later);
     await start(fx, early);
     const gates = holdCreates(fx.session, 2);
-    const raising = json(fx.desk, fx.auth, "PATCH", `/api/projects/${fx.project}`, { maxConcurrency: 4 });
+    const raising = setProjectPoolViaApi(fx.desk, fx.auth, fx.project, 4);
     await gates[0]!.entered;
     const delivering = deliver(fx, source);
     await gates[1]!.entered;
-    const live = [holder, reserved, early].map((id) => fx.desk.store.tasks.getTask(id)!.current_run_id);
-    const patched = change === "unlimited"
-      ? await json(fx.desk, fx.auth, "PATCH", `/api/projects/${fx.project}`, { maxConcurrency: 0 })
+    const live = [holder, reserved].map((id) => fx.desk.store.tasks.getTask(id)!.current_run_id);
+    const patched = change === "high_capacity"
+      ? await setProjectPoolViaApi(fx.desk, fx.auth, fx.project, 10)
       : await setScheduling(fx.desk, fx.auth, "continue_current");
     expect(patched.status).toBe(200);
     const fresh = await makeTask(fx.desk, fx.auth, fx.project, "N", fx.single);
-    const createdBefore = fx.session.creates.length;
     await start(fx, fresh);
-    expect(fx.desk.store.tasks.getTask(fresh)?.workflow_state).toBe("running");
-    expect(fx.session.creates).toHaveLength(createdBefore + 1);
-    expect([holder, reserved, early].map((id) => fx.desk.store.tasks.getTask(id)!.current_run_id)).toEqual(live);
+    if (change === "high_capacity") {
+      expect(fx.desk.store.tasks.getTask(fresh)?.workflow_state).toBe("running");
+    } else {
+      expect(fx.desk.store.tasks.getTask(fresh)?.workflow_state).toBe("waiting_slot");
+    }
+    expect([holder, reserved].map((id) => fx.desk.store.tasks.getTask(id)!.current_run_id)).toEqual(live);
     for (const runId of live) expect(fx.desk.store.runs.getStageRun(runId!)?.status).not.toBe("canceled");
     gates[0]!.release();
     gates[1]!.release();
@@ -763,13 +787,13 @@ async function stageDesk(policy: "continue_current" | "earlier_first", maxConcur
   const connection = await connect(desk, auth);
   const created = await json(desk, auth, "POST", "/api/projects", {
     name: `${policy}-${maxConcurrency}`,
-    maxConcurrency,
     defaultConnectionId: connection,
     defaultCwd: "/work/app",
   });
   expect(created.status).toBe(201);
   expect((await setScheduling(desk, auth, policy)).status).toBe(200);
   const project = (await projectOf(created)).id;
+  if (maxConcurrency > 0) setProjectConcurrencyPool(desk.store, project, maxConcurrency);
   const single = await makeTemplate(desk, auth, [agentStage("实现", 0)]);
   const twoAgents = await makeTemplate(desk, auth, [agentStage("实现", 0), agentStage("第二", 1)]);
   const agentThenHuman = await makeTemplate(desk, auth, [agentStage("实现", 0), { name: "人工", kind: "human_only", position: 1, promptTemplate: "人", autoAdvance: true }]);
@@ -870,14 +894,31 @@ function stage(fx: { desk: OpenedFolio }, taskId: string, name: string) {
   return found;
 }
 
-function projectPatch(desk: OpenedFolio, projectId: string) {
-  const current = desk.store.tasks.getProject(projectId);
-  if (!current) throw new Error("missing project");
-  return {
-    name: current.name,
-    summary: current.summary,
-    updated_at: new Date().toISOString(),
+async function setProjectPoolViaApi(
+  desk: OpenedFolio,
+  auth: { cookie: string; csrf: string },
+  projectId: string,
+  capacity: number,
+): Promise<Response> {
+  const currentRes = await json(desk, auth, "GET", "/api/settings/scheduling", undefined);
+  expect(currentRes.status).toBe(200);
+  const current = await currentRes.json() as {
+    schedulingPolicy: "continue_current" | "earlier_first";
+    version: number;
+    resourcePools: Array<{ id: string; name: string; scope: string; targetId: string | null; capacity: number; release: string }>;
   };
+  const existing = current.resourcePools.find((pool) => pool.scope === "project" && pool.targetId === projectId);
+  const nextPools = capacity <= 0
+    ? current.resourcePools.filter((pool) => pool.id !== existing?.id)
+    : existing
+      ? current.resourcePools.map((pool) => (pool.id === existing.id ? { ...pool, capacity } : pool))
+      : [...current.resourcePools, { name: `项目配额:${projectId}`, scope: "project", targetId: projectId, capacity, release: "run" }];
+  return json(desk, auth, "PATCH", "/api/settings/scheduling", {
+    schedulingPolicy: current.schedulingPolicy,
+    resourcePools: nextPools,
+    version: current.version,
+    ...(capacity <= 0 && existing ? { confirmRemovalIds: [existing.id] } : {}),
+  });
 }
 
 async function setScheduling(desk: OpenedFolio, auth: { cookie: string; csrf: string }, policy: "continue_current" | "earlier_first") {
@@ -924,8 +965,8 @@ async function errorCode(response: Response): Promise<string | undefined> {
   return body.error?.code;
 }
 
-async function projectOf(response: Response): Promise<{ id: string; name: string; summary: string; schedulingPolicy: string; maxConcurrency: number }> {
-  return (await response.json() as { project: { id: string; name: string; summary: string; schedulingPolicy: string; maxConcurrency: number } }).project;
+async function projectOf(response: Response): Promise<{ id: string; name: string; summary: string; schedulingPolicy?: string }> {
+  return (await response.json() as { project: { id: string; name: string; summary: string; schedulingPolicy?: string } }).project;
 }
 
 async function listed(desk: OpenedFolio, auth: { cookie: string; csrf: string }, id: string) {

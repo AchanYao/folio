@@ -179,7 +179,7 @@ function payload(): {
     modelCandidates: [], isolateWorkspace: false, autoAdvance: false, delaySeconds: null, timeoutSeconds: null,
     timeoutEscalation: null, waitUntil: null, waitUntilTime: null, waitTimezone: null, defaultRejectPosition: null,
     allowAgentEditTask: false, allowAgentSpawnTasks: false, allowAgentEditFutureStages: false, status: "active", createdAt, updatedAt: createdAt,
-    maxConcurrency: null, concurrencyKey: null,
+    hostWeight: null, resourceClaims: [],
   };
   const run: StageRunDto = {
     id: "run_1", taskId: task.id, taskStageId: stage.id, attempt: 1, kind: "agent", status: "awaiting_delivery",

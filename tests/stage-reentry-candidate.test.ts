@@ -4,7 +4,7 @@ import type { NormalizedAgent } from "@shared/dto/connection.js";
 import type { ModelSwitchConfig } from "@shared/model-switch.js";
 import type { StageRunRow } from "../server/store/stage-runs.js";
 import type { OpenedFolio } from "../server/open.js";
-import { authed, boot, catalogConnectionFor, cleanup, expectedReusePrompt, FakeSession, login, withStoredMcpVersion, withStoredVersion } from "./helpers.js";
+import { authed, boot, catalogConnectionFor, cleanup, expectedReusePrompt, FakeSession, login, withStoredMcpVersion, withStoredVersion, setProjectConcurrencyPool } from "./helpers.js";
 
 const human = { kind: "human", name: "Owner" } as const;
 const PROMPT = "先读定稿。\nKeep this wording.";
@@ -52,10 +52,11 @@ async function env(options: { inject?: boolean; maxConcurrency?: number } = {}):
     expect((await request(`/connections/${connectionId}`, "PATCH", { injectFolioMcp: false })).status).toBe(200);
   }
   const created = await request("/projects", "POST", {
-    name: "重进候选", defaultConnectionId: connectionId, defaultCwd: "/repo", maxConcurrency: options.maxConcurrency ?? 0,
+    name: "重进候选", defaultConnectionId: connectionId, defaultCwd: "/repo",
   });
   expect(created.status).toBe(201);
   const project = await created.json() as { project: { id: string } };
+  if ((options.maxConcurrency ?? 0) > 0) setProjectConcurrencyPool(desk.store, project.project.id, options.maxConcurrency!);
   const mcp = async (name: string, args: object | undefined, bearer: string) => {
     const response = await desk.app.request("http://localhost/api/agent/v1/mcp", {
       method: "POST", headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },

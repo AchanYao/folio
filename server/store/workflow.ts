@@ -80,8 +80,8 @@ export type TaskStageRow = {
   allow_agent_edit_future_stages: number;
   allow_agent_submit_setup_proposal: number;
   allow_agent_dispatch: number;
-  max_concurrency: number | null;
-  concurrency_key: string | null;
+  host_weight: number | null;
+  resource_claims_json: string;
   role_id: string | null;
   status: TaskStageStatus;
   archived_at: string | null;
@@ -153,6 +153,7 @@ export class WorkflowStore {
     const { template, stages } = this.requireTaskTemplate(templateId);
     this.tasks.updateTask(taskId, {
       template_id: template.id,
+      resource_template_id: template.id,
       max_rejects: template.max_rejects,
       reject_limit_prompt: template.reject_limit_prompt,
       archive_agent_on_stage_deliver: template.archive_agent_on_stage_deliver,
@@ -177,8 +178,8 @@ export class WorkflowStore {
         ...stage,
         timeout_seconds: stage.timeout_seconds ?? null,
         timeout_escalation: stage.timeout_escalation ?? null,
-        max_concurrency: stage.max_concurrency ?? null,
-        concurrency_key: stage.concurrency_key ?? null,
+        host_weight: stage.host_weight ?? null,
+        resource_claims_json: stage.resource_claims_json ?? "[]",
         allow_agent_submit_setup_proposal: stage.allow_agent_submit_setup_proposal ?? 0,
         allow_agent_dispatch: stage.allow_agent_dispatch ?? 0,
         role_id: stage.role_id ?? null,
@@ -218,8 +219,8 @@ export class WorkflowStore {
         allow_agent_spawn_tasks: stage.allow_agent_spawn_tasks ?? 0,
         allow_agent_submit_setup_proposal: stage.allow_agent_submit_setup_proposal ?? 0,
         allow_agent_dispatch: 0,
-        max_concurrency: stage.max_concurrency ?? null,
-        concurrency_key: stage.concurrency_key ?? null,
+        host_weight: stage.host_weight ?? null,
+        resource_claims_json: stage.resource_claims_json ?? "[]",
         role_id: stage.role_id ?? null,
         id: newId("tstg"),
         taskId,
@@ -458,6 +459,21 @@ export class WorkflowStore {
        JOIN stage_waits w ON w.id = c.wait_id
        WHERE w.status = 'active' AND c.satisfied_at IS NULL`,
     ).all() as Array<{ upstreamId: string; downstreamId: string }>;
+  }
+
+  listSatisfiedActiveWaitTaskIds(upstreamTaskId: string): string[] {
+    const rows = this.db.prepare(
+      `SELECT DISTINCT w.task_id AS taskId
+       FROM stage_waits w
+       JOIN stage_wait_conditions c ON c.wait_id = w.id
+       WHERE w.status = 'active'
+         AND c.target_task_id = ?
+         AND NOT EXISTS (
+           SELECT 1 FROM stage_wait_conditions open
+           WHERE open.wait_id = w.id AND open.satisfied_at IS NULL
+         )`,
+    ).all(upstreamTaskId) as Array<{ taskId: string }>;
+    return rows.map((row) => row.taskId);
   }
 
 

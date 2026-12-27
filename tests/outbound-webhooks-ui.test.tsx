@@ -20,7 +20,6 @@ const projects: ProjectDto[] = [
     defaultTemplateId: null,
     defaultConnectionId: null,
     defaultCwd: "",
-    maxConcurrency: 0,
     worktreeBase: null,
     worktreeEnabled: true,
     defaultModelCandidates: [],

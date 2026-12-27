@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import type { OpenedFolio } from "../server/open.js";
-import { authed, bindRunToken, boot, catalogConnectionFor, cleanup, FakeSession, login, withStoredRpcVersion, withStoredVersion } from "./helpers.js";
+import { authed, bindRunToken, boot, catalogConnectionFor, cleanup, FakeSession, login, withStoredRpcVersion, withStoredVersion, setProjectConcurrencyPool } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -57,12 +57,14 @@ async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: stri
     name: opts.name,
     defaultConnectionId: opts.connectionId === undefined ? null : opts.connectionId,
     defaultCwd: opts.cwd ?? "/work/app",
-    maxConcurrency: opts.maxConcurrency ?? 4,
     defaultTemplateId: opts.defaultTemplateId ?? null,
     ...(opts.worktreeEnabled === undefined ? {} : { worktreeEnabled: opts.worktreeEnabled }),
   });
   expect(res.status).toBe(201);
-  return (await res.json() as { project: { id: string } }).project.id;
+  const projectId = (await res.json() as { project: { id: string } }).project.id;
+  const cap = opts.maxConcurrency ?? 4;
+  if (cap > 0) setProjectConcurrencyPool(desk.store, projectId, cap);
+  return projectId;
 }
 
 async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string, stages: Array<Record<string, unknown>>, catalogConnectionId?: string) {

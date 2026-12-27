@@ -289,7 +289,7 @@ function buildTaskContext(store: FolioStore, task: TaskRow, full: boolean, actor
   const context = {
     task: presentTask(task),
     ...(linkedFrom ? {} : { rules: { availableActions: workflowAvailableActions(store, actor, task) } }),
-    stages: presentTaskStages(store, stages),
+    stages: presentTaskStages(store, stages, { redactResources: !(actor.kind === "agent" && actor.permissionSet.has("config:read")) }),
     runs,
     comments,
     commentsMeta: historyMeta(commentRows.length, comments),

@@ -13,6 +13,8 @@ import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "..
 import { parseStartCustomization } from "../../workflow-patch-parse.js";
 import { assertTaskNotClosed } from "../task-closure.js";
 import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
+import { assertProjectMoveAllowedInTx } from "../resource-pools/guards.js";
+import { rejectRetiredResourceFields } from "../resource-pools/settings.js";
 import type { DispatchSourceHeaders } from "../dispatch-env.js";
 import type { StartCustomization } from "../task-workflow.js";
 import { optionalTaskTemplateId, taskTemplatePreference, taskTemplatePreferencePatch } from "../templates/preference.js";
@@ -72,6 +74,7 @@ export type PreparedTaskCreate = {
 
 /** Validate and build a task insert payload without touching SQLite. */
 export function prepareTaskCreate(store: FolioStore, actor: TaskWriteActor, body: Record<string, unknown>, now = new Date().toISOString()): PreparedTaskCreate {
+  rejectRetiredResourceFields(body);
   const project = resolveTaskProject(store, body.projectId);
   assertProjectActive(project);
   const status = body.status ? parseStatus(body.status, "patch") : undefined;
@@ -143,6 +146,7 @@ export function createTask(store: FolioStore, actor: TaskWriteActor, body: Recor
 }
 
 export async function updateTask(deps: TaskWriteDeps, actor: TaskWriteActor, id: string, body: Record<string, unknown>): Promise<TaskRow> {
+  rejectRetiredResourceFields(body);
   const { store, engine } = deps;
   if (body.projectId !== undefined && !store.tasks.getProject(text(body.projectId, "项目", 1, 80))) {
     throw httpError(400, "bad_project", "project.not_found");
@@ -152,8 +156,10 @@ export async function updateTask(deps: TaskWriteDeps, actor: TaskWriteActor, id:
   }
   const now = new Date().toISOString();
   let previousProjectId = "";
+  let previousStatus = "";
   const saved = store.transaction(() => {
     const current = requireTask(store, id);
+    previousStatus = current.status;
     const templatePatch = taskTemplatePreferencePatch(store, current, body);
     assertWorktreePreferenceEditable(current, store.workflow.taskHasStages(current.id), body);
     assertTaskNotClosed(current);
@@ -167,6 +173,12 @@ export async function updateTask(deps: TaskWriteDeps, actor: TaskWriteActor, id:
     }
     if (hasStages && projectChanged && body.keepBoundWorkflow !== true) {
       throw httpError(409, "workflow_project_locked", "workflow.project_locked");
+    }
+    if (projectChanged && nextProjectId !== undefined) {
+      assertProjectMoveAllowedInTx(store, current, nextProjectId, {
+        kind: actor.kind,
+        permissions: actor.permissionSet,
+      });
     }
     if (body.status !== undefined) {
       const nextStatus = parseStatus(body.status, "patch");
@@ -218,7 +230,16 @@ export async function updateTask(deps: TaskWriteDeps, actor: TaskWriteActor, id:
     reconcileInboxNotificationTasks(store, [current.id], { includeDependents: doneChanged, now });
     return store.tasks.getTask(current.id) ?? current;
   });
-  if (saved.project_id !== previousProjectId) await engine.noteProjectMove(saved.id, previousProjectId, saved.project_id);
+  if (saved.project_id !== previousProjectId) {
+    await engine.noteProjectMove(saved.id, previousProjectId, saved.project_id);
+  } else if ((previousStatus === "blocked") !== (saved.status === "blocked")) {
+    const activeRun = saved.current_run_id ? store.runs.getStageRun(saved.current_run_id) : null;
+    if (activeRun?.resource_resume_json) {
+      await engine.drainWaitingSlots(saved.project_id, { deferRemote: true }).catch((error: unknown) => {
+        console.error("[folio] slot", error instanceof Error ? error.name : "error");
+      });
+    }
+  }
   return store.tasks.getTask(saved.id) ?? saved;
 }
 
@@ -283,6 +304,7 @@ export async function startTask(
   body: Record<string, unknown> = {},
   options?: { allowCustom?: boolean; dispatchSource?: DispatchSourceHeaders },
 ): Promise<TaskRow> {
+  rejectRetiredResourceFields(body);
   const task = requireTask(deps.store, taskId);
   await deps.engine.startWorkflow(task.id, actor, {
     templateId: optionalTaskTemplateId(body.templateId),

@@ -151,7 +151,7 @@ export type ReviewBriefDetailDto = ReviewBriefSummaryDto & {
 };
 
 export type ReviewBriefDeliveryReceiptDto = {
-  status: "dispatched" | "skipped" | "failed";
+  status: "dispatched" | "queued" | "skipped" | "failed";
   reason?: string;
   hostName?: string | null;
 };

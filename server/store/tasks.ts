@@ -18,7 +18,6 @@ export type ProjectRow = {
   default_template_id: string | null;
   default_connection_id: string | null;
   default_cwd: string;
-  max_concurrency: number;
   worktree_base: string | null;
   worktree_enabled: number;
   default_model_candidates_json: string;
@@ -44,6 +43,9 @@ export type TaskRow = {
   acceptance_criteria: string;
   acceptance_checklist_revision: number;
   template_id: string | null;
+  resource_template_id?: string | null;
+  slot_wait_seq?: number | null;
+  slot_continuation?: number;
   archive_agent_on_stage_deliver: number;
   archive_workspace_on_workflow_complete: number;
   reuse_stage_agent: number;
@@ -119,7 +121,6 @@ export type ProjectInsert = {
   default_template_id?: string | null;
   default_connection_id?: string | null;
   default_cwd?: string;
-  max_concurrency?: number;
   worktree_base?: string | null;
   worktree_enabled?: number;
   default_model_candidates_json?: string;
@@ -142,6 +143,9 @@ export type TaskInsert = {
   updated_at: string;
   completed_at?: string | null;
   template_id?: string | null;
+  resource_template_id?: string | null;
+  slot_wait_seq?: number | null;
+  slot_continuation?: number;
   archive_agent_on_stage_deliver?: number;
   archive_workspace_on_workflow_complete?: number;
   reuse_stage_agent?: number;
@@ -236,7 +240,7 @@ export class TasksStore {
         row.default_template_id ?? null,
         row.default_connection_id ?? null,
         row.default_cwd ?? "",
-        row.max_concurrency ?? 0,
+        0,
         row.worktree_base ?? null,
         row.worktree_enabled ?? 1,
         row.default_model_candidates_json ?? "[]",
@@ -255,7 +259,6 @@ export class TasksStore {
       default_template_id?: string | null;
       default_connection_id?: string | null;
       default_cwd?: string;
-      max_concurrency?: number;
       worktree_base?: string | null;
       worktree_enabled?: number;
       default_model_candidates_json?: string;
@@ -267,7 +270,7 @@ export class TasksStore {
     if (!current) return;
     this.db
       .prepare(
-        `UPDATE projects SET name = ?, summary = ?, default_template_id = ?, default_connection_id = ?, default_cwd = ?, max_concurrency = ?, worktree_base = ?, worktree_enabled = ?, default_model_candidates_json = ?, default_prompt_template = ?, archived_at = ?, version = version + 1, updated_at = ? WHERE id = ?`,
+        `UPDATE projects SET name = ?, summary = ?, default_template_id = ?, default_connection_id = ?, default_cwd = ?, worktree_base = ?, worktree_enabled = ?, default_model_candidates_json = ?, default_prompt_template = ?, archived_at = ?, version = version + 1, updated_at = ? WHERE id = ?`,
       )
       .run(
         patch.name,
@@ -275,7 +278,6 @@ export class TasksStore {
         patch.default_template_id === undefined ? current.default_template_id : patch.default_template_id,
         patch.default_connection_id === undefined ? current.default_connection_id : patch.default_connection_id,
         patch.default_cwd === undefined ? current.default_cwd : patch.default_cwd,
-        patch.max_concurrency === undefined ? current.max_concurrency : patch.max_concurrency,
         patch.worktree_base === undefined ? current.worktree_base : patch.worktree_base,
         patch.worktree_enabled === undefined ? current.worktree_enabled : patch.worktree_enabled,
         patch.default_model_candidates_json === undefined ? current.default_model_candidates_json : patch.default_model_candidates_json,
@@ -365,11 +367,11 @@ export class TasksStore {
       .prepare(
         `INSERT INTO tasks(
           id, project_id, title, description, status, priority, owner_type, owner_name, owner_agent_key,
-          reviewer_name, next_action, acceptance_criteria, template_id, current_stage_id, workflow_state,
+          reviewer_name, next_action, acceptance_criteria, template_id, resource_template_id, slot_wait_seq, slot_continuation, current_stage_id, workflow_state,
           external_ref, external_url, external_source_id, external_namespace, external_namespace_archived, max_rejects, reject_limit_prompt, created_at, updated_at,
           archive_agent_on_stage_deliver, archive_workspace_on_workflow_complete, reuse_stage_agent, completed_at,
           worktree_enabled, worktree_base, worktree_frozen, task_type_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id,
@@ -385,6 +387,9 @@ export class TasksStore {
         row.next_action,
         row.acceptance_criteria,
         row.template_id ?? null,
+        row.resource_template_id ?? null,
+        row.slot_wait_seq ?? null,
+        row.slot_continuation ?? 0,
         row.current_stage_id ?? null,
         row.workflow_state ?? "idle",
         row.external_ref ?? null,
@@ -436,10 +441,22 @@ export class TasksStore {
     const pendingRejection = patch.pending_stage_rejection_json !== undefined
       ? patch.pending_stage_rejection_json
       : current.current_stage_id === next.current_stage_id ? current.pending_stage_rejection_json : null;
+    const clearsWaitOrder = next.status === "done"
+      || next.status === "closed"
+      || next.workflow_state === "completed"
+      || next.workflow_state === "closed"
+      || next.workflow_state === "failed"
+      || next.workflow_state === "idle"
+      || next.workflow_state === "waiting_dependencies"
+      || next.workflow_state === "waiting_human"
+      || next.workflow_state === "waiting_timer";
+    const slotWaitSeq = clearsWaitOrder ? null : (next.slot_wait_seq ?? null);
+    const slotContinuation = clearsWaitOrder ? 0 : (next.slot_continuation ?? 0);
     this.db
       .prepare(
         `UPDATE tasks SET project_id = ?, title = ?, description = ?, status = ?, priority = ?, owner_type = ?, owner_name = ?,
-         owner_agent_key = ?, reviewer_name = ?, next_action = ?, acceptance_criteria = ?, template_id = ?, current_stage_id = ?,
+         owner_agent_key = ?, reviewer_name = ?, next_action = ?, acceptance_criteria = ?, template_id = ?, resource_template_id = ?,
+         slot_wait_seq = ?, slot_continuation = ?, current_stage_id = ?,
          workflow_state = ?, current_run_id = ?, auto_reject_count = ?, auto_reject_source_stage_id = ?, max_rejects = ?, reject_limit_prompt = ?,
          archive_agent_on_stage_deliver = ?, archive_workspace_on_workflow_complete = ?, reuse_stage_agent = ?,
          completed_at = ?, closed_at = ?, closed_by = ?, close_reason = ?, pending_stage_rejection_json = ?,
@@ -459,6 +476,9 @@ export class TasksStore {
         next.next_action,
         next.acceptance_criteria,
         next.template_id,
+        next.resource_template_id ?? null,
+        slotWaitSeq,
+        slotContinuation,
         next.current_stage_id,
         next.workflow_state,
         next.current_run_id ?? null,

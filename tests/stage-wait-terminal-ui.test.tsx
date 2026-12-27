@@ -112,7 +112,7 @@ describe("stage wait task.terminal and blockedReason UI", () => {
     expect((await desk.app.request(`http://localhost/api/connections/${connectionId}/watch`, authed(auth, { method: "POST", body: "{}" }))).status).toBe(200);
     const project = await (await desk.app.request("http://localhost/api/projects", authed(auth, {
       method: "POST",
-      body: JSON.stringify({ name: "WaitUI", defaultConnectionId: connectionId, defaultCwd: "/work/app", maxConcurrency: 10 }),
+      body: JSON.stringify({ name: "WaitUI", defaultConnectionId: connectionId, defaultCwd: "/work/app" }),
     }))).json() as { project: ProjectDto };
     const template = await (await desk.app.request("http://localhost/api/templates", authed(auth, {
       method: "POST",

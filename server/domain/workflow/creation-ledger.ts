@@ -71,6 +71,7 @@ export type CreationLedgerHost = {
   schedulePlainFallback(run: StageRunRow, workspaceId: string, reason: string): void;
   continuePendingSwitch(run: StageRunRow, stage: TaskStageRow, task: TaskRow, pending: PendingSwitch, respawn?: boolean, countRetry?: boolean): Promise<void>;
   respawnSpawn(run: StageRunRow): Promise<void>;
+  requestCreateRetry(run: StageRunRow): Promise<void>;
   reportReconcile(error: unknown): void;
 };
 
@@ -302,16 +303,8 @@ export class CreationLedgerFlow {
       if (fresh && !host.runOnCurrentEndpoint(fresh)) host.markUnreachable(fresh, RETARGETED_RUN);
       return;
     }
-    const pending = parsePendingSwitch(fresh.pending_switch_json);
-    const stage = store.workflow.getTaskStage(fresh.task_stage_id);
-    const task = store.tasks.getTask(fresh.task_id);
-    if (!stage || !task) return;
     this.clearCreateConfirm(fresh.id);
-    if (pending?.targetProvider) {
-      await host.continuePendingSwitch(fresh, stage, task, pending, false, true);
-      return;
-    }
-    await host.respawnSpawn(fresh);
+    await host.requestCreateRetry(fresh);
   }
 
   private markSpawnUnreconciled(run: StageRunRow, body: string): void {

@@ -97,7 +97,6 @@ async function setupProjectAndTemplate(desk: OpenedFolio, auth: { cookie: string
     name: options?.reuseStageAgent ? "WaitTermReuse" : "WaitTerm",
     defaultConnectionId: connectionId,
     defaultCwd: "/work/app",
-    maxConcurrency: 10,
   })).json() as { project: { id: string } };
   const template = await (await json(desk, auth, "POST", "/api/templates", {
     name: options?.reuseStageAgent ? "Reuse" : "Single",

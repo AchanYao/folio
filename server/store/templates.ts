@@ -65,8 +65,8 @@ export type WorkflowStageRow = {
   allow_agent_edit_future_stages: number;
   allow_agent_submit_setup_proposal: number;
   allow_agent_dispatch: number;
-  max_concurrency: number | null;
-  concurrency_key: string | null;
+  host_weight: number | null;
+  resource_claims_json: string;
   role_id: string | null;
   created_at: string;
   updated_at: string;
@@ -98,8 +98,8 @@ export type WorkflowStageInput = {
   allow_agent_edit_future_stages: number;
   allow_agent_submit_setup_proposal?: number;
   allow_agent_dispatch?: number;
-  max_concurrency?: number | null;
-  concurrency_key?: string | null;
+  host_weight?: number | null;
+  resource_claims_json?: string;
   role_id?: string | null;
 };
 
@@ -108,7 +108,7 @@ export const STAGE_CONFIG_COLUMNS = [
   "model_candidates_json", "isolate_workspace", "delay_seconds", "wait_until", "wait_until_time", "wait_timezone",
   "timeout_seconds", "timeout_escalation",
   "auto_advance", "default_reject_position", "allow_agent_edit_task", "allow_agent_spawn_tasks",
-  "allow_agent_edit_future_stages", "allow_agent_submit_setup_proposal", "max_concurrency", "concurrency_key",
+  "allow_agent_edit_future_stages", "allow_agent_submit_setup_proposal", "host_weight", "resource_claims_json",
   "allow_agent_dispatch", "role_id",
 ] as const satisfies readonly (keyof WorkflowStageInput & keyof WorkflowStageRow)[];
 
@@ -416,7 +416,7 @@ export class TemplatesStore {
     );
     for (const stage of stages) {
       insert.run({ ...stage, allow_agent_spawn_tasks: stage.allow_agent_spawn_tasks ?? 0, timeout_seconds: stage.timeout_seconds ?? null, timeout_escalation: stage.timeout_escalation ?? null,
-        max_concurrency: stage.max_concurrency ?? null, concurrency_key: stage.concurrency_key ?? null,
+        host_weight: stage.host_weight ?? null, resource_claims_json: stage.resource_claims_json ?? "[]",
         allow_agent_submit_setup_proposal: stage.allow_agent_submit_setup_proposal ?? 0,
         allow_agent_dispatch: stage.allow_agent_dispatch ?? 0,
         role_id: stage.role_id ?? null,

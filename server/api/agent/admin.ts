@@ -27,7 +27,8 @@ import { redactSensitiveText } from "../../redact.js";
 import { schedulePendingAttachmentDeleteDrain, type AttachmentStorage } from "../../storage/attachments.js";
 import { parseOptimisticVersion } from "../../optimistic-version.js";
 import { updateWorkflowTemplateFromBody } from "../../template-change.js";
-import { parseExpectedMaxConcurrency, parseProjectModelCandidates, parseProjectPromptTemplate, parseProjectWorktreeEnabled, parseWorktreeBase, rejectRetiredSchedulingPolicy } from "../../project-fields.js";
+import { parseProjectModelCandidates, parseProjectPromptTemplate, parseProjectWorktreeEnabled, parseWorktreeBase, rejectRetiredSchedulingPolicy } from "../../project-fields.js";
+import { assertCanDeleteProjectInTx, assertCanDeleteTemplateInTx, onProjectDeletedInTx, rejectRetiredResourceFields } from "../../domain/resource-pools/settings.js";
 import { deletedTemplateOrThrow, type TemplateDeleteAudit, type TemplateDeleteResult } from "../../template-deletion.js";
 import type { TemplateChangeAudit } from "../../admin-audit.js";
 import { parsePriorityFilter } from "../../priority.js";
@@ -49,6 +50,7 @@ export type AdminOptions = {
 
 export function createProject(store: FolioStore, body: Record<string, unknown>) {
   rejectRetiredSchedulingPolicy(body);
+  rejectRetiredResourceFields(body);
   const now = new Date().toISOString();
   const row = {
     id: newId("prj"),
@@ -57,7 +59,6 @@ export function createProject(store: FolioStore, body: Record<string, unknown>) 
     default_template_id: projectRef(store, body.defaultTemplateId, "template"),
     default_connection_id: projectRef(store, body.defaultConnectionId, "connection"),
     default_cwd: body.defaultCwd === undefined ? "" : text(body.defaultCwd, "默认目录", 0, 2000),
-    max_concurrency: concurrencyOf(body.maxConcurrency),
     worktree_base: parseWorktreeBase(body.worktreeBase) ?? null,
     worktree_enabled: parseProjectWorktreeEnabled(body.worktreeEnabled) ?? 1,
     default_model_candidates_json: JSON.stringify(parseProjectModelCandidates(body.defaultModelCandidates) ?? []),
@@ -71,6 +72,7 @@ export function createProject(store: FolioStore, body: Record<string, unknown>) 
 
 export async function updateProject(opts: AdminOptions, id: string, body: Record<string, unknown>) {
   rejectRetiredSchedulingPolicy(body);
+  rejectRetiredResourceFields(body);
   const store = opts.store;
   const expectedVersion = parseOptimisticVersion(body.version);
   const name = body.name === undefined ? undefined : text(body.name, "项目名", 1, 80);
@@ -82,23 +84,20 @@ export async function updateProject(opts: AdminOptions, id: string, body: Record
   const worktreeEnabled = parseProjectWorktreeEnabled(body.worktreeEnabled);
   const defaultModelCandidates = parseProjectModelCandidates(body.defaultModelCandidates);
   const defaultPromptTemplate = parseProjectPromptTemplate(body.defaultPromptTemplate);
-  const expectedMaxConcurrency = parseExpectedMaxConcurrency(body.expectedMaxConcurrency);
-  const requestedMaxConcurrency = body.maxConcurrency === undefined ? undefined : concurrencyOf(body.maxConcurrency);
   if (body.archived !== undefined && typeof body.archived !== "boolean") {
     throw httpError(400, "bad_field", "project.archived_boolean");
   }
   const archived = body.archived;
   const now = new Date().toISOString();
+  let prevDefaultConnectionId: string | null = null;
   const saved = store.transaction(() => {
     const fresh = store.tasks.getProject(id);
     if (!fresh) throw httpError(404, "not_found", "project.not_found");
+    prevDefaultConnectionId = fresh.default_connection_id;
     if (fresh.version !== expectedVersion) {
       throw httpError(409, "conflict", "project.version_conflict");
     }
     if (archived === true) assertProjectArchivable(fresh.id);
-    if (expectedMaxConcurrency !== undefined && fresh.max_concurrency !== expectedMaxConcurrency) {
-      throw httpError(409, "conflict", "project.concurrency_conflict");
-    }
     const defaultTemplateId = defaultTemplateIdInput === undefined ? undefined : verifyProjectRef(store, defaultTemplateIdInput, "template");
     const defaultConnectionId = defaultConnectionIdInput === undefined ? undefined : verifyProjectRef(store, defaultConnectionIdInput, "connection");
     const archivedAt = archived === true
@@ -112,7 +111,6 @@ export async function updateProject(opts: AdminOptions, id: string, body: Record
       default_template_id: defaultTemplateId === undefined ? fresh.default_template_id : defaultTemplateId,
       default_connection_id: defaultConnectionId === undefined ? fresh.default_connection_id : defaultConnectionId,
       default_cwd: defaultCwd === undefined ? fresh.default_cwd : defaultCwd,
-      max_concurrency: requestedMaxConcurrency === undefined ? fresh.max_concurrency : requestedMaxConcurrency,
       worktree_base: worktreeBase,
       worktree_enabled: worktreeEnabled,
       default_model_candidates_json: defaultModelCandidates === undefined ? fresh.default_model_candidates_json : JSON.stringify(defaultModelCandidates),
@@ -122,21 +120,34 @@ export async function updateProject(opts: AdminOptions, id: string, body: Record
     });
     const row = store.tasks.getProject(fresh.id);
     if (!row) throw httpError(404, "not_found", "project.not_found");
-    return { before: fresh.max_concurrency, row };
+    return row;
   });
-  await opts.engine.noteConcurrency(saved.row.id, saved.before, saved.row.max_concurrency);
-  return saved.row;
+  if (saved.default_connection_id !== prevDefaultConnectionId) {
+    await opts.engine.drainWaitingSlots(saved.id, { deferRemote: true }).catch((error: unknown) => {
+      console.error("[folio] slot", error instanceof Error ? error.name : "error");
+    });
+  }
+  return saved;
 }
 
 export async function deleteProject(opts: AdminOptions, id: string): Promise<void> {
-  const current = opts.store.tasks.getProject(id);
-  if (!current) throw httpError(404, "not_found", "project.not_found");
-  assertProjectDeletable(current.id);
-  const dependents = opts.store.tasks.listTasks({ projectId: current.id }).flatMap((task) => opts.engine.dependentTaskIds(task.id));
-  opts.store.tasks.deleteProject(current.id);
+  const now = new Date().toISOString();
+  const dependents = opts.store.transaction(() => {
+    const current = opts.store.tasks.getProject(id);
+    if (!current) throw httpError(404, "not_found", "project.not_found");
+    assertProjectDeletable(current.id);
+    assertCanDeleteProjectInTx(opts.store, current.id);
+    const deps = opts.store.tasks.listTasks({ projectId: current.id }).flatMap((task) => opts.engine.dependentTaskIds(task.id));
+    opts.store.tasks.deleteProject(current.id);
+    onProjectDeletedInTx(opts.store, current.id, now);
+    return [...new Set(deps)];
+  });
   schedulePendingAttachmentDeleteDrain(opts.store.collaboration, opts.storage);
-  await opts.engine.wakeTasks([...new Set(dependents)], { deferRemote: true }).catch((error: unknown) => {
+  await opts.engine.wakeTasks(dependents, { deferRemote: true }).catch((error: unknown) => {
     console.error("[folio] wake", error instanceof Error ? error.name : "error");
+  });
+  await opts.engine.drainWaitingSlots(id, { deferRemote: true }).catch((error: unknown) => {
+    console.error("[folio] slot", error instanceof Error ? error.name : "error");
   });
 }
 
@@ -146,9 +157,10 @@ export function createTemplate(
   audit?: TemplateChangeAudit,
   permissions?: ReadonlySet<TokenPermission>,
 ) {
+  rejectRetiredResourceFields(body);
   const now = new Date().toISOString();
   const id = newId("tpl");
-  const stages = parseStages(body.stages);
+  const stages = parseStages(body.stages, { store });
   assertTemplateStagePermissions(permissions, [], stages);
   store.templates.insertWorkflowTemplate({
     id,
@@ -179,7 +191,10 @@ export function updateTemplate(
 }
 
 export function deleteTemplate(store: FolioStore, id: string, audit: TemplateDeleteAudit): TemplateDeleteResult {
-  return deletedTemplateOrThrow(store.templates.deleteWorkflowTemplate(id, audit));
+  return store.transaction(() => {
+    assertCanDeleteTemplateInTx(store, id);
+    return deletedTemplateOrThrow(store.templates.deleteWorkflowTemplate(id, audit));
+  });
 }
 
 export function seedTemplates(store: FolioStore) {
@@ -204,6 +219,7 @@ export async function createTaskAndMaybeStart(
   body: Record<string, unknown>,
   options?: { dispatchSource?: DispatchSourceHeaders },
 ): Promise<CreateTaskOutcome> {
+  rejectRetiredResourceFields(body);
   assertTaskCreatePermissions(actor, body);
   if (body.autoStart !== undefined && typeof body.autoStart !== "boolean") {
     throw httpError(400, "bad_field", "project.auto_start_boolean");
@@ -311,11 +327,17 @@ export async function rejectTaskStage(opts: AdminOptions, actor: DeskAgentActor,
 }
 
 export async function createLink(opts: AdminOptions, actor: DeskAgentActor, taskId: string, body: Record<string, unknown>) {
-  return opts.store.transaction(() => {
-    const created = createTaskLink(opts.store, actor.name, taskId, body, { allowIncoming: false });
-    if (created.relation === "blocks") reconcileInboxNotificationTasks(opts.store, [created.target_task_id]);
-    return created;
+  const created = opts.store.transaction(() => {
+    const row = createTaskLink(opts.store, actor.name, taskId, body, { allowIncoming: false });
+    if (row.relation === "blocks") reconcileInboxNotificationTasks(opts.store, [row.target_task_id]);
+    return row;
   });
+  if (created.relation === "blocks" && opts.store.tasks.getTask(created.target_task_id)?.workflow_state === "waiting_slot") {
+    await opts.engine.drainWaitingSlots(undefined, { deferRemote: true }).catch((error: unknown) => {
+      console.error("[folio] slot", error instanceof Error ? error.name : "error");
+    });
+  }
+  return created;
 }
 
 export async function updateLink(opts: AdminOptions, taskId: string, linkId: string, body: Record<string, unknown>) {
@@ -330,6 +352,11 @@ export async function updateLink(opts: AdminOptions, taskId: string, linkId: str
     await opts.engine.wakeTasks([updated.target_task_id], { deferRemote: true }).catch((error: unknown) => {
       console.error("[folio] wake", error instanceof Error ? error.name : "error");
     });
+    if (updated.relation === "blocks" && opts.store.tasks.getTask(updated.target_task_id)?.workflow_state === "waiting_slot") {
+      await opts.engine.drainWaitingSlots(undefined, { deferRemote: true }).catch((error: unknown) => {
+        console.error("[folio] slot", error instanceof Error ? error.name : "error");
+      });
+    }
   }
   return updated;
 }
@@ -404,14 +431,6 @@ function verifyProjectRef(store: FolioStore, id: string | null, kind: "template"
 
 function projectRef(store: FolioStore, value: unknown, kind: "template" | "connection"): string | null {
   return verifyProjectRef(store, optionalRefText(value, kind), kind);
-}
-
-function concurrencyOf(value: unknown): number {
-  if (value === undefined) return 0;
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 100) {
-    throw httpError(400, "bad_concurrency", "project.max_concurrency");
-  }
-  return value;
 }
 
 function startFailureText(opts: AdminOptions, error: unknown): string {

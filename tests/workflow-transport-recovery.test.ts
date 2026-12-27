@@ -11,7 +11,7 @@ import { buildInbox } from "../server/domain/inbox.js";
 import type { OpenedFolio } from "../server/open.js";
 import { openFolio } from "../server/open.js";
 import { openLiveSession, type DeskSession, type WaitReceipt } from "../server/paseo/official.js";
-import { fixturePassphrase, authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
+import { activeRunningTaskCount, fixturePassphrase, authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent, setProjectConcurrencyPool } from "./helpers.js";
 
 type Auth = { cookie: string; csrf: string };
 type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void };
@@ -256,7 +256,7 @@ function snapshot(fixture: Fixture) {
     run: run ? ([run.status, run.error] as const) : null,
     blocker: run?.paseo_unreachable_at ?? null,
     blockerReason: run?.paseo_unreachable_reason ?? null,
-    slots: fixture.desk.store.runs.countRunningTasks(task.project_id),
+    slots: activeRunningTaskCount(fixture.desk.store, task.project_id),
     tokens: run ? fixture.desk.store.auth.activeRunTokens(run.id).length : 0,
     originalRevoked: tokenRow?.revoked_at ?? null,
     creates: fixture.desk.session.creates.length,
@@ -368,7 +368,7 @@ it("direct close during create ACK releases the slot without waiting and survive
   expect(await closed.json()).toMatchObject({ remoteNotice: { hadActiveAgent: true, agentId: null,
     hostName: desk.store.connections.getConnection(connectionId)!.name, remoteStopped: false } });
   expect(desk.store.auth.activeRunTokens(runId)).toEqual([]);
-  expect(desk.store.runs.countRunningTasks(projectId, nextId)).toBe(0);
+  expect(activeRunningTaskCount(desk.store, projectId, nextId)).toBe(0);
   await until(() => desk.session.creates.length === 2);
   ack.resolve();
   expect((await start).status).toBe(200);
@@ -1298,7 +1298,7 @@ describe("Paseo workflow transport recovery", () => {
       connection_id: connectionId, paseo_endpoint_generation: 1, status: "running", paseo_workspace_id: "ws_new",
     });
     expect([old.creates.length, next.creates.length]).toEqual([1, 1]);
-    expect(desk.store.runs.countRunningTasks(prepared.projectId)).toBe(1);
+    expect(activeRunningTaskCount(desk.store, prepared.projectId)).toBe(1);
 
     expect((await mcpDeliver(desk, fixture.token, "旧端完成")).result?.isError).not.toBe(true);
     expect(snapshot(fixture)).toMatchObject({ task: ["done", "completed"], run: ["delivered", null], slots: 0, tokens: 0 });
@@ -1682,7 +1682,7 @@ describe("Paseo workflow transport recovery", () => {
       }),
     ]) });
     expect(restarted.store.tasks.getTask(fixture.taskId)).toMatchObject({ status: "blocked", workflow_state: "failed" });
-    expect(restarted.store.runs.countRunningTasks(fixture.projectId)).toBe(0);
+    expect(activeRunningTaskCount(restarted.store, fixture.projectId)).toBe(0);
   });
 
   it("keeps polling an in-progress create and does not open another agent", async () => {
@@ -1951,7 +1951,7 @@ describe("Paseo workflow transport recovery", () => {
     expect(desk.store.runs.getStageRun(fixture.runId)?.error).toContain("已停止自动重试");
     expect(desk.store.auth.activeRunTokens(fixture.runId)).toHaveLength(0);
     expect(desk.store.tasks.getTask(fixture.taskId)).toMatchObject({ status: "blocked", workflow_state: "failed" });
-    expect(desk.store.runs.countRunningTasks(fixture.projectId)).toBe(0);
+    expect(activeRunningTaskCount(desk.store, fixture.projectId)).toBe(0);
     const inbox = await json(desk, fixture.auth, "GET", "/api/inbox");
     expect(await inbox.json()).toMatchObject({ items: expect.arrayContaining([
       expect.objectContaining({ taskId: fixture.taskId, reason: "workflow_failed", detail: expect.stringContaining("已停止自动重试") }),
@@ -2369,11 +2369,12 @@ async function makeProject(desk: Desk, auth: Auth, connectionId: string, maxConc
   const response = await json(desk, auth, "POST", "/api/projects", {
     name: "恢复项目",
     defaultConnectionId: connectionId,
-    defaultCwd: "/work/app",
-    maxConcurrency,
+    defaultCwd: "/work/app"
   });
   expect(response.status).toBe(201);
-  return ((await response.json()) as { project: { id: string } }).project.id;
+  const projectId = ((await response.json()) as { project: { id: string } }).project.id;
+  if (maxConcurrency > 0) setProjectConcurrencyPool(desk.store, projectId, maxConcurrency);
+  return projectId;
 }
 
 async function makeTemplate(desk: Desk, auth: Auth, stages: Array<ReturnType<typeof stage>>): Promise<string> {

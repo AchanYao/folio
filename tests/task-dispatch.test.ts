@@ -8,7 +8,7 @@ import type { OpenedFolio } from "../server/open.js";
 import { FolioStore } from "../server/store/index.js";
 import { buildTaskRow } from "../server/domain/tasks/factory.js";
 import { parseStages } from "../server/domain/templates/stages.js";
-import { authed, boot, cleanup, FakeSession, login, withStoredMcpVersion, withStoredVersion } from "./helpers.js";
+import { authed, boot, cleanup, FakeSession, login, withStoredMcpVersion, withStoredVersion, setProjectConcurrencyPool } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -573,8 +573,9 @@ describe("task dispatch", () => {
     const host = await watchHost(desk, auth);
     const template = await createTemplate(desk, auth, host, "单槽流程", [{ position: 0, name: "实现", kind: "agent", modelCandidates: [MODEL] }]);
     const target = await createProject(desk, auth, "单槽项目", {
-      defaultConnectionId: host, defaultCwd: "/work/app", defaultTemplateId: template.id, maxConcurrency: 1,
+      defaultConnectionId: host, defaultCwd: "/work/app", defaultTemplateId: template.id,
     });
+    setProjectConcurrencyPool(desk.store, target.id, 1);
     desk.session.holdWaits = true;
     const admin = await adminToken(desk, auth);
     const blocker = await agent(desk, admin, "POST", "/api/agent/v1/tasks", { title: "占槽任务", projectId: target.id, templateId: template.id, autoStart: true });

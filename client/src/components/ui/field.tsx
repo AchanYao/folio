@@ -37,10 +37,11 @@ function constraintIssue(control: Control): ConstraintIssue {
   return ["invalidFieldValue"];
 }
 
-export function ConstraintField({ label, prefix, hint, children }: {
+export function ConstraintField({ label, prefix, hint, required = false, children }: {
   label: string;
   prefix?: ReactNode;
   hint?: string;
+  required?: boolean;
   children: ReactElement<{
     id?: string;
     "aria-invalid"?: boolean;
@@ -57,7 +58,10 @@ export function ConstraintField({ label, prefix, hint, children }: {
   const error = issue && (issue[0] === "wholeNumberInRange" ? t(issue[0], issue[1], issue[2]) : t(issue[0]));
   return (
     <div className="field">
-      <RadixLabel className="field-label" htmlFor={id}>{label}</RadixLabel>
+      <RadixLabel className="field-label" htmlFor={id}>
+        {label}
+        {required ? <abbr className="req" title={t("required")}>*</abbr> : null}
+      </RadixLabel>
       {prefix}
       {cloneElement(children, {
         id,

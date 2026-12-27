@@ -137,6 +137,7 @@ export function buildDetailView({
   const action = detailStatus({
     task, stage: current, run, latest, stageCount: stages.length, primary: visiblePrimary ?? (visibleAcceptance ? "acceptTask" : null),
     sendBack: showReject || rejectPlain, paseoUnreachable, language, t, mcpInjected, slotWait: data.slotWait,
+    resourceResume: data.resourceResume ?? null,
     permissionPending, approveInIntervention: interventionAdvance,
     finalAgent: autoClosing ? { canComplete: Boolean(visibleApproval), mcpDisabled } : null,
   });

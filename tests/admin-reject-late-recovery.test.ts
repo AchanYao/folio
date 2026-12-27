@@ -6,7 +6,7 @@ import type { ClosedTurnInspection, FastCapability } from "../server/domain/port
 import { buildInbox } from "../server/domain/inbox.js";
 import type { OpenedFolio } from "../server/open.js";
 import { openFolio } from "../server/open.js";
-import { FakeSession, catalogConnectionFor, cleanup, fixturePassphrase, login, sampleAgent } from "./helpers.js";
+import { activeRunningTaskCount, FakeSession, catalogConnectionFor, cleanup, fixturePassphrase, login, sampleAgent, setProjectConcurrencyPool } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -371,7 +371,7 @@ describe("late recovery receipts after hard-limit park", () => {
     const blockRes = await humanJson(desk, auth, "PATCH", `/api/tasks/${taskId}`, { status: "blocked" });
     expect(blockRes.status).toBe(200);
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ workflow_state: "running", status: "blocked", auto_reject_count: 0 });
-    expect(desk.store.runs.countRunningTasks(projectId)).toBe(1);
+    expect(activeRunningTaskCount(desk.store, projectId)).toBe(1);
 
     gate.release.reject(new Error("late send failure"));
     await desk.bridge.drain();
@@ -380,7 +380,7 @@ describe("late recovery receipts after hard-limit park", () => {
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ workflow_state: "awaiting_delivery", status: "blocked", auto_reject_count: 0 });
     expect(desk.store.runs.getStageRun(runId)).toMatchObject({ status: "awaiting_delivery", auto_reject_parked: 0 });
     expect(desk.store.runs.getStageRun(runId)?.runtime_interrupted_json).toBeTruthy();
-    expect(desk.store.runs.countRunningTasks(projectId)).toBe(0);
+    expect(activeRunningTaskCount(desk.store, projectId)).toBe(0);
     expect(desk.store.collaboration.listActivity(taskId).map((item) => item.kind)).toContain("runtime_interrupted_resume_failed");
   });
 
@@ -418,7 +418,7 @@ describe("late recovery receipts after hard-limit park", () => {
     const blockRes = await humanJson(desk, auth, "PATCH", `/api/tasks/${taskId}`, { status: "blocked" });
     expect(blockRes.status).toBe(200);
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ workflow_state: "running", status: "blocked", auto_reject_count: 0 });
-    expect(desk.store.runs.countRunningTasks(projectId)).toBe(1);
+    expect(activeRunningTaskCount(desk.store, projectId)).toBe(1);
 
     gate.release.reject(new Error("late send failure"));
     await desk.bridge.drain();
@@ -426,7 +426,7 @@ describe("late recovery receipts after hard-limit park", () => {
 
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({ workflow_state: "awaiting_delivery", status: "blocked", auto_reject_count: 0 });
     expect(desk.store.runs.getStageRun(runId)).toMatchObject({ status: "awaiting_delivery", auto_reject_parked: 0 });
-    expect(desk.store.runs.countRunningTasks(projectId)).toBe(0);
+    expect(activeRunningTaskCount(desk.store, projectId)).toBe(0);
     expect(desk.store.collaboration.listActivity(taskId).map((item) => item.kind)).toContain("outage_delivery_resume_failed");
   });
 });
@@ -481,11 +481,12 @@ async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: stri
     name: `p-${Math.random().toString(36).slice(2, 7)}`,
     summary: "",
     defaultConnectionId: connectionId,
-    defaultCwd: "/work/repo",
-    maxConcurrency,
+    defaultCwd: "/work/repo"
   });
   expect(res.status).toBe(201);
-  return ((await res.json()) as { project: { id: string } }).project.id;
+  const projectId = ((await res.json()) as { project: { id: string } }).project.id;
+  if (maxConcurrency > 0) setProjectConcurrencyPool(desk.store, projectId, maxConcurrency);
+  return projectId;
 }
 
 async function makeTemplate(

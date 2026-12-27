@@ -64,7 +64,7 @@ it("exports only the committed portable definition and imports it into a second 
   const exported = await result<typeof envelope & { exportedAt: string }>(await source.post(`/templates/${original.id}/export`), 200);
   const { connectionId: _connectionId, cwd: _cwd, ...portableAgent } = stages[0]!;
   const sharedStage = <T extends { kind: string }>(stage: T) => stage.kind === "agent"
-    ? { ...stage, allowAgentSpawnTasks: false, maxConcurrency: null, concurrencyKey: null }
+    ? { ...stage, allowAgentSpawnTasks: false }
     : stage;
   const exportedAgent = sharedStage(portableAgent);
   const sharedRest = stages.slice(1).map((stage) => sharedStage(stage));
@@ -153,7 +153,7 @@ it("imports a full 1 MiB export even when the reviewed template draft is larger"
   const targetHost = (await result<{ connection: { id: string } }>(await target.post("/connections", { name: "目标目录宿主机", url: "ws://localhost:6214/ws" }), 201)).connection;
   const stages = Array.from({ length: 18 }, (_, position) => ({
     ...baseStage, position, name: `阶段 ${position + 1}`, kind: "agent", promptTemplate: "", autoAdvance: true,
-    isolateWorkspace: position === 0, allowAgentSpawnTasks: false, maxConcurrency: null, concurrencyKey: null,
+    isolateWorkspace: position === 0, allowAgentSpawnTasks: false,
     modelCandidates: [{ provider: "codex/model-a", modeId: "edit", thinkingOptionId: "high" }],
   }));
   const definition = { ...portable, stages };

@@ -298,6 +298,7 @@ export type WorkflowPaseoPort = SetupTaskPaseoPort & WorkflowArchivePaseoPort & 
   providerSwitching(connectionId: string): boolean | null;
   switchAgentProvider(connectionId: string, agentId: string, options: SwitchAgentProviderOptions, expectedEndpointGeneration: number, canSubmit?: () => boolean): Promise<ProviderSwitchCall>;
   liveServerId(connectionId: string): string | null;
+  onServerIdChanged?(listener: (connectionId: string, serverId: string) => void): () => void;
   updateAgentLabels(connectionId: string, agentId: string, labels: Record<string, string>, expectedEndpointGeneration: number): Promise<void>;
 };
 

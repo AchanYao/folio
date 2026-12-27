@@ -2,7 +2,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { FOLIO_LANGUAGE_HEADER } from "../shared/dto/common.js";
 import type { OpenedFolio } from "../server/open.js";
 import { FolioStore } from "../server/store/index.js";
@@ -281,14 +281,13 @@ describe("optimistic locking for workflow templates and projects", () => {
     expect((await missing.json() as { error: { code: string } }).error.code).toBe("not_found");
   });
 
-  it("enforces optimistic locking on projects alongside expectedMaxConcurrency with zero concurrency side effects on 409", async () => {
+  it("enforces optimistic locking on projects and rejects retired concurrency fields with zero writes", async () => {
     const desk = await boot({ session: new FakeSession() });
     opened.push(desk);
     const auth = await login(desk.app, desk.passphrase);
     const admin = await issueAdminToken(desk, auth);
-    const noteConcurrencySpy = vi.spyOn(desk.engine, "noteConcurrency");
 
-    const created = await (await human(desk, auth, "POST", "/api/projects", { name: "项目甲", maxConcurrency: 2 })).json() as { project: { id: string; version: number } };
+    const created = await (await human(desk, auth, "POST", "/api/projects", { name: "项目甲" })).json() as { project: { id: string; version: number } };
     const id = created.project.id;
 
     // First update via MCP succeeds: version 0 -> 1.
@@ -296,33 +295,27 @@ describe("optimistic locking for workflow templates and projects", () => {
       projectId: id,
       version: 0,
       name: "项目甲-MCP",
-      maxConcurrency: 3,
-      expectedMaxConcurrency: 2,
-    }) as { project: { name: string; version: number; maxConcurrency: number } };
-    expect(mcpSaved.project).toMatchObject({ name: "项目甲-MCP", version: 1, maxConcurrency: 3 });
-    expect(noteConcurrencySpy).toHaveBeenCalledTimes(1);
-    noteConcurrencySpy.mockClear();
+      summary: "新摘要",
+    }) as { project: { name: string; version: number; summary: string } };
+    expect(mcpSaved.project).toMatchObject({ name: "项目甲-MCP", version: 1, summary: "新摘要" });
 
-    // Stale version 0 via Human REST fails with 409 conflict and does NOT call noteConcurrency.
+    // Stale version 0 via Human REST fails with 409 conflict.
     const staleHuman = await human(desk, auth, "PATCH", `/api/projects/${id}`, {
       version: 0,
       name: "项目甲-过期",
-      maxConcurrency: 5,
     });
     expect(staleHuman.status).toBe(409);
     expect((await staleHuman.json() as { error: { code: string } }).error.code).toBe("conflict");
-    expect(noteConcurrencySpy).not.toHaveBeenCalled();
 
-    // Correct version 1 but wrong expectedMaxConcurrency fails with 409 conflict (concurrency_conflict) and zero writes.
-    const badExpected = await agent(desk, admin, "PATCH", `/api/agent/v1/projects/${id}`, {
+    // Retired legacy concurrency fields fail with 400 resource_field_retired and zero writes.
+    const retiredField = await agent(desk, admin, "PATCH", `/api/agent/v1/projects/${id}`, {
       version: 1,
       maxConcurrency: 4,
       expectedMaxConcurrency: 2,
     });
-    expect(badExpected.status).toBe(409);
-    expect((await badExpected.json() as { error: { code: string; message: string } }).error.code).toBe("conflict");
-    expect(desk.store.tasks.getProject(id)).toMatchObject({ name: "项目甲-MCP", version: 1, max_concurrency: 3 });
-    expect(noteConcurrencySpy).not.toHaveBeenCalled();
+    expect(retiredField.status).toBe(400);
+    expect((await retiredField.json() as { error: { code: string } }).error.code).toBe("resource_field_retired");
+    expect(desk.store.tasks.getProject(id)).toMatchObject({ name: "项目甲-MCP", version: 1, summary: "新摘要" });
 
     // Non-existent project returns 404 not_found.
     const missing = await agent(desk, admin, "PATCH", "/api/agent/v1/projects/prj_missing", { version: 0, name: "无" });

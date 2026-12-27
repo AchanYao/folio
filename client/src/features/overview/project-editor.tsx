@@ -290,7 +290,7 @@ export function ProjectEditor({
               ? t("schedulingSummaryLoading")
               : globalRule === "unavailable"
                 ? t("schedulingSummaryUnavailable")
-                : t("schedulingSummaryBody", project.maxConcurrency === 0 ? t("unlimited") : project.maxConcurrency, globalRule === "earlier_first" ? t("schedulingEarlierFirst") : t("schedulingContinueCurrent"))}</p>
+                : t("schedulingSummaryBody", globalRule === "earlier_first" ? t("schedulingEarlierFirst") : t("schedulingContinueCurrent"))}</p>
             <div className="detail-actions">
               <Button type="button" variant="outline" onClick={() => { onClose(); onOpenScheduling(); }}>{t("openSchedulingSettings")}</Button>
               {project.isDefault ? <Button type="button" variant="outline" onClick={() => { onClose(); onOpenDispatchSettings?.(); }}>{t("openDispatchSettings")}</Button> : null}

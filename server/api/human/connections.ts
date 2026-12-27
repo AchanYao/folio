@@ -15,6 +15,7 @@ import type { ConnectionSecrets } from "../../secrets.js";
 import type { FolioStore } from "../../store/index.js";
 import type { WorkflowEngine } from "../../domain/workflow/engine.js";
 import { reconcileInboxNotificationTasks } from "../../domain/inbox-reconcile.js";
+import { handleConnectionDeletedInTx } from "../../domain/resource-pools/settings.js";
 import { booleanOrUndefined, parseBooleanQuery, readBody, requireHuman, type AppEnv } from "./context.js";
 
 function buildConnectionFleetSummary(agents: readonly AgentViewDto[]): ConnectionFleetSummaryDto {
@@ -286,16 +287,27 @@ export function mountHumanConnectionsApi(
     const password = target ? chosenPassword(body, target) : explicitPassword(body);
     if (password !== undefined) opts.secrets.set(id, password);
     if (nextKey !== undefined) opts.secrets.setDaemonKey(id, nextKey);
+    if (resetServerId) {
+      await opts.engine.drainWaitingSlots(undefined, { deferRemote: true }).catch((error: unknown) => {
+        console.error("[folio] slot", error instanceof Error ? error.name : "error");
+      });
+    }
     return c.json({ connection: presentConnection(opts, id) });
   });
 
   app.delete("/api/connections/:id", async (c) => {
     requireHuman(c, opts.store);
-    const current = opts.store.connections.getConnection(c.req.param("id"));
-    if (!current) throw httpError(404, "not_found", "connection.not_found");
-    await opts.bridge.unwatch(current.id, false);
-    opts.secrets.delete(current.id);
-    opts.store.connections.deleteConnection(current.id);
+    const id = c.req.param("id");
+    const now = new Date().toISOString();
+    opts.store.transaction(() => {
+      const current = opts.store.connections.getConnection(id);
+      if (!current) throw httpError(404, "not_found", "connection.not_found");
+      handleConnectionDeletedInTx(opts.store, current.id, now);
+      opts.store.connections.deleteConnection(current.id);
+    });
+    await opts.bridge.unwatch(id, false);
+    opts.secrets.delete(id);
+    await opts.engine.noteSchedulingChanged();
     return c.json({ ok: true });
   });
 

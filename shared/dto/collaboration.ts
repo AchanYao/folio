@@ -76,7 +76,7 @@ export type CommentNotificationResult =
   | { status: "sent" }
   | { status: "unknown"; reason: "unconfirmed" }
   | { status: "failed"; reason: "rejected" }
-  | { status: "skipped"; reason: "no_agent" | "endpoint_changed" | "archiving" | "offline" | "inspection_failed"
+  | { status: "skipped"; reason: "no_agent" | "endpoint_changed" | "archiving" | "offline" | "resume_pending" | "inspection_failed"
       | "agent_missing" | "archived" | "permissions" | "agent_closed" | "agent_unknown" | "agent_mismatch"
       | "task_closed" | "target_changed" };
 

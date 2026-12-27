@@ -24,7 +24,7 @@ it("marks the default project, keeps it undeletable, and selects it unless a boa
   const counts = Object.fromEntries(TASK_STATUSES.map((status) => [status, 0]));
   const named = {
     id: "prj_named", name: "folio-task", summary: "手工同名", isDefault: false, defaultTemplateId: null,
-    defaultConnectionId: null, defaultCwd: "", maxConcurrency: 0, schedulingPolicy: "continue_current",
+    defaultConnectionId: null, defaultCwd: "", schedulingPolicy: "continue_current",
     worktreeBase: null, worktreeEnabled: true, createdAt: "2026-02-01T00:00:00.000Z", updatedAt: "2026-02-01T00:00:00.000Z", counts,
   };
   const fallback = {

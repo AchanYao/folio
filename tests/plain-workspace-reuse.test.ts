@@ -87,7 +87,6 @@ async function makeProject(
     name: "普通目录",
     defaultConnectionId: connectionId,
     defaultCwd: cwd,
-    maxConcurrency: 0,
     worktreeEnabled,
   });
   expect(response.status).toBe(201);

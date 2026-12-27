@@ -83,6 +83,18 @@ export function previewTemplateImport(value: unknown, deps: ShareParseDeps): Tem
     } else {
       shareFields(stage, label, SHARE_STAGE_FIELDS, ["allowAgentEditFutureStages", "allowAgentSpawnTasks", "maxConcurrency", "concurrencyKey"]);
     }
+    if (Object.hasOwn(stage, "maxConcurrency")) {
+      if (stage.maxConcurrency !== null && stage.maxConcurrency !== undefined) {
+        throw httpError(400, "resource_field_retired", "resource.field_retired", { field: "maxConcurrency" });
+      }
+      delete stage.maxConcurrency;
+    }
+    if (Object.hasOwn(stage, "concurrencyKey")) {
+      if (stage.concurrencyKey !== null && stage.concurrencyKey !== undefined && stage.concurrencyKey !== "") {
+        throw httpError(400, "resource_field_retired", "resource.field_retired", { field: "concurrencyKey" });
+      }
+      delete stage.concurrencyKey;
+    }
     const isolation = deps.flag(stage.isolateWorkspace, "并行隔离") === 1;
     return { stage, position, kind, isolateWorkspace: isolation, connectionId: null, cwd: null };
   });

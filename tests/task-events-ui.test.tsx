@@ -45,7 +45,7 @@ describe("task event wait interface", () => {
     await render(createElement(Templates, { connections: [connection] }));
     await act(async () => { button("新建模板").click(); });
     expect(checkbox("允许阶段 Agent 创建子任务").checked).toBe(false);
-    expect(document.body.textContent ?? "").toContain("子任务占用本项目的并发名额");
+    expect(document.body.textContent ?? "").toContain("子任务同样按资源池准入，可能与后续阶段竞争宿主机或共享池容量。");
     await act(async () => { checkbox("允许阶段 Agent 创建子任务").click(); });
     expect(summaryText()).toContain("可创建子任务");
     await act(async () => { setControl("阶段类型", "human_only"); });
@@ -55,7 +55,7 @@ describe("task event wait interface", () => {
     await render(createElement(LanguageProvider, null, createElement(Templates, { connections: [connection] })));
     await act(async () => { button("New template").click(); });
     expect(document.body.textContent ?? "").toContain("Allow the stage Agent to create child tasks");
-    expect(document.body.textContent ?? "").toContain("Child tasks use this project's concurrency slots");
+    expect(document.body.textContent ?? "").toContain("Child tasks follow resource-pool admission and can compete with later stages for host or shared pool capacity.");
   });
 
   it("shows an active stage wait and cancels it from the task detail", async () => {
@@ -69,7 +69,7 @@ describe("task event wait interface", () => {
     expect((await desk.app.request(`http://localhost/api/connections/${connection.id}/watch`, authed(auth, { method: "POST", body: "{}" }))).status).toBe(200);
     const project = await (await desk.app.request("http://localhost/api/projects", authed(auth, {
       method: "POST",
-      body: JSON.stringify({ name: "等待界面", defaultConnectionId: connection.id, defaultCwd: "/work/app", maxConcurrency: 4 }),
+      body: JSON.stringify({ name: "等待界面", defaultConnectionId: connection.id, defaultCwd: "/work/app" }),
     }))).json() as { project: ProjectDto };
     const templateResponse = await desk.app.request("http://localhost/api/templates", authed(auth, {
       method: "POST",
@@ -207,8 +207,8 @@ function stageFixture(allowAgentSpawnTasks: boolean): TaskStageDto {
     allowAgentEditTask: false,
     allowAgentSpawnTasks,
     allowAgentEditFutureStages: false,
-    maxConcurrency: null,
-    concurrencyKey: null,
+    hostWeight: null,
+    resourceClaims: [],
     timeoutSeconds: null,
     timeoutEscalation: null,
     status: "active",

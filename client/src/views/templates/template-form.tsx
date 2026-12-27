@@ -3,7 +3,9 @@ import type { FormEvent, MouseEvent } from "react";
 import { GripVertical } from "lucide-react";
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { RoleDto } from "@shared/dto/role";
+import type { ProjectDto } from "@shared/dto/task";
 import type { WorkflowTemplateDto } from "@shared/dto/workflow";
+import { DEFAULT_HOST_WEIGHT, type ResourcePoolDto } from "@shared/resource-pools";
 import { MAX_REJECT_LIMIT_PROMPT, rejectHardLimit } from "@shared/reject-policy";
 import { analyzeTemplatePrompts } from "@shared/template-prompt-lint";
 import { Button } from "@/components/ui/button";
@@ -26,6 +28,10 @@ export function TemplateForm({
   templates,
   connections,
   roles: globalRoles,
+  projects = [],
+  resourcePools = [],
+  resourcePoolsLoaded = true,
+  resourcePoolsError = null,
   busy,
   duplicateName,
   reviewHeading,
@@ -41,6 +47,10 @@ export function TemplateForm({
   templates: WorkflowTemplateDto[];
   connections: ConnectionDto[];
   roles: RoleDto[];
+  projects?: ProjectDto[];
+  resourcePools?: ResourcePoolDto[];
+  resourcePoolsLoaded?: boolean;
+  resourcePoolsError?: DisplayText | null;
   busy: boolean;
   duplicateName: boolean;
   reviewHeading: React.RefObject<HTMLHeadingElement | null>;
@@ -53,6 +63,18 @@ export function TemplateForm({
   onDelete: (event: MouseEvent<HTMLButtonElement>) => void;
 }) {
   const language = useLanguage(), t = useTranslator();
+  const activeProjects = useMemo(() => projects.filter((item) => !item.archivedAt), [projects]);
+  const [previewProjectId, setPreviewProjectId] = useState<string>(() => activeProjects[0]?.id ?? projects[0]?.id ?? "");
+  const previewProjectTouchedRef = useRef(false);
+  useEffect(() => {
+    if (previewProjectTouchedRef.current) return;
+    const fallback = activeProjects[0]?.id ?? projects[0]?.id ?? "";
+    if (!previewProjectId && fallback) setPreviewProjectId(fallback);
+  }, [activeProjects, projects, previewProjectId]);
+  const previewProject = useMemo(
+    () => projects.find((item) => item.id === previewProjectId) ?? null,
+    [projects, previewProjectId],
+  );
   const initialIndex = initialStagePosition != null
     ? Math.min(Math.max(0, initialStagePosition), Math.max(0, editor.stages.length - 1))
     : 0;
@@ -280,6 +302,30 @@ export function TemplateForm({
           </Select>
         </label>
       ) : null}
+      {projects.length > 0 && resourcePools.length > 0 ? (
+        <div className="template-preview-project">
+          <label className="tiny template-preview-project-label">
+            <span>{t("templatePreviewProject")}</span>
+            <Select
+              size="sm"
+              aria-label={t("templatePreviewProject")}
+              value={previewProjectId}
+              onChange={(event) => {
+                previewProjectTouchedRef.current = true;
+                setPreviewProjectId(event.target.value);
+              }}
+            >
+              <option value="">{t("templatePreviewProjectNone")}</option>
+              {projects.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.archivedAt ? t("resourcePoolArchivedSuffix", item.name) : item.name}
+                </option>
+              ))}
+            </Select>
+          </label>
+          <span className="field-hint">{t("templatePreviewProjectHint")}</span>
+        </div>
+      ) : null}
       {validationError ? <p className="note bad" role="alert">{typeof validationError === "object" && "key" in validationError ? t(validationError.key, MAX_REJECT_LIMIT_PROMPT) : display(validationError, language)}</p> : null}
       <section className="console-frame" ref={consoleFrameRef} aria-label={t("templateStagesLabel")}>
         <div className="console-grid">
@@ -299,9 +345,13 @@ export function TemplateForm({
                       <small>
                         {invalidKey === item.key
                           ? t("templateNeedsFix")
-                          : boundRoleName
-                            ? `${stageKindLabel(item.kind, language)} · ${boundRoleName}`
-                            : stageKindLabel(item.kind, language)}
+                          : [
+                              stageKindLabel(item.kind, language),
+                              boundRoleName,
+                              item.kind === "agent" && item.hostWeight !== DEFAULT_HOST_WEIGHT
+                                ? t("templateStageWeightShort", item.hostWeight)
+                                : null,
+                            ].filter(Boolean).join(" · ")}
                       </small>
                     </span>
                   </button>
@@ -341,6 +391,11 @@ export function TemplateForm({
           }}
           earlier={editor.stages.slice(0, index)}
           onFetch={fetchCatalog}
+          resourcePools={resourcePools}
+          resourcePoolsLoaded={resourcePoolsLoaded}
+          resourcePoolsError={resourcePoolsError}
+          previewProject={previewProject}
+          templateId={editor.id}
         />
           )}
         </div>

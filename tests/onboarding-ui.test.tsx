@@ -12,8 +12,7 @@ const date = "2026-01-01T00:00:00.000Z";
 let root: Root | undefined;
 
 function project(id: string, name: string, isDefault = false) {
-  return { id, name, summary: "", isDefault, defaultTemplateId: null, maxConcurrency: 0,
-    counts: Object.fromEntries(TASK_STATUSES.map((status) => [status, 0])) };
+  return { id, name, summary: "", isDefault, defaultTemplateId: null, counts: Object.fromEntries(TASK_STATUSES.map((status) => [status, 0])) };
 }
 
 function workspace({ count = 0, onlyDefault = false, demo = false, signedIn = true, firstLoad, connectionsLoad, reloadAfterCreate, startFailures = 0, host = null, setup = "created", setupGate }: {

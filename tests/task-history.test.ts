@@ -1226,7 +1226,6 @@ async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: stri
     name,
     defaultConnectionId: connectionId,
     defaultCwd: "/work/app",
-    maxConcurrency: 0,
   });
   expect(response.status).toBe(201);
   return ((await response.json()) as { project: { id: string } }).project.id;

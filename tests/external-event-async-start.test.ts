@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { openFolio, type OpenedFolio } from "../server/open.js";
-import { authed, catalogConnectionFor, cleanup, FakeSession, fixturePassphrase, login } from "./helpers.js";
+import { authed, catalogConnectionFor, cleanup, FakeSession, fixturePassphrase, login, setProjectConcurrencyPool } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -99,11 +99,12 @@ async function makeProject(
     name: `事件异步-${Math.random().toString(36).slice(2, 8)}`,
     defaultConnectionId: options.connectionId === undefined ? null : options.connectionId,
     defaultCwd: options.cwd ?? "/work/app",
-    maxConcurrency: options.maxConcurrency ?? 0,
     ...(options.defaultTemplateId ? { defaultTemplateId: options.defaultTemplateId } : {}),
   });
   expect(response.status).toBe(201);
-  return ((await response.json()) as { project: { id: string } }).project.id;
+  const projectId = ((await response.json()) as { project: { id: string } }).project.id;
+  if ((options.maxConcurrency ?? 0) > 0) setProjectConcurrencyPool(desk.store, projectId, options.maxConcurrency!);
+  return projectId;
 }
 
 async function makeTemplate(

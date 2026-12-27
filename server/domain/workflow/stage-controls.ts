@@ -89,11 +89,13 @@ export class StageControls {
       store.workflow.insertStageWait(built.wait, built.conditions);
       this.deps.host.captureCachedUsage(run);
       store.auth.revokeRunTokens(run.id, now);
-      store.runs.updateStageRun(run.id, { status: "canceled", finished_at: now, updated_at: now, auto_reject_parked: 0 });
+      store.runs.updateStageRun(run.id, { status: "canceled", finished_at: now, updated_at: now, auto_reject_parked: 0, resource_resume_json: null });
       store.tasks.updateTask(task.id, {
         workflow_state: "waiting_dependencies",
         current_stage_id: stage.id,
         current_run_id: null,
+        slot_wait_seq: null,
+        slot_continuation: 0,
         status: humanBlockHeld(store, task) ? "blocked" : "in_progress",
         updated_at: now,
       });

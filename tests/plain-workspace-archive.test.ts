@@ -73,7 +73,6 @@ async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: stri
     name: "普通目录项目",
     defaultConnectionId: connectionId,
     defaultCwd: cwd,
-    maxConcurrency: 0,
     worktreeEnabled: false,
   });
   expect(response.status).toBe(201);

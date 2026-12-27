@@ -30,7 +30,6 @@ const baseProject: ProjectDto = {
   defaultPromptTemplate: "",
   worktreeEnabled: false,
   worktreeBase: null,
-  maxConcurrency: 0,
   isDefault: true,
   version: 1,
   archivedAt: null,

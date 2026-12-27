@@ -1,5 +1,5 @@
 import type { NormalizedAgent } from "@shared/dto/connection.js";
-import type { PaseoSessionFailure, RuntimeInterruptedCause, RuntimeInterruptedInfo } from "@shared/dto/workflow.js";
+import type { PaseoSessionFailure, RuntimeInterruptedInfo } from "@shared/dto/workflow.js";
 import { isAgentWaitingOnWork } from "@shared/liveness.js";
 import { redactSensitiveText } from "../../redact.js";
 import type { FolioStore } from "../../store/index.js";
@@ -7,13 +7,12 @@ import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
 import type { ObservationTarget, ObservationTicket, WaitReceipt, WorkflowPaseoPort } from "../ports/paseo.js";
-import { sameEndpoint } from "../ports/paseo-helpers.js";
 import type { WorkflowObservations } from "../workflow-observations.js";
 import type { ModelSwitchFlow } from "./model-switch-flow.js";
 import { parseHistory } from "./model-switch-state.js";
 import type { WorkspacePlacement } from "./workspace-placement.js";
 import { observedPermissions, OPEN_RUN_STATUS, RETARGETED_RUN, TERMINAL_RUN_STATUS } from "./rules.js";
-import { MAX_INTERRUPTED_RESUMES, runtimeInterruptedText } from "../runtime-interrupted.js";
+import { runtimeInterruptedText } from "../runtime-interrupted.js";
 
 // Terminal receipts and the run-state transitions that answer them. A wait
 // receipt or a confirmed directory snapshot is judged here, and only here does a
@@ -45,7 +44,9 @@ export type TerminalCommitHost = {
   forgetRun(runId: string): void;
   humanBlockHeld(task: TaskRow): boolean;
   settleLaunchingEvents(): void;
-  scheduleSlotDrain(projectId: string): void;
+  scheduleSlotDrain(projectId?: string): void;
+  requestOutageDeliveryWake(run: StageRunRow, collected: boolean): Promise<boolean>;
+  requestInterruptedResume(run: StageRunRow, agent: NormalizedAgent): Promise<void>;
   activity(taskId: string, kind: string, body: string): void;
   stamp(): string;
   observedRun(runId: string): StageRunRow | null;
@@ -60,20 +61,6 @@ export type TerminalCommitHost = {
   agentNote(connectionId: string, agentId: string): AgentNoteView | undefined;
   forgetAgentNote(connectionId: string, agentId: string): void;
 };
-
-const OUTAGE_DELIVERY_RETRY_PROMPT = 'The host connection to Folio is restored and the communication interruption is cleared. First call get_task_context(mode: "stage") to check the current stage status. If this stage\'s work is already complete, retry deliver_stage now with the current taskId and stageRunId explicitly; do not redo completed work.';
-
-const RUNTIME_INTERRUPTED_RESUME_PROMPT = '上一回合因宿主机重启或进程回收而中断，本阶段尚未交付。请先核查现场再继续：先调用 get_task_context(mode: "stage") 确认当前阶段与交付要求，并检查本地工作区、git 状态和运行日志，确认哪些步骤已经完成。不要盲目重复已完成步骤，也不要重复可能产生外部副作用的操作；确认无误后继续完成本阶段并交付，若无法继续请说明原因后停下。';
-
-function interruptedInfo(
-  cause: RuntimeInterruptedCause,
-  toolName: string | null,
-  detail: string | null,
-  attempts: number,
-  at: string,
-): RuntimeInterruptedInfo {
-  return { cause, toolName, detail, attempts, maxAttempts: MAX_INTERRUPTED_RESUMES, at };
-}
 
 export type TerminalCommitDeps = {
   store: FolioStore;
@@ -146,9 +133,9 @@ export class TerminalCommit {
     const task = store.tasks.getTask(run.task_id);
     if (!fresh?.paseo_unreachable_at || !task || task.current_run_id !== run.id) return;
     const now = host.stamp();
-    store.transaction(() => {
+    const shouldDrain = store.transaction(() => {
       const latest = store.runs.getStageRun(run.id);
-      if (!latest?.paseo_unreachable_at) return;
+      if (!latest?.paseo_unreachable_at) return false;
       store.runs.updateStageRun(run.id, {
         paseo_unreachable_at: null,
         paseo_unreachable_reason: null,
@@ -157,7 +144,9 @@ export class TerminalCommit {
       });
       store.tasks.updateTask(task.id, { workflow_state: "running", status: host.humanBlockHeld(task) ? "blocked" : "in_progress", updated_at: now });
       reconcileInboxNotificationTasks(store, [task.id], { now });
+      return Boolean(latest.resource_resume_json) || store.tasks.listTasks({ workflowState: "waiting_slot" }).length > 0;
     });
+    if (shouldDrain) host.scheduleSlotDrain(task.project_id);
   }
 
   clearOutageDeliveryBlock(run: StageRunRow): void {
@@ -168,92 +157,8 @@ export class TerminalCommit {
     store.runs.updateStageRun(run.id, { outage_delivery_blocked_at: null, updated_at: host.stamp() });
   }
 
-  async wakeBlockedOutageDelivery(run: StageRunRow, collected: boolean): Promise<boolean> {
-    const { store, bridge, host } = this.deps;
-    const claim = store.transaction((): { fresh: StageRunRow; blockedOutageAt: string; turnGeneration: number } | null => {
-      const current = store.runs.getStageRun(run.id);
-      if (!current?.outage_delivery_blocked_at) return null;
-      const blockedOutageAt = current.outage_delivery_blocked_at;
-      const now = host.stamp();
-      // Claim the single wake before any remote call: a crash or send failure must never re-arm it.
-      store.runs.updateStageRun(current.id, { outage_delivery_blocked_at: null, updated_at: now });
-      const task = store.tasks.getTask(current.task_id);
-      const connection = current.connection_id ? store.connections.getConnection(current.connection_id) : null;
-      const sendable = Boolean(
-        task
-        && task.current_run_id === current.id
-        && OPEN_RUN_STATUS[current.status]
-        && current.external_session !== 1
-        && current.auto_reject_parked !== 1
-        && !host.humanBlockHeld(task)
-        && observedPermissions(store, current).length === 0
-        && sameEndpoint(current, connection)
-        && current.paseo_agent_id,
-      );
-      return sendable
-        ? { fresh: { ...current, outage_delivery_blocked_at: null, updated_at: now }, blockedOutageAt, turnGeneration: host.turnGenerationOf(current.id) }
-        : null;
-    });
-    if (!claim) return false;
-    const { fresh, blockedOutageAt, turnGeneration } = claim;
-    const connectionId = fresh.connection_id ?? "";
-    const agentId = fresh.paseo_agent_id ?? "";
-    try {
-      await bridge.send(connectionId, agentId, OUTAGE_DELIVERY_RETRY_PROMPT, {
-        messageId: `outage-deliver-retry:${fresh.id}:${blockedOutageAt}`,
-        activeTurnBehavior: "steer",
-      }, fresh.paseo_endpoint_generation ?? 0);
-    } catch (error) {
-      const owned = this.recoveryStillOwned(
-        fresh.id,
-        agentId,
-        turnGeneration,
-        { running: true, awaiting_delivery: true, starting: true },
-        { allowHumanBlock: true },
-      );
-      if (!owned) return true;
-      const detail = error instanceof Error ? redactSensitiveText(error.message, bridge.knownSecrets()) : "";
-      host.activity(fresh.task_id, "outage_delivery_resume_failed",
-        `宿主机通信已恢复，但自动唤醒原代理失败，已退回待交付收件箱供人工处理。${detail}`);
-      this.parkIdle(owned.run, collected);
-      return true;
-    }
-    const owned = this.recoveryStillOwned(fresh.id, agentId, turnGeneration, { running: true, awaiting_delivery: true, starting: true });
-    if (!owned) return true;
-    host.forgetAgentNote(connectionId, agentId);
-    host.advanceTurnGeneration(owned.run.id);
-    this.resumeRun(owned.run, false, false, false, { resetActiveClock: true });
-    host.follow(owned.run.id);
-    host.activity(fresh.task_id, "outage_delivery_resumed", "宿主机通信已恢复，已自动唤醒原代理核对状态并重试交付。");
-    return true;
-  }
-
-  private recoveryStillOwned(
-    runId: string,
-    agentId: string,
-    expectedGeneration: number,
-    allowedStatuses: Readonly<Record<string, true>>,
-    options?: { allowHumanBlock?: boolean },
-  ): { run: StageRunRow; task: TaskRow } | null {
-    const { store, host } = this.deps;
-    if (host.stopped()) return null;
-    if (host.turnGenerationOf(runId) !== expectedGeneration) return null;
-    const latest = store.runs.getStageRun(runId);
-    const latestTask = latest ? store.tasks.getTask(latest.task_id) : null;
-    const connection = latest?.connection_id ? store.connections.getConnection(latest.connection_id) : null;
-    if (
-      !latest || !latestTask
-      || latestTask.current_run_id !== latest.id
-      || !allowedStatuses[latest.status]
-      || latest.auto_reject_parked === 1
-      || latest.external_session === 1
-      || (!options?.allowHumanBlock && host.humanBlockHeld(latestTask))
-      || latest.paseo_agent_id !== agentId
-      || !sameEndpoint(latest, connection)
-    ) {
-      return null;
-    }
-    return { run: latest, task: latestTask };
+  wakeBlockedOutageDelivery(run: StageRunRow, collected: boolean): Promise<boolean> {
+    return this.deps.host.requestOutageDeliveryWake(run, collected);
   }
 
   /** Cleanly park an interrupted run with an explicit, structured alert. */
@@ -261,6 +166,7 @@ export class TerminalCommit {
     run: StageRunRow,
     info: RuntimeInterruptedInfo,
     activityKind: "runtime_interrupted" | "runtime_interrupted_resume_failed" = "runtime_interrupted",
+    options?: { preserveOutageBlock?: boolean },
   ): void {
     const { store, host } = this.deps;
     const current = store.runs.getStageRun(run.id);
@@ -274,7 +180,7 @@ export class TerminalCommit {
       const freshTask = fresh ? store.tasks.getTask(fresh.task_id) : null;
       if (!fresh || !freshTask || freshTask.current_run_id !== fresh.id || !OPEN_RUN_STATUS[fresh.status] || fresh.auto_reject_parked === 1) return null;
       if (fresh.status === "awaiting_delivery" && fresh.paseo_runtime_collected === 1 && fresh.runtime_interrupted_json === serialized) return null;
-      this.clearOutageDeliveryBlock(fresh);
+      if (!options?.preserveOutageBlock) this.clearOutageDeliveryBlock(fresh);
       store.runs.updateStageRun(fresh.id, {
         status: "awaiting_delivery",
         error: fresh.status === "awaiting_delivery" ? fresh.error : null,
@@ -296,91 +202,8 @@ export class TerminalCommit {
     host.scheduleSlotDrain(parked);
   }
 
-  /**
-   * Atomically claim one bounded automatic resume for an interrupted running
-   * turn, then send a deterministic inspect-then-continue message. A crash or
-   * send failure never replays the claim.
-   */
-  async resumeInterrupted(run: StageRunRow, agent: NormalizedAgent): Promise<void> {
-    const { store, bridge, host } = this.deps;
-    const snapshotAt = agent.updatedAt;
-    type Claim =
-      | { kind: "claimed"; fresh: StageRunRow; attempt: number; turnGeneration: number }
-      | { kind: "alert"; latest: StageRunRow | null; info: RuntimeInterruptedInfo }
-      | { kind: "none" };
-    const claim = store.transaction((): Claim => {
-      const current = store.runs.getStageRun(run.id);
-      const task = current ? store.tasks.getTask(current.task_id) : null;
-      const now = host.stamp();
-      const attempts = current?.interrupted_resume_count ?? 0;
-      const alert = (cause: RuntimeInterruptedCause, detail: string | null, latest: StageRunRow | null): Claim => ({
-        kind: "alert", latest, info: interruptedInfo(cause, null, detail, attempts, now),
-      });
-      if (!current || !task || task.current_run_id !== current.id || !OPEN_RUN_STATUS[current.status]
-        || (current.status !== "running" && current.status !== "starting")) {
-        return alert("blocked_state", "not_current", null);
-      }
-      if (host.humanBlockHeld(task)) return alert("blocked_state", "human_blocked", current);
-      if (current.external_session === 1) return alert("blocked_state", "external_session", current);
-      if (current.auto_reject_parked === 1) return alert("blocked_state", "auto_reject_parked", current);
-      const connection = current.connection_id ? store.connections.getConnection(current.connection_id) : null;
-      if (!current.connection_id || !current.paseo_agent_id || !sameEndpoint(current, connection)) {
-        return alert("blocked_state", "endpoint_changed", current);
-      }
-      if (agent.pendingPermissions.length > 0 || observedPermissions(store, current).length > 0) {
-        return alert("blocked_state", "pending_permission", current);
-      }
-      if (current.interrupted_resume_snapshot_at === snapshotAt) {
-        return alert("resume_unconfirmed", null, current);
-      }
-      if (attempts >= MAX_INTERRUPTED_RESUMES) return alert("resume_limit", null, current);
-      const attempt = attempts + 1;
-      store.runs.updateStageRun(current.id, {
-        interrupted_resume_count: attempt,
-        interrupted_resume_snapshot_at: snapshotAt,
-        updated_at: now,
-      });
-      return {
-        kind: "claimed",
-        fresh: { ...current, interrupted_resume_count: attempt, interrupted_resume_snapshot_at: snapshotAt },
-        attempt,
-        turnGeneration: host.turnGenerationOf(current.id),
-      };
-    });
-    if (claim.kind === "none") return;
-    if (claim.kind === "alert") {
-      if (claim.latest) this.parkInterrupted(claim.latest, claim.info);
-      return;
-    }
-    const { fresh, attempt, turnGeneration } = claim;
-    const connectionId = fresh.connection_id ?? "";
-    const agentId = fresh.paseo_agent_id ?? "";
-    try {
-      await bridge.send(connectionId, agentId, RUNTIME_INTERRUPTED_RESUME_PROMPT, {
-        messageId: `runtime-interrupted-resume:${fresh.id}:${attempt}:${snapshotAt}`,
-        activeTurnBehavior: "steer",
-      }, fresh.paseo_endpoint_generation ?? 0);
-    } catch (error) {
-      const owned = this.recoveryStillOwned(
-        fresh.id,
-        agentId,
-        turnGeneration,
-        { running: true, starting: true },
-        { allowHumanBlock: true },
-      );
-      if (!owned) return;
-      const detail = redactSensitiveText(error instanceof Error ? error.message : "发送失败", bridge.knownSecrets()).slice(0, 160);
-      this.parkInterrupted(owned.run, interruptedInfo("resume_failed", null, detail, attempt, host.stamp()), "runtime_interrupted_resume_failed");
-      return;
-    }
-    const owned = this.recoveryStillOwned(fresh.id, agentId, turnGeneration, { running: true, starting: true });
-    if (!owned) return;
-    host.forgetAgentNote(connectionId, agentId);
-    host.advanceTurnGeneration(owned.run.id);
-    this.resumeRun(owned.run, false, false, false, { resetActiveClock: true });
-    host.follow(owned.run.id);
-    host.activity(fresh.task_id, "runtime_interrupted_resumed",
-      `运行中回合曾因宿主机重启或进程回收中断，已自动发送续跑指令（第 ${attempt}/${MAX_INTERRUPTED_RESUMES} 次）并恢复跟踪。`);
+  resumeInterrupted(run: StageRunRow, agent: NormalizedAgent): Promise<void> {
+    return this.deps.host.requestInterruptedResume(run, agent);
   }
 
   holdForRecovery(run: StageRunRow, reason: string, unreachable = true): void {
@@ -485,14 +308,14 @@ export class TerminalCommit {
     });
   }
 
-  parkIdle(run: StageRunRow, collected = false): void {
+  parkIdle(run: StageRunRow, collected = false, options?: { preserveOutageBlock?: boolean }): void {
     const { store, host } = this.deps;
     const now = host.stamp();
     const parked = store.transaction((): { projectId: string; wasParked: boolean } | null => {
       const current = store.runs.getStageRun(run.id);
       const task = current ? store.tasks.getTask(current.task_id) : null;
       if (!current || !task || task.current_run_id !== current.id || !OPEN_RUN_STATUS[current.status] || current.auto_reject_parked === 1) return null;
-      this.clearOutageDeliveryBlock(current);
+      if (!options?.preserveOutageBlock) this.clearOutageDeliveryBlock(current);
       const alreadyParked = current.status === "awaiting_delivery" && !current.paseo_unreachable_at;
       if (alreadyParked && (!collected || current.paseo_runtime_collected)) return null;
       store.runs.updateStageRun(current.id, { status: "awaiting_delivery", error: current.status === "awaiting_delivery" ? current.error : null,
@@ -511,7 +334,7 @@ export class TerminalCommit {
     if (!parked.wasParked) host.scheduleSlotDrain(parked.projectId);
   }
 
-  parkExecutionError(run: StageRunRow, error: string): void {
+  parkExecutionError(run: StageRunRow, error: string, options?: { preserveOutageBlock?: boolean }): void {
     const { store, bridge, host } = this.deps;
     const safe = redactSensitiveText(error, bridge.knownSecrets());
     const now = host.stamp();
@@ -519,7 +342,7 @@ export class TerminalCommit {
       const current = store.runs.getStageRun(run.id);
       const task = current ? store.tasks.getTask(current.task_id) : null;
       if (!current || !task || task.current_run_id !== current.id || !OPEN_RUN_STATUS[current.status] || current.auto_reject_parked === 1) return null;
-      this.clearOutageDeliveryBlock(current);
+      if (!options?.preserveOutageBlock) this.clearOutageDeliveryBlock(current);
       if (current.status === "awaiting_delivery" && current.error === safe) return null;
       store.runs.updateStageRun(current.id, { status: "awaiting_delivery", error: safe, updated_at: now });
       store.tasks.updateTask(task.id, { workflow_state: "awaiting_delivery", ...(host.humanBlockHeld(task) ? {} : { status: "in_progress" as const }), updated_at: now });
@@ -645,10 +468,10 @@ export class TerminalCommit {
       }
       host.captureCachedUsage(current);
       store.runs.updateStageRun(current.id, { status: "error", error: safe, workspace_restore_suggested: workspaceRestoreSuggested ? 1 : 0,
-        paseo_session_failure: sessionFailure ?? null, reuse_baseline_json: null, pending_switch_json: null, finished_at: now, updated_at: now });
+        paseo_session_failure: sessionFailure ?? null, reuse_baseline_json: null, pending_switch_json: null, resource_resume_json: null, finished_at: now, updated_at: now });
       host.advanceTurnGeneration(current.id);
       store.auth.revokeRunTokens(current.id, now);
-      store.tasks.updateTask(current.task_id, { workflow_state: "failed", status: "blocked", updated_at: now });
+      store.tasks.updateTask(current.task_id, { workflow_state: "failed", status: "blocked", slot_wait_seq: null, slot_continuation: 0, updated_at: now });
       host.activity(current.task_id, "stage_failed", safe);
       reconcileInboxNotificationTasks(store, [current.task_id], { now });
       failedTaskProjectId = task?.project_id ?? null;

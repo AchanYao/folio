@@ -249,12 +249,12 @@ it("sorts the project filter and quotes the closed upstream title in the current
 });
 
 it.each([
-  ["zh-CN", "新建项目", "编辑", "新建任务", "0 表示不限制", "请输入 0 到 100 之间的整数。", "没有人工门禁时，最后一段交付后直接完成。"],
-  ["en", "New project", "Edit", "New task", "0 means unlimited", "Enter a whole number from 0 to 100.", "Without a human gate, final delivery completes the task."],
-])("keeps project and task instructions next to the relevant controls (%s)", async (language, newProject, edit, newTask, concurrencyHint, numberError, taskHint) => {
+  ["zh-CN", "新建项目", "编辑", "新建任务", "没有人工门禁时，最后一段交付后直接完成。"],
+  ["en", "New project", "Edit", "New task", "Without a human gate, final delivery completes the task."],
+])("keeps project and task instructions next to the relevant controls (%s)", async (language, newProject, edit, newTask, taskHint) => {
   localStorage.setItem("folio.interface-language", language);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const project = { id: "pro_a", name: "Project A", summary: "", defaultTemplateId: null, maxConcurrency: 0,
+  const project = { id: "pro_a", name: "Project A", summary: "", defaultTemplateId: null,
     counts: Object.fromEntries(TASK_STATUSES.map((status) => [status, 0])) };
   const fetch = vi.fn(async (url: string, _init?: RequestInit) => {
     if (url === "/api/meta") return Response.json({ demo: false });
@@ -280,16 +280,7 @@ it.each([
     await open(label, area);
     expect(dialog().hasAttribute("aria-describedby")).toBe(false);
     expect(dialog().hasAttribute("lang")).toBe(false);
-    const concurrency = dialog().querySelector<HTMLInputElement>('input[name="maxConcurrency"]')!;
-    expect(concurrency.nextElementSibling?.textContent).toBe(concurrencyHint);
-    expect(document.getElementById(concurrency.getAttribute("aria-describedby") ?? "")?.textContent).toBe(concurrencyHint);
-    await act(async () => {
-      concurrency.value = "101";
-      expect(concurrency.checkValidity()).toBe(false);
-    });
-    const descriptions = concurrency.getAttribute("aria-describedby")?.split(/\s+/).map((id) => document.getElementById(id)?.textContent);
-    expect(descriptions).toEqual(expect.arrayContaining([concurrencyHint, numberError]));
-    expect(concurrency.getAttribute("aria-invalid")).toBe("true");
+    expect(dialog().querySelector('input[name="maxConcurrency"]')).toBeNull();
     await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     expect(dialog()).toBeNull();
   }

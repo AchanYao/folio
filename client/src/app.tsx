@@ -259,7 +259,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
     openFirstTask: (nextId, trigger) => finishOpenTaskRef.current(nextId, trigger, { keepReview: true, pushState: "board-review" }),
     returnToBoardUrl: () => writeBoardTaskUrl(null, "replace"),
   });
-  const needsTemplates = creating !== null || (view === "board" && Boolean(taskId)) || inboxWorkspace.inboxDetailOpen
+  const needsTemplates = creating !== null || view === "settings" || (view === "board" && Boolean(taskId)) || inboxWorkspace.inboxDetailOpen
     || (view === "overview" && (editingProject || projects.some((project) => project.defaultTemplateId)));
   const templateResource = useResource<WorkflowTemplateDto>("/api/templates", "templates", revision, onExpired, needsTemplates, false);
   const { data: templates } = templateResource;
@@ -573,7 +573,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
       {view === "insights" ? <Insights projects={projects} revision={revision} onOpenProject={board.openProjectOnBoard} onExpired={onExpired} /> : null}
       {view === "agents" ? <Agents connections={connections} tokens={tokens} projects={projects} fineGrainedTokens={meta.capabilities?.fineGrainedTokens === 1} hostOrderPending={hostOrderPending} hostOrderError={hostOrderError} onClearHostOrderError={clearHostOrderError} onReorderConnections={reorderConnections} onChange={() => setRevision((value) => value + 1)} onOpenTask={board.openTask} onboarding={guide.host} /> : null}
       {view === "modelSwitch" ? <ModelSwitch connections={connections} /> : null}
-      {view === "templates" ? <Templates connections={connections} onChanged={(deletedTemplateId) => {
+      {view === "templates" ? <Templates connections={connections} projects={projects} onChanged={(deletedTemplateId) => {
           if (deletedTemplateId) templateResource.applyMutation((current) => current.filter((item) => item.id !== deletedTemplateId));
           setRevision((value) => value + 1);
         }} />
@@ -581,7 +581,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
       {view === "roles" ? <Roles onOpenTask={board.openTask} onChanged={() => setRevision((value) => value + 1)} /> : null}
       {view === "events" ? <Events projects={projects} onOpenTask={board.openTask} authRequired={authRequired} locationSearch={locationSearch} onSelectTab={(tab) => writeEventsTabUrl(tab, "push")} /> : null}
       {view === "schedules" ? <Schedules connections={connections} projects={projects} onOpenTask={board.openTask} /> : null}
-      {view === "settings" ? <Settings meta={meta} humanName={humanName} projects={projects} connections={connections} dispatchEnabled={dispatchEnabled} onSaved={onHumanName} onProjectsChanged={() => setRevision((value) => value + 1)} onTaskTypesChanged={() => setRevision((value) => value + 1)} onExpired={onExpired} onFreeSessionSaved={setShowFreeSessions} onDispatchSaved={setDispatchEnabled} /> : null}
+      {view === "settings" ? <Settings meta={meta} humanName={humanName} projects={projects} connections={connections} templates={templates} dispatchEnabled={dispatchEnabled} onSaved={onHumanName} onProjectsChanged={() => setRevision((value) => value + 1)} onTaskTypesChanged={() => setRevision((value) => value + 1)} onExpired={onExpired} onFreeSessionSaved={setShowFreeSessions} onDispatchSaved={setDispatchEnabled} /> : null}
     </AppShell>
   );
 }

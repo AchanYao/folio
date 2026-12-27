@@ -90,6 +90,10 @@ export function planCommentNotifications(
       for (const entry of group) applyReceiptStatus(receipts, entry.index, skipped("archiving"));
       continue;
     }
+    if (ctx.store.resources.hasResumeIntentForAgent(connection.id, connection.endpoint_generation, run.paseo_agent_id)) {
+      for (const entry of group) applyReceiptStatus(receipts, entry.index, skipped("resume_pending"));
+      continue;
+    }
     if (!ctx.bridge.isLive(connection.id)) {
       for (const entry of group) applyReceiptStatus(receipts, entry.index, skipped("offline"));
       continue;
@@ -191,6 +195,9 @@ async function deliverCommentGroup(
   const preGuarded = preCurrent && preCurrent.paseo_agent_id === run.paseo_agent_id && sameEndpoint(preCurrent, connection) ? preCurrent : null;
   if (group.some((entry) => engine.hasPendingAgentArchive(entry.run.id))
     || (preGuarded && engine.hasPendingAgentArchive(preGuarded.id))) return skipped("archiving");
+  if (store.resources.hasResumeIntentForAgent(connection.id, connection.endpoint_generation, run.paseo_agent_id)) {
+    return skipped("resume_pending");
+  }
   if (!bridge.isLive(connection.id)) return skipped("offline");
 
   if (stopped()) return null;
@@ -307,12 +314,18 @@ async function deliverCommentGroup(
   // Keep the send's identity independently of the visible comment (which can be deleted).
   // The host can publish a turn before it acknowledges the request, or after a restart.
   if (stopped()) return null;
+  let blockedByResume = false;
   withRollback(eligible, () => {
     store.transaction(() => {
+      if (store.resources.hasResumeIntentForAgent(connection.id, connection.endpoint_generation, run.paseo_agent_id)) {
+        blockedByResume = true;
+        return;
+      }
       publish(eligible, { status: "pending", phase: "sending" });
       if (guardedRun) store.collaboration.recordCommentTurnDispatch(guardedRun, messageId);
     });
   });
+  if (blockedByResume) return skipped("resume_pending");
   if (stopped()) return null;
   try {
     await bridge.send(connection.id, run.paseo_agent_id, text, { messageId, activeTurnBehavior: "steer" }, connection.endpoint_generation);

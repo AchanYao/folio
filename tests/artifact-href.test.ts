@@ -127,7 +127,6 @@ async function setupFixture() {
       name: "Windows Path Project",
       defaultConnectionId: connection.id,
       defaultCwd: "/work/app",
-      maxConcurrency: 0,
     }),
   }));
   expect(projectRes.status).toBe(201);

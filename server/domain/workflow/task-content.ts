@@ -6,6 +6,7 @@ import type { StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
 import type { TaskStageRow } from "../../store/workflow.js";
 import { OPEN_RUN_STATUS } from "./rules.js";
+import { rejectRetiredResourceFields } from "../resource-pools/settings.js";
 
 // A stage token editing the task body. The permission gate, the diff, the audit
 // comment and the activity row are all one transaction; the comment is published
@@ -23,6 +24,7 @@ export class TaskContent {
     actor: { taskId: string; stageRunId: string; tokenId: string; name: string },
     body: Record<string, unknown>,
   ): Promise<{ task: TaskRow; changedFields: string[]; revisionCommentId: string }> {
+    rejectRetiredResourceFields(body);
     const store = this.deps.store;
     if (Object.hasOwn(body, "templateId")) {
       throw httpError(403, "forbidden", "workflow.content_template_forbidden");

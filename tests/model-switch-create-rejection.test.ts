@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { authed, bindTaskSnapshot, boot, cleanup, FakeSession, login } from "./helpers.js";
+import { activeRunningTaskCount, authed, bindTaskSnapshot, boot, cleanup, FakeSession, login, setProjectConcurrencyPool } from "./helpers.js";
 import type { ModelSwitchConfig } from "../shared/model-switch.js";
 import type { StageRunRow } from "../server/store/stage-runs.js";
 import { WorkflowEngine } from "../server/domain/workflow/engine.js";
@@ -60,9 +60,10 @@ async function setup(session: FakeSession, providers: string[], options?: { maxC
   const connectionId = ((await connection.json()) as { connection: { id: string } }).connection.id;
   expect((await json(desk, auth, "POST", `/api/connections/${connectionId}/watch`, {})).status).toBe(200);
   const project = await json(desk, auth, "POST", "/api/projects", {
-    name: "创建期切换", defaultConnectionId: connectionId, defaultCwd: "/work/app", maxConcurrency: options?.maxConcurrency ?? 0,
+    name: "创建期切换", defaultConnectionId: connectionId, defaultCwd: "/work/app",
   });
   const projectId = ((await project.json()) as { project: { id: string } }).project.id;
+  if ((options?.maxConcurrency ?? 0) > 0) setProjectConcurrencyPool(desk.store, projectId, options!.maxConcurrency!);
   const template = await json(desk, auth, "POST", "/api/templates", {
     name: "创建期切换模板",
     catalogConnectionId: connectionId,
@@ -174,7 +175,7 @@ it.each([
     expect.objectContaining({ provider: "antigravity-pro/gemini-4-hydrogen", rule_id: ruleId }),
   ]);
   expect(Date.parse(cooldowns(ctx.desk)[0]!.expires_at) - Date.parse(cooldowns(ctx.desk)[0]!.failed_at)).toBe(45_000);
-  expect(ctx.desk.store.runs.countRunningTasks(ctx.projectId)).toBe(1);
+  expect(activeRunningTaskCount(ctx.desk.store, ctx.projectId)).toBe(1);
   expect(ctx.desk.store.auth.activeRunTokens(run.id)).toHaveLength(1);
 });
 
@@ -268,7 +269,7 @@ it("chains multiple create rejections, records the failed intermediate hop, and 
   expect(run).toMatchObject({ status: "running", candidate_index: 2, pending_switch_json: null });
   expect(run.spawn_nonce).toBeTruthy();
   expect(ctx.desk.store.runs.listStageRuns(taskId)).toHaveLength(1);
-  expect(ctx.desk.store.runs.countRunningTasks(ctx.projectId)).toBe(1);
+  expect(activeRunningTaskCount(ctx.desk.store, ctx.projectId)).toBe(1);
   expect(ctx.desk.store.auth.activeRunTokens(run.id)).toHaveLength(1);
 });
 
@@ -316,7 +317,7 @@ it("stops at the per-run switch limit after a failed intermediate create", async
     reason_code: "max_switches_reached",
   }));
   expect(activities(ctx.desk, taskId)).toContainEqual(expect.objectContaining({ kind: "model_switch_skipped" }));
-  expect(ctx.desk.store.runs.countRunningTasks(ctx.projectId)).toBe(0);
+  expect(activeRunningTaskCount(ctx.desk.store, ctx.projectId)).toBe(0);
 });
 
 it("fails with skipped events when switching is disabled or all targets are cooling down", async () => {
@@ -478,7 +479,7 @@ it("releases the concurrency slot and wakes a queued task when a create switch i
   const firstStart = json(ctx.desk, ctx.auth, "POST", `/api/tasks/${firstTask}/start`, {});
   await until(() => calls === 1);
   expect(runOf(ctx.desk, firstTask).status).toBe("starting");
-  expect(ctx.desk.store.runs.countRunningTasks(ctx.projectId)).toBe(1);
+  expect(activeRunningTaskCount(ctx.desk.store, ctx.projectId)).toBe(1);
   await startTask(ctx, secondTask);
   expect(ctx.desk.store.tasks.getTask(secondTask)?.workflow_state).toBe("waiting_slot");
   releaseCreate();
@@ -488,7 +489,7 @@ it("releases the concurrency slot and wakes a queued task when a create switch i
   expect(runOf(ctx.desk, firstTask).error ?? "").toContain("没有可切换的目标模型");
   expect(runOf(ctx.desk, firstTask).pending_switch_json).toBeNull();
   expect(runOf(ctx.desk, secondTask)).toMatchObject({ provider: "omp/a", status: "running", pending_switch_json: null });
-  expect(ctx.desk.store.runs.countRunningTasks(ctx.projectId)).toBe(1);
+  expect(activeRunningTaskCount(ctx.desk.store, ctx.projectId)).toBe(1);
 });
 
 it("resumes an armed pending creation switch after a restart", async () => {

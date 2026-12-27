@@ -4,7 +4,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { SHARE_HEADER } from "../shared/share-link.js";
-import { authed, bindRunToken, boot, catalogConnectionFor, cleanup, FakeSession, fixturePassphrase, login, withStoredRpcVersion, withStoredVersion } from "./helpers.js";
+import { authed, bindRunToken, boot, catalogConnectionFor, cleanup, FakeSession, fixturePassphrase, login, setProjectConcurrencyPool, upsertResourcePool, withStoredRpcVersion, withStoredVersion } from "./helpers.js";
 import { openFolio, type OpenedFolio } from "../server/open.js";
 
 const opened: Array<{ root: string; close(): Promise<void> }> = [];
@@ -16,8 +16,8 @@ afterEach(async () => {
   }
 });
 
-describe("stage concurrency configuration", () => {
-  it("stores a limit and a shared key, rejects bad input, and leaves old rows unlimited", async () => {
+describe("stage resource configuration", () => {
+  it("stores hostWeight and resourceClaims, rejects bad input and retired fields, and leaves old rows with defaults", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "folio-stage-cap-"));
     const file = path.join(root, "desk.sqlite");
     const raw = new Database(file);
@@ -34,102 +34,133 @@ describe("stage concurrency configuration", () => {
     const session = new FakeSession();
     const desk = openFolio({ DESK_DEMO: "0", DESK_DATA_DIR: root }, { opener: () => session, waitTimeoutMs: 30 });
     opened.push({ root, close: () => desk.close() });
-    const legacy = desk.store.db.prepare("SELECT max_concurrency, concurrency_key FROM workflow_stages WHERE id = 'stg_old'").get() as { max_concurrency: number | null; concurrency_key: string | null };
-    expect(legacy).toEqual({ max_concurrency: null, concurrency_key: null });
+    const legacy = desk.store.db.prepare("SELECT host_weight, resource_claims_json FROM workflow_stages WHERE id = 'stg_old'").get() as { host_weight: number | null; resource_claims_json: string };
+    expect(legacy).toEqual({ host_weight: null, resource_claims_json: "[]" });
 
     const auth = await login(desk.app, fixturePassphrase(desk.store));
     const connection = await connect(desk, auth);
+    const pushPool = upsertResourcePool(desk.store, { name: "push-main", scope: "per_project", capacity: 1, release: "stage" });
     const created = await json(desk, auth, "POST", "/api/templates", {
       name: "部署",
       catalogConnectionId: catalogConnectionFor(desk.store),
-      stages: [agentStage("推送", 0, { maxConcurrency: 1, concurrencyKey: "  push-main  " }), { name: "人", kind: "human_only", position: 1, promptTemplate: "看" }],
+      stages: [
+        agentStage("推送", 0, { hostWeight: 2, resourceClaims: [{ poolId: pushPool.id, cost: 1 }] }),
+        { name: "人", kind: "human_only", position: 1, promptTemplate: "看" },
+      ],
     });
     expect(created.status).toBe(201);
-    const template = (await created.json() as { template: { id: string; stages: Array<{ name: string; maxConcurrency: number | null; concurrencyKey: string | null }> } }).template;
-    expect(template.stages.map((stage) => [stage.name, stage.maxConcurrency, stage.concurrencyKey])).toEqual([
-      ["推送", 1, "push-main"],
-      ["人", null, null],
+    const template = (await created.json() as {
+      template: { id: string; stages: Array<{ name: string; hostWeight: number | null; resourceClaims: Array<{ poolId: string; cost: number }> }> };
+    }).template;
+    expect(template.stages.map((stage) => [stage.name, stage.hostWeight, stage.resourceClaims])).toEqual([
+      ["推送", 2, [{ poolId: pushPool.id, cost: 1 }]],
+      ["人", null, []],
     ]);
 
     for (const stages of [
-      [agentStage("推送", 0, { maxConcurrency: 0 })],
-      [agentStage("推送", 0, { maxConcurrency: 1.5 })],
-      [agentStage("推送", 0, { maxConcurrency: 101 })],
-      [agentStage("推送", 0, { maxConcurrency: -1 })],
-      [agentStage("推送", 0, { concurrencyKey: "a".repeat(81) })],
-      [agentStage("推送", 0, { concurrencyKey: "bad\nkey" })],
-      [{ name: "人", kind: "human_only", position: 0, promptTemplate: "看", maxConcurrency: 1 }],
-      [{ name: "等", kind: "delay", position: 0, delaySeconds: 60, concurrencyKey: "lane" }],
+      [agentStage("推送", 0, { hostWeight: 4 })],
+      [agentStage("推送", 0, { hostWeight: -1 })],
+      [agentStage("推送", 0, { hostWeight: 1.5 })],
+      [agentStage("推送", 0, { resourceClaims: [{ poolId: pushPool.id, cost: 2 }] })],
+      [agentStage("推送", 0, { resourceClaims: [{ poolId: "rp_missing", cost: 1 }] })],
+      [{ name: "人", kind: "human_only", position: 0, promptTemplate: "看", hostWeight: 1 }],
+      [{ name: "等", kind: "delay", position: 0, delaySeconds: 60, resourceClaims: [{ poolId: pushPool.id, cost: 1 }] }],
     ]) {
       const rejected = await json(desk, auth, "PATCH", `/api/templates/${template.id}`, { stages });
       expect(rejected.status).toBe(400);
       expect(await errorCode(rejected)).toBe("bad_field");
     }
+    for (const stages of [
+      [agentStage("推送", 0, { maxConcurrency: 1 })],
+      [agentStage("推送", 0, { concurrencyKey: "push-main" })],
+    ]) {
+      const retired = await json(desk, auth, "PATCH", `/api/templates/${template.id}`, { stages });
+      expect(retired.status).toBe(400);
+      expect(await errorCode(retired)).toBe("resource_field_retired");
+    }
+
     const cleared = await json(desk, auth, "PATCH", `/api/templates/${template.id}`, {
-      stages: [agentStage("推送", 0, { maxConcurrency: null, concurrencyKey: "   " }), { name: "人", kind: "human_only", position: 1, promptTemplate: "看" }],
+      stages: [agentStage("推送", 0, { hostWeight: null, resourceClaims: [] }), { name: "人", kind: "human_only", position: 1, promptTemplate: "看" }],
     });
     expect(cleared.status).toBe(200);
-    expect((await cleared.json() as { template: { stages: Array<{ concurrencyKey: string | null; maxConcurrency: number | null }> } }).template.stages[0]).toMatchObject({
-      maxConcurrency: null, concurrencyKey: null,
+    expect((await cleared.json() as { template: { stages: Array<{ hostWeight: number | null; resourceClaims: unknown[] }> } }).template.stages[0]).toMatchObject({
+      hostWeight: 1,
+      resourceClaims: [],
     });
 
     const admin = await issueAdmin(desk, auth);
     const tools = await rpc(desk, admin, "tools/list", {});
     const schema = JSON.stringify(stageItem(tools));
-    expect(schema).toContain('"maxConcurrency"');
+    expect(schema).toContain('"hostWeight"');
+    expect(schema).toContain('"resourceClaims"');
+    expect(schema).not.toContain('"maxConcurrency"');
+    expect(schema).not.toContain('"concurrencyKey"');
     expect(schema).not.toContain("oneOf");
     expect(schema).not.toContain("anyOf");
     const viaTool = await rpc(desk, admin, "tools/call", {
       name: "update_template",
-      arguments: { id: template.id, migrateTasks: false, stages: [agentStage("推送", 0, { concurrencyKey: "push-main" }), { name: "人", kind: "human_only", position: 1, promptTemplate: "看" }] },
+      arguments: {
+        id: template.id,
+        migrateTasks: false,
+        stages: [agentStage("推送", 0, { hostWeight: 3, resourceClaims: [{ poolId: pushPool.id, cost: 1 }] }), { name: "人", kind: "human_only", position: 1, promptTemplate: "看" }],
+      },
     });
-    expect(toolTemplate(viaTool).stages?.[0]).toMatchObject({ concurrencyKey: "push-main", maxConcurrency: null });
+    expect(toolTemplate(viaTool).stages?.[0]).toMatchObject({ hostWeight: 3, resourceClaims: [{ poolId: pushPool.id, cost: 1 }] });
     const runToken = await stageToken(desk, auth, connection);
     expect((await agentJson(desk, runToken, "PATCH", `/api/agent/v1/templates/${template.id}`, { stages: [agentStage("推送", 0)] })).status).toBe(403);
   });
 
-  it("round-trips a share and still imports a share that omits the new fields", async () => {
+  it("round-trips a zero-limit share and still imports a v1 share that omits resource fields", async () => {
     const fx = await deskOf(0);
-    const templateId = await makeTemplate(fx, [agentStage("推送", 0, { maxConcurrency: 2, concurrencyKey: "deploy" })]);
+    const templateId = await makeTemplate(fx, [agentStage("推送", 0, { hostWeight: 2 })]);
     const exported = await json(fx.desk, fx.auth, "POST", `/api/templates/${templateId}/export`);
     expect(exported.status).toBe(200);
     const share = await exported.json() as { template: { stages: Array<Record<string, unknown>> } };
-    expect(share.template.stages[0]).toMatchObject({ maxConcurrency: 2, concurrencyKey: "deploy" });
+    expect(share.template.stages[0]).not.toHaveProperty("maxConcurrency");
+    expect(share.template.stages[0]).not.toHaveProperty("concurrencyKey");
     const imported = await json(fx.desk, fx.auth, "POST", "/api/templates/import/preview", share);
     expect(imported.status).toBe(200);
     const legacyStage = { ...share.template.stages[0] };
-    delete legacyStage.maxConcurrency;
-    delete legacyStage.concurrencyKey;
+    delete legacyStage.hostWeight;
+    delete legacyStage.resourceClaims;
     const legacy = await json(fx.desk, fx.auth, "POST", "/api/templates/import/preview", { ...share, template: { ...share.template, name: "旧包", stages: [legacyStage] } });
     expect(legacy.status).toBe(200);
     const preview = await legacy.json() as { template: Record<string, unknown> };
     const saved = await json(fx.desk, fx.auth, "POST", "/api/templates", { ...preview.template, name: "旧包", catalogConnectionId: catalogConnectionFor(fx.desk.store) });
     expect(saved.status).toBe(201);
-    expect((await saved.json() as { template: { stages: Array<{ maxConcurrency: number | null }> } }).template.stages[0]?.maxConcurrency).toBeNull();
+    expect((await saved.json() as { template: { stages: Array<{ hostWeight: number | null; resourceClaims: unknown[] }> } }).template.stages[0]).toMatchObject({
+      hostWeight: 1,
+      resourceClaims: [],
+    });
   });
 });
 
-describe("stage concurrency admission", () => {
-  it("starts one agent when the stage limit is 1, even if the project limit is unlimited", async () => {
+describe("stage resource pool admission", () => {
+  it("starts one agent when the stage pool capacity is 1, even if the project has no project pool", async () => {
     const fx = await deskOf(0);
-    const templateId = await makeTemplate(fx, [agentStage("部署", 0, { maxConcurrency: 1 })]);
+    const deployPool = upsertResourcePool(fx.desk.store, { name: "部署通道", scope: "per_project", capacity: 1, release: "run" });
+    const templateId = await makeTemplate(fx, [agentStage("部署", 0, { resourceClaims: [{ poolId: deployPool.id, cost: 1 }] })]);
     const ids = [await makeTask(fx, "甲", templateId), await makeTask(fx, "乙", templateId), await makeTask(fx, "丙", templateId)];
     for (const id of ids) await start(fx, id);
     expect(fx.session.creates).toHaveLength(1);
     expect(fx.desk.store.tasks.getTask(ids[0])).toMatchObject({ workflow_state: "running" });
     expect(fx.desk.store.tasks.getTask(ids[1])?.workflow_state).toBe("waiting_slot");
     expect(fx.desk.store.tasks.getTask(ids[2])?.workflow_state).toBe("waiting_slot");
-    expect(await slotWait(fx, ids[1])).toMatchObject({ reason: "stage_limit", limit: 1, activeCount: 1, concurrencyKey: null });
+    expect(await slotWait(fx, ids[1])).toMatchObject({
+      mode: "start",
+      missing: [expect.objectContaining({ poolId: deployPool.id, cause: "capacity", required: 1, remaining: 0, capacity: 1 })],
+    });
     await deliver(fx, ids[0]!);
     expect(fx.session.creates).toHaveLength(2);
     expect(fx.desk.store.tasks.getTask(ids[1])?.workflow_state).toBe("running");
     expect(fx.desk.store.tasks.getTask(ids[2])?.workflow_state).toBe("waiting_slot");
   });
 
-  it("serializes a shared key across stages and templates, and does not block another project", async () => {
+  it("serializes a per_project pool across stages and templates, and does not block another project", async () => {
     const fx = await deskOf(0);
-    const deploy = await makeTemplate(fx, [agentStage("实现", 0), agentStage("部署", 1, { concurrencyKey: "ship" })]);
-    const push = await makeTemplate(fx, [agentStage("推送", 0, { concurrencyKey: "ship", maxConcurrency: 2 })]);
+    const shipPool = upsertResourcePool(fx.desk.store, { name: "ship", scope: "per_project", capacity: 1, release: "stage" });
+    const deploy = await makeTemplate(fx, [agentStage("实现", 0), agentStage("部署", 1, { resourceClaims: [{ poolId: shipPool.id, cost: 1 }] })]);
+    const push = await makeTemplate(fx, [agentStage("推送", 0, { resourceClaims: [{ poolId: shipPool.id, cost: 1 }] })]);
     const first = await makeTask(fx, "先部署", deploy);
     const second = await makeTask(fx, "再推送", push);
     await start(fx, first);
@@ -139,21 +170,25 @@ describe("stage concurrency admission", () => {
     await start(fx, second);
     expect(fx.session.creates).toHaveLength(creates);
     expect(fx.desk.store.tasks.getTask(second)?.workflow_state).toBe("waiting_slot");
-    expect(await slotWait(fx, second)).toMatchObject({ reason: "concurrency_key", concurrencyKey: "ship", limit: 1, activeCount: 1 });
+    expect(await slotWait(fx, second)).toMatchObject({
+      mode: "start",
+      missing: [expect.objectContaining({ poolId: shipPool.id, name: "ship", cause: "capacity", required: 1, remaining: 0, capacity: 1 })],
+    });
     expect(fx.desk.store.collaboration.listActivity(second).some((row) => (
-      row.kind === "waiting_slot" && row.body.includes("共享并发键「ship」上限 1 个") && row.body.includes("当前已有 1 个占用")
+      row.kind === "waiting_slot" && row.body.includes("ship")
     ))).toBe(true);
 
     const other = await otherProject(fx);
-    const foreignTemplate = await makeTemplate(fx, [agentStage("推送", 0, { concurrencyKey: "ship" })]);
+    const foreignTemplate = await makeTemplate(fx, [agentStage("推送", 0, { resourceClaims: [{ poolId: shipPool.id, cost: 1 }] })]);
     const foreign = await makeTask(fx, "别的项目", foreignTemplate, other);
     await start(fx, foreign);
     expect(fx.desk.store.tasks.getTask(foreign)?.workflow_state).toBe("running");
   });
 
-  it("does not let a full single lane block a task on a free stage", async () => {
+  it("does not let a full single pool block a task on an unrelated stage", async () => {
     const fx = await deskOf(2);
-    const lane = await makeTemplate(fx, [agentStage("部署", 0, { maxConcurrency: 1 })]);
+    const lanePool = upsertResourcePool(fx.desk.store, { name: "部署通道", scope: "per_project", capacity: 1, release: "stage" });
+    const lane = await makeTemplate(fx, [agentStage("部署", 0, { resourceClaims: [{ poolId: lanePool.id, cost: 1 }] })]);
     const open = await makeTemplate(fx, [agentStage("开发", 0)]);
     const holder = await makeTask(fx, "占通道", lane);
     const waiter = await makeTask(fx, "等同通道", lane);
@@ -166,11 +201,12 @@ describe("stage concurrency admission", () => {
     expect(fx.session.creates).toHaveLength(2);
   });
 
-  it("releases the lane when the holder stops, is rejected, is closed, or moves out", async () => {
+  it("releases the pool when the holder closes or is rejected", async () => {
     const fx = await deskOf(0);
+    const deployPool = upsertResourcePool(fx.desk.store, { name: "部署锁", scope: "per_project", capacity: 1, release: "stage" });
     const templateId = await makeTemplate(fx, [
       agentStage("准备", 0),
-      agentStage("部署", 1, { maxConcurrency: 1, defaultRejectPosition: 0 }),
+      agentStage("部署", 1, { resourceClaims: [{ poolId: deployPool.id, cost: 1 }], defaultRejectPosition: 0 }),
     ]);
     const holder = await makeTask(fx, "占着", templateId);
     const waiter = await makeTask(fx, "等着", templateId);
@@ -196,35 +232,32 @@ describe("stage concurrency admission", () => {
     expect(fx.desk.store.tasks.getTask(parked)?.workflow_state).toBe("running");
   });
 
-  it("wakes a waiter when the limit is raised and does not stop a task already running", async () => {
+  it("wakes a waiter when pool capacity is raised and does not stop a task already running", async () => {
     const fx = await deskOf(0);
-    const templateId = await makeTemplate(fx, [agentStage("部署", 0, { maxConcurrency: 1 })]);
+    const deployPool = upsertResourcePool(fx.desk.store, { name: "部署池", scope: "per_project", capacity: 1, release: "stage" });
+    const templateId = await makeTemplate(fx, [agentStage("部署", 0, { resourceClaims: [{ poolId: deployPool.id, cost: 1 }] })]);
     const holder = await makeTask(fx, "在跑", templateId);
     const waiter = await makeTask(fx, "在等", templateId);
     await start(fx, holder);
     await start(fx, waiter);
     const runId = fx.desk.store.tasks.getTask(holder)!.current_run_id!;
-    const source = fx.desk.store.templates.listWorkflowStages(templateId)[0];
-    const raising = await json(fx.desk, fx.auth, "PATCH", `/api/templates/${templateId}`, {
-      stages: [agentStage("部署", 0, { id: source?.id, maxConcurrency: 2 })],
+    const currentRes = await json(fx.desk, fx.auth, "GET", "/api/settings/scheduling");
+    const current = await currentRes.json() as { schedulingPolicy: string; version: number; resourcePools: Array<Record<string, unknown>> };
+    const raising = await json(fx.desk, fx.auth, "PATCH", "/api/settings/scheduling", {
+      schedulingPolicy: current.schedulingPolicy,
+      version: current.version,
+      resourcePools: current.resourcePools.map((pool) => (pool.id === deployPool.id ? { ...pool, capacity: 2 } : pool)),
     });
     expect(raising.status).toBe(200);
-    for (const taskId of [holder, waiter]) {
-      const preview = await json(fx.desk, fx.auth, "POST", `/api/tasks/${taskId}/template-migration/preview`, {});
-      expect(preview.status).toBe(200);
-      const plan = await preview.json() as { planToken: string; canMigrate: boolean };
-      expect(plan.canMigrate).toBe(true);
-      const migrated = await json(fx.desk, fx.auth, "POST", `/api/tasks/${taskId}/template-migration`, { planToken: plan.planToken });
-      expect(migrated.status).toBe(200);
-    }
     expect(fx.desk.store.runs.getStageRun(runId)?.status).not.toBe("canceled");
     expect(fx.desk.store.tasks.getTask(holder)?.workflow_state).toBe("running");
     expect(fx.desk.store.tasks.getTask(waiter)?.workflow_state).toBe("running");
   });
 
-  it("does not put the stage limit on a read-only share", async () => {
+  it("does not expose resource pool details or slotWait on a read-only share", async () => {
     const fx = await deskOf(0);
-    const templateId = await makeTemplate(fx, [agentStage("部署", 0, { maxConcurrency: 1, concurrencyKey: "ship" })]);
+    const shipPool = upsertResourcePool(fx.desk.store, { name: "ship", scope: "per_project", capacity: 1, release: "stage" });
+    const templateId = await makeTemplate(fx, [agentStage("部署", 0, { resourceClaims: [{ poolId: shipPool.id, cost: 1 }] })]);
     const taskId = await makeTask(fx, "分享", templateId);
     await start(fx, taskId);
     const share = await json(fx.desk, fx.auth, "POST", `/api/tasks/${taskId}/shares`, { preset: "1h", includeWorkflow: true });
@@ -232,29 +265,31 @@ describe("stage concurrency admission", () => {
     const token = (await share.json() as { token: string }).token;
     const view = await fx.desk.app.request("http://localhost/api/share", { headers: { [SHARE_HEADER]: token } });
     const text = JSON.stringify(await view.json());
-    expect(text).not.toContain("maxConcurrency");
-    expect(text).not.toContain("concurrencyKey");
+    expect(text).not.toContain("resourceClaims");
+    expect(text).not.toContain("hostWeight");
     expect(text).not.toContain("slotWait");
+    expect(text).not.toContain("stageResources");
     expect(text).not.toContain("ship");
+    expect(text).not.toContain(shipPool.id);
   });
 
-  it("requeues a running task that moves into a full shared lane and does not preempt when the limit tightens", async () => {
+  it("does not preempt running tasks when pool capacity tightens and blocks cross-project move of an active per_project holder", async () => {
     const fx = await deskOf(0);
-    const templateId = await makeTemplate(fx, [agentStage("推送", 0, { concurrencyKey: "ship", maxConcurrency: 2 })]);
+    const shipPool = upsertResourcePool(fx.desk.store, { name: "ship", scope: "per_project", capacity: 2, release: "stage" });
+    const templateId = await makeTemplate(fx, [agentStage("推送", 0, { resourceClaims: [{ poolId: shipPool.id, cost: 1 }] })]);
     const home = await makeTask(fx, "原项目", templateId);
     const peer = await makeTask(fx, "同伴", templateId);
     await start(fx, home);
     await start(fx, peer);
     expect(fx.session.creates).toHaveLength(2);
-    const source = fx.desk.store.templates.listWorkflowStages(templateId)[0];
-    expect((await json(fx.desk, fx.auth, "PATCH", `/api/templates/${templateId}`, {
-      stages: [agentStage("推送", 0, { id: source?.id, concurrencyKey: "ship", maxConcurrency: 1 })],
+    const current = await (await json(fx.desk, fx.auth, "GET", "/api/settings/scheduling")).json() as {
+      schedulingPolicy: string; version: number; resourcePools: Array<Record<string, unknown>>;
+    };
+    expect((await json(fx.desk, fx.auth, "PATCH", "/api/settings/scheduling", {
+      schedulingPolicy: current.schedulingPolicy,
+      version: current.version,
+      resourcePools: current.resourcePools.map((pool) => (pool.id === shipPool.id ? { ...pool, capacity: 1 } : pool)),
     })).status).toBe(200);
-    for (const taskId of [home, peer]) {
-      const preview = await json(fx.desk, fx.auth, "POST", `/api/tasks/${taskId}/template-migration/preview`, {});
-      const plan = await preview.json() as { planToken: string };
-      expect((await json(fx.desk, fx.auth, "POST", `/api/tasks/${taskId}/template-migration`, { planToken: plan.planToken })).status).toBe(200);
-    }
     expect(fx.desk.store.tasks.getTask(home)?.workflow_state).toBe("running");
     expect(fx.desk.store.tasks.getTask(peer)?.workflow_state).toBe("running");
 
@@ -262,8 +297,9 @@ describe("stage concurrency admission", () => {
     const occupantId = await makeTask(fx, "对方", templateId, other);
     await start(fx, occupantId);
     const moved = await json(fx.desk, fx.auth, "PATCH", `/api/tasks/${home}`, { projectId: other, keepBoundWorkflow: true });
-    expect(moved.status).toBe(200);
-    expect(fx.desk.store.tasks.getTask(home)?.workflow_state).toBe("waiting_slot");
+    expect(moved.status).toBe(409);
+    expect(await errorCode(moved)).toBe("resource_claim_active");
+    expect(fx.desk.store.tasks.getTask(home)?.workflow_state).toBe("running");
     expect(fx.desk.store.tasks.getTask(occupantId)?.workflow_state).toBe("running");
   });
 });
@@ -288,16 +324,17 @@ async function deskOf(maxConcurrency: number) {
   const auth = await login(desk.app, desk.passphrase);
   const connection = await connect(desk, auth);
   const created = await json(desk, auth, "POST", "/api/projects", {
-    name: "通道", maxConcurrency, defaultConnectionId: connection, defaultCwd: "/work/app",
+    name: "通道", defaultConnectionId: connection, defaultCwd: "/work/app",
   });
   expect(created.status).toBe(201);
   const project = (await created.json() as { project: { id: string } }).project.id;
+  if (maxConcurrency > 0) setProjectConcurrencyPool(desk.store, project, maxConcurrency);
   return { desk, auth, session, project, connection };
 }
 
 async function otherProject(fx: { desk: OpenedFolio; auth: { cookie: string; csrf: string }; connection: string }) {
   const created = await json(fx.desk, fx.auth, "POST", "/api/projects", {
-    name: "另一项目", maxConcurrency: 0, defaultConnectionId: fx.connection, defaultCwd: "/work/app",
+    name: "另一项目", defaultConnectionId: fx.connection, defaultCwd: "/work/app",
   });
   expect(created.status).toBe(201);
   return (await created.json() as { project: { id: string } }).project.id;
@@ -347,11 +384,13 @@ async function deliver(fx: { desk: OpenedFolio }, taskId: string) {
 async function slotWait(fx: { desk: OpenedFolio; auth: { cookie: string; csrf: string } }, taskId: string) {
   const response = await json(fx.desk, fx.auth, "GET", `/api/tasks/${taskId}`);
   expect(response.status).toBe(200);
-  return (await response.json() as { slotWait: { reason: string; limit: number | null; concurrencyKey: string | null; activeCount: number } | null }).slotWait;
+  return (await response.json() as {
+    slotWait: { mode: string; missing: Array<{ poolId: string; name: string; cause: string; required: number; remaining: number; capacity: number }> } | null;
+  }).slotWait;
 }
 
 async function stageToken(desk: OpenedFolio, auth: { cookie: string; csrf: string }, connection: string) {
-  const project = await json(desk, auth, "POST", "/api/projects", { name: "令牌", maxConcurrency: 0, defaultConnectionId: connection, defaultCwd: "/work/app" });
+  const project = await json(desk, auth, "POST", "/api/projects", { name: "令牌", defaultConnectionId: connection, defaultCwd: "/work/app" });
   const projectId = (await project.json() as { project: { id: string } }).project.id;
   const templateId = await makeTemplate({ desk, auth }, [agentStage("实现", 0)]);
   const taskId = await makeTask({ desk, auth, project: projectId }, "令牌任务", templateId);
@@ -404,13 +443,13 @@ function stageItem(body: unknown): unknown {
   return tool.inputSchema;
 }
 
-function toolTemplate(body: unknown): { stages?: Array<{ concurrencyKey?: string | null; maxConcurrency?: number | null }> } {
+function toolTemplate(body: unknown): { stages?: Array<{ hostWeight?: number | null; resourceClaims?: Array<{ poolId: string; cost: number }> }> } {
   if (!body || typeof body !== "object" || !("result" in body)) return {};
   const result = body.result;
   if (!result || typeof result !== "object" || !("content" in result) || !Array.isArray(result.content)) return {};
   const first = result.content[0];
   const text = first && typeof first === "object" && "text" in first && typeof first.text === "string" ? first.text : "";
   if (!text) return {};
-  return (JSON.parse(text) as { template?: { stages?: Array<{ concurrencyKey?: string | null; maxConcurrency?: number | null }> } }).template ?? {};
+  return (JSON.parse(text) as { template?: { stages?: Array<{ hostWeight?: number | null; resourceClaims?: Array<{ poolId: string; cost: number }> }> } }).template ?? {};
 }
 

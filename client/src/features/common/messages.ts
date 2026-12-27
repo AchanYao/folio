@@ -198,7 +198,7 @@ export const commonMessages = messageCatalog({
   branchNotFoundInThe: ["当前仓库列表里没有这根分支", "Branch not found in the current repository list"],
   localBranch: ["本地 {0}", "Local {0}"],
   remote: ["远端 {0}", "Remote {0}"],
-  waitingForASlot: ["等槽位", "Waiting for a slot"],
+  waitingForASlot: ["排队中", "Queued"],
   failed: ["失败", "Failed"],
   humanOnly: ["纯人工", "Human only"],
   pending: ["待开始", "Pending"],

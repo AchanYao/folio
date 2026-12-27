@@ -1,6 +1,8 @@
 import type Database from "better-sqlite3";
 
 export const SCHEDULING_SETTING_KEY = "scheduling.config.v1";
+export const RESOURCE_MIGRATION_SETTING_KEY = "resource.migration.v1";
+export const RETIRED_POOL_IDS_SETTING_KEY = "resource.retired_pool_ids.v1";
 
 export class SettingsStore {
   constructor(private readonly db: Database.Database) {}

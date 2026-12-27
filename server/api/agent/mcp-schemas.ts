@@ -2,6 +2,7 @@ import { STAGE_WAIT_EVENT_TYPES } from "@shared/dto/workflow.js";
 import { COMMENT_ENTITY_REF_KINDS, COMMENT_ITEM_KINDS, COMMENT_KINDS, COMMENT_SCOPES, COMMENT_STATUSES, COMMENT_ITEM_STATUSES, COVERAGE_STATUSES, EVIDENCE_KINDS, EVIDENCE_STATUSES } from "@shared/vocab.js";
 import { httpError } from "../../errors.js";
 import { ROLE_TOOL_SCHEMAS } from "./mcp-role-schemas.js";
+import { CONFIRM_REMOVAL_IDS_FIELD, RESOURCE_POOL_LIST_FIELD, STAGE_RESOURCE_FIELDS } from "./mcp-resource-schemas.js";
 import { INFORMATIONAL_DELIVERY_BRIEF_SCHEMA, REVIEW_BRIEF_TOOL_SCHEMAS } from "./review-brief-schemas.js";
 import { ATTACH_SESSION_TOOL, CREATE_TASK_ATTACH_SESSION_FIELD } from "./mcp-attach-schema.js";
 import { EXPECTED_RUN_ANCHORED_TOOLS, STAGE_CONTEXT_DEFAULT_TASK_ID_TOOLS } from "./stage-task-context.js";
@@ -61,8 +62,7 @@ const STAGE_ITEM: JsonField = {
     waitTimezone: { type: "string", description: "IANA timezone. Defaults to Asia/Shanghai." },
     timeoutSeconds: { type: ["number", "null"], description: "Agent stage timeout escalation threshold in integer seconds (60 to 2592000). Omit or pass null to disable." },
     timeoutEscalation: { type: ["string", "null"], description: "Timeout escalation mode: inbox or inbox_and_notify. Defaults to inbox when a threshold is set; null clears it." },
-    maxConcurrency: { type: ["number", "null"], description: "Agent stage concurrency limit (integer 1 to 100). Omit or pass null for no limit. Defaults to 1 when only concurrencyKey is set. Disallowed on non-agent stages." },
-    concurrencyKey: { type: ["string", "null"], description: "Shared concurrency key within the same project (1 to 80 characters after trimming, no control characters). Omit, blank, or null disables sharing. Disallowed on non-agent stages." },
+    ...STAGE_RESOURCE_FIELDS,
     roleId: { type: ["string", "null"], description: "Optional global role ID bound to this agent stage. Omit, blank, or pass null to unbind. Disallowed on non-agent stages." },
   },
 };
@@ -266,10 +266,12 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     name: field("string", "New display name, 1 to 32 characters after whitespace normalization"),
     enabled: field("boolean", "true to enable/restore, false to disable (existing tasks keep the disabled type until changed or cleared)"),
   }, ["taskTypeId"]),
-  get_scheduling_settings: schema("Read global scheduling policy settings. Admin only.", {}),
-  update_scheduling_settings: schema("Update global scheduling policy settings. Admin only. version must match the current version; stale versions return 409.", {
-    schedulingPolicy: { type: "string", enum: ["continue_current", "earlier_first"], description: "continue_current prioritizes resuming active tasks; earlier_first prioritizes tasks submitted earlier." },
+  get_scheduling_settings: schema("Read global scheduling policy, resource pools, and live pool usage. Admin only.", {}),
+  update_scheduling_settings: schema("Update global scheduling policy and resource pools. Admin only. version must match the current version; stale versions return 409.", {
+    schedulingPolicy: { type: "string", enum: ["continue_current", "earlier_first"], description: "continue_current prioritizes resuming active tasks within the same wait batch; earlier_first prioritizes tasks submitted earlier." },
     version: field("number", "Current version, non-negative integer"),
+    resourcePools: RESOURCE_POOL_LIST_FIELD,
+    confirmRemovalIds: CONFIRM_REMOVAL_IDS_FIELD,
   }, ["schedulingPolicy", "version"]),
   get_timeout_settings: schema("Read site-wide stage timeout fallback settings. Admin only.", {}),
   update_timeout_settings: schema("Update site-wide stage timeout fallback settings. Admin only. version must match the current version; stale versions return 409. Retired triageEnabled and triagePromptTemplate fields are rejected with 400.", {
@@ -297,7 +299,6 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     defaultPromptTemplate: field(["string", "null"], "Optional project default execution prompt, 0 to 20000 characters; omit or pass null for empty. No extra default prompt is injected when blank."),
     worktreeBase: field(["string", "null"], "Worktree base ref. Omit, pass an empty string, or pass null for none. Stored verbatim without verifying whether the ref exists."),
     worktreeEnabled: field("boolean", "Enable worktree isolation by default. Defaults to true. Disabling does not clear a saved base ref."),
-    maxConcurrency: field("number", "Concurrency limit"),
   }, ["name"]),
   update_project: schema("Update a project. Admin only. Provide id or projectId (validated at runtime). version must match the current project version; stale versions return 409.", {
     id: field("string", "Project ID"),
@@ -323,8 +324,6 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     defaultPromptTemplate: field(["string", "null"], "Project default execution prompt, 0 to 20000 characters. Omit to keep; empty string or null clears it."),
     worktreeBase: field(["string", "null"], "Worktree base ref. Omit to keep; empty string or null clears it. Stored verbatim without verifying whether the ref exists."),
     worktreeEnabled: field("boolean", "Enable worktree isolation by default. Omit to keep. Disabling does not clear a saved base ref."),
-    maxConcurrency: field("number", "Concurrency limit; 0 means unlimited"),
-    expectedMaxConcurrency: field("number", "Last observed concurrency limit. Pass when changing maxConcurrency to receive 409 on conflict instead of silently overwriting."),
     archived: field("boolean", "Archive (true) or restore (false) a non-default project. Omit to keep unchanged. The default project cannot be archived."),
   }, ["version"]),
   list_templates: schema("List workflow templates. Admin only.", {
@@ -427,7 +426,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     worktreeBase: field(["string", "null"], "Override worktree base ref on start. Omit to keep the current value; empty string or null resets to following the project base."),
   }, ["taskId"]),
   attach_session: ATTACH_SESSION_TOOL,
-  patch_task_workflow: schema("Modify upcoming stages or models on a bound task. Admins obey workflow patch constraints; authorized stage tokens may only edit unstarted stages after the current stage. On success, the task detaches from template sync without touching running sessions. Agent stages in update_stage and insert_stage may also set roleId (global role ID or null), maxConcurrency (1 to 100 or null), and concurrencyKey (shared key or null).", {
+  patch_task_workflow: schema("Modify upcoming stages or models on a bound task. Admins obey workflow patch constraints; authorized stage tokens may only edit unstarted stages after the current stage. On success, the task detaches from template sync without touching running sessions. Agent stages in update_stage and insert_stage may also set roleId (global role ID or null), hostWeight (0, 1, 2, 3, or null), and resourceClaims (list of global or per_project pool claims, or null); changing resource fields requires config:write and is forbidden for stage tokens.", {
     taskId: field("string", "Task ID. Stage tokens may omit it; if provided, it must match their own task."),
     ops: field("array", "1 to 60 patch operations: update_stage, insert_stage, remove_stage, reorder_stages, or update_policy", { items: field("object", "Workflow patch") }),
     reason: field("string", "Reason, 1 to 4000 characters after trimming"),

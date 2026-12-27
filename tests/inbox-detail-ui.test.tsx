@@ -48,7 +48,7 @@ function stageOf(taskId: string): TaskStageDto {
     isolateWorkspace: false, autoAdvance: false, delaySeconds: null, waitUntil: null, waitUntilTime: null,
     waitTimezone: null, defaultRejectPosition: null, allowAgentEditTask: false, allowAgentSpawnTasks: false,
     allowAgentEditFutureStages: false, timeoutSeconds: null, timeoutEscalation: null, status: "active",
-    maxConcurrency: null, concurrencyKey: null,
+    hostWeight: null, resourceClaims: [],
     createdAt, updatedAt: createdAt,
   };
 }

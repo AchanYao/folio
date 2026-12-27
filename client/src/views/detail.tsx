@@ -289,6 +289,7 @@ export function TaskDetail({
     || timeoutActive
     || Boolean(view.run?.unreconciled)
     || Boolean(data.stageWait)
+    || Boolean(data.resourceResume)
     || task.workflowState === "failed"
     || task.workflowState === "waiting_dependencies"
     || task.workflowState === "waiting_slot"
@@ -436,6 +437,7 @@ export function TaskDetail({
                 onOpenTask={onOpenTask}
                 onCloseDraft={() => setCloseDraft({ task, preview: data.closePreview })}
                 onIdleAttach={canAttach && view.unbound ? (templateId, worktree) => setAttachTarget({ templateId, ...worktree }) : undefined}
+                onRefresh={async () => { const refreshed = await refreshDetail(false); if (refreshed) onChanged(); }}
               />
               {briefPanelElement}
             </>
@@ -564,6 +566,8 @@ export function TaskDetail({
         attachStageId={attachStageId}
         focusedRunId={entityFocus?.kind === "stage_run" ? entityFocus.id : null}
         focusTick={entityFocus?.kind === "stage_run" ? entityFocus.tick : 0}
+        stageResources={data.stageResources}
+        resourceWaitActive={Boolean(data.slotWait || data.resourceResume?.phase === "unknown")}
         currentLabel={action.label}
       />
       <div className="tabs task-detail-tabs" role="tablist" aria-label={t("taskSections")}>

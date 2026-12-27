@@ -49,7 +49,6 @@ function project(id: string, name: string): ProjectDto {
     defaultModelCandidates: [],
     defaultPromptTemplate: "",
     archivedAt: null,
-    maxConcurrency: 0,
     version: 0,
     isDefault: false,
     worktreeEnabled: true,

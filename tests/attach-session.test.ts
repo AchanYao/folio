@@ -4,7 +4,7 @@ import type { StageRunDto, WorkflowTemplateDto } from "../shared/dto/workflow.js
 import type { TaskDto } from "../shared/dto/task.js";
 import { FOLIO_LANGUAGE_HEADER } from "../shared/dto/common.js";
 import type { OpenedFolio } from "../server/open.js";
-import { authed, bindRunToken, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, login, sampleAgent, withStoredVersion } from "./helpers.js";
+import { authed, bindRunToken, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, login, sampleAgent, withStoredVersion, setProjectConcurrencyPool } from "./helpers.js";
 
 const desks: Array<OpenedFolio & { root: string }> = [];
 afterEach(async () => {
@@ -29,8 +29,9 @@ async function setup(options?: { cwd?: string; maxConcurrency?: number; archiveW
     method, headers, body: body === undefined ? undefined : JSON.stringify(withStoredVersion(desk.store, method, path, body)),
   }));
   const projectId = (await (await request("POST", "/api/projects", {
-    name: "游离关联", defaultConnectionId: connectionId, defaultCwd: options?.cwd ?? "/repo", maxConcurrency: options?.maxConcurrency ?? 0,
+    name: "游离关联", defaultConnectionId: connectionId, defaultCwd: options?.cwd ?? "/repo",
   })).json()).project.id as string;
+  if ((options?.maxConcurrency ?? 0) > 0) setProjectConcurrencyPool(desk.store, projectId, options!.maxConcurrency!);
   async function template(stages: unknown[], extra: Record<string, unknown> = {}) {
     const response = await request("POST", "/api/templates", {
       name: "关联模板", catalogConnectionId: connectionId, stages,

@@ -4,6 +4,7 @@ import { copyText, notify, usePending } from "@/components/ui/feedback";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { rejectHardLimit } from "@shared/reject-policy";
 import type { StageRunDto, TaskStageDto } from "@shared/dto/workflow";
+import { DEFAULT_HOST_WEIGHT, type StageResourceReadoutDto } from "@shared/resource-pools";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
@@ -11,6 +12,7 @@ import { ExternalLink } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { elapsedMs, formatDuration, formatPercent, formatTokenCount, formatUsd, formatWhen } from "@/lib/format";
 import { errorText, runStatusLabel, stageKindLabel, stageStatusLabel } from "@/lib/labels";
+import { StageResourcesPanel } from "./stage-resources";
 
 export function Pipeline({
   stages,
@@ -32,6 +34,8 @@ export function Pipeline({
   attachStageId = null,
   focusedRunId = null,
   focusTick = 0,
+  stageResources,
+  resourceWaitActive = false,
 }: {
   currentLabel?: string;
   migrationAction?: ReactNode;
@@ -41,6 +45,8 @@ export function Pipeline({
   attachStageId?: string | null;
   focusedRunId?: string | null;
   focusTick?: number;
+  stageResources?: Record<string, StageResourceReadoutDto>;
+  resourceWaitActive?: boolean;
   stages: TaskStageDto[];
   archivedStages?: TaskStageDto[];
   runs: StageRunDto[];
@@ -176,15 +182,23 @@ export function Pipeline({
             </div>
           )}
           {open.kind === "agent" && (
-            <Disclosure
-              className="stage-config-disclosure"
-              defaultOpen={false}
-              summary={t("stageConfiguration")}
-              meta={<StageConfigurationMeta stage={open} roleLabel={openRoleLabel} />}
-            >
-              <PolicySection stage={open} roleLabel={openRoleLabel} target={target?.name} onSave={onSavePolicy} readOnly={readOnly} />
-              <ConfiguredModels stage={open} />
-            </Disclosure>
+            <>
+              <StageResourcesPanel
+                key={`${open.id}:${current && resourceWaitActive ? "open" : "closed"}`}
+                stage={open}
+                readout={stageResources?.[open.id]}
+                defaultOpen={Boolean(current && resourceWaitActive)}
+              />
+              <Disclosure
+                className="stage-config-disclosure"
+                defaultOpen={false}
+                summary={t("stageConfiguration")}
+                meta={<StageConfigurationMeta stage={open} roleLabel={openRoleLabel} />}
+              >
+                <PolicySection stage={open} roleLabel={openRoleLabel} target={target?.name} onSave={onSavePolicy} readOnly={readOnly} />
+                <ConfiguredModels stage={open} />
+              </Disclosure>
+            </>
           )}
           {onAttachStage && attachStageId === open.id ? (
             <div className="detail-actions"><Button type="button" variant="outline" size="sm" onClick={() => onAttachStage(open)}>{t("linkFreeSession")}</Button></div>
@@ -305,8 +319,6 @@ function PolicySection({target, readOnly, roleLabel, ...props}: PolicyProps & {t
       <div><dt>{t("createChildTasks")}</dt><dd>{props.stage.allowAgentSpawnTasks ? t("allowed") : t("notAllowed")}</dd></div>
       <div><dt>{t("editFutureStages")}</dt><dd>{props.stage.allowAgentEditFutureStages ? t("allowed") : t("notAllowed")}</dd></div>
       {props.stage.allowAgentSubmitSetupProposal ? <div><dt>{t("submitSetupProposalMark")}</dt><dd>{t("allowed")}</dd></div> : null}
-      {props.stage.concurrencyKey ? <div><dt>{t("stagePolicyConcurrencyKey")}</dt><dd className="break">{t("stagePolicyConcurrencyKeyValue", props.stage.concurrencyKey, props.stage.maxConcurrency ?? 1)}</dd></div> : null}
-      {props.stage.maxConcurrency != null && !props.stage.concurrencyKey ? <div><dt>{t("stagePolicyConcurrency")}</dt><dd>{t("stagePolicyConcurrencyValue", props.stage.maxConcurrency)}</dd></div> : null}
       <div><dt>{t("defaultSendBackTarget")}</dt><dd>{target ?? t("notSpecified")}</dd></div>
     </dl>}
   </section>;
@@ -361,10 +373,13 @@ function StageConfigurationMeta({ stage, roleLabel }: { stage: TaskStageDto; rol
   if (stage.allowAgentSpawnTasks) flags.push(t("stagePolicyShortSpawnTasks"));
   if (stage.allowAgentEditFutureStages) flags.push(t("stagePolicyShortEditFuture"));
   if (stage.allowAgentSubmitSetupProposal) flags.push(t("stagePolicyShortSetupProposal"));
-  if (stage.concurrencyKey) {
-    flags.push(t("stagePolicyShortConcurrencyKey", stage.concurrencyKey, stage.maxConcurrency ?? 1));
-  } else if (stage.maxConcurrency != null) {
-    flags.push(t("stagePolicyShortConcurrency", stage.maxConcurrency));
+  const effectiveWeight = stage.hostWeight ?? DEFAULT_HOST_WEIGHT;
+  if (effectiveWeight !== DEFAULT_HOST_WEIGHT) {
+    flags.push(t("stagePolicyShortWeight", effectiveWeight));
+  }
+  const claims = stage.resourceClaims ?? [];
+  if (claims.length > 0) {
+    flags.push(t("stagePolicyShortClaims", claims.length));
   }
   if (!roleLabel && !modelText && flags.length === 0) return <>{t("stageConfigurationDefault")}</>;
   return (

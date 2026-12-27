@@ -6,7 +6,7 @@ import { setImmediate } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import { FolioStore } from "../server/store/index.js";
 import { openFolio, type OpenedFolio } from "../server/open.js";
-import { authed, catalogConnectionFor, cleanup, FakeSession, fixturePassphrase, login } from "./helpers.js";
+import { authed, catalogConnectionFor, cleanup, FakeSession, fixturePassphrase, login, setProjectConcurrencyPool } from "./helpers.js";
 
 type Auth = { cookie: string; csrf: string };
 type EventDto = {
@@ -835,10 +835,12 @@ async function connect(desk: OpenedFolio, auth: Auth) {
 
 async function makeProject(desk: OpenedFolio, auth: Auth, name: string, connectionId: string, maxConcurrency: number) {
   const response = await json(desk, auth, "POST", "/api/projects", {
-    name, defaultConnectionId: connectionId, defaultCwd: "/work/app", maxConcurrency,
+    name, defaultConnectionId: connectionId, defaultCwd: "/work/app"
   });
   expect(response.status).toBe(201);
-  return ((await response.json()) as { project: { id: string } }).project.id;
+  const projectId = ((await response.json()) as { project: { id: string } }).project.id;
+  if (maxConcurrency > 0) setProjectConcurrencyPool(desk.store, projectId, maxConcurrency);
+  return projectId;
 }
 
 function stage(name: string, kind: "agent" | "human_only", position: number) {

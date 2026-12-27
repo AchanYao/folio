@@ -7,7 +7,7 @@ import type { OpenedFolio } from "../server/open.js";
 import { openFolio } from "../server/open.js";
 import { buildInbox } from "../server/domain/inbox.js";
 import type { CreateAgentOptions, CreatedAgent, WaitReceipt } from "../server/paseo/official.js";
-import { authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, fixturePassphrase, login, sampleAgent } from "./helpers.js";
+import { authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, fixturePassphrase, login, sampleAgent, setProjectConcurrencyPool } from "./helpers.js";
 
 type Auth = { cookie: string; csrf: string };
 type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void; reject: (reason?: unknown) => void };
@@ -254,11 +254,12 @@ async function makeProject(desk: Desk, auth: Auth, connectionId: string, maxConc
   const response = await json(desk, auth, "POST", "/api/projects", {
     name: "断连项目",
     defaultConnectionId: connectionId,
-    defaultCwd: "/work/app",
-    maxConcurrency,
+    defaultCwd: "/work/app"
   });
   expect(response.status).toBe(201);
-  return ((await response.json()) as { project: { id: string } }).project.id;
+  const projectId = ((await response.json()) as { project: { id: string } }).project.id;
+  if (maxConcurrency > 0) setProjectConcurrencyPool(desk.store, projectId, maxConcurrency);
+  return projectId;
 }
 
 async function makeTemplate(desk: Desk, auth: Auth, stages: StageInput[]): Promise<string> {
@@ -573,7 +574,7 @@ describe("outage delivery recovery", () => {
     expect((await adminDeliver(desk, admin, taskId, { summary: "断连交付", stageRunId: runId })).status).toBe(409);
     expect(runOf(fixture).outage_delivery_blocked_at).toBeTruthy();
 
-    desk.session.failSend = transportClosed();
+    desk.session.failSend = Object.assign(new Error("agent rejected"), { name: "DaemonRpcError" });
     await reconnect(desk, connectionId);
     await until(() => desk.session.pendingCheckCount() === 1);
     desk.session.resolveCheck(sampleAgent({ id: agentId, status: "idle" }));

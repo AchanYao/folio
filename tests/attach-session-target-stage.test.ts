@@ -19,8 +19,7 @@ import {
   fixturePassphrase,
   login,
   sampleAgent,
-  withStoredVersion,
-} from "./helpers.js";
+  withStoredVersion, setProjectConcurrencyPool } from "./helpers.js";
 
 const desks: Array<OpenedFolio & { root: string }> = [];
 
@@ -115,8 +114,8 @@ async function setup(options?: {
     name: "目标阶段关联",
     defaultConnectionId: connectionId,
     defaultCwd: options?.cwd ?? "/repo",
-    maxConcurrency: options?.maxConcurrency ?? 0,
   })).json() as { project: ProjectDto }).project.id;
+  if ((options?.maxConcurrency ?? 0) > 0) setProjectConcurrencyPool(desk.store, projectId, options!.maxConcurrency!);
 
   const template = async (stages: unknown[], extra: Record<string, unknown> = {}) => {
     const res = await req("POST", "/api/templates", {
@@ -287,8 +286,8 @@ describe("attach external Paseo session to target workflow stage", () => {
       name: "限流项目",
       defaultConnectionId: f.connectionId,
       defaultCwd: "/repo",
-      maxConcurrency: 1,
-    })).json() as { project: ProjectDto }).project.id;
+  })).json() as { project: ProjectDto }).project.id;
+    setProjectConcurrencyPool(f.store, limitedProjectId, 1);
     const tplSlot = await f.template([
       { name: "开发", kind: "agent", provider: "codex/gpt", autoAdvance: true },
       { name: "审查", kind: "agent", provider: "codex/gpt", autoAdvance: true },

@@ -35,7 +35,7 @@ export const boardMessages = messageCatalog({
   boardStartWaitingTimer: ["已启动，进入定时等待（已移至待验收）。", "Started. Waiting for the timer (moved to awaiting acceptance)."],
   boardStartWaitingHuman: ["已启动，首阶段需人工处理（已移至待验收）。", "Started. The first stage needs a person and is now awaiting acceptance."],
   boardStartWaitingDependencies: ["有未满足的前置依赖，已进入等前置。", "Unmet dependencies remain. The task is waiting on them."],
-  boardStartWaitingSlot: ["项目并发已满，已进入等槽位。", "This project is at its concurrency limit. The task is waiting for a slot."],
+  boardStartWaitingSlot: ["资源池余量不足，已进入排队。", "Waiting for resource pool capacity. The task is queued."],
   boardStartBlocked: ["已进入受阻状态。打开详情查看。", "The task is blocked. Open details to review it."],
   boardStartFailed: ["已进入失败状态。打开详情查看。", "The task failed. Open details to review it."],
   boardStartCompleted: ["已启动并直接完成。", "Started and completed."],

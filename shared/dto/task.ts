@@ -63,6 +63,7 @@ export type TaskDto = {
   createdAt: string;
   updatedAt: string;
   templateId: string | null;
+  resourceTemplateId?: string | null;
   archiveAgentOnStageDeliver: boolean;
   archiveWorkspaceOnWorkflowComplete: boolean;
   reuseStageAgent: boolean;
@@ -171,7 +172,6 @@ export type ProjectDto = {
   defaultCwd: string;
   defaultModelCandidates: ModelCandidate[];
   defaultPromptTemplate: string;
-  maxConcurrency: number;
   worktreeBase: string | null;
   worktreeEnabled: boolean;
   version: number;

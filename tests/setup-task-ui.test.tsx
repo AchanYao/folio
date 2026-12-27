@@ -96,7 +96,7 @@ async function render(
   const counts = Object.fromEntries(TASK_STATUSES.map((status) => [status, 0])) as ProjectDto["counts"];
   const project = {
     id: "prj_folio", name: "folio-task", summary: "", isDefault: true, defaultTemplateId: null,
-    defaultConnectionId: null, defaultCwd: "", maxConcurrency: 0, schedulingPolicy: "continue_current" as const,
+    defaultConnectionId: null, defaultCwd: "", schedulingPolicy: "continue_current" as const,
     defaultModelCandidates: [], defaultPromptTemplate: "",
     archivedAt: null,
     worktreeBase: null, worktreeEnabled: true, version: 0, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", counts,

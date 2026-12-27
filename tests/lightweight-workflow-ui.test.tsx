@@ -32,7 +32,7 @@ const counts = Object.fromEntries(TASK_STATUSES.map((status) => [status, 0])) as
 function project(partial: Partial<ProjectDto> & { id: string; name: string }): ProjectDto {
   return {
     summary: "", isDefault: false, defaultTemplateId: null, defaultConnectionId: null, defaultCwd: "",
-    defaultModelCandidates: [], defaultPromptTemplate: "", archivedAt: null, maxConcurrency: 0, worktreeBase: null,
+    defaultModelCandidates: [], defaultPromptTemplate: "", archivedAt: null, worktreeBase: null,
     worktreeEnabled: true, version: 0, createdAt: date, updatedAt: date, counts, ...partial,
   };
 }
@@ -43,8 +43,8 @@ function stage(templateId: string, position: number): WorkflowStageDto {
     promptTemplate: "", connectionId: null, cwd: null, provider: null, modeId: null, thinkingOptionId: null,
     modelCandidates: [], isolateWorkspace: false, autoAdvance: true, delaySeconds: null, timeoutSeconds: null,
     timeoutEscalation: null, waitUntil: null, waitUntilTime: null, waitTimezone: null, defaultRejectPosition: null,
-    allowAgentEditTask: false, allowAgentSpawnTasks: false, allowAgentEditFutureStages: false, maxConcurrency: null,
-    concurrencyKey: null, createdAt: date, updatedAt: date,
+    allowAgentEditTask: false, allowAgentSpawnTasks: false, allowAgentEditFutureStages: false, hostWeight: null,
+    resourceClaims: [], createdAt: date, updatedAt: date,
   };
 }
 

@@ -28,7 +28,6 @@ export function dispatchContext(store: FolioStore, connectionStatus: (connection
       defaultModelCandidates: projectDefaultModelCandidates(project),
       hasDefaultPrompt: (project.default_prompt_template ?? "").trim().length > 0,
       hasDirectRunEnv: hasProjectDirectRunEnv(store, project),
-      maxConcurrency: project.max_concurrency,
       worktreeEnabled: project.worktree_enabled === 1,
       worktreeBase: project.worktree_base,
     })),

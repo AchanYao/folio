@@ -18,10 +18,10 @@ afterEach(async () => {
 });
 
 describe("global scheduling settings", () => {
-  it("defaults a fresh database to continue_current at version 0", () => {
+  it("defaults a fresh database to continue_current with empty resourcePools at version 0", () => {
     const store = new FolioStore(":memory:");
     expect(store.settings.getSetting("scheduling.config.v1")).toBeNull();
-    expect(readSchedulingSettings(store)).toEqual({ schedulingPolicy: "continue_current", version: 0, updatedAt: null });
+    expect(readSchedulingSettings(store)).toEqual({ schedulingPolicy: "continue_current", resourcePools: [], version: 0, updatedAt: null });
     const columns = store.db.prepare("PRAGMA table_info(projects)").all() as Array<{ name: string }>;
     expect(columns.some((column) => column.name === "scheduling_policy")).toBe(false);
     store.close();
@@ -62,7 +62,7 @@ describe("global scheduling settings", () => {
     const auth = await login(desk.app, desk.passphrase);
     const first = await json(desk, auth, "GET", "/api/settings/scheduling");
     expect(first.status).toBe(200);
-    expect(await first.json()).toEqual({ schedulingPolicy: "continue_current", version: 0, updatedAt: null });
+    expect(await first.json()).toEqual({ schedulingPolicy: "continue_current", resourcePools: [], poolUsage: [], version: 0, updatedAt: null });
 
     const missing = await json(desk, auth, "PATCH", "/api/settings/scheduling", { schedulingPolicy: "earlier_first" });
     expect(missing.status).toBe(400);
@@ -109,42 +109,36 @@ describe("global scheduling settings", () => {
     expect(readSchedulingSettings(desk.store)).toMatchObject({ schedulingPolicy: "earlier_first", version: 3 });
   });
 
-  it("compares a project's concurrency limit without letting a rename overwrite it", async () => {
+  it("retires project maxConcurrency and expectedMaxConcurrency on human, agent, and MCP surfaces", async () => {
     const desk = await open();
     const auth = await login(desk.app, desk.passphrase);
-    const created = await json(desk, auth, "POST", "/api/projects", { name: "甲", maxConcurrency: 2 });
+    const rejectedCreate = await json(desk, auth, "POST", "/api/projects", { name: "甲", maxConcurrency: 2 });
+    expect(rejectedCreate.status).toBe(400);
+    expect(await errorCode(rejectedCreate)).toBe("resource_field_retired");
+
+    const created = await json(desk, auth, "POST", "/api/projects", { name: "甲" });
     expect(created.status).toBe(201);
-    const project = (await created.json() as { project: { id: string; maxConcurrency: number } }).project;
+    const project = (await created.json() as { project: { id: string } }).project;
     expect(project).not.toHaveProperty("schedulingPolicy");
-    expect(project.maxConcurrency).toBe(2);
+    expect(project).not.toHaveProperty("maxConcurrency");
 
     const renamed = await json(desk, auth, "PATCH", `/api/projects/${project.id}`, { name: "乙" });
     expect(renamed.status).toBe(200);
-    expect((await renamed.json() as { project: { name: string; maxConcurrency: number } }).project).toMatchObject({ name: "乙", maxConcurrency: 2 });
+    expect((await renamed.json() as { project: { name: string } }).project).toMatchObject({ name: "乙" });
 
-    const lost = await json(desk, auth, "PATCH", `/api/projects/${project.id}`, { maxConcurrency: 4, expectedMaxConcurrency: 0 });
-    expect(lost.status).toBe(409);
-    expect(await errorCode(lost)).toBe("conflict");
-    expect(desk.store.tasks.getProject(project.id)?.max_concurrency).toBe(2);
-
-    const matched = await json(desk, auth, "PATCH", `/api/projects/${project.id}`, { maxConcurrency: 4, expectedMaxConcurrency: 2 });
-    expect(matched.status).toBe(200);
-    expect(desk.store.tasks.getProject(project.id)?.max_concurrency).toBe(4);
-
-    for (const expectedMaxConcurrency of [-1, 1.5, 101, "2"]) {
-      const rejected = await json(desk, auth, "PATCH", `/api/projects/${project.id}`, { expectedMaxConcurrency });
+    for (const body of [{ maxConcurrency: 4 }, { expectedMaxConcurrency: 0 }, { max_concurrency: 2 }]) {
+      const rejected = await json(desk, auth, "PATCH", `/api/projects/${project.id}`, body);
       expect(rejected.status).toBe(400);
-      expect(await errorCode(rejected)).toBe("bad_field");
+      expect(await errorCode(rejected)).toBe("resource_field_retired");
     }
-    expect(desk.store.tasks.getProject(project.id)?.max_concurrency).toBe(4);
 
     const admin = await issueAdmin(desk, auth);
-    const adminLost = await agentJson(desk, admin, "PATCH", `/api/agent/v1/projects/${project.id}`, { maxConcurrency: 1, expectedMaxConcurrency: 2 });
-    expect(adminLost.status).toBe(409);
-    expect(desk.store.tasks.getProject(project.id)?.max_concurrency).toBe(4);
-    const viaTool = await rpc(desk, admin, "tools/call", { name: "update_project", arguments: { id: project.id, maxConcurrency: 6, expectedMaxConcurrency: 4 } });
-    expect(toolJson(viaTool)).toMatchObject({ project: { maxConcurrency: 6 } });
-    expect(toolJson(viaTool).project).not.toHaveProperty("schedulingPolicy");
+    const adminRejected = await agentJson(desk, admin, "PATCH", `/api/agent/v1/projects/${project.id}`, { maxConcurrency: 1 });
+    expect(adminRejected.status).toBe(400);
+    expect(await errorCode(adminRejected)).toBe("resource_field_retired");
+
+    const viaTool = await rpc(desk, admin, "tools/call", { name: "update_project", arguments: { id: project.id, maxConcurrency: 6 } });
+    expect(toolCode(viaTool)).toBe("resource_field_retired");
     const explicit = await rpc(desk, admin, "tools/call", { name: "create_project", arguments: { name: "丙", schedulingPolicy: "earlier_first" } });
     expect(toolCode(explicit)).toBe("bad_field");
     expect(desk.store.tasks.listProjects().some((item) => item.name === "丙")).toBe(false);

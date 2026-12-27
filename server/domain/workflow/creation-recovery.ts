@@ -1,4 +1,5 @@
 import type { NormalizedAgent } from "@shared/dto/connection.js";
+import { parseResourceResumeJson } from "@shared/resource-pools.js";
 import type { FolioStore } from "../../store/index.js";
 import { isUnreconciledRun, type StageRunRow } from "../../store/stage-runs.js";
 import type { ProjectRow, TaskRow } from "../../store/tasks.js";
@@ -114,7 +115,15 @@ export class CreationRecoveryFlow {
     }
     if (!remote && tokenOk) {
       if (isUnreconciledRun(fresh)) {
-        host.silenceUnreachable(fresh);
+        const resumeParsed = parseResourceResumeJson(fresh.resource_resume_json);
+        const queuedCreateRetry = resumeParsed.ok
+          && resumeParsed.resume?.kind === "create_retry"
+          && resumeParsed.resume.phase === "queued";
+        if (fresh.paseo_unreachable_at) host.silenceUnreachable(fresh);
+        if (queuedCreateRetry) {
+          host.scheduleSlotDrain(task.project_id);
+          return;
+        }
         observations.clearRetry(fresh.id);
         return;
       }

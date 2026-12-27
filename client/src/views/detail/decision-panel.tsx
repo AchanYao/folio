@@ -9,6 +9,7 @@ import { taskStatusLabel, workflowLabel } from "@/lib/labels";
 import { useLanguage, useTranslator, type Translator } from "@/lib/language";
 import { display, type DisplayText, type MessageKey } from "@/lib/messages";
 import type { DetailView } from "./detail-view";
+import { SlotWaitCard } from "./slot-wait-card";
 import { WorkflowBar } from "./workflow-bar";
 import { TimeoutDiagnostics } from "./timeout-diagnostics";
 import type { DetailPayload, RejectDraft } from "./types";
@@ -146,6 +147,7 @@ export function DecisionPanel({
   onOpenTask,
   onCloseDraft,
   onIdleAttach,
+  onRefresh,
 }: {
   data: DetailPayload;
   view: DetailView;
@@ -174,6 +176,7 @@ export function DecisionPanel({
   onOpenTask: (id: string) => void;
   onCloseDraft: () => void;
   onIdleAttach?: (templateId: string, worktree: { worktreeEnabled: boolean | null; worktreeBase: string | null }) => void;
+  onRefresh?: () => Promise<void>;
 }) {
   const t = useTranslator();
   const language = useLanguage();
@@ -187,7 +190,7 @@ export function DecisionPanel({
     <section className="decision-panel" data-stopped={task.workflowState === "failed"} aria-label={t("currentAction")}>
       <div className="decision-status">
         {current && <><span className="decision-caption">{t("stagePosition", current.position + 1, stages.length)}</span><strong>{current.name}</strong></>}
-        <h3 className="chip" data-kind={run?.unreconciled ? "needs_check" : permissionPending ? "blocked" : !closed && rejectPlain ? "awaiting_review" : task.workflowState}>{action.label}</h3>
+        <h3 className="chip" data-kind={run?.unreconciled || data.resourceResume?.phase === "unknown" ? "needs_check" : permissionPending ? "blocked" : data.resourceResume?.phase === "queued" ? "waiting_slot" : data.resourceResume?.phase === "sending" ? "starting" : !closed && rejectPlain ? "awaiting_review" : task.workflowState}>{action.label}</h3>
       </div>
       {autoClosing && current && handoffStageId === current.id && <p className="decision-handoff" role="status">{t("humanReviewHandedOff", current.name)}</p>}
       {!timeoutActive && <p className={action.outage ? "note" : undefined} id={action.outage ? outageDescription : undefined} role={action.outage || blockedWaitDetail ? "status" : undefined}>
@@ -196,6 +199,13 @@ export function DecisionPanel({
             ? t("upstreamClosedHelp", closedUpstreams.map(({ title }) => quoteTitle(title, language)).join(language === "en" ? ", " : "、"))
             : action.detail)}
       </p>}
+      {!closed && (data.slotWait || data.resourceResume?.phase === "unknown") ? (
+        <SlotWaitCard
+          slotWait={data.slotWait ?? null}
+          resourceResume={data.resourceResume ?? null}
+          currentStageResources={current ? data.stageResources?.[current.id] ?? null : null}
+        />
+      ) : null}
       {blockedWaitDetail && <div className="detail-actions">
         <Button type="button" size="sm" disabled={workflowPending || posting || decisionsLocked}
           onClick={() => onAct(`/api/tasks/${task.id}/stage-wait/cancel`, { expectedRunId: task.currentRunId })}>
@@ -321,6 +331,8 @@ export function DecisionPanel({
             onReason={(reason) => setRejectDraft((draft) => draft && draft !== "stale" ? { ...draft, reason } : draft)}
             onAct={onAct}
             onIdleAttach={onIdleAttach}
+            resourceResume={data.resourceResume ?? null}
+            onRefresh={onRefresh}
           />
         </fieldset>}
         {canClose && !closeInIntervention && <div className="detail-actions inbox-close-row"><Button ref={closeRef} type="button" variant="outline" size="sm"

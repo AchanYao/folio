@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { OpenedFolio } from "../server/open.js";
 import { openFolio } from "../server/open.js";
-import { authed, bindRunToken, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, fixturePassphrase, login } from "./helpers.js";
+import { authed, bindRunToken, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, fixturePassphrase, login, setProjectConcurrencyPool } from "./helpers.js";
 
 type Auth = { cookie: string; csrf: string };
 type Opened = OpenedFolio & { root: string; passphrase: string; session: FakeSession };
@@ -408,10 +408,11 @@ async function makeProject(desk: OpenedFolio, auth: Auth, name: string, maxConcu
     name,
     defaultConnectionId: catalogConnectionFor(desk.store),
     defaultCwd: "/work/app",
-    maxConcurrency,
   });
   expect(response.status).toBe(201);
-  return childId(await response.json(), "project");
+  const projectId = childId(await response.json(), "project");
+  if (maxConcurrency > 0) setProjectConcurrencyPool(desk.store, projectId, maxConcurrency);
+  return projectId;
 }
 
 async function makeTemplate(desk: OpenedFolio, auth: Auth, stages: unknown[], extra: Record<string, unknown> = {}): Promise<string> {

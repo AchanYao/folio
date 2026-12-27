@@ -61,6 +61,86 @@
 .waiting-dependencies button { font-weight:600; text-align:left; overflow-wrap:anywhere; max-width:100%; }
 .stage-wait { display:grid; gap:8px; min-width:0; overflow-wrap:anywhere; }
 .stage-wait ul { min-width:0; }
+.slot-wait-card {
+  display: grid;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius);
+  background: hsl(var(--background));
+  min-width: 0;
+}
+.slot-wait-group { display: grid; gap: 6px; min-width: 0; }
+.slot-wait-group + .slot-wait-group { padding-top: 10px; border-top: 1px solid hsl(var(--border)); }
+.slot-wait-heading { font-size: 11px; font-weight: 600; color: hsl(var(--muted-foreground)); }
+.slot-wait-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.slot-wait-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+  font-size: 13px;
+  min-width: 0;
+}
+.slot-wait-missing-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  font-size: 13px;
+  min-width: 0;
+}
+.slot-wait-item-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+  min-width: 0;
+}
+.slot-wait-name { font-weight: 600; color: hsl(var(--foreground)); }
+.slot-wait-need, .slot-wait-meta { font-size: 12px; color: hsl(var(--foreground)); white-space: nowrap; }
+.slot-wait-sub, .slot-wait-footer { margin: 0; font-size: 12px; color: hsl(var(--muted-foreground)); }
+.slot-wait-footer { padding-top: 8px; border-top: 1px solid hsl(var(--border)); }
+.resource-resume-intervention {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid hsl(var(--border));
+}
+.resource-resume-intervention p { margin: 0; }
+.resource-resume-outcomes {
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.stage-resources-disclosure { margin-top: 12px; }
+.stage-resources-disclosure .ui-disclosure-meta { font-variant-numeric: tabular-nums; }
+.resource-resume-actions { justify-content: flex-end; }
+.stage-resources-table-wrap { display: grid; gap: 8px; min-width: 0; overflow-x: auto; }
+.stage-resources-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.stage-resources-table th,
+.stage-resources-table td {
+  padding: 8px 4px;
+  text-align: left;
+  border-top: 1px solid hsl(var(--border));
+  vertical-align: top;
+}
+.stage-resources-table th {
+  border-top: 0;
+  padding-top: 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: hsl(var(--muted-foreground));
+}
+.stage-resources-table .sr-col-num {
+  text-align: right;
+  white-space: nowrap;
+  width: 1%;
+  padding-left: 12px;
+}
+.sr-pool-name { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-weight: 600; }
 .raw-diagnostic { min-width:0; margin-top:4px; padding-top:8px; border-top:1px solid hsl(var(--border)); }
 .raw-diagnostic pre { margin:4px 0 0; max-height:5.25em; overflow:auto; font:12px/1.5 var(--mono); }
 .stop-reason { display:grid; gap:4px; min-width:0; }
@@ -114,8 +194,10 @@
 @media (max-width: 960px) {
   .workflow-controls button { min-height:44px; }
 }
-@media (max-width: 960px), (pointer: coarse) {
+@media (max-width: 960px), (any-pointer: coarse) {
   .run-agent-link, .workspace-link a { min-height:44px; }
+  .resource-resume-dialog :is(button, .settings-choice),
+  .resource-resume-intervention button { min-height:44px; }
 }
 @media(max-width:680px){
   .console-grid { display:block; }

@@ -12,7 +12,7 @@ import { WorkflowEngine } from "../server/domain/workflow/engine.js";
 import { PaseoBridge } from "../server/paseo/bridge.js";
 import type { OpenConfig } from "../server/paseo/official.js";
 import { tools as cliTools } from "../cli/mcp-tools.js";
-import { fixturePassphrase, authed, bindTaskSnapshot, catalogConnectionFor, cleanup, expectedStartupPrompt, FakeSession, login, withStoredRpcVersion, withStoredVersion } from "./helpers.js";
+import { fixturePassphrase, authed, bindTaskSnapshot, catalogConnectionFor, cleanup, expectedStartupPrompt, FakeSession, login, setProjectConcurrencyPool, withStoredRpcVersion, withStoredVersion } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 const STAGE_TOOLS = [
@@ -30,12 +30,22 @@ const STAGE_TOOLS = [
   "wait_for_task_events",
 ];
 
-/** Stage-token and admin contexts share guidance; only availableActions follows caller permissions. */
+/** Stage-token and admin contexts share guidance; availableActions and stage resource fields follow caller permissions. */
 function withoutActionList(value: unknown): unknown {
   if (!value || typeof value !== "object" || !("rules" in value)) return value;
   const rules = value.rules;
   if (!rules || typeof rules !== "object") return value;
-  return { ...value, rules: Object.fromEntries(Object.entries(rules).filter(([key]) => key !== "availableActions")) };
+  const record = value as Record<string, unknown>;
+  const stages = Array.isArray(record.stages)
+    ? record.stages.map((stage) => (stage && typeof stage === "object"
+      ? Object.fromEntries(Object.entries(stage as Record<string, unknown>).filter(([k]) => k !== "hostWeight" && k !== "resourceClaims"))
+      : stage))
+    : record.stages;
+  return {
+    ...record,
+    ...(Array.isArray(record.stages) ? { stages } : {}),
+    rules: Object.fromEntries(Object.entries(rules).filter(([key]) => key !== "availableActions")),
+  };
 }
 
 afterEach(async () => {
@@ -356,7 +366,7 @@ describe("inject folio mcp", () => {
     const connection = await connect(desk, auth);
     expect((await json(desk, auth, "PATCH", `/api/connections/${connection}`, { injectFolioMcp: inject })).status).toBe(200);
     const project = await makeProject(desk, auth, "排队", connection);
-    expect((await json(desk, auth, "PATCH", `/api/projects/${project}`, { maxConcurrency: 1 })).status).toBe(200);
+    setProjectConcurrencyPool(desk.store, project, 1);
     const template = await makeTemplate(desk, auth, [stage("实现", "agent", 0, ["omp/viate/grok-4.7"]), stage("审查", "human_only", 1, [])]);
     expect((await json(desk, auth, "PATCH", `/api/templates/${template}`, { reuseStageAgent })).status).toBe(200);
     const title = '排队重做 / Retry "报价"';
@@ -1447,7 +1457,6 @@ async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: stri
     name,
     defaultConnectionId: connectionId,
     defaultCwd: "/work/app",
-    maxConcurrency: 0,
   });
   expect(response.status).toBe(201);
   return ((await response.json()) as { project: { id: string } }).project.id;

@@ -64,6 +64,14 @@ async function loadPassphraseCli() {
   }
 }
 
+async function loadResourceMigrationCli() {
+  try {
+    return await import("./resource-migration.js");
+  } catch (error) {
+    rethrowIfMissingServer(error);
+  }
+}
+
 const root = path.resolve(import.meta.dirname, "..");
 const entry = path.join(root, "server/main.ts");
 const help = `用法：
@@ -74,6 +82,9 @@ const help = `用法：
   folio passphrase set [--data-dir <目录>] [--stdin]
   folio passphrase clear [--data-dir <目录>]
   folio passphrase status [--data-dir <目录>]
+  folio resource-migration preview [--data-dir <目录>] [--db <SQLite路径>] [--manifest <清单路径>] [--out-manifest <输出路径>] [--json]
+  folio resource-migration apply [--data-dir <目录>] [--db <SQLite路径>] --manifest <清单路径> --backup <备份路径> [--create-backup] [--attachments-dir <附件目录>] [--json]
+  folio resource-migration --help
 默认后台运行日常站点：${DEFAULT_BASE_URL}
 默认数据目录：~/.folio/data（可用 FOLIO_HOME 或 DESK_DATA_DIR 覆盖）
 
@@ -94,6 +105,10 @@ async function main(): Promise<number> {
   const [command, ...args] = process.argv.slice(2);
   if (command === "attachment") return runAttachmentCommand(args);
   if (command === "tool") return runToolCommand(args);
+  if (command === "resource-migration") {
+    const { runResourceMigrationCommand } = await loadResourceMigrationCli();
+    return runResourceMigrationCommand(args, resolveDataDir);
+  }
   if (!command || ["help", "--help", "-h"].includes(command) || args.includes("--help") || args.includes("-h")) {
     console.log(help);
     return 0;

@@ -8,8 +8,11 @@ import type { TaskStageRow } from "../../store/workflow.js";
 import type { CommandOutcome, CreatedAgent, WorkflowPaseoPort } from "../ports/paseo.js";
 import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import { readDispatchAutoEnv } from "../dispatch-env.js";
+import { parseResourceResumeJson } from "@shared/resource-pools.js";
+import { isTaskClosed } from "../task-closure.js";
+import { evaluateHostRebindInTx, type AdmissionEligibility } from "../resource-pools/admission.js";
 import type { WorkflowObservations } from "../workflow-observations.js";
-import type { PendingSwitch } from "./model-switch-state.js";
+import { parsePendingSwitch, type PendingSwitch } from "./model-switch-state.js";
 import { MAX_CREATE_RETRIES, RETARGETED_RUN, stagePromptRecord, workspaceLost, type StageMaterial } from "./rules.js";
 import { CreationLedgerFlow, DEFAULT_CREATE_CONFIRM_DELAYS_MS, type CreationLedgerHost } from "./creation-ledger.js";
 import { CreationWorkspace } from "./creation-workspace.js";
@@ -59,9 +62,11 @@ export type CreationHost = {
     task: TaskRow, stage: TaskStageRow, project: ProjectRow, actor: { kind: "system"; name: string }, now: string,
     queueWithoutRun: boolean, pinnedConnectionId?: string, rejectionJson?: string | null,
   ): StageMaterial | null;
+  eligibility(): AdmissionEligibility;
+  requestCreateRetry(run: StageRunRow): Promise<void>;
   deliverDueDelay(taskId: string, runId: string): Promise<void>;
   drainIfYielded(taskId: string): Promise<void>;
-  scheduleSlotDrain(projectId: string): void;
+  scheduleSlotDrain(projectId?: string): void;
   failRun(run: StageRunRow, error: string, workspaceRestoreSuggested?: boolean): void;
   failSession(run: StageRunRow, reason: "archived" | "missing" | "not_resumable" | "invalid_workspace", error?: string): void;
   failWorkspacePlacement(run: StageRunRow, placement: Extract<WorkspacePlacement, { mode: "fail" }>): void;
@@ -219,8 +224,13 @@ export class CreationFlow {
       schedulePlainFallback: (run, workspaceId, reason) => this.workspace.schedulePlainFallback(run, workspaceId, reason),
       continuePendingSwitch: (run, stage, task, pending, respawn, countRetry) => host.continuePendingSwitch(run, stage, task, pending, respawn, countRetry),
       respawnSpawn: (run) => this.spawnAgent(run, this.deps.host.deferredToken(run.id) ?? "", true),
+      requestCreateRetry: (run) => host.requestCreateRetry(run),
       reportReconcile: (error) => host.reportReconcile(error),
     };
+  }
+
+  reconcileMissingSpawn(run: StageRunRow): Promise<void> {
+    return this.ledger.reconcileMissingSpawn(run);
   }
 
   recoverStarting(run: StageRunRow, connectionId: string): Promise<void> {
@@ -333,6 +343,11 @@ export class CreationFlow {
     const task = store.tasks.getTask(fresh.task_id);
     const stage = store.workflow.getTaskStage(fresh.task_stage_id);
     if (!task || !stage) return;
+    const pendingSwitch = parsePendingSwitch(fresh.pending_switch_json);
+    if (pendingSwitch && pendingSwitch.transport !== "continue") {
+      await host.continuePendingSwitch(fresh, stage, task, pendingSwitch, false, countRetry);
+      return;
+    }
     const expectedStatus = "starting" as const;
     const expectedIndex = fresh.candidate_index;
     const currentGen = fresh.connection_id ? store.connections.getConnection(fresh.connection_id)?.endpoint_generation : undefined;
@@ -340,8 +355,8 @@ export class CreationFlow {
       if (host.runIsCurrent(fresh.id, expectedStatus, expectedIndex)) host.failRun(fresh, STALE_DISPATCH_AUTO_ENV_REASON);
       return;
     }
-    if (fresh.connection_id && !observations.ready(fresh.connection_id)) {
-      host.setDeferredToken(fresh.id, token);
+    if (fresh.connection_id && !observations.ready(fresh.connection_id) && !host.reusesExistingWorkspace(task, stage)) {
+      if (!countRetry) host.setDeferredToken(fresh.id, token);
       host.markUnreachable(fresh, "连接尚未就绪，创建尚未发出。");
       return;
     }
@@ -367,7 +382,7 @@ export class CreationFlow {
       if (!placement) return;
       if (placement.mode === "unverified") {
         if (!host.runIsCurrent(fresh.id, expectedStatus, expectedIndex)) return;
-        host.setDeferredToken(fresh.id, token);
+        if (!countRetry) host.setDeferredToken(fresh.id, token);
         host.holdForRecovery(store.runs.getStageRun(fresh.id) ?? fresh, placement.error, placement.unreachable);
         return;
       }
@@ -392,13 +407,21 @@ export class CreationFlow {
         if (host.runIsCurrent(fresh.id, expectedStatus, expectedIndex)) host.failRun(fresh, stageEnvMissingText(["connection"]).zh);
         return;
       }
+      let activeRun = fresh;
+      if (connectionId !== fresh.connection_id) {
+        const rebind = this.rebindHostAdmissionInTx(fresh, task, stage, connectionId, endpointGeneration, countRetry);
+        if (rebind === "stale") return;
+        host.scheduleSlotDrain();
+        if (rebind === "queued") return;
+        activeRun = store.runs.getStageRun(fresh.id) ?? fresh;
+      }
       if (!observations.ready(connectionId)) {
-        host.setDeferredToken(fresh.id, token);
-        host.markUnreachable(fresh, "连接尚未就绪，创建尚未发出。");
+        if (!countRetry) host.setDeferredToken(activeRun.id, token);
+        host.markUnreachable(activeRun, "连接尚未就绪，创建尚未发出。");
         return;
       }
       if (task.reuse_stage_agent === 1) {
-        const reused = await host.tryStageAgentReuse(task, stage, fresh, selected, placement, connectionId, endpointGeneration, token);
+        const reused = await host.tryStageAgentReuse(task, stage, activeRun, selected, placement, connectionId, endpointGeneration, token);
         if (host.stopped()) return;
         if (!reused) return;
         token = reused.token;
@@ -433,6 +456,7 @@ export class CreationFlow {
           ...(countRetry ? {
             create_retry_count: retryCount + 1,
             unreconciled_nonce: null,
+            resource_resume_json: null,
             paseo_unreachable_at: null,
             paseo_unreachable_reason: null,
           } : {}),
@@ -450,6 +474,8 @@ export class CreationFlow {
             store.tasks.updateTask(fresh.task_id, {
               workflow_state: "running",
               status: host.humanBlockHeld(taskNow) ? "blocked" : "in_progress",
+              slot_wait_seq: null,
+              slot_continuation: 0,
               updated_at: armedAt,
             });
           }
@@ -465,6 +491,7 @@ export class CreationFlow {
         host.failRun(store.runs.getStageRun(fresh.id) ?? fresh, armed.error);
         return;
       }
+      if (countRetry) observations.clearRetry(fresh.id);
       const generation = observations.connectionGeneration(connectionId);
       const outcome = await observations.command(() => bridge.createAgent(
           connectionId,
@@ -543,6 +570,127 @@ export class CreationFlow {
 
   clearConfirms(): void {
     this.ledger.clearCreateConfirms();
+  }
+
+  /**
+   * Re-admits an undispatched starting run when shared workspace reuse switches its
+   * execution host from A to B. Persists B atomically; if B lacks capacity, revokes
+   * the token and parks the run in `waiting_slot` pinned to B (never reverts to A).
+   */
+  private rebindHostAdmissionInTx(
+    fresh: StageRunRow,
+    task: TaskRow,
+    stage: TaskStageRow,
+    nextConnectionId: string,
+    nextEndpointGeneration: number,
+    countRetry = false,
+  ): "admitted" | "queued" | "stale" {
+    const { store, host } = this.deps;
+    const now = host.stamp();
+    return store.transaction((): "admitted" | "queued" | "stale" => {
+      const current = store.runs.getStageRun(fresh.id);
+      const freshTask = store.tasks.getTask(task.id);
+      if (
+        !current || !freshTask || isTaskClosed(freshTask)
+        || freshTask.current_run_id !== current.id
+        || current.status !== "starting"
+        || current.paseo_agent_id
+        || current.reuse_dispatch_json
+        || (countRetry ? (!current.spawn_nonce || current.spawn_nonce !== fresh.spawn_nonce) : Boolean(current.spawn_nonce))
+      ) {
+        return "stale";
+      }
+      const rebind = evaluateHostRebindInTx(store, {
+        task: freshTask,
+        stage,
+        nextConnectionId,
+        nextEndpointGeneration,
+        mode: countRetry ? "resume" : "start",
+        eligibility: host.eligibility(),
+      });
+      if (!rebind.ok) return "stale";
+
+      const parsedResume = countRetry ? parseResourceResumeJson(current.resource_resume_json) : { ok: true as const, resume: null };
+      const resume = parsedResume.ok ? parsedResume.resume : null;
+
+      if (rebind.admissible) {
+        store.runs.updateStageRun(current.id, {
+          connection_id: nextConnectionId,
+          paseo_endpoint_generation: nextEndpointGeneration,
+          ...(countRetry && resume ? {
+            resource_resume_json: JSON.stringify({
+              ...resume,
+              connectionId: nextConnectionId,
+              endpointGeneration: nextEndpointGeneration,
+              updatedAt: now,
+            }),
+          } : {}),
+          updated_at: now,
+        });
+        return "admitted";
+      }
+
+      if (countRetry) {
+        const waitSeq = freshTask.slot_wait_seq ?? store.resources.nextSlotWaitSeq();
+        const queuedResume = resume
+          ? {
+            ...resume,
+            connectionId: nextConnectionId,
+            endpointGeneration: nextEndpointGeneration,
+            phase: "queued" as const,
+            updatedAt: now,
+          }
+          : {
+            kind: "create_retry" as const,
+            messageId: `create-retry:${current.id}:${current.spawn_nonce}`,
+            sourceRef: current.spawn_nonce,
+            connectionId: nextConnectionId,
+            endpointGeneration: nextEndpointGeneration,
+            agentId: null,
+            phase: "queued" as const,
+            updatedAt: now,
+          };
+        store.runs.updateStageRun(current.id, {
+          connection_id: nextConnectionId,
+          paseo_endpoint_generation: nextEndpointGeneration,
+          unreconciled_nonce: current.spawn_nonce,
+          paseo_unreachable_at: null,
+          paseo_unreachable_reason: null,
+          resource_resume_json: JSON.stringify(queuedResume),
+          updated_at: now,
+        });
+        store.tasks.updateTask(freshTask.id, {
+          ...(freshTask.workflow_state === "blocked" ? {
+            workflow_state: "running" as const,
+            status: host.humanBlockHeld(freshTask) ? "blocked" as const : "in_progress" as const,
+          } : {}),
+          slot_wait_seq: waitSeq,
+          slot_continuation: 0,
+          updated_at: now,
+        });
+        host.activity(freshTask.id, "waiting_slot", "复用工作区切到目标宿主机，但目标宿主机资源池余量不足，重试已在队列等待。");
+        reconcileInboxNotificationTasks(store, [freshTask.id], { now });
+        return "queued";
+      }
+
+      store.runs.updateStageRun(current.id, {
+        connection_id: nextConnectionId,
+        paseo_endpoint_generation: nextEndpointGeneration,
+        updated_at: now,
+      });
+      store.auth.revokeRunTokens(current.id, now);
+      host.clearDeferredToken(current.id);
+      const waitSeq = freshTask.slot_wait_seq ?? store.resources.nextSlotWaitSeq();
+      store.tasks.updateTask(freshTask.id, {
+        workflow_state: "waiting_slot",
+        slot_wait_seq: waitSeq,
+        status: host.humanBlockHeld(freshTask) ? "blocked" : "in_progress",
+        updated_at: now,
+      });
+      host.activity(freshTask.id, "waiting_slot", "复用工作区切到目标宿主机，但目标宿主机资源池余量不足，任务在排队。");
+      reconcileInboxNotificationTasks(store, [freshTask.id], { now });
+      return "queued";
+    });
   }
 }
 

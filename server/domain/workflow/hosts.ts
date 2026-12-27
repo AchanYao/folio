@@ -1,7 +1,10 @@
 import type { FolioStore } from "../../store/index.js";
 import type { ProjectRow } from "../../store/tasks.js";
 import type { ModelCandidate } from "@shared/dto/connection.js";
+import type { WorkflowPaseoPort } from "../ports/paseo.js";
+import type { AdmissionEligibility } from "../resource-pools/admission.js";
 import type { WorkflowArchive } from "../workflow-archive.js";
+import type { WorkflowObservations } from "../workflow-observations.js";
 import type { AgentReuseHost } from "./agent-reuse.js";
 import type { ClosureHost } from "./closure.js";
 import type { CreationHost } from "./creation.js";
@@ -10,12 +13,15 @@ import type { EngineCore, WorkflowFlows } from "./engine-core.js";
 import type { ModelSwitchHost } from "./model-switch-flow.js";
 import type { ObservationsCommitHost } from "./observations-commit.js";
 import type { RejectionsHost } from "./rejections.js";
+import type { ResourceResumeHost } from "./resource-resume-flow.js";
 import {
   assertCanDeliver,
   candidates,
+  hasPendingReviewBrief,
   humanBlockHeld,
   issueToken,
   markWaiting,
+  MAX_CREATE_RETRIES,
   recordActivity,
   requireTask,
   runOnCurrentEndpoint,
@@ -42,6 +48,7 @@ export type Hosts = {
   reuse: AgentReuseHost;
   creation: CreationHost;
   observations: ObservationsCommitHost;
+  resourceResume: ResourceResumeHost;
   delivery: DeliveryCommitHost;
   scheduling: SchedulingHost;
   rejections: RejectionsHost;
@@ -50,10 +57,13 @@ export type Hosts = {
   closure: ClosureHost;
   taskDispatch: TaskDispatchHost;
   timers: TimersHost;
+  eligibility: () => AdmissionEligibility;
 };
 
 export type HostDeps = {
   store: FolioStore;
+  bridge: WorkflowPaseoPort;
+  observations: WorkflowObservations;
   core: EngineCore;
   flows: () => WorkflowFlows;
   knownSecrets: () => string[];
@@ -62,21 +72,36 @@ export type HostDeps = {
 };
 
 export function buildHosts(deps: HostDeps): Hosts {
-  const { store, core, flows, knownSecrets, archive, resolveProjectModels } = deps;
+  const { store, bridge, observations, core, flows, knownSecrets, archive, resolveProjectModels } = deps;
   const activity = (taskId: string, actor: WorkflowActor, kind: string, body: string, at?: string): void => {
     recordActivity(store, taskId, actor, kind, body, at ?? core.stamp());
   };
 
-  const queuedSlotDrains = new Set<string>();
-  const scheduleSlotDrain = (projectId: string): void => {
-    if (!projectId || core.stopped() || queuedSlotDrains.has(projectId)) return;
-    queuedSlotDrains.add(projectId);
+  let slotDrainQueued = false;
+  const scheduleSlotDrain = (_projectId?: string): void => {
+    if (core.stopped() || slotDrainQueued) return;
+    slotDrainQueued = true;
     core.track(Promise.resolve().then(async () => {
-      queuedSlotDrains.delete(projectId);
+      slotDrainQueued = false;
       if (core.stopped()) return;
-      await flows().scheduling.drainWaitingSlots(projectId, { deferRemote: true });
+      await flows().scheduling.drainWaitingSlots(undefined, { deferRemote: true });
     }));
   };
+
+  const eligibility = (): AdmissionEligibility => ({
+    isConnectionReady: (connectionId) => observations.ready(connectionId),
+    isHumanBlocked: (taskId) => {
+      const task = store.tasks.getTask(taskId);
+      return task ? humanBlockHeld(store, task) : false;
+    },
+    hasUnmetBlocks: (taskId) => unmetBlocks(store, taskId).length > 0,
+    hasPendingBrief: (taskId, stageId) => hasPendingReviewBrief(store, taskId, stageId),
+    hasPendingPermissions: (connectionId, agentId) => {
+      const cached = bridge.cachedAgent(connectionId, agentId);
+      return Boolean(cached && cached.pendingPermissions.length > 0);
+    },
+    maxCreateRetries: MAX_CREATE_RETRIES,
+  });
 
   return {
     // The model-switch collaborator never sees launching or any run-tracking state
@@ -93,6 +118,7 @@ export function buildHosts(deps: HostDeps): Hosts {
       injectsFolioMcp: (connectionId) => flows().creation.injectsFolioMcp(connectionId),
       stageAgentWasReused: (run) => flows().agentReuse.stageAgentWasReused(run),
       humanBlockHeld: (task) => humanBlockHeld(store, task),
+      eligibility,
       switchBaseline: (runId) => flows().observationsCommit.switchBaseline(runId),
       deferredToken: (runId) => core.deferredToken(runId),
       clearDeferredToken: (runId) => core.clearDeferredToken(runId),
@@ -116,20 +142,22 @@ export function buildHosts(deps: HostDeps): Hosts {
       resolveSharedWorkspace: (task, stage, run) => flows().creation.resolveSharedWorkspace(task, stage, run),
       attemptFallbackReuse: (input) => flows().agentReuse.attemptFallbackReuse(
         input.run, input.task, input.stage, input.selected, input.targetIndex, input.placement,
-        input.connectionId, input.endpointGeneration, input.sourceAgentId, input.handoff, input.meta,
+        input.connectionId, input.endpointGeneration, input.sourceAgentId, input.handoff, input.meta, input.resumeMessageId,
       ),
       failRun: (run, reason) => flows().observationsCommit.failRun(run, reason),
       failWorkspacePlacement: (run, placement) => flows().observationsCommit.failWorkspacePlacement(run, placement),
       holdForRecovery: (run, reason, unreachable) => flows().observationsCommit.holdForRecovery(run, reason, unreachable),
       markUnreachable: (run, reason) => flows().observationsCommit.markUnreachable(run, reason),
       clearUnreachable: (run, outcome) => flows().observationsCommit.clearUnreachable(run, outcome),
-      parkExecutionError: (run, error) => flows().observationsCommit.parkExecutionError(run, error),
+      parkExecutionError: (run, error, options) => flows().observationsCommit.parkExecutionError(run, error, options),
       parkPermission: (run, message) => flows().observationsCommit.parkPermission(run, message),
       followCreated: (runId) => flows().observationsCommit.followCreated(runId),
       activity: (taskId, kind, body) => activity(taskId, SYSTEM, kind, body),
       lockRun: (runId) => core.lockRun(runId),
       unlockRun: (runId) => core.unlockRun(runId),
       withLaunchLock: (runId, fn) => core.withLaunchLock(runId, fn),
+      scheduleSlotDrain,
+      recheckDeferredConflict: (runId) => flows().resourceResume.recheckDeferredConflict(runId),
     },
 
     // The reuse collaborator gets the same treatment as the model switch: narrow
@@ -157,6 +185,9 @@ export function buildHosts(deps: HostDeps): Hosts {
       activity: (taskId, kind, body) => activity(taskId, SYSTEM, kind, body),
       lockRun: (runId) => core.lockRun(runId),
       unlockRun: (runId) => core.unlockRun(runId),
+      eligibility,
+      humanBlockHeld: (task) => humanBlockHeld(store, task),
+      scheduleSlotDrain,
     },
 
     // The creation collaborator holds the spawn nonce, the directory claim and the
@@ -190,6 +221,8 @@ export function buildHosts(deps: HostDeps): Hosts {
         flows().modelSwitch.continuePendingSwitch(run, stage, task, pending, respawn, countRetry),
       materializeStage: (task, stage, project, actor, now, queueWithoutRun, pinnedConnectionId, rejectionJson) =>
         flows().scheduling.materializeStage(task, stage, project, actor, now, queueWithoutRun, pinnedConnectionId, rejectionJson),
+      eligibility,
+      requestCreateRetry: (run) => flows().resourceResume.requestCreateRetry(run),
       deliverDueDelay: (taskId, runId) => core.deliverDueDelay(taskId, runId),
       drainIfYielded: (taskId) => flows().scheduling.drainIfYielded(taskId),
       scheduleSlotDrain,
@@ -213,6 +246,7 @@ export function buildHosts(deps: HostDeps): Hosts {
     // startup reconcile it must coordinate across all collaborators.
     observations: {
       stopped: () => core.stopped(),
+      track: (work) => core.track(work),
       isLaunching: (runId) => core.isLaunching(runId),
       exclusive: (runId, fn) => core.exclusive(runId, fn),
       reconcileRun: (runId) => core.reconcileRun(runId),
@@ -225,8 +259,43 @@ export function buildHosts(deps: HostDeps): Hosts {
       humanBlockHeld: (task) => humanBlockHeld(store, task),
       settleLaunchingEvents: () => flows().timers.settleLaunchingEvents(),
       scheduleSlotDrain,
+      requestOutageDeliveryWake: (run, collected) => flows().resourceResume.requestOutageDeliveryWake(run, collected),
+      requestInterruptedResume: (run, agent) => flows().resourceResume.requestInterruptedResume(run, agent),
+      onObservedAgentState: (run, agent) => flows().resourceResume.onObservedAgentState(run, agent),
       activity: (taskId, kind, body) => activity(taskId, SYSTEM, kind, body),
       stamp: () => core.stamp(),
+    },
+
+    resourceResume: {
+      stopped: () => core.stopped(),
+      track: (work) => core.track(work),
+      stamp: () => core.stamp(),
+      isLaunching: (runId) => core.isLaunching(runId),
+      hasPendingAgentArchive: (runId) => core.hasPendingAgentArchive(runId),
+      exclusive: (runId, fn) => core.exclusive(runId, fn),
+      turnGenerationOf: (runId) => core.turnGenerationOf(runId),
+      advanceTurnGeneration: (runId) => core.advanceTurnGeneration(runId),
+      runOnCurrentEndpoint: (run) => runOnCurrentEndpoint(store, run),
+      humanBlockHeld: (task) => humanBlockHeld(store, task),
+      forgetAgentNote: (connectionId, agentId) => flows().observationsCommit.forgetAgentNote(connectionId, agentId),
+      follow: (runId) => flows().observationsCommit.followCreated(runId),
+      resumeRun: (run, follow, keepParkedMessage, deferReconcile, options) =>
+        flows().observationsCommit.resumeRun(run, follow, keepParkedMessage, deferReconcile, options),
+      parkIdle: (run, collected, options) => flows().observationsCommit.parkIdle(run, collected, options),
+      parkInterrupted: (run, info, activityKind, options) => flows().observationsCommit.parkInterrupted(run, info, activityKind, options),
+      scheduleSlotDrain,
+      drainWaitingSlots: (options) => flows().scheduling.drainWaitingSlots(undefined, options),
+      eligibility,
+      spawnAgent: (run, token, countRetry) => flows().creation.spawnAgent(run, token, countRetry),
+      continuePendingSwitch: (run, stage, task, pending, reuseChecked, countRetry) =>
+        flows().modelSwitch.continuePendingSwitch(run, stage, task, pending, reuseChecked, countRetry),
+      executeQueuedSwitch: (run, record) => flows().modelSwitch.executeQueuedSwitch(run, record),
+      adoptMatchedStart: (run, found) => flows().creation.adoptMatchedStart(run, found),
+      recheckDeferredConflict: (runId) => flows().resourceResume.recheckDeferredConflict(runId),
+      reconcileMissingSpawn: (run) => flows().creation.reconcileMissingSpawn(run),
+      reconcileRun: (runId) => core.reconcileRun(runId),
+      deferredToken: (runId) => core.deferredToken(runId),
+      activity: (taskId, kind, body) => activity(taskId, SYSTEM, kind, body),
     },
 
     delivery: {
@@ -241,11 +310,12 @@ export function buildHosts(deps: HostDeps): Hosts {
       advanceTurnGeneration: (runId) => core.advanceTurnGeneration(runId),
       activity: (taskId, actor, kind, body) => activity(taskId, actor, kind, body),
       recordActivity: (taskId, actor, kind, body, at) => recordActivity(store, taskId, actor, kind, body, at),
-      materializeStage: (task, stage, project, actor, now, queueWithoutRun) =>
-        flows().scheduling.materializeStage(task, stage, project, actor, now, queueWithoutRun),
-      deliverDueDelay: (taskId, runId, responseFinished) => core.deliverDueDelay(taskId, runId, responseFinished),
-      evaluateBlockedDependents: (taskId) => flows().scheduling.evaluateBlockedDependents(taskId),
+      materializeStage: (task, stage, project, actor, now, queueWithoutRun, options) =>
+        flows().scheduling.materializeStage(task, stage, project, actor, now, queueWithoutRun, undefined, null, options),
+      deliverDueDelay: (taskId, runId, responseFinished, batchSeq) => core.deliverDueDelay(taskId, runId, responseFinished, batchSeq),
+      evaluateBlockedDependents: (taskId, batchSeq) => flows().scheduling.evaluateBlockedDependents(taskId, batchSeq),
       flushReadyWaits: () => core.flushReadyWaits(),
+      wakeUnlockedAndDrain: (taskId, projectId, options) => core.wakeUnlockedAndDrain(taskId, projectId, options),
       drainWaitingSlots: (projectId) => flows().scheduling.drainWaitingSlots(projectId),
       settleLaunchingExternalEvents: (taskId, outcome) => flows().timers.settleLaunchingExternalEvents(taskId, outcome),
       stamp: () => core.stamp(),
@@ -256,8 +326,11 @@ export function buildHosts(deps: HostDeps): Hosts {
       track: (work) => core.track(work),
       stamp: () => core.stamp(),
       now: () => core.now(),
-      deliverDueDelay: (taskId, runId) => core.deliverDueDelay(taskId, runId),
+      eligibility,
+      deliverDueDelay: (taskId, runId, batchSeq) => core.deliverDueDelay(taskId, runId, undefined, batchSeq),
       spawnAgent: (run, token) => flows().creation.spawnAgent(run, token),
+      claimQueuedResumeInTx: (taskId, runId, elig, now) => flows().resourceResume.claimQueuedInTx(taskId, runId, elig, now),
+      dispatchClaimedResume: (claimed) => flows().resourceResume.dispatchClaimedResume(claimed),
       settleLaunchingExternalEvents: (taskId, outcome) => flows().timers.settleLaunchingExternalEvents(taskId, outcome),
       advanceTurnGeneration: (runId) => core.advanceTurnGeneration(runId),
       forgetRun: (runId) => core.forgetRun(runId),
@@ -310,12 +383,13 @@ export function buildHosts(deps: HostDeps): Hosts {
       forgetRun: (runId) => core.forgetRun(runId),
       adoptCachedSpawn: (runId) => flows().creation.adoptCachedSpawn(runId),
       materializeStage: (task, stage, project, actor, now, queueWithoutRun) =>
-        flows().scheduling.materializeStage(task, stage, project, actor, now, queueWithoutRun),
+        flows().scheduling.materializeStage(task, stage, project, actor, now, queueWithoutRun, undefined, null, { isContinuation: false }),
       deliverDueDelay: (taskId, runId, responseFinished) => core.deliverDueDelay(taskId, runId, responseFinished),
       spawnAgent: (run, token) => flows().creation.spawnAgent(run, token),
       startWorkflow: (taskId, actor, options) => core.startWorkflow(taskId, actor, options),
       evaluateBlockedDependents: (taskId) => flows().scheduling.evaluateBlockedDependents(taskId),
       flushReadyWaits: () => core.flushReadyWaits(),
+      wakeUnlockedAndDrain: (taskId, projectId, options) => core.wakeUnlockedAndDrain(taskId, projectId, options),
       drainWaitingSlots: (projectId, options) => flows().scheduling.drainWaitingSlots(projectId, options),
       enqueueArchive: (taskId, deliveredRunId, completionId, response, nextLaunch) =>
         archive.enqueue(taskId, deliveredRunId, completionId, response, nextLaunch),
@@ -347,5 +421,6 @@ export function buildHosts(deps: HostDeps): Hosts {
       completeWorkflowTask: (taskId, actor, input) => flows().delivery.completeWorkflowTask(taskId, actor, input),
       startWorkflow: (taskId, actor, options) => core.startWorkflow(taskId, actor, options),
     },
+    eligibility,
   };
 }

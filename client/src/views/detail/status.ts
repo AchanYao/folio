@@ -3,6 +3,7 @@ import type { Translator } from "@/lib/language";
 import { LEGACY_WORKSPACE_RESTORE_SUFFIX, type Language, type MessageKey } from "@/lib/messages";
 import { rejectHardLimit } from "@shared/reject-policy";
 import type { PaseoSessionFailure, StageRunDto, TaskStageDto, SlotWaitDto } from "@shared/dto/workflow";
+import type { ResourceResumeDto } from "@shared/resource-pools";
 import type { TaskDto } from "@shared/dto/task";
 
 const SESSION_FAILURE: Record<PaseoSessionFailure, MessageKey> = {
@@ -45,7 +46,7 @@ function errorReason(raw: string): MessageKey | null {
 
 export type DetailDecision = { label: string; detail: string; next?: string; raw?: string; rawRunId?: string; outage?: true };
 
-export function detailStatus({ task, stage, run, latest, stageCount, primary, sendBack, paseoUnreachable, finalAgent, approveInIntervention = false, mcpInjected, permissionPending = false, language, t, slotWait = null }: {
+export function detailStatus({ task, stage, run, latest, stageCount, primary, sendBack, paseoUnreachable, finalAgent, approveInIntervention = false, mcpInjected, permissionPending = false, language, t, slotWait = null, resourceResume = null }: {
   task: TaskDto;
   stage: TaskStageDto | null;
   run: StageRunDto | null;
@@ -60,6 +61,7 @@ export function detailStatus({ task, stage, run, latest, stageCount, primary, se
   language: Language;
   t: Translator;
   slotWait?: SlotWaitDto | null;
+  resourceResume?: ResourceResumeDto | null;
   /** Same-endpoint pending permission while the workflow has not yet flipped to blocked. */
   permissionPending?: boolean;
 }): DetailDecision {
@@ -96,6 +98,9 @@ export function detailStatus({ task, stage, run, latest, stageCount, primary, se
       : approveInIntervention ? t("detailVerifiedInterventionApproval", t("approveAdvance"))
       : primary ? t("detailVerifiedApproval", t(primary)) : "",
   ].filter(Boolean).join(" "));
+  if (resourceResume?.phase === "unknown") {
+    return action("resourceResumeUnknownLabel", "resourceResumeUnknownDetail", t("resourceResumeUnknownNext"));
+  }
   if (state === "failed") {
     const error = latest?.error ?? "";
     const legacyRestore = task.archiveWorkspaceOnWorkflowComplete && latest?.status === "error"
@@ -134,6 +139,13 @@ export function detailStatus({ task, stage, run, latest, stageCount, primary, se
     next: primary === "skipWaitAdvance" ? t("detailSkipWaiting", t(primary)) : choose,
   };
   if (permissionPending) return action("blocked", "checkTheCurrentTurnAnd", choose);
+  if (resourceResume?.phase === "queued") {
+    const next = finalAgent && !finalAgent.mcpDisabled ? t("finalAgentAutoClose") : undefined;
+    return { label: t("slotWaitModeResume"), detail: t("slotWaitSummaryResume"), next };
+  }
+  if (resourceResume?.phase === "sending") {
+    return action("starting", "slotWaitSummaryResumeSending");
+  }
   if ((state === "awaiting_delivery" || (finalAgent && state === "waiting_human")) && run?.error?.trim()) return {
     ...action("needsManualAction", errorReason(run.error) ?? "detailUnknownExecution"),
     next: [finalAgent && t("finalAgentWillNotAdvance"), !finalAgent?.mcpDisabled && t("detailResumeExecution"), choose].filter(Boolean).join(" "),
@@ -159,14 +171,14 @@ export function detailStatus({ task, stage, run, latest, stageCount, primary, se
     case "waiting_slot": {
       const next = finalAgent && !finalAgent.mcpDisabled ? t("finalAgentAutoClose") : undefined;
       if (!slotWait) return action("queued", finalAgent ? "finalAgentQueued" : "itResumesWhenASlot", next);
-      const detail = slotWait.reason === "concurrency_key"
-        ? t("slotWaitKey", slotWait.concurrencyKey ?? "", slotWait.limit ?? 1, slotWait.activeCount)
-        : slotWait.reason === "stage_limit"
-          ? t("slotWaitStage", slotWait.limit ?? 0, slotWait.activeCount)
-          : slotWait.reason === "earlier_first"
-            ? t("slotWaitEarlier")
-            : t("slotWaitProject", slotWait.limit ?? 0, slotWait.activeCount);
-      return { label: t("queued"), detail, next };
+      if (slotWait.mode === "resume") {
+        return { label: t("slotWaitModeResume"), detail: t("slotWaitSummaryResume"), next };
+      }
+      const shortfallCount = slotWait.missing.filter((item) => item.cause === "capacity").length;
+      const detail = shortfallCount > 0
+        ? t("slotWaitSummaryStartShortfall", shortfallCount)
+        : t("slotWaitSummaryStartOrder");
+      return { label: t("slotWaitModeStart"), detail, next };
     }
     case "blocked": return action("blocked", "checkTheCurrentTurnAnd", choose);
     case "waiting_human": return action("needsHuman", stage?.kind === "human_only" ? "detailHumanStage"

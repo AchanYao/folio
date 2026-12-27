@@ -6,7 +6,7 @@ const skipMessages = {
   offline: "commentNotifyOffline", inspection_failed: "commentNotifyInspection", agent_missing: "commentNotifyMissing",
   archived: "commentNotifyArchived", permissions: "commentNotifyPermissions", agent_closed: "commentNotifyClosedAgent",
   agent_unknown: "commentNotifyUnknownAgent", agent_mismatch: "commentNotifyMismatch", task_closed: "commentNotifyClosedTask",
-  target_changed: "commentNotifyTargetChanged",
+  target_changed: "commentNotifyTargetChanged", resume_pending: "commentNotifyResumePending",
 } satisfies Record<Extract<CommentNotification, { status: "skipped" }>["reason"], MessageKey>;
 
 export function notificationText(receipt: CommentNotification): DisplayText {

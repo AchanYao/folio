@@ -9,7 +9,7 @@ import { PaseoBridge } from "../server/paseo/bridge.js";
 import { WorkflowEngine } from "../server/domain/workflow/engine.js";
 import { TaskDispatchFlow, type TaskDispatchDeps } from "../server/domain/workflow/task-dispatch.js";
 import { buildInbox } from "../server/domain/inbox.js";
-import { fixturePassphrase, authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { fixturePassphrase, authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, login, setProjectConcurrencyPool } from "./helpers.js";
 
 const MODEL = { provider: "omp/viate/grok-4.7", modeId: null, thinkingOptionId: null };
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
@@ -101,11 +101,12 @@ async function makeProject(
     name: options.name ?? `项目-${Math.random()}`,
     defaultConnectionId: connectionId,
     defaultCwd: "/work/app",
-    maxConcurrency: options.maxConcurrency ?? 0,
     ...(options.defaultTemplateId === undefined ? {} : { defaultTemplateId: options.defaultTemplateId }),
   });
   expect(response.status).toBe(201);
-  return ((await response.json()) as { project: { id: string } }).project.id;
+  const projectId = ((await response.json()) as { project: { id: string } }).project.id;
+  if ((options.maxConcurrency ?? 0) > 0) setProjectConcurrencyPool(desk.store, projectId, options.maxConcurrency!);
+  return projectId;
 }
 
 async function makeTemplate(
@@ -782,7 +783,6 @@ describe("TaskDispatchFlow background fault isolation", () => {
       "dependents",
       "ready",
       "slots:proj_orig:deferred",
-      "slots:proj_target:deferred",
     ]);
 
     for (const code of ["workflow_blocked", "not_active", "not_current"]) {
@@ -796,7 +796,6 @@ describe("TaskDispatchFlow background fault isolation", () => {
         "dependents",
         "ready",
         "slots:proj_orig:deferred",
-        "slots:proj_target:deferred",
       ]);
     }
 

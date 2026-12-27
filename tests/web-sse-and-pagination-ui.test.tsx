@@ -88,7 +88,6 @@ function makeProject(): ProjectDto {
     defaultCwd: "",
     defaultModelCandidates: [],
     defaultPromptTemplate: "",
-    maxConcurrency: 0,
     worktreeBase: null,
     worktreeEnabled: true,
     version: 0,

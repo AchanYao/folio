@@ -39,6 +39,9 @@ export async function notifyReviewBriefRun(
   const hostName = connection?.name?.trim() || null;
   if (!sameEndpoint(run, connection)) return { status: "skipped", reason: "endpoint_changed", hostName };
   if (engine.hasPendingAgentArchive(run.id)) return { status: "skipped", reason: "archiving", hostName };
+  if (payload.kind === "ask" && store.resources.hasResumeIntentForAgent(connection.id, connection.endpoint_generation, run.paseo_agent_id)) {
+    return { status: "skipped", reason: "resume_pending", hostName };
+  }
   if (!bridge.isLive(connection.id)) return { status: "skipped", reason: "offline", hostName };
 
   let agent;
@@ -116,10 +119,15 @@ export async function notifyReviewBriefRun(
     ? `brief-continue:${brief.id}:v${payload.rev}:${freshRun.id}`
     : `brief-ask:${brief.id}:v${payload.rev}:${payload.eventId}`;
 
-  if (guardedRun) {
-    store.transaction(() => {
-      store.collaboration.recordCommentTurnDispatch(guardedRun, messageId);
+  if (guardedRun || payload.kind === "ask") {
+    const blockedByResume = store.transaction(() => {
+      if (payload.kind === "ask" && store.resources.hasResumeIntentForAgent(freshConnection.id, freshConnection.endpoint_generation, freshRun.paseo_agent_id!)) {
+        return true;
+      }
+      if (guardedRun) store.collaboration.recordCommentTurnDispatch(guardedRun, messageId);
+      return false;
     });
+    if (blockedByResume) return { status: "skipped", reason: "resume_pending", hostName };
   }
   try {
     await bridge.send(

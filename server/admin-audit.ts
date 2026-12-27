@@ -21,8 +21,8 @@ export type TemplateAuditStage = {
   allow_agent_dispatch: number;
   timeout_seconds: number | null;
   timeout_escalation: string | null;
-  max_concurrency: number | null;
-  concurrency_key: string | null;
+  host_weight: number | null;
+  resource_claims_json: string;
   role_id: string | null;
   delay_seconds: number | null;
   wait_until: string | null;

@@ -13,8 +13,7 @@ import {
   FakeSession,
   login,
   sampleAgent,
-  withStoredVersion,
-} from "./helpers.js";
+  withStoredVersion, setProjectConcurrencyPool } from "./helpers.js";
 
 const desks: Array<OpenedFolio & { root: string }> = [];
 
@@ -72,10 +71,10 @@ async function setup(options: { maxConcurrency?: number } = {}) {
     name: "同步防护项目",
     defaultConnectionId: connectionId,
     defaultCwd: "/repo",
-    ...(options.maxConcurrency !== undefined ? { maxConcurrency: options.maxConcurrency } : {}),
   });
   expect(projRes.status).toBe(201);
   const projectId = (await projRes.json()).project.id as string;
+  if ((options.maxConcurrency ?? 0) > 0) setProjectConcurrencyPool(desk.store, projectId, options.maxConcurrency!);
   const template = async (stages: Array<Record<string, unknown>>) => {
     const res = await req("POST", "/api/templates", {
       name: `模板-${Math.random().toString(36).slice(2, 6)}`,

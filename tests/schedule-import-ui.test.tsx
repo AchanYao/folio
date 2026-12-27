@@ -29,7 +29,7 @@ const project: ProjectDto = {
   id: "prj_follow", name: "跟进项目", summary: "", defaultTemplateId: null, defaultConnectionId: null, defaultCwd: "",
   defaultModelCandidates: [], defaultPromptTemplate: "",
   archivedAt: null,
-  maxConcurrency: 0, worktreeBase: null, worktreeEnabled: true, version: 0, createdAt: now, updatedAt: now, counts,
+  worktreeBase: null, worktreeEnabled: true, version: 0, createdAt: now, updatedAt: now, counts,
   isDefault: false,
 };
 const schedule: ScheduleDetailDto = {

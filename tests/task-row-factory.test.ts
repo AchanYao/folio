@@ -55,6 +55,9 @@ const TASK_COLUMNS = [
   "auto_reject_source_stage_id",
   "next_comment_seq",
   "external_namespace_archived",
+  "resource_template_id",
+  "slot_wait_seq",
+  "slot_continuation",
 ] as const;
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
@@ -115,6 +118,7 @@ describe("task row persistence", () => {
       next_action: "先看字段",
       acceptance_criteria: "每一列都对",
       template_id: "tpl_pref",
+      resource_template_id: null,
       max_rejects: 3,
       reject_limit_prompt: "",
       worktree_enabled: 0,
@@ -168,6 +172,7 @@ describe("task row persistence", () => {
       next_action: "核对管理入口",
       acceptance_criteria: "列值与人入口一致",
       template_id: "tpl_admin",
+      resource_template_id: null,
       max_rejects: 3,
       worktree_enabled: 1,
       worktree_base: "/admin/base",
@@ -289,6 +294,7 @@ describe("task row persistence", () => {
       owner_agent_key: "key-1",
       reviewer_name: "复核人",
       template_id: "tpl_child_row",
+      resource_template_id: "tpl_child_row",
       archive_agent_on_stage_deliver: 1,
       archive_workspace_on_workflow_complete: 1,
       reuse_stage_agent: 1,
@@ -439,6 +445,7 @@ describe("task row persistence", () => {
       next_action: "看进度条，通过或打回最后一段。",
       acceptance_criteria: "人点过人工验收之后才算完成。",
       template_id: STANDARD_TEMPLATE_ID,
+      resource_template_id: STANDARD_TEMPLATE_ID,
       reuse_stage_agent: 1,
       current_stage_id: humanStage.id,
       workflow_state: "waiting_human",
@@ -613,6 +620,9 @@ function fresh(overrides: Record<string, unknown>): Record<string, unknown> {
     auto_reject_source_stage_id: null,
     next_comment_seq: 1,
     task_type_id: null,
+    resource_template_id: null,
+    slot_wait_seq: null,
+    slot_continuation: 0,
     ...overrides,
   };
 }

@@ -1,4 +1,5 @@
 import type { AttachMode, AttachSessionInput } from "../../domain/attach-session.js";
+import { rejectRetiredResourceFields } from "../../domain/resource-pools/settings.js";
 import { httpError } from "../../errors.js";
 import { optionalId, optionalNextAction, text } from "../../http/validate.js";
 import { startWorktreeFromBody } from "../../project-fields.js";
@@ -7,6 +8,7 @@ export function parseAttachSessionBody(
   body: Record<string, unknown>,
   options?: { forCreate?: boolean },
 ): AttachSessionInput {
+  rejectRetiredResourceFields(body);
   if (body.sendPrompt !== undefined && typeof body.sendPrompt !== "boolean") {
     throw httpError(400, "bad_field", "field.must_be_boolean", { label: "sendPrompt" });
   }

@@ -484,7 +484,7 @@ async function commentCount(desk: OpenedFolio, taskId: string): Promise<number> 
 
 async function createProject(desk: OpenedFolio, auth: Auth, name: string, connectionId?: string): Promise<string> {
   const response = await sendJson(desk, auth, "POST", "/api/projects", {
-    name, ...(connectionId ? { defaultConnectionId: connectionId, defaultCwd: "/work/app" } : {}), maxConcurrency: 0,
+    name, ...(connectionId ? { defaultConnectionId: connectionId, defaultCwd: "/work/app" } : {}),
   });
   expect(response.status).toBe(201);
   return ((await response.json()) as { project: { id: string } }).project.id;

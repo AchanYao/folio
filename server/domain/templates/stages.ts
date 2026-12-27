@@ -2,7 +2,6 @@ import { normalizeStageModels, type ModelCandidate } from "@shared/dto/connectio
 import { isStageKind, isTimeoutEscalationMode, type StageKind, type TimeoutEscalationMode } from "@shared/vocab.js";
 import { MAX_REJECT_LIMIT_PROMPT } from "@shared/reject-policy.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
-import { concurrencyKeyError, concurrencyLimitError, normalizeConcurrencyKey } from "@shared/stage-concurrency.js";
 import { isStageTimeoutSeconds } from "@shared/stage-timeout.js";
 import type { FolioStore } from "../../store/index.js";
 import type { WorkflowStageInput } from "../../store/templates.js";
@@ -11,6 +10,7 @@ import { text } from "../../http/validate.js";
 import { parseOptionalStageRoleId } from "../../roles.js";
 import type { ShareParseDeps } from "../../template-share-parse.js";
 import type { ErrorKey } from "@shared/errors.js";
+import { parseStageResourceFields, rejectRetiredResourceFields } from "../resource-pools/settings.js";
 
 const MAX_MODEL_CANDIDATES = 16;
 
@@ -25,7 +25,10 @@ export function shareParseDeps(): ShareParseDeps {
   };
 }
 
-export function parseStages(value: unknown, opts: { preserveIds?: boolean; forbidSetupSubmitKey?: ErrorKey } = {}): WorkflowStageInput[] {
+export function parseStages(
+  value: unknown,
+  opts: { store?: FolioStore; projectId?: string | null; preserveIds?: boolean; forbidSetupSubmitKey?: ErrorKey } = {},
+): WorkflowStageInput[] {
   if (!Array.isArray(value) || value.length === 0) throw httpError(400, "bad_stages", "stage_config.stages_required");
   if (value.length > 30) throw httpError(400, "bad_stages", "stage_config.stages_too_many");
   const stages = value.map((item, index) => {
@@ -52,6 +55,10 @@ export function parseStages(value: unknown, opts: { preserveIds?: boolean; forbi
     if (kind !== "delay") {
       for (const candidate of models.modelCandidates) assertProviderModelFormat(candidate.provider);
     }
+    const resources = parseStageResourceFields(opts.store ?? null, kind, record, {
+      projectId: opts.projectId ?? null,
+      requireDefined: true,
+    });
     return {
       ...(id ? { id } : {}),
       position,
@@ -76,7 +83,8 @@ export function parseStages(value: unknown, opts: { preserveIds?: boolean; forbi
       allow_agent_edit_future_stages: allowAgentEditFutureStagesOf(kind, record.allowAgentEditFutureStages),
       allow_agent_submit_setup_proposal: allowAgentSubmitSetupProposalOf(kind, record.allowAgentSubmitSetupProposal),
       allow_agent_dispatch: allowAgentDispatchOf(kind, record.allowAgentDispatch),
-      ...stageConcurrencyOf(kind, record),
+      host_weight: resources.hostWeight ?? null,
+      resource_claims_json: resources.resourceClaimsJson ?? "[]",
       role_id: roleIdOf(kind, record.roleId),
       timeout_seconds: timeout.timeout_seconds,
       timeout_escalation: timeout.timeout_escalation,
@@ -193,31 +201,6 @@ function assertDelayHasNoExecutionConfig(record: Record<string, unknown>): void 
   if (provider || modeId || thinking || candidates.length > 0 || record.isolateWorkspace === true) {
     throw httpError(400, "bad_field", "stage_config.delay_fields");
   }
-}
-
-function stageConcurrencyOf(kind: StageKind, record: Record<string, unknown>): { max_concurrency: number | null; concurrency_key: string | null } {
-  const maxConcurrency = record.maxConcurrency === undefined ? null : record.maxConcurrency;
-  const concurrencyKey = record.concurrencyKey === undefined ? null : record.concurrencyKey;
-  let max: number | null = null;
-  let key: string | null = null;
-  if (maxConcurrency !== null) {
-    if (typeof maxConcurrency !== "number" || concurrencyLimitError(maxConcurrency)) {
-      throw httpError(400, "bad_field", "patch.max_concurrency");
-    }
-    max = maxConcurrency;
-  }
-  if (concurrencyKey !== null) {
-    if (typeof concurrencyKey !== "string") throw httpError(400, "bad_field", "patch.concurrency_key_text");
-    const normalized = normalizeConcurrencyKey(concurrencyKey);
-    if (normalized && concurrencyKeyError(normalized)) {
-      throw httpError(400, "bad_field", "patch.concurrency_key_length");
-    }
-    key = normalized;
-  }
-  if (kind !== "agent" && (max !== null || key !== null)) {
-    throw httpError(400, "bad_field", "stage_config.concurrency_agent_only");
-  }
-  return { max_concurrency: max, concurrency_key: key };
 }
 
 function timerConfigOf(kind: StageKind, record: Record<string, unknown>): {
@@ -424,6 +407,7 @@ export function rejectLimitPromptOf(value: unknown): string {
 }
 
 export function parseTaskStagePolicy(body: Record<string, unknown>, kind: StageKind): { allow_agent_edit_task?: number; allow_agent_edit_future_stages?: number } {
+  rejectRetiredResourceFields(body);
   if (["maxRejects", "defaultRejectPosition", "rejectLimitPrompt"].some((key) => Object.hasOwn(body, key))) {
     throw httpError(400, "bad_field", "stage_config.task_policy_template_only");
   }

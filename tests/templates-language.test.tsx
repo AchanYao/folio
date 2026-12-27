@@ -80,7 +80,7 @@ afterEach(async () => {
 it("renders the template list and detail in English and switches the copy in place", async () => {
   const saved = template({
     id: "tpl_one", name: "发布", description: "",
-    stages: [{ id: "stg_1", templateId: "tpl_one", position: 0, name: "核对", kind: "human_only", promptTemplate: "", connectionId: null, cwd: null, provider: null, modeId: null, thinkingOptionId: null, modelCandidates: [], isolateWorkspace: false, autoAdvance: false, delaySeconds: null, waitUntil: null, waitUntilTime: null, waitTimezone: null, defaultRejectPosition: null, timeoutSeconds: null, timeoutEscalation: null, allowAgentEditTask: false, allowAgentSpawnTasks: false, allowAgentEditFutureStages: false, maxConcurrency: null, concurrencyKey: null, createdAt: "", updatedAt: "" }],
+    stages: [{ id: "stg_1", templateId: "tpl_one", position: 0, name: "核对", kind: "human_only", promptTemplate: "", connectionId: null, cwd: null, provider: null, modeId: null, thinkingOptionId: null, modelCandidates: [], isolateWorkspace: false, autoAdvance: false, delaySeconds: null, waitUntil: null, waitUntilTime: null, waitTimezone: null, defaultRejectPosition: null, timeoutSeconds: null, timeoutEscalation: null, allowAgentEditTask: false, allowAgentSpawnTasks: false, allowAgentEditFutureStages: false, hostWeight: null, resourceClaims: [], createdAt: "", updatedAt: "" }],
   });
   await mount(<Templates connections={[]} />, (url) => {
     if (url === "/api/templates") return { templates: [saved, template({ id: "tpl_two", name: "另一个", stages: [saved.stages[0]!, { ...saved.stages[0]!, id: "stg_2", position: 1 }] })] };

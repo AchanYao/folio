@@ -277,7 +277,6 @@ export function Overview({
                     <tr>
                       <th>{t("project")}</th>
                       <th>{t("defaultExecutionMode")}</th>
-                      <th>{t("concurrency")}</th>
                       <th>{t("inProgress")}</th>
                       <th>{t("awaitingAcceptance")}</th>
                       <th>{t("actions")}</th>
@@ -299,7 +298,6 @@ export function Overview({
                           <div className="tiny">{project.summary || t("noSummary")}</div>
                         </td>
                         <td><span className="project-cell-label">{t("executionMode")} </span>{templateName ?? (mode.kind === "dispatch" ? t("executionModeAutoDispatch") : mode.kind === "direct" ? (mode.model ? t("executionModeDirectWithModel", mode.model) : t("executionModeDirect")) : t("notSet"))}</td>
-                        <td><span className="project-cell-label">{t("concurrency")} </span>{project.maxConcurrency === 0 ? t("unlimited") : project.maxConcurrency}</td>
                         <td><span className="project-cell-label">{t("inProgress")} </span>{project.counts.in_progress}</td>
                         <td><span className="project-cell-label">{t("awaitingAcceptance")} </span>{project.counts.awaiting_review}</td>
                         <td className="row-actions">

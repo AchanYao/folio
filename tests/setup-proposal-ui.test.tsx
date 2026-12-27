@@ -205,7 +205,7 @@ function stage(id: string, position: number, status: "delivered" | "active") {
     promptTemplate: "", connectionId: null, cwd: "", provider: null, modeId: null, thinkingOptionId: null, modelCandidates: [],
     isolateWorkspace: false, autoAdvance: false, delaySeconds: null, waitUntil: null, waitUntilTime: null, waitTimezone: null,
     defaultRejectPosition: null, allowAgentEditTask: false, allowAgentSpawnTasks: false, allowAgentEditFutureStages: false,
-    allowAgentSubmitSetupProposal: position === 0, maxConcurrency: null, concurrencyKey: null, status, createdAt, updatedAt: createdAt,
+    allowAgentSubmitSetupProposal: position === 0, hostWeight: null, resourceClaims: [], status, createdAt, updatedAt: createdAt,
     timeoutSeconds: null, timeoutEscalation: null,
   };
 }

@@ -1006,7 +1006,6 @@ async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: stri
     name: "主项目",
     defaultConnectionId: connectionId,
     defaultCwd: "/work/app",
-    maxConcurrency: 0,
   });
   expect(response.status).toBe(201);
   return idFrom(await response.json(), "project");

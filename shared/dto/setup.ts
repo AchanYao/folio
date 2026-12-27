@@ -1,3 +1,4 @@
+import type { HostWeight, ResourceClaimDto } from "../resource-pools.js";
 import type { SetupProposalStatus, StageKind } from "../vocab.js";
 import type { ModelCandidate } from "./connection.js";
 
@@ -17,6 +18,8 @@ export type SetupProposalStageView = {
   kind: StageKind;
   promptTemplate: string;
   modelCandidates: ModelCandidate[];
+  hostWeight?: HostWeight | null;
+  resourceClaims?: ResourceClaimDto[];
 };
 
 export type SetupProposalItemResult = {

@@ -1,7 +1,6 @@
 import path from "node:path";
 import type { NormalizedAgent } from "@shared/dto/connection.js";
 import { selectPendingStage } from "@shared/pending-stage.js";
-import { stageAdmission } from "@shared/stage-concurrency.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import { HttpError, httpError } from "../errors.js";
 import { effectiveWorktreeEnabled, type StartWorktree } from "../project-fields.js";
@@ -12,8 +11,10 @@ import type { ProjectRow, TaskRow } from "../store/tasks.js";
 import type { WorkflowStageRow } from "../store/templates.js";
 import type { TaskStageRow } from "../store/workflow.js";
 import { resolveServerId, sameEndpoint } from "./ports/paseo-helpers.js";
+import { evaluateUnifiedAdmission, type AdmissionEligibility } from "./resource-pools/admission.js";
+import { assertStagePoolsValidForTask } from "./resource-pools/guards.js";
 import { isTaskClosed } from "./task-closure.js";
-import { isBlockSatisfied, stageLimitOf, type WorkflowActor } from "./workflow/rules.js";
+import { isBlockSatisfied, type WorkflowActor } from "./workflow/rules.js";
 
 const OPEN_STATUS: Record<string, true> = {
   starting: true, running: true, waiting_human: true, waiting_timer: true, awaiting_delivery: true,
@@ -466,20 +467,33 @@ export function assertNoUnmetBlocks(store: FolioStore, task: TaskRow): void {
 
 export function assertAdoptConcurrencyCapacity(
   store: FolioStore,
-  projectId: string,
-  taskId: string,
+  task: TaskRow,
   stage: TaskStageRow,
+  connectionId: string,
+  adoptedRunning: boolean,
+  eligibility?: AdmissionEligibility,
 ): void {
-  if (stage.kind !== "agent" || !stage.concurrency_key?.trim()) return;
-  const occupants = store.runs.listStageSlotOccupants(projectId, taskId).map((row) => ({
-    kind: row.kind,
-    id: row.stage_id,
-    sourceStageId: row.source_stage_id,
-    maxConcurrency: row.max_concurrency,
-    concurrencyKey: row.concurrency_key,
-  }));
-  if (!stageAdmission(stageLimitOf(stage), occupants).ok) {
-    throw httpError(409, "stage_concurrency_full", "session.attach_concurrency_key_full");
+  if (stage.kind !== "agent") return;
+  assertStagePoolsValidForTask(store, task, stage, connectionId);
+  const evaluation = evaluateUnifiedAdmission(store, {
+    eligibility,
+    prospective: {
+      taskId: task.id,
+      projectId: task.project_id,
+      resourceTemplateId: task.resource_template_id ?? null,
+      createdAt: task.created_at,
+      stage,
+      connectionId,
+      mode: "start",
+      checkReleases: adoptedRunning ? "both" : "stage_only",
+      slotWaitSeq: task.slot_wait_seq ?? Number.POSITIVE_INFINITY,
+      slotContinuation: (task.slot_continuation ?? 0) === 1,
+      replaceOwnHoldings: true,
+      bypassOfflineEligibility: true,
+    },
+  });
+  if (!evaluation.prospective?.admissible) {
+    throw httpError(409, "resource_pool_full", "resource.pool_full");
   }
 }
 

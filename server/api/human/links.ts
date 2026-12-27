@@ -33,6 +33,11 @@ export function mountHumanLinksApi(app: Hono<AppEnv>, opts: { store: FolioStore;
       if (created.relation === "blocks") reconcileInboxNotificationTasks(opts.store, [created.target_task_id]);
       return created;
     });
+    if (row.relation === "blocks" && opts.store.tasks.getTask(row.target_task_id)?.workflow_state === "waiting_slot") {
+      await opts.engine.drainWaitingSlots(undefined, { deferRemote: true }).catch((error: unknown) => {
+        console.error("[folio] slot", error instanceof Error ? error.name : "error");
+      });
+    }
     return c.json({ link: presentHumanTaskLink(opts.store, row, task.id) }, 201);
   });
 
@@ -71,6 +76,11 @@ export function mountHumanLinksApi(app: Hono<AppEnv>, opts: { store: FolioStore;
       await opts.engine.wakeTasks([updated.target_task_id], { deferRemote: true }).catch((error: unknown) => {
         console.error("[folio] wake", error instanceof Error ? error.name : "error");
       });
+      if (updated.relation === "blocks" && opts.store.tasks.getTask(updated.target_task_id)?.workflow_state === "waiting_slot") {
+        await opts.engine.drainWaitingSlots(undefined, { deferRemote: true }).catch((error: unknown) => {
+          console.error("[folio] slot", error instanceof Error ? error.name : "error");
+        });
+      }
     }
     return c.json({ link: presentHumanTaskLink(opts.store, updated, task.id) });
   });

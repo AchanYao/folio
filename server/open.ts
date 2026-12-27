@@ -7,6 +7,7 @@ import { hasDemoDataSegment } from "./data-dir.js";
 import { FolioStore } from "./store/index.js";
 import { seedDemoIfEmpty } from "./demo.js";
 import { reconcileUnfinishedDispatches } from "./domain/dispatch.js";
+import { assertResourceMigrationReady } from "./domain/resource-pools/context.js";
 import { attachInboxReconciler, seedInboxNotificationLedgerIfNeeded } from "./domain/inbox-reconcile.js";
 import { OutboundWebhookDispatcher } from "./domain/outbound-webhooks.js";
 import type { OutboundWebhookLookup, OutboundWebhookSender } from "./outbound-webhook-sender.js";
@@ -102,6 +103,13 @@ export function openFolio(
       : undefined;
   const store = new FolioStore(dbFile, observability, walOptions);
   if (demo) ensureDemoOwner(store, dataDir);
+  try {
+    assertResourceMigrationReady(store);
+  } catch (error) {
+    store.close();
+    observability.close();
+    throw error;
+  }
   seedInboxNotificationLedgerIfNeeded(store);
   attachInboxReconciler(store);
   reconcileUnfinishedDispatches(store);

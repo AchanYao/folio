@@ -31,7 +31,7 @@ function project(id: string, name: string, defaultTemplateId: string | null): Pr
     id, name, summary: "", defaultTemplateId, defaultConnectionId: null, defaultCwd: "",
     defaultModelCandidates: [], defaultPromptTemplate: "",
     archivedAt: null,
-    maxConcurrency: 0, worktreeBase: null, version: 0, createdAt, updatedAt: createdAt,
+    worktreeBase: null, version: 0, createdAt, updatedAt: createdAt,
     isDefault: false,
     worktreeEnabled: true,
     counts: Object.fromEntries(TASK_STATUSES.map((status) => [status, 0])) as ProjectDto["counts"],
@@ -52,7 +52,7 @@ function workflowStage(templateId: string, isolateWorkspace: boolean): WorkflowS
     connectionId: null, cwd: null, provider: null, modeId: null, thinkingOptionId: null,
     modelCandidates: [], isolateWorkspace, autoAdvance: true, delaySeconds: null,
     timeoutSeconds: null, timeoutEscalation: null, waitUntil: null, waitUntilTime: null,
-    waitTimezone: null, defaultRejectPosition: null, allowAgentEditTask: false, allowAgentSpawnTasks: false, allowAgentEditFutureStages: false, maxConcurrency: null, concurrencyKey: null,
+    waitTimezone: null, defaultRejectPosition: null, allowAgentEditTask: false, allowAgentSpawnTasks: false, allowAgentEditFutureStages: false, hostWeight: null, resourceClaims: [],
     createdAt, updatedAt: createdAt,
   };
 }
@@ -64,7 +64,7 @@ function boundStage(): TaskStageDto {
     modeId: null, thinkingOptionId: null, modelCandidates: [], isolateWorkspace: true,
     autoAdvance: false, delaySeconds: null, timeoutSeconds: null, timeoutEscalation: null,
     waitUntil: null, waitUntilTime: null, waitTimezone: null, defaultRejectPosition: null,
-    allowAgentEditTask: false, allowAgentSpawnTasks: false, allowAgentEditFutureStages: false, maxConcurrency: null, concurrencyKey: null, status: "pending", createdAt, updatedAt: createdAt,
+    allowAgentEditTask: false, allowAgentSpawnTasks: false, allowAgentEditFutureStages: false, hostWeight: null, resourceClaims: [], status: "pending", createdAt, updatedAt: createdAt,
   };
 }
 

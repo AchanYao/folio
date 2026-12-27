@@ -39,6 +39,7 @@ import { workflowActorFromAgent } from "../../task-event-http.js";
 import { buildInbox } from "../../domain/inbox.js";
 import { computeProjectInsights, parseIncludeArchivedFlag, parseInsightsParams } from "../../domain/insights.js";
 import { assertTaskNotClosed } from "../../domain/task-closure.js";
+import { rejectRetiredResourceFields } from "../../domain/resource-pools/settings.js";
 import { migrateTaskTemplate, previewTaskTemplateMigration } from "../../domain/template-migration.js";
 import { migrateTemplateTasks } from "../../domain/template-batch-migration.js";
 import { checkTemplatePrompts } from "../../domain/templates/prompt-check.js";
@@ -75,7 +76,7 @@ import { createTaskType, updateTaskType } from "../../task-types.js";
 import type { ConnectionSecrets } from "../../secrets.js";
 import { newId } from "../../crypto.js";
 import type { FolioStore } from "../../store/index.js";
-import { readSchedulingSettings, saveSchedulingSettings } from "../../scheduling-settings.js";
+import { presentSchedulingSettings, saveSchedulingSettings } from "../../scheduling-settings.js";
 import { readTimeoutPolicy, saveTimeoutPolicy } from "../../timeout-settings.js";
 import { assertStageRunCurrent } from "../../domain/stage-run-guard.js";
 import {
@@ -193,11 +194,12 @@ export async function callTool(
   if (name === "patch_task_workflow" && actor.kind === "run") {
     const result = patchTaskForActor(opts.store, actor, taskIdOf(actor, args), args);
     await opts.engine.drainWaitingSlots(result.task.project_id);
-    return { task: presentTask(result.task), stages: presentTaskStages(opts.store, result.stages) };
+    return { task: presentTask(result.task), stages: presentTaskStages(opts.store, result.stages, { redactResources: true }) };
   }
   if (name === "get_setup_context" || name === "submit_setup_proposal") {
     const taskId = taskIdOf(actor, args);
     const secrets = [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()];
+    const redactResources = !(actor.kind === "agent" && actor.permissionSet.has("config:read"));
     if (name === "get_setup_context") {
       return setupContext(opts.store, taskId, (connectionId) => {
         try {
@@ -205,14 +207,15 @@ export async function callTool(
         } catch {
           return "unknown";
         }
-      });
+      }, { redactResources });
     }
     const row = submitSetupProposal(opts.store, taskId, args, {
       type: "agent",
       name: actor.name,
       stageRunId: actor.kind === "run" ? actor.stageRunId : null,
+      ...(actor.kind === "agent" ? { permissions: actor.permissionSet } : {}),
     }, secrets);
-    return { setupProposal: presentSetupProposal(opts.store, row) };
+    return { setupProposal: presentSetupProposal(opts.store, row, { redactResources }) };
   }
   if (name === "list_setup_history" || name === "read_setup_history_session") {
     const taskId = taskIdOf(actor, args);
@@ -276,8 +279,15 @@ export async function callTool(
     const projectKey = typeof args.id === "string" && args.id.trim() ? args.id : args.projectId;
     return { project: presentProject(opts.store, await updateProject(opts, requiredText(projectKey, "项目"), args)) };
   }
-  if (name === "get_scheduling_settings") return readSchedulingSettings(opts.store);
-  if (name === "update_scheduling_settings") return saveSchedulingSettings(opts.store, args, new Date().toISOString());
+  if (name === "get_scheduling_settings") return presentSchedulingSettings(opts.store);
+  if (name === "update_scheduling_settings") {
+    saveSchedulingSettings(opts.store, args, new Date().toISOString(), {
+      canReadTemplates: actor.permissionSet.has("config:read"),
+      canReadTasks: actor.permissionSet.has("tasks:read"),
+    });
+    await opts.engine.noteSchedulingChanged();
+    return presentSchedulingSettings(opts.store);
+  }
   if (name === "get_timeout_settings") return readTimeoutPolicy(opts.store);
   if (name === "update_timeout_settings") return saveTimeoutPolicy(opts.store, args, new Date().toISOString());
   if (name === "get_dispatch_config") return readDispatchConfig(opts.store);
@@ -362,12 +372,14 @@ export async function callTool(
     };
   }
   if (name === "preview_task_template_migration") {
+    rejectRetiredResourceFields(args);
     return previewTaskTemplateMigration(opts.store, taskIdOf(actor, args), args.scope, "en", { includeTranslations: false });
   }
   if (name === "migrate_task_template") {
+    rejectRetiredResourceFields(args);
     const result = migrateTaskTemplate(opts.store, taskIdOf(actor, args), args.planToken, { kind: "agent", name: actor.name, permissions: actor.permissionSet }, args.scope);
     await opts.engine.drainWaitingSlots(result.task.project_id);
-    return { task: presentTask(result.task), stages: presentTaskStages(opts.store, result.stages) };
+    return { task: presentTask(result.task), stages: presentTaskStages(opts.store, result.stages, { redactResources: !actor.permissionSet.has("config:read") }) };
   }
   if (name === "update_task") return { task: presentTask(await updateTask(opts, actor, taskIdOf(actor, args), args)) };
   if (name === "close_task") return presentCloseTaskResult(await opts.engine.closeTask(taskIdOf(actor, args), { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, args));
@@ -383,7 +395,7 @@ export async function callTool(
   if (name === "patch_task_workflow") {
     const result = patchTaskForActor(opts.store, actor, taskIdOf(actor, args), args);
     await opts.engine.drainWaitingSlots(result.task.project_id);
-    return { task: presentTask(result.task), stages: presentTaskStages(opts.store, result.stages) };
+    return { task: presentTask(result.task), stages: presentTaskStages(opts.store, result.stages, { redactResources: !actor.permissionSet.has("config:read") }) };
   }
   if (name === "approve_stage") {
     return { task: presentTask(await approveTaskStage(opts, actor, taskIdOf(actor, args), requiredText(args.stageId, "阶段"), args)) };

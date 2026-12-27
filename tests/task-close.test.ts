@@ -6,7 +6,7 @@ import { FolioStore } from "../server/store/index.js";
 import { ingestFromBody } from "../server/domain/events.js";
 import { onFolioEvent } from "../server/events/bus.js";
 import { presentTask } from "../server/api/present.js";
-import { authed, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
+import { activeRunningTaskCount, authed, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent, setProjectConcurrencyPool } from "./helpers.js";
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -30,8 +30,9 @@ async function fixture() {
   const connectionId = catalogConnectionFor(desk.store);
   await post(`/connections/${connectionId}/watch`, {});
   const { project: { id: projectId } } = await post("/projects", {
-    name: "Closure", defaultConnectionId: connectionId, defaultCwd: "/work/app", maxConcurrency: 1,
+    name: "Closure", defaultConnectionId: connectionId, defaultCwd: "/work/app",
   });
+  setProjectConcurrencyPool(desk.store, projectId, 1);
   async function template(stages: object[]) {
     return (await post("/templates", { name: "Review", catalogConnectionId: connectionId, stages })).template.id as string;
   }
@@ -249,7 +250,7 @@ it("does not resurrect a closed waiter when timers, dependencies or slots clear"
   await f.engine.drainWaitingSlots(f.projectId);
   expect([source, slot, dep, timer].map((id) => f.store.tasks.getTask(id)?.workflow_state)).toEqual(Array(4).fill("closed"));
   expect([source, slot, dep, timer].map((id) => f.store.runs.listStageRuns(id).map((r) => r.status))).toEqual([["canceled"], [], [], ["canceled"]]);
-  expect(f.store.runs.countRunningTasks(f.projectId)).toBe(0);
+  expect(activeRunningTaskCount(f.store, f.projectId)).toBe(0);
   expect(f.session.creates).toHaveLength(1);
   expect((await (await f.req("/inbox")).json()).items).toEqual([]);
 });

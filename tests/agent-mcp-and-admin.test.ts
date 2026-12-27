@@ -16,7 +16,7 @@ import { FolioStore } from "../server/store/index.js";
 import type { OpenedFolio } from "../server/open.js";
 import { openFolio } from "../server/open.js";
 import { MAX_ATTACHMENT_BYTES } from "../server/storage/attachments.js";
-import { fixturePassphrase, authed, bindRunToken, catalogConnectionFor, cleanup, FakeSession, login, withStoredRpcVersion, withStoredVersion } from "./helpers.js";
+import { fixturePassphrase, authed, bindRunToken, catalogConnectionFor, cleanup, FakeSession, login, setProjectConcurrencyPool, withStoredRpcVersion, withStoredVersion } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -838,12 +838,11 @@ describe("agent mcp and admin", () => {
       name: "代理项目",
       defaultConnectionId: connectionId,
       defaultCwd: "/work/app",
-      maxConcurrency: 2,
     });
     expect(createdProject.status).toBe(201);
-    const createdProjectBody = (await createdProject.json()) as { project: { id: string; maxConcurrency: number } };
+    const createdProjectBody = (await createdProject.json()) as { project: { id: string } };
     const projectId = createdProjectBody.project.id;
-    expect(createdProjectBody.project.maxConcurrency).toBe(2);
+    expect(createdProjectBody.project).not.toHaveProperty("maxConcurrency");
 
     const seeded = await agentJson(desk, client, "POST", "/api/agent/v1/templates/seed-defaults", {});
     expect([200, 201]).toContain(seeded.status);
@@ -1070,9 +1069,10 @@ describe("agent mcp and admin", () => {
     }
     const update = tools.find((tool) => tool.name === "update_project");
     const props = update?.inputSchema?.properties as Record<string, unknown> | undefined;
-    for (const key of ["id", "projectId", "name", "summary", "defaultTemplateId", "defaultConnectionId", "defaultCwd", "maxConcurrency"]) {
+    for (const key of ["id", "projectId", "name", "summary", "defaultTemplateId", "defaultConnectionId", "defaultCwd"]) {
       expect(props?.[key]).toBeTruthy();
     }
+    expect(props?.maxConcurrency).toBeUndefined();
     const renamed = await rpc(desk, admin, 4, "tools/call", { name: "update_project", arguments: { projectId: project, name: "改完的项目" } });
     expect(toolFailed(renamed.body)).toBe(false);
     expect(JSON.stringify(toolJson(renamed.body))).toContain("改完的项目");
@@ -1283,7 +1283,7 @@ describe("agent mcp and admin", () => {
     const auth = await login(desk.app, desk.passphrase);
     const connectionId = await connect(desk, auth);
     const project = await makeProject(desk, auth, "单槽", connectionId);
-    expect((await humanJson(desk, auth, "PATCH", `/api/projects/${project}`, { maxConcurrency: 1 })).status).toBe(200);
+    setProjectConcurrencyPool(desk.store, project, 1);
     const templateId = await makeTemplate(desk, auth, [stage("开发实现", "agent", 0)]);
     const admin = await issueToken(desk, auth, "管家");
 

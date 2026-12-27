@@ -38,7 +38,7 @@ it("drops a deleted template from the new-task list before the next template fet
     const target = String(url);
     if (target.endsWith("/api/meta")) return Response.json({ demo: false });
     if (target.endsWith("/api/auth/me")) return Response.json({ csrf: "csrf", humanName: "负责人" });
-    if (target.endsWith("/api/projects")) return Response.json({ projects: [{ id: "prj_a", name: "项目", summary: "", defaultTemplateId: null, maxConcurrency: 0, counts: Object.fromEntries(TASK_STATUSES.map((status) => [status, 0])) }] });
+    if (target.endsWith("/api/projects")) return Response.json({ projects: [{ id: "prj_a", name: "项目", summary: "", defaultTemplateId: null, counts: Object.fromEntries(TASK_STATUSES.map((status) => [status, 0])) }] });
     if (target.endsWith("/api/inbox")) return Response.json({ items: [] });
     if (target.endsWith("/api/connections")) return Response.json({ connections: [] });
     if (target.includes(`/api/templates/${removed.id}/references`)) {

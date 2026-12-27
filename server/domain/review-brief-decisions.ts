@@ -26,6 +26,7 @@ import {
 import { assertTaskNotClosed } from "./task-closure.js";
 import type { CompleteWorkflowFollowUp, DeliveryFollowUp } from "./workflow/delivery-commit.js";
 import type { PreparedRejectFollowUp } from "./workflow/rejections.js";
+import type { BriefContinuePlan } from "./workflow/resource-resume-flow.js";
 import {
   assertSetupProposalSettled,
   OPEN_RUN_STATUS,
@@ -86,7 +87,7 @@ export async function decideReviewBrief(
         tokenPermissions: actor.permissionSet,
       };
   const actorKey = actorKeyOf(actor);
-  const { delivery, rejections, stamp } = engine.briefDecisionFlows();
+  const { delivery, rejections, resourceResume, stamp } = engine.briefDecisionFlows();
 
   type TxOutcome =
     | { kind: "replayed"; stored: DecideBriefDomainResult }
@@ -100,7 +101,7 @@ export async function decideReviewBrief(
         deliveryFollow: DeliveryFollowUp | null;
         completionFollow: CompleteWorkflowFollowUp | null;
         rejectFollow: PreparedRejectFollowUp | null;
-        notifyContinue: { rev: number; decisionCount: number } | null;
+        continuePlan: BriefContinuePlan | null;
         notifyAsk: { rev: number; openAnnotationCount: number; eventId: string } | null;
       };
 
@@ -191,7 +192,7 @@ export async function decideReviewBrief(
     let deliveryFollow: DeliveryFollowUp | null = null;
     let completionFollow: CompleteWorkflowFollowUp | null = null;
     let rejectFollow: PreparedRejectFollowUp | null = null;
-    let notifyContinue: { rev: number; decisionCount: number } | null = null;
+    let continuePlan: BriefContinuePlan | null = null;
     let notifyAsk: { rev: number; openAnnotationCount: number; eventId: string } | null = null;
 
     if (parsed.action === "approve") {
@@ -286,7 +287,7 @@ export async function decideReviewBrief(
           );
         }
       } else {
-        notifyContinue = { rev, decisionCount: parsed.choices.length };
+        continuePlan = resourceResume.prepareBriefContinueInTx(freshTask, freshBrief, rev, parsed.choices.length, now);
       }
     } else if (parsed.action === "reject") {
       if (freshBrief.status !== "pending_review") {
@@ -469,11 +470,17 @@ export async function decideReviewBrief(
     const updatedBrief = store.reviewBriefs.getBrief(briefId)!;
     const updatedTask = store.tasks.getTask(taskId)!;
     const detail = presentBriefDetail(store, updatedBrief, rev);
+    const immediateContinuation: ReviewBriefDeliveryReceiptDto | undefined = continuePlan?.kind === "queued"
+      ? { status: "queued", reason: "resource_pool_waiting", hostName: continuePlan.hostName }
+      : continuePlan?.kind === "skip"
+        ? { status: "skipped", reason: continuePlan.reason, hostName: continuePlan.hostName }
+        : undefined;
     const result: DecideBriefDomainResult = {
       brief: detail,
       task: updatedTask,
       commentId,
       createdAnnotations,
+      ...(immediateContinuation ? { continuation: immediateContinuation } : {}),
     };
     if (parsed.idempotencyKey) {
       store.reviewBriefs.insertOp({
@@ -487,6 +494,7 @@ export async function decideReviewBrief(
           brief: detail,
           commentId,
           createdAnnotations,
+          ...(immediateContinuation ? { continuation: immediateContinuation } : {}),
         }),
         created_at: now,
       });
@@ -501,7 +509,7 @@ export async function decideReviewBrief(
       deliveryFollow,
       completionFollow,
       rejectFollow,
-      notifyContinue,
+      continuePlan,
       notifyAsk,
     };
   });
@@ -514,12 +522,8 @@ export async function decideReviewBrief(
   if (tx.rejectFollow) rejections.settleReject(tx.rejectFollow);
 
   const finalResult: DecideBriefDomainResult = { ...tx.result };
-  if (tx.notifyContinue) {
-    finalResult.continuation = await notifyReviewBriefRun(ctx, tx.freshTask, tx.freshBrief, {
-      kind: "continue_stage",
-      rev: tx.notifyContinue.rev,
-      decisionCount: tx.notifyContinue.decisionCount,
-    });
+  if (tx.continuePlan?.kind === "send_now") {
+    finalResult.continuation = await resourceResume.executeBriefContinue(tx.freshTask, tx.freshBrief, tx.continuePlan);
     if (store.db.open) {
       const latestTask = store.tasks.getTask(taskId);
       const latestRun = latestTask?.current_run_id ? store.runs.getStageRun(latestTask.current_run_id) : null;
@@ -529,6 +533,8 @@ export async function decideReviewBrief(
         reconcileInboxNotificationTasks(store, [taskId], { now: stamp() });
       }
     }
+  } else if (tx.continuePlan && store.db.open) {
+    reconcileInboxNotificationTasks(store, [taskId], { now: stamp() });
   }
   if (tx.notifyAsk) {
     finalResult.notification = await notifyReviewBriefRun(ctx, tx.freshTask, tx.freshBrief, {

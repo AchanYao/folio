@@ -2,7 +2,7 @@ import type { ConnectionDto, ModelCandidate } from "@shared/dto/connection";
 import type { StageKind } from "@shared/vocab";
 import type { WorkflowStageDto, WorkflowTemplateDto } from "@shared/dto/workflow";
 import type { PortableStage, TemplateImportPreview, TemplateImportRoleMatch } from "@shared/template-share";
-import { concurrencyKeyError } from "@shared/stage-concurrency";
+import { DEFAULT_HOST_WEIGHT, isHostWeight, POOL_CAPACITY_MAX, type ResourceClaimDto } from "@shared/resource-pools";
 import { isStageTimeoutSeconds } from "@shared/stage-timeout";
 import { isolationGroupKey, isolationRoles, normalizeIsolation } from "@shared/workspace-isolation";
 import type { CatalogProject } from "@/lib/catalog-projects";
@@ -56,10 +56,12 @@ export function advancedSummary(stage: StageDraft, followerName: string | null, 
     tags.push(translate(language, "templateTimeoutSummary", stage.timeoutAmount, translate(language, unit[stage.timeoutUnit])));
     if (stage.timeoutEscalation === "inbox_and_notify") tags.push(translate(language, "templateTimeoutNotifySummary"));
   }
-  const limitText = stage.maxConcurrency.trim();
-  const keyText = stage.concurrencyKey.trim();
-  if (keyText) tags.push(translate(language, "templateStageConcurrencyKey", keyText, limitText || "1"));
-  else if (limitText) tags.push(translate(language, "templateStageConcurrency", limitText));
+  if (stage.hostWeight !== DEFAULT_HOST_WEIGHT) {
+    tags.push(translate(language, "templateStageWeightTag", stage.hostWeight));
+  }
+  if (stage.resourceClaims.length > 0) {
+    tags.push(translate(language, "templateStageClaimsTag", stage.resourceClaims.length));
+  }
   return tags.length === 0 ? translate(language, "templateStageAdvanced")
     : translate(language, "templateStageAdvancedOverrides", tags.join(" · "));
 }
@@ -93,8 +95,8 @@ export function blankStage(kind: StageKind): StageDraft {
     timeoutAmount: "",
     timeoutUnit: "minutes",
     timeoutEscalation: "inbox",
-    maxConcurrency: "",
-    concurrencyKey: "",
+    hostWeight: DEFAULT_HOST_WEIGHT,
+    resourceClaims: [],
     roleId: "",
     roleName: "",
   };
@@ -216,8 +218,14 @@ function fromStage(stage: WorkflowStageDto | PortableStage): StageDraft {
     draft.timeoutUnit = split.unit;
   }
   if ("timeoutEscalation" in stage && stage.timeoutEscalation) draft.timeoutEscalation = stage.timeoutEscalation;
-  if ("maxConcurrency" in stage && typeof stage.maxConcurrency === "number") draft.maxConcurrency = String(stage.maxConcurrency);
-  if ("concurrencyKey" in stage && typeof stage.concurrencyKey === "string") draft.concurrencyKey = stage.concurrencyKey;
+  if ("hostWeight" in stage && isHostWeight(stage.hostWeight)) draft.hostWeight = stage.hostWeight;
+  if ("resourceClaims" in stage && Array.isArray(stage.resourceClaims)) {
+    draft.resourceClaims = stage.resourceClaims.map((claim) => ({
+      key: nextKey(),
+      poolId: claim.poolId,
+      cost: String(claim.cost),
+    }));
+  }
   if ("delaySeconds" in stage && stage.delaySeconds) {
     draft.delayMode = "relative";
     const split = splitDelay(stage.delaySeconds);
@@ -346,16 +354,18 @@ export function stagePayload(stage: StageDraft, position: number, stages: StageD
     }
     timeoutSeconds = seconds;
   }
-  const rawLimit = stage.maxConcurrency.trim();
-  let maxConcurrency: number | null = null;
-  if (rawLimit) {
-    const amount = Number(rawLimit);
-    if (!Number.isInteger(amount) || amount < 1 || amount > 100) draftIssue("stageConcurrencyInvalid");
-    maxConcurrency = amount;
-  }
-  const concurrencyKey = stage.concurrencyKey.trim();
-  if (concurrencyKey && concurrencyKeyError(concurrencyKey)) {
-    draftIssue("stageConcurrencyKeyInvalid");
+  const seenClaimPools = new Set<string>();
+  const resourceClaims: ResourceClaimDto[] = [];
+  for (const claim of stage.resourceClaims) {
+    const poolId = claim.poolId.trim();
+    if (!poolId) draftIssue("stageResourceClaimsPoolRequired");
+    if (seenClaimPools.has(poolId)) draftIssue("stageResourceClaimsDuplicate");
+    seenClaimPools.add(poolId);
+    const cost = Number(claim.cost.trim());
+    if (!/^\d+$/.test(claim.cost.trim()) || !Number.isInteger(cost) || cost < 1 || cost > POOL_CAPACITY_MAX) {
+      draftIssue("stageResourceClaimsInvalidCost");
+    }
+    resourceClaims.push({ poolId, cost });
   }
   return {
     ...base,
@@ -363,8 +373,8 @@ export function stagePayload(stage: StageDraft, position: number, stages: StageD
     cwd: stage.cwd || null,
     timeoutSeconds,
     timeoutEscalation: timeoutSeconds === null ? null : stage.timeoutEscalation,
-    maxConcurrency,
-    concurrencyKey: concurrencyKey || null,
+    hostWeight: stage.hostWeight,
+    resourceClaims,
     roleId: stage.roleId.trim() || null,
     isolateWorkspace: stage.isolateWorkspace,
     autoAdvance: stage.autoAdvance,

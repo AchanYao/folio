@@ -604,7 +604,6 @@ async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: stri
     name,
     defaultConnectionId: connectionId,
     defaultCwd: cwd,
-    maxConcurrency: 0,
   });
   expect(response.status).toBe(201);
   return idOf(response, "project");

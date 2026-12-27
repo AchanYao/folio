@@ -9,7 +9,7 @@ import type { TaskDto } from "../shared/dto/task.js";
 import { FolioStore } from "../server/store/index.js";
 import type { OpenedFolio } from "../server/open.js";
 import { IncompleteArchiveDirectory } from "../server/domain/ports/paseo.js";
-import { authed, bindRunToken, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, login, sampleAgent, withStoredMcpVersion, withStoredVersion } from "./helpers.js";
+import { activeRunningTaskCount, authed, bindRunToken, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, login, sampleAgent, withStoredMcpVersion, withStoredVersion } from "./helpers.js";
 
 const desks: Array<OpenedFolio & { root: string }> = [];
 afterEach(async () => {
@@ -287,7 +287,7 @@ describe("workflow Paseo archive policy", () => {
     expect(f.run(id)).toMatchObject({ status: "error", error: message, workspace_restore_suggested: 1,
       paseo_session_failure: "invalid_workspace", paseo_unreachable_at: null });
     expect(f.store.auth.activeRunTokens(f.run(id).id)).toHaveLength(0);
-    expect(f.store.runs.countRunningTasks(f.store.tasks.getTask(id)!.project_id)).toBe(0);
+    expect(activeRunningTaskCount(f.store, f.store.tasks.getTask(id)!.project_id)).toBe(0);
   });
 
   it.each(["owner", "follower"] as const)("reports recovery for archived %s reuse and sends back in the same Workspace", async (target) => {

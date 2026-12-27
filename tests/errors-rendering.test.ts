@@ -29,11 +29,11 @@ describe("catalog-backed error rendering", () => {
     }));
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ error: {
-      code: "bad_concurrency",
-      message: "Max concurrency must be an integer from 0 to 100.",
+      code: "resource_field_retired",
+      message: "Field maxConcurrency has been retired in favor of unified resource pools. Configure resource pools and stage resource claims instead.",
       translations: {
-        "zh-CN": { message: "最大并行数必须是 0 到 100 的整数。" },
-        en: { message: "Max concurrency must be an integer from 0 to 100." },
+        "zh-CN": { message: "字段 maxConcurrency 已随统一资源池退役，不再接受写入。请改用调度设置中的资源池与阶段资源声明。" },
+        en: { message: "Field maxConcurrency has been retired in favor of unified resource pools. Configure resource pools and stage resource claims instead." },
       },
     } });
   });

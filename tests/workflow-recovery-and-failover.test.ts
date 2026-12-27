@@ -10,7 +10,7 @@ import { PaseoBridge } from "../server/paseo/bridge.js";
 import { finishFromWait, type CreateAgentOptions } from "../server/paseo/official.js";
 import { WorkflowEngine } from "../server/domain/workflow/engine.js";
 import { buildInbox } from "../server/domain/inbox.js";
-import { fixturePassphrase, authed, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
+import { fixturePassphrase, authed, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent, setProjectConcurrencyPool } from "./helpers.js";
 
 describe("workflow recovery and failover", () => {
   describe("slow restore, stale turns, and legacy open runs", () => {
@@ -251,11 +251,12 @@ describe("workflow recovery and failover", () => {
       const response = await json(desk, auth, "POST", "/api/projects", {
         name,
         defaultConnectionId: connectionId,
-        defaultCwd: "/work/app",
-        maxConcurrency,
+        defaultCwd: "/work/app"
       });
       expect(response.status).toBe(201);
-      return ((await response.json()) as { project: { id: string } }).project.id;
+      const projectId = ((await response.json()) as { project: { id: string } }).project.id;
+  if (maxConcurrency > 0) setProjectConcurrencyPool(desk.store, projectId, maxConcurrency);
+  return projectId;
     }
 
     async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
@@ -552,11 +553,12 @@ describe("workflow recovery and failover", () => {
     async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string, connectionId: string | null, maxConcurrency: number): Promise<string> {
       const response = await json(desk, auth, "POST", "/api/projects", {
         name,
-        ...(connectionId ? { defaultConnectionId: connectionId, defaultCwd: "/work/app" } : {}),
-        maxConcurrency,
+        ...(connectionId ? { defaultConnectionId: connectionId, defaultCwd: "/work/app" } : {})
       });
       expect(response.status).toBe(201);
-      return ((await response.json()) as { project: { id: string } }).project.id;
+      const projectId = ((await response.json()) as { project: { id: string } }).project.id;
+  if (maxConcurrency > 0) setProjectConcurrencyPool(desk.store, projectId, maxConcurrency);
+  return projectId;
     }
 
     async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
@@ -770,11 +772,12 @@ describe("workflow recovery and failover", () => {
       const response = await json(desk, auth, "POST", "/api/projects", {
         name,
         defaultConnectionId: connectionId,
-        defaultCwd: "/work/app",
-        maxConcurrency,
+        defaultCwd: "/work/app"
       });
       expect(response.status).toBe(201);
-      return ((await response.json()) as { project: { id: string } }).project.id;
+      const projectId = ((await response.json()) as { project: { id: string } }).project.id;
+  if (maxConcurrency > 0) setProjectConcurrencyPool(desk.store, projectId, maxConcurrency);
+  return projectId;
     }
 
     async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
@@ -1396,11 +1399,12 @@ describe("workflow recovery and failover", () => {
     async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string, connectionId: string | null, maxConcurrency: number): Promise<string> {
       const response = await json(desk, auth, "POST", "/api/projects", {
         name,
-        ...(connectionId ? { defaultConnectionId: connectionId, defaultCwd: "/work/app" } : {}),
-        maxConcurrency,
+        ...(connectionId ? { defaultConnectionId: connectionId, defaultCwd: "/work/app" } : {})
       });
       expect(response.status).toBe(201);
-      return ((await response.json()) as { project: { id: string } }).project.id;
+      const projectId = ((await response.json()) as { project: { id: string } }).project.id;
+  if (maxConcurrency > 0) setProjectConcurrencyPool(desk.store, projectId, maxConcurrency);
+  return projectId;
     }
 
     async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {

@@ -20,11 +20,13 @@ import { dispatchPromptOf, recordDispatchAutoEnv, resolveDispatchEnv, type Dispa
 import { resolveDirectStart, resolveProjectDirectRunCandidates, startDirectRunWorkflow } from "../project-direct-run.js";
 import { assertTaskNotClosed, isTaskClosed } from "../task-closure.js";
 import { attachInboxReconciler, reconcileAllInboxNotifications } from "../inbox-reconcile.js";
+import { assertCustomStartStagesResourceAuthority, assertStageResourceWriteAuthority } from "../resource-pools/guards.js";
+import { validateStagesResourceClaims } from "../resource-pools/settings.js";
 import { assertPendingStagesEnv } from "../stage-env-validation.js";
 import { customStartActivity, remapTemplatePatchOps, type StartCustomization } from "../task-workflow.js";
 import { WorkflowArchive } from "../workflow-archive.js";
 import { WorkflowObservations } from "../workflow-observations.js";
-import { applyWorkflowPatch, tryCompileWorkflowPatch } from "../workflow-patch.js";
+import { applyWorkflowPatch, tryCompileWorkflowPatch, validateWorkflowPatchResources } from "../workflow-patch.js";
 import { AgentReuseFlow } from "./agent-reuse.js";
 import { Closure } from "./closure.js";
 import { CreationFlow } from "./creation.js";
@@ -35,6 +37,7 @@ import { ModelSwitchFlow } from "./model-switch-flow.js";
 import { parsePendingSwitch } from "./model-switch-state.js";
 import { ObservationsCommit } from "./observations-commit.js";
 import { Rejections } from "./rejections.js";
+import { ResourceResumeFlow } from "./resource-resume-flow.js";
 import {
   assertCanDeliver, assertExpectedRun, assertPaseoAction, assertStageDecisionGates, assertStageRunAligned,
   humanBlockHeld, markWaiting, OPEN_RUN_STATUS, observedPermissions, recordActivity, requireTask,
@@ -69,6 +72,7 @@ export class WorkflowEngine {
   private readonly directoryRetryMs: number;
   private readonly archive: WorkflowArchive;
   private readonly readyTaskIds: string[] = [];
+  private unsubServerId: (() => void) | null = null;
   private readonly flows = {} as WorkflowFlows;
   private readonly hosts: Hosts;
 
@@ -90,6 +94,8 @@ export class WorkflowEngine {
     );
     this.hosts = buildHosts({
       store,
+      bridge,
+      observations: this.observations,
       core: this.core(),
       flows: () => this.flows,
       knownSecrets: () => bridge.knownSecrets(),
@@ -132,6 +138,7 @@ export class WorkflowEngine {
       directoryRetryMs,
       host: this.hosts.observations,
     });
+    this.flows.resourceResume = new ResourceResumeFlow({ store, bridge, observations: this.observations, directoryRetryMs, host: this.hosts.resourceResume });
     this.flows.delivery = new DeliveryCommit({
       store,
       archive: this.archive,
@@ -159,6 +166,9 @@ export class WorkflowEngine {
         if (!this.readyTaskIds.includes(taskId)) this.readyTaskIds.push(taskId);
       }
     });
+    this.unsubServerId = this.bridge.onServerIdChanged?.(() => {
+      if (!this.stopped) this.track(this.flows.scheduling.drainWaitingSlots(undefined, { deferRemote: true }));
+    }) ?? null;
   }
 
   // The primitives collaborators are allowed to reach. Each one is either state
@@ -204,19 +214,15 @@ export class WorkflowEngine {
         this.missingStartProbes.delete(runId);
       },
       flushReadyWaits: (options?: { deferRemote?: boolean }) => this.flushReadyWaits(options),
-      deliverDueDelay: (taskId, runId, responseFinished) =>
-        this.deliverStage(taskId, runId, TIMER, { summary: "定时等待已到期", responseFinished }),
+      wakeUnlockedAndDrain: (sourceTaskId, projectId, options) => this.wakeUnlockedAndDrain(sourceTaskId, projectId, options),
+      deliverDueDelay: (taskId, runId, responseFinished, batchSeq) =>
+        this.deliverStage(taskId, runId, TIMER, { summary: "定时等待已到期", responseFinished, batchSeq }),
       startWorkflow: (taskId, actor, options) => this.startWorkflow(taskId, actor, options),
     };
   }
 
-  isRunLaunching(runId: string): boolean {
-    return this.launching.has(runId);
-  }
-
-  hasPendingAgentArchive(runId: string): boolean {
-    return this.archive.hasPendingAgentArchive(runId);
-  }
+  isRunLaunching(runId: string): boolean { return this.launching.has(runId); }
+  hasPendingAgentArchive(runId: string): boolean { return this.archive.hasPendingAgentArchive(runId); }
   isStopped(): boolean { return this.stopped; }
   trackBackground(work: Promise<void>): void { this.track(work); }
   knownSecrets(): readonly string[] { return this.bridge.knownSecrets(); }
@@ -231,6 +237,8 @@ export class WorkflowEngine {
     if (this.closed) return;
     this.closed = true;
     this.stopped = true;
+    this.unsubServerId?.();
+    this.unsubServerId = null;
     this.observations.close();
     this.deferredTokens.clear();
     this.archive.close();
@@ -379,6 +387,8 @@ export class WorkflowEngine {
       allow_agent_edit_future_stages: 0,
       allow_agent_submit_setup_proposal: 0,
       allow_agent_dispatch: 1,
+      host_weight: 0,
+      resource_claims_json: "[]",
     }], timestamp);
     if (resolved.env.cwdSource === "auto" && resolved.env.connectionId && resolved.env.cwd && resolved.env.endpointGeneration != null) {
       const inserted = this.store.workflow.listTaskStages(task.id).find((item) => item.position === 0 && item.allow_agent_dispatch === 1);
@@ -402,10 +412,13 @@ export class WorkflowEngine {
     const stamp = this.stamp();
     const actorType = actor.kind === "human" ? "human" : actor.kind === "system" ? "system" : "agent";
     const adminPerms = actor.kind === "agent" && !actor.stageRunId ? actor.tokenPermissions : undefined;
+    const resActor = actor.stageRunId ? { kind: "run" as const } : { kind: actor.kind, permissions: actor.tokenPermissions };
     if (custom?.mode === "stages") {
       if (adminPerms) assertPrivilegedStagesPermissions(adminPerms, custom.stages);
+      assertCustomStartStagesResourceAuthority(this.store, resActor, task, custom.stages);
+      validateStagesResourceClaims(this.store, custom.stages, task.project_id);
       this.store.workflow.insertCustomTaskStages(task.id, custom.stages, stamp);
-      this.store.tasks.updateTask(task.id, { ...custom.policy, template_id: null, updated_at: stamp });
+      this.store.tasks.updateTask(task.id, { ...custom.policy, template_id: null, resource_template_id: null, updated_at: stamp });
       this.store.collaboration.insertActivity({
         id: newId("act"), task_id: task.id, actor_type: actorType, actor_name: actor.name, kind: "workflow_customized", created_at: stamp,
         body: customStartActivity({ mode: "stages", stageCount: this.store.workflow.listTaskStages(task.id).length, reason: custom.reason }),
@@ -420,9 +433,13 @@ export class WorkflowEngine {
       const beforeStages = this.store.workflow.listTaskStages(task.id);
       const map = new Map(beforeStages.flatMap((item) => item.source_stage_id ? [[item.source_stage_id, item.id] as const] : []));
       const ops = remapTemplatePatchOps(custom.ops, map);
-      const compiled = tryCompileWorkflowPatch(this.store, task.id, ops);
+      const compiled = tryCompileWorkflowPatch(this.store, task.id, ops, { skipResourceDbValidation: true });
       if (!compiled.ok) throw new HttpError(409, compiled.issue.code, compiled.issue.zh, undefined, compiled.issue.en);
       if (adminPerms) assertWorkflowTopologyPermissions(adminPerms, beforeStages, compiled.stages.map(topologyAfterStage));
+      assertStageResourceWriteAuthority(this.store, resActor, { stages: beforeStages, projectId: task.project_id, resourceTemplateId: templateId }, {
+        stages: compiled.stages.map((s) => ({ id: s.id, kind: String(s.config.kind), host_weight: (s.config.host_weight as number | null) ?? null, resource_claims_json: String(s.config.resource_claims_json ?? "[]"), allow_agent_dispatch: Number(s.config.allow_agent_dispatch ?? 0) })), projectId: task.project_id, resourceTemplateId: templateId,
+      });
+      validateWorkflowPatchResources(this.store, ops, task.project_id);
       const body = customStartActivity({ mode: "patches", stageCount: compiled.stages.length, reason: custom.reason, templateName: template?.name });
       const applied = applyWorkflowPatch(this.store, task.id, ops, { kind: actorType, name: actor.name }, { activityBody: body, activityKind: "workflow_customized" });
       this.store.tasks.updateTask(task.id, { template_id: null, updated_at: stamp });
@@ -468,11 +485,15 @@ export class WorkflowEngine {
       primeAndFollowRunning: (cid, agent, runId, follow = true) => { this.flows.observationsCommit.primeAttachedAgent(cid, agent, 0); if (follow) this.flows.observationsCommit.followCreated(runId); else this.flows.observationsCommit.verifyAttachedWaiting(runId); },
       advanceAfterDeliveryInTx: (t, r, s, a, sum, na, now) => this.flows.delivery.advanceAfterDeliveryInTx(t, r, s, a, sum, na, now),
       settleDelivery: (settlement) => this.flows.delivery.settleDelivery(settlement),
+      eligibility: () => this.hosts.eligibility(),
+      scheduleSlotDrain: () => {
+        if (!this.stopped) this.track(this.flows.scheduling.drainWaitingSlots(undefined, { deferRemote: true }));
+      },
       updateAgentLabels: (cid, aid, labels, gen) => this.bridge.updateAgentLabels(cid, aid, labels, gen),
     };
   }
 
-  async deliverStage(taskId: string, stageRunId: string, actor: WorkflowActor, input: { summary: string; nextAction?: string; expectedRunId?: string | null; responseFinished?: Promise<boolean>; onDeliveredInTx?: (ctx: { task: TaskRow; run: StageRunRow; stage: import("../../store/workflow.js").TaskStageRow; now: string }) => void }): Promise<void> {
+  async deliverStage(taskId: string, stageRunId: string, actor: WorkflowActor, input: { summary: string; nextAction?: string; expectedRunId?: string | null; responseFinished?: Promise<boolean>; batchSeq?: number; onDeliveredInTx?: (ctx: { task: TaskRow; run: StageRunRow; stage: import("../../store/workflow.js").TaskStageRow; now: string }) => void }): Promise<void> {
     const task = requireTask(this.store, taskId);
     assertTaskNotClosed(task);
     const run = this.store.runs.getStageRun(stageRunId);
@@ -499,7 +520,7 @@ export class WorkflowEngine {
       return;
     }
     const advance = stage.kind === "delay" ? Boolean(next) : stage.auto_advance === 1 || passesHumanGate;
-    const follow = this.flows.delivery.commit(task, run, stage, next ?? null, advance, actor, input.summary.trim(), input.nextAction ?? "", { expectedRunId: input.expectedRunId, onDeliveredInTx: input.onDeliveredInTx });
+    const follow = this.flows.delivery.commit(task, run, stage, next ?? null, advance, actor, input.summary.trim(), input.nextAction ?? "", { expectedRunId: input.expectedRunId, batchSeq: input.batchSeq, onDeliveredInTx: input.onDeliveredInTx });
     this.flows.delivery.settle(follow, input.responseFinished);
   }
 
@@ -560,7 +581,7 @@ export class WorkflowEngine {
     if (stage.status === "delivered" && next) {
       if (actor.kind === "agent") requirePermissionSet(actor.tokenPermissions, "workflow:approve_human");
       if (next.status === "pending" && task.current_stage_id === stage.id) {
-        await this.flows.scheduling.enterStage(taskId, next.id, actor, { nextAction: input.nextAction ?? "", deferRemote: true });
+        await this.flows.scheduling.enterStage(taskId, next.id, actor, { nextAction: input.nextAction ?? "", deferRemote: true, isContinuation: true });
         this.track(this.flushReadyWaits());
       }
       return;
@@ -579,6 +600,8 @@ export class WorkflowEngine {
 
   async reconcileAfterConnect(): Promise<void> {
     this.store.transaction(() => this.store.workflow.refreshStageWaitStates(this.stamp()));
+    await this.flows.resourceResume.recoverSendingResumesOnStartup();
+    if (this.stopped) return;
     for (const run of this.store.runs.listStageRunsByStatus(["starting", "running"])) {
       if (this.stopped) return;
       if (this.flows.observationsCommit.isTracked(run.id)) continue;
@@ -595,16 +618,11 @@ export class WorkflowEngine {
       try {
         await this.flows.scheduling.wake(task.id);
       } catch (error: unknown) {
-        // 结单已经落库。启动恢复不是那次调用栈，一张下游拒绝结单不能让 start() 拒绝，也不能停掉其余下游和随后的槽位清理。
         const detail = error instanceof HttpError ? `${error.status} ${error.code}` : error instanceof Error ? error.name : "error";
         console.error("[folio] wake", detail);
       }
     }
-    const slotProjects = new Set(this.store.tasks.listTasksByWorkflowState("waiting_slot").map((task) => task.project_id));
-    for (const projectId of slotProjects) {
-      if (this.stopped) return;
-      await this.flows.scheduling.drainWaitingSlots(projectId);
-    }
+    if (!this.stopped) await this.flows.scheduling.drainWaitingSlots();
     if (this.stopped) return;
     await this.flushReadyWaits();
     reconcileAllInboxNotifications(this.store, this.stamp());
@@ -656,33 +674,31 @@ export class WorkflowEngine {
     return this.flows.content.updateTaskContentByRun(actor, body);
   }
 
-  briefDecisionFlows(): { delivery: DeliveryCommit; rejections: Rejections; stamp: () => string } { return { delivery: this.flows.delivery, rejections: this.flows.rejections, stamp: () => this.stamp() }; }
-
-  async evaluateBlockedDependents(sourceTaskId: string): Promise<void> {
-    return this.flows.scheduling.evaluateBlockedDependents(sourceTaskId);
-  }
-
+  briefDecisionFlows(): { delivery: DeliveryCommit; rejections: Rejections; resourceResume: ResourceResumeFlow; stamp: () => string } { return { delivery: this.flows.delivery, rejections: this.flows.rejections, resourceResume: this.flows.resourceResume, stamp: () => this.stamp() }; }
+  slotWaitEligibility() { return this.hosts.eligibility(); }
+  reconcileUnknownResume(taskId: string, actorName: string, body: Record<string, unknown>) { return this.flows.resourceResume.reconcileUnknown(taskId, actorName, body); }
+  evaluateBlockedDependents(sourceTaskId: string): Promise<void> { return this.flows.scheduling.evaluateBlockedDependents(sourceTaskId); }
   dependentTaskIds(sourceTaskId: string): string[] { return this.flows.scheduling.dependentTaskIds(sourceTaskId); }
-  async wakeTasks(taskIds: string[], options?: { deferRemote?: boolean }): Promise<void> { return this.flows.scheduling.wakeTasks(taskIds, options); }
-  async drainWaitingSlots(projectId: string, options?: { deferRemote?: boolean }): Promise<void> { return this.flows.scheduling.drainWaitingSlots(projectId, options); }
-
+  wakeTasks(taskIds: string[], options?: { deferRemote?: boolean }): Promise<void> { return this.flows.scheduling.wakeTasks(taskIds, options); }
+  drainWaitingSlots(projectId?: string, options?: { deferRemote?: boolean }): Promise<void> { return this.flows.scheduling.drainWaitingSlots(projectId, options); }
   settleAcceptedTask(taskId: string, projectId: string): void {
-    this.track((async () => {
-      if (this.stopped) return;
-      await this.flows.scheduling.evaluateBlockedDependents(taskId);
-      if (this.stopped) return;
-      await this.flushReadyWaits();
-      if (this.stopped) return;
-      await this.flows.scheduling.drainWaitingSlots(projectId);
-    })());
+    this.track(this.wakeUnlockedAndDrain(taskId, projectId));
   }
+  noteSchedulingChanged(): Promise<void> { return this.flows.scheduling.noteSchedulingChanged(); }
+  noteProjectMove(taskId: string, fromProjectId: string, toProjectId: string): Promise<void> { return this.flows.scheduling.noteProjectMove(taskId, fromProjectId, toProjectId); }
 
-  async noteConcurrency(projectId: string, before: number, after: number): Promise<void> {
-    return this.flows.scheduling.noteConcurrency(projectId, before, after);
-  }
-
-  async noteProjectMove(taskId: string, fromProjectId: string, toProjectId: string): Promise<void> {
-    return this.flows.scheduling.noteProjectMove(taskId, fromProjectId, toProjectId);
+  private async wakeUnlockedAndDrain(sourceTaskId: string, projectId: string, options?: { batchSeq?: number; deferRemote?: boolean }): Promise<void> {
+    if (this.stopped) return;
+    const dependents = this.flows.scheduling.dependentTaskIds(sourceTaskId);
+    const ready = this.readyTaskIds.splice(0);
+    const combined = [...new Set([...dependents, ...ready])];
+    if (combined.length > 0) {
+      await this.flows.scheduling.wakeTasks(combined, { ...options, flushWaits: true });
+    }
+    if (this.stopped) return;
+    await this.flushReadyWaits(options?.deferRemote ? { deferRemote: true } : undefined);
+    if (this.stopped) return;
+    await this.flows.scheduling.drainWaitingSlots(projectId, options?.deferRemote ? { deferRemote: true } : undefined);
   }
 
   private async flushReadyWaits(options?: { deferRemote?: boolean }): Promise<void> {
@@ -698,17 +714,9 @@ export class WorkflowEngine {
     this.bridge.track(work);
   }
 
-  private turnGenerationOf(runId: string): number {
-    return this.turnGeneration.get(runId) ?? 0;
-  }
-
-  private advanceTurnGeneration(runId: string): void {
-    this.turnGeneration.set(runId, this.turnGenerationOf(runId) + 1);
-  }
-
-  private reportReconcile(error: unknown): void {
-    console.error("[folio] workflow reconcile", error instanceof Error ? error.name : "error");
-  }
+  private turnGenerationOf(runId: string): number { return this.turnGeneration.get(runId) ?? 0; }
+  private advanceTurnGeneration(runId: string): void { this.turnGeneration.set(runId, this.turnGenerationOf(runId) + 1); }
+  private reportReconcile(error: unknown): void { console.error("[folio] workflow reconcile", error instanceof Error ? error.name : "error"); }
 
   private runIsCurrent(runId: string, status: StageRunRow["status"], candidateIndex: number): boolean {
     const run = this.store.runs.getStageRun(runId);
@@ -720,12 +728,12 @@ export class WorkflowEngine {
     if (this.turnGenerationOf(runId) !== generation) return false;
     const run = this.store.runs.getStageRun(runId);
     if (!run || run.auto_reject_parked === 1 || run.status !== status || run.candidate_index !== candidateIndex) return false;
-    const task = this.store.tasks.getTask(run.task_id);
-    return task?.current_run_id === run.id;
+    return this.store.tasks.getTask(run.task_id)?.current_run_id === run.id;
   }
 
   private forgetRun(runId: string): void {
     this.flows.observationsCommit.forgetRun(runId);
+    this.flows.resourceResume.clearDeferredConflict(runId);
     this.observations.forget(runId);
     this.deferredTokens.delete(runId);
     this.missingStartProbes.delete(runId);
@@ -735,25 +743,16 @@ export class WorkflowEngine {
   private exclusive<T>(runId: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.chains.get(runId) ?? Promise.resolve();
     const next = prev.then(fn, fn);
-    const settled = next.then(
-      () => undefined,
-      () => undefined,
-    );
+    const settled = next.then(() => undefined, () => undefined);
     this.chains.set(runId, settled);
-    void settled.then(() => {
-      if (this.chains.get(runId) === settled) this.chains.delete(runId);
-    });
+    void settled.then(() => { if (this.chains.get(runId) === settled) this.chains.delete(runId); });
     return next;
   }
 
   private async withLaunchLock<T>(runId: string, fn: () => Promise<T>): Promise<T | undefined> {
     if (this.launching.has(runId)) return undefined;
     this.launching.add(runId);
-    try {
-      return await fn();
-    } finally {
-      this.launching.delete(runId);
-    }
+    try { return await fn(); } finally { this.launching.delete(runId); }
   }
 
   private async reconcileRun(runId: string): Promise<void> {

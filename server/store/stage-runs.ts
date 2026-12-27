@@ -70,6 +70,7 @@ export type StageRunRow = {
   role_version?: number | null;
   role_prompt_hash?: string | null;
   role_prompt_delivery?: RolePromptDelivery | null;
+  resource_resume_json?: string | null;
 };
 
 export function taskBodyHash(task: { description: string; acceptance_criteria: string }): string {
@@ -443,6 +444,7 @@ export class StageRunsStore {
         | "role_version"
         | "role_prompt_hash"
         | "role_prompt_delivery"
+        | "resource_resume_json"
       >
     > & { updated_at: string },
   ): void {
@@ -470,6 +472,17 @@ export class StageRunsStore {
       next.paseo_unreachable_at = null;
       next.paseo_unreachable_reason = null;
     }
+    if (
+      next.auto_reject_parked === 1
+      || next.status === "delivered"
+      || next.status === "rejected"
+      || next.status === "error"
+      || next.status === "canceled"
+      || next.status === "waiting_human"
+      || next.status === "waiting_timer"
+    ) {
+      next.resource_resume_json = null;
+    }
     if (next.status === "delivered" || next.status === "rejected" || next.status === "error" || next.status === "canceled") {
       next.outage_delivery_blocked_at = null;
     }
@@ -488,7 +501,7 @@ export class StageRunsStore {
          paseo_workspace_id = ?, paseo_endpoint_generation = ?, delivery_summary = ?, delivered_by = ?, last_message = ?, error = ?, started_at = ?, active_running_since = ?, finished_at = ?, updated_at = ?,
          auto_reject_parked = ?, paseo_unreachable_at = ?, paseo_unreachable_reason = ?, outage_delivery_blocked_at = ?, runtime_interrupted_json = ?, interrupted_resume_count = ?, interrupted_resume_snapshot_at = ?, workspace_created_by_folio = ?, workspace_creation_nonce = ?, workspace_creation_cwd = ?, workspace_restore_suggested = ?, paseo_session_failure = ?, paseo_runtime_collected = ?,
          usage_json = ?, timeout_escalated_at = ?, timeout_snoozed_until = ?, timeout_escalation_count = ?, timeout_source = ?, timeout_effective_seconds = ?,
-         role_id = ?, role_name = ?, role_version = ?, role_prompt_hash = ?, role_prompt_delivery = ? WHERE id = ?`,
+         role_id = ?, role_name = ?, role_version = ?, role_prompt_hash = ?, role_prompt_delivery = ?, resource_resume_json = ? WHERE id = ?`,
       )
       .run(
         next.status,
@@ -541,6 +554,7 @@ export class StageRunsStore {
         next.role_version ?? null,
         next.role_prompt_hash ?? null,
         next.role_prompt_delivery ?? null,
+        next.resource_resume_json ?? null,
         id,
       );
     this.noteTaskChange?.(current.task_id);
@@ -664,86 +678,5 @@ export class StageRunsStore {
     return this.db.prepare(`SELECT
       (SELECT COUNT(*) FROM comments WHERE task_id = ?) AS commentsTotal,
       (SELECT COUNT(*) FROM stage_runs WHERE task_id = ?) AS runsTotal`).get(taskId, taskId) as { commentsTotal: number; runsTotal: number };
-  }
-
-  countRunningTasks(projectId: string, exceptTaskId?: string): number {
-    const row = this.db
-      .prepare(
-        `SELECT COUNT(*) AS n FROM tasks t
-         LEFT JOIN stage_runs r ON r.id = t.current_run_id
-         WHERE t.project_id = ?
-           AND (
-             t.workflow_state = 'running'
-             OR (
-               t.workflow_state = 'blocked'
-               AND r.id IS NOT NULL
-               AND r.status IN ('starting', 'running')
-             )
-           )
-           AND NOT (
-             r.id IS NOT NULL
-             AND r.status = 'starting'
-             AND r.paseo_agent_id IS NULL
-             AND r.unreconciled_nonce IS NOT NULL
-             AND r.spawn_nonce IS NOT NULL
-             AND r.unreconciled_nonce = r.spawn_nonce
-           )${exceptTaskId ? " AND t.id <> ?" : ""}`,
-      )
-      .get(...(exceptTaskId ? [projectId, exceptTaskId] : [projectId])) as { n: number };
-    return row.n;
-  }
-
-  /**
-   * Tasks currently occupying a stage concurrency bucket.
-   * Matches countRunningTasks for active runs, and also keeps explicit concurrencyKey
-   * buckets locked while a run is parked in awaiting_delivery (excluding auto_reject_parked).
-   */
-  listStageSlotOccupants(projectId: string, exceptTaskId?: string): Array<{
-    task_id: string;
-    stage_id: string;
-    source_stage_id: string | null;
-    kind: StageKind;
-    max_concurrency: number | null;
-    concurrency_key: string | null;
-  }> {
-    return this.db.prepare(
-      `SELECT t.id AS task_id, s.id AS stage_id, s.source_stage_id, s.kind, s.max_concurrency, s.concurrency_key
-       FROM tasks t
-       JOIN task_stages s ON s.id = t.current_stage_id
-       LEFT JOIN stage_runs r ON r.id = t.current_run_id
-       WHERE t.project_id = ?
-         AND (
-           t.workflow_state = 'running'
-           OR (
-             t.workflow_state = 'blocked'
-             AND r.id IS NOT NULL
-             AND r.status IN ('starting', 'running')
-           )
-           OR (
-             t.workflow_state = 'awaiting_delivery'
-             AND s.kind = 'agent'
-             AND s.concurrency_key IS NOT NULL
-             AND trim(s.concurrency_key) <> ''
-             AND r.id IS NOT NULL
-             AND r.status = 'awaiting_delivery'
-             AND COALESCE(r.auto_reject_parked, 0) = 0
-           )
-         )
-         AND NOT (
-           r.id IS NOT NULL
-           AND r.status = 'starting'
-           AND r.paseo_agent_id IS NULL
-           AND r.unreconciled_nonce IS NOT NULL
-           AND r.spawn_nonce IS NOT NULL
-           AND r.unreconciled_nonce = r.spawn_nonce
-         )${exceptTaskId ? " AND t.id <> ?" : ""}`,
-    ).all(...(exceptTaskId ? [projectId, exceptTaskId] : [projectId])) as Array<{
-      task_id: string;
-      stage_id: string;
-      source_stage_id: string | null;
-      kind: StageKind;
-      max_concurrency: number | null;
-      concurrency_key: string | null;
-    }>;
   }
 }

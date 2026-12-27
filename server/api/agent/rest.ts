@@ -36,7 +36,7 @@ import { mountAgentInsightsRoutes, parseAgentProjectsIncludeArchived } from "./i
 import { mountAgentReviewBriefRoutes, presentAgentTaskDetailExtensions } from "./review-brief-routes.js";
 import { mountAgentRoleRoutes } from "./roles-routes.js";
 import { mountModelSwitchRoutes } from "../shared/model-switch.js";
-import { readSchedulingSettings, saveSchedulingSettings } from "../../scheduling-settings.js";
+import { presentSchedulingSettings, saveSchedulingSettings } from "../../scheduling-settings.js";
 import { declareFromAgent, eventStreamResponse, listEvents, readEventFilter, readEventStreamFilter, workflowActorFromAgent } from "../../task-event-http.js";
 import { responseFinished } from "../../response-finished.js";
 import { assertStageRunCurrent } from "../../domain/stage-run-guard.js";
@@ -63,6 +63,7 @@ import { explainedToHttpError, readExplained } from "../../paseo/explain.js";
 import { readJsonObject } from "../../http-body.js";
 import { mountEventRoutes, type EventApiOptions } from "../shared/events.js";
 import { buildInbox } from "../../domain/inbox.js";
+import { rejectRetiredResourceFields } from "../../domain/resource-pools/settings.js";
 import { buildChecklist, listEvidence } from "../../domain/acceptance.js";
 import { assertTaskNotClosed } from "../../domain/task-closure.js";
 import { migrateTaskTemplate, previewTaskTemplateMigration } from "../../domain/template-migration.js";
@@ -144,13 +145,14 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const actor = actorOf(c);
     const taskId = c.req.param("id");
     assertSetupProposalActor(opts.store, actor, taskId);
+    const redactResources = !(actor.kind === "agent" && actor.permissionSet.has("config:read"));
     return c.json(setupContext(opts.store, taskId, (connectionId) => {
       try {
         return opts.bridge.viewOne(connectionId).connection;
       } catch {
         return "unknown";
       }
-    }));
+    }, { redactResources }));
   });
 
   app.post("/api/agent/v1/tasks/:id/setup-proposal", async (c) => {
@@ -162,8 +164,10 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
       type: "agent",
       name: actor.name,
       stageRunId: actor.kind === "run" ? actor.stageRunId : null,
+      ...(actor.kind === "agent" ? { permissions: actor.permissionSet } : {}),
     }, [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()]);
-    return c.json({ setupProposal: presentSetupProposal(opts.store, row) }, 201);
+    const redactResources = !(actor.kind === "agent" && actor.permissionSet.has("config:read"));
+    return c.json({ setupProposal: presentSetupProposal(opts.store, row, { redactResources }) }, 201);
   });
 
   app.post("/api/agent/v1/setup-task", async (c) => {
@@ -499,14 +503,18 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   });
 
   app.get("/api/agent/v1/settings/scheduling", (c) => {
-    requireAdmin(c);
-    return c.json(readSchedulingSettings(opts.store));
+    requireAdmin(c, "forbidden");
+    return c.json(presentSchedulingSettings(opts.store));
   });
 
   app.patch("/api/agent/v1/settings/scheduling", async (c) => {
-    requireAdmin(c);
-    const body = await readJson(c);
-    return c.json(saveSchedulingSettings(opts.store, body, new Date().toISOString()));
+    const actor = requireAdmin(c, "forbidden");
+    saveSchedulingSettings(opts.store, await readJson(c), new Date().toISOString(), {
+      canReadTemplates: actor.permissionSet.has("config:read"),
+      canReadTasks: actor.permissionSet.has("tasks:read"),
+    });
+    await opts.engine.noteSchedulingChanged();
+    return c.json(presentSchedulingSettings(opts.store));
   });
 
   app.get("/api/agent/v1/templates", (c) => {
@@ -606,7 +614,8 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     if (actor.kind !== "run") requireAdmin(c, "forbidden");
     const result = patchTaskForActor(opts.store, actor, c.req.param("id"), await readJson(c));
     await opts.engine.drainWaitingSlots(result.task.project_id);
-    return c.json({ task: presentTask(result.task), stages: presentTaskStages(opts.store, result.stages) });
+    const redactResources = !(actor.kind === "agent" && actor.permissionSet.has("config:read"));
+    return c.json({ task: presentTask(result.task), stages: presentTaskStages(opts.store, result.stages, { redactResources }) });
   });
 
   app.post("/api/agent/v1/tasks/:id/close", async (c) => {
@@ -622,9 +631,10 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   app.post("/api/agent/v1/tasks/:id/template-migration", async (c) => {
     const actor = requireAdmin(c, "forbidden");
     const body = await readJson(c);
+    rejectRetiredResourceFields(body);
     const result = migrateTaskTemplate(opts.store, c.req.param("id"), body.planToken, { kind: "agent", name: actor.name, permissions: actor.permissionSet }, body.scope);
     await opts.engine.drainWaitingSlots(result.task.project_id);
-    return c.json({ task: presentTask(result.task), stages: presentTaskStages(opts.store, result.stages) });
+    return c.json({ task: presentTask(result.task), stages: presentTaskStages(opts.store, result.stages, { redactResources: !actor.permissionSet.has("config:read") }) });
   });
 
   app.post("/api/agent/v1/tasks/:id/stages/:stageId/approve", async (c) => {
@@ -746,6 +756,7 @@ function taskDetail(opts: AgentApiOptions, id: string, actor: FolioActor) {
   const currentStage = stages.find((stage) => stage.id === task.current_stage_id) ?? null;
   const linkRows = store.tasks.listTaskLinks(id);
   const roleNames = store.roles.listRoleNamesByIds([...stages, ...archivedStages].map((stage) => stage.role_id));
+  const redactResources = !(actor.kind === "agent" && actor.permissionSet.has("config:read"));
   return {
     task: presentTask(task),
     ...presentAgentTaskDetailExtensions(opts, task, stages, currentStage, currentRun, actor),
@@ -756,8 +767,8 @@ function taskDetail(opts: AgentApiOptions, id: string, actor: FolioActor) {
     activity: store.collaboration.listActivity(id).filter(isPublicActivity).map(presentActivity),
     associations: store.tasks.listAssociations(id).map(presentAssociation),
     dispatches: store.tasks.listDispatches(id).map(presentDispatch),
-    stages: stages.map((stage) => presentTaskStage(stage, roleNames)),
-    archivedStages: archivedStages.map((stage) => presentTaskStage(stage, roleNames)),
+    stages: stages.map((stage) => presentTaskStage(stage, roleNames, { redactResources })),
+    archivedStages: archivedStages.map((stage) => presentTaskStage(stage, roleNames, { redactResources })),
     runs: runs.map(presentStageRun),
     comments: store.collaboration.listComments(id).map(presentComment),
     attachments: store.collaboration.listAttachments(id).map(presentAttachment),
@@ -767,30 +778,12 @@ function taskDetail(opts: AgentApiOptions, id: string, actor: FolioActor) {
 }
 
 function record(store: FolioStore, taskId: string, actor: FolioActor, kind: string, body: string): void {
-  store.collaboration.insertActivity({
-    id: newId("act"),
-    task_id: taskId,
-    actor_type: "agent",
-    actor_name: actor.name,
-    kind,
-    body,
-    created_at: new Date().toISOString(),
-  });
+  store.collaboration.insertActivity({ id: newId("act"), task_id: taskId, actor_type: "agent", actor_name: actor.name, kind, body, created_at: new Date().toISOString() });
 }
-
-function readJson(c: { req: { raw: Request } }): Promise<Record<string, unknown>> {
-  return readJsonObject(c.req.raw, MAX_JSON_BYTES);
-}
-
-function recheckRun(store: FolioStore, actor: FolioActor): void {
-  if (actor.kind !== "run") return;
-  assertStageRunCurrent(store, actor.taskId, actor.stageRunId, actor.tokenId);
-}
-
+function readJson(c: { req: { raw: Request } }): Promise<Record<string, unknown>> { return readJsonObject(c.req.raw, MAX_JSON_BYTES); }
+function recheckRun(store: FolioStore, actor: FolioActor): void { if (actor.kind === "run") assertStageRunCurrent(store, actor.taskId, actor.stageRunId, actor.tokenId); }
 async function readLoose(c: { req: { raw: Request } }): Promise<Record<string, unknown>> {
-  try {
-    return await readJsonObject(c.req.raw, MAX_JSON_BYTES);
-  } catch (error) {
+  try { return await readJsonObject(c.req.raw, MAX_JSON_BYTES); } catch (error) {
     if (error instanceof HttpError && error.status === 413) throw error;
     return {};
   }

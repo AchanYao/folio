@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { RoleDto } from "@shared/dto/role";
+import type { ProjectDto } from "@shared/dto/task";
 import type { TemplateTaskMigrationPlan, WorkflowTemplateDto } from "@shared/dto/workflow";
+import { DEFAULT_HOST_WEIGHT, type ResourcePoolDto, type SchedulingSettingsDto } from "@shared/resource-pools";
 import { analyzeTemplatePrompts, type TemplatePromptCheck } from "@shared/template-prompt-lint";
 import type { TemplateImportPreview, TemplateImportRoleMatch } from "@shared/template-share";
 import { rejectHardLimit } from "@shared/reject-policy";
@@ -21,10 +23,13 @@ import { PromptCheckPanel } from "./templates/prompt-check-panel";
 import { TemplateForm } from "./templates/template-form";
 import { ARCHIVE_OPTIONS, type EditorState } from "./templates/types";
 
-export function Templates({ connections, onChanged }: { connections: ConnectionDto[]; onChanged?: (deletedTemplateId?: string) => void }) {
+export function Templates({ connections, projects = [], onChanged }: { connections: ConnectionDto[]; projects?: ProjectDto[]; onChanged?: (deletedTemplateId?: string) => void }) {
   const language = useLanguage(), t = useTranslator();
   const [templates, setTemplates] = useState<WorkflowTemplateDto[]>([]);
   const [roles, setRoles] = useState<RoleDto[]>([]);
+  const [resourcePools, setResourcePools] = useState<ResourcePoolDto[]>([]);
+  const [resourcePoolsLoaded, setResourcePoolsLoaded] = useState(false);
+  const [resourcePoolsError, setResourcePoolsError] = useState<DisplayText | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = templates.find((item) => item.id === selectedId) ?? templates[0];
   const [editor, setEditor] = useState<EditorState | null>(null);
@@ -92,6 +97,16 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
     api.request<{ roles: RoleDto[] }>("/api/roles")
       .then((payload) => { if (Array.isArray(payload.roles)) setRoles(payload.roles); })
       .catch(() => undefined);
+    api.request<SchedulingSettingsDto>("/api/settings/scheduling")
+      .then((payload) => {
+        if (Array.isArray(payload.resourcePools)) setResourcePools(payload.resourcePools);
+        setResourcePoolsLoaded(true);
+        setResourcePoolsError(null);
+      })
+      .catch((err: unknown) => {
+        setResourcePoolsLoaded(false);
+        setResourcePoolsError(errorText(err));
+      });
   }, [load]);
 
   useEffect(() => {
@@ -232,6 +247,10 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
               templates={templates}
               connections={connections}
               roles={roles}
+              projects={projects}
+              resourcePools={resourcePools}
+              resourcePoolsLoaded={resourcePoolsLoaded}
+              resourcePoolsError={resourcePoolsError}
               busy={busy}
               duplicateName={templates.some((item) => item.name === editor.name.trim())}
               reviewHeading={reviewHeading}
@@ -349,9 +368,16 @@ export function Templates({ connections, onChanged }: { connections: ConnectionD
               <div className="plain-row" key={stage.id}>
                 <strong>{stage.position + 1}. {stage.name}</strong>
                 <span className="tiny">
-                  {stage.kind === "agent" && stage.roleId
-                    ? `${stageKindLabel(stage.kind, language)} · ${t("stageRoleMeta", stage.roleName || t("roleDeletedLabel"))}`
-                    : stageKindLabel(stage.kind, language)}
+                  {[
+                    stageKindLabel(stage.kind, language),
+                    stage.kind === "agent" && stage.roleId ? t("stageRoleMeta", stage.roleName || t("roleDeletedLabel")) : null,
+                    stage.kind === "agent" && stage.hostWeight != null && stage.hostWeight !== DEFAULT_HOST_WEIGHT
+                      ? t("templateStageWeightTag", stage.hostWeight)
+                      : null,
+                    stage.kind === "agent" && stage.resourceClaims.length > 0
+                      ? t("templateStageClaimsTag", stage.resourceClaims.length)
+                      : null,
+                  ].filter(Boolean).join(" · ")}
                 </span>
               </div>
             ))}

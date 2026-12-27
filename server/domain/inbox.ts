@@ -1,4 +1,5 @@
 import { rejectHardLimit } from "@shared/reject-policy.js";
+import { parseResourceResumeJson } from "@shared/resource-pools.js";
 import type { FolioLanguage } from "@shared/dto/common.js";
 import type { InboxItemDto, InboxRejectRiskDto, InboxWaitingActorDto } from "@shared/dto/inbox.js";
 import { TASK_PRIORITY_RANK } from "@shared/dto/task.js";
@@ -37,6 +38,10 @@ const AWAITING_DELIVERY_DETAIL: LocalizedDetail = {
 const REVIEW_BRIEF_PENDING_DETAIL: LocalizedDetail = {
   "zh-CN": "已提交待审决策简报，等待人工审阅并拍板。",
   en: "A structured review brief has been submitted and awaits human decision.",
+};
+const RESOURCE_RESUME_UNKNOWN_DETAIL: LocalizedDetail = {
+  "zh-CN": "自动恢复指令已发出但未收到宿主确认，已保留运行预占与阶段交付名额，未自动重发。请前往 Paseo 核对后在任务详情中人工确认。",
+  en: "An automatic resume command was sent without host confirmation. Folio kept the run reservation and stage locks without resending. Verify the session in Paseo and reconcile in Task Detail.",
 };
 const RUNTIME_INTERRUPTED_DETAIL: LocalizedDetail = {
   "zh-CN": "运行中回合被宿主机重启或进程回收打断，未自动续跑。可在 Paseo 继续对话，或在 Folio 里通过或打回。",
@@ -341,6 +346,17 @@ function evaluateTaskInboxWithLookup(
     && task.workflow_state === "awaiting_delivery"
     && currentRun?.status === "awaiting_delivery"
     && currentRun.runtime_interrupted_json != null;
+  const parsedResume = currentRun?.resource_resume_json ? parseResourceResumeJson(currentRun.resource_resume_json) : { ok: true as const, resume: null };
+  const activeResume = parsedResume.ok ? parsedResume.resume : null;
+  if (currentRun && (currentRun.status === "starting" || currentRun.status === "running" || currentRun.status === "awaiting_delivery") && activeResume?.phase === "unknown") {
+    candidates.push(item(
+      task,
+      "needs_check",
+      RESOURCE_RESUME_UNKNOWN_DETAIL,
+      `needs_check|resume:${currentRun.id}:${activeResume.messageId}`,
+    ));
+  }
+  const suppressPlainAwaitingDelivery = activeResume != null && (activeResume.phase === "queued" || activeResume.phase === "sending" || activeResume.phase === "unknown");
   const pendingBrief = lookup.getPendingBrief(task.id, task.current_stage_id);
   if (executionError) {
     candidates.push(item(task, "execution_error", {
@@ -353,13 +369,14 @@ function evaluateTaskInboxWithLookup(
       "zh-CN": runtimeInterruptedText(info, "zh-CN", true),
       en: runtimeInterruptedText(info, "en", true),
     } : RUNTIME_INTERRUPTED_DETAIL, `runtime_interrupted|${currentRun.id}`));
-  } else if (task.workflow_state === "awaiting_delivery" && !pendingBrief) {
+  } else if (task.workflow_state === "awaiting_delivery" && !pendingBrief && !suppressPlainAwaitingDelivery) {
     candidates.push(item(task, "awaiting_delivery", AWAITING_DELIVERY_DETAIL, `awaiting_delivery|${currentRun?.id ?? "none"}`));
   }
   const legacyAgentIdle = currentRun?.kind === "agent"
     && currentRun.status === "waiting_human"
     && currentRun.auto_reject_parked !== 1
-    && !pendingBrief;
+    && !pendingBrief
+    && !suppressPlainAwaitingDelivery;
   if (legacyAgentIdle) {
     candidates.push(item(task, "awaiting_delivery", AWAITING_DELIVERY_DETAIL, `awaiting_delivery|${currentRun.id}`));
   }
@@ -381,8 +398,14 @@ function evaluateTaskInboxWithLookup(
       en: "The workflow is waiting at a human stage. Approve or send back in Folio.",
     }, reviewCycleKey));
   }
+  const activeCreateRetry = (() => {
+    if (!currentRun?.resource_resume_json) return false;
+    const parsed = parseResourceResumeJson(currentRun.resource_resume_json);
+    return Boolean(parsed.ok && parsed.resume?.kind === "create_retry" && (parsed.resume.phase === "queued" || parsed.resume.phase === "sending"));
+  })();
   if (
     task.workflow_state !== "waiting_slot"
+    && !activeCreateRetry
     && currentRun?.status === "starting"
     && currentRun.unreconciled_nonce != null
     && currentRun.unreconciled_nonce === currentRun.spawn_nonce
@@ -608,7 +631,13 @@ function waitingStart(
       return earliest;
     }
     case "permission": return dispatch?.updated_at ?? activityAt(["permission"], run?.started_at) ?? runUpdate;
-    case "needs_check": return dispatch?.updated_at ?? activityAt([UNRECONCILED_SPAWN_KIND], run?.started_at) ?? run?.started_at ?? runUpdate;
+    case "needs_check": {
+      const parsed = run?.resource_resume_json ? parseResourceResumeJson(run.resource_resume_json) : { ok: true as const, resume: null };
+      const resumeUnknownAt = parsed.ok && parsed.resume?.phase === "unknown"
+        ? (parsed.resume.unknownSince ?? parsed.resume.updatedAt)
+        : null;
+      return dispatch?.updated_at ?? resumeUnknownAt ?? activityAt([UNRECONCILED_SPAWN_KIND], run?.started_at) ?? run?.started_at ?? runUpdate;
+    }
     case "workflow_failed": return run?.finished_at ?? runUpdate;
     case "execution_error": return activityAt(["execution_error"], run?.started_at) ?? runUpdate;
     case "runtime_interrupted": return activityAt(["runtime_interrupted", "runtime_interrupted_resume_failed"], run?.started_at) ?? runUpdate;

@@ -80,8 +80,8 @@ export function buildDirectRunStageInput(
     allow_agent_edit_future_stages: 0,
     allow_agent_submit_setup_proposal: 0,
     allow_agent_dispatch: 0,
-    max_concurrency: null,
-    concurrency_key: null,
+    host_weight: 1,
+    resource_claims_json: "[]",
   };
 }
 
@@ -146,5 +146,5 @@ export function startDirectRunWorkflow(
   const freshTask = store.tasks.getTask(task.id) ?? task;
   const stage = buildDirectRunStageInput(project, directRunIsolateWorkspace(freshTask, project), candidates);
   store.workflow.insertCustomTaskStages(freshTask.id, [stage], stamp);
-  store.tasks.updateTask(freshTask.id, { template_id: null, updated_at: stamp });
+  store.tasks.updateTask(freshTask.id, { template_id: null, resource_template_id: null, updated_at: stamp });
 }

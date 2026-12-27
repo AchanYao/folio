@@ -4,7 +4,7 @@ import { readStageRuns } from "../server/api/agent/ops.js";
 import { migrateTemplateTasks, planTemplateTaskMigration } from "../server/domain/template-batch-migration.js";
 import type { OpenedFolio } from "../server/open.js";
 import type { TaskTemplateMigrationPreview, WorkflowStageDto } from "../shared/dto/workflow.js";
-import { authed, bindRunToken, bindTaskSnapshot, boot, cleanup, login, withStoredVersion } from "./helpers.js";
+import { authed, bindRunToken, bindTaskSnapshot, boot, cleanup, login, setProjectConcurrencyPool, withStoredVersion } from "./helpers.js";
 
 const opened: (OpenedFolio & { root: string })[] = [];
 const human = { kind: "human_only" as const, autoAdvance: false, promptTemplate: "" };
@@ -706,7 +706,7 @@ describe("tail template migration", () => {
 
   it("invalidates a tail plan when a queued stage with no run is sent back", async () => {
     const f = await open(true);
-    expect((await f.request(`/projects/${f.projectId}`, "PATCH", { maxConcurrency: 1 })).status).toBe(200);
+    setProjectConcurrencyPool(f.store, f.projectId, 1);
     const template = await makeTemplate(f, [agentStage(f, "H"), { ...human, name: "Y" }]);
     const [h, y] = template.stages;
     const holder = await makeTask(f, template.id, "占槽");

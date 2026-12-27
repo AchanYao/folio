@@ -89,7 +89,7 @@ it("keeps project and task reads and writes on the tasks store", () => {
   expect(desk.tasks).toBeInstanceOf(TasksStore);
 
   const project = desk.tasks.ensureDefaultProject();
-  expect(project).toMatchObject({ id: DEFAULT_PROJECT_ID, default_cwd: "", max_concurrency: 0, worktree_enabled: 1 });
+  expect(project).toMatchObject({ id: DEFAULT_PROJECT_ID, default_cwd: "", worktree_enabled: 1 });
   desk.tasks.updateProject(project.id, { name: "改名", summary: "摘要", updated_at: "2026-02-01T00:00:00.000Z" });
   // A second default-project insert must not touch the row a human edited.
   expect(desk.tasks.ensureDefaultProject()).toMatchObject({ name: "改名", summary: "摘要", updated_at: "2026-02-01T00:00:00.000Z" });

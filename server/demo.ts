@@ -296,7 +296,6 @@ export function seedDemoIfEmpty(store: FolioStore): void {
     name: "Folio",
     summary: "把本机各个代理的工作收成可以验收的任务。",
     default_template_id: standard.id,
-    max_concurrency: 2,
     updated_at: now,
   });
   store.settings.setSetting("demo_seeded", "1");

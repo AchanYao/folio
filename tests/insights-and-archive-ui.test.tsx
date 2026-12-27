@@ -27,7 +27,6 @@ function makeProject(overrides: Partial<ProjectDto> & { id: string; name: string
     defaultCwd: "",
     defaultModelCandidates: [],
     defaultPromptTemplate: "",
-    maxConcurrency: 0,
     worktreeBase: null,
     worktreeEnabled: true,
     version: 2,
@@ -347,8 +346,23 @@ describe("Overview archive fold, dropdown filtering, and Insights UI", () => {
     expect(propSelect.value).toBe(archived.id);
     expect([...propSelect.options].find((o) => o.value === archived.id)?.textContent).toContain("（已归档）");
 
-    // Settings folds archived project concurrency limits in a default-collapsed Disclosure
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ schedulingPolicy: "continue_current", version: 0, updatedAt: null }), { status: 200 }));
+    // Settings uses unified resource pools and tags archived projects in per-project partition selectors
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({
+      schedulingPolicy: "continue_current",
+      version: 1,
+      updatedAt: null,
+      resourcePools: [{
+        id: "pool_per_project",
+        name: "项目测试库",
+        scope: "per_project",
+        targetId: null,
+        capacity: 1,
+        release: "run",
+        partitionCapacities: [{ projectId: archived.id, capacity: 2 }],
+      }],
+      poolUsage: [],
+      mergedHostAliases: [],
+    }), { status: 200 }));
     await act(async () => {
       root.render(
         <LanguageProvider>
@@ -363,10 +377,11 @@ describe("Overview archive fold, dropdown filtering, and Insights UI", () => {
       );
     });
     await flush();
-    const settingsDisclosure = container.querySelector<HTMLDetailsElement>(".settings-archived-limits");
-    expect(settingsDisclosure).toBeTruthy();
-    expect(settingsDisclosure?.open).toBe(false);
-    expect(settingsDisclosure?.textContent).toContain("已归档项目（1）");
+    expect(container.querySelector(".settings-archived-limits")).toBeNull();
+    const partitionSelect = container.querySelector<HTMLSelectElement>(".rp-partition-picker select");
+    expect(partitionSelect).toBeTruthy();
+    expect([...(partitionSelect?.options ?? [])].map((option) => option.value)).toEqual([active.id, archived.id]);
+    expect([...(partitionSelect?.options ?? [])].find((option) => option.value === archived.id)?.textContent).toContain("（已归档）");
   });
 
   it("places Insights first in the Manage rail group and renders metrics, truncation notice, drill-down, and empty state", async () => {

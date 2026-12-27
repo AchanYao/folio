@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { effectiveHostWeight } from "@shared/resource-pools.js";
 import type { TokenPermission } from "@shared/token-permissions.js";
 import type { FolioLanguage } from "@shared/dto/common.js";
 import type { MigrationStage, TaskTemplateMigrationPreview, WorkflowPatchSummary } from "@shared/dto/workflow.js";
@@ -13,6 +14,8 @@ import { assertWorkflowTopologyPermissions, topologyAfterStage } from "../token-
 import { ENGLISH_REQUEST, errorBody } from "../i18n.js";
 import { isTaskClosed } from "./task-closure.js";
 import { reconcileInboxNotificationTasks } from "./inbox-reconcile.js";
+import { assertStageResourceWriteAuthority, isCurrentStageResourcesFrozen } from "./resource-pools/guards.js";
+import { readSchedulingSettings } from "./resource-pools/settings.js";
 import { hasPendingReviewBrief } from "./workflow/rules.js";
 import {
   applyWorkflowPatch, isolationField, partitionTaskStages, plannedStageId, tryCompileWorkflowPatch,
@@ -23,7 +26,7 @@ type Preview = TaskTemplateMigrationPreview;
 type Copy = Record<FolioLanguage, string>;
 const copy = (zh: string, en: string): Copy => ({ "zh-CN": zh, en });
 const COMMON = ["name", "prompt_template", "auto_advance"] as const;
-const AGENT = ["provider", "mode_id", "thinking_option_id", "model_candidates_json", "timeout_seconds", "timeout_escalation", "allow_agent_edit_task", "allow_agent_edit_future_stages", "allow_agent_spawn_tasks", "allow_agent_submit_setup_proposal", "connection_id", "cwd", "isolate_workspace", "max_concurrency", "concurrency_key", "role_id"] as const;
+const AGENT = ["provider", "mode_id", "thinking_option_id", "model_candidates_json", "timeout_seconds", "timeout_escalation", "allow_agent_edit_task", "allow_agent_edit_future_stages", "allow_agent_spawn_tasks", "allow_agent_submit_setup_proposal", "connection_id", "cwd", "isolate_workspace", "host_weight", "resource_claims_json", "role_id"] as const;
 const DELAY = ["delay_seconds", "wait_until", "wait_until_time", "wait_timezone"] as const;
 
 type Skip = { code: string; text: Copy };
@@ -70,11 +73,31 @@ export function migrateTaskTemplate(
         reasons.map((reason) => reason.message).join(" ") || "没有可应用的迁移补丁。", undefined,
         reasons.map((reason) => reason.messageByLanguage?.en ?? reason.message).join(" ") || "There is no migration patch to apply.");
     }
-    if (actor.permissions) {
+    if (actor.permissions || actor.kind === "agent") {
       const beforeStages = store.workflow.listTaskStages(taskId);
       const compiled = tryCompileWorkflowPatch(store, taskId, plan.ops);
       if (compiled.ok) {
-        assertWorkflowTopologyPermissions(actor.permissions, beforeStages, compiled.stages.map(topologyAfterStage));
+        if (actor.permissions) {
+          assertWorkflowTopologyPermissions(actor.permissions, beforeStages, compiled.stages.map(topologyAfterStage));
+        }
+        if (actor.kind === "agent") {
+          assertStageResourceWriteAuthority(
+            store,
+            { kind: "agent", permissions: actor.permissions },
+            { stages: beforeStages, projectId: task.project_id, resourceTemplateId: task.resource_template_id ?? null },
+            {
+              stages: compiled.stages.map((stage) => ({
+                id: stage.id,
+                kind: String(stage.config.kind),
+                host_weight: (stage.config.host_weight as number | null | undefined) ?? null,
+                resource_claims_json: typeof stage.config.resource_claims_json === "string" ? stage.config.resource_claims_json : "[]",
+                allow_agent_dispatch: Number(stage.config.allow_agent_dispatch ?? 0),
+              })),
+              projectId: task.project_id,
+              resourceTemplateId: task.resource_template_id ?? null,
+            },
+          );
+        }
       }
     }
     const migrated = applyWorkflowPatch(store, taskId, plan.ops, actor);
@@ -314,6 +337,17 @@ function buildDraft(
     const reject = mapReject(next, mapped, position, represented, position.get(stage.id) ?? stage.position, warnings);
     if (reject !== stage.default_reject_position) fields.default_reject_position = reject;
     const diff = onlyChanges(stage, fields);
+    if (("host_weight" in diff || "resource_claims_json" in diff) && isCurrentStageResourcesFrozen(store, task, stage.id)) {
+      delete diff.host_weight;
+      delete diff.resource_claims_json;
+      skips.push({
+        code: "resource_claim_active",
+        text: copy(
+          `当前阶段「${stage.name}」已有已准入或未结清的运行，已跳过宿主机权重与资源占用变更。`,
+          `Current stage “${stage.name}” has an admitted or active run, so host weight and resource claim changes were skipped.`,
+        ),
+      });
+    }
     if (stage.status === "delivered" && "name" in diff) {
       delete diff.name;
       warnings.push(copy(`已交付阶段「${stage.name}」的名称保持不变，不会重跑；原交付保留。`, `Delivered stage “${stage.name}” keeps its name and will not run again. The original delivery stays.`));
@@ -336,7 +370,7 @@ function buildDraft(
   for (const stage of zones.delivered) {
     const mapped = ambiguous.has(stage.id) ? undefined : mapping.get(stage.id);
     if (!mapped) warnings.push(copy(`已交付阶段「${stage.name}」在新版中已删除、合并或无法对应，原阶段保持不变。`, `Delivered stage “${stage.name}” was removed, merged, or has no match. The original stage stays.`));
-    else if (mapped.position !== stage.position || mapped.kind !== stage.kind || STAGE_CONFIG_COLUMNS.some((column) => stage[column] !== mapped[column])) {
+    else if (mapped.position !== stage.position || mapped.kind !== stage.kind || STAGE_CONFIG_COLUMNS.some((column) => !stageColumnEqual(stage, column, mapped[column]))) {
       warnings.push(copy(`已交付阶段「${stage.name}」在模板中有变化，不会重跑，原交付保留。`, `Delivered stage “${stage.name}” differs in the template. It will not run again, and the original delivery stays.`));
     }
   }
@@ -432,10 +466,18 @@ function fieldsFrom(stage: WorkflowStageRow, commonOnly: boolean, dropIsolation:
   return fields;
 }
 
+function stageColumnEqual(stage: TaskStageRow, column: (typeof STAGE_CONFIG_COLUMNS)[number], value: unknown): boolean {
+  if (column === "host_weight") {
+    return effectiveHostWeight({ kind: stage.kind, host_weight: stage.host_weight })
+      === effectiveHostWeight({ kind: stage.kind, host_weight: typeof value === "number" ? value : null });
+  }
+  return stage[column] === value;
+}
+
 function onlyChanges(stage: TaskStageRow, fields: StageFieldPatch): StageFieldPatch {
   const diff: StageFieldPatch = {};
   for (const [key, value] of Object.entries(fields) as [keyof StageFieldPatch, StageFieldPatch[keyof StageFieldPatch]][]) {
-    if (stage[key as (typeof STAGE_CONFIG_COLUMNS)[number]] !== value) diff[key] = value as never;
+    if (!stageColumnEqual(stage, key as (typeof STAGE_CONFIG_COLUMNS)[number], value)) diff[key] = value as never;
   }
   return diff;
 }
@@ -546,6 +588,7 @@ function fingerprint(store: FolioStore, task: TaskRow, previous: TaskStageRow[],
     template: [templateId, templateVersion, templateUpdatedAt, next.map((stage) => [stage.id, stage.position, ...STAGE_CONFIG_COLUMNS.map((column) => stage[column])])],
     links: links.map((link) => [link.id, link.unlock_stage_id, link.target_task_id]),
     project: [project?.default_connection_id ?? null, project?.default_cwd ?? null, project?.worktree_enabled ?? null],
+    schedulingVersion: readSchedulingSettings(store).version,
     runs: runs.map((run) => [run.id, run.task_stage_id, run.status, run.unreconciled_nonce, run.paseo_unreachable_at]),
   };
 }

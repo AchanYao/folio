@@ -96,7 +96,7 @@ export class Closure {
         this.deps.host.captureCachedUsage(run);
         store.runs.updateStageRun(run.id, {
           status: "canceled", finished_at: now, updated_at: now, auto_reject_parked: 0,
-          paseo_unreachable_at: null, paseo_unreachable_reason: null, pending_switch_json: null, reuse_baseline_json: null,
+          paseo_unreachable_at: null, paseo_unreachable_reason: null, pending_switch_json: null, reuse_baseline_json: null, resource_resume_json: null,
         });
       }
       store.auth.revokeTaskRunTokens(taskId, now);
@@ -105,7 +105,7 @@ export class Closure {
       const stage = task.current_stage_id ? store.workflow.getActiveTaskStage(task.current_stage_id) : null;
       if (stage?.status === "active") store.workflow.updateTaskStage(stage.id, { status: "skipped", updated_at: now });
       store.tasks.updateTask(taskId, {
-        status: "closed", workflow_state: "closed", current_run_id: null, next_action: "", closed_at: now, closed_by: actor.name, close_reason: reason, updated_at: now,
+        status: "closed", workflow_state: "closed", current_run_id: null, next_action: "", slot_wait_seq: null, slot_continuation: 0, closed_at: now, closed_by: actor.name, close_reason: reason, updated_at: now,
       });
       store.workflow.appendTaskEvent({
         type: "task.closed",

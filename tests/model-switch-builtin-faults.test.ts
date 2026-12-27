@@ -82,7 +82,7 @@ async function start(session: FakeSession, providers: string[]) {
   expect(connection.status).toBe(201);
   const connectionId = ((await connection.json()) as { connection: { id: string } }).connection.id;
   expect((await json(desk, auth, "POST", `/api/connections/${connectionId}/watch`, {})).status).toBe(200);
-  const project = await json(desk, auth, "POST", "/api/projects", { name: "切换", defaultConnectionId: connectionId, defaultCwd: "/work/app", maxConcurrency: 0 });
+  const project = await json(desk, auth, "POST", "/api/projects", { name: "切换", defaultConnectionId: connectionId, defaultCwd: "/work/app" });
   const projectId = ((await project.json()) as { project: { id: string } }).project.id;
   const template = await json(desk, auth, "POST", "/api/templates", {
     name: "切换模板",

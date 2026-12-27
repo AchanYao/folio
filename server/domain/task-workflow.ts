@@ -9,9 +9,11 @@ import type { TaskRow } from "../store/tasks.js";
 import { HttpError, httpError } from "../errors.js";
 import { assertWorkflowTopologyPermissions, topologyAfterStage } from "../token-auth.js";
 import { reconcileInboxNotificationTasks } from "./inbox-reconcile.js";
+import { assertStageResourceWriteAuthority } from "./resource-pools/guards.js";
 import {
   applyWorkflowPatch,
   tryCompileWorkflowPatch,
+  validateWorkflowPatchResources,
   type PatchActor,
   type WorkflowPatchOp,
 } from "./workflow-patch.js";
@@ -96,11 +98,28 @@ export function patchTaskWorkflow(
       assertRunMayPatchFuture(store, task, caller.stageRunId, request.ops);
     }
     const beforeStages = store.workflow.listTaskStages(taskId);
-    const compiled = tryCompileWorkflowPatch(store, taskId, request.ops);
+    const compiled = tryCompileWorkflowPatch(store, taskId, request.ops, { skipResourceDbValidation: true });
     if (!compiled.ok) throw new HttpError(409, compiled.issue.code, compiled.issue.zh, undefined, compiled.issue.en);
     if (caller.kind === "admin" && caller.permissions) {
       assertWorkflowTopologyPermissions(caller.permissions, beforeStages, compiled.stages.map(topologyAfterStage));
     }
+    assertStageResourceWriteAuthority(
+      store,
+      caller.kind === "run" ? { kind: "run" } : { kind: "agent", permissions: caller.permissions },
+      { stages: beforeStages, projectId: task.project_id, resourceTemplateId: task.resource_template_id ?? null },
+      {
+        stages: compiled.stages.map((stage) => ({
+          id: stage.id,
+          kind: String(stage.config.kind),
+          host_weight: (stage.config.host_weight as number | null | undefined) ?? null,
+          resource_claims_json: typeof stage.config.resource_claims_json === "string" ? stage.config.resource_claims_json : "[]",
+          allow_agent_dispatch: Number(stage.config.allow_agent_dispatch ?? 0),
+        })),
+        projectId: task.project_id,
+        resourceTemplateId: task.resource_template_id ?? null,
+      },
+    );
+    validateWorkflowPatchResources(store, request.ops, task.project_id);
     const detached = task.template_id != null;
     const body = patchActivityBody(compiled.summary, request.reason, request.ops, beforeStages, detached);
     const applied = applyWorkflowPatch(store, taskId, request.ops, actor, { activityBody: body, activityKind: "workflow_customized" });
@@ -229,7 +248,13 @@ function changeLines(ops: WorkflowPatchOp[], stages: TaskStageRow[]): string {
   }).join("\n");
 }
 
-const AUDIT_HIDDEN: Record<string, true> = { prompt_template: true, connection_id: true, cwd: true };
+const AUDIT_HIDDEN: Record<string, true> = {
+  prompt_template: true,
+  connection_id: true,
+  cwd: true,
+  host_weight: true,
+  resource_claims_json: true,
+};
 
 function modelClause(value: unknown): string {
   if (typeof value !== "string" || !value || value === "[]") return "";

@@ -8,7 +8,7 @@
 
 | 协作者（均在 `server/domain/workflow/`） | 职责 |
 | --- | --- |
-| `engine-core.ts`, `hosts.ts`, `rules.ts` | 门面原语、宿主装配、状态/权限/唤醒纯规则（`assertCanDeliver`、`humanAcceptanceAction`、`stageLimitOf`） |
+| `engine-core.ts`, `hosts.ts`, `rules.ts` | 门面原语、宿主装配、状态/权限/唤醒纯规则（`assertCanDeliver`、`humanAcceptanceAction`） |
 | `creation.ts`, `creation-binding.ts`, `creation-recovery.ts`, `creation-ledger.ts`, `creation-workspace.ts`, `workspace-placement.ts` | 创建阶段代理、启动身份绑定与提前交付补录、启动对账与目录认领、创建台账、MCP 注入与工作区放置 |
 | `agent-reuse.ts`, `provider-continue.ts` | 复用既有代理、跨 provider 原会话续跑（`intent -> armed -> landed`） |
 | `scheduling.ts`, `timers.ts` | 就绪任务推进、delay 阶段到期 |

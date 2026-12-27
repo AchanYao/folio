@@ -99,6 +99,7 @@ export class CreationBindingFlow {
         paseo_agent_id: agentId,
         paseo_agent_title: title,
         unreconciled_nonce: null,
+        resource_resume_json: null,
         ...binding,
         provider: switchPlan?.targetProvider ?? current.provider,
         agent_token_id: switchPlan?.newTokenId ?? tokens[0]?.id ?? null,
@@ -122,8 +123,19 @@ export class CreationBindingFlow {
         store.tasks.updateTask(current.task_id, {
           workflow_state: "running",
           ...(task && host.humanBlockHeld(task) ? {} : { status: "in_progress" as const }),
+          slot_wait_seq: null,
+          slot_continuation: 0,
           updated_at: now,
         });
+      } else {
+        const task = store.tasks.getTask(current.task_id);
+        if (task && (task.slot_wait_seq != null || (task.slot_continuation ?? 0) !== 0)) {
+          store.tasks.updateTask(current.task_id, {
+            slot_wait_seq: null,
+            slot_continuation: 0,
+            updated_at: now,
+          });
+        }
       }
       if (switchPlan) host.advanceTurnGeneration(current.id);
       reconcileInboxNotificationTasks(store, [current.task_id], { now });

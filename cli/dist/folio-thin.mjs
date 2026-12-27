@@ -1106,7 +1106,8 @@ var LOCAL_SITE_COMMANDS = /* @__PURE__ */ new Set([
 	"start",
 	"status",
 	"stop",
-	"passphrase"
+	"passphrase",
+	"resource-migration"
 ]);
 var HELP = `用法（仅远程轻量 CLI 模式，FOLIO_CLI_ONLY=1）：
   当前安装仅包含零第三方依赖的远程命令行工具，不包含本机站点服务。
@@ -1126,7 +1127,7 @@ Agent MCP 工具调用（无守护进程，按次透传阶段上下文）：
   folio --version
   folio --help
 
-如需在本机运行 Folio 站点（start / status / stop / passphrase），请不设置 FOLIO_CLI_ONLY 重新运行安装脚本执行完整安装。`;
+如需在本机运行 Folio 站点（start / status / stop / passphrase / resource-migration），请不设置 FOLIO_CLI_ONLY 重新运行安装脚本执行完整安装。`;
 async function main() {
 	const [command, ...args] = process.argv.slice(2);
 	if (command === "attachment") return runAttachmentCommand(args);

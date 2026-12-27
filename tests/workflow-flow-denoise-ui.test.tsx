@@ -67,8 +67,8 @@ function makeStage(overrides: Partial<TaskStageDto> = {}): TaskStageDto {
     allowAgentSpawnTasks: false,
     allowAgentEditFutureStages: false,
     allowAgentSubmitSetupProposal: false,
-    maxConcurrency: null,
-    concurrencyKey: null,
+    hostWeight: null,
+    resourceClaims: [],
     timeoutSeconds: null,
     timeoutEscalation: null,
     status: "active",
@@ -289,8 +289,8 @@ describe("Pipeline denoising", () => {
       ],
       allowAgentEditTask: true,
       allowAgentSpawnTasks: true,
-      concurrencyKey: "ui",
-      maxConcurrency: 2,
+      hostWeight: 2,
+      resourceClaims: [{ poolId: "rpl_ui", cost: 1 }],
     });
     const humanStage = makeStage({ id: "stg_human", position: 1, name: "人工验收", kind: "human_only" });
     const delayStage = makeStage({ id: "stg_delay", position: 2, name: "观察等待", kind: "delay" });
@@ -324,7 +324,8 @@ describe("Pipeline denoising", () => {
     expect(summaryText).toContain("anthropic/claude-4 · code · high (+1)");
     expect(summaryText).toContain("可改正文");
     expect(summaryText).toContain("可建子任务");
-    expect(summaryText).toContain("ui·≤2");
+    expect(summaryText).toContain("本机 2 点");
+    expect(summaryText).toContain("1 个池");
 
     await act(async () => { config.querySelector("summary")!.click(); });
     expect(config.open).toBe(true);

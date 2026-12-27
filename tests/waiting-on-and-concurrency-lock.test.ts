@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { classifyExecution, isAgentWaitingOnWork } from "@shared/liveness.js";
 import { openFolio, type OpenedFolio } from "../server/open.js";
 import { resolveListedCurrentAgents } from "../server/paseo/current-agent.js";
-import { authed, boot, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent, withStoredVersion } from "./helpers.js";
+import { computeUsageSnapshot } from "../server/domain/resource-pools/demand.js";
+import { activeRunningTaskCount, authed, boot, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent, setProjectConcurrencyPool, upsertResourcePool, withStoredVersion } from "./helpers.js";
 
 const opened: Array<{ root: string; close(): Promise<void> }> = [];
 
@@ -39,24 +40,41 @@ async function openDesk(maxConcurrency = 0, options?: { now?: () => Date }): Pro
   expect((await json(desk, auth, "POST", `/api/connections/${connection}/watch`, {})).status).toBe(200);
   const prjRes = await json(desk, auth, "POST", "/api/projects", {
     name: "测试项目",
-    maxConcurrency,
     defaultConnectionId: connection,
     defaultCwd: "/work/app",
   });
   expect(prjRes.status).toBe(201);
   const project = (await prjRes.json() as { project: { id: string } }).project.id;
+  if (maxConcurrency > 0) setProjectConcurrencyPool(desk.store, project, maxConcurrency);
   return { desk, root: desk.root, auth, session, project, connection };
 }
 
 async function createProject(fx: DeskFx, name: string, maxConcurrency: number): Promise<string> {
   const res = await json(fx.desk, fx.auth, "POST", "/api/projects", {
     name,
-    maxConcurrency,
     defaultConnectionId: fx.connection,
     defaultCwd: "/work/app",
   });
   expect(res.status).toBe(201);
-  return (await res.json() as { project: { id: string } }).project.id;
+  const projectId = (await res.json() as { project: { id: string } }).project.id;
+  if (maxConcurrency > 0) setProjectConcurrencyPool(fx.desk.store, projectId, maxConcurrency);
+  return projectId;
+}
+
+function stagePool(fx: DeskFx, name: string, options: { capacity?: number; release?: "stage" | "run" } = {}): string {
+  return upsertResourcePool(fx.desk.store, {
+    name,
+    scope: "per_project",
+    capacity: options.capacity ?? 1,
+    release: options.release ?? "stage",
+  }).id;
+}
+
+function stageLockTaskIds(fx: DeskFx, projectId = fx.project): string[] {
+  const snapshot = computeUsageSnapshot(fx.desk.store);
+  return snapshot.entries
+    .filter((entry) => entry.project_id === projectId && snapshot.holdingsByTaskId.get(entry.task_id)?.holdStage)
+    .map((entry) => entry.task_id);
 }
 
 async function makeTemplate(fx: DeskFx, stages: Array<Record<string, unknown>>, name = "流程"): Promise<string> {
@@ -200,8 +218,9 @@ describe("waitingOn liveness, projection, and unmanaged archive guards", () => {
 describe("waitingOn state machine and race closures", () => {
   it("keeps running and holds single-concurrency mutex key while waiting on subagent, then re-follows wakeup without tight loop", async () => {
     const fx = await openDesk(0);
+    const mutexPool = stagePool(fx, "release-mutex");
     const tpl = await makeTemplate(fx, [
-      agentStage("发布阶段", 0, { maxConcurrency: 1, concurrencyKey: "release-mutex" }),
+      agentStage("发布阶段", 0, { resourceClaims: [{ poolId: mutexPool, cost: 1 }] }),
     ]);
     const taskA = await makeTask(fx, "任务A", tpl);
     const taskB = await makeTask(fx, "任务B", tpl);
@@ -326,7 +345,8 @@ describe("waitingOn state machine and race closures", () => {
   it("reconnect baseline ignores pre-disconnect note in both directions (1->0->1 and 0->1->0) at identical updatedAt", async () => {
     // Direction A: old connection note idle/1 -> unwatch -> host idle/0 -> watch (check #1 freezes on 0) -> directory pushes idle/1 -> must supersede and stay running!
     const fxA = await openDesk(1);
-    const tplA = await makeTemplate(fxA, [agentStage("发布阶段", 0, { maxConcurrency: 1, concurrencyKey: "release-mutex" })]);
+    const mutexPoolA = stagePool(fxA, "release-mutex");
+    const tplA = await makeTemplate(fxA, [agentStage("发布阶段", 0, { resourceClaims: [{ poolId: mutexPoolA, cost: 1 }] })]);
     const taskA = await makeTask(fxA, "重连正向1-0-1", tplA);
     await startTask(fxA, taskA);
     const runA = fxA.desk.store.tasks.getTask(taskA)!.current_run_id!;
@@ -368,7 +388,7 @@ describe("waitingOn state machine and race closures", () => {
     expect(fxA.desk.store.tasks.getTask(taskA)?.workflow_state).toBe("running");
     expect(fxA.desk.store.runs.getStageRun(runA)?.status).toBe("running");
     expect(fxA.desk.bridge.cachedAgent(fxA.connection, agentA)?.waitingOn).toBe(1);
-    expect(fxA.desk.store.runs.countRunningTasks(fxA.project)).toBe(1);
+    expect(activeRunningTaskCount(fxA.desk.store, fxA.project)).toBe(1);
     expect(fxA.desk.store.collaboration.listActivity(taskA).some((a) => a.kind === "awaiting_delivery")).toBe(false);
     expect(await inboxReasons(fxA, taskA)).toEqual([]);
 
@@ -415,7 +435,7 @@ describe("waitingOn state machine and race closures", () => {
       expect(fxB.desk.store.tasks.getTask(taskB)?.workflow_state).toBe("awaiting_delivery");
     });
     expect(fxB.desk.bridge.cachedAgent(fxB.connection, agentB)?.waitingOn).toBe(0);
-    expect(fxB.desk.store.runs.countRunningTasks(fxB.project)).toBe(0);
+    expect(activeRunningTaskCount(fxB.desk.store, fxB.project)).toBe(0);
     expect(await inboxReasons(fxB, taskB)).toContain("awaiting_delivery");
   });
 
@@ -838,7 +858,8 @@ describe("waitingOn state machine and race closures", () => {
 
     // Entrypoint 1: existing task POST /api/tasks/:id/attach-session (mode: adopt)
     const fx1 = await openDesk(1);
-    const tpl1 = await makeTemplate(fx1, [agentStage("接管阶段", 0, { maxConcurrency: 1, concurrencyKey: "release-mutex" })]);
+    const mutexPool1 = stagePool(fx1, "release-mutex");
+    const tpl1 = await makeTemplate(fx1, [agentStage("接管阶段", 0, { resourceClaims: [{ poolId: mutexPool1, cost: 1 }] })]);
     const taskId = await makeTask(fx1, "已有任务接管转等待竞态", tpl1);
     const ext1 = "agt_ext_0to1_existing";
     fx1.session.agents.push(sampleAgent({ id: ext1, cwd: "/work/app", status: "idle", waitingOn: 0, updatedAt: t0 }));
@@ -881,13 +902,14 @@ describe("waitingOn state machine and race closures", () => {
     expect(await inboxReasons(fx1, taskId)).toEqual([]);
     expect(fx1.desk.store.workflow.listTaskEvents({ afterSeq: 0, limit: 50, taskId, types: ["inbox.entered"] }).events).toHaveLength(0);
     expect(fx1.desk.store.collaboration.listActivity(taskId).some((a) => a.kind === "awaiting_delivery")).toBe(false);
-    expect(fx1.desk.store.runs.countRunningTasks(fx1.project)).toBe(1);
-    expect(fx1.desk.store.runs.listStageSlotOccupants(fx1.project)).toHaveLength(1);
+    expect(activeRunningTaskCount(fx1.desk.store, fx1.project)).toBe(1);
+    expect(stageLockTaskIds(fx1)).toHaveLength(1);
     expect(fx1.session.pendingWaitCount()).toBe(0);
 
     // Entrypoint 2: Agent REST POST /api/agent/v1/tasks (create + attachSession adopt)
     const fx2 = await openDesk(1);
-    const tpl2 = await makeTemplate(fx2, [agentStage("接管阶段", 0, { maxConcurrency: 1, concurrencyKey: "release-mutex" })]);
+    const mutexPool2 = stagePool(fx2, "release-mutex");
+    const tpl2 = await makeTemplate(fx2, [agentStage("接管阶段", 0, { resourceClaims: [{ poolId: mutexPool2, cost: 1 }] })]);
     const admin2 = await issueAdmin(fx2);
     const ext2 = "agt_ext_0to1_create";
     fx2.session.agents.push(sampleAgent({ id: ext2, cwd: "/work/app", status: "idle", waitingOn: 0, updatedAt: t0 }));
@@ -935,13 +957,14 @@ describe("waitingOn state machine and race closures", () => {
     expect(await inboxReasons(fx2, createdId)).toEqual([]);
     expect(fx2.desk.store.workflow.listTaskEvents({ afterSeq: 0, limit: 50, taskId: createdId, types: ["inbox.entered"] }).events).toHaveLength(0);
     expect(fx2.desk.store.collaboration.listActivity(createdId).some((a) => a.kind === "awaiting_delivery")).toBe(false);
-    expect(fx2.desk.store.runs.countRunningTasks(fx2.project)).toBe(1);
-    expect(fx2.desk.store.runs.listStageSlotOccupants(fx2.project)).toHaveLength(1);
+    expect(activeRunningTaskCount(fx2.desk.store, fx2.project)).toBe(1);
+    expect(stageLockTaskIds(fx2)).toHaveLength(1);
     expect(fx2.session.pendingWaitCount()).toBe(0);
 
     // Same-timestamp idle/0 -> idle/1 during inspect also triggers re-verification before commit.
     const fx3 = await openDesk(1);
-    const tpl3 = await makeTemplate(fx3, [agentStage("同时间戳接管", 0, { maxConcurrency: 1, concurrencyKey: "release-mutex" })]);
+    const mutexPool3 = stagePool(fx3, "release-mutex");
+    const tpl3 = await makeTemplate(fx3, [agentStage("同时间戳接管", 0, { resourceClaims: [{ poolId: mutexPool3, cost: 1 }] })]);
     const task3 = await makeTask(fx3, "同时间戳接管转等待", tpl3);
     const ext3 = "agt_ext_0to1_samets";
     fx3.session.agents.push(sampleAgent({ id: ext3, cwd: "/work/app", status: "idle", waitingOn: 0, updatedAt: t0 }));
@@ -986,7 +1009,8 @@ describe("waitingOn state machine and race closures", () => {
 
     for (const entrypoint of ["existing", "create"] as const) {
       const fx = await openDesk(1);
-      const tpl = await makeTemplate(fx, [agentStage("接管阶段", 0, { maxConcurrency: 1, concurrencyKey: "release-mutex" })]);
+      const mutexPool = stagePool(fx, "release-mutex");
+      const tpl = await makeTemplate(fx, [agentStage("接管阶段", 0, { resourceClaims: [{ poolId: mutexPool, cost: 1 }] })]);
       const existingTaskId = entrypoint === "existing" ? await makeTask(fx, "连续更新冲突", tpl) : null;
       const admin = entrypoint === "create" ? await issueAdmin(fx) : null;
       const extId = `agt_ext_exhaust_${entrypoint}`;
@@ -1057,8 +1081,8 @@ describe("waitingOn state machine and race closures", () => {
         expect(fx.desk.store.tasks.listTasks({ projectId: fx.project })).toHaveLength(0);
       }
       expect(fx.desk.store.workflow.listTaskEvents({ afterSeq: 0, limit: 50, types: ["inbox.entered"] }).events).toHaveLength(0);
-      expect(fx.desk.store.runs.countRunningTasks(fx.project)).toBe(0);
-      expect(fx.desk.store.runs.listStageSlotOccupants(fx.project)).toHaveLength(0);
+      expect(activeRunningTaskCount(fx.desk.store, fx.project)).toBe(0);
+      expect(stageLockTaskIds(fx)).toHaveLength(0);
     }
   });
 
@@ -1073,7 +1097,8 @@ describe("waitingOn state machine and race closures", () => {
     for (const entrypoint of ["existing", "create"] as const) {
       for (const timing of ["intermediate", "final"] as const) {
         const fx = await openDesk(1);
-        const tpl = await makeTemplate(fx, [agentStage("权限拦截阶段", 0, { maxConcurrency: 1, concurrencyKey: "release-mutex" })]);
+        const mutexPool = stagePool(fx, "release-mutex");
+        const tpl = await makeTemplate(fx, [agentStage("权限拦截阶段", 0, { resourceClaims: [{ poolId: mutexPool, cost: 1 }] })]);
         const existingTaskId = entrypoint === "existing" ? await makeTask(fx, `权限冲突-${timing}`, tpl) : null;
         const admin = entrypoint === "create" ? await issueAdmin(fx) : null;
         const extId = `agt_ext_perm_${entrypoint}_${timing}`;
@@ -1156,8 +1181,8 @@ describe("waitingOn state machine and race closures", () => {
           expect(fx.desk.store.tasks.listTasks({ projectId: fx.project })).toHaveLength(0);
         }
         expect(fx.desk.store.workflow.listTaskEvents({ afterSeq: 0, limit: 50, types: ["inbox.entered"] }).events).toHaveLength(0);
-        expect(fx.desk.store.runs.countRunningTasks(fx.project)).toBe(0);
-        expect(fx.desk.store.runs.listStageSlotOccupants(fx.project)).toHaveLength(0);
+        expect(activeRunningTaskCount(fx.desk.store, fx.project)).toBe(0);
+        expect(stageLockTaskIds(fx)).toHaveLength(0);
       }
     }
   });
@@ -1169,7 +1194,8 @@ describe("waitingOn state machine and race closures", () => {
     for (const entrypoint of ["existing", "create"] as const) {
       // Subcase A: session actually disappears on host -> re-verify returns 404 agent_missing with zero writes.
       const fxGone = await openDesk(1);
-      const tplGone = await makeTemplate(fxGone, [agentStage("消失核实", 0, { maxConcurrency: 1, concurrencyKey: "release-mutex" })]);
+      const mutexPoolGone = stagePool(fxGone, "release-mutex");
+      const tplGone = await makeTemplate(fxGone, [agentStage("消失核实", 0, { resourceClaims: [{ poolId: mutexPoolGone, cost: 1 }] })]);
       const existingGone = entrypoint === "existing" ? await makeTask(fxGone, "目录消失真实删除", tplGone) : null;
       const adminGone = entrypoint === "create" ? await issueAdmin(fxGone) : null;
       const extGone = `agt_ext_gone_${entrypoint}`;
@@ -1222,12 +1248,13 @@ describe("waitingOn state machine and race closures", () => {
         expect(fxGone.desk.store.tasks.listTasks({ projectId: fxGone.project })).toHaveLength(0);
       }
       expect(fxGone.desk.store.workflow.listTaskEvents({ afterSeq: 0, limit: 50, types: ["inbox.entered"] }).events).toHaveLength(0);
-      expect(fxGone.desk.store.runs.countRunningTasks(fxGone.project)).toBe(0);
-      expect(fxGone.desk.store.runs.listStageSlotOccupants(fxGone.project)).toHaveLength(0);
+      expect(activeRunningTaskCount(fxGone.desk.store, fxGone.project)).toBe(0);
+      expect(stageLockTaskIds(fxGone)).toHaveLength(0);
 
       // Subcase B: directory temporarily drops the entry, but live host still confirms idle/1 -> succeeds as running.
       const fxPartial = await openDesk(1);
-      const tplPartial = await makeTemplate(fxPartial, [agentStage("局部目录核实", 0, { maxConcurrency: 1, concurrencyKey: "release-mutex" })]);
+      const mutexPoolPartial = stagePool(fxPartial, "release-mutex");
+      const tplPartial = await makeTemplate(fxPartial, [agentStage("局部目录核实", 0, { resourceClaims: [{ poolId: mutexPoolPartial, cost: 1 }] })]);
       const existingPartial = entrypoint === "existing" ? await makeTask(fxPartial, "局部目录丢项仍存活", tplPartial) : null;
       const adminPartial = entrypoint === "create" ? await issueAdmin(fxPartial) : null;
       const extPartial = `agt_ext_partial_${entrypoint}`;
@@ -1277,8 +1304,8 @@ describe("waitingOn state machine and race closures", () => {
       expect(fxPartial.desk.store.tasks.getTask(targetId)?.workflow_state).toBe("running");
       expect(fxPartial.desk.store.workflow.listTaskEvents({ afterSeq: 0, limit: 50, taskId: targetId, types: ["inbox.entered"] }).events).toHaveLength(0);
       expect(await inboxReasons(fxPartial, targetId)).toEqual([]);
-      expect(fxPartial.desk.store.runs.countRunningTasks(fxPartial.project)).toBe(1);
-      expect(fxPartial.desk.store.runs.listStageSlotOccupants(fxPartial.project)).toHaveLength(1);
+      expect(activeRunningTaskCount(fxPartial.desk.store, fxPartial.project)).toBe(1);
+      expect(stageLockTaskIds(fxPartial)).toHaveLength(1);
       expect(fxPartial.session.pendingWaitCount()).toBe(0);
     }
   });
@@ -1503,12 +1530,13 @@ describe("waitingOn state machine and race closures", () => {
   });
 });
 
-describe("explicit concurrencyKey mutex lock during awaiting_delivery", () => {
-  it("keeps explicit concurrencyKey locked during awaiting_delivery while freeing project slots for other stages", async () => {
+describe("explicit stage-release resource pool lock during awaiting_delivery", () => {
+  it("keeps stage-release resource pool locked during awaiting_delivery while freeing run-release project pool for other stages", async () => {
     const fx = await openDesk(1);
+    const mutexPool = stagePool(fx, "release-mutex");
     const releaseTpl = await makeTemplate(fx, [
       agentStage("准备阶段", 0),
-      agentStage("发布阶段", 1, { maxConcurrency: 1, concurrencyKey: "release-mutex", defaultRejectPosition: 0 }),
+      agentStage("发布阶段", 1, { resourceClaims: [{ poolId: mutexPool, cost: 1 }], defaultRejectPosition: 0 }),
     ], "发布模板");
     const freeTpl = await makeTemplate(fx, [agentStage("常规阶段", 0)], "普通模板");
 
@@ -1532,8 +1560,8 @@ describe("explicit concurrencyKey mutex lock during awaiting_delivery", () => {
       expect(fx.desk.store.tasks.getTask(t1)?.workflow_state).toBe("awaiting_delivery");
     });
 
-    expect(fx.desk.store.runs.countRunningTasks(fx.project)).toBe(0);
-    expect(fx.desk.store.runs.listStageSlotOccupants(fx.project).map((o) => o.task_id)).toEqual([t1]);
+    expect(activeRunningTaskCount(fx.desk.store, fx.project)).toBe(0);
+    expect(stageLockTaskIds(fx)).toEqual([t1]);
 
     await startTask(fx, t2);
     const t2Stage0Run = fx.desk.store.tasks.getTask(t2)!.current_run_id!;
@@ -1542,9 +1570,17 @@ describe("explicit concurrencyKey mutex lock during awaiting_delivery", () => {
     expect(fx.desk.store.tasks.getTask(t2)?.workflow_state).toBe("waiting_slot");
 
     const detailRes = await json(fx.desk, fx.auth, "GET", `/api/tasks/${t2}`);
-    const detail = await detailRes.json() as { slotWait: { reason: string; concurrencyKey: string | null; limit: number | null; activeCount: number } | null };
-    expect(detail.slotWait).toEqual({ reason: "concurrency_key", concurrencyKey: "release-mutex", limit: 1, activeCount: 1 });
-    expect(fx.desk.store.collaboration.listActivity(t2).some((a) => a.kind === "waiting_slot" && a.body.includes("占用"))).toBe(true);
+    const detail = await detailRes.json() as {
+      slotWait: {
+        mode: string;
+        missing: Array<{ poolId: string; name: string; cause: string; required: number; remaining: number; capacity: number }>;
+      } | null;
+    };
+    expect(detail.slotWait?.mode).toBe("start");
+    expect(detail.slotWait?.missing).toEqual([
+      expect.objectContaining({ poolId: mutexPool, name: "release-mutex", cause: "capacity", required: 1, remaining: 0, capacity: 1 }),
+    ]);
+    expect(fx.desk.store.collaboration.listActivity(t2).some((a) => a.kind === "waiting_slot" && a.body.includes("release-mutex"))).toBe(true);
 
     await startTask(fx, tFree);
     expect(fx.desk.store.tasks.getTask(tFree)?.workflow_state).toBe("running");
@@ -1564,27 +1600,35 @@ describe("explicit concurrencyKey mutex lock during awaiting_delivery", () => {
       reason: "打回释放互斥锁",
     })).status).toBe(200);
 
-    const afterRejectDetail = await (await json(fx.desk, fx.auth, "GET", `/api/tasks/${t2}`)).json() as {
-      slotWait: { reason: string } | null;
-    };
-    expect(afterRejectDetail.slotWait?.reason).toBe("project_limit");
-
-    const t1NewRun = fx.desk.store.tasks.getTask(t1)!.current_run_id!;
-    expect((await json(fx.desk, fx.auth, "POST", `/api/tasks/${t1}/close`, {
-      reason: "释放项目槽",
-      expectedRunId: t1NewRun,
-    })).status).toBe(200);
+    // Rejecting t1 releases release-mutex; t2 (earlier waiting_slot batch) immediately runs while t1 queues on the project pool.
     await vi.waitFor(() => {
       expect(fx.desk.store.tasks.getTask(t2)?.workflow_state).toBe("running");
     });
+    expect(fx.desk.store.tasks.getTask(t1)?.workflow_state).toBe("waiting_slot");
+    const afterRejectDetail = await (await json(fx.desk, fx.auth, "GET", `/api/tasks/${t1}`)).json() as {
+      slotWait: { missing: Array<{ scope: string; cause: string }> } | null;
+    };
+    expect(afterRejectDetail.slotWait?.missing).toEqual([
+      expect.objectContaining({ scope: "project", cause: "capacity" }),
+    ]);
+
+    const t2Run = fx.desk.store.tasks.getTask(t2)!.current_run_id!;
+    expect((await json(fx.desk, fx.auth, "POST", `/api/tasks/${t2}/close`, {
+      reason: "释放项目槽",
+      expectedRunId: t2Run,
+    })).status).toBe(200);
+    await vi.waitFor(() => {
+      expect(fx.desk.store.tasks.getTask(t1)?.workflow_state).toBe("running");
+    });
   });
 
-  it("reports the effective blocking limit consistently in both slotWait and waiting_slot activity for mixed-limit shared keys", async () => {
+  it("reports the blocking pool consistently in both slotWait and waiting_slot activity", async () => {
     const fx = await openDesk(0);
-    const strictTpl = await makeTemplate(fx, [agentStage("发布阶段", 0, { maxConcurrency: 1, concurrencyKey: "shared-lane" })], "严上限");
-    const widerTpl = await makeTemplate(fx, [agentStage("发布阶段", 0, { maxConcurrency: 3, concurrencyKey: "shared-lane" })], "宽上限");
+    const sharedPool = stagePool(fx, "shared-lane", { capacity: 1, release: "stage" });
+    const strictTpl = await makeTemplate(fx, [agentStage("发布阶段", 0, { resourceClaims: [{ poolId: sharedPool, cost: 1 }] })], "严上限");
+    const widerTpl = await makeTemplate(fx, [agentStage("发布阶段", 0, { resourceClaims: [{ poolId: sharedPool, cost: 1 }] })], "同行");
     const holder = await makeTask(fx, "上限1占位", strictTpl);
-    const waiter = await makeTask(fx, "上限3排队", widerTpl);
+    const waiter = await makeTask(fx, "上限1排队", widerTpl);
 
     await startTask(fx, holder);
     const holderAgent = fx.desk.store.runs.getStageRun(fx.desk.store.tasks.getTask(holder)!.current_run_id!)!.paseo_agent_id!;
@@ -1598,18 +1642,20 @@ describe("explicit concurrencyKey mutex lock during awaiting_delivery", () => {
     expect(fx.desk.store.tasks.getTask(waiter)?.workflow_state).toBe("waiting_slot");
 
     const detail = await (await json(fx.desk, fx.auth, "GET", `/api/tasks/${waiter}`)).json() as {
-      slotWait: { reason: string; concurrencyKey: string | null; limit: number | null; activeCount: number } | null;
+      slotWait: { mode: string; missing: Array<{ poolId: string; name: string; cause: string; required: number; remaining: number; capacity: number }> } | null;
     };
-    expect(detail.slotWait).toEqual({ reason: "concurrency_key", concurrencyKey: "shared-lane", limit: 1, activeCount: 1 });
+    expect(detail.slotWait?.mode).toBe("start");
+    expect(detail.slotWait?.missing).toEqual([
+      expect.objectContaining({ poolId: sharedPool, name: "shared-lane", cause: "capacity", required: 1, remaining: 0, capacity: 1 }),
+    ]);
     const waitActivity = fx.desk.store.collaboration.listActivity(waiter).find((row) => row.kind === "waiting_slot");
-    expect(waitActivity?.body).toContain("共享并发键「shared-lane」上限 1 个");
-    expect(waitActivity?.body).toContain("当前已有 1 个占用");
-    expect(waitActivity?.body).not.toContain("上限 3 个");
+    expect(waitActivity?.body).toContain("shared-lane");
   });
 
-  it("also holds explicit concurrencyKey during execution_error awaiting_delivery and releases on close", async () => {
+  it("also holds stage-release pool during execution_error awaiting_delivery and releases on close", async () => {
     const fx = await openDesk(0);
-    const tpl = await makeTemplate(fx, [agentStage("发布阶段", 0, { maxConcurrency: 1, concurrencyKey: "release-mutex" })]);
+    const mutexPool = stagePool(fx, "release-mutex");
+    const tpl = await makeTemplate(fx, [agentStage("发布阶段", 0, { resourceClaims: [{ poolId: mutexPool, cost: 1 }] })]);
     const t1 = await makeTask(fx, "报错占位", tpl);
     const t2 = await makeTask(fx, "报错后排队", tpl);
     await startTask(fx, t1);
@@ -1629,9 +1675,10 @@ describe("explicit concurrencyKey mutex lock during awaiting_delivery", () => {
     });
   });
 
-  it("keeps anonymous maxConcurrency releasing on awaiting_delivery and excludes auto_reject_parked from explicit key", async () => {
+  it("releases run-release pool on awaiting_delivery and excludes auto_reject_parked from stage-release lock", async () => {
     const fx = await openDesk(0);
-    const anonTpl = await makeTemplate(fx, [agentStage("匿名限流", 0, { maxConcurrency: 1 })], "匿名");
+    const runPool = stagePool(fx, "run-limit", { capacity: 1, release: "run" });
+    const anonTpl = await makeTemplate(fx, [agentStage("运行释放", 0, { resourceClaims: [{ poolId: runPool, cost: 1 }] })], "运行释放");
     const a1 = await makeTask(fx, "匿名1", anonTpl);
     const a2 = await makeTask(fx, "匿名2", anonTpl);
     await startTask(fx, a1);
@@ -1646,19 +1693,21 @@ describe("explicit concurrencyKey mutex lock during awaiting_delivery", () => {
       expect(fx.desk.store.tasks.getTask(a2)?.workflow_state).toBe("running");
     });
 
-    const keyTpl = await makeTemplate(fx, [agentStage("发布阶段", 0, { concurrencyKey: "release-key" })], "显式键");
+    const keyPool = stagePool(fx, "release-key", { capacity: 1, release: "stage" });
+    const keyTpl = await makeTemplate(fx, [agentStage("发布阶段", 0, { resourceClaims: [{ poolId: keyPool, cost: 1 }] })], "显式锁");
     const k1 = await makeTask(fx, "自动打回触顶", keyTpl);
     await startTask(fx, k1);
     const k1Run = fx.desk.store.tasks.getTask(k1)!.current_run_id!;
     fx.desk.store.runs.updateStageRun(k1Run, { status: "awaiting_delivery", auto_reject_parked: 1, updated_at: "2026-11-10T15:31:00.000Z" });
     fx.desk.store.tasks.updateTask(k1, { workflow_state: "awaiting_delivery", updated_at: "2026-11-10T15:31:00.000Z" });
-    expect(fx.desk.store.runs.listStageSlotOccupants(fx.project).some((o) => o.task_id === k1)).toBe(false);
+    expect(stageLockTaskIds(fx)).not.toContain(k1);
   });
 
-  it("blocks attach_session(adopt) with 409 stage_concurrency_full on a full explicit concurrencyKey (zero writes) while allowing deliver", async () => {
+  it("blocks attach_session(adopt) with 409 resource_pool_full on a full stage-release pool (zero writes) while allowing deliver", async () => {
     const fx = await openDesk(0);
+    const mutexPool = stagePool(fx, "release-mutex");
     const tpl = await makeTemplate(fx, [
-      agentStage("发布阶段", 0, { maxConcurrency: 1, concurrencyKey: "release-mutex" }),
+      agentStage("发布阶段", 0, { resourceClaims: [{ poolId: mutexPool, cost: 1 }] }),
       agentStage("收尾阶段", 1),
     ]);
     const holder = await makeTask(fx, "已占位任务", tpl);
@@ -1683,8 +1732,7 @@ describe("explicit concurrencyKey mutex lock during awaiting_delivery", () => {
     });
     expect(adoptRes.status).toBe(409);
     const adoptBody = await adoptRes.json() as { error: { code: string; message: string } };
-    expect(adoptBody.error.code).toBe("stage_concurrency_full");
-    expect(adoptBody.error.message).toContain("shared concurrency key is full");
+    expect(adoptBody.error.code).toBe("resource_pool_full");
     expect(fx.desk.store.tasks.getTask(candidate)?.workflow_state).toBe("idle");
     expect(fx.desk.store.runs.listStageRuns(candidate)).toHaveLength(0);
 
@@ -1701,8 +1749,7 @@ describe("explicit concurrencyKey mutex lock during awaiting_delivery", () => {
     });
     expect(createAdoptRes.status).toBe(409);
     const createAdoptBody = await createAdoptRes.json() as { error: { code: string; message: string } };
-    expect(createAdoptBody.error.code).toBe("stage_concurrency_full");
-    expect(createAdoptBody.error.message).toContain("shared concurrency key is full");
+    expect(createAdoptBody.error.code).toBe("resource_pool_full");
     expect(fx.desk.store.tasks.listTasks({})).toHaveLength(taskCountBefore);
 
     const deliverRes = await json(fx.desk, fx.auth, "POST", `/api/tasks/${candidate}/attach-session`, {
@@ -1715,15 +1762,16 @@ describe("explicit concurrencyKey mutex lock during awaiting_delivery", () => {
     expect(fx.desk.store.tasks.getTask(candidate)?.workflow_state).toBe("running");
   });
 
-  it("splits project vs stage bucket occupancy on cross-project move (enforceCapacity)", async () => {
+  it("allows moving a parked lock-free task into a full project while blocking cross-project move of an active stage-lock holder", async () => {
     const fx = await openDesk(0);
     const fullProject = await createProject(fx, "满额目标项目", 1);
+    const shipPool = stagePool(fx, "ship", { capacity: 1, release: "stage" });
     const plainTpl = await makeTemplate(fx, [agentStage("常规阶段", 0)], "普通");
-    const keyTpl = await makeTemplate(fx, [agentStage("发布阶段", 0, { maxConcurrency: 1, concurrencyKey: "ship" })], "互斥");
+    const keyTpl = await makeTemplate(fx, [agentStage("发布阶段", 0, { resourceClaims: [{ poolId: shipPool, cost: 1 }] })], "互斥");
 
     const filler = await makeTask(fx, "目标在跑", plainTpl, fullProject);
     await startTask(fx, filler);
-    expect(fx.desk.store.runs.countRunningTasks(fullProject)).toBe(1);
+    expect(activeRunningTaskCount(fx.desk.store, fullProject)).toBe(1);
 
     const plainParked = await makeTask(fx, "普通待交付", plainTpl, fx.project);
     await startTask(fx, plainParked);
@@ -1769,11 +1817,11 @@ describe("explicit concurrencyKey mutex lock during awaiting_delivery", () => {
       projectId: targetShipProject,
       keepBoundWorkflow: true,
     });
-    expect(moveKey.status).toBe(200);
-    expect(fx.desk.store.tasks.getTask(srcHolder)?.workflow_state).toBe("waiting_slot");
-    expect(fx.desk.store.runs.getStageRun(srcHolderRunId)?.status).toBe("canceled");
-    await vi.waitFor(() => {
-      expect(fx.desk.store.tasks.getTask(srcWaiter)?.workflow_state).toBe("running");
-    });
+    expect(moveKey.status).toBe(409);
+    expect((await moveKey.json() as { error: { code: string } }).error.code).toBe("resource_claim_active");
+    expect(fx.desk.store.tasks.getTask(srcHolder)?.project_id).toBe(fx.project);
+    expect(fx.desk.store.tasks.getTask(srcHolder)?.workflow_state).toBe("awaiting_delivery");
+    expect(fx.desk.store.runs.getStageRun(srcHolderRunId)?.status).toBe("awaiting_delivery");
+    expect(fx.desk.store.tasks.getTask(srcWaiter)?.workflow_state).toBe("waiting_slot");
   });
 });

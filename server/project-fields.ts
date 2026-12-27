@@ -8,15 +8,6 @@ export function rejectRetiredSchedulingPolicy(body: Record<string, unknown>): vo
   }
 }
 
-/** Omitted skips the compare. Present values must be the caller's last-seen project limit. */
-export function parseExpectedMaxConcurrency(value: unknown): number | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 100) {
-    throw httpError(400, "bad_field", "service.expected_concurrency_range");
-  }
-  return value;
-}
-
 /** `undefined` means the caller omitted the field. `null` clears it. The ref is stored unchanged. */
 export function parseWorktreeBase(value: unknown): string | null | undefined {
   if (value === undefined) return undefined;

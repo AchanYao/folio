@@ -21,6 +21,8 @@ import { parseDispatchRequest, type DispatchRequest, type SplitChildSpec } from 
 import { buildTaskRow } from "../tasks/factory.js";
 import { buildDirectRunStageInput, directRunIsolateWorkspace, hasProjectDirectRunEnv, projectDefaultModelCandidates } from "../project-direct-run.js";
 import { assertExplicitConnectionsExist, assertPendingStagesEnv, projectEnvStages } from "../stage-env-validation.js";
+import { assertNewStagesResourceWriteAuthority } from "../resource-pools/guards.js";
+import { validateStagesResourceClaims } from "../resource-pools/settings.js";
 import {
   assertExpectedRun,
   assertNoBlockingReviewBrief,
@@ -51,6 +53,7 @@ export type TaskDispatchHost = {
   startWorkflow(taskId: string, actor: WorkflowActor, options?: { deferRemote?: boolean }): Promise<void>;
   evaluateBlockedDependents(taskId: string): Promise<void>;
   flushReadyWaits(): Promise<void>;
+  wakeUnlockedAndDrain?(taskId: string, projectId: string, options?: { batchSeq?: number; deferRemote?: boolean }): Promise<void>;
   drainWaitingSlots(projectId: string, options?: { deferRemote?: boolean }): Promise<void>;
   enqueueArchive(taskId: string, deliveredRunId: string | null, completionId: string | null, response?: Promise<boolean>, nextLaunch?: Promise<void>): void;
   enqueueClose(taskId: string): void;
@@ -99,6 +102,7 @@ export class TaskDispatchFlow {
   }
 
   async run(taskId: string, actor: WorkflowActor, body: Record<string, unknown>, responseFinished?: Promise<boolean>): Promise<DispatchOutcome> {
+    const preTask = requireTask(this.store, taskId);
     const request = parseDispatchRequest(body, this.host.knownSecrets());
     if (actor.kind === "agent" && !actor.stageRunId && actor.tokenPermissions) {
       if (request.action === "complete") {
@@ -107,7 +111,6 @@ export class TaskDispatchFlow {
         requirePermissionSet(actor.tokenPermissions, "workflow:write", "tasks:write");
       }
     }
-    const preTask = requireTask(this.store, taskId);
     if (preTask.current_run_id) this.host.adoptCachedSpawn(preTask.current_run_id);
     if (actor.stageRunId && body.expectedRunId !== undefined && body.expectedRunId !== null && body.expectedRunId !== "" && body.expectedRunId !== preTask.current_run_id) {
       throw httpError(409, "stale_run", "workflow.run_not_current");
@@ -228,11 +231,14 @@ export class TaskDispatchFlow {
     store.tasks.updateTask(task.id, {
       project_id: target.id,
       template_id: template.id,
+      resource_template_id: template.id,
       max_rejects: template.max_rejects,
       reject_limit_prompt: template.reject_limit_prompt,
       archive_agent_on_stage_deliver: template.archive_agent_on_stage_deliver,
       archive_workspace_on_workflow_complete: template.archive_workspace_on_workflow_complete,
       reuse_stage_agent: template.reuse_stage_agent,
+      slot_wait_seq: null,
+      slot_continuation: 0,
       ...worktree,
       ...(request.nextAction === undefined ? {} : { next_action: request.nextAction }),
       updated_at: now,
@@ -267,6 +273,12 @@ export class TaskDispatchFlow {
     const target = request.projectId ? store.tasks.getProject(request.projectId) : store.tasks.getProject(task.project_id);
     if (!target) throw httpError(400, "bad_project", "project.not_found");
     assertProjectActive(target);
+    assertNewStagesResourceWriteAuthority(
+      store,
+      actor.stageRunId ? { kind: "run" } : { kind: actor.kind, permissions: actor.tokenPermissions },
+      request.stages,
+    );
+    validateStagesResourceClaims(store, request.stages, target.id);
     if (actor.kind === "agent" && !actor.stageRunId && actor.tokenPermissions) {
       assertPrivilegedStagesPermissions(actor.tokenPermissions, request.stages);
       const existingStages = store.workflow.listTaskStages(task.id);
@@ -301,6 +313,9 @@ export class TaskDispatchFlow {
     store.tasks.updateTask(task.id, {
       project_id: target.id,
       template_id: null,
+      resource_template_id: null,
+      slot_wait_seq: null,
+      slot_continuation: 0,
       ...worktree,
       ...(request.nextAction === undefined ? {} : { next_action: request.nextAction }),
       updated_at: now,
@@ -349,6 +364,8 @@ export class TaskDispatchFlow {
       next_action: "",
       auto_reject_count: 0,
       auto_reject_source_stage_id: null,
+      slot_wait_seq: null,
+      slot_continuation: 0,
       updated_at: now,
     });
     store.workflow.appendTaskEvent({
@@ -390,7 +407,17 @@ export class TaskDispatchFlow {
     autoModels: ReadonlyMap<string, ModelCandidate[]>,
   ): Prepared {
     const { store } = this;
-    const prepared = request.tasks.map((spec) => this.prepareChild(task, spec, autoModels));
+    const prepared = request.tasks.map((spec) => {
+      if (spec.stages) {
+        assertNewStagesResourceWriteAuthority(
+          store,
+          actor.stageRunId ? { kind: "run" } : { kind: actor.kind, permissions: actor.tokenPermissions },
+          spec.stages,
+        );
+        validateStagesResourceClaims(store, spec.stages, spec.projectId ?? task.project_id);
+      }
+      return this.prepareChild(task, spec, autoModels);
+    });
     const created: Array<{ id: string; project: ProjectRow; title: string; autoStart: boolean }> = [];
     for (let index = 0; index < prepared.length; index += 1) {
       const child = prepared[index]!;
@@ -454,6 +481,8 @@ export class TaskDispatchFlow {
         closed_at: now,
         closed_by: actor.name,
         close_reason: closeReason,
+        slot_wait_seq: null,
+        slot_continuation: 0,
         updated_at: now,
       });
       store.workflow.appendTaskEvent({
@@ -472,6 +501,8 @@ export class TaskDispatchFlow {
         status: "awaiting_review",
         workflow_state: "waiting_human",
         current_run_id: null,
+        slot_wait_seq: null,
+        slot_continuation: 0,
         updated_at: now,
       });
       this.host.activity(task.id, actor, "task_dispatched", redact(`已拆分为 ${created.length} 个子任务，等待人工确认。原因：${request.reason}`, this.host.knownSecrets()), now);
@@ -577,6 +608,7 @@ export class TaskDispatchFlow {
       updated_at: now,
       auto_reject_parked: 0,
       reuse_baseline_json: null,
+      resource_resume_json: null,
     });
     store.workflow.updateTaskStage(stage.id, { status: "delivered", updated_at: now });
     store.workflow.appendTaskEvent({
@@ -668,9 +700,6 @@ export class TaskDispatchFlow {
       }
     }
     if (!host.stopped()) {
-      const drained = new Set<string>([follow.originalProjectId]);
-      if (follow.targetProjectId) drained.add(follow.targetProjectId);
-      for (const child of follow.splitChildren ?? []) drained.add(child.projectId);
       host.track((async () => {
         if (launch) {
           try {
@@ -692,13 +721,14 @@ export class TaskDispatchFlow {
           }
         }
         if (host.stopped()) return;
-        await host.evaluateBlockedDependents(follow.taskId);
-        if (host.stopped()) return;
-        await host.flushReadyWaits();
-        if (host.stopped()) return;
-        for (const projectId of drained) {
+        if (host.wakeUnlockedAndDrain) {
+          await host.wakeUnlockedAndDrain(follow.taskId, follow.originalProjectId, { deferRemote: true });
+        } else {
+          await host.evaluateBlockedDependents(follow.taskId);
           if (host.stopped()) return;
-          await host.drainWaitingSlots(projectId, { deferRemote: true });
+          await host.flushReadyWaits();
+          if (host.stopped()) return;
+          await host.drainWaitingSlots(follow.originalProjectId, { deferRemote: true });
         }
       })());
     }

@@ -3,7 +3,7 @@ import type { StageKind } from "@shared/vocab.js";
 import type { WorkflowPatchSummary } from "@shared/dto/workflow.js";
 import { MAX_REJECT_LIMIT_PROMPT } from "@shared/reject-policy.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
-import { concurrencyKeyError } from "@shared/stage-concurrency.js";
+import { effectiveHostWeight, isHostWeight, parseResourceClaimsJson } from "@shared/resource-pools.js";
 import { newId } from "../crypto.js";
 import { type FolioStore } from "../store/index.js";
 import { type TaskStageRow } from "../store/workflow.js";
@@ -15,13 +15,15 @@ import { HttpError, httpError } from "../errors.js";
 import { assertRoleIdsExist } from "../roles.js";
 import { effectiveWorktreeEnabled } from "../project-fields.js";
 import { sameEndpoint } from "./ports/paseo-helpers.js";
+import { isCurrentStageResourcesFrozen } from "./resource-pools/guards.js";
+import { validateResourceClaimsList } from "./resource-pools/settings.js";
 import { workspaceOriginCwd } from "./workflow-archive.js";
 import { assertPatchNoNewStageEnvGaps, type StageEnvLike } from "./stage-env-validation.js";
 import { isTaskClosed } from "./task-closure.js";
 
 const OPEN_RUNS: Record<string, true> = { starting: true, running: true, waiting_human: true, waiting_timer: true, awaiting_delivery: true };
 const COMMON_FIELDS = ["name", "prompt_template", "auto_advance", "default_reject_position"] as const;
-const AGENT_FIELDS = ["provider", "mode_id", "thinking_option_id", "model_candidates_json", "timeout_seconds", "timeout_escalation", "allow_agent_edit_task", "allow_agent_spawn_tasks", "allow_agent_edit_future_stages", "allow_agent_submit_setup_proposal", "allow_agent_dispatch", "connection_id", "cwd", "isolate_workspace", "max_concurrency", "concurrency_key", "role_id"] as const;
+const AGENT_FIELDS = ["provider", "mode_id", "thinking_option_id", "model_candidates_json", "timeout_seconds", "timeout_escalation", "allow_agent_edit_task", "allow_agent_spawn_tasks", "allow_agent_edit_future_stages", "allow_agent_submit_setup_proposal", "allow_agent_dispatch", "connection_id", "cwd", "isolate_workspace", "host_weight", "resource_claims_json", "role_id"] as const;
 const DELAY_FIELDS = ["delay_seconds", "wait_until", "wait_until_time", "wait_timezone"] as const;
 const ISOLATION_FIELDS: Record<string, true> = { connection_id: true, cwd: true, isolate_workspace: true };
 const POLICY_KEYS = ["max_rejects", "reject_limit_prompt", "archive_agent_on_stage_deliver", "archive_workspace_on_workflow_complete", "reuse_stage_agent"] as const;
@@ -55,8 +57,8 @@ export type StageFieldPatch = Partial<{
   wait_until_time: string | null;
   wait_timezone: string | null;
 }> & Partial<{
-  max_concurrency: number | null;
-  concurrency_key: string | null;
+  host_weight: number | null;
+  resource_claims_json: string;
   role_id: string | null;
 }>;
 
@@ -117,7 +119,27 @@ export function plannedStageId(taskId: string, key: string): string {
   return `tstg_${createHash("sha256").update(`workflow-patch\0${taskId}\0${key}`).digest("hex").slice(0, 16)}`;
 }
 
-export function tryCompileWorkflowPatch(store: FolioStore, taskId: string, ops: WorkflowPatchOp[]): Compiled | { ok: false; issue: PatchIssue } {
+export function validateWorkflowPatchResources(store: FolioStore, ops: WorkflowPatchOp[], projectId: string | null): void {
+  for (const op of ops) {
+    if (op.op === "update_stage" && op.fields.resource_claims_json !== undefined) {
+      const parsed = parseResourceClaimsJson(op.fields.resource_claims_json);
+      if (!parsed.ok) throw httpError(400, "bad_field", "resource.claims_invalid");
+      validateResourceClaimsList(store, parsed.claims, projectId);
+    }
+    if (op.op === "insert_stage" && op.stage.resource_claims_json !== undefined) {
+      const parsed = parseResourceClaimsJson(op.stage.resource_claims_json);
+      if (!parsed.ok) throw httpError(400, "bad_field", "resource.claims_invalid");
+      validateResourceClaimsList(store, parsed.claims, projectId);
+    }
+  }
+}
+
+export function tryCompileWorkflowPatch(
+  store: FolioStore,
+  taskId: string,
+  ops: WorkflowPatchOp[],
+  options?: { skipResourceDbValidation?: boolean },
+): Compiled | { ok: false; issue: PatchIssue } {
   const task = store.tasks.getTask(taskId);
   if (!task) throw httpError(404, "not_found", "task.not_found");
   if (isTaskClosed(task)) return { ok: false, issue: issue("migration_task_closed", "任务已关闭，不能修改流程。", "This task is closed and its workflow cannot be changed.") };
@@ -135,7 +157,27 @@ export function tryCompileWorkflowPatch(store: FolioStore, taskId: string, ops: 
     if (op.op === "update_stage" && op.fields.role_id) patchedRoleIds.push(op.fields.role_id);
     if (op.op === "insert_stage" && op.stage.role_id) patchedRoleIds.push(op.stage.role_id);
   }
+  if (!options?.skipResourceDbValidation) {
+    validateWorkflowPatchResources(store, ops, task.project_id);
+  }
   if (patchedRoleIds.length > 0) assertRoleIdsExist(store, patchedRoleIds);
+  for (const stage of built.stages) {
+    if (!stage.origin || stage.zone !== "current") continue;
+    const weightChanged = effectiveHostWeight({ kind: stage.origin.kind, host_weight: stage.origin.host_weight })
+      !== effectiveHostWeight({ kind: String(stage.config.kind), host_weight: (stage.config.host_weight as number | null | undefined) ?? null });
+    const claimsChanged = (stage.origin.resource_claims_json ?? "[]") !== (stage.config.resource_claims_json ?? "[]");
+    if ((weightChanged || claimsChanged) && isCurrentStageResourcesFrozen(store, task, stage.id)) {
+      return {
+        ok: false,
+        issue: issue(
+          "resource_claim_active",
+          `阶段「${stage.config.name}」已有已准入或未结清的运行，不能修改宿主机权重或资源占用。`,
+          `Stage “${stage.config.name}” has an admitted or active run, so host weight and resource claims cannot be changed.`,
+          stage.id,
+        ),
+      };
+    }
+  }
   const remaining = remainingIssue(task, stages, built.stages, built.originalFuture);
   if (remaining) return { ok: false, issue: remaining };
   const locked = unlockIssue(store, taskId, built.removed);
@@ -464,7 +506,7 @@ function blankStage(id: string, kind: StageKind, sourceStageId: string | null): 
       allow_agent_edit_task: 0, allow_agent_spawn_tasks: 0, allow_agent_edit_future_stages: 0,
       allow_agent_submit_setup_proposal: 0,
       allow_agent_dispatch: 0,
-      max_concurrency: null, concurrency_key: null, role_id: null,
+      host_weight: null, resource_claims_json: "[]", role_id: null,
     },
   };
 }
@@ -475,6 +517,14 @@ function assignFields(stage: MutableStage, fields: StageFieldPatch): PatchIssue 
   for (const [key, value] of Object.entries(fields)) {
     if (key === "role_id" && stage.config.kind !== "agent") {
       if (value != null) throw httpError(400, "bad_field", "stage_config.role_agent_only");
+      continue;
+    }
+    if (key === "host_weight" && stage.config.kind !== "agent") {
+      if (value != null) throw httpError(400, "bad_field", "resource.claim_non_agent");
+      continue;
+    }
+    if (key === "resource_claims_json" && stage.config.kind !== "agent") {
+      if (value != null && value !== "[]") throw httpError(400, "bad_field", "resource.claim_non_agent");
       continue;
     }
     if (!allowed.has(key)) return issue("bad_field", `阶段「${stage.config.name || fields.name || stage.id}」不能修改 ${key}。`, `Stage “${stage.config.name || fields.name || stage.id}” cannot change ${key}.`, stage.id);
@@ -507,13 +557,13 @@ function checkField(key: string, value: unknown): PatchIssue | null {
     if (value != null && (typeof value !== "number" || !Number.isInteger(value) || value < 0)) return issue("bad_field", `${key} 需要是非负整数或空。`, `${key} must be a non-negative integer or empty.`);
   } else if (key === "timeout_escalation") {
     if (value != null && value !== "inbox" && value !== "inbox_and_notify") return issue("bad_field", "超时升级方式无效。", "The timeout escalation mode is invalid.");
-  } else if (key === "max_concurrency") {
-    if (value != null && (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 100)) {
-      return issue("bad_field", "阶段并发上限须为 1 到 100 的整数，或留空。", "Stage concurrency limit must be an integer from 1 to 100, or empty.");
+  } else if (key === "host_weight") {
+    if (value != null && !isHostWeight(value)) {
+      return issue("bad_field", "宿主机权重只能是 0、1、2 或 3，或留空。", "Host weight must be 0, 1, 2, 3, or empty.");
     }
-  } else if (key === "concurrency_key") {
-    if (value != null && (typeof value !== "string" || concurrencyKeyError(value))) {
-      return issue("bad_field", "共享并发键须为 1 到 80 个字符，且不能含控制字符。", "A shared concurrency key must be 1 to 80 characters and cannot contain control characters.");
+  } else if (key === "resource_claims_json") {
+    if (typeof value !== "string" || !parseResourceClaimsJson(value).ok) {
+      return issue("bad_field", "资源池占用声明格式无效。", "Resource claims JSON is invalid.");
     }
   } else if (typeof value !== "string" && value != null) {
     return issue("bad_field", `${key} 需要是文字或空。`, `${key} must be text or empty.`);

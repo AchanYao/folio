@@ -10,7 +10,7 @@ import { seedStandardWorkflowTemplate, STANDARD_TEMPLATE_ID } from "../server/st
 import type { OpenedFolio } from "../server/open.js";
 import { openFolio } from "../server/open.js";
 import { finishFromWait } from "../server/paseo/official.js";
-import { fixturePassphrase, authed, catalogConnectionFor, cleanup, expectedStartupPrompt, FakeSession, login } from "./helpers.js";
+import { activeRunningTaskCount, fixturePassphrase, authed, catalogConnectionFor, cleanup, expectedStartupPrompt, FakeSession, login, setProjectConcurrencyPool } from "./helpers.js";
 
 const DELIVERY_DETAIL = "代理已经停下，但没有调用交付。可以在 Paseo 里继续对话，或在 Folio 里通过或打回；不会自动进入下一阶段。";
 const PARK_ACTIVITY = "代理已停下，但没有调用交付。可以在 Paseo 里继续对话，或在 Folio 里通过或打回。";
@@ -55,7 +55,7 @@ describe("unified agent stage", () => {
     expect(detail.task.workflowState).toBe("awaiting_delivery");
     expect(detail.runs[0]?.status).toBe("awaiting_delivery");
     expect(detail.stages.map((item) => item.status)).toEqual(["active", "pending"]);
-    expect(desk.store.runs.countRunningTasks(project)).toBe(1);
+    expect(activeRunningTaskCount(desk.store, project)).toBe(1);
     expect(session.creates).toHaveLength(2);
     expect(detail.activity.some((item) => item.kind === "awaiting_delivery" && item.body === PARK_ACTIVITY)).toBe(true);
 
@@ -94,7 +94,7 @@ describe("unified agent stage", () => {
     expect(resumed.runs[0]?.status).toBe("running");
     expect(resumed.task.status).toBe("in_progress");
     expect(resumed.activity.some((item) => item.kind === "stage_resumed")).toBe(true);
-    expect(desk.store.runs.countRunningTasks(project)).toBe(1);
+    expect(activeRunningTaskCount(desk.store, project)).toBe(1);
 
     const queued = await makeTask(desk, auth, project, "再排队", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${queued}/start`, {})).status).toBe(200);
@@ -106,7 +106,7 @@ describe("unified agent stage", () => {
     await until(async () => (await load(desk, auth, queued)).task.workflowState === "running");
     expect((await load(desk, auth, parked)).runs[0]?.status).toBe("awaiting_delivery");
     expect(session.creates).toHaveLength(2);
-    expect(desk.store.runs.countRunningTasks(project)).toBe(1);
+    expect(activeRunningTaskCount(desk.store, project)).toBe(1);
   });
 
   it("does not park when a newer running turn is already visible and the previous idle arrives late", async () => {
@@ -140,7 +140,7 @@ describe("unified agent stage", () => {
     expect(held.task.status).toBe("in_progress");
     expect(held.runs[0]?.status).toBe("running");
     expect((await load(desk, auth, second)).task.workflowState).toBe("waiting_slot");
-    expect(desk.store.runs.countRunningTasks(project)).toBe(1);
+    expect(activeRunningTaskCount(desk.store, project)).toBe(1);
     expect(session.creates).toHaveLength(1);
     expect(session.pendingWaitCount()).toBe(1);
     expect(held.activity.some((item) => item.kind === "awaiting_delivery")).toBe(false);
@@ -150,14 +150,14 @@ describe("unified agent stage", () => {
     expect((await load(desk, auth, first)).task.workflowState).toBe("running");
     expect((await load(desk, auth, second)).task.workflowState).toBe("waiting_slot");
     expect(session.pendingWaitCount()).toBe(1);
-    expect(desk.store.runs.countRunningTasks(project)).toBe(1);
+    expect(activeRunningTaskCount(desk.store, project)).toBe(1);
 
     agent.status = "idle";
     session.releaseWait({ status: "idle", error: null, lastMessage: "这一回合", turnId: "turn-2" });
     await until(async () => (await load(desk, auth, first)).task.workflowState === "awaiting_delivery");
     await until(async () => (await load(desk, auth, second)).task.workflowState === "running");
     expect((await load(desk, auth, first)).runs[0]?.status).toBe("awaiting_delivery");
-    expect(desk.store.runs.countRunningTasks(project)).toBe(1);
+    expect(activeRunningTaskCount(desk.store, project)).toBe(1);
     expect(session.creates).toHaveLength(2);
   });
 
@@ -200,7 +200,7 @@ describe("unified agent stage", () => {
     expect(blocked.task.status).toBe("blocked");
     expect(blocked.runs[0]?.status).toBe("running");
     expect((await load(desk, auth, second)).task.workflowState).toBe("waiting_slot");
-    expect(desk.store.runs.countRunningTasks(project)).toBe(1);
+    expect(activeRunningTaskCount(desk.store, project)).toBe(1);
     expect(session.creates).toHaveLength(1);
     expect(session.pendingWaitCount()).toBe(1);
     expect((await inboxItems(desk, auth)).find((item) => item.taskId === first)?.reason).toBe("permission");
@@ -210,7 +210,7 @@ describe("unified agent stage", () => {
     expect((await load(desk, auth, first)).task.workflowState).toBe("blocked");
     expect((await load(desk, auth, first)).runs[0]?.status).toBe("running");
     expect(session.pendingWaitCount()).toBe(1);
-    expect(desk.store.runs.countRunningTasks(project)).toBe(1);
+    expect(activeRunningTaskCount(desk.store, project)).toBe(1);
 
     agent.pendingPermissions = [];
     agent.status = "running";
@@ -218,7 +218,7 @@ describe("unified agent stage", () => {
     agent.updatedAt = "2026-11-23T00:00:03.000Z";
     session.emitAgents();
     await until(async () => (await load(desk, auth, first)).task.workflowState === "running");
-    expect(desk.store.runs.countRunningTasks(project)).toBe(1);
+    expect(activeRunningTaskCount(desk.store, project)).toBe(1);
     expect((await load(desk, auth, second)).task.workflowState).toBe("waiting_slot");
 
     agent.status = "idle";
@@ -228,7 +228,7 @@ describe("unified agent stage", () => {
     const parked = await load(desk, auth, first);
     expect(parked.runs[0]?.status).toBe("awaiting_delivery");
     expect(parked.task.status).toBe("in_progress");
-    expect(desk.store.runs.countRunningTasks(project)).toBe(1);
+    expect(activeRunningTaskCount(desk.store, project)).toBe(1);
     expect(session.creates).toHaveLength(2);
   });
 
@@ -268,7 +268,7 @@ describe("unified agent stage", () => {
     await until(async () => (await load(desk, auth, first)).task.workflowState === "awaiting_delivery");
     await until(async () => (await load(desk, auth, second)).task.workflowState === "running");
     expect((await load(desk, auth, first)).runs[0]?.status).toBe("awaiting_delivery");
-    expect(desk.store.runs.countRunningTasks(project)).toBe(1);
+    expect(activeRunningTaskCount(desk.store, project)).toBe(1);
     expect(session.creates).toHaveLength(2);
   });
 
@@ -295,7 +295,7 @@ describe("unified agent stage", () => {
     await until(async () => (await load(desk, auth, first)).task.workflowState === "awaiting_delivery");
     await until(async () => (await load(desk, auth, second)).task.workflowState === "running");
     expect((await load(desk, auth, first)).runs[0]?.status).toBe("awaiting_delivery");
-    expect(desk.store.runs.countRunningTasks(project)).toBe(1);
+    expect(activeRunningTaskCount(desk.store, project)).toBe(1);
     expect(session.creates).toHaveLength(2);
   });
 
@@ -337,7 +337,7 @@ describe("unified agent stage", () => {
     expect(held.task.status).toBe("in_progress");
     expect(held.runs[0]?.status).toBe("running");
     expect((await load(desk, auth, second)).task.workflowState).toBe("waiting_slot");
-    expect(desk.store.runs.countRunningTasks(project)).toBe(1);
+    expect(activeRunningTaskCount(desk.store, project)).toBe(1);
     expect(session.creates).toHaveLength(1);
     expect(session.pendingWaitCount()).toBe(1);
     expect(desk.store.runs.getStageRun(held.runs[0]?.id ?? "")?.last_message ?? null).toBeNull();
@@ -345,7 +345,7 @@ describe("unified agent stage", () => {
     await finishLiveTurn(session, agent, "turn-2");
     await until(async () => (await load(desk, auth, first)).task.workflowState === "awaiting_delivery");
     await until(async () => (await load(desk, auth, second)).task.workflowState === "running");
-    expect(desk.store.runs.countRunningTasks(project)).toBe(1);
+    expect(activeRunningTaskCount(desk.store, project)).toBe(1);
   });
 
   it("does not fail the run when a newer turn starts while an older error is still being inspected", async () => {
@@ -381,7 +381,7 @@ describe("unified agent stage", () => {
     expect(held.task.status).toBe("in_progress");
     expect(held.runs[0]?.status).toBe("running");
     expect((await load(desk, auth, second)).task.workflowState).toBe("waiting_slot");
-    expect(desk.store.runs.countRunningTasks(project)).toBe(1);
+    expect(activeRunningTaskCount(desk.store, project)).toBe(1);
     expect(session.creates).toHaveLength(1);
     expect(session.pendingWaitCount()).toBe(1);
     expect(desk.store.auth.activeRunTokens(runId)).toHaveLength(1);
@@ -391,7 +391,7 @@ describe("unified agent stage", () => {
     await finishLiveTurn(session, agent, "turn-2");
     await until(async () => (await load(desk, auth, first)).task.workflowState === "awaiting_delivery");
     await until(async () => (await load(desk, auth, second)).task.workflowState === "running");
-    expect(desk.store.runs.countRunningTasks(project)).toBe(1);
+    expect(activeRunningTaskCount(desk.store, project)).toBe(1);
     expect(session.creates).toHaveLength(2);
   });
 
@@ -428,7 +428,7 @@ describe("unified agent stage", () => {
     expect(held.task.status).toBe("in_progress");
     expect(held.runs[0]?.status).toBe("running");
     expect((await load(desk, auth, second)).task.workflowState).toBe("waiting_slot");
-    expect(desk.store.runs.countRunningTasks(project)).toBe(1);
+    expect(activeRunningTaskCount(desk.store, project)).toBe(1);
     expect(session.creates).toHaveLength(1);
     expect(session.pendingWaitCount()).toBe(1);
     expect(desk.store.auth.activeRunTokens(runId)).toHaveLength(1);
@@ -438,7 +438,7 @@ describe("unified agent stage", () => {
     await finishLiveTurn(session, agent, "turn-2");
     await until(async () => (await load(desk, auth, first)).task.workflowState === "awaiting_delivery");
     await until(async () => (await load(desk, auth, second)).task.workflowState === "running");
-    expect(desk.store.runs.countRunningTasks(project)).toBe(1);
+    expect(activeRunningTaskCount(desk.store, project)).toBe(1);
     expect(session.creates).toHaveLength(2);
   });
 
@@ -465,7 +465,7 @@ describe("unified agent stage", () => {
     expect((await json(desk, auth, "POST", `/api/tasks/${third}/start`, {})).status).toBe(200);
     expect((await load(desk, auth, third)).task.workflowState).toBe("waiting_slot");
     expect(session.creates).toHaveLength(2);
-    expect(desk.store.runs.countRunningTasks(project)).toBe(1);
+    expect(activeRunningTaskCount(desk.store, project)).toBe(1);
 
     firstAgent.status = "running";
     firstAgent.activeTurn = { turnId: "turn-resume", startedAt: "2026-11-23T00:00:04.000Z" };
@@ -475,7 +475,7 @@ describe("unified agent stage", () => {
     expect((await load(desk, auth, first)).runs[0]?.status).toBe("running");
     expect((await load(desk, auth, second)).task.workflowState).toBe("running");
     expect((await load(desk, auth, third)).task.workflowState).toBe("waiting_slot");
-    expect(desk.store.runs.countRunningTasks(project)).toBe(2);
+    expect(activeRunningTaskCount(desk.store, project)).toBe(2);
     expect(session.creates).toHaveLength(2);
 
     const secondAgent = session.agents[1];
@@ -486,14 +486,14 @@ describe("unified agent stage", () => {
     await drainQueue();
     expect((await load(desk, auth, first)).task.workflowState).toBe("running");
     expect((await load(desk, auth, third)).task.workflowState).toBe("waiting_slot");
-    expect(desk.store.runs.countRunningTasks(project)).toBe(1);
+    expect(activeRunningTaskCount(desk.store, project)).toBe(1);
     expect(session.creates).toHaveLength(2);
 
     firstAgent.status = "idle";
     session.releaseWait({ status: "idle", error: null, lastMessage: "恢复的再停" });
     await until(async () => (await load(desk, auth, first)).task.workflowState === "awaiting_delivery");
     await until(async () => (await load(desk, auth, third)).task.workflowState === "running");
-    expect(desk.store.runs.countRunningTasks(project)).toBe(1);
+    expect(activeRunningTaskCount(desk.store, project)).toBe(1);
     expect(session.creates).toHaveLength(3);
   });
 
@@ -556,7 +556,7 @@ describe("unified agent stage", () => {
     expect((await json(permissionDesk, permissionAuth, "POST", `/api/tasks/${permissionTask}/start`, {})).status).toBe(200);
     permissionSession.releaseWait({ status: "idle", error: null, lastMessage: "停" });
     await until(async () => (await load(permissionDesk, permissionAuth, permissionTask)).task.workflowState === "awaiting_delivery");
-    expect(permissionDesk.store.runs.countRunningTasks(project)).toBe(0);
+    expect(activeRunningTaskCount(permissionDesk.store, project)).toBe(0);
     const permissionAgent = permissionSession.agents[0];
     if (!permissionAgent) throw new Error("missing agent");
     permissionAgent.status = "idle";
@@ -573,7 +573,7 @@ describe("unified agent stage", () => {
     const blocked = await load(permissionDesk, permissionAuth, permissionTask);
     expect(blocked.task.status).toBe("blocked");
     expect(blocked.runs[0]?.status).toBe("running");
-    expect(permissionDesk.store.runs.countRunningTasks(project)).toBe(1);
+    expect(activeRunningTaskCount(permissionDesk.store, project)).toBe(1);
   });
 
   it("leaves an auto-reject park frozen and still lets a person approve it", async () => {
@@ -819,7 +819,7 @@ describe("unified agent stage", () => {
     desk.store.db.prepare("UPDATE stage_runs SET status = 'waiting_human' WHERE id = ?").run(runId);
     desk.store.db.prepare("UPDATE tasks SET workflow_state = 'waiting_human', status = 'awaiting_review' WHERE id = ?").run(taskId);
     expect(desk.store.runs.getStageRun(runId)?.kind).toBe("agent");
-    expect(desk.store.runs.countRunningTasks(project)).toBe(0);
+    expect(activeRunningTaskCount(desk.store, project)).toBe(0);
     const inbox = await inboxItems(desk, auth);
     expect(inbox.find((item) => item.taskId === taskId)).toMatchObject({
       reason: "awaiting_delivery",
@@ -1207,11 +1207,12 @@ async function makeProject(
   const response = await json(desk, auth, "POST", "/api/projects", {
     name,
     defaultConnectionId: connectionId,
-    defaultCwd: "/work/app",
-    maxConcurrency,
+    defaultCwd: "/work/app"
   });
   expect(response.status).toBe(201);
-  return ((await response.json()) as { project: { id: string } }).project.id;
+  const projectId = ((await response.json()) as { project: { id: string } }).project.id;
+  if (maxConcurrency > 0) setProjectConcurrencyPool(desk.store, projectId, maxConcurrency);
+  return projectId;
 }
 
 async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: StageDraft[]): Promise<string> {
@@ -1342,7 +1343,7 @@ async function expectHeld(rig: HeldRig): Promise<void> {
   expect(held.task.status).toBe("in_progress");
   expect(held.runs[0]?.status).toBe("running");
   expect((await load(rig.desk, rig.auth, rig.second)).task.workflowState).toBe("waiting_slot");
-  expect(rig.desk.store.runs.countRunningTasks(rig.project)).toBe(1);
+  expect(activeRunningTaskCount(rig.desk.store, rig.project)).toBe(1);
   expect(rig.session.creates).toHaveLength(1);
   expect(rig.session.pendingWaitCount()).toBe(1);
   expect(held.activity.some((item) => item.kind === "awaiting_delivery")).toBe(false);

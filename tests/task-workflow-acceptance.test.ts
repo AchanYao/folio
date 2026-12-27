@@ -218,7 +218,7 @@ async function observed(session: FakeSession) {
   const connectionId = (await connection.json() as { connection: { id: string } }).connection.id;
   expect((await json(desk, auth, "POST", `/api/connections/${connectionId}/watch`, {})).status).toBe(200);
   const project = await json(desk, auth, "POST", "/api/projects", {
-    name: "切换", defaultConnectionId: connectionId, defaultCwd: "/work/app", maxConcurrency: 0,
+    name: "切换", defaultConnectionId: connectionId, defaultCwd: "/work/app",
   });
   expect(project.status).toBe(201);
   const projectId = (await project.json() as { project: { id: string } }).project.id;

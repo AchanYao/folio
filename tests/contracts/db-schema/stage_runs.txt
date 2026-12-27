@@ -35,6 +35,7 @@ pending_stage_prompt TEXT
 pending_switch_json TEXT
 provider TEXT
 rejection_json TEXT
+resource_resume_json TEXT DEFAULT NULL
 reuse_baseline_json TEXT
 reuse_dispatch_json TEXT
 reused_body_hash TEXT
@@ -68,6 +69,7 @@ CREATE INDEX idx_stage_runs_delivered_backfill ON stage_runs(connection_id, spaw
 CREATE INDEX idx_stage_runs_open_agent ON stage_runs(connection_id, paseo_endpoint_generation, paseo_agent_id)
 CREATE INDEX idx_stage_runs_open_connection ON stage_runs(connection_id, status) WHERE status IN ('starting', 'running', 'waiting_human', 'waiting_timer', 'awaiting_delivery')
 CREATE INDEX idx_stage_runs_rejected_at ON stage_runs(finished_at) WHERE status = 'rejected'
+CREATE INDEX idx_stage_runs_resource_resume ON stage_runs(status) WHERE resource_resume_json IS NOT NULL
 CREATE INDEX idx_stage_runs_stage ON stage_runs(task_stage_id, attempt)
 CREATE INDEX idx_stage_runs_started_at ON stage_runs(started_at)
 CREATE INDEX idx_stage_runs_task ON stage_runs(task_id, started_at)

@@ -7,7 +7,7 @@ import type { TaskStatus, WorkflowState } from "../shared/vocab.js";
 import { FolioStore } from "../server/store/index.js";
 import type { OpenedFolio } from "../server/open.js";
 import { openFolio } from "../server/open.js";
-import { authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, fixturePassphrase, login } from "./helpers.js";
+import { activeRunningTaskCount, authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, fixturePassphrase, login, setProjectConcurrencyPool } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -45,7 +45,7 @@ describe("delay stages count as awaiting acceptance", () => {
     for (const taskId of [started, delivered]) {
       expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "awaiting_review", workflow_state: "waiting_timer" });
     }
-    expect(desk.store.runs.countRunningTasks(project)).toBe(0);
+    expect(activeRunningTaskCount(desk.store, project)).toBe(0);
     const counts = await projectCounts(desk, auth, project);
     expect(counts).toMatchObject({ awaiting_review: 2, in_progress: 0 });
     expect((await taskIds(desk, auth, project, "awaiting_review")).sort()).toEqual([delivered, started].sort());
@@ -359,10 +359,11 @@ async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: stri
     name,
     defaultConnectionId: connectionId,
     defaultCwd: "/work/app",
-    maxConcurrency,
   });
   expect(response.status).toBe(201);
-  return childId(await response.json(), "project");
+  const projectId = childId(await response.json(), "project");
+  if (maxConcurrency > 0) setProjectConcurrencyPool(desk.store, projectId, maxConcurrency);
+  return projectId;
 }
 
 async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: unknown[]) {

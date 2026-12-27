@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { openFolio, type OpenedFolio } from "../server/open.js";
-import { authed, cleanup, FakeSession, fixturePassphrase, login, sampleAgent } from "./helpers.js";
+import { authed, cleanup, FakeSession, fixturePassphrase, login, sampleAgent, setProjectConcurrencyPool, upsertResourcePool } from "./helpers.js";
 
 const opened: Array<{ root: string; desk: OpenedFolio }> = [];
 
@@ -68,10 +68,12 @@ function adminReq(desk: OpenedFolio, token: string, method: string, urlPath: str
 async function createProject(desk: OpenedFolio, auth: { cookie: string; csrf: string }, connectionId: string, name: string, maxConcurrency = 0) {
   const res = await desk.app.request("http://localhost/api/projects", authed(auth, {
     method: "POST",
-    body: JSON.stringify({ name, defaultConnectionId: connectionId, defaultCwd: "/work/repo", maxConcurrency }),
+    body: JSON.stringify({ name, defaultConnectionId: connectionId, defaultCwd: "/work/repo" }),
   }));
   expect(res.status).toBe(201);
-  return ((await res.json()) as { project: { id: string } }).project.id;
+  const projectId = ((await res.json()) as { project: { id: string } }).project.id;
+  if (maxConcurrency > 0) setProjectConcurrencyPool(desk.store, projectId, maxConcurrency);
+  return projectId;
 }
 
 async function createTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, connectionId: string, name: string, stages: Array<Record<string, unknown>>) {
@@ -371,15 +373,16 @@ describe("deferred remote wakeups on links, delete, and close", () => {
     expect(fx.desk.store.runs.getStageRun(fx.desk.store.tasks.getTask(older)!.current_run_id!)?.kind).toBe("agent");
   });
 
-  it("preserves earlier_first order for an immediate delay -> agent sibling on a shared stage concurrency bucket", async () => {
+  it("preserves earlier_first order for an immediate delay -> agent sibling on a shared stage resource pool", async () => {
     const fx = await boot("earlier_first");
     const projectId = await createProject(fx.desk, fx.auth, fx.connectionId, "BucketDelay", 0);
+    const gpuPool = upsertResourcePool(fx.desk.store, { name: "gpu", scope: "per_project", capacity: 1, release: "stage" });
     const delayBucketTpl = await createTemplate(fx.desk, fx.auth, fx.connectionId, "延迟共享桶", [
       { name: "即时等待", kind: "delay", delaySeconds: 1, autoAdvance: true },
-      agentStage("执行", { maxConcurrency: 1, concurrencyKey: "gpu" }),
+      agentStage("执行", { resourceClaims: [{ poolId: gpuPool.id, cost: 1 }] }),
     ]);
     const directBucketTpl = await createTemplate(fx.desk, fx.auth, fx.connectionId, "直进共享桶", [
-      agentStage("执行", { maxConcurrency: 1, concurrencyKey: "gpu" }),
+      agentStage("执行", { resourceClaims: [{ poolId: gpuPool.id, cost: 1 }] }),
     ]);
 
     const up = await createTask(fx.desk, fx.auth, projectId, "上游", directBucketTpl);
@@ -582,7 +585,7 @@ describe("deferred remote wakeups on links, delete, and close", () => {
     expect(fx.desk.store.runs.listStageRuns(taskW).filter((run) => run.id !== runW0 && run.paseo_agent_id)).toHaveLength(1);
   });
 
-  it("ref-counts batchCompetitors across real overlapping wakeTasks batches so the younger task never steals the slot", async () => {
+  it("holds batch collection across real overlapping wakeTasks batches so the younger task never steals the slot", async () => {
     const fx = await boot("earlier_first");
     const projectId = await createProject(fx.desk, fx.auth, fx.connectionId, "Overlap", 1);
     const singleTpl = await createTemplate(fx.desk, fx.auth, fx.connectionId, "单段", [agentStage("执行")]);
@@ -602,9 +605,8 @@ describe("deferred remote wakeups on links, delete, and close", () => {
     const scheduling = (fx.desk.engine as unknown as {
       flows: {
         scheduling: {
-          batchCompetitors: Map<string, number>;
-          batchHoldCount: Map<string, number>;
-          wake: (id: string, opts?: { deferRemote?: boolean }) => Promise<void>;
+          batchHoldDepth: number;
+          wake: (id: string, opts?: { deferRemote?: boolean; allocateBatchSeq?: () => number }) => Promise<void>;
         };
       };
     }).flows.scheduling;
@@ -629,12 +631,12 @@ describe("deferred remote wakeups on links, delete, and close", () => {
     await expect.poll(() => batch1Entered).toBe(true);
     const p2 = fx.desk.engine.wakeTasks([oldest], { deferRemote: true });
     await expect.poll(() => batch2Entered).toBe(true);
-    expect(scheduling.batchCompetitors.get(oldest)).toBe(2);
+    expect(scheduling.batchHoldDepth).toBe(2);
 
-    // Batch 1 finishes (with sibFail throwing) while batch 2 still holds `oldest`.
+    // Batch 1 finishes (with sibFail throwing) while batch 2 still holds the batch collection window.
     gateBatch1.resolve();
     await p1;
-    expect(scheduling.batchCompetitors.get(oldest)).toBe(1);
+    expect(scheduling.batchHoldDepth).toBe(1);
     expect(errSpy).toHaveBeenCalledWith("[folio] wake", "Error");
 
     // Batch 3 tries to wake `youngest` (from waiting_dependencies!) while batch 2 still holds `oldest` -> `youngest` must yield!
@@ -648,8 +650,7 @@ describe("deferred remote wakeups on links, delete, and close", () => {
     await fx.desk.bridge.drain();
     origSpy.mockRestore();
 
-    expect(scheduling.batchCompetitors.size).toBe(0);
-    expect(scheduling.batchHoldCount.size).toBe(0);
+    expect(scheduling.batchHoldDepth).toBe(0);
     expect(fx.desk.store.tasks.getTask(oldest)?.workflow_state).toBe("running");
     expect(fx.desk.store.tasks.getTask(youngest)?.workflow_state).toBe("waiting_slot");
   });

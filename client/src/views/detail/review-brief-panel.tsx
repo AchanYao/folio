@@ -70,6 +70,9 @@ export function ReviewBriefReceiptBanner({ banner }: { banner: BriefReceiptBanne
     if (receipt.status === "dispatched") {
       return <div className="rb-receipt" data-tone="success" role="status">{t("rbReceiptContinueDispatched", hostSuffix)}</div>;
     }
+    if (receipt.status === "queued") {
+      return <div className="rb-receipt" data-tone="neutral" role="status">{t("rbReceiptContinueQueued", hostSuffix)}</div>;
+    }
     if (receipt.status === "skipped") {
       return <div className="rb-receipt" data-tone="warning" role="status">{t("rbReceiptContinueSkipped", reason)}</div>;
     }

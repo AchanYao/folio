@@ -11,6 +11,7 @@ import {
   updateReviewBriefAnnotationStatus,
 } from "../../domain/review-briefs.js";
 import { presentSetupProposal } from "../../domain/setup-proposal.js";
+import { buildEffectivePoolContext, presentResourceResumeForTask, presentSlotWait, presentStageResources } from "../../domain/stage-slot.js";
 import { readStageStopReason } from "../../domain/stage-stop.js";
 import { humanAcceptanceAction, observedPermissions } from "../../domain/workflow/rules.js";
 import { httpError } from "../../errors.js";
@@ -81,13 +82,25 @@ export function presentAgentTaskDetailExtensions(
   } else if (acceptanceAction && actor?.kind === "run") {
     acceptanceAction = null;
   }
+  const canReadPools = actor?.kind === "agent" && actor.permissionSet.has("config:read");
+  const stageResources: Record<string, NonNullable<ReturnType<typeof presentStageResources>>> = {};
+  if (canReadPools) {
+    const poolCtx = buildEffectivePoolContext(store);
+    for (const stage of stages) {
+      const readout = presentStageResources(store, task, stage, currentRun, poolCtx);
+      if (readout) stageResources[stage.id] = readout;
+    }
+  }
   return {
     acceptanceAction,
     stageStopReason: readStageStopReason(store, task, currentStage, currentRun, secrets),
     ...(currentRun?.timeout_escalated_at ? { paseoPermissionPending: observedPermissions(store, currentRun).length > 0 } : {}),
-    setupProposal: proposal ? presentSetupProposal(store, proposal) : null,
+    setupProposal: proposal ? presentSetupProposal(store, proposal, { redactResources: !canReadPools }) : null,
     activeBrief: getActiveTaskReviewBriefDetail(store, task.id),
     briefs: listTaskReviewBriefSummaries(store, task.id),
+    slotWait: canReadPools ? presentSlotWait(store, task, opts.engine.slotWaitEligibility()) : null,
+    stageResources,
+    resourceResume: presentResourceResumeForTask(store, opts.bridge, task, currentRun),
   };
 }
 

@@ -296,7 +296,6 @@ export function CreateDialog({
             defaultPromptTemplate: String(form.get("defaultPromptTemplate") ?? ""),
             worktreeBase: worktreeBase || null,
             worktreeEnabled,
-            maxConcurrency: Number(form.get("maxConcurrency") ?? 0),
           }),
         });
         onCreated({ project });
@@ -525,7 +524,6 @@ export function CreateDialog({
             </div>
             <label className="tiny"><input type="checkbox" checked={worktreeEnabled} onChange={(event) => setWorktreeEnabled(event.target.checked)} />{t("worktreeEnabledLabel")}</label>
             <WorktreeBaseField connectionId={projectConnection} cwd={defaultCwd} value={worktreeBase} onChange={setWorktreeBase} />
-            <ConstraintField label={t("concurrencyLimit")} hint={t("concurrencyLimitHint")}><input name="maxConcurrency" type="number" min={0} max={100} defaultValue={0} /></ConstraintField>
             <p className="field-hint">{t("schedulingGlobalHint")}</p>
             <Disclosure className="stage-advanced" summary={t("projectWorkflowDefaults")}>
               <div className="form-grid">

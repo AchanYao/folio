@@ -25,8 +25,7 @@ afterEach(async () => {
 
 function project(partial: Partial<ProjectDto> & { id: string; name: string }): ProjectDto {
   return {
-    summary: "", defaultTemplateId: null, defaultConnectionId: "con_a", defaultCwd: "/repo", maxConcurrency: 0,
-    defaultModelCandidates: [], defaultPromptTemplate: "",
+    summary: "", defaultTemplateId: null, defaultConnectionId: "con_a", defaultCwd: "/repo", defaultModelCandidates: [], defaultPromptTemplate: "",
     archivedAt: null,
     worktreeEnabled: false, worktreeBase: null, isDefault: false, version: 0,
     createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z",

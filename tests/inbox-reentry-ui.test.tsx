@@ -17,8 +17,7 @@ const t1 = "2026-12-24T01:00:00.000Z";
 
 const project: ProjectDto = {
   id: "prj_1", name: "Folio", isDefault: false, summary: "", defaultTemplateId: null, defaultConnectionId: null,
-  defaultCwd: "", defaultModelCandidates: [], defaultPromptTemplate: "", archivedAt: null, maxConcurrency: 0,
-  worktreeBase: null, worktreeEnabled: false, version: 0, createdAt: t0, updatedAt: t0,
+  defaultCwd: "", defaultModelCandidates: [], defaultPromptTemplate: "", archivedAt: null, worktreeBase: null, worktreeEnabled: false, version: 0, createdAt: t0, updatedAt: t0,
   counts: { backlog: 0, in_progress: 0, blocked: 0, awaiting_review: 0, done: 0, closed: 0 },
 };
 
@@ -135,7 +134,7 @@ function makeStage(taskId: string, id: string, kind: TaskStageDto["kind"], posit
     isolateWorkspace: false, autoAdvance: kind !== "agent", delaySeconds: kind === "delay" ? 3600 : null,
     waitUntil: null, waitUntilTime: null, waitTimezone: null, defaultRejectPosition: null,
     allowAgentEditTask: false, allowAgentSpawnTasks: false, allowAgentEditFutureStages: false,
-    timeoutSeconds: null, timeoutEscalation: null, status, maxConcurrency: null, concurrencyKey: null,
+    timeoutSeconds: null, timeoutEscalation: null, status, hostWeight: null, resourceClaims: [],
     createdAt: t0, updatedAt: t0,
   };
 }

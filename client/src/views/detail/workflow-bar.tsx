@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import type { AcceptanceAction, ProjectDto, TaskDto } from "@shared/dto/task";
 import type { TaskStageDto, WorkflowTemplateDto } from "@shared/dto/workflow";
+import type { ResourceResumeDto } from "@shared/resource-pools";
 import { TaskWorktreeFields, taskWorktreeMode, taskWorktreePayload } from "@/components/task-worktree-fields";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,6 +12,7 @@ import { resolveProjectExecutionMode } from "@/lib/dispatch-settings";
 import { useTranslator } from "@/lib/language";
 import type { MessageKey } from "@/lib/messages";
 import type { RejectDraft } from "./types";
+import { ResourceResumeIntervention } from "./resource-resume-dialog";
 import { firstTemplateStage } from "./workflow-rules";
 
 export function WorkflowBar({
@@ -49,6 +51,8 @@ export function WorkflowBar({
   onReason,
   onAct,
   onIdleAttach,
+  resourceResume = null,
+  onRefresh,
 }: {
   task: TaskDto;
   stageCount: number;
@@ -85,6 +89,8 @@ export function WorkflowBar({
   onReason: (value: string) => void;
   onAct: (path: string, body?: unknown, handoffTarget?: string) => Promise<void>;
   onIdleAttach?: (templateId: string, worktree: { worktreeEnabled: boolean | null; worktreeBase: string | null }) => void;
+  resourceResume?: ResourceResumeDto | null;
+  onRefresh?: () => Promise<void>;
 }) {
   const t = useTranslator();
   const [interventionOpen, setInterventionOpen] = useState(false);
@@ -169,8 +175,17 @@ export function WorkflowBar({
     // The timeout banner can open the shared send-back draft directly.
     if (rejectDraft && autoClosing) setInterventionOpen(true);
   }, [rejectDraft, autoClosing]);
+  const hasResumeReconcile = resourceResume?.phase === "unknown";
   const closeButton = closeInIntervention ? (
     <Button ref={closeRef} type="button" variant="outline" onClick={onCloseDraft}>{t("closeTask")}</Button>
+  ) : null;
+  const resumeReconcileBlock = hasResumeReconcile && resourceResume ? (
+    <ResourceResumeIntervention
+      taskId={task.id}
+      expectedRunId={task.currentRunId}
+      resourceResume={resourceResume}
+      onReconciled={onRefresh}
+    />
   ) : null;
   const toggleIntervention = () => {
     if (interventionOpen) {
@@ -224,10 +239,11 @@ export function WorkflowBar({
           {worktreeFields}
         </div>
       ) : null}
-      {paseoUnreachable ? (agentStage && closeInIntervention ? (
+      {paseoUnreachable ? (agentStage && (closeInIntervention || hasResumeReconcile) ? (
         <>
           {interventionButton}
           {interventionOpen && <div id={interventionId} className="workflow-intervention">
+            {resumeReconcileBlock}
             <div className="detail-actions">
               {(autoClosing ? Boolean(approval || showReject) : true) && <div className="detail-actions unavailable-actions"
                 role="group" aria-label={t("actionsUnavailableWhileDisconnected")} aria-describedby={outageDescription}>
@@ -252,10 +268,11 @@ export function WorkflowBar({
             <Button type="button" variant="outline" disabled>{t("sendBack")}</Button>
           </>}
         </div>
-      )) : autoClosing ? (approval || showReject || closeInIntervention) && (
+      )) : autoClosing ? (approval || showReject || closeInIntervention || hasResumeReconcile) && (
         <>
           {interventionButton}
           {interventionOpen && <div id={interventionId} className="workflow-intervention">
+            {resumeReconcileBlock}
             <div className="detail-actions">
               {approval && <Button ref={manualRef} type="button" variant="outline" aria-expanded={manualOpen} onClick={() => {
                 if (rejectDraft) onRejectClose();
@@ -287,7 +304,7 @@ export function WorkflowBar({
             </form>}
           </div>}
         </>
-      ) : agentStage ? (primary || showReject || interventionAdvance || closeInIntervention) && (
+      ) : agentStage ? (primary || showReject || interventionAdvance || closeInIntervention || hasResumeReconcile) && (
         <>
           <div className="form-grid">
             {primary ? (
@@ -309,10 +326,11 @@ export function WorkflowBar({
                   else onRejectOpen();
                 }}>{t("sendBack")}</Button>
               ) : null}
-              {(interventionAdvance || closeInIntervention) ? interventionButton : null}
+              {(interventionAdvance || closeInIntervention || hasResumeReconcile) ? interventionButton : null}
             </div>
           </div>
-          {interventionOpen && (interventionAdvance || closeInIntervention) && <div id={interventionId} className="workflow-intervention">
+          {interventionOpen && (interventionAdvance || closeInIntervention || hasResumeReconcile) && <div id={interventionId} className="workflow-intervention">
+            {resumeReconcileBlock}
             <div className="detail-actions">
               {interventionAdvance && <Button ref={manualRef} type="button" variant="outline" aria-expanded={manualOpen} onClick={() => {
                 if (rejectDraft) onRejectClose();

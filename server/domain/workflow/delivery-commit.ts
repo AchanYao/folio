@@ -33,6 +33,7 @@ export type DeliveryFollowUp = {
   stageEvent: { stageRunId: string; summary: string; at: string } | null;
   launch: { run: StageRunRow; token: string } | null;
   dueDelayRunId: string | null;
+  unlockBatchSeq?: number;
 };
 
 export type DeliverySettlement =
@@ -60,10 +61,12 @@ export type DeliveryCommitHost = {
   recordActivity(taskId: string, actor: WorkflowActor, kind: string, body: string, at: string): string;
   materializeStage(
     task: TaskRow, stage: TaskStageRow, project: ProjectRow, actor: WorkflowActor, now: string, queueWithoutRun: boolean,
+    options?: { isContinuation?: boolean; batchSeq?: number; batchCollectOnly?: boolean },
   ): StageMaterial | null;
-  deliverDueDelay(taskId: string, runId: string, responseFinished?: Promise<boolean>): Promise<void>;
-  evaluateBlockedDependents(taskId: string): Promise<void>;
+  deliverDueDelay(taskId: string, runId: string, responseFinished?: Promise<boolean>, batchSeq?: number): Promise<void>;
+  evaluateBlockedDependents(taskId: string, batchSeq?: number): Promise<void>;
   flushReadyWaits(): Promise<void>;
+  wakeUnlockedAndDrain?(taskId: string, projectId: string, options?: { batchSeq?: number; deferRemote?: boolean }): Promise<void>;
   drainWaitingSlots(projectId: string): Promise<void>;
   settleLaunchingExternalEvents(taskId: string, outcome: "started"): void;
   stamp(): string;
@@ -109,6 +112,7 @@ export class DeliveryCommit {
     options?: {
       bypassReviewBriefGate?: boolean;
       expectedRunId?: string | null;
+      batchSeq?: number;
       onDeliveredInTx?: (ctx: { task: TaskRow; run: StageRunRow; stage: TaskStageRow; now: string }) => void;
     },
   ): DeliveryFollowUp {
@@ -151,6 +155,7 @@ export class DeliveryCommit {
         updated_at: now,
         auto_reject_parked: 0,
         reuse_baseline_json: null,
+        resource_resume_json: null,
       });
       store.auth.revokeRunTokens(freshRun.id, now);
       store.workflow.updateTaskStage(stage.id, { status: "delivered", updated_at: now });
@@ -166,7 +171,7 @@ export class DeliveryCommit {
         payload: { stageName: stage.name, summary },
       });
       store.events.markLaunchingEventsStarted(task.id, "started");
-      const { launch, dueDelayRunId } = this.materializeOrParkInTx(freshTask, stage, next, advance, actor, nextAction, now);
+      const { launch, dueDelayRunId, unlockBatchSeq } = this.materializeOrParkInTx(freshTask, stage, next, advance, actor, nextAction, now, options?.batchSeq);
       host.advanceTurnGeneration(freshRun.id);
       return {
         taskId: task.id,
@@ -174,6 +179,7 @@ export class DeliveryCommit {
         stageEvent: { stageRunId: freshRun.id, summary, at: now },
         launch,
         dueDelayRunId,
+        ...(unlockBatchSeq !== undefined ? { unlockBatchSeq } : {}),
       };
     });
   }
@@ -208,6 +214,8 @@ export class DeliveryCommit {
         next_action: "",
         auto_reject_count: 0,
         auto_reject_source_stage_id: null,
+        slot_wait_seq: null,
+        slot_continuation: 0,
         updated_at: now,
       });
       const humanClose = actor.kind === "human" || (actor.allowHumanStage === true && stage.kind === "human_only");
@@ -243,7 +251,7 @@ export class DeliveryCommit {
       throw httpError(409, "workflow_blocked", "workflow.close_blocked");
     }
     store.events.markLaunchingEventsStarted(task.id, "started");
-    const { launch, dueDelayRunId } = this.materializeOrParkInTx(task, stage, next, advance, actor, nextAction, now);
+    const { launch, dueDelayRunId, unlockBatchSeq } = this.materializeOrParkInTx(task, stage, next, advance, actor, nextAction, now);
     return {
       kind: "advanced",
       follow: {
@@ -252,6 +260,7 @@ export class DeliveryCommit {
         stageEvent: { stageRunId: run.id, summary, at: now },
         launch,
         dueDelayRunId,
+        ...(unlockBatchSeq !== undefined ? { unlockBatchSeq } : {}),
       },
     };
   }
@@ -273,14 +282,7 @@ export class DeliveryCommit {
     }
     emitFolioEvent({ type: "workflow.completed", taskId: settlement.taskId, at: settlement.completedAt });
     archive.enqueue(settlement.taskId, settlement.stageEvent?.stageRunId ?? null, settlement.completionId, responseFinished);
-    host.track((async () => {
-      if (host.stopped()) return;
-      await host.evaluateBlockedDependents(settlement.taskId);
-      if (host.stopped()) return;
-      await host.flushReadyWaits();
-      if (host.stopped()) return;
-      await host.drainWaitingSlots(settlement.projectId);
-    })());
+    host.track(this.wakeUnlockedAndDrain(settlement.taskId, settlement.projectId));
   }
 
   private materializeOrParkInTx(
@@ -291,37 +293,71 @@ export class DeliveryCommit {
     actor: WorkflowActor,
     nextAction: string,
     now: string,
-  ): { launch: DeliveryFollowUp["launch"]; dueDelayRunId: string | null } {
+    incomingBatchSeq?: number,
+  ): { launch: DeliveryFollowUp["launch"]; dueDelayRunId: string | null; unlockBatchSeq?: number } {
     const { store, host } = this.deps;
     let launch: DeliveryFollowUp["launch"] = null;
     let dueDelayRunId: string | null = null;
+    let unlockBatchSeq: number | undefined = incomingBatchSeq;
+    // Clear any stale wait order from the delivered stage before materializing the next stage or parking.
+    store.tasks.updateTask(freshTask.id, { slot_wait_seq: null, slot_continuation: 0, updated_at: now });
+    const clearedTask = store.tasks.getTask(freshTask.id) ?? { ...freshTask, slot_wait_seq: null, slot_continuation: 0 };
     if (next && advance) {
-      const unmet = host.unmetBlocks(freshTask.id);
+      const unmet = host.unmetBlocks(clearedTask.id);
       if (unmet.length > 0) {
-        host.markWaiting(freshTask, unmet, next.id);
+        host.markWaiting(clearedTask, unmet, next.id);
       } else {
-        const project = store.tasks.getProject(freshTask.project_id);
+        const project = store.tasks.getProject(clearedTask.project_id);
         if (!project) throw httpError(404, "not_found", "project.not_found");
-        const materialized = host.materializeStage(freshTask, next, project, actor, now, false);
+        const hasUnlockedStageWaits = store.workflow.listSatisfiedActiveWaitTaskIds(clearedTask.id).some((downstreamId) => (
+          store.tasks.getTask(downstreamId)?.workflow_state === "waiting_dependencies"
+        ));
+        const hasUnlockedBlocks = store.tasks.listBlockLinks().some((link) => (
+          link.source_task_id === clearedTask.id
+          && link.unlock_stage_id === stage.id
+          && store.tasks.getTask(link.target_task_id)?.workflow_state === "waiting_dependencies"
+        ));
+        const hasUnlockedDependents = hasUnlockedStageWaits || hasUnlockedBlocks;
+        const collectForBatch = next.kind === "agent" && (hasUnlockedDependents || incomingBatchSeq !== undefined);
+        if (collectForBatch && unlockBatchSeq === undefined) {
+          unlockBatchSeq = store.resources.nextSlotWaitSeq();
+        }
+        const materialized = host.materializeStage(clearedTask, next, project, actor, now, false, {
+          isContinuation: true,
+          ...(collectForBatch && unlockBatchSeq !== undefined ? { batchSeq: unlockBatchSeq, batchCollectOnly: true } : {}),
+        });
         if (materialized?.kind === "agent") launch = { run: materialized.run, token: materialized.token };
-        if (materialized?.kind === "delay" && materialized.run.wake_at && materialized.run.wake_at <= now) dueDelayRunId = materialized.run.id;
+        if (materialized?.kind === "delay" && materialized.run.wake_at && materialized.run.wake_at <= now) {
+          dueDelayRunId = materialized.run.id;
+          if (hasUnlockedDependents && unlockBatchSeq === undefined) {
+            unlockBatchSeq = store.resources.nextSlotWaitSeq();
+          }
+        }
       }
     } else if (next) {
-      const humanHeld = host.humanBlockHeld(freshTask);
-      store.tasks.updateTask(freshTask.id, {
+      const humanHeld = host.humanBlockHeld(clearedTask);
+      store.tasks.updateTask(clearedTask.id, {
         workflow_state: "waiting_human",
         ...(humanHeld ? {} : { status: "awaiting_review" as const }),
         current_stage_id: stage.id,
+        slot_wait_seq: null,
+        slot_continuation: 0,
         updated_at: now,
       });
     } else {
-      store.tasks.updateTask(freshTask.id, { status: "awaiting_review", workflow_state: "waiting_human", updated_at: now });
+      store.tasks.updateTask(clearedTask.id, {
+        status: "awaiting_review",
+        workflow_state: "waiting_human",
+        slot_wait_seq: null,
+        slot_continuation: 0,
+        updated_at: now,
+      });
       const note = actor.kind === "system" ? "定时等待已到期，等人类确认完成。" : "最后阶段已由代理交付，等人类确认完成。";
-      host.activity(freshTask.id, { kind: "system", name: "Folio" }, "awaiting_review", note);
+      host.activity(clearedTask.id, { kind: "system", name: "Folio" }, "awaiting_review", note);
     }
-    store.tasks.updateTask(freshTask.id, { next_action: nextAction, updated_at: now });
-    reconcileInboxNotificationTasks(store, [freshTask.id], { now });
-    return { launch, dueDelayRunId };
+    store.tasks.updateTask(clearedTask.id, { next_action: nextAction, updated_at: now });
+    reconcileInboxNotificationTasks(store, [clearedTask.id], { now });
+    return { launch, dueDelayRunId, unlockBatchSeq };
   }
 
   // The trailing close: a workflow task whose last non-human stage finished goes
@@ -388,6 +424,7 @@ export class DeliveryCommit {
           updated_at: now,
           auto_reject_parked: 0,
           reuse_baseline_json: null,
+          resource_resume_json: null,
         });
         host.advanceTurnGeneration(candidate.id);
         store.workflow.updateTaskStage(last.id, { status: "delivered", updated_at: now });
@@ -414,6 +451,8 @@ export class DeliveryCommit {
         next_action: "",
         auto_reject_count: 0,
         auto_reject_source_stage_id: null,
+        slot_wait_seq: null,
+        slot_continuation: 0,
         updated_at: now,
       });
       const humanClose = actor.kind === "human" || (actor.allowHumanStage === true && last.kind === "human_only");
@@ -442,15 +481,7 @@ export class DeliveryCommit {
     }
     emitFolioEvent({ type: "workflow.completed", taskId: follow.taskId, at: follow.now });
     archive.enqueue(follow.taskId, follow.emittedStage?.stageRunId ?? null, follow.completionId, responseFinished);
-    const followUp = async () => {
-      if (host.stopped()) return;
-      await host.evaluateBlockedDependents(follow.taskId);
-      if (host.stopped()) return;
-      await host.flushReadyWaits();
-      if (host.stopped()) return;
-      await host.drainWaitingSlots(follow.projectId);
-    };
-    host.track(followUp());
+    host.track(this.wakeUnlockedAndDrain(follow.taskId, follow.projectId));
   }
 
   completeWorkflowTask(
@@ -489,7 +520,7 @@ export class DeliveryCommit {
         const delayRun = store.runs.getStageRun(follow.dueDelayRunId);
         if (delayRun?.status === "waiting_timer") {
           try {
-            await host.deliverDueDelay(delayRun.task_id, delayRun.id, responseFinished);
+            await host.deliverDueDelay(delayRun.task_id, delayRun.id, responseFinished, follow.unlockBatchSeq);
           } catch (error: unknown) {
             // 前一阶段已经提交。到期 delay 的任何 409 竞态都不能把已交付的阶段报成失败，也不能阻断后续唤醒。
             if (!(error instanceof HttpError) || error.status !== 409) throw error;
@@ -498,12 +529,22 @@ export class DeliveryCommit {
         }
       }
       if (host.stopped()) return;
-      await host.evaluateBlockedDependents(follow.taskId);
-      if (host.stopped()) return;
-      await host.flushReadyWaits();
-      if (host.stopped()) return;
-      await host.drainWaitingSlots(follow.projectId);
+      await this.wakeUnlockedAndDrain(follow.taskId, follow.projectId, { batchSeq: follow.unlockBatchSeq });
     })();
     host.track(remote);
+  }
+
+  private async wakeUnlockedAndDrain(taskId: string, projectId: string, options?: { batchSeq?: number }): Promise<void> {
+    const { host } = this.deps;
+    if (host.wakeUnlockedAndDrain) {
+      await host.wakeUnlockedAndDrain(taskId, projectId, options);
+      return;
+    }
+    if (host.stopped()) return;
+    await host.evaluateBlockedDependents(taskId, options?.batchSeq);
+    if (host.stopped()) return;
+    await host.flushReadyWaits();
+    if (host.stopped()) return;
+    await host.drainWaitingSlots(projectId);
   }
 }

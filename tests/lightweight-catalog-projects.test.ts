@@ -8,7 +8,7 @@ import { buildCatalogProviders } from "../server/paseo/catalog-profiles.js";
 import { OfficialSession } from "../server/paseo/official.js";
 import { openFolio, type OpenedFolio } from "../server/open.js";
 import type { PaseoCatalog } from "../server/domain/ports/paseo.js";
-import { authed, cleanup, FakeSession, fixturePassphrase, login } from "./helpers.js";
+import { authed, cleanup, FakeSession, fixturePassphrase, login, setProjectConcurrencyPool } from "./helpers.js";
 
 const opened: Array<{ root: string; desk: OpenedFolio }> = [];
 
@@ -549,12 +549,7 @@ describe("lightweight real-time project catalog and parallel cold probing", () =
       await desk.app.request(`http://localhost/api/connections/${hostId}/watch`, authed(auth, { method: "POST", body: "{}" }));
       seedWarmCatalog(desk, hostId, "codex", "gpt-5");
       if (maxConcurrency > 0) {
-        const version = desk.store.tasks.getProject(DEFAULT_PROJECT_ID)!.version;
-        const projRes = await desk.app.request(`http://localhost/api/projects/${DEFAULT_PROJECT_ID}`, authed(auth, {
-          method: "PATCH",
-          body: JSON.stringify({ version, maxConcurrency }),
-        }));
-        expect(projRes.status).toBe(200);
+        setProjectConcurrencyPool(desk.store, DEFAULT_PROJECT_ID, maxConcurrency);
       }
       return { desk, auth, hostId, sOld, sNew, uNew };
     };
@@ -677,10 +672,7 @@ describe("lightweight real-time project catalog and parallel cold probing", () =
         }))).json()) as { connection: { id: string } }).connection.id;
         await desk.app.request(`http://localhost/api/connections/${hostId}/watch`, authed(auth, { method: "POST", body: "{}" }));
         seedWarmCatalog(desk, hostId, "codex", "gpt-5");
-        const version = desk.store.tasks.getProject(DEFAULT_PROJECT_ID)!.version;
-        expect((await desk.app.request(`http://localhost/api/projects/${DEFAULT_PROJECT_ID}`, authed(auth, {
-          method: "PATCH", body: JSON.stringify({ version, maxConcurrency: 1 }),
-        }))).status).toBe(200);
+        setProjectConcurrencyPool(desk.store, DEFAULT_PROJECT_ID, 1);
         const tplRes = await desk.app.request("http://localhost/api/templates", authed(auth, {
           method: "POST",
           body: JSON.stringify({

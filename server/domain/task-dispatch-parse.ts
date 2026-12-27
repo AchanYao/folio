@@ -3,8 +3,10 @@ import { optionalNextAction, text } from "../http/validate.js";
 import { startWorktreeFromBody, type StartWorktree } from "../project-fields.js";
 import { priorityForCreate } from "../priority.js";
 import { redactSensitiveText } from "../redact.js";
+import type { FolioStore } from "../store/index.js";
 import type { WorkflowStageInput } from "../store/templates.js";
 import type { TaskPriority } from "@shared/vocab.js";
+import { rejectRetiredResourceFields } from "./resource-pools/settings.js";
 import { parseStages } from "./templates/stages.js";
 
 export type SplitChildSpec = {
@@ -25,7 +27,13 @@ export type DispatchRequest =
   | { action: "complete"; reason: string; summary: string }
   | { action: "split"; reason: string; closeParent: boolean; tasks: SplitChildSpec[] };
 
-export function parseDispatchRequest(body: Record<string, unknown>, knownSecrets: readonly string[]): DispatchRequest {
+export function parseDispatchRequest(
+  body: Record<string, unknown>,
+  knownSecrets: readonly string[],
+  store?: FolioStore,
+  defaultProjectId?: string | null,
+): DispatchRequest {
+  rejectRetiredResourceFields(body);
   if (Object.hasOwn(body, "taskTypeId")) {
     throw httpError(400, "bad_field", "service.task_type_dispatch_forbidden");
   }
@@ -48,11 +56,12 @@ export function parseDispatchRequest(body: Record<string, unknown>, knownSecrets
   }
   if (action === "run_direct") {
     const nextAction = optionalNextAction(body.nextAction);
+    const projectId = blankText(body.projectId, 80);
     return {
       action,
       reason,
-      projectId: blankText(body.projectId, 80),
-      stages: parseDispatchStages(body.stages, 1, 5),
+      projectId,
+      stages: parseDispatchStages(body.stages, 1, 5, store, projectId ?? defaultProjectId ?? null),
       worktree: startWorktreeFromBody(body),
       ...(nextAction === undefined ? {} : { nextAction }),
     };
@@ -69,27 +78,31 @@ export function parseDispatchRequest(body: Record<string, unknown>, knownSecrets
   if (!Array.isArray(rawTasks) || rawTasks.length < 2 || rawTasks.length > 10) {
     throw httpError(400, "bad_field", "dispatch.split_tasks_count");
   }
-  const tasks = rawTasks.map((item) => parseSplitChild(item, knownSecrets));
+  const tasks = rawTasks.map((item) => parseSplitChild(item, knownSecrets, store, defaultProjectId));
   return { action, reason, closeParent, tasks };
 }
 
-function parseSplitChild(value: unknown, knownSecrets: readonly string[]): SplitChildSpec {
+function parseSplitChild(value: unknown, knownSecrets: readonly string[], store?: FolioStore, defaultProjectId?: string | null): SplitChildSpec {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw httpError(400, "bad_field", "setup.stage_malformed");
   }
   const record = value as Record<string, unknown>;
+  rejectRetiredResourceFields(record);
   if (Object.hasOwn(record, "taskTypeId")) {
     throw httpError(400, "bad_field", "service.task_type_dispatch_forbidden");
   }
+  const projectId = blankText(record.projectId, 80);
   const templateId = blankText(record.templateId, 80);
-  const stages = record.stages === undefined || record.stages === null ? null : parseDispatchStages(record.stages, 1, 30);
+  const stages = record.stages === undefined || record.stages === null
+    ? null
+    : parseDispatchStages(record.stages, 1, 30, store, projectId ?? defaultProjectId ?? null);
   if (templateId && stages) throw httpError(400, "bad_field", "dispatch.split_stage_template_exclusive");
   return {
     title: text(record.title, "标题", 1, 160),
     description: redactSensitiveText(text(record.description ?? "", "说明", 0, 20000), knownSecrets),
     acceptanceCriteria: text(record.acceptanceCriteria ?? "", "验收标准", 0, 4000),
     priority: priorityForCreate(record.priority),
-    projectId: blankText(record.projectId, 80),
+    projectId,
     templateId,
     stages,
     worktree: startWorktreeFromBody(record),
@@ -97,13 +110,14 @@ function parseSplitChild(value: unknown, knownSecrets: readonly string[]): Split
   };
 }
 
-function parseDispatchStages(value: unknown, min: number, max: number): WorkflowStageInput[] {
+function parseDispatchStages(value: unknown, min: number, max: number, store?: FolioStore, projectId?: string | null): WorkflowStageInput[] {
   if (!Array.isArray(value) || value.length < min || value.length > max) {
     throw httpError(400, "bad_stages", "dispatch.stages_count", { min, max });
   }
   const prepared = value.map((item) => {
     if (!item || typeof item !== "object" || Array.isArray(item)) return item;
     const record = item as Record<string, unknown>;
+    rejectRetiredResourceFields(record);
     if (record.allowAgentDispatch === true) {
       throw httpError(403, "future_permission_spread", "stage.future_spread_dispatch");
     }
@@ -122,7 +136,7 @@ function parseDispatchStages(value: unknown, min: number, max: number): Workflow
     const kind = record.kind === undefined || record.kind === null || record.kind === "" ? "agent" : record.kind;
     return { ...record, kind };
   });
-  return parseStages(prepared).map((stage) => ({ ...stage, allow_agent_dispatch: 0 }));
+  return parseStages(prepared, { store, projectId }).map((stage) => ({ ...stage, allow_agent_dispatch: 0 }));
 }
 
 function blankText(value: unknown, max: number): string | null {

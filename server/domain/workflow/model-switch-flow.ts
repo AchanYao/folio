@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { cooldownPolicyForMatch, decideModelSwitch, matchFaultRule, type ModelSwitchDecision, type ModelSwitchSource } from "@shared/model-switch.js";
 import { hashToken, newId } from "../../crypto.js";
 import type { AgentUsageDto, ModelCandidate, ModelSwitchMode, NormalizedAgent } from "@shared/dto/connection.js";
-import { readModelSwitchConfig, listModelSwitchCooldowns, rememberModelSwitchCooldown, rememberModelSwitchEvent } from "../../model-switch.js";
+import { readModelSwitchConfig, listModelSwitchCooldowns, rememberModelSwitchCooldown } from "../../model-switch.js";
 import { redactSensitiveText } from "../../redact.js";
 import type { FolioStore } from "../../store/index.js";
 import type { TaskStageRow } from "../../store/workflow.js";
@@ -10,13 +10,27 @@ import { taskBodyHash, type ModelRespawnHandoff, type StageRunRow } from "../../
 import type { TaskRow } from "../../store/tasks.js";
 import type { WorkflowObservations } from "../workflow-observations.js";
 import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
+import { parseResourceResumeJson, type ResourceResumeRecord } from "@shared/resource-pools.js";
+import type { AdmissionEligibility } from "../resource-pools/admission.js";
 import type { CommandOutcome, CreateAgentOptions, CreatedAgent, ObservationTicket, WorkflowPaseoPort } from "../ports/paseo.js";
 import { candidateFastSettings } from "../ports/paseo-fast.js";
-import { MAX_CREATE_RETRIES, OPEN_RUN_STATUS, RETARGETED_RUN, stagePromptRecord } from "./rules.js";
+import { MAX_CREATE_RETRIES, RETARGETED_RUN, stagePromptRecord } from "./rules.js";
 import {
-  continuationText, currentModel, faultHistory, handoffFromPendingSwitch, metaOf, parseHistory, parsePendingSwitch, pendingModel, skipSentence, storedHandoff, switchMeta,
-  type PendingSwitch, type ReuseBaseline, type SwitchMeta,
+  continuationText, currentModel, handoffFromPendingSwitch, metaOf, parseHistory, parsePendingSwitch, pendingModel, storedHandoff, switchMeta,
+  type PendingSwitch, type SwitchMeta,
 } from "./model-switch-state.js";
+import {
+  admitModelSwitchInTx,
+  applyInPlaceSwitchInTx,
+  armRespawnSwitchInTx,
+  clearStuckSwitchSending,
+  parkSwitchSkipEvent,
+  rebindPendingSwitchHostInTx as rebindPendingSwitchHost,
+  recordSwitchedEvent,
+  recordSwitchFailureEvent,
+  settleSwitchResume as settleSwitchResumeHelper,
+  type SwitchResumeHelpersDeps,
+} from "./model-switch-resume.js";
 import { workspaceSpawnFields, type WorkspacePlacement } from "./workspace-placement.js";
 import { ProviderContinueFlow } from "./provider-continue.js";
 import {
@@ -43,6 +57,7 @@ export type ModelSwitchHost = {
   injectsFolioMcp(connectionId: string): boolean;
   stageAgentWasReused(run: StageRunRow): boolean;
   humanBlockHeld(task: TaskRow): boolean;
+  eligibility(): AdmissionEligibility;
   switchBaseline(runId: string): { turnId: string | null; lastError: string | null } | null;
   deferredToken(runId: string): string | undefined;
   clearDeferredToken(runId: string): void;
@@ -90,19 +105,22 @@ export type ModelSwitchHost = {
     sourceAgentId: string;
     handoff: ModelRespawnHandoff;
     meta: SwitchMeta;
+    resumeMessageId?: string | null;
   }): Promise<"handled" | "create">;
   failRun(run: StageRunRow, reason: string): void;
   failWorkspacePlacement(run: StageRunRow, placement: Extract<WorkspacePlacement, { mode: "fail" }>): void;
   holdForRecovery(run: StageRunRow, reason: string, unreachable?: boolean): void;
   markUnreachable(run: StageRunRow, reason: string): void;
   clearUnreachable(run: StageRunRow, outcome: string): void;
-  parkExecutionError(run: StageRunRow, error: string): void;
+  parkExecutionError(run: StageRunRow, error: string, options?: { preserveOutageBlock?: boolean }): void;
   parkPermission(run: StageRunRow, message: string): void;
   followCreated(runId: string): void;
   activity(taskId: string, kind: string, body: string): void;
   lockRun(runId: string): void;
   unlockRun(runId: string): void;
   withLaunchLock<T>(runId: string, fn: () => Promise<T>): Promise<T | undefined>;
+  scheduleSlotDrain(): void;
+  recheckDeferredConflict?(runId: string): void;
 };
 
 export type ModelSwitchDeps = {
@@ -116,7 +134,7 @@ export type ModelSwitchDeps = {
 /** A terminal error that already passed the engine's observation and receipt guards. */
 export type SwitchFailure = {
   run: StageRunRow;
-  ticket: ObservationTicket;
+  ticket: ObservationTicket | null;
   stage: TaskStageRow | null;
   errorText: string | null;
   observedError: string | null;
@@ -128,6 +146,7 @@ export type SwitchFailure = {
 export class ModelSwitchFlow {
   private readonly provider: ProviderContinueFlow;
   private readonly consumedQuota = new Set<string>();
+  private readonly queuedSwitches = new Map<string, { input: SwitchFailure; decision: Extract<ModelSwitchDecision, { action: "switch" }> }>();
 
   constructor(private readonly deps: ModelSwitchDeps) {
     this.provider = new ProviderContinueFlow({
@@ -141,6 +160,7 @@ export class ModelSwitchFlow {
         holdForRecovery: deps.host.holdForRecovery,
         clearUnreachable: deps.host.clearUnreachable,
         parkPermission: deps.host.parkPermission,
+        resumeRun: (run) => deps.host.resumeRun(run, false, false),
         advanceTurnGeneration: deps.host.advanceTurnGeneration,
         clearMissingStartProbes: deps.host.clearMissingStartProbes,
         clearDeferredToken: deps.host.clearDeferredToken,
@@ -189,7 +209,6 @@ export class ModelSwitchFlow {
     const storedLast = switching && lastMessage
       ? redactSensitiveText(lastMessage, this.deps.bridge.knownSecrets(), "model_handoff") : safeLastMessage;
     if (storedLast) this.deps.store.runs.updateStageRun(run.id, { last_message: storedLast, updated_at: this.deps.stamp() });
-    if (decision.action !== "ignore" && input.turnId && !this.claimQuotaSwitch(run, input.turnId, errorText ?? "")) return;
     if (decision.action !== "ignore" && !(decision.action === "skip" && decision.reason === "disabled")) {
       const policy = cooldownPolicyForMatch(decision.match, current.provider, config.cooldownSeconds);
       if (policy) {
@@ -205,14 +224,17 @@ export class ModelSwitchFlow {
       }
     }
     if (decision.action === "switch") {
-      this.deps.host.consumeAgentError(run, errorText ?? "");
-      this.deps.host.rememberBaseline(run, errorText ?? "");
-      if (run.status !== "running") this.deps.host.resumeRun(run, false, true);
-      await this.switchModel(run, input.ticket, errorText ?? decision.match.excerpt, safeLastMessage, {
-        reason: input.observedError ?? errorText ?? decision.match.excerpt, lastMessage,
-      }, input.turnId, decision);
+      const switchAdmit = admitModelSwitchInTx(this.resumeDeps(), run, input.turnId, errorText ?? decision.match.excerpt);
+      if (switchAdmit.kind === "queued") { this.queuedSwitches.set(switchAdmit.messageId, { input, decision }); return; }
+      if (switchAdmit.kind === "conflict_running") {
+        this.deps.host.parkExecutionError(run, errorText ?? decision.match.excerpt, { preserveOutageBlock: true });
+        return;
+      }
+      if (switchAdmit.kind === "skip") return;
+      await this.commitAdmittedSwitch(run, input, decision, switchAdmit.record);
       return;
     }
+    if (decision.action !== "ignore" && input.turnId && !this.claimQuotaSwitch(run, input.turnId, errorText ?? "")) return;
     if (decision.action === "skip") {
       this.deps.host.consumeAgentError(run, errorText ?? "");
       this.deps.host.rememberBaseline(run, errorText ?? "");
@@ -220,6 +242,86 @@ export class ModelSwitchFlow {
       return;
     }
     this.deps.host.parkExecutionError(run, errorText ?? run.error ?? "运行失败。");
+  }
+
+  private resumeDeps(): SwitchResumeHelpersDeps {
+    return {
+      store: this.deps.store,
+      stamp: () => this.deps.stamp(),
+      stopped: () => this.deps.host.stopped(),
+      knownSecrets: () => this.deps.bridge.knownSecrets(),
+      eligibility: () => this.deps.host.eligibility(),
+      humanBlockHeld: (task) => this.deps.host.humanBlockHeld(task),
+      clearDeferredToken: (runId) => this.deps.host.clearDeferredToken(runId),
+      captureCachedUsage: (run) => this.deps.host.captureCachedUsage(run),
+      issueToken: (run, stage, now) => this.deps.host.issueToken(run, stage, now),
+      activity: (taskId, kind, body) => this.deps.host.activity(taskId, kind, body),
+      parkExecutionError: (run, error, options) => this.deps.host.parkExecutionError(run, error, options),
+      scheduleSlotDrain: () => this.deps.host.scheduleSlotDrain(),
+      recheckDeferredConflict: (runId) => this.deps.host.recheckDeferredConflict?.(runId),
+    };
+  }
+
+  private settleSwitchResume(
+    run: StageRunRow,
+    record: ResourceResumeRecord | null,
+    outcome: "accepted" | "not_sent" | "rejected" | "unknown",
+    options?: { allowUnknownAccepted?: boolean },
+  ): void {
+    settleSwitchResumeHelper(this.resumeDeps(), run, record, outcome, options);
+  }
+
+  private async commitAdmittedSwitch(
+    run: StageRunRow,
+    input: SwitchFailure,
+    decision: Extract<ModelSwitchDecision, { action: "switch" }>,
+    resumeRecord: ResourceResumeRecord | null = null,
+  ): Promise<void> {
+    if (input.turnId && !this.claimQuotaSwitch(run, input.turnId, input.errorText ?? "")) {
+      this.settleSwitchResume(run, resumeRecord, "not_sent");
+      return;
+    }
+    this.deps.host.consumeAgentError(run, input.errorText ?? "");
+    this.deps.host.rememberBaseline(run, input.errorText ?? "");
+    try {
+      await this.switchModel(run, input.ticket, input.errorText ?? decision.match.excerpt, input.safeLastMessage, {
+        reason: input.observedError ?? input.errorText ?? decision.match.excerpt, lastMessage: input.lastMessage,
+      }, input.turnId, decision, resumeRecord);
+    } finally {
+      clearStuckSwitchSending(this.resumeDeps(), run, resumeRecord);
+    }
+  }
+
+  async executeQueuedSwitch(run: StageRunRow, record: ResourceResumeRecord): Promise<void> {
+    const saved = this.queuedSwitches.get(record.messageId);
+    this.queuedSwitches.delete(record.messageId);
+    const fresh = this.deps.store.runs.getStageRun(run.id);
+    if (!fresh || fresh.status !== "awaiting_delivery" || this.deps.host.stopped()) {
+      this.settleSwitchResume(run, record, "not_sent");
+      return;
+    }
+    if (saved) { await this.commitAdmittedSwitch(fresh, { ...saved.input, ticket: null }, saved.decision, record); return; }
+    const stage = this.deps.store.workflow.getTaskStage(fresh.task_stage_id);
+    const reason = record.meta?.switchReason ?? fresh.error ?? "";
+    const candidates = stage ? this.deps.host.candidates(stage) : [];
+    const decision = decideModelSwitch({
+      config: readModelSwitchConfig(this.deps.store), errorText: reason, current: currentModel(fresh, candidates),
+      stageCandidates: candidates, candidateIndex: fresh.candidate_index, history: parseHistory(fresh.fallback_history_json),
+      cooledProviders: listModelSwitchCooldowns(this.deps.store, this.deps.stamp()).map((row) => row.provider),
+    });
+    if (decision.action !== "switch") {
+      if (decision.action === "skip") {
+        this.parkSwitchSkip(fresh, decision, reason, true);
+      } else {
+        this.deps.host.parkExecutionError(fresh, reason || fresh.error || "模型切换条件已失效，运行已停靠。", { preserveOutageBlock: true });
+      }
+      this.settleSwitchResume(fresh, record, "not_sent");
+      return;
+    }
+    await this.commitAdmittedSwitch(fresh, {
+      run: fresh, ticket: null, stage, errorText: reason || decision.match.excerpt,
+      observedError: reason || decision.match.excerpt, lastMessage: fresh.last_message, safeLastMessage: fresh.last_message, turnId: record.sourceRef ?? null,
+    }, decision, record);
   }
 
   private claimQuotaSwitch(run: StageRunRow, turnId: string, error: string): boolean {
@@ -265,8 +367,16 @@ export class ModelSwitchFlow {
       }
       const connectionId = placement.mode === "reuse" ? placement.connectionId : runConnection;
       const endpointGeneration = placement.mode === "reuse" ? placement.endpointGeneration : run.paseo_endpoint_generation ?? 0;
+      let activeRun = run;
+      if (connectionId !== runConnection) {
+        const rebind = this.rebindPendingSwitchHostInTx(run, task, stage, placement, connectionId, endpointGeneration, countRetry);
+        if (rebind === "stale") return;
+        this.deps.host.scheduleSlotDrain();
+        if (rebind === "queued") return;
+        activeRun = this.deps.store.runs.getStageRun(run.id) ?? run;
+      }
       if (!this.deps.observations.ready(connectionId)) {
-        this.deps.host.holdForRecovery(this.deps.store.runs.getStageRun(run.id) ?? run, "连接尚未就绪，创建尚未发出。");
+        this.deps.host.holdForRecovery(this.deps.store.runs.getStageRun(activeRun.id) ?? activeRun, "连接尚未就绪，创建尚未发出。");
         return;
       }
       const cwd = run.cwd || this.deps.store.tasks.getProject(task.project_id)?.default_cwd || "";
@@ -337,6 +447,7 @@ export class ModelSwitchFlow {
           ...(countRetry ? {
             create_retry_count: retryCount + 1,
             unreconciled_nonce: null,
+            resource_resume_json: null,
             paseo_unreachable_at: null,
             paseo_unreachable_reason: null,
           } : {}),
@@ -355,6 +466,8 @@ export class ModelSwitchFlow {
             this.deps.store.tasks.updateTask(current.task_id, {
               workflow_state: "running",
               status: this.deps.host.humanBlockHeld(taskNow) ? "blocked" : "in_progress",
+              slot_wait_seq: null,
+              slot_continuation: 0,
               updated_at: now,
             });
           }
@@ -372,6 +485,7 @@ export class ModelSwitchFlow {
         return;
       }
       if (!armed || !token) return;
+      if (countRetry) this.deps.observations.clearRetry(run.id);
       const generation = this.deps.observations.connectionGeneration(connectionId);
       const outcome = await this.deps.observations.command(() => this.deps.bridge.createAgent(
         connectionId,
@@ -388,24 +502,47 @@ export class ModelSwitchFlow {
     });
   }
 
+  private rebindPendingSwitchHostInTx(
+    run: StageRunRow, task: TaskRow, stage: TaskStageRow, placement: WorkspacePlacement,
+    nextConnectionId: string, nextEndpointGeneration: number, countRetry: boolean,
+  ): "admitted" | "queued" | "stale" {
+    return rebindPendingSwitchHost(this.resumeDeps(), run, task, stage, placement, nextConnectionId, nextEndpointGeneration, countRetry);
+  }
+
   // Engine-facing replay of a persisted `continue` switch whose intent never reached
   // the host. Everything the provider call needs is already on the run and the plan.
   async resumeProviderContinue(run: StageRunRow, pending: PendingSwitch, stillOnEndpoint: () => boolean): Promise<void> {
+    const latest = this.deps.store.runs.getStageRun(run.id) ?? run;
+    const parsed = parseResourceResumeJson(latest.resource_resume_json);
+    const resumeRecord = parsed.ok && parsed.resume?.kind === "switch_model" ? parsed.resume : null;
     const next = pendingModel(pending);
-    await this.provider.resumeProviderContinue(
-      run, pending, run.connection_id ?? "", run.paseo_agent_id ?? "", next, pending.targetCandidateIndex,
-      run.provider ?? "", metaOf(pending), pending.reason, pending.lastMessage, stillOnEndpoint,
+    const outcome = await this.provider.resumeProviderContinue(
+      latest, pending, latest.connection_id ?? "", latest.paseo_agent_id ?? "", next, pending.targetCandidateIndex,
+      latest.provider ?? "", metaOf(pending), pending.reason, pending.lastMessage, stillOnEndpoint,
     );
+    if (!resumeRecord || outcome === "fallback_respawn") return;
+    if (outcome === "accepted") this.settleSwitchResume(latest, resumeRecord, "accepted", { allowUnknownAccepted: true });
+    else if (resumeRecord.phase === "sending") this.settleSwitchResume(latest, resumeRecord, outcome);
   }
 
   async settleObservedProviderContinue(run: StageRunRow, agent: NormalizedAgent, pending: PendingSwitch): Promise<void> {
-    await this.provider.settleObservedProviderContinue(run, agent, pending);
+    const latest = this.deps.store.runs.getStageRun(run.id) ?? run;
+    const parsed = parseResourceResumeJson(latest.resource_resume_json);
+    const resumeRecord = parsed.ok && parsed.resume?.kind === "switch_model" ? parsed.resume : null;
+    const outcome = await this.provider.settleObservedProviderContinue(latest, agent, pending);
+    if (!resumeRecord || outcome === "fallback_respawn") return;
+    if (outcome === "accepted") {
+      this.settleSwitchResume(latest, resumeRecord, "accepted", { allowUnknownAccepted: true });
+    } else if (resumeRecord.phase === "sending") {
+      this.settleSwitchResume(latest, resumeRecord, outcome);
+    }
   }
 
   private async switchModel(
-    run: StageRunRow, ticket: ObservationTicket, reason: string, lastMessage: string | null,
+    run: StageRunRow, ticket: ObservationTicket | null, reason: string, lastMessage: string | null,
     interruption: Pick<ModelRespawnHandoff, "reason" | "lastMessage">, failedTurnId: string | null,
     plan: Extract<ModelSwitchDecision, { action: "switch" }>,
+    resumeRecord: ResourceResumeRecord | null = null,
   ): Promise<void> {
     const secrets = this.deps.bridge.knownSecrets();
     reason = redactSensitiveText(reason, secrets);
@@ -413,6 +550,7 @@ export class ModelSwitchFlow {
     const stage = this.deps.store.workflow.getTaskStage(run.task_stage_id);
     const task = this.deps.store.tasks.getTask(run.task_id);
     if (!stage || !task || !run.connection_id || !run.paseo_agent_id) {
+      this.settleSwitchResume(run, resumeRecord, "not_sent");
       this.deps.host.failRun(run, reason);
       return;
     }
@@ -425,6 +563,7 @@ export class ModelSwitchFlow {
     const currentProvider = current.provider;
     const meta = switchMeta(current, next, plan);
     if (!next.provider) {
+      this.settleSwitchResume(run, resumeRecord, "not_sent");
       this.deps.host.failRun(run, reason);
       return;
     }
@@ -433,18 +572,23 @@ export class ModelSwitchFlow {
     const expectedIndex = run.candidate_index;
     const expectedGeneration = this.deps.host.turnGenerationOf(run.id);
     const still = (status: StageRunRow["status"]): boolean => this.deps.host.runStillOpen(run.id, status, expectedIndex, expectedGeneration);
+    const stillSwitchable = (): boolean => resumeRecord ? (still("running") || still("awaiting_delivery")) : still("running");
     const stillOnEndpoint = (): boolean => {
-      if (!still("running")) return false;
-      if (this.deps.host.runOnCurrentEndpoint(run)) return this.deps.host.ownsObservation(run, ticket);
+      if (!stillSwitchable()) return false;
+      if (this.deps.host.runOnCurrentEndpoint(run)) return ticket ? this.deps.host.ownsObservation(run, ticket) : true;
       this.deps.host.markUnreachable(this.deps.store.runs.getStageRun(run.id) ?? run, RETARGETED_RUN);
       return false;
     };
     if (!stillOnEndpoint()) return;
     if (mode === "continue") {
-      const legacy = await this.provider.switchAcrossProviders(
-        run, sourceConnectionId, sourceAgentId, next, nextIndex, currentProvider, meta, reason, lastMessage, stillOnEndpoint,
+      const continueOutcome = await this.provider.switchAcrossProviders(
+        this.deps.store.runs.getStageRun(run.id) ?? run, sourceConnectionId, sourceAgentId, next, nextIndex, currentProvider, meta, reason, lastMessage, stillOnEndpoint,
+        resumeRecord?.messageId,
       );
-      if (!legacy) return;
+      if (continueOutcome !== "fallback_respawn") {
+        this.settleSwitchResume(run, resumeRecord, continueOutcome);
+        return;
+      }
       mode = "respawn";
     }
     let continuationMessageId: string | null = null;
@@ -458,12 +602,18 @@ export class ModelSwitchFlow {
         thinkingOptionId: next.thinkingOptionId ?? null,
         ...candidateFastSettings(next.fast, (body) => this.deps.host.activity(run.task_id, "stage_fast_unavailable", body)),
       }, run.paseo_endpoint_generation ?? 0, stillOnEndpoint));
+      if (outcome.kind === "unknown") {
+        if (resumeRecord) this.settleSwitchResume(run, resumeRecord, "unknown");
+        else if (stillSwitchable()) this.deps.host.holdForRecovery(this.deps.store.runs.getStageRun(run.id) ?? run, outcome.reason);
+        return;
+      }
       if (!stillOnEndpoint()) return;
       if (outcome.kind === "accepted") {
         // Same session is not reconfigured. folio.mcp=1 is written only when that session was created with MCP.
         const sessionHasMcp = this.deps.bridge.cachedAgent(run.connection_id, run.paseo_agent_id)?.labels?.["folio.mcp"] === "1";
-        continuationMessageId = newId("msg");
+        continuationMessageId = resumeRecord?.messageId ?? newId("msg");
         const messageId = continuationMessageId;
+        const sendGen = ticket?.generation ?? this.deps.observations.connectionGeneration(sourceConnectionId);
         outcome = await this.deps.observations.command(() => this.deps.bridge.send(
           sourceConnectionId,
           sourceAgentId,
@@ -472,23 +622,37 @@ export class ModelSwitchFlow {
             messageId,
             activeTurnBehavior: "interrupt",
           },
+          run.paseo_endpoint_generation ?? 0,
         ));
-        // The admitted continuation may publish a new active turn before its
-        // ACK and supersede the failure's observation ticket. That does not
-        // invalidate the send. This cannot depend on the old reuse fence: a
-        // proven dispatch clears it before the switch is recorded.
-        if (reuseFence && outcome.kind === "accepted") {
-          if (!still("running") || !this.deps.host.runOnCurrentEndpoint(run)
-            || !this.deps.observations.currentConnection(sourceConnectionId, ticket.generation)) return;
+        // Always settle unconfirmed sends as unknown before checking observation ownership (disconnect invalidates ticket).
+        if (outcome.kind === "unknown") {
+          if (resumeRecord) this.settleSwitchResume(run, resumeRecord, "unknown");
+          else if (stillSwitchable()) this.deps.host.holdForRecovery(this.deps.store.runs.getStageRun(run.id) ?? run, outcome.reason);
+          return;
+        }
+        if (outcome.kind === "accepted") {
+          if (!stillSwitchable()) return;
+          if (!this.deps.host.runOnCurrentEndpoint(run)) {
+            this.deps.host.markUnreachable(this.deps.store.runs.getStageRun(run.id) ?? run, RETARGETED_RUN);
+            if (resumeRecord) this.settleSwitchResume(run, resumeRecord, "unknown");
+            return;
+          }
+          if (!this.deps.observations.currentConnection(sourceConnectionId, sendGen)) {
+            if (resumeRecord) this.settleSwitchResume(run, resumeRecord, "unknown");
+            else this.deps.host.holdForRecovery(this.deps.store.runs.getStageRun(run.id) ?? run, "原地切换回执跨连接代，等待查证。");
+            return;
+          }
         } else if (!stillOnEndpoint()) return;
       }
       if (outcome.kind === "rejected") {
         if (!allowRespawn) {
-          this.parkSwitchFailure(run, plan, reason);
+          this.parkSwitchFailure(run, plan, reason, Boolean(resumeRecord));
+          this.settleSwitchResume(run, resumeRecord, "rejected");
           return;
         }
         mode = "respawn";
       } else if (outcome.kind !== "accepted") {
+        this.settleSwitchResume(run, resumeRecord, "not_sent");
         this.deps.host.holdForRecovery(this.deps.store.runs.getStageRun(run.id) ?? run, outcome.reason);
         return;
       }
@@ -498,19 +662,22 @@ export class ModelSwitchFlow {
       const placement = await this.deps.host.resolveSharedWorkspace(task, stage, run);
       if (!placement || !stillOnEndpoint()) return;
       if (placement.mode === "unverified") {
-        this.deps.host.holdForRecovery(this.deps.store.runs.getStageRun(run.id) ?? run, placement.error, placement.unreachable);
+        const latestRun = this.deps.store.runs.getStageRun(run.id) ?? run;
+        if (latestRun.status === "running") {
+          this.deps.host.holdForRecovery(latestRun, placement.error, placement.unreachable);
+        } else {
+          this.deps.host.parkExecutionError(latestRun, placement.error, { preserveOutageBlock: Boolean(resumeRecord) });
+        }
+        this.settleSwitchResume(run, resumeRecord, "not_sent");
         return;
       }
       if (placement.mode === "fail") {
+        this.settleSwitchResume(run, resumeRecord, "not_sent");
         this.deps.host.failWorkspacePlacement(run, placement);
         return;
       }
       const connectionId = placement.mode === "reuse" ? placement.connectionId : sourceConnectionId;
       const endpointGeneration = placement.mode === "reuse" ? placement.endpointGeneration : run.paseo_endpoint_generation ?? 0;
-      if (!this.deps.observations.ready(connectionId)) {
-        this.deps.host.holdForRecovery(this.deps.store.runs.getStageRun(run.id) ?? run, "连接尚未就绪，创建尚未发出。");
-        return;
-      }
       const oldAgentId = run.paseo_agent_id;
       const cwd = run.cwd || this.deps.store.tasks.getProject(task.project_id)?.default_cwd || "";
       const handoff: ModelRespawnHandoff = {
@@ -528,8 +695,8 @@ export class ModelSwitchFlow {
       if (task.reuse_stage_agent === 1 && crossProvider) {
         this.deps.host.lockRun(run.id);
         const decision = await this.deps.host.attemptFallbackReuse({
-          run, task, stage, selected: next, targetIndex: nextIndex, placement, connectionId, endpointGeneration,
-          sourceAgentId: oldAgentId, handoff, meta,
+          run: this.deps.store.runs.getStageRun(run.id) ?? run, task, stage, selected: next, targetIndex: nextIndex, placement, connectionId, endpointGeneration,
+          sourceAgentId: oldAgentId, handoff, meta, resumeMessageId: resumeRecord?.messageId ?? null,
         }).finally(() => {
           this.deps.host.unlockRun(run.id);
         });
@@ -542,68 +709,23 @@ export class ModelSwitchFlow {
         }
       }
       const nonce = randomBytes(16).toString("base64url");
-      let token = "";
-      let frozenPrompt = "";
-      let frozenRole: FrozenStageRole | null = null;
-      let missingRoleError: string | null = null;
-      const armed = this.deps.store.transaction(() => {
-        if (!still("running")) return false;
-        const roleResolution = resolveStageRoleForSpawn(this.deps.store, stage, next.provider);
-        if (roleResolution.kind === "missing") {
-          missingRoleError = roleResolution.error;
-          return false;
-        }
-        frozenRole = roleResolution.kind === "ok" ? roleResolution.role : null;
-        this.deps.host.captureCachedUsage(run);
-        this.deps.store.auth.revokeRunTokens(run.id, now);
-        token = this.deps.host.issueToken(run, stage, now);
-        const tokenRow = this.deps.store.auth.findRunTokenByHash(hashToken(token));
-        if (!tokenRow) return false;
-        frozenPrompt = this.deps.store.workflow.getTaskStage(run.task_stage_id)?.prompt_template ?? stage.prompt_template;
-        this.deps.store.runs.updateStageRun(run.id, {
-          status: "starting",
-          paseo_agent_id: null,
-          // The old workspace stays. The detail link hides while this run is starting
-          // without an agent, and a failed replacement still has a worktree to reuse.
-          spawn_nonce: nonce,
-          ...workspaceSpawnFields(this.deps.store.runs.getStageRun(run.id) ?? run, placement, nonce, cwd),
-          ...stageRunRolePatch(frozenRole),
-          ...(placement.mode === "reuse" && connectionId !== run.connection_id
-            ? { connection_id: connectionId, paseo_workspace_id: placement.workspaceId, paseo_endpoint_generation: endpointGeneration, workspace_created_by_folio: 0 }
-            : {}),
-          pending_switch_json: JSON.stringify({
-            nonce,
-            targetCandidateIndex: nextIndex,
-            targetProvider: next.provider,
-            targetModeId: next.modeId ?? null,
-            targetThinkingOptionId: next.thinkingOptionId ?? null,
-            newTokenId: tokenRow.id,
-            newTokenHash: tokenRow.token_hash,
-            reason: handoff.reason,
-            lastMessage: handoff.lastMessage,
-            oldAgentId: connectionId === run.connection_id ? oldAgentId : null,
-            ...meta,
-          } satisfies PendingSwitch),
-          handoff_json: JSON.stringify(handoff),
-          updated_at: now,
-        });
-        noteRolePromptFallbackActivity(
-          (taskId, kind, body) => this.deps.host.activity(taskId, kind, body),
-          run.task_id,
-          frozenRole,
-          next.provider,
-        );
-        this.deps.store.runs.setPendingStagePrompt(run.id, stagePromptRecord(frozenPrompt), {
-          bodyHash: taskBodyHash(this.deps.store.tasks.getTask(run.task_id) ?? task),
-        });
-        reconcileInboxNotificationTasks(this.deps.store, [run.task_id], { now });
-        return true;
+      const switchedHost = connectionId !== sourceConnectionId;
+      const armResult = armRespawnSwitchInTx(this.resumeDeps(), {
+        run, task, stage, next, nextIndex, placement, connectionId, endpointGeneration,
+        switchedHost, oldAgentId, cwd, nonce, now, handoff, meta, stillRunning: stillSwitchable,
+        resumeMessageId: resumeRecord?.messageId ?? null,
       });
-      if (missingRoleError) {
-        this.deps.host.failRun(this.deps.store.runs.getStageRun(run.id) ?? run, missingRoleError);
+      if (switchedHost && armResult.kind !== "stale") this.deps.host.scheduleSlotDrain();
+      if (armResult.kind === "stale") {
+        if (armResult.missingRoleError) this.deps.host.failRun(this.deps.store.runs.getStageRun(run.id) ?? run, armResult.missingRoleError);
         return;
       }
-      if (!armed || !token) return;
+      if (armResult.kind !== "armed" || !armResult.token) return;
+      const { token, frozenPrompt, frozenRole } = armResult;
+      if (!this.deps.observations.ready(connectionId)) {
+        this.deps.host.holdForRecovery(this.deps.store.runs.getStageRun(run.id) ?? run, "连接尚未就绪，创建尚未发出。");
+        return;
+      }
       this.deps.host.lockRun(run.id);
       try {
         const generation = this.deps.observations.connectionGeneration(connectionId);
@@ -624,23 +746,11 @@ export class ModelSwitchFlow {
       }
       return;
     }
-    if (!still("running")) return;
-    const history = parseHistory(run.fallback_history_json);
-    history.push(faultHistory(current, next, reason, now, mode, meta));
-    const applied = this.deps.store.transaction(() => {
-      if (!still("running") || !this.deps.host.runOnCurrentEndpoint(run)) return false;
-      this.deps.store.runs.updateStageRun(run.id, {
-        status: "running",
-        provider: next.provider,
-        candidate_index: nextIndex,
-        fallback_history_json: JSON.stringify(history),
-        pending_switch_json: null,
-        reuse_baseline_json: reuseFence && continuationMessageId
-          ? JSON.stringify({ turnId: failedTurnId, messageId: continuationMessageId } satisfies ReuseBaseline)
-          : run.reuse_baseline_json,
-        updated_at: now,
-      });
-      return true;
+    if (!stillSwitchable()) return;
+    const applied = applyInPlaceSwitchInTx(this.resumeDeps(), {
+      run, current, next, nextIndex, reason, now, mode, meta, reuseFence, continuationMessageId, failedTurnId,
+      resumeMessageId: resumeRecord?.messageId ?? null,
+      canCommit: () => stillSwitchable() && this.deps.host.runOnCurrentEndpoint(run),
     });
     if (!applied) return;
     this.deps.host.clearMissingStartProbes(run.id);
@@ -652,85 +762,28 @@ export class ModelSwitchFlow {
     this.deps.host.followCreated(run.id);
   }
 
-  private parkSwitchSkip(run: StageRunRow, decision: Extract<ModelSwitchDecision, { action: "skip" }>, error: string): void {
-    const sentence = skipSentence(decision.reason, decision.match.ruleName);
-    const safe = redactSensitiveText(error, this.deps.bridge.knownSecrets());
-    this.deps.host.parkExecutionError(run, safe ? `${sentence}\n${safe}` : sentence);
-    this.deps.host.activity(run.task_id, "model_switch_skipped", sentence);
-    rememberModelSwitchEvent(this.deps.store, {
-      outcome: "skipped",
-      taskId: run.task_id,
-      stageName: this.deps.store.workflow.getTaskStage(run.task_stage_id)?.name ?? "",
-      fromProvider: run.provider ?? "",
-      toProvider: null,
-      source: null,
-      mode: null,
-      ruleId: decision.match.ruleId,
-      ruleName: decision.match.ruleName,
-      reasonCode: decision.reason,
-      errorExcerpt: safe,
-    }, this.deps.stamp(), this.deps.bridge.knownSecrets());
+  private parkSwitchSkip(run: StageRunRow, decision: Extract<ModelSwitchDecision, { action: "skip" }>, error: string, preserveOutageBlock = false): void {
+    parkSwitchSkipEvent(this.resumeDeps(), run, decision, error, preserveOutageBlock);
   }
 
   private recordSwitchFailure(run: StageRunRow, input: {
-    sentence: string;
-    error: string;
-    reasonCode: string;
-    toProvider: string | null;
-    source: ModelSwitchSource | null;
-    mode: ModelSwitchMode | null;
-    ruleId: string | null;
-    ruleName: string | null;
+    sentence: string; error: string; reasonCode: string; toProvider: string | null;
+    source: ModelSwitchSource | null; mode: ModelSwitchMode | null; ruleId: string | null; ruleName: string | null;
+    preserveOutageBlock?: boolean;
   }): void {
-    const current = this.deps.store.runs.getStageRun(run.id);
-    const task = current ? this.deps.store.tasks.getTask(current.task_id) : null;
-    if (!current || !task || task.current_run_id !== current.id || current.auto_reject_parked === 1 || !OPEN_RUN_STATUS[current.status]) {
-      return;
-    }
-    const safe = redactSensitiveText(input.error, this.deps.bridge.knownSecrets());
-    this.deps.host.parkExecutionError(current, safe ? `${input.sentence}\n${safe}` : input.sentence);
-    this.deps.host.activity(run.task_id, "model_switch_failed", input.sentence);
-    rememberModelSwitchEvent(this.deps.store, {
-      outcome: "failed",
-      taskId: run.task_id,
-      stageName: this.deps.store.workflow.getTaskStage(run.task_stage_id)?.name ?? "",
-      fromProvider: run.provider ?? "",
-      toProvider: input.toProvider,
-      source: input.source,
-      mode: input.mode,
-      ruleId: input.ruleId,
-      ruleName: input.ruleName,
-      reasonCode: input.reasonCode,
-      errorExcerpt: safe,
-    }, this.deps.stamp(), this.deps.bridge.knownSecrets());
+    recordSwitchFailureEvent(this.resumeDeps(), run, input);
   }
 
-  private parkSwitchFailure(run: StageRunRow, plan: Extract<ModelSwitchDecision, { action: "switch" }>, error: string): void {
+  private parkSwitchFailure(run: StageRunRow, plan: Extract<ModelSwitchDecision, { action: "switch" }>, error: string, preserveOutageBlock = false): void {
     this.recordSwitchFailure(run, {
       sentence: `命中规则「${plan.match.ruleName}」，同提供方原地切换被拒绝且不允许重建，阶段停靠。`,
-      error,
-      reasonCode: "in_place_rejected",
-      toProvider: plan.target.provider,
-      source: plan.source,
-      mode: "in_place",
-      ruleId: plan.match.ruleId,
-      ruleName: plan.match.ruleName,
+      error, reasonCode: "in_place_rejected", toProvider: plan.target.provider,
+      source: plan.source, mode: "in_place", ruleId: plan.match.ruleId, ruleName: plan.match.ruleName,
+      preserveOutageBlock,
     });
   }
 
   private recordSwitched(run: StageRunRow, stageName: string, fromProvider: string, toProvider: string, meta: SwitchMeta, mode: ModelSwitchMode, reason: string): void {
-    rememberModelSwitchEvent(this.deps.store, {
-      outcome: "switched",
-      taskId: run.task_id,
-      stageName,
-      fromProvider,
-      toProvider,
-      source: meta.source,
-      mode,
-      ruleId: meta.ruleId,
-      ruleName: meta.ruleName,
-      reasonCode: "switched",
-      errorExcerpt: reason,
-    }, this.deps.stamp(), this.deps.bridge.knownSecrets());
+    recordSwitchedEvent(this.resumeDeps(), run, stageName, fromProvider, toProvider, meta, mode, reason);
   }
 }

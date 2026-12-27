@@ -9,6 +9,7 @@ import { redactSensitiveText } from "../redact.js";
 import { stageEnvIssuesError } from "../stage-env.js";
 import { buildTaskRow } from "./tasks/factory.js";
 import { buildDirectRunStageInput, directRunStageEnvError, hasProjectDirectRunEnv, projectDefaultModelCandidates } from "./project-direct-run.js";
+import { rejectRetiredResourceFields } from "./resource-pools/settings.js";
 import { assertPendingStagesEnv, projectEnvStages } from "./stage-env-validation.js";
 
 const MAX_CHILDREN = 20;
@@ -21,6 +22,7 @@ type ChildTaskSpec = {
 };
 
 export function parseChildTaskBody(body: Record<string, unknown>, parentProjectId: string): { autoStart: boolean; tasks: ChildTaskSpec[] } {
+  rejectRetiredResourceFields(body);
   if (body.projectId !== undefined && body.projectId !== parentProjectId) {
     throw httpError(403, "cross_project", "task_event.child_cross_project");
   }
@@ -134,6 +136,7 @@ function parseChild(value: unknown, parentProjectId: string): ChildTaskSpec {
     throw httpError(400, "bad_field", "task_event.child_malformed");
   }
   const record = value as Record<string, unknown>;
+  rejectRetiredResourceFields(record);
   if (record.projectId !== undefined && record.projectId !== parentProjectId) {
     throw httpError(403, "cross_project", "task_event.child_cross_project");
   }

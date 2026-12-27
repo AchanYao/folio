@@ -35,6 +35,7 @@ import {
   type TargetPlan,
 } from "./attach-session-workspace.js";
 import { reconcileInboxNotificationTasks } from "./inbox-reconcile.js";
+import type { AdmissionEligibility } from "./resource-pools/admission.js";
 import { reuseUsageBaseline, updateUsageHistory } from "./task-cost.js";
 import { insertPreparedTaskInTx, prepareTaskCreate, type PreparedTaskCreate } from "./tasks/service.js";
 import type { DeliverySettlement } from "./workflow/delivery-commit.js";
@@ -91,6 +92,8 @@ export type AttachContext = {
     now: string,
   ): DeliverySettlement;
   settleDelivery?(settlement: DeliverySettlement): void;
+  eligibility?(): AdmissionEligibility;
+  scheduleSlotDrain?(): void;
   updateAgentLabels?(connectionId: string, agentId: string, labels: Record<string, string>, expectedEndpointGeneration: number): Promise<void>;
   knownSecrets?(): string[];
   labelSyncTimeoutMs?: number;
@@ -328,6 +331,7 @@ type CommittedAttach = {
   mode: AttachMode;
   adoptedRunning: boolean;
   followAdopted: boolean;
+  wasWaitingSlot: boolean;
   settlement: DeliverySettlement | null;
 };
 
@@ -474,7 +478,10 @@ function writeAttachInTx(params: {
   const store = ctx.store;
   const stagesToSkip = taskStages.filter((earlier) => earlier.position < stage.position && earlier.status !== "delivered" && earlier.status !== "skipped");
   assertAttachSessionPermissions(store, actor, task.id, task.status, wasUnstaged, stagesToSkip);
-  if (mode === "adopt") assertAdoptConcurrencyCapacity(store, task.project_id, task.id, stage);
+  const followAdopted = mode === "adopt" && agent.status === "running";
+  const adoptedRunning = followAdopted || (mode === "adopt" && isAgentWaitingOnWork(agent));
+  const wasWaitingSlot = task.workflow_state === "waiting_slot";
+  if (mode === "adopt") assertAdoptConcurrencyCapacity(store, task, stage, connectionId, adoptedRunning, ctx.eligibility?.());
   const skippedStageIds: string[] = [];
   for (const earlier of stagesToSkip) {
     store.workflow.updateTaskStage(earlier.id, { status: "skipped", updated_at: now });
@@ -488,8 +495,6 @@ function writeAttachInTx(params: {
   }
   const runId = newId("run");
   const summary = mode === "deliver" ? (input.summary ?? "").trim() : null;
-  const followAdopted = mode === "adopt" && agent.status === "running";
-  const adoptedRunning = followAdopted || (mode === "adopt" && isAgentWaitingOnWork(agent));
   const runStatus = mode === "deliver" ? "delivered" : adoptedRunning ? "running" : "awaiting_delivery";
   const rejectionJson = task.current_stage_id === stage.id ? task.pending_stage_rejection_json ?? null : null;
   store.runs.insertStageRun({
@@ -557,12 +562,14 @@ function writeAttachInTx(params: {
       current_run_id: runId,
       workflow_state: adoptedRunning ? "running" : "awaiting_delivery",
       status: held ? "blocked" : "in_progress",
+      slot_wait_seq: null,
+      slot_continuation: 0,
       pending_stage_rejection_json: null,
       ...(input.nextAction !== undefined ? { next_action: input.nextAction } : {}),
       updated_at: now,
     });
     reconcileInboxNotificationTasks(store, [task.id], { now });
-    return { taskId: task.id, runId, skippedStageIds, mode, adoptedRunning, followAdopted, settlement: null };
+    return { taskId: task.id, runId, skippedStageIds, mode, adoptedRunning, followAdopted, wasWaitingSlot, settlement: null };
   }
 
   store.workflow.updateTaskStage(stage.id, { status: "delivered", updated_at: now });
@@ -589,6 +596,8 @@ function writeAttachInTx(params: {
     current_run_id: runId,
     workflow_state: "running",
     status: held ? "blocked" : "in_progress",
+    slot_wait_seq: null,
+    slot_continuation: 0,
     pending_stage_rejection_json: null,
     updated_at: now,
   });
@@ -606,7 +615,7 @@ function writeAttachInTx(params: {
     input.nextAction ?? "",
     now,
   );
-  return { taskId: task.id, runId, skippedStageIds, mode, adoptedRunning: false, followAdopted: false, settlement };
+  return { taskId: task.id, runId, skippedStageIds, mode, adoptedRunning: false, followAdopted: false, wasWaitingSlot, settlement };
 }
 
 async function finalizeAttach(
@@ -621,6 +630,8 @@ async function finalizeAttach(
   }
   if (committed.settlement) {
     ctx.settleDelivery?.(committed.settlement);
+  } else if (committed.wasWaitingSlot) {
+    ctx.scheduleSlotDrain?.();
   }
   const labelSync = await syncAttachedSessionLabel(ctx, committed.taskId, connectionId, endpointGeneration, agent.id);
   const task = ctx.store.tasks.getTask(committed.taskId);

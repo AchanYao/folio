@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { FolioStore } from "../server/store/index.js";
 import { onFolioEvent } from "../server/events/bus.js";
 import { type OpenedFolio, openFolio } from "../server/open.js";
-import { fixturePassphrase, authed, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { activeRunningTaskCount, fixturePassphrase, authed, catalogConnectionFor, cleanup, FakeSession, login, setProjectConcurrencyPool } from "./helpers.js";
 import { ingestExternalEvent } from "../server/domain/events.js";
 
 describe("workflow completion and gating", () => {
@@ -92,18 +92,18 @@ describe("workflow completion and gating", () => {
       session.emitAgents();
       await until(async () => (await load(desk, auth, first)).task.workflowState === "blocked");
       expect((await load(desk, auth, second)).task.workflowState).toBe("waiting_slot");
-      expect(desk.store.runs.countRunningTasks(project)).toBe(1);
+      expect(activeRunningTaskCount(desk.store, project)).toBe(1);
       agent.pendingPermissions = [];
       agent.status = "running";
       agent.updatedAt = "2026-11-23T00:00:02.000Z";
       session.emitAgents();
       await until(async () => (await load(desk, auth, first)).task.workflowState === "running");
-      expect(desk.store.runs.countRunningTasks(project)).toBe(1);
+      expect(activeRunningTaskCount(desk.store, project)).toBe(1);
       expect((await load(desk, auth, second)).task.workflowState).toBe("waiting_slot");
       const run = (await load(desk, auth, first)).runs[0]!;
       await desk.engine.deliverStage(first, run.id, { kind: "agent", name: "开发 #1", stageRunId: run.id }, { summary: "做完" });
       await until(async () => (await load(desk, auth, second)).task.workflowState === "running");
-      expect(desk.store.runs.countRunningTasks(project)).toBe(1);
+      expect(activeRunningTaskCount(desk.store, project)).toBe(1);
     });
 
     async function boot(session: FakeSession, now?: () => Date): Promise<OpenedFolio & { root: string; passphrase: string }> {
@@ -131,11 +131,12 @@ describe("workflow completion and gating", () => {
       const response = await json(desk, auth, "POST", "/api/projects", {
         name,
         defaultConnectionId: connectionId,
-        defaultCwd: "/work/app",
-        maxConcurrency,
+        defaultCwd: "/work/app"
       });
       expect(response.status).toBe(201);
-      return ((await response.json()) as { project: { id: string } }).project.id;
+      const projectId = ((await response.json()) as { project: { id: string } }).project.id;
+  if (maxConcurrency > 0) setProjectConcurrencyPool(desk.store, projectId, maxConcurrency);
+  return projectId;
     }
 
     async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
@@ -380,10 +381,11 @@ describe("workflow completion and gating", () => {
         await desk.bridge.drain();
       };
       await release(holder);
-      expect(desk.store.tasks.getTask(legacy)).toMatchObject({ status: "in_progress", workflow_state: "running" });
-      expect(desk.store.tasks.getTask(next)?.workflow_state).toBe("waiting_slot");
-      await release(legacy);
       expect(desk.store.tasks.getTask(next)).toMatchObject({ status: "in_progress", workflow_state: "running" });
+      expect(desk.store.tasks.getTask(legacy)?.workflow_state).toBe("waiting_slot");
+      await release(next);
+      expect(desk.store.tasks.getTask(legacy)).toMatchObject({ status: "in_progress", workflow_state: "running" });
+      await release(legacy);
       expect(desk.store.runs.listStageRuns(legacy)).toMatchObject([{ attempt: 1, status: "delivered" }]);
       expect(session.creates).toHaveLength(3);
     });
@@ -493,11 +495,12 @@ describe("workflow completion and gating", () => {
     async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string, connectionId: string | null, maxConcurrency: number): Promise<string> {
       const response = await json(desk, auth, "POST", "/api/projects", {
         name,
-        ...(connectionId ? { defaultConnectionId: connectionId, defaultCwd: "/work/app" } : {}),
-        maxConcurrency,
+        ...(connectionId ? { defaultConnectionId: connectionId, defaultCwd: "/work/app" } : {})
       });
       expect(response.status).toBe(201);
-      return ((await response.json()) as { project: { id: string } }).project.id;
+      const projectId = ((await response.json()) as { project: { id: string } }).project.id;
+  if (maxConcurrency > 0) setProjectConcurrencyPool(desk.store, projectId, maxConcurrency);
+  return projectId;
     }
 
     async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
@@ -779,11 +782,12 @@ describe("workflow completion and gating", () => {
       const response = await json(desk, auth, "POST", "/api/projects", {
         name,
         defaultConnectionId: connectionId,
-        defaultCwd: "/work/app",
-        maxConcurrency,
+        defaultCwd: "/work/app"
       });
       expect(response.status).toBe(201);
-      return ((await response.json()) as { project: { id: string } }).project.id;
+      const projectId = ((await response.json()) as { project: { id: string } }).project.id;
+  if (maxConcurrency > 0) setProjectConcurrencyPool(desk.store, projectId, maxConcurrency);
+  return projectId;
     }
 
     async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {
@@ -907,11 +911,12 @@ describe("workflow completion and gating", () => {
     async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string, connectionId: string | null, maxConcurrency: number): Promise<string> {
       const response = await json(desk, auth, "POST", "/api/projects", {
         name,
-        ...(connectionId ? { defaultConnectionId: connectionId, defaultCwd: "/work/app" } : {}),
-        maxConcurrency,
+        ...(connectionId ? { defaultConnectionId: connectionId, defaultCwd: "/work/app" } : {})
       });
       expect(response.status).toBe(201);
-      return ((await response.json()) as { project: { id: string } }).project.id;
+      const projectId = ((await response.json()) as { project: { id: string } }).project.id;
+  if (maxConcurrency > 0) setProjectConcurrencyPool(desk.store, projectId, maxConcurrency);
+  return projectId;
     }
 
     async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: unknown[]): Promise<string> {

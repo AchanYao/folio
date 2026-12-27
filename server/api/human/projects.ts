@@ -4,6 +4,7 @@ import type { AdminOptions } from "../agent/admin.js";
 import { updateProject } from "../agent/admin.js";
 import { newId } from "../../crypto.js";
 import { assertProjectDeletable } from "../../default-project.js";
+import { assertCanDeleteProjectInTx, onProjectDeletedInTx, rejectRetiredResourceFields } from "../../domain/resource-pools/settings.js";
 import { httpError } from "../../errors.js";
 import { text } from "../../http/validate.js";
 import { presentProject, presentProjects } from "../present.js";
@@ -25,14 +26,6 @@ function projectRef(store: FolioStore, value: unknown, kind: "template" | "conne
   return id;
 }
 
-function concurrencyOf(value: unknown): number {
-  if (value === undefined) return 0;
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 100) {
-    throw httpError(400, "bad_concurrency", "project.max_concurrency");
-  }
-  return value;
-}
-
 function parseIncludeArchivedQuery(raw: string | undefined, defaultValue: boolean): boolean {
   if (raw === undefined || raw === "") return defaultValue;
   if (raw === "true") return true;
@@ -51,6 +44,7 @@ export function mountHumanProjectsApi(app: Hono<AppEnv>, opts: AdminOptions): vo
     const actor = requireHuman(c, opts.store);
     const body = await readBody(c);
     rejectRetiredSchedulingPolicy(body);
+    rejectRetiredResourceFields(body);
     const now = new Date().toISOString();
     if (body.importPaseo !== undefined && typeof body.importPaseo !== "boolean") {
       throw httpError(400, "bad_field", "project.import_flag_boolean");
@@ -77,7 +71,6 @@ export function mountHumanProjectsApi(app: Hono<AppEnv>, opts: AdminOptions): vo
           default_template_id: null,
           default_connection_id: connectionId,
           default_cwd: cwd,
-          max_concurrency: 0,
           worktree_base: null,
           worktree_enabled: 1,
           default_model_candidates_json: "[]",
@@ -97,7 +90,6 @@ export function mountHumanProjectsApi(app: Hono<AppEnv>, opts: AdminOptions): vo
       default_template_id: projectRef(opts.store, body.defaultTemplateId, "template"),
       default_connection_id: projectRef(opts.store, body.defaultConnectionId, "connection"),
       default_cwd: body.defaultCwd === undefined ? "" : text(body.defaultCwd, "默认目录", 0, 2000),
-      max_concurrency: concurrencyOf(body.maxConcurrency),
       worktree_base: parseWorktreeBase(body.worktreeBase) ?? null,
       worktree_enabled: parseProjectWorktreeEnabled(body.worktreeEnabled) ?? 1,
       default_model_candidates_json: JSON.stringify(parseProjectModelCandidates(body.defaultModelCandidates) ?? []),
@@ -119,14 +111,24 @@ export function mountHumanProjectsApi(app: Hono<AppEnv>, opts: AdminOptions): vo
 
   app.delete("/api/projects/:id", async (c) => {
     requireHuman(c, opts.store);
-    const current = opts.store.tasks.getProject(c.req.param("id"));
-    if (!current) throw httpError(404, "not_found", "project.not_found");
-    assertProjectDeletable(current.id);
-    const dependents = opts.store.tasks.listTasks({ projectId: current.id }).flatMap((task) => opts.engine.dependentTaskIds(task.id));
-    opts.store.tasks.deleteProject(current.id);
+    const id = c.req.param("id");
+    const now = new Date().toISOString();
+    const dependents = opts.store.transaction(() => {
+      const current = opts.store.tasks.getProject(id);
+      if (!current) throw httpError(404, "not_found", "project.not_found");
+      assertProjectDeletable(current.id);
+      assertCanDeleteProjectInTx(opts.store, current.id);
+      const deps = opts.store.tasks.listTasks({ projectId: current.id }).flatMap((task) => opts.engine.dependentTaskIds(task.id));
+      opts.store.tasks.deleteProject(current.id);
+      onProjectDeletedInTx(opts.store, current.id, now);
+      return [...new Set(deps)];
+    });
     schedulePendingAttachmentDeleteDrain(opts.store.collaboration, opts.storage);
-    await opts.engine.wakeTasks([...new Set(dependents)], { deferRemote: true }).catch((error: unknown) => {
+    await opts.engine.wakeTasks(dependents, { deferRemote: true }).catch((error: unknown) => {
       console.error("[folio] wake", error instanceof Error ? error.name : "error");
+    });
+    await opts.engine.drainWaitingSlots(id, { deferRemote: true }).catch((error: unknown) => {
+      console.error("[folio] slot", error instanceof Error ? error.name : "error");
     });
     return c.json({ ok: true });
   });

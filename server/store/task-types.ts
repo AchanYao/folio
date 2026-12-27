@@ -39,7 +39,7 @@ export const TASK_SUMMARY_ROW_SELECT = `
   SELECT
     t.id, t.project_id, t.title, t.status, t.priority,
     t.owner_type, t.owner_name, t.owner_agent_key, t.reviewer_name,
-    t.next_action, t.acceptance_checklist_revision, t.template_id,
+    t.next_action, t.acceptance_checklist_revision, t.template_id, t.resource_template_id, t.slot_wait_seq, t.slot_continuation,
     t.archive_agent_on_stage_deliver, t.archive_workspace_on_workflow_complete, t.reuse_stage_agent,
     t.current_stage_id, t.workflow_state, t.completed_at, t.closed_at, t.closed_by, t.close_reason,
     t.external_ref, t.external_url, t.external_source_id, t.external_namespace, t.next_comment_seq,

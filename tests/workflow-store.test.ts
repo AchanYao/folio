@@ -7,6 +7,7 @@ import { STANDARD_TEMPLATE_ID, TemplatesStore, seedStandardWorkflowTemplate } fr
 import { WorkflowStore } from "../server/store/workflow.js";
 import type { TaskEventDto } from "../server/domain/task-events.js";
 import type { WorkflowStageInput, WorkflowTemplateRow } from "../server/store/templates.js";
+import { activeRunningTaskCount } from "./helpers.js";
 
 const open: FolioStore[] = [];
 const now = "2026-12-01T00:00:00.000Z";
@@ -56,7 +57,6 @@ const removedFromDesk = [
   "listRemovedWorkflowStageIds",
   "listStageRuns",
   "listStageRunsByStatus",
-  "listStageSlotOccupants",
   "listStageTimeoutCandidates",
   "listTaskEvents",
   "listTaskStages",
@@ -407,17 +407,13 @@ it("counts stage slots and task history from the run store", () => {
   run(store);
   store.tasks.updateTask("tsk_1", { current_stage_id: stageId, current_run_id: "run_1", workflow_state: "running", updated_at: now });
 
-  // An unreconciled spawn holds no project slot until it is reconciled.
-  expect(store.runs.countRunningTasks(DEFAULT_PROJECT_ID)).toBe(0);
-  expect(store.runs.listStageSlotOccupants(DEFAULT_PROJECT_ID)).toEqual([]);
+  // An unreconciled spawn holds no run admission until it is reconciled.
+  expect(activeRunningTaskCount(store, DEFAULT_PROJECT_ID)).toBe(0);
+  expect(store.resources.listOpenResourceEntries()).toHaveLength(1);
 
   store.runs.updateStageRun("run_1", { status: "running", updated_at: now });
-  expect(store.runs.countRunningTasks(DEFAULT_PROJECT_ID)).toBe(1);
-  expect(store.runs.countRunningTasks(DEFAULT_PROJECT_ID, "tsk_1")).toBe(0);
-  expect(store.runs.listStageSlotOccupants(DEFAULT_PROJECT_ID)).toEqual([{
-    task_id: "tsk_1", stage_id: stageId, source_stage_id: store.templates.listWorkflowStages("tpl_1")[0]!.id,
-    kind: "agent", max_concurrency: null, concurrency_key: null,
-  }]);
+  expect(activeRunningTaskCount(store, DEFAULT_PROJECT_ID)).toBe(1);
+  expect(activeRunningTaskCount(store, DEFAULT_PROJECT_ID, "tsk_1")).toBe(0);
   expect(store.runs.taskHistoryCounts("tsk_1")).toEqual({ commentsTotal: 1, runsTotal: 1 });
 });
 

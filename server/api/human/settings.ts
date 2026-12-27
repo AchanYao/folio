@@ -6,10 +6,11 @@ import { humanName } from "../../human-name.js";
 import { LEGACY_LANGUAGE } from "../../i18n.js";
 import { readFreeSessionSettings, saveFreeSessionSettings } from "../../free-session-settings.js";
 import { readPaseoWorkspaceLabelSettings, savePaseoWorkspaceLabelSettings } from "../../paseo-workspace-label-settings.js";
-import { readSchedulingSettings, saveSchedulingSettings } from "../../scheduling-settings.js";
+import { presentSchedulingSettings, saveSchedulingSettings } from "../../scheduling-settings.js";
 import { readTimeoutPolicy, saveTimeoutPolicy } from "../../timeout-settings.js";
 import { readDispatchConfig, saveDispatchConfig } from "../../dispatch-settings.js";
 import type { FolioStore } from "../../store/index.js";
+import type { WorkflowEngine } from "../../domain/workflow/engine.js";
 import { readBody, requireHuman, type AppEnv } from "./context.js";
 
 function profileName(value: unknown): string {
@@ -27,7 +28,7 @@ function profileName(value: unknown): string {
 
 export function mountHumanSettingsApi(
   app: Hono<AppEnv>,
-  opts: { store: FolioStore; onPaseoWorkspaceLabelsSaved?: () => void },
+  opts: { store: FolioStore; engine: WorkflowEngine; onPaseoWorkspaceLabelsSaved?: () => void },
 ): void {
   app.get("/api/profile", (c) => {
     requireHuman(c, opts.store);
@@ -44,13 +45,15 @@ export function mountHumanSettingsApi(
 
   app.get("/api/settings/scheduling", (c) => {
     requireHuman(c, opts.store);
-    return c.json(readSchedulingSettings(opts.store));
+    return c.json(presentSchedulingSettings(opts.store));
   });
 
   app.patch("/api/settings/scheduling", async (c) => {
     requireHuman(c, opts.store);
     const body = await readBody(c);
-    return c.json(saveSchedulingSettings(opts.store, body, new Date().toISOString()));
+    saveSchedulingSettings(opts.store, body, new Date().toISOString());
+    await opts.engine.noteSchedulingChanged();
+    return c.json(presentSchedulingSettings(opts.store));
   });
 
   app.get("/api/settings/timeout", (c) => {

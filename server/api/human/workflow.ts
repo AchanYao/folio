@@ -5,6 +5,7 @@ import type { AdminOptions } from "../agent/admin.js";
 import { assertTaskNotClosed } from "../../domain/task-closure.js";
 import { observedPermissions } from "../../domain/workflow/rules.js";
 import { startTask } from "../../domain/tasks/service.js";
+import { rejectRetiredResourceFields } from "../../domain/resource-pools/settings.js";
 import { migrateTaskTemplate, previewTaskTemplateMigration } from "../../domain/template-migration.js";
 import { parseTaskStagePolicy } from "../../domain/templates/stages.js";
 import { createOrReuseSetupTask } from "../../domain/setup-task.js";
@@ -110,12 +111,14 @@ export function mountHumanWorkflowApi(app: Hono<AppEnv>, opts: AdminOptions & Pi
     requireHuman(c, opts.store);
     const request = requestLanguage(c.req.header(FOLIO_LANGUAGE_HEADER));
     const body = await readJsonObject(c.req.raw, MAX_JSON_BYTES, undefined, true);
+    rejectRetiredResourceFields(body);
     return c.json(previewTaskTemplateMigration(opts.store, c.req.param("id"), body.scope, request.explicit ? request.language : undefined));
   });
 
   app.post("/api/tasks/:id/template-migration", async (c) => {
     const actor = requireHuman(c, opts.store);
     const body = await readStrictBody(c);
+    rejectRetiredResourceFields(body);
     const result = migrateTaskTemplate(opts.store, c.req.param("id"), body.planToken, actor, body.scope);
     await opts.engine.drainWaitingSlots(result.task.project_id);
     return c.json({ task: presentTask(result.task), stages: presentTaskStages(opts.store, result.stages) });
@@ -232,6 +235,13 @@ export function mountHumanWorkflowApi(app: Hono<AppEnv>, opts: AdminOptions & Pi
     const actor = requireHuman(c, opts.store);
     const body = await readStrictBody(c);
     return c.json({ task: presentTask(opts.engine.resetRejectCount(c.req.param("id"), actor, body.reason)) });
+  });
+
+  app.post("/api/tasks/:id/resource-resume/reconcile", async (c) => {
+    const actor = requireHuman(c, opts.store);
+    const body = await readStrictBody(c);
+    const result = await opts.engine.reconcileUnknownResume(c.req.param("id"), actor.name, body);
+    return c.json({ task: presentTask(result.task), outcome: result.outcome });
   });
 
   app.patch("/api/tasks/:id/stages/:stageId", async (c) => {

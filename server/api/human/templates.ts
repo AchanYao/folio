@@ -4,6 +4,7 @@ import { exportTemplateShare } from "@shared/template-share.js";
 import { stringifyTemplateShare } from "@shared/template-yaml.js";
 import { listTemplateAudits, templateAuditLimit } from "../../admin-audit.js";
 import { newId } from "../../crypto.js";
+import { assertCanDeleteTemplateInTx, rejectRetiredResourceFields } from "../../domain/resource-pools/settings.js";
 import { drainTaskProjects } from "../../domain/stage-slot.js";
 import type { WorkflowEngine } from "../../domain/workflow/engine.js";
 import { applyTemplateTaskMigration, planTemplateTaskMigration } from "../../domain/template-batch-migration.js";
@@ -87,9 +88,10 @@ export function mountHumanTemplatesApi(app: Hono<AppEnv>, opts: { store: FolioSt
   app.post("/api/templates", async (c) => {
     const actor = requireHuman(c, opts.store);
     const body = await readJsonObject(c.req.raw, MAX_TEMPLATE_DRAFT_BYTES, httpError(413, "too_large", "template.draft_too_large"));
+    rejectRetiredResourceFields(body);
     const now = new Date().toISOString();
     const id = newId("tpl");
-    const stages = parseStages(body.stages);
+    const stages = parseStages(body.stages, { store: opts.store });
     const catalogConnectionId = body.catalogConnectionId === undefined ? null : parseCatalogConnectionId(opts.store, body.catalogConnectionId);
     if (catalogConnectionId === null && templateNeedsCatalogConnection(stages)) {
       throw httpError(400, "catalog_connection_required", "template.catalog_connection_required");
@@ -157,6 +159,7 @@ export function mountHumanTemplatesApi(app: Hono<AppEnv>, opts: { store: FolioSt
     const actor = requireHuman(c, opts.store);
     const request = requestLanguage(c.req.header(FOLIO_LANGUAGE_HEADER));
     const body = await readStrictBody(c);
+    rejectRetiredResourceFields(body);
     const migration = applyTemplateTaskMigration(opts.store, c.req.param("id"), body.entries, actor, request.explicit ? request.language : undefined);
     await drainTaskProjects(opts.engine, opts.store, migration.results.filter((item) => item.outcome === "migrated").map((item) => item.taskId));
     return c.json({ migration });
@@ -164,7 +167,11 @@ export function mountHumanTemplatesApi(app: Hono<AppEnv>, opts: { store: FolioSt
 
   app.delete("/api/templates/:id", (c) => {
     const actor = requireHuman(c, opts.store);
-    const deleted = deletedTemplateOrThrow(opts.store.templates.deleteWorkflowTemplate(c.req.param("id"), humanTemplateDeleteAudit(actor.name)));
+    const id = c.req.param("id");
+    const deleted = opts.store.transaction(() => {
+      assertCanDeleteTemplateInTx(opts.store, id);
+      return deletedTemplateOrThrow(opts.store.templates.deleteWorkflowTemplate(id, humanTemplateDeleteAudit(actor.name)));
+    });
     return c.json({ ok: true, ...deleted });
   });
 }

@@ -1,22 +1,29 @@
 import type { ModelCandidate } from "@shared/dto/connection.js";
 import type { StageKind } from "@shared/vocab.js";
 import { normalizeStageModels } from "@shared/dto/connection.js";
-import { concurrencyKeyError } from "@shared/stage-concurrency.js";
+import { isHostWeight, type HostWeight } from "@shared/resource-pools.js";
 import { httpError } from "./errors.js";
 import { parseOptionalStageRoleId } from "./roles.js";
+import type { FolioStore } from "./store/index.js";
 import type { StartCustomization, StartPolicy } from "./domain/task-workflow.js";
 import type { StageFieldPatch, WorkflowPatchOp } from "./domain/workflow-patch.js";
 import { maxRejectsOf, parseStages, parseWorkflowFlag, rejectLimitPromptOf } from "./domain/templates/stages.js";
+import { rejectRetiredResourceFields, validateResourceClaimsList } from "./domain/resource-pools/settings.js";
 
 const POLICY_KEYS = ["maxRejects", "rejectLimitPrompt", "archiveAgentOnStageDeliver", "archiveWorkspaceOnWorkflowComplete", "reuseStageAgent"] as const;
 const FIELD_KEYS = [
   "name", "promptTemplate", "autoAdvance", "defaultRejectPosition", "provider", "modeId", "thinkingOptionId", "modelCandidates",
   "timeoutSeconds", "timeoutEscalation", "allowAgentEditTask", "allowAgentEditFutureStages", "allowAgentSubmitSetupProposal", "connectionId", "cwd", "isolateWorkspace",
   "allowAgentDispatch", "roleId",
-  "delaySeconds", "waitUntil", "waitUntilTime", "waitTimezone", "maxConcurrency", "concurrencyKey",
+  "delaySeconds", "waitUntil", "waitUntilTime", "waitTimezone", "hostWeight", "resourceClaims",
 ] as const;
 
-export function parseStartCustomization(body: Record<string, unknown>): StartCustomization | null {
+export function parseStartCustomization(
+  body: Record<string, unknown>,
+  store?: FolioStore,
+  projectId?: string | null,
+): StartCustomization | null {
+  rejectRetiredResourceFields(body);
   const stagesPresent = Object.hasOwn(body, "stages");
   const patchesPresent = Object.hasOwn(body, "stagePatches");
   const patches = patchesPresent ? body.stagePatches : undefined;
@@ -37,7 +44,7 @@ export function parseStartCustomization(body: Record<string, unknown>): StartCus
     if (typeof body.templateId === "string" && body.templateId.trim()) {
       throw httpError(400, "bad_field", "patch.stages_with_template");
     }
-    return { mode: "stages", stages: parseStages(body.stages), policy: startPolicy(body), reason };
+    return { mode: "stages", stages: parseStages(body.stages, { store, projectId }), policy: startPolicy(body), reason };
   }
   if (policyPresent) {
     throw httpError(400, "bad_field", "patch.policy_via_update_policy");
@@ -51,6 +58,7 @@ export function parseWorkflowPatchBody(body: Record<string, unknown>): {
   expectedStageId: string | null;
   expectedRunId: string | null;
 } {
+  rejectRetiredResourceFields(body);
   if (!Object.hasOwn(body, "expectedStageId") || !Object.hasOwn(body, "expectedRunId")) {
     throw httpError(400, "bad_field", "patch.expected_ids_required");
   }
@@ -85,6 +93,7 @@ function startPolicy(body: Record<string, unknown>): StartPolicy {
 function parseOp(value: unknown): WorkflowPatchOp {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw httpError(400, "bad_field", "patch.op_malformed");
   const record = value as Record<string, unknown>;
+  rejectRetiredResourceFields(record);
   if (record.op === "update_stage") return { op: "update_stage", stageId: idOf(record.stageId, "阶段"), fields: fieldsOf(record.fields) };
   if (record.op === "remove_stage") return { op: "remove_stage", stageId: idOf(record.stageId, "阶段") };
   if (record.op === "reorder_stages") {
@@ -120,6 +129,7 @@ function parseOp(value: unknown): WorkflowPatchOp {
 }
 
 function policyOp(record: Record<string, unknown>): WorkflowPatchOp {
+  rejectRetiredResourceFields(record);
   const op: Extract<WorkflowPatchOp, { op: "update_policy" }> = { op: "update_policy" };
   if (Object.hasOwn(record, "maxRejects")) op.max_rejects = maxRejectsOf(record.maxRejects);
   if (Object.hasOwn(record, "rejectLimitPrompt")) op.reject_limit_prompt = rejectLimitPromptOf(record.rejectLimitPrompt);
@@ -139,6 +149,7 @@ function policyOp(record: Record<string, unknown>): WorkflowPatchOp {
 function stageOf(value: unknown): StageFieldPatch & { name: string; kind: StageKind } {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw httpError(400, "bad_field", "patch.stage_malformed");
   const record = value as Record<string, unknown>;
+  rejectRetiredResourceFields(record);
   const kind = kindOf(record.kind);
   const name = patchText(record.name, "阶段名", 1, 80);
   return { name, kind, ...fieldsOf(record, true) };
@@ -147,6 +158,7 @@ function stageOf(value: unknown): StageFieldPatch & { name: string; kind: StageK
 function fieldsOf(value: unknown, skipIdentity = false): StageFieldPatch {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw httpError(400, "bad_field", "patch.stage_fields_malformed");
   const record = value as Record<string, unknown>;
+  rejectRetiredResourceFields(record);
   for (const key of Object.keys(record)) {
     if (skipIdentity && (key === "name" || key === "kind")) continue;
     if (key === "kind" && !skipIdentity) continue;
@@ -173,8 +185,8 @@ function fieldsOf(value: unknown, skipIdentity = false): StageFieldPatch {
   if (Object.hasOwn(record, "waitUntil")) fields.wait_until = blank(record.waitUntil, 80);
   if (Object.hasOwn(record, "waitUntilTime")) fields.wait_until_time = blank(record.waitUntilTime, 8);
   if (Object.hasOwn(record, "waitTimezone")) fields.wait_timezone = blank(record.waitTimezone, 80);
-  if (Object.hasOwn(record, "maxConcurrency")) fields.max_concurrency = concurrencyLimitField(record.maxConcurrency);
-  if (Object.hasOwn(record, "concurrencyKey")) fields.concurrency_key = concurrencyKeyField(record.concurrencyKey);
+  if (Object.hasOwn(record, "hostWeight")) fields.host_weight = hostWeightField(record.hostWeight);
+  if (Object.hasOwn(record, "resourceClaims")) fields.resource_claims_json = resourceClaimsField(record.resourceClaims);
   if (Object.hasOwn(record, "roleId")) fields.role_id = parseOptionalStageRoleId(record.roleId);
   if (Object.hasOwn(record, "modelCandidates") || Object.hasOwn(record, "provider") || Object.hasOwn(record, "modeId") || Object.hasOwn(record, "thinkingOptionId")) {
     const models = normalizeStageModels({
@@ -192,25 +204,15 @@ function fieldsOf(value: unknown, skipIdentity = false): StageFieldPatch {
   return fields;
 }
 
-function concurrencyLimitField(value: unknown): number | null {
-  if (value == null || value === "") return null;
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 100) {
-    throw httpError(400, "bad_field", "patch.max_concurrency");
-  }
-  return value;
+function hostWeightField(value: unknown): HostWeight | null {
+  if (value === null) return null;
+  if (isHostWeight(value)) return value;
+  throw httpError(400, "bad_field", "resource.host_weight_invalid");
 }
 
-function concurrencyKeyField(value: unknown): string | null {
-  if (value == null) return null;
-  if (typeof value !== "string") {
-    throw httpError(400, "bad_field", "patch.concurrency_key_text");
-  }
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  if (concurrencyKeyError(trimmed)) {
-    throw httpError(400, "bad_field", "patch.concurrency_key_length");
-  }
-  return trimmed;
+function resourceClaimsField(value: unknown): string {
+  if (value === null) return "[]";
+  return JSON.stringify(validateResourceClaimsList(null, value, null));
 }
 
 function candidates(value: unknown): ModelCandidate[] {

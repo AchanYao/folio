@@ -47,8 +47,8 @@ type ComparableStage = {
   allowAgentEditFutureStages?: boolean;
   timeoutSeconds?: number | null;
   timeoutEscalation?: string | null;
-  maxConcurrency?: number | null;
-  concurrencyKey?: string | null;
+  hostWeight?: number | null;
+  resourceClaims?: unknown;
   roleId?: string | null;
   roleName?: string | null;
   delaySeconds?: number | null;
@@ -130,8 +130,6 @@ function comparablePortable(stage: PortableStage): ComparableStage {
       modelCandidates: stage.modelCandidates,
       timeoutSeconds: stage.timeoutSeconds ?? null,
       timeoutEscalation: stage.timeoutEscalation ?? null,
-      maxConcurrency: stage.maxConcurrency ?? null,
-      concurrencyKey: stage.concurrencyKey ?? null,
       roleName: stage.roleName ?? null,
     };
   }
@@ -144,7 +142,7 @@ function comparablePortable(stage: PortableStage): ComparableStage {
 const STAGE_FIELDS = [
   "name", "kind", "promptTemplate", "autoAdvance", "isolateWorkspace", "modelCandidates", "defaultRejectPosition",
   "allowAgentEditTask", "allowAgentSpawnTasks", "allowAgentEditFutureStages", "timeoutSeconds", "timeoutEscalation",
-  "maxConcurrency", "concurrencyKey", "roleId", "roleName", "delaySeconds", "waitUntil", "waitUntilTime", "waitTimezone",
+  "hostWeight", "resourceClaims", "roleId", "roleName", "delaySeconds", "waitUntil", "waitUntilTime", "waitTimezone",
 ] as const;
 
 function diffStageLists(before: ComparableStage[], after: ComparableStage[], byId: boolean): TemplateStageChange[] {
@@ -249,6 +247,7 @@ function sameValue(left: unknown, right: unknown): boolean {
 }
 
 function presentValue(field: string, value: unknown): unknown {
+  if (field === "hostWeight" || field === "resourceClaims") return "[redacted]";
   if (typeof value === "string" && (field === "promptTemplate" || field === "description" || field === "rejectLimitPrompt")) return boundText(value);
   return value ?? null;
 }
@@ -261,7 +260,7 @@ function highlightsOf(before: ComparableStage | undefined, after: ComparableStag
     if (Array.isArray(after.modelCandidates) && after.modelCandidates.length > 0) tags.push("models");
     if (after.defaultRejectPosition != null) tags.push("reject_target");
     if (after.timeoutSeconds != null || after.timeoutEscalation) tags.push("timeout");
-    if (after.maxConcurrency != null || after.concurrencyKey) tags.push("concurrency");
+    if (after.hostWeight != null || (Array.isArray(after.resourceClaims) && after.resourceClaims.length > 0)) tags.push("concurrency");
     if (after.roleId != null || after.roleName != null) tags.push("role");
     if (after.isolateWorkspace) tags.push("isolation");
     if (after.allowAgentEditTask || after.allowAgentSpawnTasks || after.allowAgentEditFutureStages) tags.push("permissions");
@@ -274,7 +273,7 @@ function highlightsOf(before: ComparableStage | undefined, after: ComparableStag
   if (changed("modelCandidates")) tags.push("models");
   if (changed("defaultRejectPosition")) tags.push("reject_target");
   if (changed("timeoutSeconds") || changed("timeoutEscalation")) tags.push("timeout");
-  if (changed("maxConcurrency") || changed("concurrencyKey")) tags.push("concurrency");
+  if (changed("hostWeight") || changed("resourceClaims")) tags.push("concurrency");
   if (changed("roleId") || changed("roleName")) tags.push("role");
   if (changed("isolateWorkspace")) tags.push("isolation");
   if (changed("allowAgentEditTask") || changed("allowAgentSpawnTasks") || changed("allowAgentEditFutureStages")) tags.push("permissions");

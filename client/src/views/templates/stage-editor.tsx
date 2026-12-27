@@ -1,5 +1,7 @@
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { RoleDto } from "@shared/dto/role";
+import type { ProjectDto } from "@shared/dto/task";
+import type { ResourcePoolDto } from "@shared/resource-pools";
 import { supportsNativeSystemPrompt } from "@shared/system-prompt-support";
 import { MAX_STAGE_PROMPT_CHARS } from "@shared/template-prompt-lint";
 import type { StageKind } from "@shared/vocab";
@@ -19,6 +21,7 @@ import { CandidateRow } from "./candidate-row";
 import { DelayFields } from "./delay-fields";
 import { advancedSummary, nextKey, replaceAt, sanitizeOnSwitch } from "./draft";
 import { TemplateDocsLink } from "./shared";
+import { StageResourceFields } from "./stage-resource-fields";
 import type { Catalog, StageDraft } from "./types";
 
 export function StageEditor({
@@ -39,6 +42,11 @@ export function StageEditor({
   earlier,
   onFetch,
   stageCount,
+  resourcePools = [],
+  resourcePoolsLoaded = true,
+  resourcePoolsError = null,
+  previewProject = null,
+  templateId = null,
 }: {
   index: number;
   stage: StageDraft;
@@ -57,6 +65,11 @@ export function StageEditor({
   earlier: StageDraft[];
   onFetch: (connectionId: string) => void;
   stageCount: number;
+  resourcePools?: ResourcePoolDto[];
+  resourcePoolsLoaded?: boolean;
+  resourcePoolsError?: DisplayText | null;
+  previewProject?: ProjectDto | null;
+  templateId?: string | null;
 }) {
   const language = useLanguage(), t = useTranslator();
   const agent = stage.kind === "agent";
@@ -251,18 +264,16 @@ export function StageEditor({
                   </Select>
                 </Field>
               ) : null}
-              <div className="split">
-                <Field label={t("stageConcurrencyLimit")} hint={t("stageConcurrencyLimitHint")}>
-                  <input aria-label={t("stageConcurrencyLimit")} inputMode="numeric"
-                    placeholder={t("stageConcurrencyUnlimited")} value={stage.maxConcurrency}
-                    onChange={(event) => onChange({ maxConcurrency: event.target.value })} />
-                </Field>
-                <Field label={t("stageConcurrencyKey")} hint={t("stageConcurrencyKeyHint")}>
-                  <input aria-label={t("stageConcurrencyKey")}
-                    placeholder={t("stageConcurrencyKeyPlaceholder")} value={stage.concurrencyKey}
-                    onChange={(event) => onChange({ concurrencyKey: event.target.value })} />
-                </Field>
-              </div>
+              <StageResourceFields
+                stage={stage}
+                connections={connections}
+                resourcePools={resourcePools}
+                resourcePoolsLoaded={resourcePoolsLoaded}
+                resourcePoolsError={resourcePoolsError}
+                previewProject={previewProject}
+                templateId={templateId}
+                onChange={onChange}
+              />
             </div>
           </Disclosure>
         </>

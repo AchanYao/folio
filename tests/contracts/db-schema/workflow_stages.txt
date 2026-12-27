@@ -14,6 +14,7 @@ created_at TEXT NOT NULL
 cwd TEXT
 default_reject_position INTEGER
 delay_seconds INTEGER
+host_weight INTEGER DEFAULT NULL
 id TEXT PRIMARY KEY
 isolate_workspace INTEGER NOT NULL DEFAULT 0
 kind TEXT NOT NULL CHECK(kind IN ('agent', 'human_only', 'delay'))
@@ -24,6 +25,7 @@ name TEXT NOT NULL
 position INTEGER NOT NULL
 prompt_template TEXT NOT NULL DEFAULT ''
 provider TEXT
+resource_claims_json TEXT NOT NULL DEFAULT '[]'
 role_id TEXT
 template_id TEXT NOT NULL REFERENCES workflow_templates(id) ON DELETE CASCADE
 thinking_option_id TEXT

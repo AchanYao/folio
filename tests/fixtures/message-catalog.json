@@ -175,8 +175,8 @@
     " Allow the stage Agent to adjust later stages that have not started"
   ],
   "allowAgentSpawnRisk": [
-    "子任务占用本项目的并发名额，并可能挡住后面的阶段。",
-    "Child tasks use this project's concurrency slots and can block later stages."
+    "子任务同样按资源池准入，可能与后续阶段竞争宿主机或共享池容量。",
+    "Child tasks follow resource-pool admission and can compete with later stages for host or shared pool capacity."
   ],
   "allowAgentSpawnTasks": [
     " 允许阶段 Agent 创建子任务",
@@ -508,8 +508,8 @@
     "Started. The first stage needs a person and is now awaiting acceptance."
   ],
   "boardStartWaitingSlot": [
-    "项目并发已满，已进入等槽位。",
-    "This project is at its concurrency limit. The task is waiting for a slot."
+    "资源池余量不足，已进入排队。",
+    "Waiting for resource pool capacity. The task is queued."
   ],
   "boardStartWaitingTimer": [
     "已启动，进入定时等待（已移至待验收）。",
@@ -536,8 +536,8 @@
     "Canceled"
   ],
   "changeProjectConfirmDescription": [
-    "更换项目只调整所属项目与并发归属，不会更换已有阶段与执行环境（流程阶段、宿主机、工作目录或 worktree 配置）。其他属性的修改照常保存。",
-    "Changing the project only updates ownership and concurrency; existing stages and the execution environment (workflow stages, host, working directory, or worktree settings) stay unchanged. Other edited properties are saved as usual."
+    "更换项目只调整所属项目与项目级资源归属，不会更换已有阶段与执行环境（流程阶段、宿主机、工作目录或 worktree 配置）。其他属性的修改照常保存。",
+    "Changing the project only updates ownership and project-scoped resource pools; existing stages and the execution environment (workflow stages, host, working directory, or worktree settings) stay unchanged. Other edited properties are saved as usual."
   ],
   "changeProjectConfirmTitle": [
     "更换所属项目？",
@@ -781,6 +781,14 @@
     "跟进的原评论已删除",
     "The followed comment was deleted."
   ],
+  "commentFollowJumpHint": [
+    "· 点击回跳",
+    "· Jump back"
+  ],
+  "commentFollowJumpTitle": [
+    "跳回原评论 {0}",
+    "Jump back to {0}"
+  ],
   "commentFollowQuestion": [
     "提问",
     "Ask"
@@ -796,22 +804,6 @@
   "commentFollowingFlag": [
     "· 跟进中",
     "· Following"
-  ],
-  "commentFollowJumpHint": [
-    "· 点击回跳",
-    "· Jump back"
-  ],
-  "commentFollowJumpTitle": [
-    "跳回原评论 {0}",
-    "Jump back to {0}"
-  ],
-  "commentShortcutCompact": [
-    "@ 通知阶段 · ⌘↵ 发送",
-    "@ notify · ⌘↵ post"
-  ],
-  "commentShortcutCompactNoStage": [
-    "⌘↵ 发送",
-    "⌘↵ post"
   ],
   "commentIntent": [
     "评论类型",
@@ -909,6 +901,10 @@
   "commentNotifyRejected": [
     "「{0}」· 发送失败：Paseo 宿主机拒绝消息。",
     "{0} · Send failed: the Paseo host declined the message."
+  ],
+  "commentNotifyResumePending": [
+    "「{0}」· 未发送：当前阶段正在等待或核查恢复指令。",
+    "{0} · Not sent: the stage has a pending or unverified resume."
   ],
   "commentNotifySending": [
     "「{0}」· 正在发送至 Agent 会话…",
@@ -1039,6 +1035,14 @@
     "划词跟进",
     "Selection follow-up"
   ],
+  "commentShortcutCompact": [
+    "@ 通知阶段 · ⌘↵ 发送",
+    "@ notify · ⌘↵ post"
+  ],
+  "commentShortcutCompactNoStage": [
+    "⌘↵ 发送",
+    "⌘↵ post"
+  ],
   "commentShortcutHint": [
     "按 Ctrl/Cmd+Enter 发送，Enter 换行。",
     "Press Ctrl/Cmd+Enter to post, Enter for a new line."
@@ -1082,18 +1086,6 @@
   "completedWorkflowTasksCannotChange": [
     "已完成的流程任务不能从看板上改状态。要重开，请打回阶段。",
     "Completed workflow tasks cannot change status on the board. Send back a stage to reopen the task."
-  ],
-  "concurrency": [
-    "并发",
-    "Concurrency"
-  ],
-  "concurrencyLimit": [
-    "最大并发数",
-    "Concurrency limit"
-  ],
-  "concurrencyLimitHint": [
-    "0 表示不限制",
-    "0 means unlimited"
   ],
   "configuredModels": [
     "配置的模型",
@@ -2429,8 +2421,8 @@
     "Previously paused at the automatic send-back limit. Manual intervention is still required."
   ],
   "finalAgentQueued": [
-    "正在等待并发槽位，空出后会启动当前阶段。",
-    "This stage will start when a slot is free."
+    "正在排队等待资源池余量，够用后会自动启动当前阶段。",
+    "Queued for resource pool capacity. This stage will start automatically once resources fit."
   ],
   "finalAgentRunUnconfirmed": [
     "尚未收到最新运行状态，正在等待状态同步。",
@@ -3727,8 +3719,8 @@
     "Issue token"
   ],
   "itResumesWhenASlot": [
-    "正在排队，项目并发槽位空出后会自动继续，无需人工介入。",
-    "The task is queued and will continue automatically when a project slot opens. No action is needed."
+    "正在排队，资源够用后会自动开始，无需人工介入。",
+    "Queued and will start automatically once resources fit. No action is needed."
   ],
   "items": [
     "{0} 项",
@@ -6342,6 +6334,10 @@
     "拍板结论已保存，唤醒会话失败 · failed（{0}）",
     "Decisions saved; notifying session failed · failed ({0})"
   ],
+  "rbReceiptContinueQueued": [
+    "已保存拍板结论并解除待审门禁，当前等待运行资源就绪后自动恢复会话 · queued{0}",
+    "Decisions saved and gate lifted; session will resume automatically once run resources are free · queued{0}"
+  ],
   "rbReceiptContinueSkipped": [
     "拍板结论已保存，未能唤醒会话 · skipped（{0}）",
     "Decisions saved; session was not notified · skipped ({0})"
@@ -6535,6 +6531,384 @@
   "resourceLoadFailed": [
     "{0}读取失败。{1} ",
     "Could not load {0}. {1} "
+  ],
+  "resourcePoolAliasMergedTag": [
+    "同机合并计点",
+    "Merged with host alias"
+  ],
+  "resourcePoolArchivedProjectsTitle": [
+    "已归档项目（{0}）",
+    "Archived projects ({0})"
+  ],
+  "resourcePoolArchivedSuffix": [
+    "{0}（已归档）",
+    "{0} (archived)"
+  ],
+  "resourcePoolConfirmAutoSaveBody": [
+    "更改资源池「{0}」的范围或目标将使 {1} 个未完成任务不再受该自动池限制。确认继续保存？",
+    "Changing scope or target on pool “{0}” detaches {1} open tasks from this automatic limit. Continue?",
+    "Changing scope or target on pool “{0}” detaches {1} open task from this automatic limit. Continue?",
+    1
+  ],
+  "resourcePoolConfirmSaveTitle": [
+    "确认更改资源池",
+    "Confirm resource pool change"
+  ],
+  "resourcePoolConflictReloaded": [
+    "任务调度设置已在别处更新，已刷新最新版本。请核对草稿后重新保存。",
+    "Scheduling settings changed elsewhere and were reloaded. Review your draft and save again."
+  ],
+  "resourcePoolDeleteAction": [
+    "删除池",
+    "Delete pool"
+  ],
+  "resourcePoolDeleteBody": [
+    "确定删除资源池「{0}」？已运行任务不会被中断；存在引用或在途占用的资源池不能删除。",
+    "Delete resource pool “{0}”? Running work is not interrupted; pools with references or holds cannot be deleted."
+  ],
+  "resourcePoolDeleteConfirmAutoBody": [
+    "资源池「{0}」当前匹配 {1} 个未完成任务，删除后这些任务将不再受该自动池限制。确认继续删除？",
+    "Pool “{0}” matches {1} open tasks. Deleting it removes this automatic limit for those tasks. Continue?",
+    "Pool “{0}” matches {1} open task. Deleting it removes this automatic limit for that task. Continue?",
+    1
+  ],
+  "resourcePoolDeleteTitle": [
+    "确认删除资源池",
+    "Confirm pool deletion"
+  ],
+  "resourcePoolDeleted": [
+    "资源池已删除",
+    "Resource pool deleted"
+  ],
+  "resourcePoolDeletedElsewhere": [
+    "该资源池已在别处被删除，当前修改无法保存。请关闭弹窗并查看最新列表，或另行新建资源池。",
+    "This resource pool was deleted elsewhere and cannot be saved. Close this dialog to review the latest list, or add a new pool."
+  ],
+  "resourcePoolDialogAddTitle": [
+    "添加资源池",
+    "Add resource pool"
+  ],
+  "resourcePoolDialogEditTitle": [
+    "编辑资源池",
+    "Edit resource pool"
+  ],
+  "resourcePoolFieldCapacity": [
+    "容量（点）",
+    "Capacity (pts)"
+  ],
+  "resourcePoolFieldCapacityHint": [
+    "填写 {0}–{1} 的整数。",
+    "Enter an integer from {0} to {1}."
+  ],
+  "resourcePoolFieldDefaultCapacity": [
+    "默认容量（点）",
+    "Default capacity (pts)"
+  ],
+  "resourcePoolFieldName": [
+    "池名称",
+    "Pool name"
+  ],
+  "resourcePoolFieldNamePlaceholder": [
+    "例如 生产部署 / 云端显卡 / 主分支写入",
+    "e.g. Prod Deploy / Cloud GPU / Main Branch"
+  ],
+  "resourcePoolFieldRelease": [
+    "释放时机",
+    "Release timing"
+  ],
+  "resourcePoolFieldScope": [
+    "适用范围",
+    "Scope"
+  ],
+  "resourcePoolFieldTargetHost": [
+    "目标宿主机",
+    "Target host"
+  ],
+  "resourcePoolFieldTargetPlaceholder": [
+    "请选择",
+    "Choose one"
+  ],
+  "resourcePoolFieldTargetProject": [
+    "目标项目",
+    "Target project"
+  ],
+  "resourcePoolFieldTargetWorkflow": [
+    "目标流程模板",
+    "Target workflow template"
+  ],
+  "resourcePoolHostReleaseLocked": [
+    "宿主机资源池固定在退出运行时释放。",
+    "Host pools always release on run exit."
+  ],
+  "resourcePoolIdentityLockedHint": [
+    "有引用或在途占用时，需先释放占用并移除引用，才能更改范围、目标、释放时机或删除。",
+    "Release active holds and remove stage references before changing scope, target, release, or deleting."
+  ],
+  "resourcePoolOverBudgetBadge": [
+    "超额",
+    "Over"
+  ],
+  "resourcePoolPartitionsDefaultPlaceholder": [
+    "默认 {0}",
+    "Default {0}"
+  ],
+  "resourcePoolPartitionsHint": [
+    "单独设置的容量替代默认值，不叠加。",
+    "Custom values replace the default capacity rather than adding to it."
+  ],
+  "resourcePoolPartitionsMeta": [
+    "留空沿用默认",
+    "Blank uses default"
+  ],
+  "resourcePoolPartitionsTitle": [
+    "分项目容量",
+    "Per-project capacity"
+  ],
+  "resourcePoolPerProjectNote": [
+    "每个项目独立计点，默认 {0} 点",
+    "Per project, default {0} pts",
+    "Per project, default {0} pt"
+  ],
+  "resourcePoolPerProjectOverrideTag": [
+    "{0} · 单独设置",
+    "{0} · Custom"
+  ],
+  "resourcePoolPerProjectSelectAria": [
+    "查看「{0}」的项目分区用量",
+    "Inspect project partition usage for {0}"
+  ],
+  "resourcePoolReleaseRun": [
+    "退出运行时",
+    "On run exit"
+  ],
+  "resourcePoolReleaseRunDesc": [
+    "进入待交付、停止或挂起等事件时释放；恢复运行前重新申请。",
+    "Frees on awaiting delivery, stop, or stage wait; re-checked before resuming."
+  ],
+  "resourcePoolReleaseStage": [
+    "交付时",
+    "On delivery"
+  ],
+  "resourcePoolReleaseStageDesc": [
+    "等人回复或补交时仍保留。交付、明确退出或主动挂起等事件时释放。",
+    "Stays held while awaiting delivery or reply. Frees on delivery, exit, or explicit wait."
+  ],
+  "resourcePoolSaved": [
+    "资源池已保存",
+    "Resource pool saved"
+  ],
+  "resourcePoolScopeDescGlobal": [
+    "全站所有项目共享一个配额池。仅显式声明此池的阶段占用。",
+    "Shared across all projects. Consumed only by stages that declare this pool."
+  ],
+  "resourcePoolScopeDescHost": [
+    "控制指定宿主机的算力上限。阶段按本机算力权重扣点，退出运行时释放。",
+    "Caps compute on a host. Stages deduct their host weight and release on run exit."
+  ],
+  "resourcePoolScopeDescPerProject": [
+    "各项目独立计点。仅显式声明此池的阶段使用本项目的份额。",
+    "Tracked per project. Consumed only by stages that declare this pool."
+  ],
+  "resourcePoolScopeDescProject": [
+    "自动匹配该项目下所有代理阶段（每阶段 1 点），无需逐阶段重复声明。",
+    "Matches every agent stage in this project (1 pt each) automatically."
+  ],
+  "resourcePoolScopeDescWorkflow": [
+    "自动匹配该模板流程下所有代理阶段（每阶段 1 点），无需逐阶段重复声明。",
+    "Matches every agent stage in this workflow (1 pt each) automatically."
+  ],
+  "resourcePoolScopeGlobal": [
+    "全站共享",
+    "Global"
+  ],
+  "resourcePoolScopeHintAuto": [
+    "自动 · 每阶段 1 点",
+    "Auto · 1 pt/stage"
+  ],
+  "resourcePoolScopeHintClaim": [
+    "按阶段声明",
+    "Declared per stage"
+  ],
+  "resourcePoolScopeHintHost": [
+    "按本机点数",
+    "By host weight"
+  ],
+  "resourcePoolScopeHost": [
+    "宿主机",
+    "Host"
+  ],
+  "resourcePoolScopePerProject": [
+    "按项目隔离",
+    "Per project"
+  ],
+  "resourcePoolScopeProject": [
+    "指定项目",
+    "Project"
+  ],
+  "resourcePoolScopeWorkflow": [
+    "指定流程",
+    "Workflow"
+  ],
+  "resourcePoolValidationCapacity": [
+    "容量须为 {0} 到 {1} 的整数。",
+    "Capacity must be an integer from {0} to {1}."
+  ],
+  "resourcePoolValidationName": [
+    "池名称须为 1–80 字且不含控制字符。",
+    "Pool name must be 1–80 characters with no control characters."
+  ],
+  "resourcePoolValidationPartition": [
+    "分项目容量须为 1 到 100 的整数，或留空沿用默认。",
+    "Per-project capacity must be an integer from 1 to 100, or blank for default."
+  ],
+  "resourcePoolValidationTarget": [
+    "请选择适用目标。",
+    "Select a target."
+  ],
+  "resourcePoolsAdd": [
+    "添加资源池",
+    "Add resource pool"
+  ],
+  "resourcePoolsAliasMergedNotice": [
+    "检测到 {0} 组指向同一宿主机实例的连接已自动合并计点（按最严容量生效）。",
+    "{0} host alias groups pointing to the same daemon are merged under the strictest capacity.",
+    "{0} host alias group pointing to the same daemon is merged under the strictest capacity."
+  ],
+  "resourcePoolsColActions": [
+    "操作",
+    "Actions"
+  ],
+  "resourcePoolsColName": [
+    "资源池",
+    "Resource pool"
+  ],
+  "resourcePoolsColRelease": [
+    "释放时机",
+    "Release"
+  ],
+  "resourcePoolsColRemaining": [
+    "剩余",
+    "Left"
+  ],
+  "resourcePoolsColScope": [
+    "适用范围",
+    "Scope"
+  ],
+  "resourcePoolsColUsage": [
+    "已用 / 总量（点）",
+    "Used / Total (pts)"
+  ],
+  "resourcePoolsEmpty": [
+    "还没有配置资源池。添加资源池后，任务会在宿主机、项目、流程或共享配额满载时自动排队。",
+    "No resource pools yet. Add a pool to queue work automatically when host, project, workflow, or shared quotas fill up."
+  ],
+  "resourcePoolsHeading": [
+    "资源池",
+    "Resource pools"
+  ],
+  "resourcePoolsLegend": [
+    "退出运行时释放算力；交付时释放的名额在等人回复期间仍会保留。",
+    "Run-released pools free on stop; stage-released locks remain held while awaiting delivery."
+  ],
+  "resourcePoolsOverBudgetNotice": [
+    "部分资源池当前已用超过容量上限。在途任务不会被中断，新的正占用申请会等待余量恢复后再准入。",
+    "One or more pools are over capacity. Running work is not interrupted; new positive-cost admissions wait until capacity returns."
+  ],
+  "resourceResumeBlockedArchived": [
+    "原会话已归档，请通过打回或其他流程干预处理。",
+    "Session is archived; use send-back or another action."
+  ],
+  "resourceResumeBlockedCreateRetry": [
+    "创建重试未确认请使用「打回重做」处理。",
+    "Use Send back to handle an unconfirmed creation retry."
+  ],
+  "resourceResumeBlockedEndpoint": [
+    "宿主机端点已变更，无法核对原会话。",
+    "Host endpoint changed; cannot verify original session."
+  ],
+  "resourceResumeBlockedNoSession": [
+    "当前运行未绑定可核对会话。",
+    "No session is bound to this run."
+  ],
+  "resourceResumeBlockedOffline": [
+    "宿主机离线，暂无法核查。",
+    "Host is offline; cannot reconcile yet."
+  ],
+  "resourceResumeBlockedPermissions": [
+    "原会话存在待批权限，请先在 Paseo 处理。",
+    "Session has pending permissions; handle them in Paseo first."
+  ],
+  "resourceResumeBlockedRunning": [
+    "原会话仍在运行中，请等其停止后再核查。",
+    "Session is still running; wait until it stops."
+  ],
+  "resourceResumeBlockedWaitingOn": [
+    "原会话正在等待外部工具或子任务。",
+    "Session is waiting on external work."
+  ],
+  "resourceResumeConfirm": [
+    "提交核查结论",
+    "Save verification"
+  ],
+  "resourceResumeInterventionHint": [
+    "仅在原会话已停止、证据一致时记录结论。核查不会取消原批准。",
+    "Record an outcome only when the session is stopped and evidence matches. Reconciliation never revokes prior approvals."
+  ],
+  "resourceResumeInterventionSummary": [
+    "恢复指令待核查",
+    "Resume delivery unverified"
+  ],
+  "resourceResumeOutcomeConsumed": [
+    "原会话已收到并处理",
+    "Session already received it"
+  ],
+  "resourceResumeOutcomeConsumedHint": [
+    "清除未确认状态并释放运行预占；交付时释放的锁保持不变。",
+    "Clears the unconfirmed state and releases run reservation while keeping stage locks."
+  ],
+  "resourceResumeOutcomeNotSent": [
+    "确认未发出",
+    "Confirmed not sent"
+  ],
+  "resourceResumeOutcomeNotSentHint": [
+    "清除未确认状态并释放运行预占；不会自动重发。",
+    "Clears the unconfirmed state and releases run reservation without auto-resending."
+  ],
+  "resourceResumeReasonLabel": [
+    "核查说明",
+    "Verification note"
+  ],
+  "resourceResumeReasonPlaceholder": [
+    "例如：已在 Paseo 核对时间线，确认未收到该条恢复指令",
+    "e.g. Checked Paseo timeline; resume message was not received"
+  ],
+  "resourceResumeReconcileAction": [
+    "核查恢复指令",
+    "Verify resume delivery"
+  ],
+  "resourceResumeReconcileDesc": [
+    "选择你在 Paseo 中核实到的真实结果。Folio 会再次核对远端实时状态；若会话仍在运行或证据冲突将拒绝写入。",
+    "Choose what you verified in Paseo. Folio re-checks live host state and rejects conflicting or running sessions."
+  ],
+  "resourceResumeReconcileTitle": [
+    "核查未确认的恢复指令",
+    "Verify unconfirmed resume delivery"
+  ],
+  "resourceResumeReconciled": [
+    "已记录恢复核查结论",
+    "Resume verification recorded"
+  ],
+  "resourceResumeUnknownDetail": [
+    "未确认恢复指令是否送达。保留当前占用，不会自动重发。",
+    "Could not confirm whether the resume command was delivered. Current holds are kept and nothing will auto-resend."
+  ],
+  "resourceResumeUnknownLabel": [
+    "待核查",
+    "Needs verification"
+  ],
+  "resourceResumeUnknownNext": [
+    "请先在 Paseo 核实原会话是否已收到并开始执行，再通过「流程干预」记录核查结论。",
+    "Verify in Paseo whether the session received the command, then record the outcome in Workflow actions."
   ],
   "restore": [
     "恢复",
@@ -7466,29 +7840,17 @@
     "先提交的任务优先",
     "Earlier-submitted tasks first"
   ],
-  "schedulingEmptyProjects": [
-    "还没有项目。",
-    "No projects yet."
-  ],
   "schedulingGlobalHint": [
-    "调度规则为全站统一设置，可在设置页调整。",
-    "Scheduling is a site-wide setting. Adjust it on the Settings page."
-  ],
-  "schedulingLimitInvalid": [
-    "并发上限必须是 0 到 100 的整数。",
-    "Concurrency limit must be an integer from 0 to 100."
-  ],
-  "schedulingLimitSaved": [
-    "并发上限已保存",
-    "Concurrency limit saved"
+    "并发配额由设置页的资源池统一管理。",
+    "Concurrency quotas are managed via resource pools on the Settings page."
   ],
   "schedulingRule": [
-    "调度规则",
-    "Scheduling rule"
+    "同批次的排队顺序",
+    "Order within a batch"
   ],
   "schedulingRuleHint": [
-    "仅在最大并发大于 0 时生效。改选不会中断正在执行的阶段。",
-    "Applies only when the concurrency limit is above 0. Changing it does not interrupt a running stage."
+    "只在同一批次争用同一资源时生效。持有名额的恢复请求优先。",
+    "Applies only when tasks compete for the same resource in one batch. Lock-holding resume requests go first."
   ],
   "schedulingSaved": [
     "调度规则已保存",
@@ -7499,16 +7861,16 @@
     "Task scheduling"
   ],
   "schedulingSectionLead": [
-    "全站共用一条调度规则。并发上限仍按项目单独保存。切换规则不会中断正在执行的阶段。",
-    "One scheduling rule for the whole site. Each project keeps its own concurrency limit. Changing the rule does not interrupt a running stage."
+    "资源够用才启动。降低容量不会打断已经开始的工作。",
+    "Work starts only when resources fit. Lowering capacity never interrupts running work."
   ],
   "schedulingSummary": [
     "任务调度",
     "Task scheduling"
   ],
   "schedulingSummaryBody": [
-    "并发上限：{0}。全局调度规则：{1}。",
-    "Concurrency limit: {0}. Global rule: {1}."
+    "由设置页资源池统一准入。同批次排队顺序：{0}。",
+    "Admitted by site resource pools. Batch order: {0}."
   ],
   "schedulingSummaryLoading": [
     "正在读取全局调度规则…",
@@ -7644,8 +8006,8 @@
     "Settings"
   ],
   "settingsLead": [
-    "显示名、收件箱、全站调度规则、各项目并发上限、阶段超时、游离会话、任务类型、Paseo 工作区标签，以及任务分发配置。",
-    "Display name, inbox, the site scheduling rule, each project's concurrency limit, stage timeouts, unmanaged sessions, task types, Paseo workspace labels, and task dispatch configuration."
+    "显示名、收件箱、资源池与任务调度、阶段超时、游离会话、任务类型、Paseo 工作区标签，以及任务分发配置。",
+    "Display name, inbox, resource pools and task scheduling, stage timeouts, unmanaged sessions, task types, Paseo workspace labels, and task dispatch configuration."
   ],
   "setupProposalAlreadyExists": [
     "已存在",
@@ -8079,21 +8441,67 @@
     "已跳过",
     "Skipped"
   ],
-  "slotWaitEarlier": [
-    "正在排队，有更早提交的任务还在等同一个槽，轮到时会自动继续。",
-    "Queued behind an earlier task waiting for the same slot. It continues when that task is ahead."
+  "slotWaitFooterResume": [
+    "点数够用后自动恢复，不重复占用名额，无需再次批准。",
+    "Resumes automatically once capacity returns without double-counting held locks."
   ],
-  "slotWaitKey": [
-    "正在排队，共享并发键「{0}」上限 {1} 个，当前已有 {2} 个占用（含待交付任务），处理或完成后会自动继续。",
-    "Queued on shared key “{0}” (limit {1}, {2} holding, including any awaiting delivery). It continues once resolved or finished."
+  "slotWaitFooterStart": [
+    "排队不占用资源。轮到本任务且资源够用时自动开始。",
+    "Queued tasks hold no resources. Starts automatically once resources fit."
   ],
-  "slotWaitProject": [
-    "正在排队，项目同时运行上限是 {0}，当前 {1} 个任务占用槽位，空出后会自动继续。",
-    "Queued because the project limit is {0} and {1} tasks hold a slot. It continues when one opens."
+  "slotWaitHeldHeading": [
+    "已持有",
+    "Held"
   ],
-  "slotWaitStage": [
-    "正在排队，这个阶段同时最多跑 {0} 个，当前 {1} 个在跑，空出后会自动继续。",
-    "Queued because this stage allows {0} at a time and {1} are running. It continues when one finishes."
+  "slotWaitHeldPoints": [
+    "{0} 点 · {1}",
+    "{0} pts · {1}",
+    "{0} pt · {1}"
+  ],
+  "slotWaitMissingResumeHeading": [
+    "恢复待补",
+    "Needed to resume"
+  ],
+  "slotWaitMissingStartHeading": [
+    "等待资源",
+    "Waiting for"
+  ],
+  "slotWaitModeResume": [
+    "等待恢复",
+    "Waiting to resume"
+  ],
+  "slotWaitModeStart": [
+    "排队中",
+    "Queued"
+  ],
+  "slotWaitNeedLeft": [
+    "需要 {0} 点 · 剩余 {1} 点",
+    "Need {0} · Left {1}"
+  ],
+  "slotWaitOrderDetail": [
+    "按序让位 · {0}",
+    "Yielding by order · {0}"
+  ],
+  "slotWaitShortfallDetail": [
+    "还差 {0} 点 · {1}",
+    "Short {0} · {1}"
+  ],
+  "slotWaitSummaryResume": [
+    "交付名额已保留，等待补齐运行资源。",
+    "Stage lock held; waiting for run resources to resume."
+  ],
+  "slotWaitSummaryResumeSending": [
+    "正在补齐运行资源并恢复会话，无需人工介入。",
+    "Resuming the session with run resources; no action needed."
+  ],
+  "slotWaitSummaryStartOrder": [
+    "正在按序排队，等待同批次靠前任务先获取资源。",
+    "Waiting in queue order behind an earlier task for the same resource."
+  ],
+  "slotWaitSummaryStartShortfall": [
+    "{0} 项资源余量不足。",
+    "{0} resources short on capacity.",
+    "{0} resource short on capacity."
   ],
   "sortByPriority": [
     "按优先级",
@@ -8119,41 +8527,27 @@
     "已提交阶段通过",
     "Stage approval submitted"
   ],
+  "stageAutoPoolsEmpty": [
+    "当前项目和流程没有自动匹配的池。",
+    "No automatic pools match this project and workflow."
+  ],
+  "stageAutoPoolsLabel": [
+    "自动匹配",
+    "Automatic pools"
+  ],
+  "stageAutoPoolsReadOnly": [
+    "只读",
+    "Read-only"
+  ],
+  "stageAutoPoolsRow": [
+    "{0}（{1} · 容量 {2} 点 · {3}）",
+    "{0} ({1} · Capacity {2} pts · {3})",
+    "{0} ({1} · Capacity {2} pt · {3})",
+    2
+  ],
   "stageBoundRole": [
     "挂载角色",
     "Bound role"
-  ],
-  "stageConcurrencyInvalid": [
-    "阶段并发上限须为 1 到 100 的整数。",
-    "Stage concurrency limit must be an integer from 1 to 100."
-  ],
-  "stageConcurrencyKey": [
-    "互斥 / 共享并发键",
-    "Mutex / shared concurrency key"
-  ],
-  "stageConcurrencyKeyHint": [
-    "同项目内共享。只填键名时同一时间只跑 1 个。",
-    "Shared inside this project. A key alone allows one task at a time."
-  ],
-  "stageConcurrencyKeyInvalid": [
-    "共享并发键须为 1 到 80 个字符，且不能含控制字符。",
-    "A shared concurrency key must be 1 to 80 characters and cannot contain control characters."
-  ],
-  "stageConcurrencyKeyPlaceholder": [
-    "例如 push-main",
-    "e.g. push-main"
-  ],
-  "stageConcurrencyLimit": [
-    "阶段并发上限",
-    "Stage concurrency limit"
-  ],
-  "stageConcurrencyLimitHint": [
-    "留空不限制。1 到 100 的整数。",
-    "Leave empty for no limit. An integer from 1 to 100."
-  ],
-  "stageConcurrencyUnlimited": [
-    "不限制",
-    "No limit"
   ],
   "stageConfiguration": [
     "阶段配置",
@@ -8168,37 +8562,68 @@
     "{0} stages",
     "{0} stage"
   ],
+  "stageHostWeightHintDefault": [
+    "默认 1 点；极轻或云端任务可设 0 点，重构建或重测试设 2–3 点。",
+    "Default 1 pt; set 0 for light/cloud work and 2–3 for heavy builds or tests."
+  ],
+  "stageHostWeightHintHost": [
+    "在 {0} 上需要 {1} 点，退出运行时释放。",
+    "Requires {1} pts on {0}, released on run exit.",
+    "Requires {1} pt on {0}, released on run exit.",
+    1
+  ],
+  "stageHostWeightLabel": [
+    "本机算力",
+    "Host weight"
+  ],
+  "stageHostWeightOne": [
+    "1 点",
+    "1 pt"
+  ],
+  "stageHostWeightOneSub": [
+    "默认",
+    "Default"
+  ],
+  "stageHostWeightThree": [
+    "3 点",
+    "3 pts"
+  ],
+  "stageHostWeightThreeSub": [
+    "重测试",
+    "Heavy"
+  ],
+  "stageHostWeightTwo": [
+    "2 点",
+    "2 pts"
+  ],
+  "stageHostWeightTwoSub": [
+    "较重",
+    "Medium"
+  ],
+  "stageHostWeightZero": [
+    "0 点",
+    "0 pts"
+  ],
+  "stageHostWeightZeroHint": [
+    "0 点不占用宿主机算力池；宿主机满载时仍可启动（其他资源池仍生效）。",
+    "0 pts does not consume host capacity; starts even when the host pool is full (other pools still apply)."
+  ],
+  "stageHostWeightZeroSub": [
+    "不占用",
+    "Zero"
+  ],
   "stagePolicy": [
     "阶段策略",
     "Stage policy"
-  ],
-  "stagePolicyConcurrency": [
-    "阶段并发",
-    "Stage concurrency"
-  ],
-  "stagePolicyConcurrencyKey": [
-    "共享并发键",
-    "Shared concurrency key"
-  ],
-  "stagePolicyConcurrencyKeyValue": [
-    "{0}（最多 {1} 个）",
-    "{0} (up to {1})"
-  ],
-  "stagePolicyConcurrencyValue": [
-    "最多 {0} 个",
-    "Up to {0}"
   ],
   "stagePolicySaved": [
     "阶段策略已保存",
     "Stage policy saved"
   ],
-  "stagePolicyShortConcurrency": [
-    "并发≤{0}",
-    "Max {0}"
-  ],
-  "stagePolicyShortConcurrencyKey": [
-    "{0}·≤{1}",
-    "{0}·≤{1}"
+  "stagePolicyShortClaims": [
+    "{0} 个池",
+    "{0} pools",
+    "{0} pool"
   ],
   "stagePolicyShortEditFuture": [
     "可调后续",
@@ -8216,6 +8641,10 @@
     "可建子任务",
     "Spawn tasks"
   ],
+  "stagePolicyShortWeight": [
+    "本机 {0} 点",
+    "Host {0}"
+  ],
   "stagePosition": [
     "阶段 {0} / {1}",
     "Stage {0} / {1}"
@@ -8223,6 +8652,109 @@
   "stagePositionAndKind": [
     "阶段 {0} / {1}　·　{2}",
     "Stage {0} / {1} · {2}"
+  ],
+  "stageResourceClaimsAdd": [
+    "添加池",
+    "Add pool"
+  ],
+  "stageResourceClaimsCostCol": [
+    "申请点数",
+    "Cost"
+  ],
+  "stageResourceClaimsDuplicate": [
+    "同一阶段不能重复声明同一个资源池。",
+    "A stage cannot declare the same resource pool twice."
+  ],
+  "stageResourceClaimsEmpty": [
+    "未声明共享资源池。仅当阶段需争用全站共享或按项目隔离的资源池时添加。",
+    "No explicit claims. Add one only when this stage needs a global or per-project pool."
+  ],
+  "stageResourceClaimsInvalidCost": [
+    "资源申请点数须为 1 到 100 的整数。",
+    "Resource claim cost must be an integer from 1 to 100."
+  ],
+  "stageResourceClaimsLabel": [
+    "按需声明",
+    "Explicit claims"
+  ],
+  "stageResourceClaimsMeta": [
+    "{0} · 容量 {1} 点 · {2}",
+    "{0} · Capacity {1} pts · {2}",
+    "{0} · Capacity {1} pt · {2}",
+    1
+  ],
+  "stageResourceClaimsNoneConfigured": [
+    "尚未配置全站共享或按项目隔离资源池，可前往「设置 → 任务调度」添加。",
+    "No global or per-project pools configured yet. Add them in Settings → Task scheduling."
+  ],
+  "stageResourceClaimsPoolCol": [
+    "资源池",
+    "Resource pool"
+  ],
+  "stageResourceClaimsPoolMissing": [
+    "已删除的资源池（{0}）",
+    "Deleted pool ({0})"
+  ],
+  "stageResourceClaimsPoolRequired": [
+    "请为每条资源声明选择资源池。",
+    "Choose a resource pool for each claim."
+  ],
+  "stageResourceClaimsPoolUnavailable": [
+    "资源池未加载（{0}）",
+    "Pool unavailable ({0})"
+  ],
+  "stageResourceClaimsRemove": [
+    "移除资源声明",
+    "Remove claim"
+  ],
+  "stageResourcePoolsLoadFailed": [
+    "资源池列表加载失败：{0}",
+    "Failed to load resource pools: {0}"
+  ],
+  "stageResourcesColHeld": [
+    "已持有",
+    "Held"
+  ],
+  "stageResourcesColPool": [
+    "资源池",
+    "Pool"
+  ],
+  "stageResourcesColRequired": [
+    "所需",
+    "Required"
+  ],
+  "stageResourcesEmpty": [
+    "本阶段未命中任何已配置资源池。",
+    "This stage does not match any configured resource pool."
+  ],
+  "stageResourcesHostUnconfigured": [
+    "宿主机「{0}」未配置算力池（本机权重 {1} 点不设上限）。",
+    "No host pool configured for “{0}” (host weight {1} pts uncapped).",
+    "No host pool configured for “{0}” (host weight {1} pt uncapped).",
+    1
+  ],
+  "stageResourcesMetaHost": [
+    "本机 {0} 点 · {1}",
+    "Host {0} pts · {1}",
+    "Host {0} pt · {1}"
+  ],
+  "stageResourcesMetaWeightOnly": [
+    "本机 {0} 点",
+    "Host {0} pts",
+    "Host {0} pt"
+  ],
+  "stageResourcesPoints": [
+    "{0} 点",
+    "{0} pts",
+    "{0} pt"
+  ],
+  "stageResourcesSourceAuto": [
+    "自动",
+    "Auto"
+  ],
+  "stageResourcesTitle": [
+    "阶段资源",
+    "Stage resources"
   ],
   "stageRoleFallbackWarning": [
     "候选模型中的 {0} 不支持原生系统提示词；命中该候选时角色正文将降级附带至首条阶段提示词（不复用同阶段会话）。",
@@ -9157,11 +9689,26 @@
     "导出模板",
     "Export template"
   ],
-  "templateFastInherit": ["沿用默认", "Inherit default"],
-  "templateFastN": ["候选模型 {0} 的 Fast", "Fast for candidate {0}"],
-  "templateFastOff": ["关闭", "Off"],
-  "templateFastOn": ["开启", "On"],
-  "templateFastUnverified": ["未确认模型支持 Fast。可保留已存设置或恢复默认。", "Fast support is unconfirmed. Keep the saved setting or inherit the default."],
+  "templateFastInherit": [
+    "沿用默认",
+    "Inherit default"
+  ],
+  "templateFastN": [
+    "候选模型 {0} 的 Fast",
+    "Fast for candidate {0}"
+  ],
+  "templateFastOff": [
+    "关闭",
+    "Off"
+  ],
+  "templateFastOn": [
+    "开启",
+    "On"
+  ],
+  "templateFastUnverified": [
+    "未确认模型支持 Fast。可保留已存设置或恢复默认。",
+    "Fast support is unconfirmed. Keep the saved setting or inherit the default."
+  ],
   "templateFetchModels": [
     "拉取可用模型",
     "Fetch available models"
@@ -9506,6 +10053,18 @@
     "原预选模板已删除，请重新选择模板后再启动。",
     "The previously selected template was deleted. Choose another template before starting."
   ],
+  "templatePreviewProject": [
+    "预览项目",
+    "Preview project"
+  ],
+  "templatePreviewProjectHint": [
+    "切换项目可查看该项目的自动资源池与分区容量。",
+    "Switch projects to inspect automatic pools and per-project capacity."
+  ],
+  "templatePreviewProjectNone": [
+    "不指定项目",
+    "No project selected"
+  ],
   "templateProjectDefaultDirectory": [
     "沿用项目默认目录",
     "Use the project default directory"
@@ -9614,13 +10173,10 @@
     "可创建子任务",
     "Can create child tasks"
   ],
-  "templateStageConcurrency": [
-    "并发 ≤ {0}",
-    "concurrency ≤ {0}"
-  ],
-  "templateStageConcurrencyKey": [
-    "并发键: {0} (≤ {1})",
-    "key: {0} (≤ {1})"
+  "templateStageClaimsTag": [
+    "声明 {0} 个池",
+    "{0} pools",
+    "{0} pool"
   ],
   "templateStageCustomDir": [
     "自定义目录",
@@ -9677,6 +10233,16 @@
   "templateStageUnnamed": [
     "未命名阶段",
     "Unnamed stage"
+  ],
+  "templateStageWeightShort": [
+    "{0} 点",
+    "{0} pts",
+    "{0} pt"
+  ],
+  "templateStageWeightTag": [
+    "本机 {0} 点",
+    "Host {0} pts",
+    "Host {0} pt"
   ],
   "templateStagesHeading": [
     "流程阶段 · {0}",
@@ -10446,8 +11012,8 @@
     "Wait for automatic verification before taking action"
   ],
   "waitingForASlot": [
-    "等槽位",
-    "Waiting for a slot"
+    "排队中",
+    "Queued"
   ],
   "waitingOnDependencies": [
     "等前置",

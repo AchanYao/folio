@@ -1,3 +1,4 @@
+import { effectiveHostWeight, parseResourceClaimsJson } from "@shared/resource-pools.js";
 import type { TokenPermission } from "@shared/token-permissions.js";
 import { diffAuditedTemplates, type AuditedStage, type AuditedTemplateSide } from "@shared/template-diff.js";
 import { httpError } from "./errors.js";
@@ -20,6 +21,7 @@ import {
 import type { AdminAuditActor } from "./store/audit.js";
 import type { FolioStore } from "./store/index.js";
 import type { WorkflowTemplateRow } from "./store/templates.js";
+import { rejectRetiredResourceFields } from "./domain/resource-pools/settings.js";
 import { bindPortableStages } from "./template-stage-bind.js";
 
 export function auditOriginOf(body: Record<string, unknown>, fallback: TemplateAuditOrigin): TemplateAuditOrigin {
@@ -53,6 +55,7 @@ export function updateWorkflowTemplateFromBody(
   audit: TemplateChangeAudit | undefined,
   options: { requireCatalogConnection: boolean; permissions?: ReadonlySet<TokenPermission> },
 ): WorkflowTemplateRow {
+  rejectRetiredResourceFields(body);
   const expectedVersion = parseOptimisticVersion(body.version);
   const name = body.name === undefined ? undefined : text(body.name, "模板名", 1, 80);
   const description = body.description === undefined ? undefined : text(body.description, "模板说明", 0, 2000);
@@ -66,7 +69,7 @@ export function updateWorkflowTemplateFromBody(
     if (!current) throw httpError(404, "not_found", "template.not_found");
     if (current.version !== expectedVersion) throw httpError(409, "conflict", "template.version_conflict");
     const currentStages = store.templates.listWorkflowStages(id);
-    const stages = body.stages === undefined ? undefined : parseStages(bindPortableStages(currentStages, body.stages), { preserveIds: true });
+    const stages = body.stages === undefined ? undefined : parseStages(bindPortableStages(currentStages, body.stages), { store, preserveIds: true });
     assertTemplateStagePermissions(options.permissions, currentStages, stages);
     const catalogConnectionId = body.catalogConnectionId === undefined ? undefined : parseCatalogConnectionId(store, body.catalogConnectionId);
     if (options.requireCatalogConnection) {
@@ -121,8 +124,11 @@ function toAudited(side: TemplateAuditSide): AuditedTemplateSide {
       allowAgentEditFutureStages: stage.allow_agent_edit_future_stages === 1,
       timeoutSeconds: stage.timeout_seconds,
       timeoutEscalation: stage.timeout_escalation,
-      maxConcurrency: stage.max_concurrency,
-      concurrencyKey: stage.concurrency_key,
+      hostWeight: stage.kind === "agent" ? effectiveHostWeight(stage) : null,
+      resourceClaims: (() => {
+        const parsed = parseResourceClaimsJson(stage.resource_claims_json ?? "[]");
+        return parsed.ok ? parsed.claims : stage.resource_claims_json;
+      })(),
       roleId: stage.role_id,
       delaySeconds: stage.delay_seconds,
       waitUntil: stage.wait_until,

@@ -9,7 +9,7 @@ import { openFolio } from "../server/open.js";
 import { buildInbox } from "../server/domain/inbox.js";
 import { readStageStopReason } from "../server/domain/stage-stop.js";
 import { parseRuntimeInterrupted } from "../server/domain/runtime-interrupted.js";
-import { authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, fixturePassphrase, login, sampleAgent } from "./helpers.js";
+import { authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, fixturePassphrase, login, sampleAgent, setProjectConcurrencyPool } from "./helpers.js";
 
 type Auth = { cookie: string; csrf: string };
 type Desk = OpenedFolio & { root: string; passphrase: string; session: FakeSession };
@@ -90,10 +90,11 @@ async function setupTask(options: { inject?: boolean } = {}): Promise<Fixture> {
     expect((await json(desk, auth, "PATCH", `/api/connections/${connectionId}`, { injectFolioMcp: false })).status).toBe(200);
   }
   const project = await json(desk, auth, "POST", "/api/projects", {
-    name: "重启恢复", defaultConnectionId: connectionId, defaultCwd: "/work/app", maxConcurrency: 1,
+    name: "重启恢复", defaultConnectionId: connectionId, defaultCwd: "/work/app",
   });
   expect(project.status).toBe(201);
   const projectId = ((await project.json()) as { project: { id: string } }).project.id;
+  setProjectConcurrencyPool(desk.store, projectId, 1);
   const template = await json(desk, auth, "POST", "/api/templates", {
     name: "重启恢复模板",
     catalogConnectionId: catalogConnectionFor(desk.store),
@@ -266,8 +267,9 @@ describe("runtime interruption recovery", () => {
     const connectionId = ((await created.json()) as { connection: { id: string } }).connection.id;
     expect((await json(desk, auth, "POST", `/api/connections/${connectionId}/watch`, {})).status).toBe(200);
     const project = (await (await json(desk, auth, "POST", "/api/projects", {
-      name: "重启恢复", defaultConnectionId: connectionId, defaultCwd: "/work/app", maxConcurrency: 1,
+      name: "重启恢复", defaultConnectionId: connectionId, defaultCwd: "/work/app",
     })).json()) as { project: { id: string } };
+    setProjectConcurrencyPool(desk.store, project.project.id, 1);
     const template = (await (await json(desk, auth, "POST", "/api/templates", {
       name: "重启恢复模板", catalogConnectionId: catalogConnectionFor(desk.store), stages: [stage("开发", 0)],
     })).json()) as { template: { id: string } };

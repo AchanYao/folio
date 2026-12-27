@@ -190,7 +190,6 @@ it("keeps the manual form when the catalog name or root cannot be imported", asy
     defaultPromptTemplate: "",
     worktreeBase: null,
     worktreeEnabled: true,
-    maxConcurrency: 0,
   }]);
 });
 
@@ -265,7 +264,6 @@ type ListedProject = {
   defaultTemplateId: null;
   defaultConnectionId: string | null;
   defaultCwd: string;
-  maxConcurrency: number;
   schedulingPolicy: string;
   worktreeBase: null;
   worktreeEnabled: boolean;
@@ -282,7 +280,6 @@ function projectDto(body: ProjectBody): ListedProject {
     defaultTemplateId: null,
     defaultConnectionId: typeof body.defaultConnectionId === "string" ? body.defaultConnectionId : null,
     defaultCwd: String(body.defaultCwd ?? ""),
-    maxConcurrency: 0,
     schedulingPolicy: "continue_current",
     worktreeBase: null,
     worktreeEnabled: true,

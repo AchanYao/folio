@@ -1,3 +1,5 @@
+import { DEFAULT_HOST_WEIGHT, isHostWeight, type HostWeight, type ResourceClaimDto } from "@shared/resource-pools.js";
+import type { TokenPermission } from "@shared/token-permissions.js";
 import { catalogRootKey } from "@shared/catalog-root.js";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import type { ModelCandidate } from "@shared/dto/connection.js";
@@ -7,6 +9,8 @@ import type { FolioStore } from "../store/index.js";
 import type { SetupProposalRow } from "../store/setup-proposals.js";
 import type { WorkflowStageInput, WorkflowTemplateRow } from "../store/templates.js";
 import { HttpError, httpError } from "../errors.js";
+import { assertNewStagesResourceWriteAuthority } from "./resource-pools/guards.js";
+import { rejectRetiredResourceFields, validateStagesResourceClaims } from "./resource-pools/settings.js";
 import { text } from "../http/validate.js";
 import { redactSensitiveText } from "../redact.js";
 import { assertTaskNotClosed } from "./task-closure.js";
@@ -82,6 +86,7 @@ type SubmitActor = {
   type: "agent";
   name: string;
   stageRunId: string | null;
+  permissions?: ReadonlySet<TokenPermission>;
 };
 
 type ConnectionStatus = (connectionId: string) => string;
@@ -103,17 +108,18 @@ export function setupProposalSummary(row: SetupProposalRow | null) {
   };
 }
 
-export function presentSetupProposal(store: FolioStore, row: SetupProposalRow): SetupProposalDto {
+export function presentSetupProposal(store: FolioStore, row: SetupProposalRow, options?: { redactResources?: boolean }): SetupProposalDto {
   const payload = readPayload(row);
   const results = readResults(row);
   const templateNames = new Map(payload.templates.map((item) => [item.key, item.name]));
+  const redactResources = options?.redactResources === true;
   return {
     id: row.id,
     taskId: row.task_id,
     revision: row.revision,
     status: row.status,
     summary: row.summary,
-    templates: payload.templates.map((item) => presentTemplate(store, item, resultFor(results?.templates, item.key))),
+    templates: payload.templates.map((item) => presentTemplate(store, item, resultFor(results?.templates, item.key), redactResources)),
     projects: payload.projects.map((item) => presentProject(store, item, templateNames, resultFor(results?.projects, item.key))),
     submittedByName: row.submitted_by_name,
     appliedByName: row.applied_by_name,
@@ -123,7 +129,12 @@ export function presentSetupProposal(store: FolioStore, row: SetupProposalRow): 
   };
 }
 
-export function setupContext(store: FolioStore, taskId: string, connectionStatus: ConnectionStatus) {
+export function setupContext(
+  store: FolioStore,
+  taskId: string,
+  connectionStatus: ConnectionStatus,
+  options?: { redactResources?: boolean },
+) {
   const task = store.tasks.getTask(taskId);
   if (!task) throw httpError(404, "not_found", "task.not_found");
   const proposal = store.setupProposals.latestSetupProposal(taskId);
@@ -153,7 +164,7 @@ export function setupContext(store: FolioStore, taskId: string, connectionStatus
       defaultTemplateId: project.default_template_id,
     })),
     existingTemplates: store.templates.listWorkflowTemplates().map((template) => ({ id: template.id, name: template.name })),
-    setupProposal: proposal ? presentSetupProposal(store, proposal) : null,
+    setupProposal: proposal ? presentSetupProposal(store, proposal, options) : null,
   };
 }
 
@@ -170,7 +181,7 @@ export function submitSetupProposal(
   if (task.status === "done" || task.workflow_state === "completed") {
     throw httpError(409, "already_done", "setup.proposal_task_done");
   }
-  const payload = normalizePayload(store, body, knownSecrets);
+  const payload = normalizePayload(store, body, actor, knownSecrets);
   if (payload.projects.length > 0 && task.project_id === DEFAULT_PROJECT_ID && task.template_id === null
     && store.workflow.listTaskStages(task.id).some((stage) => stage.position === 0 && stage.allow_agent_submit_setup_proposal === 1)) {
     throw httpError(400, "bad_field", "setup.preset_projects_forbidden");
@@ -390,7 +401,7 @@ function runBindings(store: FolioStore, proposalId: string, payload: StoredSetup
 }
 
 function createTemplate(store: FolioStore, item: StoredSetupTemplate, now: string): string {
-  const stages = parseStages(item.stages, { forbidSetupSubmitKey: "setup.workflow_self_submit_forbidden" });
+  const stages = parseStages(item.stages, { store, forbidSetupSubmitKey: "setup.workflow_self_submit_forbidden" });
   assertStageConnections(store, stages);
   if (item.catalogConnectionId && !store.connections.getConnection(item.catalogConnectionId)) {
     throw httpError(400, "connection_missing", "setup.catalog_host_missing");
@@ -432,7 +443,6 @@ function importProject(store: FolioStore, item: StoredSetupProject, now: string)
     default_template_id: null,
     default_connection_id: item.connectionId,
     default_cwd: item.defaultCwd,
-    max_concurrency: 0,
     worktree_base: null,
     worktree_enabled: 1,
     created_at: now,
@@ -513,7 +523,8 @@ function claimConflict(store: FolioStore, proposalId: string, taskId: string, re
   return httpError(409, "stale_proposal", "setup.proposal_unexecutable");
 }
 
-function normalizePayload(store: FolioStore, body: Record<string, unknown>, knownSecrets: readonly string[]): StoredSetupPayload {
+function normalizePayload(store: FolioStore, body: Record<string, unknown>, actor: SubmitActor, knownSecrets: readonly string[]): StoredSetupPayload {
+  rejectRetiredResourceFields(body);
   const rawProjects = body.projects === undefined ? [] : body.projects;
   if (!Array.isArray(body.templates) || !Array.isArray(rawProjects)) {
     throw httpError(400, "bad_field", "setup.payload_lists_required");
@@ -524,7 +535,7 @@ function normalizePayload(store: FolioStore, body: Record<string, unknown>, know
   if (body.templates.length + rawProjects.length < 1) {
     throw httpError(400, "bad_field", "setup.payload_empty");
   }
-  const templates = body.templates.map((item) => normalizeTemplate(store, item, knownSecrets));
+  const templates = body.templates.map((item) => normalizeTemplate(store, item, actor, knownSecrets));
   const projects = rawProjects.map((item) => normalizeProject(store, item, new Set(templates.map((template) => template.key)), knownSecrets));
   assertUnique(templates.map((item) => item.key), "流程");
   assertUnique(projects.map((item) => item.key), "项目");
@@ -539,12 +550,19 @@ function normalizePayload(store: FolioStore, body: Record<string, unknown>, know
   return { templates, projects };
 }
 
-function normalizeTemplate(store: FolioStore, value: unknown, knownSecrets: readonly string[]): StoredSetupTemplate {
+function normalizeTemplate(store: FolioStore, value: unknown, actor: SubmitActor, knownSecrets: readonly string[]): StoredSetupTemplate {
   const record = objectOf(value, "流程项");
+  rejectRetiredResourceFields(record);
   const key = keyOf(record.key, "流程键");
   const stages = Array.isArray(record.stages) ? record.stages.map((stage) => cloneStage(stage, knownSecrets)) : null;
   if (!stages) throw httpError(400, "bad_stages", "setup.stages_not_list");
   const parsed = parseStages(stages, { forbidSetupSubmitKey: "setup.workflow_submit_forbidden" });
+  assertNewStagesResourceWriteAuthority(
+    store,
+    actor.stageRunId ? { kind: "run" } : { kind: "agent", permissions: actor.permissions },
+    parsed,
+  );
+  validateStagesResourceClaims(store, parsed, null);
   assertStageConnections(store, parsed);
   const catalog = record.catalogConnectionId === undefined || record.catalogConnectionId === null
     ? null
@@ -569,6 +587,7 @@ function normalizeTemplate(store: FolioStore, value: unknown, knownSecrets: read
 
 function normalizeProject(store: FolioStore, value: unknown, templateKeys: Set<string>, knownSecrets: readonly string[]): StoredSetupProject {
   const record = objectOf(value, "项目项");
+  rejectRetiredResourceFields(record);
   const templateKey = record.templateKey == null || record.templateKey === "" ? null : keyOf(record.templateKey, "默认流程");
   const existingTemplateId = record.existingTemplateId == null || record.existingTemplateId === "" ? null : text(record.existingTemplateId, "已有流程", 1, 80, { english: true });
   if (templateKey && existingTemplateId) {
@@ -658,7 +677,7 @@ function clearFailure(item: StoredItemResult) {
   item.errorMessage = null;
 }
 
-function presentTemplate(store: FolioStore, item: StoredSetupTemplate, result: StoredItemResult | null): SetupProposalTemplateView {
+function presentTemplate(store: FolioStore, item: StoredSetupTemplate, result: StoredItemResult | null, redactResources = false): SetupProposalTemplateView {
   const connection = item.catalogConnectionId ? store.connections.getConnection(item.catalogConnectionId) : null;
   return {
     key: item.key,
@@ -668,7 +687,7 @@ function presentTemplate(store: FolioStore, item: StoredSetupTemplate, result: S
     catalogConnectionId: item.catalogConnectionId,
     connectionName: connection?.name ?? null,
     connectionMissing: Boolean(item.catalogConnectionId && !connection),
-    stages: item.stages.map(stageView),
+    stages: item.stages.map((stage) => stageView(stage, redactResources)),
     result: presentResult(result),
   };
 }
@@ -718,14 +737,29 @@ function presentResult(result: StoredItemResult | null): SetupProposalItemResult
   };
 }
 
-function stageView(stage: StoredSetupStage): SetupProposalStageView {
+function stageView(stage: StoredSetupStage, redactResources = false): SetupProposalStageView {
   const kind = stage.kind === "human_only" || stage.kind === "delay" || stage.kind === "agent" ? stage.kind : "agent";
+  const hostWeight: HostWeight | null = redactResources
+    ? null
+    : (kind === "agent" ? (isHostWeight(stage.hostWeight) ? stage.hostWeight : DEFAULT_HOST_WEIGHT) : null);
+  const resourceClaims: ResourceClaimDto[] = redactResources ? [] : (kind === "agent" && Array.isArray(stage.resourceClaims)
+    ? stage.resourceClaims.flatMap((item) => {
+        if (!item || typeof item !== "object" || Array.isArray(item)) return [];
+        const rec = item as Record<string, unknown>;
+        if (typeof rec.poolId !== "string" || !rec.poolId.trim() || typeof rec.cost !== "number" || !Number.isInteger(rec.cost) || rec.cost < 1) {
+          return [];
+        }
+        return [{ poolId: rec.poolId.trim(), cost: rec.cost }];
+      })
+    : []);
   return {
     position: typeof stage.position === "number" ? stage.position : 0,
     name: typeof stage.name === "string" ? stage.name : "",
     kind,
     promptTemplate: typeof stage.promptTemplate === "string" ? stage.promptTemplate : "",
     modelCandidates: candidatesOf(stage),
+    hostWeight,
+    resourceClaims,
   };
 }
 

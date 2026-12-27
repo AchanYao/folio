@@ -7,6 +7,7 @@ import type { DeliveryCommit } from "./delivery-commit.js";
 import type { ModelSwitchFlow } from "./model-switch-flow.js";
 import type { ObservationsCommit } from "./observations-commit.js";
 import type { Rejections } from "./rejections.js";
+import type { ResourceResumeFlow } from "./resource-resume-flow.js";
 import type { Scheduling } from "./scheduling.js";
 import type { StageControls } from "./stage-controls.js";
 import type { TaskContent } from "./task-content.js";
@@ -43,7 +44,8 @@ export type EngineCore = {
   incrementMissingStartProbe(runId: string): number;
   clearMissingStartProbes(runId: string): void;
   flushReadyWaits(options?: { deferRemote?: boolean }): Promise<void>;
-  deliverDueDelay(taskId: string, runId: string, responseFinished?: Promise<boolean>): Promise<void>;
+  wakeUnlockedAndDrain(sourceTaskId: string, projectId: string, options?: { batchSeq?: number; deferRemote?: boolean }): Promise<void>;
+  deliverDueDelay(taskId: string, runId: string, responseFinished?: Promise<boolean>, batchSeq?: number): Promise<void>;
   startWorkflow(taskId: string, actor: WorkflowActor, options?: { deferRemote?: boolean }): Promise<void>;
 };
 
@@ -53,6 +55,7 @@ export type WorkflowFlows = {
   agentReuse: AgentReuseFlow;
   creation: CreationFlow;
   observationsCommit: ObservationsCommit;
+  resourceResume: ResourceResumeFlow;
   delivery: DeliveryCommit;
   scheduling: Scheduling;
   rejections: Rejections;

@@ -8,6 +8,7 @@ import { httpErrors } from "./errors/http.js";
 import { paseoErrors } from "./errors/paseo.js";
 import { projectErrors } from "./errors/project.js";
 import { reviewBriefErrors } from "./errors/review-brief.js";
+import { resourceErrors } from "./errors/resource.js";
 import { roleErrors } from "./errors/role.js";
 import { scheduleErrors } from "./errors/schedule.js";
 import { serviceErrors } from "./errors/service.js";
@@ -47,6 +48,7 @@ export const ERROR_CATALOG = {
   ...paseoErrors,
   ...hostErrors,
   ...serviceErrors,
+  ...resourceErrors,
 } as const satisfies ErrorCatalog;
 
 export type ErrorKey = keyof typeof ERROR_CATALOG;

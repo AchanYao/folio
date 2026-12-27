@@ -1,4 +1,5 @@
 import type { StageKind } from "@shared/vocab";
+import type { HostWeight } from "@shared/resource-pools";
 import type { WorkflowTemplateDto } from "@shared/dto/workflow";
 import type { RebindHints, TemplateImportRoleMatch } from "@shared/template-share";
 import type { CatalogProject } from "@/lib/catalog-projects";
@@ -12,6 +13,7 @@ export type Catalog = ModelCatalog & {
 };
 
 export type CandidateDraft = { key: string; provider: string; modeId: string; thinkingOptionId: string; fast?: boolean };
+export type ResourceClaimDraft = { key: string; poolId: string; cost: string };
 
 export type DelayMode = "relative" | "absolute" | "daily";
 
@@ -43,8 +45,8 @@ export type StageDraft = {
   timeoutAmount: string;
   timeoutUnit: "seconds" | "minutes" | "hours" | "days";
   timeoutEscalation: "inbox" | "inbox_and_notify";
-  maxConcurrency: string;
-  concurrencyKey: string;
+  hostWeight: HostWeight;
+  resourceClaims: ResourceClaimDraft[];
   roleId: string;
   roleName: string;
 };

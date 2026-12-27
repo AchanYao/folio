@@ -7,6 +7,7 @@ import type { FolioStore } from "../store/index.js";
 import { HttpError, httpError } from "../errors.js";
 import { ENGLISH_REQUEST, errorBody } from "../i18n.js";
 import { isTaskClosed } from "./task-closure.js";
+import { rejectRetiredResourceFields } from "./resource-pools/settings.js";
 import { migrateTaskTemplate, previewTaskTemplateMigration } from "./template-migration.js";
 
 const NON_CANDIDATE: Record<string, true> = {
@@ -208,8 +209,9 @@ function parseEntries(value: unknown): Array<{ taskId: string; planToken: string
   const seen = new Set<string>();
   const entries: Array<{ taskId: string; planToken: string }> = [];
   for (const item of value) {
-    if (!item || typeof item !== "object") throw badEntries();
+    if (!item || typeof item !== "object" || Array.isArray(item)) throw badEntries();
     const record = item as Record<string, unknown>;
+    rejectRetiredResourceFields(record);
     if ("scope" in record) throw badEntries();
     const { taskId, planToken } = record;
     if (typeof taskId !== "string" || !taskId.trim()) throw badEntries();

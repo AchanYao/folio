@@ -3,9 +3,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import type { NormalizedAgent } from "@shared/dto/connection.js";
+import type { ResourcePoolDto, ResourcePoolRelease, ResourcePoolScope } from "@shared/resource-pools.js";
 import { normalizeWorkspaceLabelName, workspaceLabelKey, type PaseoWorkspaceLabelColor } from "@shared/paseo-workspace-labels.js";
 import type { OpenedFolio } from "../server/open.js";
 import { openFolio } from "../server/open.js";
+import { computeUsageSnapshot } from "../server/domain/resource-pools/demand.js";
+import { readSchedulingSettings, saveSchedulingSettings } from "../server/scheduling-settings.js";
 import { FolioStore } from "../server/store/index.js";
 import { hashSecret, hashToken, newId } from "../server/crypto.js";
 import { completeCatalogProjects, type DeskSession, type BranchSuggestions, type CreateAgentOptions, type CreatedAgent, type HistoryAgentListing, type HistoryAgentRecord, type ProviderSwitchCall, type TimelineExcerptLimits, type WaitReceipt } from "../server/paseo/official.js";
@@ -811,4 +814,89 @@ export function withStoredRpcVersion(store: FolioStore, method: string, params: 
   const record = params as Record<string, unknown>;
   if (typeof record.name !== "string") return params;
   return { ...record, arguments: withStoredMcpVersion(store, record.name, record.arguments) };
+}
+
+/** Creates or updates a resource pool through the real scheduling settings validator. */
+export function upsertResourcePool(
+  store: FolioStore,
+  pool: {
+    id?: string;
+    name: string;
+    scope: ResourcePoolScope;
+    targetId?: string | null;
+    capacity: number;
+    release?: ResourcePoolRelease;
+    partitionCapacities?: Array<{ projectId: string; capacity: number }>;
+  },
+  options?: { confirmRemovalIds?: string[]; now?: string },
+): ResourcePoolDto {
+  const current = readSchedulingSettings(store);
+  const existing = pool.id
+    ? current.resourcePools.find((item) => item.id === pool.id)
+    : current.resourcePools.find((item) => item.scope === pool.scope && item.targetId === (pool.targetId ?? null) && item.name === pool.name);
+  const draft = {
+    ...(existing ? { id: existing.id } : {}),
+    name: pool.name,
+    scope: pool.scope,
+    targetId: pool.targetId ?? null,
+    capacity: pool.capacity,
+    release: pool.release ?? (pool.scope === "host" ? "run" : "run"),
+    ...(pool.partitionCapacities ? { partitionCapacities: pool.partitionCapacities } : {}),
+  };
+  const nextPools = existing
+    ? current.resourcePools.map((item) => (item.id === existing.id ? draft : item))
+    : [...current.resourcePools, draft];
+  const saved = saveSchedulingSettings(store, {
+    schedulingPolicy: current.schedulingPolicy,
+    resourcePools: nextPools,
+    version: current.version,
+    ...(options?.confirmRemovalIds ? { confirmRemovalIds: options.confirmRemovalIds } : {}),
+  }, options?.now ?? new Date().toISOString());
+  const match = existing
+    ? saved.resourcePools.find((item) => item.id === existing.id)
+    : saved.resourcePools.find((item) => item.scope === pool.scope && item.targetId === (pool.targetId ?? null) && item.name === pool.name);
+  if (!match) throw new Error(`failed to upsert resource pool ${pool.name}`);
+  return match;
+}
+
+/** Configures (capacity > 0) or removes (capacity <= 0) an automatic project-scoped resource pool. */
+export function setProjectConcurrencyPool(
+  store: FolioStore,
+  projectId: string,
+  capacity: number,
+  options?: { release?: ResourcePoolRelease; name?: string; now?: string },
+): ResourcePoolDto | null {
+  const current = readSchedulingSettings(store);
+  const existing = current.resourcePools.find((item) => item.scope === "project" && item.targetId === projectId);
+  if (capacity <= 0) {
+    if (!existing) return null;
+    saveSchedulingSettings(store, {
+      schedulingPolicy: current.schedulingPolicy,
+      resourcePools: current.resourcePools.filter((item) => item.id !== existing.id),
+      version: current.version,
+      confirmRemovalIds: [existing.id],
+    }, options?.now ?? new Date().toISOString());
+    return null;
+  }
+  const projectName = store.tasks.getProject(projectId)?.name ?? projectId;
+  return upsertResourcePool(store, {
+    ...(existing ? { id: existing.id } : {}),
+    name: options?.name ?? existing?.name ?? `项目配额:${projectName}`,
+    scope: "project",
+    targetId: projectId,
+    capacity,
+    release: options?.release ?? existing?.release ?? "run",
+  }, { now: options?.now });
+}
+
+/** Counts open tasks in a project currently holding run-phase admission under the unified engine. */
+export function activeRunningTaskCount(store: FolioStore, projectId: string, excludeTaskId?: string): number {
+  const snapshot = computeUsageSnapshot(store);
+  let count = 0;
+  for (const entry of snapshot.entries) {
+    if (entry.project_id !== projectId) continue;
+    if (excludeTaskId && entry.task_id === excludeTaskId) continue;
+    if (snapshot.holdingsByTaskId.get(entry.task_id)?.holdRun) count += 1;
+  }
+  return count;
 }

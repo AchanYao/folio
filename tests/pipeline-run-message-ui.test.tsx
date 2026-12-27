@@ -55,7 +55,7 @@ function taskStage(): TaskStageDto {
     modelCandidates: [], isolateWorkspace: false, autoAdvance: false, delaySeconds: null, timeoutSeconds: null,
     timeoutEscalation: null, waitUntil: null, waitUntilTime: null, waitTimezone: null, defaultRejectPosition: null,
     allowAgentEditTask: false, allowAgentSpawnTasks: false, allowAgentEditFutureStages: false, status: "active",
-    createdAt, updatedAt: createdAt, maxConcurrency: null, concurrencyKey: null,
+    createdAt, updatedAt: createdAt, hostWeight: null, resourceClaims: [],
   };
 }
 

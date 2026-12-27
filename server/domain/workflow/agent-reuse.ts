@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { AgentUsageDto, ModelCandidate, NormalizedAgent } from "@shared/dto/connection.js";
+import { parseResourceResumeJson } from "@shared/resource-pools.js";
 import type { FolioStore } from "../../store/index.js";
 import type { TaskStageRow } from "../../store/workflow.js";
 import { taskBodyHash, type ModelRespawnHandoff, type StageRunRow } from "../../store/stage-runs.js";
@@ -12,6 +13,8 @@ import type { WorkflowObservations } from "../workflow-observations.js";
 import type { WorkflowPaseoPort } from "../ports/paseo.js";
 import { reuseUsageBaseline, updateUsageHistory } from "../task-cost.js";
 import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
+import { evaluateHostRebindInTx, type AdmissionEligibility } from "../resource-pools/admission.js";
+import { isTaskClosed } from "../task-closure.js";
 import { waitResumeText } from "../stage-waits.js";
 import { appendStageInstructions, OPEN_RUN_STATUS, STAGE_FIRST_READ, stagePromptRecord } from "./rules.js";
 import { parseHistory, parsePendingSwitch, respawnHistory, type PendingSwitch, type ReuseBaseline, type SwitchMeta } from "./model-switch-state.js";
@@ -60,6 +63,9 @@ export type AgentReuseHost = {
   activity(taskId: string, kind: string, body: string): void;
   lockRun(runId: string): void;
   unlockRun(runId: string): void;
+  eligibility(): AdmissionEligibility;
+  humanBlockHeld(task: TaskRow): boolean;
+  scheduleSlotDrain(): void;
 };
 
 export type AgentReuseDeps = {
@@ -303,23 +309,47 @@ export class AgentReuseFlow {
 
   // Persist the switch before any host call so a restart resumes the reuse check instead of creating.
   private armFallbackReuse(
-    run: StageRunRow, handoff: ModelRespawnHandoff, selected: ModelCandidate, targetIndex: number, sourceAgentId: string,
+    run: StageRunRow, stage: TaskStageRow, handoff: ModelRespawnHandoff, selected: ModelCandidate, targetIndex: number, sourceAgentId: string,
     placement: WorkspacePlacement, connectionId: string, endpointGeneration: number, meta: SwitchMeta,
-  ): boolean {
+    resumeMessageId?: string | null,
+  ): "armed" | "queued" | "stale" {
     const { store, host } = this.deps;
     const now = this.deps.stamp();
-    return store.transaction(() => {
+    return store.transaction((): "armed" | "queued" | "stale" => {
       const current = store.runs.getStageRun(run.id);
-      if (!current || current.status !== "running" || current.candidate_index !== run.candidate_index
-        || current.paseo_agent_id !== run.paseo_agent_id || !host.runIsCurrent(current.id, "running", current.candidate_index)) return false;
+      const freshTask = current ? store.tasks.getTask(current.task_id) : null;
+      const statusOk = Boolean(current) && (
+        current!.status === "running"
+        || (current!.status === "awaiting_delivery" && Boolean(resumeMessageId))
+      );
+      if (!current || !freshTask || isTaskClosed(freshTask) || !statusOk || current.candidate_index !== run.candidate_index
+        || current.paseo_agent_id !== run.paseo_agent_id || !host.runIsCurrent(current.id, current.status, current.candidate_index)) return "stale";
+      const existingResume = parseResourceResumeJson(current.resource_resume_json);
+      if (existingResume.ok && existingResume.resume && existingResume.resume.messageId !== resumeMessageId) {
+        return "stale";
+      }
+      const sameConnection = connectionId === current.connection_id;
+      let queued = false;
+      if (!sameConnection) {
+        const rebind = evaluateHostRebindInTx(store, {
+          task: freshTask,
+          stage,
+          nextConnectionId: connectionId,
+          nextEndpointGeneration: endpointGeneration,
+          mode: "start",
+          eligibility: host.eligibility(),
+        });
+        if (!rebind.ok) return "stale";
+        queued = !rebind.admissible;
+      }
       host.captureCachedUsage(current);
       store.auth.revokeRunTokens(current.id, now);
-      const sameConnection = connectionId === current.connection_id;
       store.runs.updateStageRun(current.id, {
         status: "starting",
         paseo_agent_id: null,
         spawn_nonce: null,
         reuse_dispatch_json: null,
+        resource_resume_json: null,
         ...(sameConnection ? {} : {
           connection_id: connectionId,
           paseo_workspace_id: placement.mode === "reuse" ? placement.workspaceId : current.paseo_workspace_id,
@@ -343,8 +373,26 @@ export class AgentReuseFlow {
         updated_at: now,
       });
       store.runs.clearPendingStagePrompt(current.id);
+      if (queued) {
+        const waitSeq = freshTask.slot_wait_seq ?? store.resources.nextSlotWaitSeq();
+        store.tasks.updateTask(freshTask.id, {
+          workflow_state: "waiting_slot",
+          slot_wait_seq: waitSeq,
+          status: host.humanBlockHeld(freshTask) ? "blocked" : "in_progress",
+          updated_at: now,
+        });
+        host.activity(freshTask.id, "waiting_slot", "切换模型复用工作区切到目标宿主机，但目标宿主机资源池余量不足，任务在排队。");
+      } else {
+        store.tasks.updateTask(freshTask.id, {
+          workflow_state: "running",
+          slot_wait_seq: null,
+          slot_continuation: 0,
+          status: host.humanBlockHeld(freshTask) ? "blocked" : "in_progress",
+          updated_at: now,
+        });
+      }
       reconcileInboxNotificationTasks(store, [current.task_id], { now });
-      return true;
+      return queued ? "queued" : "armed";
     });
   }
 
@@ -352,6 +400,7 @@ export class AgentReuseFlow {
     run: StageRunRow, task: TaskRow, stage: TaskStageRow, selected: ModelCandidate, targetIndex: number,
     placement: WorkspacePlacement, connectionId: string, endpointGeneration: number,
     sourceAgentId: string, handoff: ModelRespawnHandoff, meta: SwitchMeta,
+    resumeMessageId?: string | null,
   ): Promise<"handled" | "create"> {
     const { store, host } = this.deps;
     const history = store.runs.latestStageAgent(run);
@@ -366,7 +415,10 @@ export class AgentReuseFlow {
         host.activity(task.id, "stage_agent_reuse_skipped", `原阶段代理 ${agentId} 无法续用（${reason}），改为新建。`);
         return "create";
       }
-      if (!this.armFallbackReuse(run, handoff, selected, targetIndex, sourceAgentId, placement, connectionId, endpointGeneration, meta)) return "handled";
+      const prevConnectionId = current.connection_id;
+      const outcome = this.armFallbackReuse(run, stage, handoff, selected, targetIndex, sourceAgentId, placement, connectionId, endpointGeneration, meta, resumeMessageId);
+      if (outcome !== "stale" && connectionId !== prevConnectionId) host.scheduleSlotDrain();
+      if (outcome !== "armed") return "handled";
     }
     const fresh = store.runs.getStageRun(run.id) ?? run;
     const reused = await this.tryStageAgentReuse(task, stage, fresh, selected, placement, connectionId, endpointGeneration, "", { sourceAgentId });

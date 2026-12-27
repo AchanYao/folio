@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { HUMAN_ACTOR_NAME } from "@shared/human-identity.js";
 import type { OpenedFolio } from "../server/open.js";
 import type { FolioStore } from "../server/store/index.js";
-import { authed, boot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { authed, boot, catalogConnectionFor, cleanup, FakeSession, login, setProjectConcurrencyPool } from "./helpers.js";
 
 const STAMP = "2026-08-15T03:04:05.000Z";
 
@@ -230,17 +230,28 @@ describe("task update, delete, and start write the same rows from every entry", 
       expect((await start(desk, auth, token, "human", queued, {})).status).toBe(200);
       expect(desk.store.tasks.getTask(holder)?.workflow_state).toBe("running");
       expect(desk.store.tasks.getTask(queued)?.workflow_state).toBe("waiting_slot");
-      const moved = await update(desk, auth, token, entry, mover, { projectId: dest, keepBoundWorkflow: true });
+
+      // Active resource-holding task cannot be moved across project pools (409 resource_claim_active across all entries).
+      const blockedMove = await update(desk, auth, token, entry, mover, { projectId: dest, keepBoundWorkflow: true });
+      if (entry === "tool") {
+        expect(blockedMove.status, entry).toBe(200);
+        expect((blockedMove.body.error as { code?: string } | undefined)?.code ?? blockedMove.body.code, entry).toBe("resource_claim_active");
+      } else {
+        expect(blockedMove.status, entry).toBe(409);
+        expect((blockedMove.body.error as { code?: string } | undefined)?.code, entry).toBe("resource_claim_active");
+      }
+      expect(stored(desk.store, mover).project_id, entry).toBe(source);
+      expect(desk.store.tasks.getTask(mover)?.workflow_state, entry).toBe("running");
+
+      // Non-holding queued task can be moved into dest across all entries with identical state and project_moved activity.
+      const moved = await update(desk, auth, token, entry, queued, { projectId: dest, keepBoundWorkflow: true });
       expect(moved.status, entry).toBe(200);
-      expect(stored(desk.store, mover).project_id, entry).toBe(dest);
-      expect(desk.store.tasks.getTask(mover)?.workflow_state, entry).toBe("waiting_slot");
-      expect(desk.store.tasks.getTask(queued)?.workflow_state, entry).toBe("running");
-      const slot = desk.store.collaboration.listActivity(mover).find((item) => item.kind === "waiting_slot");
-      expect(slot, entry).toMatchObject({ actor_type: "system", actor_name: "Folio", body: "换到的项目已经满槽，任务重新排队。" });
+      expect(stored(desk.store, queued).project_id, entry).toBe(dest);
+      expect(desk.store.tasks.getTask(queued)?.workflow_state, entry).toBe("waiting_slot");
       observed.push({
-        mover: comparableTask(stored(desk.store, mover)),
+        mover: comparableTask(stored(desk.store, queued)),
         queued: desk.store.tasks.getTask(queued)?.workflow_state,
-        updated: activityOf(desk.store, mover, "project_moved"),
+        updated: activityOf(desk.store, queued, "project_moved"),
       });
     }
     expect(observed[1]!.mover).toEqual(observed[0]!.mover);
@@ -421,11 +432,11 @@ async function makeProject(
     body.defaultConnectionId = connectionId;
     body.defaultCwd = "/work/app";
   }
-  if (options?.maxConcurrency !== undefined) body.maxConcurrency = options.maxConcurrency;
   const response = await post(desk, auth, "/api/projects", body);
   expect(response.status).toBe(201);
   const project = response.body.project;
   if (!project || typeof project !== "object" || !("id" in project) || typeof project.id !== "string") throw new Error("missing project id");
+  if ((options?.maxConcurrency ?? 0) > 0) setProjectConcurrencyPool(desk.store, project.id, options!.maxConcurrency!);
   return project.id;
 }
 
@@ -561,7 +572,7 @@ function withoutId(row: Record<string, unknown>): Record<string, unknown> {
 
 function comparableTask(row: Record<string, unknown>): Record<string, unknown> {
   const copy = withoutId(row);
-  for (const key of ["project_id", "title", "created_at", "updated_at", "current_stage_id", "current_run_id"]) delete copy[key];
+  for (const key of ["project_id", "title", "created_at", "updated_at", "current_stage_id", "current_run_id", "slot_wait_seq"]) delete copy[key];
   return copy;
 }
 

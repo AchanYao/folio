@@ -11,6 +11,7 @@ import type { TaskRow } from "../../store/tasks.js";
 import type { TaskStageRow } from "../../store/workflow.js";
 import { assertTaskNotClosed } from "../task-closure.js";
 import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
+import { assertStagePoolsValidForTask } from "../resource-pools/guards.js";
 import { optionalNextAction } from "../../http/validate.js";
 import {
   assertExpectedRun,
@@ -40,7 +41,7 @@ export type RejectionsHost = {
   captureCachedUsage(run: StageRunRow): void;
   advanceTurnGeneration(runId: string): void;
   forgetRun(runId: string): void;
-  prepareStageInTx(taskId: string, stageId: string, actor: WorkflowActor, options?: { rejectionJson?: string }): StageMaterial | null;
+  prepareStageInTx(taskId: string, stageId: string, actor: WorkflowActor, options?: { rejectionJson?: string; isContinuation?: boolean }): StageMaterial | null;
   spawnAgent(run: StageRunRow, token: string): Promise<void>;
   deliverDueDelay(taskId: string, runId: string): Promise<void>;
   flushReadyWaits(): Promise<void>;
@@ -158,6 +159,14 @@ export class Rejections {
         if (wouldSupersedeLiveBrief) throw insufficientPermissionError(["briefs:decide"]);
       }
       const reopening = workflowAlreadyDone(freshTask);
+      const freshProject = typeof store.tasks.getProject === "function" ? store.tasks.getProject(freshTask.project_id) : null;
+      if (store.settings && typeof store.settings.getSetting === "function") {
+        const reenterableStages = store.workflow.listTaskStages(taskId)
+          .filter((stage) => stage.position >= freshTarget.position && stage.kind === "agent");
+        for (const stage of reenterableStages) {
+          assertStagePoolsValidForTask(store, freshTask, stage, stage.connection_id ?? freshProject?.default_connection_id ?? null);
+        }
+      }
       const adminLimited = actor.kind === "agent" && actor.allowWorkflowAdmin === true && !input.exemptAutoRejectLimit;
       if (adminLimited && !reopening) {
         const hardLimit = rejectHardLimit(freshTask.max_rejects);
@@ -197,6 +206,7 @@ export class Rejections {
           finished_at: now,
           updated_at: now,
           auto_reject_parked: 0,
+          resource_resume_json: null,
         });
         this.host.advanceTurnGeneration(openRun.id);
       }
@@ -217,10 +227,15 @@ export class Rejections {
       store.tasks.updateTask(taskId, {
         auto_reject_count: reopening ? 1 : freshTask.auto_reject_count + 1,
         next_action: input.nextAction ?? "",
+        slot_wait_seq: null,
+        slot_continuation: 0,
         ...(reopening ? { status: "in_progress" as const } : {}),
         updated_at: now,
       });
-      const prepared = this.host.prepareStageInTx(taskId, freshTarget.id, actor, { rejectionJson: stageRejectionJson(comment, freshCurrent, index) });
+      const prepared = this.host.prepareStageInTx(taskId, freshTarget.id, actor, {
+        rejectionJson: stageRejectionJson(comment, freshCurrent, index),
+        isContinuation: false,
+      });
       reconcileInboxNotificationTasks(store, [taskId], { includeDependents: reopening, now });
       return { kind: "rejected" as const, comment, rejectedRunId: openRun?.id ?? null, prepared };
     });
@@ -296,6 +311,10 @@ export class Rejections {
       if (freshStage.position > target.position && target.allow_agent_dispatch === 1) {
         throw httpError(400, "bad_stage", "workflow.reject_dispatch_stage");
       }
+      const freshProject = store.tasks.getProject(freshTask.project_id);
+      for (const stage of store.workflow.listTaskStages(task.id).filter((s) => s.position >= target.position && s.kind === "agent")) {
+        assertStagePoolsValidForTask(store, freshTask, stage, stage.connection_id ?? freshProject?.default_connection_id ?? null);
+      }
       const hardLimit = rejectHardLimit(freshTask.max_rejects);
       if (freshTask.auto_reject_count >= hardLimit) {
         if (store.reviewBriefs.getPendingBriefForTask(task.id, freshStage.id) !== null) {
@@ -329,6 +348,7 @@ export class Rejections {
         finished_at: now,
         updated_at: now,
         auto_reject_parked: 0,
+        resource_resume_json: null,
       });
       this.host.advanceTurnGeneration(freshRun.id);
       store.collaboration.insertComment(comment);
@@ -346,11 +366,14 @@ export class Rejections {
       store.tasks.updateTask(task.id, {
         auto_reject_count: freshTask.auto_reject_count + 1,
         next_action: nextAction,
+        slot_wait_seq: null,
+        slot_continuation: 0,
         updated_at: now,
       });
       store.workflow.resetTaskStagesFrom(task.id, target.position, now);
       const prepared = this.host.prepareStageInTx(task.id, target.id, { kind: "agent", name: actor.name, stageRunId: freshRun.id, tokenId: actor.tokenId }, {
         rejectionJson: stageRejectionJson(comment, freshStage),
+        isContinuation: false,
       });
       reconcileInboxNotificationTasks(store, [task.id], { now });
       return { kind: "rejected" as const, comment, prepared };
@@ -388,6 +411,7 @@ export class Rejections {
     store.runs.updateStageRun(run.id, {
       status: "waiting_human",
       auto_reject_parked: 1,
+      resource_resume_json: null,
       finished_at: null,
       updated_at: now,
     });
@@ -398,6 +422,8 @@ export class Rejections {
       workflow_state: "waiting_human",
       ...(humanHeld ? {} : { status: "awaiting_review" as const }),
       current_stage_id: stage.id,
+      slot_wait_seq: null,
+      slot_continuation: 0,
       next_action: "",
       updated_at: now,
     });

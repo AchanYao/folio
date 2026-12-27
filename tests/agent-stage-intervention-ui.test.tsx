@@ -72,7 +72,7 @@ function basePayload(id = "tsk_1", title = "Agent 阶段干预"): DetailPayload 
     connectionId: "con_1", cwd: "/work/app", provider: "omp/viate/grok-4.7", modeId: null, thinkingOptionId: null,
     modelCandidates: [], isolateWorkspace: false, autoAdvance: true, delaySeconds: null, waitUntil: null,
     waitUntilTime: null, waitTimezone: null, defaultRejectPosition: null, allowAgentEditTask: false,
-    allowAgentSpawnTasks: false, allowAgentEditFutureStages: false, maxConcurrency: null, concurrencyKey: null,
+    allowAgentSpawnTasks: false, allowAgentEditFutureStages: false, hostWeight: null, resourceClaims: [],
     timeoutSeconds: null, timeoutEscalation: null, status: "active", createdAt, updatedAt: createdAt,
   };
   const run: StageRunDto = {

@@ -8,7 +8,7 @@ import { openFolio } from "../server/open.js";
 import { PaseoBridge } from "../server/paseo/bridge.js";
 import { WorkflowEngine } from "../server/domain/workflow/engine.js";
 import { DeliveryCommit, type DeliveryCommitDeps, type DeliveryFollowUp } from "../server/domain/workflow/delivery-commit.js";
-import { fixturePassphrase, authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { fixturePassphrase, authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, login, setProjectConcurrencyPool } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -47,11 +47,12 @@ async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: stri
   const response = await json(desk, auth, "POST", "/api/projects", {
     name: `项目-${Math.random()}`,
     defaultConnectionId: connectionId,
-    defaultCwd: "/work/app",
-    maxConcurrency,
+    defaultCwd: "/work/app"
   });
   expect(response.status).toBe(201);
-  return ((await response.json()) as { project: { id: string } }).project.id;
+  const projectId = ((await response.json()) as { project: { id: string } }).project.id;
+  if (maxConcurrency > 0) setProjectConcurrencyPool(desk.store, projectId, maxConcurrency);
+  return projectId;
 }
 
 type StageInput = {
@@ -329,8 +330,12 @@ describe("background stage delivery", () => {
     const holder = await makeTask(desk, auth, queueProject, "占用槽位", pair);
     const queued = await makeTask(desk, auth, queueProject, "排队任务", single);
     expect((await json(desk, auth, "POST", `/api/tasks/${holder}/start`, {})).status).toBe(200);
+    const holderStageOne = (await load(desk, auth, holder)).stages[0]!;
+    expect((await json(desk, auth, "POST", `/api/tasks/${holder}/links`, {
+      targetTaskId: queued, relation: "blocks", unlockStageId: holderStageOne.id,
+    })).status).toBe(201);
     expect((await json(desk, auth, "POST", `/api/tasks/${queued}/start`, {})).status).toBe(200);
-    expect((await load(desk, auth, queued)).task.workflowState).toBe("waiting_slot");
+    expect((await load(desk, auth, queued)).task.workflowState).toBe("waiting_dependencies");
     const holderRun = (await load(desk, auth, holder)).runs[0]!;
     let failHolderNext = true;
     session.createAgent = async (options) => {

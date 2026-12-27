@@ -6,7 +6,7 @@ import type { AcceptanceAction } from "../shared/dto/task.js";
 import { onFolioEvent } from "../server/events/bus.js";
 import type { OpenedFolio } from "../server/open.js";
 import { openFolio } from "../server/open.js";
-import { fixturePassphrase, authed, bindRunToken, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { activeRunningTaskCount, fixturePassphrase, authed, bindRunToken, catalogConnectionFor, cleanup, FakeSession, login, setProjectConcurrencyPool } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -135,7 +135,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect((await agent(desk, holderToken, "POST", `/api/agent/v1/tasks/${holder}/deliver`, { summary: "单阶段做完" })).status).toBe(200);
     expect(desk.store.tasks.getTask(holder)).toMatchObject({ status: "done", workflow_state: "completed", current_run_id: null });
     await until(async () => (await load(desk, auth, queued)).task.workflowState === "running");
-    expect(desk.store.runs.countRunningTasks(project)).toBe(1);
+    expect(activeRunningTaskCount(desk.store, project)).toBe(1);
 
     const multiProject = await makeProject(desk, auth, "多阶段", connectionId, 0);
     const multiId = await makeTemplate(desk, auth, [
@@ -1570,7 +1570,7 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect(await inboxHas(desk, auth, taskId, "awaiting_review")).toBe(false);
   });
 
-  it("moves a running task with legacy Done status to Backlog when the destination is full", async () => {
+  it("blocks moving an active resource holder across projects and queues a legacy Done task to Backlog when the destination is full", async () => {
     const session = new FakeSession();
     session.holdWaits = true;
     const desk = await boot(session);
@@ -1580,18 +1580,28 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const full = await makeProject(desk, auth, "满槽", connection, 1);
     const template = await makeTemplate(desk, auth, [stage("开发", "agent_auto", 0)]);
     const holder = await makeTask(desk, auth, full, "占槽", template);
-    const moved = await makeTask(desk, auth, source, "换项目", template);
-    for (const id of [holder, moved]) expect((await json(desk, auth, "POST", `/api/tasks/${id}/start`, {})).status).toBe(200);
-    const running = desk.store.tasks.getTask(moved)!;
-    const oldRun = running.current_run_id!;
-    desk.store.tasks.updateTask(moved, { status: "done", project_id: full, updated_at: running.updated_at });
-    await desk.engine.noteProjectMove(moved, source, full);
-    expect(desk.store.tasks.getTask(moved)).toMatchObject({ status: "backlog", workflow_state: "waiting_slot", current_run_id: null });
-    expect(desk.store.runs.listStageRuns(moved)).toMatchObject([{ id: oldRun, status: "canceled" }]);
+    const runningTask = await makeTask(desk, auth, source, "运行中不可迁", template);
+    for (const id of [holder, runningTask]) expect((await json(desk, auth, "POST", `/api/tasks/${id}/start`, {})).status).toBe(200);
+    const blockedMove = await json(desk, auth, "PATCH", `/api/tasks/${runningTask}`, { projectId: full, keepBoundWorkflow: true });
+    expect(blockedMove.status).toBe(409);
+    expect(await errorCode(blockedMove)).toBe("resource_claim_active");
+    expect(desk.store.tasks.getTask(runningTask)).toMatchObject({ project_id: source, workflow_state: "running" });
+
+    const upstream = await makeTask(desk, auth, full, "前置", null);
+    const queuedLegacy = await makeTask(desk, auth, full, "旧完成排队", template);
+    expect((await json(desk, auth, "POST", `/api/tasks/${upstream}/links`, {
+      targetTaskId: queuedLegacy, relation: "blocks",
+    })).status).toBe(201);
+    expect((await json(desk, auth, "POST", `/api/tasks/${queuedLegacy}/start`, {})).status).toBe(200);
+    expect(desk.store.tasks.getTask(queuedLegacy)?.workflow_state).toBe("waiting_dependencies");
+    desk.store.tasks.updateTask(queuedLegacy, { status: "done", updated_at: desk.store.tasks.getTask(queuedLegacy)!.updated_at });
+    expect((await json(desk, auth, "PATCH", `/api/tasks/${upstream}`, { status: "awaiting_review" })).status).toBe(200);
+    expect((await json(desk, auth, "POST", `/api/tasks/${upstream}/accept`, {})).status).toBe(200);
+    expect(desk.store.tasks.getTask(queuedLegacy)).toMatchObject({ status: "backlog", workflow_state: "waiting_slot", current_run_id: null });
     const holderToken = bindRunToken(desk.store, desk.store.tasks.getTask(holder)!.current_run_id!);
     expect((await agent(desk, holderToken, "POST", `/api/agent/v1/tasks/${holder}/deliver`, { summary: "让出槽位" })).status).toBe(200);
-    expect(desk.store.tasks.getTask(moved)).toMatchObject({ status: "in_progress", workflow_state: "running", project_id: full });
-    expect(desk.store.runs.listStageRuns(moved)).toMatchObject([{ id: oldRun, status: "canceled" }, { attempt: 2, status: "running" }]);
+    expect(desk.store.tasks.getTask(queuedLegacy)).toMatchObject({ status: "in_progress", workflow_state: "running", project_id: full });
+    expect(desk.store.runs.listStageRuns(queuedLegacy)).toMatchObject([{ attempt: 1, status: "running" }]);
   });
 
   it("keeps a human block when a full project queues the task until a person clears it", async () => {
@@ -1600,21 +1610,23 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     const desk = await boot(session);
     const auth = await login(desk.app, desk.passphrase);
     const connectionId = await connect(desk, auth);
-    const openProject = await makeProject(desk, auth, "不限并发", connectionId, 0);
+    const sourceProject = await makeProject(desk, auth, "来源项目", connectionId, 1);
     const fullProject = await makeProject(desk, auth, "只留一个槽", connectionId, 1);
     const templateId = await makeTemplate(desk, auth, [stage("归档", "agent_auto", 0)]);
+    const sourceHolder = await makeTask(desk, auth, sourceProject, "来源占槽", templateId);
     const holder = await makeTask(desk, auth, fullProject, "占槽", templateId);
+    expect((await json(desk, auth, "POST", `/api/tasks/${sourceHolder}/start`, {})).status).toBe(200);
     expect((await json(desk, auth, "POST", `/api/tasks/${holder}/start`, {})).status).toBe(200);
     const holderRun = desk.store.tasks.getTask(holder)?.current_run_id ?? "";
     expect(desk.store.tasks.getTask(holder)?.workflow_state).toBe("running");
 
-    const taskId = await makeTask(desk, auth, openProject, "换项目仍受阻", templateId);
+    const taskId = await makeTask(desk, auth, sourceProject, "换项目仍受阻", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
-    const startedRun = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
+    expect(desk.store.tasks.getTask(taskId)?.workflow_state).toBe("waiting_slot");
     const stageId = desk.store.workflow.listTaskStages(taskId)[0]!.id;
     const marked = await json(desk, auth, "PATCH", `/api/tasks/${taskId}`, { status: "blocked" });
     expect(marked.status).toBe(200);
-    expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "blocked", workflow_state: "running", current_run_id: startedRun });
+    expect(desk.store.tasks.getTask(taskId)).toMatchObject({ status: "blocked", workflow_state: "waiting_slot", current_run_id: null });
 
     const moved = await json(desk, auth, "PATCH", `/api/tasks/${taskId}`, { projectId: fullProject, keepBoundWorkflow: true });
     expect(moved.status).toBe(200);
@@ -1624,7 +1636,6 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
       project_id: fullProject,
       current_run_id: null,
     });
-    expect(desk.store.runs.getStageRun(startedRun)?.status).toBe("canceled");
     expect(desk.store.collaboration.listActivity(taskId).some((row) => row.kind === "human_unblocked" || row.kind === "accepted")).toBe(false);
     expect(await inboxHas(desk, auth, taskId, "blocked")).toBe(true);
     expect(await inboxHas(desk, auth, taskId, "awaiting_review")).toBe(false);
@@ -1634,7 +1645,6 @@ describe("workflow auto-completes when the last non-human stage finishes", () =>
     expect(desk.store.tasks.getTask(holder)).toMatchObject({ status: "done", workflow_state: "completed" });
     const resumedRun = desk.store.tasks.getTask(taskId)?.current_run_id ?? "";
     expect(resumedRun).not.toBe("");
-    expect(resumedRun).not.toBe(startedRun);
     expect(desk.store.tasks.getTask(taskId)).toMatchObject({
       status: "blocked",
       workflow_state: "running",
@@ -1987,7 +1997,7 @@ async function expectBlockedDependentDoesNotStopTheBatch(mode: "enter" | "timer"
     updated_at: clock.toISOString(),
   });
   expect(desk.store.tasks.getTask(queued)?.workflow_state).toBe("waiting_slot");
-  expect(desk.store.runs.countRunningTasks(project)).toBe(0);
+  expect(activeRunningTaskCount(desk.store, project)).toBe(0);
 
   const blockedId = await makeTemplate(desk, auth, [stage("受阻到期", "delay", 0, { waitUntil: "2020-01-01T00:00:00.000Z" })]);
   const healthyId = await makeTemplate(desk, auth, [stage("健康人工", "human_only", 0)]);
@@ -2042,7 +2052,7 @@ async function expectBlockedDependentDoesNotStopTheBatch(mode: "enter" | "timer"
     await until(async () => desk.store.tasks.getTask(queued)?.workflow_state === "running");
     expect(desk.store.tasks.getTask(healthy)).toMatchObject({ status: "awaiting_review", workflow_state: "waiting_human" });
     expect(desk.store.tasks.getTask(healthy)?.workflow_state).not.toBe("waiting_dependencies");
-    expect(desk.store.runs.countRunningTasks(project)).toBe(1);
+    expect(activeRunningTaskCount(desk.store, project)).toBe(1);
     expect(errors.some((line) => line.includes("409") && line.includes("workflow_blocked"))).toBe(true);
 
     const delayRun = desk.store.tasks.getTask(blocked)?.current_run_id ?? "";
@@ -2102,7 +2112,7 @@ async function expectBlockedDependentDoesNotStopRecovery(): Promise<void> {
     updated_at: now,
   });
   expect(desk.store.tasks.getTask(queued)?.workflow_state).toBe("waiting_slot");
-  expect(desk.store.runs.countRunningTasks(project)).toBe(0);
+  expect(activeRunningTaskCount(desk.store, project)).toBe(0);
 
   const blockedId = await makeTemplate(desk, auth, [stage("受阻到期", "delay", 0, { waitUntil: "2020-01-01T00:00:00.000Z" })]);
   const healthyId = await makeTemplate(desk, auth, [stage("健康人工", "human_only", 0)]);
@@ -2156,7 +2166,7 @@ async function expectBlockedDependentDoesNotStopRecovery(): Promise<void> {
     expect(reopened.store.tasks.getTask(healthy)?.workflow_state).not.toBe("waiting_dependencies");
     expect(reopened.store.tasks.getTask(queued)?.workflow_state).toBe("running");
     expect(reopened.store.tasks.getTask(queued)?.workflow_state).not.toBe("waiting_slot");
-    expect(reopened.store.runs.countRunningTasks(project)).toBe(1);
+    expect(activeRunningTaskCount(reopened.store, project)).toBe(1);
     expect(errors.some((line) => line.includes("409") && line.includes("workflow_blocked"))).toBe(true);
 
     const delayRun = reopened.store.tasks.getTask(blocked)?.current_run_id ?? "";
@@ -2220,11 +2230,12 @@ async function makeProject(
 ): Promise<string> {
   const response = await json(desk, auth, "POST", "/api/projects", {
     name,
-    ...(connectionId ? { defaultConnectionId: connectionId, defaultCwd: "/work/app" } : {}),
-    maxConcurrency,
+    ...(connectionId ? { defaultConnectionId: connectionId, defaultCwd: "/work/app" } : {})
   });
   expect(response.status).toBe(201);
-  return ((await response.json()) as { project: { id: string } }).project.id;
+  const projectId = ((await response.json()) as { project: { id: string } }).project.id;
+  if (maxConcurrency > 0) setProjectConcurrencyPool(desk.store, projectId, maxConcurrency);
+  return projectId;
 }
 
 async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: unknown[], maxRejects = 3): Promise<string> {

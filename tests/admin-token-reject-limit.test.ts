@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { OpenedFolio } from "../server/open.js";
 import { openFolio } from "../server/open.js";
 import { UNRECONCILED_SPAWN_KIND } from "../server/domain/workflow/rules.js";
-import { FakeSession, catalogConnectionFor, cleanup, fixturePassphrase, login } from "./helpers.js";
+import { FakeSession, catalogConnectionFor, cleanup, fixturePassphrase, login, setProjectConcurrencyPool, upsertResourcePool } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -26,17 +26,15 @@ describe("admin token regular reject hard limit", () => {
     const auth = await login(desk.app, desk.passphrase);
     const connectionId = await connect(desk, auth, "本机", true);
     const projectId = await makeProject(desk, auth, "上限项目", connectionId, 1);
+    const sharedLane = upsertResourcePool(desk.store, { name: "shared-lane", scope: "per_project", capacity: 1, release: "stage" });
     const templateId = await makeTemplate(desk, auth, [
-      agentStage("开发", 0, { concurrencyKey: "shared-lane" }),
+      agentStage("开发", 0, { resourceClaims: [{ poolId: sharedLane.id, cost: 1 }] }),
       agentStage("审查", 1, { defaultRejectPosition: 0 }),
     ], 3);
     const taskId = await makeTask(desk, auth, projectId, "主任务", templateId);
     const queuedTaskId = await makeTask(desk, auth, projectId, "排队任务", templateId);
     expect((await humanJson(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     await desk.bridge.drain();
-    // Fill wait queue behind taskId
-    expect((await humanJson(desk, auth, "POST", `/api/tasks/${queuedTaskId}/start`, {})).status).toBe(200);
-    expect(desk.store.tasks.getTask(queuedTaskId)?.workflow_state).toBe("waiting_slot");
 
     const admin = await issueAdmin(desk, auth, "full-admin");
     const stages = () => desk.store.workflow.listTaskStages(taskId);
@@ -68,6 +66,10 @@ describe("admin token regular reject hard limit", () => {
     const devRun6 = desk.store.tasks.getTask(taskId)!.current_run_id!;
     await desk.engine.deliverStage(taskId, devRun6, { kind: "agent", name: "开发 #2", stageRunId: devRun6 }, { summary: "done again" });
     await desk.bridge.drain();
+
+    // Fill wait queue behind taskId before hitting the reject hard limit.
+    expect((await humanJson(desk, auth, "POST", `/api/tasks/${queuedTaskId}/start`, {})).status).toBe(200);
+    expect(desk.store.tasks.getTask(queuedTaskId)?.workflow_state).toBe("waiting_slot");
 
     const parkedRunId = desk.store.tasks.getTask(taskId)!.current_run_id!;
     const stageToken6 = lastTaskToken(session, taskId);
@@ -172,15 +174,16 @@ describe("admin token regular reject hard limit", () => {
     expect(desk.store.runs.getStageRun(parkedRunId)).toMatchObject({ status: "rejected", auto_reject_parked: 0 });
   });
 
-  it("parks awaiting_delivery and preserves manual board blocked status, releasing explicit concurrencyKey bucket", async () => {
+  it("parks awaiting_delivery and preserves manual board blocked status, releasing stage-release resource pool", async () => {
     const session = new FakeSession();
     session.holdWaits = true;
     const desk = await boot(session);
     const auth = await login(desk.app, desk.passphrase);
     const connectionId = await connect(desk, auth, "本机", true);
     const projectId = await makeProject(desk, auth, "受阻", connectionId, 0);
+    const gpuPool = upsertResourcePool(desk.store, { name: "gpu-box", scope: "per_project", capacity: 1, release: "stage" });
     const templateId = await makeTemplate(desk, auth, [
-      agentStage("实现", 0, { concurrencyKey: "gpu-box" }),
+      agentStage("实现", 0, { resourceClaims: [{ poolId: gpuPool.id, cost: 1 }] }),
     ], 1);
     const taskId = await makeTask(desk, auth, projectId, "任务A", templateId);
     const waiterId = await makeTask(desk, auth, projectId, "任务B", templateId);
@@ -671,10 +674,11 @@ async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: stri
     summary: "",
     defaultConnectionId: connectionId,
     defaultCwd: "/work/repo",
-    maxConcurrency,
   });
   expect(res.status).toBe(201);
-  return ((await res.json()) as { project: { id: string } }).project.id;
+  const projectId = ((await res.json()) as { project: { id: string } }).project.id;
+  if (maxConcurrency > 0) setProjectConcurrencyPool(desk.store, projectId, maxConcurrency);
+  return projectId;
 }
 
 async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: Array<Record<string, unknown>>, maxRejects: number): Promise<string> {

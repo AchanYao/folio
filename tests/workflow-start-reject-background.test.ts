@@ -8,7 +8,7 @@ import { openFolio } from "../server/open.js";
 import { Rejections, type RejectionsDeps } from "../server/domain/workflow/rejections.js";
 import { Scheduling, type SchedulingDeps } from "../server/domain/workflow/scheduling.js";
 import type { StageMaterial } from "../server/domain/workflow/rules.js";
-import { fixturePassphrase, authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { fixturePassphrase, authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, login, setProjectConcurrencyPool } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -50,11 +50,12 @@ async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: stri
   const response = await json(desk, auth, "POST", "/api/projects", {
     name: `项目-${Math.random()}`,
     defaultConnectionId: connectionId,
-    defaultCwd: "/work/app",
-    maxConcurrency,
+    defaultCwd: "/work/app"
   });
   expect(response.status).toBe(201);
-  return ((await response.json()) as { project: { id: string } }).project.id;
+  const projectId = ((await response.json()) as { project: { id: string } }).project.id;
+  if (maxConcurrency > 0) setProjectConcurrencyPool(desk.store, projectId, maxConcurrency);
+  return projectId;
 }
 
 type StageInput = {

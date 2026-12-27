@@ -78,7 +78,7 @@ function defaultProject(overrides: Partial<ProjectDto> = {}): ProjectDto {
     id: "prj_default", name: "Inbox", summary: "", isDefault: true, defaultTemplateId: null,
     defaultConnectionId: null, defaultCwd: "/work/default", defaultModelCandidates: [], defaultPromptTemplate: "",
     archivedAt: null,
-    maxConcurrency: 0, worktreeBase: null, worktreeEnabled: true, version: 0, createdAt: date, updatedAt: date,
+    worktreeBase: null, worktreeEnabled: true, version: 0, createdAt: date, updatedAt: date,
     counts: Object.fromEntries(TASK_STATUSES.map((status) => [status, 0])) as ProjectDto["counts"],
     ...overrides,
   };

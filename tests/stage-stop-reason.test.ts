@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { OpenedFolio } from "../server/open.js";
 import { openFolio } from "../server/open.js";
 import { SHARE_HEADER } from "../shared/share-link.js";
-import { authed, catalogConnectionFor, cleanup, FakeSession, fixturePassphrase, login } from "./helpers.js";
+import { authed, catalogConnectionFor, cleanup, FakeSession, fixturePassphrase, login, setProjectConcurrencyPool } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -396,10 +396,12 @@ async function connect(desk: OpenedFolio, auth: { cookie: string; csrf: string }
 
 async function makeProject(desk: OpenedFolio, auth: { cookie: string; csrf: string }, name: string, connectionId: string): Promise<string> {
   const response = await json(desk, auth, "POST", "/api/projects", {
-    name, defaultConnectionId: connectionId, defaultCwd: "/work/app", maxConcurrency: 1,
+    name, defaultConnectionId: connectionId, defaultCwd: "/work/app",
   });
   expect(response.status).toBe(201);
-  return ((await response.json()) as { project: { id: string } }).project.id;
+  const projectId = ((await response.json()) as { project: { id: string } }).project.id;
+  setProjectConcurrencyPool(desk.store, projectId, 1);
+  return projectId;
 }
 
 async function makeTemplate(desk: OpenedFolio, auth: { cookie: string; csrf: string }, stages: StageDraft[]): Promise<string> {

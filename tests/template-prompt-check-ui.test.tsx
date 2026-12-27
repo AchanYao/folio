@@ -38,8 +38,8 @@ function makeStage(id: string, templateId: string, position: number, name: strin
     allowAgentEditTask: false,
     allowAgentSpawnTasks: false,
     allowAgentEditFutureStages: false,
-    maxConcurrency: null,
-    concurrencyKey: null,
+    hostWeight: null,
+    resourceClaims: [],
     createdAt: "",
     updatedAt: "",
   };
