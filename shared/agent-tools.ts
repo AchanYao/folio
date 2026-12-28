@@ -42,6 +42,7 @@ export const ADMIN_TOOLS = [
   "reject_stage",
   "reset_reject_count",
   "link_tasks",
+  "unlink_tasks",
   "list_connections",
   "ingest_external_event",
   "list_external_events",

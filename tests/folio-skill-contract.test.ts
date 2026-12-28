@@ -79,6 +79,7 @@ const REQUIRED_DOCUMENTED_TOOLS = [
   "reject_stage",
   "submit_review_brief",
   "wait_for_task_events",
+  "unlink_tasks",
   "subscribe_task",
   "list_task_subscriptions",
   "unsubscribe_task",
@@ -844,6 +845,48 @@ describe("Folio Skill contract", () => {
 
     expect(validateGuidePackage(files, liveCatalogs)).toEqual([]);
     expect(missingRoutes(files, liveFixture)).toEqual([]);
+  });
+
+  it("discovers, inspects, deletes, and re-reads a single link through the installed-style CLI", async () => {
+    const f = useFixture(await createLiveFixture());
+    const token = secretFrom(await (await human(f.desk, f.auth, "POST", "/api/tokens", {
+      name: "Link operator", permissions: ["tasks:read", "tasks:write"],
+    })).json());
+    const list = await runFolio(f, token, ["tool", "list"]);
+    expect(list.code, list.stderr).toBe(0);
+    expect(list.stdout.toString("utf8")).toMatch(/^unlink_tasks\t/m);
+
+    const info = await runFolio(f, token, ["tool", "info", "unlink_tasks"]);
+    expect(info.code, info.stderr).toBe(0);
+    const schema = JSON.parse(info.stdout.toString("utf8").split("Input Schema:\n")[1]!);
+    expect(schema.type).toBe("object");
+    expect(Object.keys(schema.properties).sort()).toEqual(["linkId", "taskId"]);
+    expect(schema.required).toEqual(["taskId", "linkId"]);
+    expect(schema.properties).toMatchObject({ taskId: { type: "string" }, linkId: { type: "string" } });
+
+    async function context(taskId: string) {
+      const readback = await runFolio(f, token, ["tool", "call", "get_task_context"], { stdin: JSON.stringify({ taskId }) });
+      expect(readback.code, readback.stderr).toBe(0);
+      return JSON.parse(readback.stdout.toString("utf8")) as {
+        task: { id: string };
+        links: Array<{ id: string; sourceTaskId: string; targetTaskId: string; relation: string }>;
+      };
+    }
+
+    const targetBefore = await context(f.linkedTaskId);
+    expect(targetBefore.links).toEqual([expect.objectContaining({
+      id: expect.any(String), sourceTaskId: f.taskId, targetTaskId: f.linkedTaskId, relation: "relates_to",
+    })]);
+    const stdin = JSON.stringify({ taskId: f.linkedTaskId, linkId: targetBefore.links[0]!.id });
+    const unlink = await runFolio(f, token, ["tool", "call", "unlink_tasks"], { stdin, env: pairedStageEnv(f) });
+    expect(unlink.code, unlink.stderr).toBe(0);
+    expect(JSON.parse(unlink.stdout.toString("utf8"))).toEqual({ ok: true });
+
+    for (const taskId of [f.taskId, f.linkedTaskId]) {
+      const after = await context(taskId);
+      expect(after.task.id).toBe(taskId);
+      expect(after.links).toEqual([]);
+    }
   });
 
   it("replays an equivalently formatted first-read example", async () => {

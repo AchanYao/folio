@@ -28,6 +28,7 @@ Apply the first matching rule:
 - **Assigned Folio stage:** execute that stage directly (see below) instead of creating a task or spawning another stage agent.
 - **Explicit bypass** (e.g., “直接改，不建任务”), pure questions/brainstorming, or live Skill maintenance: skip Folio.
 - **Unclear target repo or root cause:** run read-only diagnosis first, then apply these rules before editing code or creating a worktree.
+- **Explicit request to remove one task link:** follow “Remove one task link” in the [capabilities reference](references/capabilities.md), not the follow-up comment route below. Delete only after verifying the exact authorized link; restoring it cannot recall work already dispatched.
 - **Follow-up on an existing task:** call `add_comment` on that task, report the task ID, and stop.
 - **Retroactive catch-up (“补个 Folio 单”):** call `create_task(autoStart: false)` and `add_comment` with branch, commit, worktree path, and session ID; report the `idle` task ID. Attach a session only when separately authorized.
 - **Matching project with workflow or direct-run env** (`list_projects` shows `defaultTemplateId`, explicit template, or `defaultConnectionId` + `defaultCwd`; `get_dispatch_context` exposes `hasDirectRunEnv: true`): create the task there, report task ID and observed state, and stop.

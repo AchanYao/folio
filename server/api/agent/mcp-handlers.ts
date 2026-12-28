@@ -5,6 +5,7 @@ import {
   createProject,
   createTaskAndMaybeStart,
   createTemplate,
+  deleteLink,
   deleteTemplate,
   patchTaskForActor,
   rejectTaskStage,
@@ -412,6 +413,10 @@ export async function callTool(
   if (name === "link_tasks") {
     const row = await createLink(opts, actor, taskIdOf(actor, args), args);
     return { link: presentTaskLink(opts.store, row, row.source_task_id) };
+  }
+  if (name === "unlink_tasks") {
+    await deleteLink(opts, taskIdOf(actor, args), requiredText(args.linkId, "linkId"));
+    return { ok: true };
   }
   if (name === "list_connections") {
     return { connections: presentAgentConnections(opts.bridge, opts.store, parseConnectionListQuery(args, "mcp")) };

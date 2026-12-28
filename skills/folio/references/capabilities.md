@@ -46,6 +46,7 @@ start_workflow
 submit_review_brief
 submit_setup_proposal
 subscribe_task
+unlink_tasks
 unsubscribe_task
 update_comment_status
 update_dispatch_config
@@ -79,7 +80,7 @@ wait_for_task_events
 - **4 run guards:** `patch_task_workflow`, `reject_stage`, `wait_for_task_events`, and `dispatch_task` require a non-empty string `expectedRunId` when `taskId` is defaulted from headers; otherwise the call is rejected with `400 bad_field` instead of guessing the current run.
 - **`deliver_stage` / `submit_review_brief` active reused run:** on a defaulted call with `stageRunId` omitted, Folio normalizes confirmed same-session reuse and verifies the resolved run against the current run, including at commit time. A stale run returns `409 not_current` (message key `workflow.run_not_current`). On this path an explicit `stageRunId` must be a non-empty string belonging to the task; blank, `null`, or non-string returns `400 bad_field` (message key `agent.stage_run_id_required`).
 - **Explicit IDs bypass task defaulting:** on client tools that require a task, an explicit valid `taskId` takes precedence even when unrelated to source headers. Blank, `null`, or non-string IDs return `400 bad_field`; this rule is not the optional-filter behavior below. Explicit-task `deliver_stage` and `submit_review_brief` can select the current run if `stageRunId` is omitted; pass the verified `stageRunId` of the intended run to avoid acting on a newer run after a send-back or restart.
-- **17 tools always need explicit `taskId`:** `add_comment`, `add_evidence`, `submit_setup_proposal`, `spawn_child_tasks`, `add_artifact`, `update_task` (admin path; narrow stage-token path unchanged), `close_task`, `start_workflow`, `attach_session`, `approve_stage`, `reset_reject_count`, `link_tasks`, `preview_task_template_migration`, `migrate_task_template`, `cancel_stage_wait`, `subscribe_task`, `unsubscribe_task`. Omitting `taskId` under stage headers returns `400 bad_field` without writing.
+- **18 tools always need explicit `taskId`:** `add_comment`, `add_evidence`, `submit_setup_proposal`, `spawn_child_tasks`, `add_artifact`, `update_task` (admin path; narrow stage-token path unchanged), `close_task`, `start_workflow`, `attach_session`, `approve_stage`, `reset_reject_count`, `link_tasks`, `unlink_tasks`, `preview_task_template_migration`, `migrate_task_template`, `cancel_stage_wait`, `subscribe_task`, `unsubscribe_task`. Omitting `taskId` under stage headers returns `400 bad_field` without writing.
 - **2 global optional-filter queries never default:** `list_task_events` and `list_model_switch_events` can query across tasks when `taskId` is omitted, blank, or `null`, even with valid paired headers. Pass a valid explicit `taskId` when you intend to limit the query to that task.
 - **Cross-task comment/evidence attribution:** same-task same-stage `desk_` `add_comment`/`add_evidence` calls automatically record the calling run and default `scope: "stage"` comments to that stage. Cross-task calls (context task differs from target `taskId`) and same-task cross-stage `scope: "stage"` comments return `400 bad_field` unless `stageRunId` is explicit (`null` for unattributed, or a valid target-task run ID); `scope: "stage"` with `stageRunId: null` also requires `scopeStageId`. External callers without stage context stay unattributed; stage tokens ignore headers and return `403` on mismatches.
 
@@ -90,6 +91,18 @@ wait_for_task_events
 - **Links and children:** `link_tasks` supports `blocks` (optional `unlockStageId`), `parent_of`, `relates_to`; cycles return `400 link_cycle`. `spawn_child_tasks` creates 1–20 same-project children with `parent_of`, optional `blocks` when `waitForCompletion` (default true; rejected on the last stage), and `autoStart`. Cross-project children: create unstarted, link `blocks`, then `start_workflow`.
 - **Queues and resource pools:** tasks waiting on project concurrency slots or resource-pool capacity enter `waiting_slot`; drain order follows `schedulingPolicy` (`continue_current` resumes active tasks within the same wait batch first; `earlier_first` serves earlier submissions first). Stage waits release their concurrency slot rather than holding the queue. `get_scheduling_settings`/`update_scheduling_settings` require `version` for updates.
 - **Timeout and send-back limits:** `get_timeout_settings`/`update_timeout_settings` manage the site timeout fallback (`version` required; retired triage fields rejected). Timeouts appear in the inbox and do not cancel/restart/approve runs. Send-back guidance starts at `maxRejects` (1–20, default 3); hard limit is twice that; further regular rejects return `409 auto_reject_limit`. `reset_reject_count` resets without resuming; completion clears the count.
+
+### Remove one task link
+
+1. Run `folio tool list` and `folio tool info unlink_tasks`. Only a `desk_` client with `tasks:write` can list and call the tool; a stage token cannot. Permission does not authorize deleting a particular link.
+2. With `tasks:read`, call `get_task_context` for either endpoint with an explicit task ID. Check both endpoints, direction, relation, and any unlock stage. Use the selected `links[].id`, not the other task ID. If replacing a prerequisite, first create and verify the new blocking link.
+3. Pass the verified link ID and either endpoint's task ID. Neither ID may be omitted or blank:
+
+   ```bash
+   printf '%s' '{"taskId":"<endpoint-task-id>","linkId":"<link-id>"}' | folio tool call unlink_tasks
+   ```
+
+4. Re-read both tasks to verify only the selected link disappeared. On an unknown outcome, re-read before retrying. A missing or unrelated task, unknown link, or repeat deletion returns `404 not_found`. `{ "ok": true }` confirms removal, not remote startup. Closing a prerequisite without satisfying its unlock condition does not remove its block. Deleting a block may let the downstream task proceed or queue if no blocks remain. Removing `relates_to` or `parent_of` does not unblock work.
 
 ## 4. Stage waits, event semantics, and cancellation
 

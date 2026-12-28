@@ -225,6 +225,7 @@ const FORBIDDEN_OTHER_TOOLS = [
   "approve_stage",
   "reset_reject_count",
   "link_tasks",
+  "unlink_tasks",
   "preview_task_template_migration",
   "migrate_task_template",
   "cancel_stage_wait",
@@ -476,7 +477,7 @@ describe("MCP stage context default taskId and anti-cross-task boundaries", () =
     expect(pausedDeliver.parsed).toMatchObject({ status: 409, code: "not_current" });
   });
 
-  it("rejects omitted taskId on all 15 forbidden tools under stage headers and leaves global filters unfiltered", async () => {
+  it("rejects omitted taskId on explicit-only tools under stage headers and leaves global filters unfiltered", async () => {
     const f = await createFixture();
     const a = await createTaskWithStages(f, "任务A", [agentStage("阶段1", 0)]);
     const b = await createTaskWithStages(f, "任务B", [agentStage("阶段1", 0)]);

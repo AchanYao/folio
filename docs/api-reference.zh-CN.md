@@ -39,7 +39,7 @@
 | 初始化提案（`SETUP_TOOLS`） | `get_setup_context`、`list_setup_history`、`read_setup_history_session`、`submit_setup_proposal` |
 | 任务分发（`DISPATCH_TOOLS`） | `get_dispatch_context`、`dispatch_task` |
 | 会话订阅（`SESSION_WATCH_TOOLS`） | `subscribe_task`、`list_task_subscriptions`、`unsubscribe_task`（仅限持有 `session_watches:write` 的 `desk_` 令牌） |
-| 管理工具（`ADMIN_TOOLS`） | `get_inbox`、`list_projects`、`create_project`、`update_project`、`get_scheduling_settings`、`update_scheduling_settings`、`list_templates`、`create_template`、`update_template`、`delete_template`、`list_tasks`、`create_task`、`update_task`、`close_task`、`start_workflow`、`attach_session`、`patch_task_workflow`、`approve_stage`、`reject_stage`、`reset_reject_count`、`link_tasks`、`list_connections`、`ingest_external_event`、`list_external_events`、`list_schedules`、`preview_task_template_migration`、`migrate_task_template`、`get_model_switch_config`、`update_model_switch_config`、`test_model_switch`、`list_model_switch_events`、`list_task_events`、`cancel_stage_wait`、`create_setup_task`、`get_dispatch_config`、`update_dispatch_config`、`list_task_types`、`create_task_type`、`update_task_type`、`get_project_metrics`、`list_roles`、`get_role`、`create_role`、`update_role`、`delete_role` |
+| 管理工具（`ADMIN_TOOLS`） | `get_inbox`、`list_projects`、`create_project`、`update_project`、`get_scheduling_settings`、`update_scheduling_settings`、`list_templates`、`create_template`、`update_template`、`delete_template`、`list_tasks`、`create_task`、`update_task`、`close_task`、`start_workflow`、`attach_session`、`patch_task_workflow`、`approve_stage`、`reject_stage`、`reset_reject_count`、`link_tasks`、`unlink_tasks`、`list_connections`、`ingest_external_event`、`list_external_events`、`list_schedules`、`preview_task_template_migration`、`migrate_task_template`、`get_model_switch_config`、`update_model_switch_config`、`test_model_switch`、`list_model_switch_events`、`list_task_events`、`cancel_stage_wait`、`create_setup_task`、`get_dispatch_config`、`update_dispatch_config`、`list_task_types`、`create_task_type`、`update_task_type`、`get_project_metrics`、`list_roles`、`get_role`、`create_role`、`update_role`、`delete_role` |
 
 ### stdio MCP 适配器
 
@@ -110,7 +110,7 @@ printf '{"taskId":"tsk_...","body":"..."}' | folio tool call add_comment
 - **16 个白名单工具允许省略 `taskId`**（须携带指向同一真实任务的成对 `x-folio-task-id` + `x-folio-stage-run-id` HTTP 请求头；请求体 `sourceTaskId`/`sourceStageRunId` 不可替代请求头，若同时传入须一致）：
   - **9 个只读阶段工具：** `get_task_context`、`get_task_comments`、`get_stage_runs`、`get_linked_task`（`linkedTaskId` 仍必填）、`get_review_brief`、`get_setup_context`、`list_setup_history`、`read_setup_history_session`、`get_dispatch_context`。
   - **7 个强锚点阶段写工具：** `update_comment_status`、`wait_for_task_events`、`dispatch_task`、`reject_stage`、`patch_task_workflow`（以上 4 个 `expectedRunId` 锚定工具在省略 `taskId` 时均须传非空字符串 `expectedRunId`）、`deliver_stage`、`submit_review_brief`（回退且省略 `stageRunId` 时按已确认同会话复用归一化并在事务内核验等于 `current_run_id`，旧阶段会话返回 `409`；显式传 `null`/空白/非字符串 `stageRunId` 返回 `400 bad_field`）。
-- **17 个禁回退工具始终必须显式传入 `taskId`**（带阶段头省略时返回 `400 bad_field` 且零写入）：`add_comment`、`add_evidence`（跨任务写入同时须显式传 `stageRunId: null` 或目标运行）、`submit_setup_proposal`、`spawn_child_tasks`、`add_artifact`、`update_task`（`folio_run_` 窄写路径不变）、`close_task`、`start_workflow`、`attach_session`、`approve_stage`、`reset_reject_count`、`link_tasks`、`preview_task_template_migration`、`migrate_task_template`、`cancel_stage_wait`、`subscribe_task`、`unsubscribe_task`。
+- **18 个禁回退工具始终必须显式传入 `taskId`**（带阶段头省略时返回 `400 bad_field` 且零写入）：`add_comment`、`add_evidence`（跨任务写入同时须显式传 `stageRunId: null` 或目标运行）、`submit_setup_proposal`、`spawn_child_tasks`、`add_artifact`、`update_task`（`folio_run_` 窄写路径不变）、`close_task`、`start_workflow`、`attach_session`、`approve_stage`、`reset_reject_count`、`link_tasks`、`unlink_tasks`、`preview_task_template_migration`、`migrate_task_template`、`cancel_stage_wait`、`subscribe_task`、`unsubscribe_task`。
 - **2 个全局可选过滤查询**（`list_task_events`、`list_model_switch_events`）永不补齐 `taskId`，省略继续查询全部任务。
 - 显式 `taskId` 始终优先（显式传 `""`/纯空白/`null`/非字符串返回 `400 bad_field`）；残缺/伪造/跨单/头体冲突上下文返回 `400 bad_field` 且不泄露跨任务存在性；非对象 `params.arguments` 返回 `400 bad_field`；无头外部调用维持 `taskId cannot be empty.`。
 
@@ -120,6 +120,21 @@ printf '{"taskId":"tsk_...","body":"..."}' | folio tool call add_comment
 - 跨任务调用（上下文任务与目标 `taskId` 不同）或同任务跨阶段评论（`scope: "stage"` 指向其他阶段）若未显式传入 `stageRunId` 会返回 `400 bad_field`（传 `null` 表示不归属，或传目标任务合法 `stageRunId`；`scope: "stage"` 且 `stageRunId: null` 时须同时显式传 `scopeStageId`）。
 - 未携带阶段上下文头或 `sourceTaskId` / `sourceStageRunId` 的外部调用保持不归属（`stageRunId: null`）。阶段令牌（`folio_run_`）始终忽略上下文头，显式传不匹配的 `stageRunId`、`sourceStageRunId` 或 `sourceTaskId` 返回 `403 forbidden`。
 - **自动探测分发来源宿主机软亲和：** 当默认任务分发处于自动探测模式（未显式设置 `dispatch.config.connectionId`、未在 `modelCandidates` 中绑定宿主机且 `prj_folio_task` 未设 `defaultConnectionId`）时，`POST /api/agent/v1/tasks`（`autoStart: true` 且非 `attachSession`）、`POST /api/agent/v1/tasks/:id/start`、MCP `create_task` 与 `start_workflow` 接受可选的纯请求期请求头 `x-folio-source-server-id`（Paseo 守护进程 `serverId`，优先判定）和 `x-folio-source-agent-id`（Paseo 会话 ID；非 `folio_run_` 令牌下 `folio tool call` 与 stdio MCP 会自动从 `PASEO_AGENT_ID` 透传；空串、超 200 字符或含控制字符的值会被忽略）。当来源宿主机在线、唯一匹配且同时具备安全非 Git 目录（必要时自动创建 `~/.folio/tasks`）与可用模型时，第 0 阶段分发优先落位该宿主机；否则静默回退到现有默认选择规则，绝不阻断建单或启动。人类 Web API、外部事件、`attachSession`、初始化任务及分发完成后的后续业务阶段不受影响。
+
+### 删除单条任务关联
+
+`unlink_tasks` 仅限获授权且持有 `tasks:write` 的 `desk_` 客户端。阶段令牌和无该权限的客户端不能发现或调用此工具。即使带成对阶段头，`taskId` 和 `linkId` 也必须显式填写为非空字符串。
+
+1. 运行 `folio tool list` 和 `folio tool info unlink_tasks`。用 `tasks:read` 权限调用 `get_task_context` 查询任一端，找到准确的 `links[].id`（不是对端任务编号），核对两端、方向、关系和解锁阶段（如有）。
+2. 替换前序时，先建立并确认新阻塞已生效。只删除获授权的这一条关联，`taskId` 可填任一端：
+
+   ```bash
+   printf '%s' '{"taskId":"<endpoint-task-id>","linkId":"<link-id>"}' | folio tool call unlink_tasks
+   ```
+
+3. 回读两端，确认仅指定关联消失；结果未知时先回读，再判断是否重试。`{ "ok": true }` 表示删除成功，不代表远端代理已启动。删除 `blocks` 会清除对应收件箱提示（如有）并重算下游：还有阻塞就继续等待，否则按原规则推进或排队。上游未满足解锁条件就关闭，不会解除阻塞；删除 `relates_to` 或 `parent_of` 不会放行下游。补回关联不能撤回已发出的工作。
+
+缺失或非法参数返回 `400 bad_field`。任务不存在或与关联无关、关联不存在或重复删除均返回 `404 not_found`，不改数据。
 
 ## 宿主机 MCP 注入、系统提示词与上下文预算
 

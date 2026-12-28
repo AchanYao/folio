@@ -467,6 +467,10 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     relation: field("string", "Relation: relates_to, blocks, or parent_of"),
     unlockStageId: field("string", "Unlock stage ID"),
   }, ["taskId", "targetTaskId", "relation"]),
+  unlink_tasks: schema("Delete one task link without deleting either task. Deleting a blocker may let the downstream task proceed. Requires a client token with tasks:write.", {
+    taskId: field("string", "ID of either task on the link; always pass it explicitly"),
+    linkId: field("string", "Link ID from get_task_context links[].id, not the other task's ID"),
+  }, ["taskId", "linkId"]),
   list_connections: schema("List Paseo host connections without passwords. Admin only.", {
     connectionId: field("string", "Filter to a single host connection ID (optional). Returns an empty list when not found."),
     summary: field("boolean", "Return compact host and agent summaries with agentCounts, omitting URLs, systemPrompt, and retry details. Defaults to false."),

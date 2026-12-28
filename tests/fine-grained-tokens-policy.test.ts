@@ -82,7 +82,7 @@ describe("fine-grained tokens: policy bijection, default-deny, and introspection
 
     const mcpToolNames = [...STAGE_TOOLS, "spawn_child_tasks", ...SETUP_TOOLS, ...DISPATCH_TOOLS, ...SESSION_WATCH_TOOLS, ...ADMIN_TOOLS].sort();
     expect(Object.keys(AGENT_MCP_TOOL_POLICIES).sort()).toEqual(mcpToolNames);
-    expect(mcpToolNames).toHaveLength(74);
+    expect(mcpToolNames).toHaveLength(75);
 
     const fullActor = {
       kind: "agent" as const,

@@ -232,7 +232,7 @@ export const AGENT_MCP_TOOL_POLICIES: Readonly<Record<string, McpToolPermissionP
   list_task_subscriptions: all("session_watches:write"),
   unsubscribe_task: all("session_watches:write"),
 
-  // ADMIN_TOOLS (46)
+  // ADMIN_TOOLS
   get_inbox: all("tasks:read"),
   list_projects: all("config:read"),
   create_project: all("config:write"),
@@ -256,6 +256,7 @@ export const AGENT_MCP_TOOL_POLICIES: Readonly<Record<string, McpToolPermissionP
   reject_stage: all("workflow:write"),
   reset_reject_count: all("workflow:write"),
   link_tasks: all("tasks:write"),
+  unlink_tasks: all("tasks:write"),
   list_connections: all("config:read"),
   ingest_external_event: all("events:ingest"),
   list_external_events: all("events:read"),

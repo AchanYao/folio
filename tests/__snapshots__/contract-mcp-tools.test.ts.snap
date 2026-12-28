@@ -64,6 +64,7 @@ exports[`mcp tool contract > snapshots tool names for each real actor and condit
     "submit_setup_proposal",
     "subscribe_task",
     "test_model_switch",
+    "unlink_tasks",
     "unsubscribe_task",
     "update_comment_status",
     "update_dispatch_config",

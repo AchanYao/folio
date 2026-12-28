@@ -70,6 +70,7 @@ const ADMIN_TOOLS = [
   "reject_stage",
   "reset_reject_count",
   "link_tasks",
+  "unlink_tasks",
   "list_connections",
   "ingest_external_event",
   "list_external_events",
@@ -982,6 +983,7 @@ describe("agent mcp and admin", () => {
       reject_stage: ["taskId", "stageId", "reason"],
       reset_reject_count: ["taskId"],
       link_tasks: ["taskId", "targetTaskId", "relation"],
+      unlink_tasks: ["taskId", "linkId"],
       ingest_external_event: ["externalKey", "eventType", "title"],
     };
     for (const tool of tools) {
