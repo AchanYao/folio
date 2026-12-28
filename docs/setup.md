@@ -74,6 +74,8 @@ $env:FOLIO_CLI_ONLY='1'; irm https://raw.githubusercontent.com/AchanYao/folio/ma
 
 ## Connecting to Paseo
 
+The [Folio Agent Skill](../skills/folio/SKILL.md) is maintained with the product and can be used outside the source checkout. Neither the site installer nor the CLI-only installer changes globally installed Skills.
+
 | | Demo (`npm run demo`) | Daily database with real Paseo |
 | --- | --- | --- |
 | Data | `data/demo` | `data/desk`, or `DESK_DATA_DIR` |

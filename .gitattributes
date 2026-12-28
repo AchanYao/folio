@@ -2,3 +2,4 @@
 cli/dist/folio-thin.mjs text eol=lf
 cli/folio text eol=lf
 *.sh text eol=lf
+skills/folio/** text eol=lf

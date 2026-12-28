@@ -121,7 +121,7 @@ describe("CI workflow convergence and Dependabot contract", () => {
       "workflow_dispatch",
     ]);
 
-    const expectedIgnoredPaths = ["**/*.md", "docs/**", "LICENSE", ".github/ISSUE_TEMPLATE/**"];
+    const expectedIgnoredPaths = ["docs/**", "LICENSE", ".github/ISSUE_TEMPLATE/**"];
     for (const eventName of ["push", "pull_request"] as const) {
       const trigger = workflow.on[eventName] as TriggerConfig;
       expect(trigger.branches).toEqual(["main"]);

@@ -18,6 +18,7 @@ Folio 以 [MIT](LICENSE) 许可发布，版权归 Folio contributors。
 ## 改动范围
 
 - 改工作流、Paseo、MCP、附件或验收前，先核对对应测试与 [AGENTS.md](AGENTS.md) 中的行为约束。
+- 改变 Agent 操作方式时，同次修改和独立审查 [Folio Skill](skills/folio/SKILL.md) 的相关指引、引用与示例；无关变更不要求改 Skill。只改 Skill 也跑主 CI。`tests/folio-skill-contract.test.ts` 验证包内引用、真实 CLI、工具权限与附件路由；独审另查示例周边文义，例如正确的阶段首读旁仍写「一律显式传 `taskId`」不能放行。修改 Windows 编码或输入示例时，用原生 Windows PowerShell 5.1 和隔离服务验证多行中文 JSON 经 stdin 到达 CLI，不对线上发测试写请求。
 - 调整界面后检查桌面和窄屏。文案沿用现有界面的简短中文。布局脚本的触发和跑法见下方「布局检查」。
 - 测试放在 `tests/`。需要 DOM 的文件在首行写 `// @vitest-environment happy-dom`。
 - 不要放宽已有断言来迁就改动。测试里的主机名用 `example` 域名，不要写真实部署域名或绝对家目录。

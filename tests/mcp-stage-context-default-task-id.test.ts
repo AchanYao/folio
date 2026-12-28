@@ -505,11 +505,16 @@ describe("MCP stage context default taskId and anti-cross-task boundaries", () =
     expect(f.desk.store.collaboration.listArtifacts(a.taskId)).toHaveLength(beforeArtifacts);
 
     // Global optional filter tools continue returning across ALL tasks
-    const events = await callMcp(f.desk, f.adminToken, "list_task_events", { limit: 100 }, aHeaders);
-    expect(events.isError).toBe(false);
-    const eventTaskIds = new Set((events.parsed.events as Array<{ taskId: string }>).map((item) => item.taskId));
-    expect(eventTaskIds.has(a.taskId)).toBe(true);
-    expect(eventTaskIds.has(b.taskId)).toBe(true);
+    for (const filter of [{}, { taskId: null }, { taskId: " " }]) {
+      const events = await callMcp(f.desk, f.adminToken, "list_task_events", { limit: 100, ...filter }, aHeaders);
+      expect(events.isError).toBe(false);
+      expect((events.parsed.events as Array<{ taskId: string }>).map((item) => item.taskId)).toEqual(
+        expect.arrayContaining([a.taskId, b.taskId]),
+      );
+    }
+    const scoped = await callMcp(f.desk, f.adminToken, "list_task_events", { limit: 100, taskId: b.taskId }, aHeaders);
+    expect(scoped.isError).toBe(false);
+    expect(new Set((scoped.parsed.events as Array<{ taskId: string }>).map((item) => item.taskId))).toEqual(new Set([b.taskId]));
 
     const switchEvents = await callMcp(f.desk, f.adminToken, "list_model_switch_events", {}, aHeaders);
     expect(switchEvents.isError).toBe(false);

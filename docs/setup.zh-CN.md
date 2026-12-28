@@ -74,6 +74,8 @@ $env:FOLIO_CLI_ONLY='1'; irm https://raw.githubusercontent.com/AchanYao/folio/ma
 
 ## 接入真实 Paseo
 
+[Folio 操作 Skill](../skills/folio/SKILL.md) 随产品维护，可在源码目录之外使用。完整站点安装和仅装 CLI 均不改动全局 Skill。
+
 | | 示例 `npm run demo` | 日常库连真实 Paseo |
 | --- | --- | --- |
 | 数据 | `data/demo` | `data/desk` 或 `DESK_DATA_DIR` |

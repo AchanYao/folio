@@ -1,0 +1,4 @@
+interface:
+  display_name: "Folio"
+  short_description: "Route repeatable workflows and default-dispatch tasks to Folio and execute assigned stages"
+  default_prompt: "Use $folio to route repeatable workflows or default-dispatch tasks to Folio, manage dependencies, stage waits, review briefs, session task subscriptions, and attachments, and execute assigned stages through the folio CLI."
