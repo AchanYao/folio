@@ -1,5 +1,5 @@
 import {
-  COMMENT_ITEMS_MAX, COMMENT_SUMMARY_MAX, commentItemRef, commentRef, commentStatusViolation,
+  COMMENT_BODY_MAX, COMMENT_ITEMS_MAX, COMMENT_SUMMARY_MAX, commentItemRef, commentRef, commentStatusViolation,
   defaultCommentStatus, isFollowUpCommentKind,
 } from "@shared/comment-semantics.js";
 import type { CommentItemDto } from "@shared/dto/collaboration.js";
@@ -240,7 +240,7 @@ export function createTaskComment(
       const existing = store.collaboration.getCommentByIdempotency(taskId, idempotencyKey);
       if (existing) return { row: existing, replay: true };
     }
-    const body = text(input.body, "评论", 1, 20000);
+    const body = text(input.body, "评论", 1, COMMENT_BODY_MAX);
     const kind = parseKind(input.kind);
     const rawStatus = input.status === undefined ? defaultCommentStatus(kind) : parseCommentStatus(input.status, null);
     assertValidCommentStatus(kind, rawStatus);

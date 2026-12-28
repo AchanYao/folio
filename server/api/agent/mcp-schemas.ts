@@ -1,4 +1,5 @@
 import { STAGE_WAIT_EVENT_TYPES } from "@shared/dto/workflow.js";
+import { COMMENT_BODY_MAX } from "@shared/comment-semantics.js";
 import { COMMENT_ENTITY_REF_KINDS, COMMENT_ITEM_KINDS, COMMENT_KINDS, COMMENT_SCOPES, COMMENT_STATUSES, COMMENT_ITEM_STATUSES, COVERAGE_STATUSES, EVIDENCE_KINDS, EVIDENCE_STATUSES } from "@shared/vocab.js";
 import { httpError } from "../../errors.js";
 import { ROLE_TOOL_SCHEMAS } from "./mcp-role-schemas.js";
@@ -17,6 +18,7 @@ type ToolSchema = {
 type JsonField = {
   type: string | string[];
   description: string;
+  maxLength?: number;
   enum?: string[];
   items?: JsonField;
   properties?: Record<string, JsonField>;
@@ -113,7 +115,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
   }, ["linkedTaskId"]),
   add_comment: schema(`Append a comment to a task. ${COMMENT_DETAIL}`, {
     taskId: field("string", "Task ID"),
-    body: field("string", `Comment body. ${COMMENT_DETAIL}`),
+    body: { type: "string", maxLength: COMMENT_BODY_MAX, description: `Comment body (1 to ${COMMENT_BODY_MAX} UTF-16 code units after trimming leading and trailing whitespace). ${COMMENT_DETAIL}` },
     summary: field("string", "One-sentence summary (up to 200 characters) stating the conclusion, trade-off, or risk plainly without repeating the heading. Derived from the first paragraph when omitted."),
     kind: { type: "string", enum: [...COMMENT_KINDS], description: "Select the kind matching the comment's meaning. Defaults to note. Omit parent status for non-actionable kinds (decision/note/review/handoff); use items to track individual action points." },
     status: { type: ["string", "null"], description: "Comment-level status (validated against kind at runtime): question/change_request default to open and allow only open/addressed (not null/superseded); decision defaults to null (active, not counted as open) and allows only null/superseded (not open/addressed); note/review/handoff default to null and allow only null (not open/addressed/superseded). Omit this field for non-actionable comments." },

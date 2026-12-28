@@ -1,4 +1,9 @@
-import type { ErrorCatalog } from "./types.js";
+import type { ErrorCatalog, ErrorText } from "./types.js";
+
+export const fieldTooLongWithLengths = {
+  zh: "{label}太长（当前 {actual} 个字符，上限 {max}）。",
+  en: "{label} is too long (length {actual}, max {max}).",
+} as const satisfies ErrorText;
 
 /** Validation, request-body and transport errors raised before any handler logic. */
 export const httpErrors = {

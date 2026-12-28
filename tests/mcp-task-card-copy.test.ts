@@ -72,7 +72,11 @@ describe("MCP task card copy", () => {
 
     expect(comment.description).toBe(`Append a comment to a task. ${COMMENT_GUIDE}`);
     expect(comment.inputSchema.required).toEqual(["body", "taskId"]);
-    expect(comment.inputSchema.properties?.body).toEqual({ type: "string", description: `Comment body. ${COMMENT_GUIDE}` });
+    expect(comment.inputSchema.properties?.body).toEqual({
+      type: "string",
+      maxLength: 20000,
+      description: `Comment body (1 to 20000 UTF-16 code units after trimming leading and trailing whitespace). ${COMMENT_GUIDE}`,
+    });
     expect(comment.inputSchema.properties?.taskId?.type).toBe("string");
 
     for (const tool of [create, update, comment]) assertFlat(tool.inputSchema);

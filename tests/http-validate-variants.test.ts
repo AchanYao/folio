@@ -52,8 +52,8 @@ describe("text english option", () => {
     expect(empty.message).toBe("流程名不能为空。");
     expect(empty.englishMessage).toBe("流程名 cannot be empty.");
     const long = thrown(() => text("x".repeat(81), "流程名", 1, 80, { english: true }));
-    expect(long.message).toBe("流程名太长。");
-    expect(long.englishMessage).toBe("流程名 is too long.");
+    expect(long.message).toBe("流程名太长（当前 81 个字符，上限 80）。");
+    expect(long.englishMessage).toBe("Workflow name is too long (length 81, max 80).");
 
     const plain = thrown(() => text("  ", "标题", 1, 80));
     expect(plain.englishMessage).toBeUndefined();
@@ -123,7 +123,7 @@ describe("optional id and text", () => {
     expect(blank.message).toBe("阶段不能为空。");
     const long = thrown(() => optionalId("s".repeat(81), "模板阶段"));
     expect(long.code).toBe("bad_field");
-    expect(long.message).toBe("模板阶段太长。");
+    expect(long.message).toBe("模板阶段太长（当前 81 个字符，上限 80）。");
     expect(long.englishMessage).toBeUndefined();
     const kind = thrown(() => optionalId(1, "阶段"));
     expect(kind.message).toBe("阶段需要是文字。");
@@ -152,6 +152,6 @@ describe("optional id and text", () => {
     const kind = thrown(() => optionalText(1, "名称", 80));
     expect(kind.message).toBe("名称需要是文字。");
     const long = thrown(() => optionalText("n".repeat(81), "名称", 80));
-    expect(long.message).toBe("名称太长。");
+    expect(long.message).toBe("名称太长（当前 81 个字符，上限 80）。");
   });
 });

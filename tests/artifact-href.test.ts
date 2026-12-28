@@ -276,13 +276,13 @@ describe("artifact href validation across all three entry points", () => {
         label: "overlong href",
         href: "a".repeat(2001),
         code: "bad_field",
-        englishMessage: "Link is too long.",
+        englishMessage: "Link is too long (length 2001, max 2000).",
       },
       {
         label: "a".repeat(121),
         href: "D:/valid.md",
         code: "bad_field",
-        englishMessage: "Artifact label is too long.",
+        englishMessage: "Artifact label is too long (length 121, max 120).",
       },
     ];
 

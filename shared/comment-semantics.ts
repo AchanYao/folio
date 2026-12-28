@@ -1,5 +1,6 @@
 import type { CommentKind, CommentStatus } from "./vocab.js";
 
+export const COMMENT_BODY_MAX = 20000;
 export const COMMENT_SUMMARY_MAX = 200;
 export const COMMENT_ITEMS_MAX = 30;
 export const COMMENT_ATTACHMENTS_MAX = 20;

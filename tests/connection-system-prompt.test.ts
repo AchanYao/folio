@@ -150,7 +150,7 @@ describe("host system prompt", () => {
     const tooLong = await desk.human(`/connections/${connectionId}`, "PATCH", { systemPrompt: "y".repeat(20_001) }, { "x-folio-language": "en" });
     expect(tooLong.status).toBe(400);
     expect(await tooLong.json()).toMatchObject({
-      error: { code: "bad_field", message: "System prompt is too long." },
+      error: { code: "bad_field", message: "System prompt is too long (length 20001, max 20000)." },
     });
 
     const badType = await desk.human(`/connections/${connectionId}`, "PATCH", { systemPrompt: 123 }, { "x-folio-language": "zh-CN" });

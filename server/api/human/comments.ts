@@ -1,6 +1,7 @@
 import type { Hono } from "hono";
 import type { CommentMention } from "@shared/dto/collaboration.js";
 import { commentMentionLabel } from "@shared/comment-mentions.js";
+import { COMMENT_BODY_MAX } from "@shared/comment-semantics.js";
 import { planCommentNotifications, scheduleCommentNotifications } from "../../domain/comment-notification.js";
 import { assertTaskNotClosed } from "../../domain/task-closure.js";
 import type { WorkflowEngine } from "../../domain/workflow/engine.js";
@@ -38,7 +39,7 @@ export function mountHumanCommentsApi(app: Hono<AppEnv>, opts: { store: FolioSto
     const actor = requireHuman(c, opts.store);
     const body = await readStrictBody(c);
     const taskId = c.req.param("id");
-    const commentBody = text(body.body, "评论", 1, 20000);
+    const commentBody = text(body.body, "评论", 1, COMMENT_BODY_MAX);
     const rawTargets = body.notifyStageIds ?? [];
     if (body.notifyStageId !== undefined || !Array.isArray(rawTargets) || rawTargets.length > 30) {
       throw httpError(400, "invalid_notify_stage", "comment.notify_targets");

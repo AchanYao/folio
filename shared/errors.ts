@@ -4,7 +4,7 @@ import { commonErrors } from "./errors/common.js";
 import { connectionErrors } from "./errors/connection.js";
 import { eventErrors } from "./errors/event.js";
 import { hostErrors } from "./errors/host.js";
-import { httpErrors } from "./errors/http.js";
+import { fieldTooLongWithLengths, httpErrors } from "./errors/http.js";
 import { paseoErrors } from "./errors/paseo.js";
 import { projectErrors } from "./errors/project.js";
 import { promptTemplateErrors } from "./errors/prompt-template.js";
@@ -58,7 +58,15 @@ export type ErrorKey = keyof typeof ERROR_CATALOG;
 const PLACEHOLDER = /\{([^{}]+)\}/g;
 
 export function renderError(key: ErrorKey, language: ErrorLanguage, params?: ErrorParams): string {
-  return interpolate(ERROR_CATALOG[key][language], language, params);
+  const entry = key === "field.too_long" && params && hasLength(params, "actual") && hasLength(params, "max")
+    ? fieldTooLongWithLengths
+    : ERROR_CATALOG[key];
+  return interpolate(entry[language], language, params);
+}
+
+function hasLength(params: ErrorParams, name: "actual" | "max"): boolean {
+  const value = params[name];
+  return Object.hasOwn(params, name) && typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
 /** The catalog's optional hint for `key`, rendered in `language`. */

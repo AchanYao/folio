@@ -83,6 +83,10 @@ describe("agent MCP English contract (§91)", () => {
       for (const extraHeaders of headerSets) {
         const catalog = await listMcpTools(desk, token, extraHeaders);
         expect(catalog.length, label).toBeGreaterThan(0);
+        expect(catalog.find((tool) => tool.name === "add_comment")?.inputSchema, label).toMatchObject({
+          properties: { body: { type: "string", maxLength: 20000, description: "Comment body (1 to 20000 UTF-16 code units after trimming leading and trailing whitespace). Use this for code references, log evidence, technical designs, and implementation details." } },
+          required: label === "admin" ? ["body", "taskId"] : ["body"],
+        });
         for (const tool of catalog) {
           expect(tool.description ?? "", `${label}.${tool.name}.description`).not.toMatch(CJK);
           assertNoCjkDescriptions(tool.inputSchema, `${label}.${tool.name}.inputSchema`);

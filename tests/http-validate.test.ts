@@ -38,7 +38,7 @@ describe("request validation primitives", () => {
     const long = thrown(() => text("  abcde  ", "标题", 1, 4));
     expect(long.status).toBe(400);
     expect(long.code).toBe("bad_field");
-    expect(long.message).toBe("标题太长。");
+    expect(long.message).toBe("标题太长（当前 5 个字符，上限 4）。");
   });
 
   it("requires expectedRunId and treats only the three empty sentinels as absent", () => {
@@ -59,7 +59,7 @@ describe("request validation primitives", () => {
     expect(requiredRunId(`  ${exact}  `)).toBe(exact);
     const long = thrown(() => requiredRunId("r".repeat(81)));
     expect(long.code).toBe("bad_field");
-    expect(long.message).toBe("运行太长。");
+    expect(long.message).toBe("运行太长（当前 81 个字符，上限 80）。");
     const kind = thrown(() => requiredRunId(1));
     expect(kind.code).toBe("bad_field");
     expect(kind.message).toBe("运行需要是文字。");

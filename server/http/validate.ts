@@ -1,4 +1,5 @@
 import { isTaskStatus, type TaskStatus } from "@shared/vocab.js";
+import { renderError } from "@shared/errors.js";
 import { httpError } from "../errors.js";
 
 export function text(
@@ -16,7 +17,10 @@ export function text(
     throw httpError(400, "bad_field", "field.required", { label }, english(options, `${label} cannot be empty.`));
   }
   if (trimmed.length > max) {
-    throw httpError(400, "bad_field", "field.too_long", { label }, english(options, `${label} is too long.`));
+    const key = "field.too_long";
+    const params = { label, actual: trimmed.length, max };
+    const override = options?.english === true ? { englishMessage: renderError(key, "en", params) } : undefined;
+    throw httpError(400, "bad_field", key, params, override);
   }
   return trimmed;
 }
