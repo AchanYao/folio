@@ -25,3 +25,5 @@ title TEXT NOT NULL
 CREATE UNIQUE INDEX idx_external_events_delivery ON external_events(source_id, delivery_id) WHERE delivery_id IS NOT NULL
 CREATE INDEX idx_external_events_key ON external_events(source_type, external_key)
 CREATE UNIQUE INDEX idx_external_events_ns_delivery ON external_events(source_namespace, delivery_id) WHERE delivery_id IS NOT NULL
+CREATE INDEX idx_external_events_start_status ON external_events(start_status, created_at, id) WHERE start_status IS NOT NULL
+CREATE INDEX idx_external_events_task_start ON external_events(task_id, start_status) WHERE task_id IS NOT NULL
