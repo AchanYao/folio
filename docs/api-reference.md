@@ -75,6 +75,14 @@ Note: `POST /api/agent/v1/tasks/:id/done` always rejects agent calls with `403 h
 
 An Agent stage `modelCandidates` entry accepts optional `fast`: `true` enables Fast, `false` disables it, and omission inherits the executing host's default. Other types (including `null`) return `400 bad_models`. Template writes, custom workflow starts, workflow patches, and template share v1 preserve this field. It does not change candidate identity and is not a project, dispatch, or global model-switch setting.
 
+### Batch child-task creation
+
+MCP `spawn_child_tasks` and Agent REST `POST /api/agent/v1/tasks/:id/child-tasks` accept one batch of 1–20 children in the parent's project. The response contains only `{ "taskIds": [...] }` in input order (REST `201`). With `autoStart: true` (default), every child has a recorded start or wait before the response. A full resource pool queues the child; a local rejection rolls back the entire batch. The response does not confirm remote startup. With `autoStart: false`, children are created without starting or taking a slot, including after a service restart.
+
+The parent must have an open agent stage. Stage tokens require `allowAgentSpawnTasks` and are limited to 20 children per run. Client tokens require `tasks:write`, plus `workflow:write` if `autoStart` is true or any child has `waitForCompletion: true` (default). Only those children block the parent's next stage after delivery. The parent cannot request that wait on its final stage, and child closure does not count as completion.
+
+If the receipt is lost or uncertain, read the parent task's batch-creation comment for the current run and its child links before deciding whether to retry. Separate calls are not deduplicated, even with identical input.
+
 ## Streaming task attachments
 
 Transfer file bytes directly over HTTP — never via MCP or JSON/base64, and never follow redirects.

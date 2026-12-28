@@ -75,6 +75,14 @@ FOLIO_BASE_URL=http://127.0.0.1:47321 FOLIO_TOKEN=desk_... npm run mcp
 
 提示词模板另有五个管理工具：`list_prompt_templates`、`get_prompt_template`、`create_prompt_template`、`update_prompt_template`、`delete_prompt_template`。更新须提供当前 `version`。新任务启动时读取流程绑定的最新版；在途任务保留已冻结的版本，直到显式迁移。仍绑定提示词模板的流程会阻止删除该提示词模板，且不能以 v1 导出。
 
+### 批量创建子任务
+
+MCP `spawn_child_tasks` 和 Agent REST `POST /api/agent/v1/tasks/:id/child-tasks` 一次受理同项目 1–20 个子任务，按输入顺序只回 `{ "taskIds": [...] }`（REST `201`）。`autoStart: true`（默认）在回执前为每项记录启动或等待安排：资源池暂满则排队，任一项本地拒绝则整批不建。回执不代表远端已开工。`autoStart: false` 只建单，不启动、不占槽，服务重启也不会自动启动。
+
+父任务须有开放的代理阶段。阶段令牌要求该阶段启用 `allowAgentSpawnTasks`，每次运行累计最多 20 项。客户端令牌须有 `tasks:write`；若自动启动或有任何一项 `waitForCompletion: true`（默认），还须有 `workflow:write`。父阶段交付后只等要求等待的子任务；父任务末段不能要求汇合，子任务关闭不算完成。
+
+回执丢失或结果未知时，先查父任务本轮的批量建单评论与子任务关联，再决定是否重试。即使两次请求内容完全相同，也不会跨请求去重。
+
 ## 流式任务附件 HTTP 数据面
 
 始终通过 HTTP 直接流式传输文件字节，不经过 MCP 或 JSON/base64，也不跟随重定向。

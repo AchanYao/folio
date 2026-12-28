@@ -673,13 +673,20 @@ describe("project direct run", () => {
       stages: [{ name: "派发", kind: "agent", modelCandidates: [MODEL], allowAgentSpawnTasks: true }],
     })).status).toBe(200);
     const spawnToken = bindRunToken(desk.store, desk.store.tasks.getTask(spawnParentId)!.current_run_id!);
+    desk.store.connections.clearModelCatalog(host);
+    const probes = session.catalogCalls;
     const spawned = await callMcp(desk, spawnToken, "spawn_child_tasks", {
-      autoStart: true, tasks: [{ title: "自动模型子任务", waitForCompletion: false }],
+      autoStart: true,
+      tasks: ["一", "二", "三"].map((suffix) => ({ title: `自动模型子任务${suffix}`, waitForCompletion: false })),
     });
-    const taskIds = spawned.taskIds as unknown as string[];
-    expect(desk.store.workflow.listTaskStages(taskIds[0]!)).toEqual([
-      expect.objectContaining({ name: "执行", provider: expectedModel.provider, mode_id: "yolo", thinking_option_id: "high" }),
-    ]);
+    const taskIds = spawned.taskIds as string[];
+    expect(taskIds).toHaveLength(3);
+    expect(session.catalogCalls - probes).toBe(1);
+    for (const id of taskIds) {
+      expect(desk.store.workflow.listTaskStages(id)).toEqual([
+        expect.objectContaining({ name: "执行", provider: expectedModel.provider, mode_id: "yolo", thinking_option_id: "high" }),
+      ]);
+    }
   });
 
   it("caches a probed-empty profiles sidecar so repeated direct-run starts do not re-fetch the catalog", async () => {

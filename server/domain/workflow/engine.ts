@@ -7,11 +7,12 @@ import { HttpError, httpError } from "../../errors.js";
 import type { FolioStore } from "../../store/index.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
+import type { TaskStageRow } from "../../store/workflow.js";
 import type { StartWorktree } from "../../project-fields.js";
 import { assertAgentApproveRunGate, assertAgentDeliverGate, assertPrivilegedStagesPermissions, assertWorkflowTopologyPermissions, requirePermissionSet, topologyAfterStage } from "../../token-auth.js";
 import { stageEnvError } from "../../stage-env.js";
 import { performAttachExternalSession, performCreateAndAttachExternalSession, type AttachContext, type AttachSessionInput, type AttachSessionResult } from "../attach-session.js";
-import { attachAgentLockKey } from "../attach-session-workspace.js";
+import { attachAgentLockKey, freezeWorktree } from "../attach-session-workspace.js";
 import type { WorkflowPaseoPort } from "../ports/paseo.js";
 import { performArchiveUnmanagedAgent, type ArchiveUnmanagedAgentResult } from "../unmanaged-archive.js";
 import { ensureSetupTaskEnvironment } from "../setup-task.js";
@@ -215,8 +216,8 @@ export class WorkflowEngine {
       },
       flushReadyWaits: (options?: { deferRemote?: boolean }) => this.flushReadyWaits(options),
       wakeUnlockedAndDrain: (sourceTaskId, projectId, options) => this.wakeUnlockedAndDrain(sourceTaskId, projectId, options),
-      deliverDueDelay: (taskId, runId, responseFinished, batchSeq) =>
-        this.deliverStage(taskId, runId, { kind: "system", name: "定时器" }, { summary: "定时等待已到期", responseFinished, batchSeq }),
+      deliverDueDelay: (taskId, runId, responseFinished, batchSeq, deferRemote) =>
+        this.deliverStage(taskId, runId, { kind: "system", name: "定时器" }, { summary: "定时等待已到期", responseFinished, batchSeq, deferRemote }),
       startWorkflow: (taskId, actor, options) => this.startWorkflow(taskId, actor, options),
     };
   }
@@ -254,18 +255,6 @@ export class WorkflowEngine {
 
   private stamp(): string {
     return this.now().toISOString();
-  }
-
-  private freezeWorktree(task: TaskRow, worktree: StartWorktree | undefined): void {
-    const project = this.store.tasks.getProject(task.project_id);
-    const specified = worktree !== undefined && Object.hasOwn(worktree, "enabled");
-    const enabled = !specified
-      ? (task.worktree_enabled !== null ? task.worktree_enabled : (project?.worktree_enabled ?? 1))
-      : worktree.enabled == null
-        ? (project?.worktree_enabled ?? 1)
-        : worktree.enabled;
-    const base = worktree !== undefined && Object.hasOwn(worktree, "base") ? worktree.base ?? null : task.worktree_base;
-    this.store.tasks.updateTask(task.id, { worktree_enabled: enabled, worktree_base: base, worktree_frozen: 1, updated_at: this.stamp() });
   }
 
   private preserveWorktreePreference(task: TaskRow, worktree: StartWorktree | undefined): void {
@@ -338,7 +327,7 @@ export class WorkflowEngine {
         this.preserveWorktreePreference(task, options?.worktree);
         if (!hasSnapshot) this.insertDispatchStage(task, resolvedDispatch, this.stamp());
       } else {
-        if (task.worktree_frozen === 0) this.freezeWorktree(task, options?.worktree);
+        if (task.worktree_frozen === 0) freezeWorktree(this.store, task, this.store.tasks.getProject(task.project_id), options?.worktree, this.stamp());
         if (!hasSnapshot) {
           this.bindStartingWorkflow(task, actor, override, custom, resolvedDirect);
         }
@@ -494,7 +483,7 @@ export class WorkflowEngine {
     };
   }
 
-  async deliverStage(taskId: string, stageRunId: string, actor: WorkflowActor, input: { summary: string; nextAction?: string; expectedRunId?: string | null; responseFinished?: Promise<boolean>; batchSeq?: number; onDeliveredInTx?: (ctx: { task: TaskRow; run: StageRunRow; stage: import("../../store/workflow.js").TaskStageRow; now: string }) => void }): Promise<void> {
+  async deliverStage(taskId: string, stageRunId: string, actor: WorkflowActor, input: { summary: string; nextAction?: string; expectedRunId?: string | null; responseFinished?: Promise<boolean>; batchSeq?: number; deferRemote?: boolean; onDeliveredInTx?: (ctx: { task: TaskRow; run: StageRunRow; stage: TaskStageRow; now: string }) => void }): Promise<void> {
     const task = requireTask(this.store, taskId);
     assertTaskNotClosed(task);
     const run = this.store.runs.getStageRun(stageRunId);
@@ -522,7 +511,7 @@ export class WorkflowEngine {
     }
     const advance = stage.kind === "delay" ? Boolean(next) : stage.auto_advance === 1 || passesHumanGate;
     const follow = this.flows.delivery.commit(task, run, stage, next ?? null, advance, actor, input.summary.trim(), input.nextAction ?? "", { expectedRunId: input.expectedRunId, batchSeq: input.batchSeq, onDeliveredInTx: input.onDeliveredInTx });
-    this.flows.delivery.settle(follow, input.responseFinished);
+    this.flows.delivery.settle(follow, input.responseFinished, input.deferRemote);
   }
 
   noteOutageDeliveryBlocked(runId: string): void {

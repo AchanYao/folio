@@ -452,6 +452,7 @@ describe("stage environment preflight validation", () => {
       autoStart: true,
       tasks: [
         { title: "好子单", templateId: goodTpl },
+        { title: "另一张好子单", templateId: goodTpl },
         { title: "坏子单", templateId: badTpl },
       ],
     });

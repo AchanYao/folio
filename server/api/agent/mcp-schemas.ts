@@ -224,9 +224,9 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
       },
     }),
   }, ["conditions"]),
-  spawn_child_tasks: schema("Create child tasks in the current project. Stage tokens may use this only when enabled on the stage. When waitForCompletion is true, the parent task waits for the child to complete before advancing to the next stage.", {
+  spawn_child_tasks: schema("Create one atomic batch of child tasks in the current project. Returns only { taskIds } in input order after local acceptance, without waiting for remote startup. If the result is unknown, check the parent task's comments for this run and its child links before retrying. Stage tokens may use this only when enabled on the stage.", {
     taskId: field("string", "Parent task ID. Optional for stage tokens."),
-    autoStart: field("boolean", "Whether to start child tasks immediately. Defaults to true."),
+    autoStart: field("boolean", "Defaults to true: record a start or wait for each child; remote work may not have started. False creates children without starting them."),
     tasks: field("array", "1 to 20 child tasks", {
       items: {
         type: "object",
@@ -235,7 +235,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
           title: { type: "string", description: "Title" },
           description: { type: "string", description: "Description" },
           templateId: { type: "string", description: "Workflow template ID; omit to use the project default" },
-          waitForCompletion: { type: "boolean", description: "Whether to wait for the child task to finish. Defaults to true." },
+          waitForCompletion: { type: "boolean", description: "Default true: the parent cannot advance after delivery until this child is done. A closed child does not count. Cannot be true on the parent's final stage." },
           projectId: { type: "string", description: "Must match the parent task's project, or omit" },
         },
         required: ["title"],

@@ -636,11 +636,11 @@ export function assertWorktreeMutable(task: TaskRow, worktree: StartWorktree | u
   throw httpError(409, "already_bound", "session.worktree_locked");
 }
 
-export function freezeWorktree(store: FolioStore, task: TaskRow, project: ProjectRow, worktree: StartWorktree | undefined, now: string): void {
+export function freezeWorktree(store: FolioStore, task: TaskRow, project: ProjectRow | null, worktree: StartWorktree | undefined, now: string): void {
   const specified = worktree !== undefined && Object.hasOwn(worktree, "enabled");
   const enabled = !specified
-    ? (task.worktree_enabled !== null ? task.worktree_enabled : (project.worktree_enabled ?? 1))
-    : worktree.enabled == null ? (project.worktree_enabled ?? 1) : worktree.enabled;
+    ? (task.worktree_enabled ?? project?.worktree_enabled ?? 1)
+    : (worktree.enabled ?? project?.worktree_enabled ?? 1);
   const base = worktree !== undefined && Object.hasOwn(worktree, "base") ? worktree.base ?? null : task.worktree_base;
   store.tasks.updateTask(task.id, { worktree_enabled: enabled, worktree_base: base, worktree_frozen: 1, updated_at: now });
 }

@@ -65,7 +65,7 @@ export type DeliveryCommitHost = {
     task: TaskRow, stage: TaskStageRow, project: ProjectRow, actor: WorkflowActor, now: string, queueWithoutRun: boolean,
     options?: { isContinuation?: boolean; batchSeq?: number; batchCollectOnly?: boolean },
   ): StageMaterial | null;
-  deliverDueDelay(taskId: string, runId: string, responseFinished?: Promise<boolean>, batchSeq?: number): Promise<void>;
+  deliverDueDelay(taskId: string, runId: string, responseFinished?: Promise<boolean>, batchSeq?: number, deferRemote?: boolean): Promise<void>;
   evaluateBlockedDependents(taskId: string, batchSeq?: number): Promise<void>;
   flushReadyWaits(): Promise<void>;
   wakeUnlockedAndDrain?(taskId: string, projectId: string, options?: { batchSeq?: number; deferRemote?: boolean }): Promise<void>;
@@ -79,6 +79,7 @@ export type CompleteWorkflowInput = {
   stageRunId?: string;
   expectedRunId?: string | null;
   responseFinished?: Promise<boolean>;
+  deferRemote?: boolean;
   bypassReviewBriefGate?: boolean;
   requireDeliveredFinalStage?: boolean;
   onDeliveredInTx?: (ctx: { task: TaskRow; run: StageRunRow; stage: TaskStageRow; now: string }) => void;
@@ -486,7 +487,7 @@ export class DeliveryCommit {
     };
   }
 
-  settleCompletion(follow: CompleteWorkflowFollowUp, responseFinished?: Promise<boolean>): void {
+  settleCompletion(follow: CompleteWorkflowFollowUp, responseFinished?: Promise<boolean>, deferRemote?: boolean): void {
     const { archive, host } = this.deps;
     follow.lateUsage?.();
     if (follow.emittedStage) {
@@ -495,7 +496,7 @@ export class DeliveryCommit {
     }
     emitFolioEvent({ type: "workflow.completed", taskId: follow.taskId, at: follow.now });
     archive.enqueue(follow.taskId, follow.emittedStage?.stageRunId ?? null, follow.completionId, responseFinished);
-    host.track(this.wakeUnlockedAndDrain(follow.taskId, follow.projectId));
+    host.track(this.wakeUnlockedAndDrain(follow.taskId, follow.projectId, { deferRemote }));
   }
 
   completeWorkflowTask(
@@ -504,10 +505,10 @@ export class DeliveryCommit {
     input: CompleteWorkflowInput,
   ): void {
     const follow = this.completeWorkflowTaskInTx(taskId, actor, input);
-    this.settleCompletion(follow, input.responseFinished);
+    this.settleCompletion(follow, input.responseFinished, input.deferRemote);
   }
 
-  settle(follow: DeliveryFollowUp, responseFinished?: Promise<boolean>): void {
+  settle(follow: DeliveryFollowUp, responseFinished?: Promise<boolean>, deferRemote?: boolean): void {
     const { store, archive, creation, host } = this.deps;
     follow.lateUsage?.();
     if (follow.stageEvent) {
@@ -535,7 +536,7 @@ export class DeliveryCommit {
         const delayRun = store.runs.getStageRun(follow.dueDelayRunId);
         if (delayRun?.status === "waiting_timer") {
           try {
-            await host.deliverDueDelay(delayRun.task_id, delayRun.id, responseFinished, follow.unlockBatchSeq);
+            await host.deliverDueDelay(delayRun.task_id, delayRun.id, responseFinished, follow.unlockBatchSeq, deferRemote);
           } catch (error: unknown) {
             // 前一阶段已经提交。到期 delay 的任何 409 竞态都不能把已交付的阶段报成失败，也不能阻断后续唤醒。
             if (!(error instanceof HttpError) || error.status !== 409) throw error;
@@ -544,12 +545,12 @@ export class DeliveryCommit {
         }
       }
       if (host.stopped()) return;
-      await this.wakeUnlockedAndDrain(follow.taskId, follow.projectId, { batchSeq: follow.unlockBatchSeq });
+      await this.wakeUnlockedAndDrain(follow.taskId, follow.projectId, { batchSeq: follow.unlockBatchSeq, deferRemote });
     })();
     host.track(remote);
   }
 
-  private async wakeUnlockedAndDrain(taskId: string, projectId: string, options?: { batchSeq?: number }): Promise<void> {
+  private async wakeUnlockedAndDrain(taskId: string, projectId: string, options?: { batchSeq?: number; deferRemote?: boolean }): Promise<void> {
     const { host } = this.deps;
     if (host.wakeUnlockedAndDrain) {
       await host.wakeUnlockedAndDrain(taskId, projectId, options);

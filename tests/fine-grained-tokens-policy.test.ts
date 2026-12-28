@@ -285,11 +285,16 @@ describe("fine-grained tokens: effect-level guards G1–G10 with zero side effec
     expect((await humanJson(desk, auth, "POST", `/api/tasks/${runningParent.id}/start`, {})).status).toBe(200);
     const countBeforeSpawn = desk.store.tasks.listTasks({}).length;
 
-    // spawnChildTasks default autoStart=true & waitForCompletion=true both denied
-    const spawnDefault = await agentJson(desk, writer.secret, "POST", `/api/agent/v1/tasks/${runningParent.id}/child-tasks`, {
-      tasks: [{ title: "Child Auto" }],
-    });
-    expect(spawnDefault.status).toBe(403);
+    // Either workflow effect independently requires workflow:write.
+    for (const body of [
+      { tasks: [{ title: "Child Auto and Wait" }] },
+      { tasks: [{ title: "Child Auto", waitForCompletion: false }] },
+      { autoStart: false, tasks: [{ title: "Child Wait" }] },
+    ]) {
+      const denied = await agentJson(desk, writer.secret, "POST", `/api/agent/v1/tasks/${runningParent.id}/child-tasks`, body);
+      expect(denied.status).toBe(403);
+      expect((await denied.json()).error.code).toBe("insufficient_permission");
+    }
     expect(desk.store.tasks.listTasks({})).toHaveLength(countBeforeSpawn);
 
     const spawnOk = await agentJson(desk, writer.secret, "POST", `/api/agent/v1/tasks/${runningParent.id}/child-tasks`, {

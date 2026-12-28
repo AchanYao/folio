@@ -1,12 +1,15 @@
-import { httpError } from "../../errors.js";
+import { selectPendingStage } from "@shared/pending-stage.js";
+import { HttpError, httpError } from "../../errors.js";
 import { requirePermissionSet } from "../../token-auth.js";
 import { publishComment } from "../../events/bus.js";
 import type { FolioStore } from "../../store/index.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
 import type { ProjectRow } from "../../store/tasks.js";
 import type { ModelCandidate } from "@shared/dto/connection.js";
+import { freezeWorktree } from "../attach-session-workspace.js";
 import { insertSpawnedChildren, parseChildTaskBody } from "../child-tasks.js";
 import { hasProjectDirectRunEnv, projectDefaultModelCandidates } from "../project-direct-run.js";
+import { assertPendingStagesEnv } from "../stage-env-validation.js";
 import { buildWaitRows, parseStageWaitBody } from "../stage-waits.js";
 import { assertTaskNotClosed } from "../task-closure.js";
 import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
@@ -15,6 +18,7 @@ import {
   assertNoBlockingReviewBrief,
   assertPaseoAction,
   humanBlockHeld,
+  markWaiting,
   OPEN_RUN_STATUS,
   recordActivity,
   requireTask,
@@ -30,22 +34,29 @@ import {
 // Both write in one transaction and only touch Paseo after it commits.
 
 export type StageControlsHost = {
+  stopped(): boolean;
+  track(work: Promise<void>): void;
   stamp(): string;
   knownSecrets(): string[];
   isLaunching(runId: string): boolean;
   captureCachedUsage(run: StageRunRow): void;
   advanceTurnGeneration(runId: string): void;
   forgetRun(runId: string): void;
-  drainWaitingSlots(projectId: string): Promise<void>;
-  flushReadyWaits(): Promise<void>;
+  drainWaitingSlots(projectId: string, options?: { deferRemote?: boolean }): Promise<void>;
+  flushReadyWaits(options?: { deferRemote?: boolean }): Promise<void>;
+  runAdmissionTx<T>(fn: () => T): T;
   prepareStageInTx(taskId: string, stageId: string, actor: WorkflowActor): StageMaterial | null;
+  settleStageEntry(taskId: string, prepared: StageMaterial, deferRemote: boolean, options: { fromQueue: boolean }): Promise<void>;
   spawnAgent(run: StageRunRow, token: string): Promise<void>;
   deliverDueDelay(taskId: string, runId: string): Promise<void>;
-  startWorkflow(taskId: string, actor: WorkflowActor): Promise<void>;
   resolveProjectModels(project: ProjectRow, connectionId?: string | null): Promise<ModelCandidate[]>;
 };
 
 export type StageControlsDeps = { store: FolioStore; host: StageControlsHost };
+
+function logChildFollowUp(scope: string, error: unknown): void {
+  console.error(`[folio] child tasks ${scope}`, error instanceof HttpError ? `${error.status} ${error.code}` : error instanceof Error ? error.name : "error");
+}
 
 export class StageControls {
   constructor(private readonly deps: StageControlsDeps) {}
@@ -169,26 +180,28 @@ export class StageControls {
 
   async spawnChildTasks(taskId: string, actor: WorkflowActor, body: Record<string, unknown>): Promise<{ taskIds: string[] }> {
     const store = this.store;
+    const { host } = this.deps;
     const parent = requireTask(store, taskId);
     const parsed = parseChildTaskBody(body, parent.project_id);
     if (actor.kind === "agent" && !actor.stageRunId && actor.tokenPermissions) {
-      if (parsed.autoStart !== false || parsed.tasks.some((item) => item.waitForCompletion !== false)) {
+      if (parsed.autoStart || parsed.tasks.some((item) => item.waitForCompletion)) {
         requirePermissionSet(actor.tokenPermissions, "tasks:write", "workflow:write");
       }
     }
-    const now = this.deps.host.stamp();
     const project = store.tasks.getProject(parent.project_id);
     const needsDirectModels = Boolean(project && !project.default_template_id
       && hasProjectDirectRunEnv(store, project)
       && projectDefaultModelCandidates(project).length === 0
       && parsed.tasks.some((item) => !item.templateId));
     const autoModels = needsDirectModels && project
-      ? await this.deps.host.resolveProjectModels(project, project.default_connection_id)
+      ? await host.resolveProjectModels(project, project.default_connection_id)
       : [];
-    const created = store.transaction(() => {
+    const now = host.stamp();
+    const created = host.runAdmissionTx(() => {
       const task = requireTask(store, taskId);
       assertTaskNotClosed(task);
       if (workflowAlreadyDone(task)) throw httpError(409, "already_done", "workflow.already_done");
+      if (task.project_id !== parent.project_id) throw httpError(403, "cross_project", "task_event.child_cross_project");
       const stage = task.current_stage_id ? store.workflow.getActiveTaskStage(task.current_stage_id) : null;
       const run = task.current_run_id ? store.runs.getStageRun(task.current_run_id) : null;
       if (!stage || stage.task_id !== task.id || stage.kind !== "agent" || !run || run.task_stage_id !== stage.id || OPEN_RUN_STATUS[run.status] !== true) {
@@ -210,16 +223,48 @@ export class StageControls {
       if (last && stage.id === last.id && parsed.tasks.some((item) => item.waitForCompletion)) {
         throw httpError(400, "last_stage", "workflow.child_last_stage");
       }
-      const spawned = insertSpawnedChildren(store, task, stage, run.id, actor.name, parsed.tasks, this.deps.host.knownSecrets(), now, autoModels, { autoStart: parsed.autoStart });
+      const spawned = insertSpawnedChildren(store, task, stage, run.id, actor.name, parsed.tasks, host.knownSecrets(), now, autoModels, { autoStart: parsed.autoStart });
       recordActivity(store, task.id, actor, "child_tasks_spawned", `创建了 ${spawned.ids.length} 个子任务。`, now);
-      return spawned;
+      if (!parsed.autoStart) return { ...spawned, prepared: [], projectId: task.project_id };
+      const startActor: WorkflowActor = { kind: "system", name: actor.name };
+      const childProject = store.tasks.getProject(task.project_id);
+      const prepared = spawned.ids.map((id) => {
+        freezeWorktree(store, requireTask(store, id), childProject, undefined, now);
+        const child = requireTask(store, id);
+        const stages = store.workflow.listTaskStages(id);
+        assertPendingStagesEnv(store, child, childProject, stages, [], { childTitle: child.title });
+        const unmet = unmetBlocks(store, id);
+        if (unmet.length > 0) {
+          markWaiting(store, child, unmet, now);
+          return null;
+        }
+        const first = selectPendingStage(child.current_stage_id, stages);
+        return first ? host.prepareStageInTx(id, first.id, startActor) : null;
+      });
+      return { ...spawned, prepared, projectId: task.project_id };
     });
-    const comment = store.collaboration.getComment(created.commentId);
-    if (comment) publishComment(comment);
-    if (parsed.autoStart) {
-      for (const id of created.ids) await this.deps.host.startWorkflow(id, { kind: "system", name: actor.name });
+    // The receipt is committed. None of the following work can undo it or wait on Paseo.
+    if (!host.stopped()) {
+      try {
+        const comment = store.collaboration.getComment(created.commentId);
+        if (comment) publishComment(comment);
+      } catch (error) { logChildFollowUp("comment", error); }
     }
-    await this.deps.host.flushReadyWaits();
+    const options = { deferRemote: true };
+    let queued = false;
+    for (const entry of created.prepared) {
+      if (host.stopped()) break;
+      if (!entry) { queued = true; continue; }
+      try { await host.settleStageEntry(entry.run.task_id, entry, true, { fromQueue: true }); }
+      catch (error) { logChildFollowUp("entry", error); }
+    }
+    if (queued && !host.stopped()) {
+      host.track(host.drainWaitingSlots(created.projectId, options).catch((error: unknown) => logChildFollowUp("slot", error)));
+    }
+    if (!host.stopped()) {
+      try { await host.flushReadyWaits(options); }
+      catch (error) { logChildFollowUp("wait", error); }
+    }
     return { taskIds: created.ids };
   }
 }

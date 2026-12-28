@@ -129,6 +129,7 @@ describe("task event stream", () => {
     const connectionId = await connect(desk, auth);
     const projectId = await makeProject(desk, auth, "子任务", connectionId, 1);
     const childTemplate = await makeTemplate(desk, auth, [stage("子开发", "agent", 0)]);
+    const optionalTemplate = await makeTemplate(desk, auth, [stage("人工处理", "human_only", 0)]);
     const templateId = await makeTemplate(desk, auth, [
       { ...stage("开发", "agent", 0), allowAgentSpawnTasks: true },
       stage("收尾", "agent", 1),
@@ -149,11 +150,24 @@ describe("task event stream", () => {
       tasks: [
         { title: "子一", templateId: childTemplate, waitForCompletion: true },
         { title: "子二", templateId: childTemplate, waitForCompletion: true },
+        { title: "不阻塞收尾", templateId: optionalTemplate, waitForCompletion: false },
       ],
     });
     expect(spawned.status).toBe(201);
-    const { taskIds } = await spawned.json() as { taskIds: string[] };
-    expect(taskIds).toHaveLength(2);
+    const receipt = await spawned.json();
+    const ids: string[] = receipt.taskIds;
+    expect(ids).toHaveLength(3);
+    const taskIds = ids.slice(0, 2);
+    const nonblockingId = ids[2]!;
+    const links = desk.store.tasks.listTaskLinks(taskId);
+    expect(links.filter((link) => link.relation === "parent_of").map((link) => [link.source_task_id, link.target_task_id])).toEqual(
+      expect.arrayContaining([...taskIds, nonblockingId].map((id) => [taskId, id])),
+    );
+    const blockers = links.filter((link) => link.relation === "blocks");
+    expect(blockers).toHaveLength(2);
+    expect(blockers).toEqual(expect.arrayContaining(taskIds.map((id) => expect.objectContaining({
+      source_task_id: id, target_task_id: taskId, unlock_stage_id: null,
+    }))));
     for (const childId of taskIds) {
       expect((await taskOf(desk, auth, childId)).workflowState).toBe("waiting_slot");
     }
@@ -166,12 +180,14 @@ describe("task event stream", () => {
     expect(firstChild).toBeTruthy();
     const firstToken = session.creates.find((item) => item.options.env?.FOLIO_TASK_ID === firstChild!.id)?.options.env?.FOLIO_TOKEN ?? "";
     expect((await agent(desk, firstToken, "POST", `/api/agent/v1/tasks/${firstChild!.id}/deliver`, { summary: "子一完成" })).status).toBe(200);
+    expect((await taskOf(desk, auth, taskId)).workflowState).toBe("waiting_dependencies");
     const secondChild = taskIds.map((id) => desk.store.tasks.getTask(id)).find((task) => task && task.id !== firstChild!.id);
     const secondToken = session.creates.find((item) => item.options.env?.FOLIO_TASK_ID === secondChild!.id)?.options.env?.FOLIO_TOKEN ?? "";
     expect((await agent(desk, secondToken, "POST", `/api/agent/v1/tasks/${secondChild!.id}/deliver`, { summary: "子二完成" })).status).toBe(200);
     const resumed = await taskOf(desk, auth, taskId);
     expect(resumed.workflowState).toBe("running");
     expect(resumed.currentStageId).toBe(resumed.stages[1]?.id);
+    expect((await taskOf(desk, auth, nonblockingId)).workflowState).toBe("waiting_human");
     const finishToken = [...session.creates].reverse().find((item) => item.options.env?.FOLIO_TASK_ID === taskId)?.options.env?.FOLIO_TOKEN ?? "";
     expect((await agent(desk, finishToken, "POST", `/api/agent/v1/tasks/${taskId}/deliver`, { summary: "父任务收尾" })).status).toBe(200);
 
@@ -657,6 +673,8 @@ describe("task event stream", () => {
       tasks: Array.from({ length: 21 }, (_, index) => ({ title: `超额${index}`, waitForCompletion: false })),
     });
     expect(tooMany.status).toBe(400);
+    expect((await tooMany.json()).error.code).toBe("bad_field");
+    expect(desk.store.tasks.listTaskLinks(lastTask)).toEqual([]);
   });
 
   it("wakes a satisfied stage wait when the desk starts again", async () => {

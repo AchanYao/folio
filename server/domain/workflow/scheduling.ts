@@ -48,7 +48,7 @@ export type SchedulingHost = {
   stamp(): string;
   now(): Date;
   eligibility(): AdmissionEligibility;
-  deliverDueDelay(taskId: string, runId: string, batchSeq?: number): Promise<void>;
+  deliverDueDelay(taskId: string, runId: string, batchSeq?: number, deferRemote?: boolean): Promise<void>;
   spawnAgent(run: StageRunRow, token: string): Promise<void>;
   claimQueuedResumeInTx(taskId: string, runId: string, eligibility: AdmissionEligibility, now: string): ClaimedQueuedResume | null;
   dispatchClaimedResume(claimed: ClaimedQueuedResume): Promise<void>;
@@ -82,14 +82,21 @@ export class Scheduling {
     if (!eligibility.isConnectionReady) return;
     for (const taskId of ids) {
       if (this.host.stopped()) return;
-      const task = this.store.tasks.getTask(taskId);
-      if (!task || task.workflow_state !== "waiting_slot" || !task.current_stage_id) continue;
-      const stage = this.store.workflow.getActiveTaskStage(task.current_stage_id);
-      if (!stage || stage.kind !== "agent") continue;
-      const project = this.store.tasks.getProject(task.project_id);
-      const connectionId = stage.connection_id ?? project?.default_connection_id ?? null;
-      if (!connectionId || eligibility.isConnectionReady(connectionId)) continue;
-      await this.launch(taskId, { kind: "system", name: "Folio" }, { fromQueue: true, deferRemote: options?.deferRemote });
+      if (this.store.tasks.getTask(taskId)?.workflow_state !== "waiting_slot") continue;
+      const prepared = this.store.transaction(() => {
+        const task = this.store.tasks.getTask(taskId);
+        if (!task || isTaskClosed(task) || task.workflow_state !== "waiting_slot" || !task.current_stage_id) return null;
+        const stage = this.store.workflow.getActiveTaskStage(task.current_stage_id);
+        if (!stage || stage.kind !== "agent") return null;
+        const run = task.current_run_id ? this.store.runs.getStageRun(task.current_run_id) : null;
+        const connectionId = run?.connection_id ?? stage.connection_id ?? this.store.tasks.getProject(task.project_id)?.default_connection_id;
+        if (!connectionId || eligibility.isConnectionReady?.(connectionId)) return null;
+        if (!run) return this.prepareStageInTx(taskId, stage.id, { kind: "system", name: "Folio" }, { fromQueue: true });
+        if (run.task_id !== taskId || run.task_stage_id !== stage.id || run.status !== "starting" || run.paseo_agent_id || run.spawn_nonce || unmetBlocks(this.store, taskId).length) return null;
+        const evaluated = evaluateUnifiedAdmission(this.store, { eligibility, forceIncludeTaskId: taskId }).byTaskId.get(taskId);
+        return evaluated?.admissible && evaluated.candidate.mode === "start" ? this.claimReservedStartInTx(task, stage, run, this.host.stamp()) : null;
+      });
+      if (prepared?.kind === "agent") await this.startPreparedAgent(prepared.run, prepared.token, options?.deferRemote);
     }
   }
 
@@ -172,21 +179,19 @@ export class Scheduling {
         }
       }
     } finally {
-      const needDrain = batchMode ? this.releaseBatch() : false;
-      if (needDrain && !this.host.stopped()) {
-        await this.runPostStep("slot", () => this.drainWaitingSlots(undefined, options), options?.deferRemote);
-      }
-      if (this.batchHoldDepth === 0) {
-        const offlineCandidates = [...this.pendingWaitActivities];
-        if (offlineCandidates.length > 0 && !this.host.stopped()) {
-          await this.runPostStep("slot", () => this.launchOfflineFreeBatchWaiters(offlineCandidates, options), options?.deferRemote);
-        }
-        this.flushPendingWaitActivities();
-      }
+      await this.finishBatchRelease(batchMode && this.releaseBatch(), options);
       if (options?.flushWaits !== false && !this.host.stopped()) {
         await this.runPostStep("wait", () => this.host.flushReadyWaits(options?.deferRemote ? { deferRemote: true } : undefined), options?.deferRemote);
       }
     }
+  }
+
+  private async finishBatchRelease(needDrain: boolean, options?: { deferRemote?: boolean }): Promise<void> {
+    if (needDrain && !this.host.stopped()) await this.runPostStep("slot", () => this.drainWaitingSlots(undefined, options), options?.deferRemote);
+    if (this.batchHoldDepth > 0 || this.host.stopped() || this.pendingWaitActivities.size === 0) return;
+    const ids = [...this.pendingWaitActivities];
+    await this.runPostStep("slot", () => this.launchOfflineFreeBatchWaiters(ids, options), options?.deferRemote);
+    if (this.batchHoldDepth === 0) this.flushPendingWaitActivities();
   }
 
   private compareTaskAge(leftId: string, rightId: string): number {
@@ -303,18 +308,7 @@ export class Scheduling {
                 reconcileInboxNotificationTasks(this.store, [task.id], { now });
                 return { mode: "released", taskId: task.id };
               }
-              const humanHeld = humanBlockHeld(this.store, task);
-              this.store.tasks.updateTask(task.id, {
-                workflow_state: "running",
-                slot_wait_seq: null,
-                slot_continuation: 0,
-                ...(humanHeld ? {} : { status: "in_progress" as const }),
-                updated_at: now,
-              });
-              this.store.runs.updateStageRun(run.id, { started_at: now, updated_at: now });
-              this.store.auth.revokeRunTokens(run.id, now);
-              reconcileInboxNotificationTasks(this.store, [task.id], { now });
-              return { mode: "spawn", taskId: task.id, run: { ...run, started_at: now, updated_at: now }, token: issueToken(this.store, run, stage, now) };
+              return { mode: "spawn", taskId: task.id, ...this.claimReservedStartInTx(task, stage, run, now) };
             }
             const nextStage = this.pendingStage(task);
             if (!nextStage) {
@@ -390,6 +384,16 @@ export class Scheduling {
       return;
     }
     await this.host.dispatchClaimedResume(claimed);
+  }
+
+  private claimReservedStartInTx(task: TaskRow, stage: TaskStageRow, run: StageRunRow, now: string): StageMaterial {
+    const store = this.store;
+    const status = humanBlockHeld(store, task) ? task.status : "in_progress";
+    store.tasks.updateTask(task.id, { workflow_state: "running", slot_wait_seq: null, slot_continuation: 0, updated_at: now, status });
+    store.runs.updateStageRun(run.id, { started_at: now, updated_at: now });
+    store.auth.revokeRunTokens(run.id, now);
+    reconcileInboxNotificationTasks(store, [task.id], { now });
+    return { kind: "agent", run: { ...run, started_at: now, updated_at: now }, token: issueToken(store, run, stage, now) };
   }
 
   async drainIfYielded(taskId: string, options?: { deferRemote?: boolean }): Promise<void> {
@@ -507,13 +511,13 @@ export class Scheduling {
       this.holdBatch();
       await finish(async () => {
         try {
-          try { await this.host.deliverDueDelay(taskId, prepared.run.id, options?.batchSeq); }
+          try { await this.host.deliverDueDelay(taskId, prepared.run.id, options?.batchSeq, true); }
           catch (error: unknown) {
             if (!(error instanceof HttpError) || error.status !== 409) throw error;
             console.error("[folio] timer", `${error.status} ${error.code}`);
           }
         } finally {
-          if (this.releaseBatch() && !this.host.stopped()) await this.drainWaitingSlots(undefined, wakeOpts);
+          await this.finishBatchRelease(this.releaseBatch(), wakeOpts);
         }
       });
       return;
@@ -542,6 +546,16 @@ export class Scheduling {
     }
     await this.host.spawnAgent(run, token);
     if (flushWaits && !this.host.stopped()) await this.host.flushReadyWaits();
+  }
+
+  runTransaction<T>(fn: () => T): T {
+    const deferredDrain = this.deferredDrain;
+    const pending = this.pendingWaitActivities.size > 0 ? new Set(this.pendingWaitActivities) : null;
+    try { return this.store.transaction(fn); } catch (error) {
+      this.deferredDrain = deferredDrain;
+      for (const id of this.pendingWaitActivities) if (!pending?.has(id)) this.pendingWaitActivities.delete(id);
+      throw error;
+    }
   }
 
   prepareStageInTx(

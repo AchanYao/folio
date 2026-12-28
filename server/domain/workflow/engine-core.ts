@@ -45,7 +45,7 @@ export type EngineCore = {
   clearMissingStartProbes(runId: string): void;
   flushReadyWaits(options?: { deferRemote?: boolean }): Promise<void>;
   wakeUnlockedAndDrain(sourceTaskId: string, projectId: string, options?: { batchSeq?: number; deferRemote?: boolean }): Promise<void>;
-  deliverDueDelay(taskId: string, runId: string, responseFinished?: Promise<boolean>, batchSeq?: number): Promise<void>;
+  deliverDueDelay(taskId: string, runId: string, responseFinished?: Promise<boolean>, batchSeq?: number, deferRemote?: boolean): Promise<void>;
   startWorkflow(taskId: string, actor: WorkflowActor, options?: { deferRemote?: boolean }): Promise<void>;
 };
 
