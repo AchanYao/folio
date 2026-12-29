@@ -106,9 +106,17 @@ MCP `spawn_child_tasks` 和 Agent REST `POST /api/agent/v1/tasks/:id/child-tasks
 
 ```bash
 folio tool list [--json]
-folio tool info <toolName>
+folio tool info <toolName> [--json]
 folio tool call <toolName> [<jsonArgs>]
 printf '{"taskId":"tsk_...","body":"..."}' | folio tool call add_comment
+```
+
+调整流程前，先用 `folio tool info patch_task_workflow` 查当前服务的操作字段和限制。不加 `--json` 时仍显示原有文字。加 `--json` 后只输出当前令牌可见的所选工具对象（含 `name`、`description`、`inputSchema` 及扩展字段），没有 `list --json` 的 RPC 外层。工具不存在、不可见或请求失败时以非零状态退出，在 stderr 报错，stdout 不输出结果。完整安装与仅 CLI 安装的用法和输出一致。
+
+在 POSIX shell 中，先确认 CLI 成功退出，再把结果交给 `jq`：
+
+```bash
+info=$(folio tool info add_comment --json) && printf '%s\n' "$info" | jq '.inputSchema'
 ```
 
 `folio tool` 与 `folio attachment` 复用同一套凭据优先级，拒绝跟随重定向并脱敏已知令牌。每次 `folio tool call` 现场读取 `FOLIO_TASK_ID` 与 `FOLIO_STAGE_RUN_ID`，按非空值附带 `x-folio-task-id` 与 `x-folio-stage-run-id` 请求头且不篡改 `args.taskId`。

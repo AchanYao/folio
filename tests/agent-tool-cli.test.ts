@@ -102,6 +102,56 @@ describe("folio tool CLI", () => {
     expect(JSON.parse(legacyJson.out())).toMatchObject({ result: { tools: [{ name: "echo" }] } });
   });
 
+  it("prints only the selected complete tool with --json, preserving default text and redacting secrets", async () => {
+    const token = fakeSecret("desk_", "toolInfoSecret");
+    const tool = {
+      name: "add_comment", description: "Append a comment.\nSecond line.",
+      inputSchema: { type: "object", properties: { body: { type: "string" } } },
+      _meta: { fixture: token },
+    };
+    const fetchImpl: NonNullable<ToolCliDeps["fetchImpl"]> = async (_url, init) => {
+      expect(JSON.parse(String(init.body))).toMatchObject({ method: "tools/list" });
+      return Response.json({ jsonrpc: "2.0", id: 1, result: { tools: [{ ...tool, name: "other" }, tool] } });
+    };
+    const env = { FOLIO_BASE_URL: "http://folio.test", FOLIO_TOKEN: token };
+    const text = makeDeps({ env, fetchImpl });
+    expect(await runToolCli(["info", tool.name], text.deps)).toBe(0);
+    expect(text.out()).toBe(`Tool: ${tool.name}\n\nDescription:\n  ${tool.description}\n\nInput Schema:\n${JSON.stringify(tool.inputSchema, null, 2)}\n`);
+
+    const machine = makeDeps({ env: { DESK_URL: env.FOLIO_BASE_URL, DESK_TOKEN: token }, fetchImpl });
+    expect(await runToolCli(["info", tool.name, "--json"], machine.deps)).toBe(0);
+    expect(machine.out().endsWith("\n")).toBe(true);
+    expect(JSON.parse(machine.out())).toEqual({ ...tool, _meta: { fixture: "***" } });
+    expect(machine.err()).toContain("deprecated");
+    expect(machine.err()).not.toContain(token);
+  });
+
+  it("fails tool info --json with no stdout for invalid arguments, absent tools, bad lists, and upstream errors", async () => {
+    const token = fakeSecret("desk_", "toolInfoFailureSecret");
+    const env = { FOLIO_BASE_URL: "http://folio.test", FOLIO_TOKEN: token };
+    for (const args of [["--json"], ["add_comment", "extra", "--json"]]) {
+      const actual = makeDeps({ env, fetchImpl: async () => { throw new Error("Unexpected request"); } });
+      expect(await runToolCli(["info", ...args], actual.deps)).toBe(1);
+      expect(actual.out()).toBe("");
+      expect(actual.err()).toContain("info <toolName> [--json]");
+    }
+    const cases = [
+      { response: Response.json({ result: { tools: [] } }), message: "add_comment" },
+      { response: Response.json({ result: { tools: {} } }), message: "响应格式不合法" },
+      { response: Response.json({ result: { tools: [{ name: "add_comment" }] } }), message: "响应格式不合法" },
+      { response: new Response("not JSON"), message: "不是合法 JSON" },
+      { response: Response.json({ error: { code: -32603, message: `upstream ${token}` } }), message: "upstream ***" },
+      { response: new Response(`forbidden ${token}`, { status: 403 }), message: "403" },
+    ];
+    for (const { response, message } of cases) {
+      const actual = makeDeps({ env, fetchImpl: async () => response });
+      expect(await runToolCli(["info", "add_comment", "--json"], actual.deps)).toBe(1);
+      expect(actual.out()).toBe("");
+      expect(actual.err()).toContain(message);
+      expect(actual.err()).not.toContain(token);
+    }
+  });
+
   it("fails closed when an injected stage has FOLIO_TOKEN without FOLIO_BASE_URL and skips context headers for folio_run_ tokens", async () => {
     const runToken = fakeSecret("folio_run_", "stageTokenSecret");
     let called = 0;

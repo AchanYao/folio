@@ -7,6 +7,7 @@ import { PROMPT_TEMPLATE_TOOL_SCHEMAS } from "./mcp-prompt-template-schemas.js";
 import { CONFIRM_REMOVAL_IDS_FIELD, RESOURCE_POOL_LIST_FIELD, STAGE_RESOURCE_FIELDS } from "./mcp-resource-schemas.js";
 import { INFORMATIONAL_DELIVERY_BRIEF_SCHEMA, REVIEW_BRIEF_TOOL_SCHEMAS } from "./review-brief-schemas.js";
 import { ATTACH_SESSION_TOOL, CREATE_TASK_ATTACH_SESSION_FIELD } from "./mcp-attach-schema.js";
+import { WORKFLOW_PATCH_OPS_FIELD } from "./mcp-workflow-patch-schema.js";
 import { EXPECTED_RUN_ANCHORED_TOOLS, STAGE_CONTEXT_DEFAULT_TASK_ID_TOOLS } from "./stage-task-context.js";
 
 type ToolSchema = {
@@ -19,7 +20,7 @@ type JsonField = {
   type: string | string[];
   description: string;
   maxLength?: number;
-  enum?: string[];
+  enum?: (string | number | null)[];
   items?: JsonField;
   properties?: Record<string, JsonField>;
   required?: string[];
@@ -430,9 +431,9 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     worktreeBase: field(["string", "null"], "Override worktree base ref on start. Omit to keep the current value; empty string or null resets to following the project base."),
   }, ["taskId"]),
   attach_session: ATTACH_SESSION_TOOL,
-  patch_task_workflow: schema("Modify upcoming stages or models on a bound task. Admins obey workflow patch constraints; authorized stage tokens may only edit unstarted stages after the current stage. On success, the task detaches from template sync without touching running sessions. Agent stages in update_stage and insert_stage may also set roleId (global role ID or null), hostWeight (0, 1, 2, 3, or null), and resourceClaims (list of global or per_project pool claims, or null); changing resource fields requires config:write and is forbidden for stage tokens.", {
+  patch_task_workflow: schema("Patch the workflow of an active task with a bound snapshot. Clients need workflow:write; changing protected human gates, final acceptance or resources can also require workflow:approve_human, tasks:accept or config:write, respectively. Stage tokens need allowAgentEditFutureStages on their current run and can only patch later unstarted stages of their own task; no policy changes, shared prompt binding changes, effective resource changes, removal of human_only stages or propagation of future-edit, setup or dispatch permission. Pending review blocks patches to the current stage and policy. A successful patch detaches template sync without changing running sessions.", {
     taskId: field("string", "Task ID. Stage tokens may omit it; if provided, it must match their own task."),
-    ops: field("array", "1 to 60 patch operations: update_stage, insert_stage, remove_stage, reorder_stages, or update_policy. Only admins can set sharedPromptId on agent stages; omit to keep the binding or pass null to unbind.", { items: field("object", "Workflow patch") }),
+    ops: WORKFLOW_PATCH_OPS_FIELD,
     reason: field("string", "Reason, 1 to 4000 characters after trimming"),
     expectedStageId: field(["string", "null"], "Current stage ID. Pass null when there is no current stage; cannot be omitted."),
     expectedRunId: field(["string", "null"], "Current run ID. Pass null when there is no active run; cannot be omitted."),

@@ -14,7 +14,7 @@ const HELP = `用法（仅远程轻量 CLI 模式，FOLIO_CLI_ONLY=1）：
 
 Agent MCP 工具调用（无守护进程，按次透传阶段上下文）：
   folio tool list [--json]
-  folio tool info <toolName>
+  folio tool info <toolName> [--json]
   folio tool call <toolName> [<jsonArgs>]
   folio tool --help
 

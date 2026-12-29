@@ -106,9 +106,17 @@ For single-shot HTTP MCP calls without a background daemon (including on hosts w
 
 ```bash
 folio tool list [--json]
-folio tool info <toolName>
+folio tool info <toolName> [--json]
 folio tool call <toolName> [<jsonArgs>]
 printf '{"taskId":"tsk_...","body":"..."}' | folio tool call add_comment
+```
+
+Run `folio tool info patch_task_workflow` for the live operation shapes and guards before constructing a workflow change. Without `--json`, `info` keeps the human-readable text. With `--json`, it returns one complete visible tool object (`name`, `description`, `inputSchema`, and any extra fields), without the RPC envelope returned by `list --json`. An unknown or unavailable tool or a failed request exits nonzero and reports the error on stderr with no result on stdout. The full and CLI-only installs use the same syntax and output.
+
+In a POSIX shell, check the CLI exit status before passing the result to `jq`:
+
+```bash
+info=$(folio tool info add_comment --json) && printf '%s\n' "$info" | jq '.inputSchema'
 ```
 
 `folio tool` reuses the same credential precedence as `folio attachment`, rejects redirects, and redacts known tokens from output. Each `folio tool call` reads `FOLIO_TASK_ID` and `FOLIO_STAGE_RUN_ID` from the process environment and attaches `x-folio-task-id` and `x-folio-stage-run-id` without mutating `args.taskId`.

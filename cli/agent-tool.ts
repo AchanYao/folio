@@ -41,12 +41,13 @@ type RpcResponse = {
 const COMMAND_NAME = "folio tool";
 const HELP = `用法:
   ${COMMAND_NAME} list [--json]
-  ${COMMAND_NAME} info <toolName>
+  ${COMMAND_NAME} info <toolName> [--json]
   ${COMMAND_NAME} call <toolName> [<jsonArgs>]
   ${COMMAND_NAME} --help
 
 说明:
   无守护进程的单次 HTTP MCP 调用入口，直连 POST <baseUrl>/api/agent/v1/mcp。
+  info 默认显示文字；--json 只输出所选工具的 JSON 对象，不含列表或 RPC 外层。
   call 省略 <jsonArgs> 时：非 TTY 从 stdin 读取 UTF-8 JSON 对象；TTY 默认 {}。
   call 每次现场读取 FOLIO_TASK_ID / FOLIO_STAGE_RUN_ID 并按非空值附带 x-folio-task-id / x-folio-stage-run-id 请求头；不会修改 args.taskId。
   服务端仅在成对阶段头校验通过时，为 16 个只读与强锚点阶段工具（patch_task_workflow/reject_stage/wait_for_task_events/dispatch_task 还须非空 expectedRunId）默认补齐省略的 taskId；add_comment、add_evidence 及其他写/管理/无锁工具仍须显式传 taskId。
@@ -107,12 +108,12 @@ async function dispatch(argv: string[], deps: ToolCliDeps, secrets: Set<string>)
 
   if (command === "info") {
     const toolName = parsed.positionals[0]?.trim();
-    if (!toolName || parsed.positionals.length !== 1 || parsed.json) {
-      deps.stderr.write(`用法: ${COMMAND_NAME} info <toolName>\n`);
+    if (!toolName || parsed.positionals.length !== 1) {
+      deps.stderr.write(`用法: ${COMMAND_NAME} info <toolName> [--json]\n`);
       return 1;
     }
     const config = await loadConfig(deps, secrets);
-    return showToolInfo(deps, config, toolName);
+    return showToolInfo(deps, config, toolName, parsed.json);
   }
 
   const toolName = parsed.positionals[0]?.trim();
@@ -197,7 +198,7 @@ async function listTools(deps: ToolCliDeps, config: Config, asJson: boolean): Pr
   return 0;
 }
 
-async function showToolInfo(deps: ToolCliDeps, config: Config, toolName: string): Promise<number> {
+async function showToolInfo(deps: ToolCliDeps, config: Config, toolName: string, asJson: boolean): Promise<number> {
   const response = await rpcPost(deps, config, {
     jsonrpc: "2.0",
     id: 1,
@@ -217,6 +218,16 @@ async function showToolInfo(deps: ToolCliDeps, config: Config, toolName: string)
   if (!tool) {
     deps.stderr.write(`未找到工具：${toolName}\n`);
     return 1;
+  }
+  if (asJson) {
+    const schema = tool.inputSchema;
+    if (response.body.result?.isError || typeof tool.description !== "string" || !schema || typeof schema !== "object"
+      || !("type" in schema) || schema.type !== "object") {
+      deps.stderr.write("工具详情响应格式不合法。\n");
+      return 1;
+    }
+    await writeOut(deps.stdout, `${JSON.stringify(tool, null, 2)}\n`);
+    return 0;
   }
   const output = [
     `Tool: ${tool.name}`,

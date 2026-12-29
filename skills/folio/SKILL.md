@@ -40,7 +40,7 @@ Apply the first matching rule:
 
 - **CLI transport:** use the `folio` CLI for discovery, schema inspection, calls, and attachments.
   - `folio tool list [--json]` lists tools exposed to the current token.
-  - `folio tool info get_task_context` inspects a tool's live description and input schema; use the live schema as the field reference and replace the example name with any canonical tool from [references/capabilities.md](references/capabilities.md).
+  - `folio tool info <toolName> [--json]` reads the live field reference for a visible tool. Use the default text for reading and `--json` for one tool object (read `.inputSchema` directly). See [references/capabilities.md](references/capabilities.md) for tool names.
   - `folio tool call get_task_context` invokes a tool: `folio tool call` plus a canonical name and optional JSON arguments. Omit JSON arguments to read one UTF-8 JSON object from non-TTY stdin (blank stdin or TTY defaults to `{}`). Pass multiline, Unicode, or complex JSON through stdin.
   - `folio attachment upload|download` streams attachment bytes over HTTP; see [references/attachments.md](references/attachments.md).
   - `folio --version` prints the numeric application version (from `package.json`), not a Skill name or Skill version.

@@ -152,7 +152,7 @@ describe("thin CLI artifact and decoupling", () => {
     const help = await runNode([installedEntry, "--help"], { cwd: home, env });
     expect(help.code, help.stderr).toBe(0);
     expect(help.stdout).toContain("FOLIO_CLI_ONLY=1");
-    expect(help.stdout).toContain("folio tool");
+    expect(help.stdout).toContain("folio tool info <toolName> [--json]");
     expect(help.stdout).toContain("folio attachment");
 
     for (const cmd of ["start", "status", "stop", "passphrase"]) {
@@ -181,6 +181,7 @@ describe("thin CLI artifact and decoupling", () => {
     cpSync(thinBundlePath, installedEntry);
 
     const secret = runtimeSecret("desk_", "thinCliRedactionCheck");
+    const pingTool = { name: "ping", description: `Echo ${secret}`, inputSchema: { type: "object", properties: {} } };
     let redirectTargetHit = 0;
 
     const redirectTarget = http.createServer((_req, res) => {
@@ -208,7 +209,7 @@ describe("thin CLI artifact and decoupling", () => {
             res.end(JSON.stringify({
               jsonrpc: "2.0",
               id: 1,
-              result: { tools: [{ name: "ping", description: `Echo ${secret}` }] },
+              result: { tools: [pingTool] },
             }));
             return;
           }
@@ -273,6 +274,17 @@ describe("thin CLI artifact and decoupling", () => {
       expect(listRes.code, listRes.stderr).toBe(0);
       expect(listRes.stdout).not.toContain(secret);
       expect(listRes.stdout).toContain("***");
+
+      const full = ["--import", "tsx", path.join(root, "cli", "folio.ts")];
+      const [fullInfo, thinInfo, toolHelp] = await Promise.all([
+        runNode([...full, "tool", "info", "ping", "--json"], { env: baseEnv }),
+        runNode([installedEntry, "tool", "info", "ping", "--json"], { cwd: work, env: baseEnv }),
+        runNode([installedEntry, "tool", "--help"], { cwd: work, env: baseEnv }),
+      ]);
+      expect(fullInfo.code, fullInfo.stderr).toBe(0);
+      expect(thinInfo).toEqual(fullInfo);
+      expect(JSON.parse(thinInfo.stdout)).toEqual({ ...pingTool, description: "Echo ***" });
+      expect(toolHelp.stdout).toContain("folio tool info <toolName> [--json]");
 
       const callRes = await runNode([installedEntry, "tool", "call", "ping", "{}"], {
         cwd: work,
@@ -380,6 +392,7 @@ describe("thin CLI artifact and decoupling", () => {
 
     const help = await runNode(["--import", tsxLoader, entry, "--help"], { cwd: isolated, env });
     expect(help.code, help.stderr).toBe(0);
+    expect(help.stdout).toContain("folio tool info <toolName> [--json]");
 
     for (const cmd of ["start", "status", "stop", "passphrase"]) {
       const result = await runNode(["--import", tsxLoader, entry, cmd], { cwd: isolated, env });
