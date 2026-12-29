@@ -37,6 +37,10 @@ function captureExplainPlans(db: FolioStore["db"], fn: () => void): Array<{ sql:
     if (!source.trimStart().toUpperCase().startsWith("SELECT")) return stmt;
     return new Proxy(stmt, {
       get(target, prop, receiver) {
+        if (prop === "pluck") return (...args: [toggle?: boolean]) => {
+          target.pluck(...args);
+          return receiver;
+        };
         if (prop === "all" || prop === "get") {
           const method = Reflect.get(target, prop, receiver) as (...args: unknown[]) => unknown;
           return (...params: unknown[]) => {
@@ -61,9 +65,9 @@ function selectCount(store: FolioStore): number {
   return snapshot["folio_db_queries_total"]?.series.find((entry) => entry.labels.op === "select")?.value ?? 0;
 }
 
-function makeStore(file = ":memory:"): FolioStore {
+function makeStore(file = ":memory:", root?: string): FolioStore {
   const store = new FolioStore(file);
-  opened.push({ close: () => store.close() });
+  opened.push({ root, close: () => store.close() });
   store.tasks.ensureDefaultProject();
   return store;
 }
@@ -79,7 +83,7 @@ function ensureConnection(store: FolioStore, id = "con_1", endpointGeneration = 
 
 function seedTaskWithStage(store: FolioStore, taskId: string, stageId: string, options?: {
   timeoutSeconds?: number | null;
-  workflowState?: "idle" | "running" | "blocked" | "waiting_slot" | "completed";
+  workflowState?: Parameters<typeof buildTaskRow>[0]["workflow_state"];
   status?: "backlog" | "in_progress" | "done" | "closed" | "blocked" | "awaiting_review";
 }): void {
   const now = "2026-12-01T00:00:00.000Z";
@@ -147,6 +151,10 @@ function insertRun(
     auto_reject_parked: overrides.auto_reject_parked ?? 0,
   };
   store.runs.insertStageRun(row);
+  if (overrides.workspace_created_by_folio !== undefined || overrides.external_session !== undefined) {
+    store.db.prepare("UPDATE stage_runs SET workspace_created_by_folio = ?, external_session = ? WHERE id = ?")
+      .run(overrides.workspace_created_by_folio ?? 0, overrides.external_session ?? 0, row.id);
+  }
   if (overrides.reuse_dispatch_json !== undefined) {
     store.runs.updateStageRun(row.id, { reuse_dispatch_json: overrides.reuse_dispatch_json, updated_at: row.updated_at });
   }
@@ -240,6 +248,99 @@ function assertPlans(store: FolioStore): void {
 }
 
 describe("stage_runs partial indexes and query plans", () => {
+  it("looks up workspace runs by active task with and without planner statistics", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "folio-workspace-plan-"));
+    const store = makeStore(path.join(root, "desk.sqlite"), root);
+    const { db } = store;
+    const active = Array.from({ length: 50 }, (_, i) => `tsk_live_${i}`);
+    const insertHistoryRun = db.prepare(`INSERT INTO stage_runs
+      (id, task_id, task_stage_id, attempt, kind, status, connection_id, paseo_workspace_id, workspace_created_by_folio, started_at, updated_at)
+      VALUES (?, ?, ?, ?, 'agent', 'delivered', 'con_1', ?, 1, '2026-12-01', '2026-12-01')`);
+    store.transaction(() => {
+      ensureConnection(store);
+      ensureConnection(store, "con_2");
+      // Concentrate the historical runs on the host whose ready event triggers the lookup.
+      for (let i = 0; i < 500; i += 1) {
+        const task = `tsk_history_${i}`;
+        const stage = `stage_${task}`;
+        seedTaskWithStage(store, task, stage, { status: i % 2 ? "closed" : "done" });
+        for (let attempt = 1; attempt <= 10; attempt += 1) {
+          const id = `run_history_${i}_${attempt}`;
+          insertHistoryRun.run(id, task, stage, attempt, `ws_${id}`);
+        }
+      }
+      for (const id of active) {
+        seedTaskWithStage(store, id, `stage_${id}`);
+        insertRun(store, { id: `run_${id}`, task_id: id, task_stage_id: `stage_${id}`, paseo_workspace_id: `ws_${id}`, workspace_created_by_folio: 1 });
+      }
+      seedTaskWithStage(store, "tsk_cross_host", "stage_cross", { status: "blocked", workflowState: "waiting_dependencies" });
+      insertRun(store, { id: "run_cross_1", task_id: "tsk_cross_host", task_stage_id: "stage_cross", paseo_workspace_id: "ws_cross_1", workspace_created_by_folio: 1, external_session: 1 });
+      insertRun(store, { id: "run_cross_2", task_id: "tsk_cross_host", task_stage_id: "stage_cross", attempt: 2, connection_id: "con_2", paseo_workspace_id: "ws_cross_2", workspace_created_by_folio: 1 });
+    });
+
+    const cases = [
+      [undefined, [...active, "tsk_cross_host"]],
+      ["con_1", active],
+    ] as const;
+    expect(db.prepare("SELECT name FROM sqlite_schema WHERE name = 'sqlite_stat1'").get()).toBeUndefined();
+    for (const hasStats of [false, true]) {
+      if (hasStats) {
+        store.optimizeStatistics("startup");
+        expect(db.prepare("SELECT stat FROM sqlite_stat1 WHERE idx = 'idx_stage_runs_task'").get()).toBeDefined();
+      }
+      for (const [connection, expected] of cases) {
+        const captured = captureExplainPlans(db, () => {
+          expect(store.runs.listActiveTaskIdsWithWorkspace(connection).sort()).toEqual([...expected].sort());
+        });
+        expect(captured, `statistics=${hasStats}, connection=${connection}`).toHaveLength(1);
+        const { details } = captured[0]!;
+        expect(details.filter((detail) => /^(?:SCAN|SEARCH|USE TEMP B-TREE)\b/.test(detail))).toEqual([
+          expect.stringMatching(/^SCAN \w+ USING (?:COVERING )?INDEX idx_tasks_active_updated_at\b/),
+          expect.stringMatching(/^SEARCH \w+(?: EXISTS)? USING (?:COVERING )?INDEX idx_stage_runs_task \(task_id=\?\)/),
+        ]);
+      }
+    }
+  });
+
+  it("keeps the previous workspace-sync candidate set across task and run states", () => {
+    const store = makeStore();
+    ensureConnection(store);
+    ensureConnection(store, "con_2");
+    const addRun = (taskId: string, attempt: number, overrides: Partial<StageRunRow> = {}) => insertRun(store, {
+      id: `run_${taskId}_${attempt}`, task_id: taskId, task_stage_id: `stage_${taskId}`, attempt,
+      paseo_workspace_id: `ws_${taskId}`, workspace_created_by_folio: 1, ...overrides,
+    });
+    seedTaskWithStage(store, "waiting", "stage_waiting", { status: "awaiting_review", workflowState: "waiting_human" });
+    addRun("waiting", 1, { status: "waiting_human" });
+    addRun("waiting", 2, { status: "awaiting_delivery" });
+    seedTaskWithStage(store, "returned", "stage_returned", { workflowState: "running" });
+    addRun("returned", 1, { status: "rejected", paseo_endpoint_generation: 0 });
+    addRun("returned", 2, { status: "running", paseo_workspace_id: null });
+    seedTaskWithStage(store, "blocked", "stage_blocked", { status: "blocked", workflowState: "waiting_dependencies" });
+    addRun("blocked", 1, { workspace_created_by_folio: 0 });
+    addRun("blocked", 2, { connection_id: "con_2", status: "error" });
+    seedTaskWithStage(store, "failed", "stage_failed", { status: "blocked", workflowState: "failed" });
+    addRun("failed", 1, { status: "error" });
+    seedTaskWithStage(store, "ineligible", "stage_ineligible", { status: "backlog" });
+    addRun("ineligible", 1, { paseo_workspace_id: "" });
+    addRun("ineligible", 2, { external_session: 1 });
+    addRun("ineligible", 3, { workspace_created_by_folio: 0 });
+    seedTaskWithStage(store, "no_runs", "stage_no_runs");
+    seedTaskWithStage(store, "done", "stage_done", { status: "done" });
+    addRun("done", 1);
+    seedTaskWithStage(store, "closed", "stage_closed", { status: "closed" });
+    addRun("closed", 1);
+
+    const all = ["blocked", "failed", "returned", "waiting"];
+    for (const [host, expected] of [
+      [undefined, all], ["", all], ["con_1", ["failed", "returned", "waiting"]], ["con_2", ["blocked"]], ["missing", []],
+    ] as const) {
+      const actual = store.runs.listActiveTaskIdsWithWorkspace(host);
+      expect(new Set(actual).size).toBe(actual.length);
+      expect(actual.sort()).toEqual(expected);
+    }
+  });
+
   it("uses expected indexes on a fresh database populated with history", () => {
     const store = makeStore();
     seedHistory(store, 200);

@@ -186,6 +186,22 @@ export class FolioStore {
     });
   }
 
+  optimizeStatistics(phase: "startup" | "shutdown"): void {
+    if (this.file === ":memory:" || !this.db.open || this.db.inTransaction) return;
+    try {
+      const busyTimeout = this.db.pragma("busy_timeout", { simple: true }) as number;
+      try {
+        this.db.pragma("busy_timeout = 0");
+        // At startup, include tables not yet queried (0x10000) and keep SQLite's analysis limit (0x10).
+        this.db.pragma(phase === "startup" ? "optimize=0x10012" : "optimize");
+      } finally {
+        this.db.pragma(`busy_timeout = ${busyTimeout}`);
+      }
+    } catch (error) {
+      console.warn("[folio] SQLite 统计维护跳过", phase, error instanceof Error ? error.name : "error");
+    }
+  }
+
   reclaimWalIfOversized(options?: { force?: boolean; ignoreThreshold?: boolean }): boolean {
     if (this.file === ":memory:" || !this.db.open || this.db.inTransaction) return false;
     try {

@@ -113,6 +113,7 @@ export function openFolio(
     observability.close();
     throw error;
   }
+  store.optimizeStatistics("startup");
   seedInboxNotificationLedgerIfNeeded(store);
   attachInboxReconciler(store);
   reconcileUnfinishedDispatches(store);
@@ -251,6 +252,7 @@ export function openFolio(
       await workspaceLabelSync.close();
       stopPendingAttachmentDeleteDrain(storage);
       await bridge.shutdown();
+      store.optimizeStatistics("shutdown");
       observability.close();
       store.close();
     },

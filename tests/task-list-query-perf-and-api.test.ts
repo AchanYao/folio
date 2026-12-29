@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { TOKEN_PERMISSIONS } from "@shared/token-permissions.js";
 import { hashToken } from "../server/crypto.js";
-import type { FolioStore } from "../server/store/index.js";
+import { FolioStore } from "../server/store/index.js";
 import { buildBoardFinishedPreviewSql, buildTaskListSql } from "../server/store/task-list-queries.js";
 import { boot, cleanup, login, sampleAgent } from "./helpers.js";
 
@@ -89,8 +89,10 @@ function seedTask(
 }
 
 describe("task list read indexes, SQL pushdown, human APIs, and SSE tail mode", () => {
-  it("uses the 6 read indexes with zero temp B-Tree sorts on common task list plans without ANALYZE", async () => {
-    const { store, project } = await setupApp();
+  it("uses the 6 read indexes with zero temp B-Tree sorts on common task list plans without ANALYZE", ({ onTestFinished }) => {
+    const store = new FolioStore(":memory:");
+    onTestFinished(() => store.close());
+    const project = store.tasks.ensureDefaultProject();
     store.tasks.insertProject({
       id: "prj_second",
       name: "Second Project",
@@ -113,6 +115,7 @@ describe("task list read indexes, SQL pushdown, human APIs, and SSE tail mode", 
       });
     }
 
+    expect(store.db.prepare("SELECT name FROM sqlite_schema WHERE name = 'sqlite_stat1'").get()).toBeUndefined();
     const allQuery = buildTaskListSql({ summary: true, sort: "updated" });
     const allPlan = explain(store, allQuery.sql, ...allQuery.args);
     expect(allPlan).toContain("idx_tasks_updated_at");

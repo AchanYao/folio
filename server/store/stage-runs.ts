@@ -350,22 +350,17 @@ export class StageRunsStore {
   }
 
   listActiveTaskIdsWithWorkspace(connectionId?: string): string[] {
-    const sql = connectionId
-      ? `SELECT DISTINCT sr.task_id FROM stage_runs sr
-         INNER JOIN tasks t ON t.id = sr.task_id
-         WHERE sr.connection_id = ?
-           AND sr.paseo_workspace_id IS NOT NULL AND sr.paseo_workspace_id <> ''
-           AND sr.workspace_created_by_folio = 1
-           AND COALESCE(sr.external_session, 0) = 0
-           AND t.status NOT IN ('done', 'closed')`
-      : `SELECT DISTINCT sr.task_id FROM stage_runs sr
-         INNER JOIN tasks t ON t.id = sr.task_id
-         WHERE sr.paseo_workspace_id IS NOT NULL AND sr.paseo_workspace_id <> ''
-           AND sr.workspace_created_by_folio = 1
-           AND COALESCE(sr.external_session, 0) = 0
-           AND t.status NOT IN ('done', 'closed')`;
-    const rows = (connectionId ? this.db.prepare(sql).all(connectionId) : this.db.prepare(sql).all()) as Array<{ task_id: string }>;
-    return rows.map((row) => row.task_id);
+    // Without a forced task lookup SQLite can probe the host's entire workspace history.
+    const query = this.db.prepare<[connectionId?: string], string>(`SELECT t.id FROM tasks t INDEXED BY idx_tasks_active_updated_at
+      WHERE t.status NOT IN ('done', 'closed')
+        AND EXISTS (
+          SELECT 1 FROM stage_runs sr INDEXED BY idx_stage_runs_task
+          WHERE sr.task_id = t.id${connectionId ? " AND sr.connection_id = ?" : ""}
+            AND sr.paseo_workspace_id IS NOT NULL AND sr.paseo_workspace_id <> ''
+            AND sr.workspace_created_by_folio = 1
+            AND COALESCE(sr.external_session, 0) = 0
+        )`).pluck();
+    return connectionId ? query.all(connectionId) : query.all();
   }
 
   listTaskIdsForWorkspace(connectionId: string, workspaceId: string): string[] {
