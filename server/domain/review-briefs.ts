@@ -7,6 +7,7 @@ import { isReviewBriefAnnotationStatus, type HumanAgentActorType } from "@shared
 import { newId } from "../crypto.js";
 import { httpError } from "../errors.js";
 import { requiredRunId, text } from "../http/validate.js";
+import { readRedactor, redactBriefAnnotation, redactBriefDeliveryReceipt, redactBriefDetail, redactBriefSummary, type ReadRedactor } from "../read-redact.js";
 import type { FolioStore } from "../store/index.js";
 import type { ReviewBriefAnnotationRow, ReviewBriefRow } from "../store/review-briefs.js";
 import type { StageRunRow } from "../store/stage-runs.js";
@@ -43,6 +44,19 @@ import {
 
 export { decideReviewBrief, type BriefDecisionActor, type DecideBriefDomainResult, type ReviewBriefServiceContext };
 
+export function redactBriefDecisionResult(
+  result: DecideBriefDomainResult,
+  redactor: ReadRedactor,
+): DecideBriefDomainResult {
+  return {
+    ...result,
+    brief: redactBriefDetail(result.brief, redactor),
+    createdAnnotations: result.createdAnnotations.map((item) => redactBriefAnnotation(item, redactor)),
+    ...(result.continuation ? { continuation: redactBriefDeliveryReceipt(result.continuation, redactor) } : {}),
+    ...(result.notification ? { notification: redactBriefDeliveryReceipt(result.notification, redactor) } : {}),
+  };
+}
+
 export type BriefSubmitActor =
   | { kind: "run"; taskId: string; stageRunId: string; tokenId: string; name: string }
   | { kind: "agent"; name: string; tokenId?: string; canApproveHumanStages?: boolean };
@@ -51,17 +65,13 @@ function isSensitiveStage(stage: TaskStageRow | null): boolean {
   return Boolean(stage && (stage.allow_agent_submit_setup_proposal === 1 || stage.allow_agent_dispatch === 1));
 }
 
-export function listTaskReviewBriefSummaries(store: FolioStore, taskId: string): ReviewBriefSummaryDto[] {
-  return store.reviewBriefs.listTaskBriefs(taskId).map((row) => presentBriefSummary(store, row));
-}
-
-export function getActiveTaskReviewBriefDetail(store: FolioStore, taskId: string): ReviewBriefDetailDto | null {
-  const task = store.tasks.getTask(taskId);
-  if (!task) return null;
-  const live = store.reviewBriefs.getBlockingBriefForTask(taskId, task.current_stage_id)
-    ?? store.reviewBriefs.getBlockingBriefForTask(taskId);
-  if (!live) return null;
-  return presentBriefDetail(store, live);
+export function readTaskReviewBriefs(
+  store: FolioStore, task: TaskRow, redactor: ReadRedactor,
+): { briefs: ReviewBriefSummaryDto[]; activeBrief: ReviewBriefDetailDto | null } {
+  const briefs = store.reviewBriefs.listTaskBriefs(task.id).map((row) => redactBriefSummary(presentBriefSummary(store, row), redactor));
+  const live = store.reviewBriefs.getBlockingBriefForTask(task.id, task.current_stage_id)
+    ?? store.reviewBriefs.getBlockingBriefForTask(task.id);
+  return { briefs, activeBrief: live ? redactBriefDetail(presentBriefDetail(store, live), redactor) : null };
 }
 
 export function getTaskReviewBrief(
@@ -90,7 +100,7 @@ export function getTaskReviewBrief(
       ?? null;
     if (!row) throw httpError(404, "not_found", "review_brief.not_found");
   }
-  return presentBriefDetail(store, row, options.rev, filter);
+  return redactBriefDetail(presentBriefDetail(store, row, options.rev, filter), readRedactor(store));
 }
 
 function resolveAddressedAnnotations(
@@ -121,7 +131,6 @@ export function submitReviewBrief(
   taskId: string,
   actor: BriefSubmitActor,
   body: Record<string, unknown>,
-  knownSecrets: readonly string[],
   options?: { resolveDefaultRunId?: (freshTask: TaskRow) => string },
 ): { brief: ReviewBriefDetailDto; guidance: string } {
   const task = requireTask(store, taskId);
@@ -160,7 +169,7 @@ export function submitReviewBrief(
     mode: "review",
     defaultTitle: task.title,
     redact: isSensitiveStage(initialStage),
-    knownSecrets,
+    knownSecrets: store.knownSecrets(),
   });
   if (initialStage.allow_agent_dispatch === 1 && payload.approvalEffect === "complete_stage") {
     throw httpError(400, "bad_field", "review_brief.dispatch_stage_continue_only");
@@ -275,7 +284,7 @@ export function submitReviewBrief(
   const guidance = payload.approvalEffect === "continue_stage"
     ? "Review brief submitted (pending human decision to continue this stage). Stop this turn immediately and wait for the human decision; do not call deliver_stage while review is pending."
     : "Review brief submitted (pending human approval to advance/complete this stage). Stop this turn immediately and wait for the human decision; do not call deliver_stage while review is pending.";
-  return { brief: detail, guidance };
+  return { brief: redactBriefDetail(detail, readRedactor(store)), guidance };
 }
 
 export function parseInformationalDeliveryBrief(
@@ -384,7 +393,7 @@ export function updateReviewBriefAnnotationStatus(
   }
   const nextStatus = body.status;
   const now = new Date().toISOString();
-  return store.transaction(() => {
+  const result = store.transaction(() => {
     const task = requireTask(store, taskId);
     assertTaskNotClosed(task);
     const brief = store.reviewBriefs.getBrief(briefId);
@@ -404,6 +413,8 @@ export function updateReviewBriefAnnotationStatus(
       brief: presentBriefDetail(store, store.reviewBriefs.getBrief(briefId)!, existing.rev),
     };
   });
+  const redactor = readRedactor(store);
+  return { annotation: redactBriefAnnotation(result.annotation, redactor), brief: redactBriefDetail(result.brief, redactor) };
 }
 
 export async function acceptTaskByAdmin(

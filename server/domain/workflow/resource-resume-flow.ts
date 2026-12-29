@@ -60,7 +60,7 @@ export class ResourceResumeFlow {
   }
 
   recheckDeferredConflict(runId: string): void {
-    if (this.host.stopped() || !this.store.db.open) return;
+    if (this.host.stopped() || !this.store.isOpen()) return;
     const latestRun = this.store.runs.getStageRun(runId);
     const task = latestRun ? this.store.tasks.getTask(latestRun.task_id) : null;
     if (!latestRun || !task || task.current_run_id !== latestRun.id) {
@@ -79,7 +79,7 @@ export class ResourceResumeFlow {
   }
 
   private async recheckDeferredInterrupted(runId: string, deferredAgent: NormalizedAgent): Promise<void> {
-    if (this.host.stopped() || !this.store.db.open) return;
+    if (this.host.stopped() || !this.store.isOpen()) return;
     const fresh = this.store.runs.getStageRun(runId);
     const task = fresh ? this.store.tasks.getTask(fresh.task_id) : null;
     if (

@@ -1,4 +1,3 @@
-/// <reference lib="es2024.promise" />
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { closeSync, constants, existsSync, fchmodSync, mkdirSync, openSync, realpathSync } from "node:fs";

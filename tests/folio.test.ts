@@ -1,4 +1,3 @@
-/// <reference lib="es2024.promise" />
 import assert from "node:assert/strict";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";

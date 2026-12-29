@@ -35,7 +35,7 @@ import {
   sanitizeErrorSummary,
   VALID_OUTBOUND_EVENT_SET,
 } from "./outbound-webhooks-payload.js";
-import { redactEventPayload } from "./task-events.js";
+import { redactEventPayload } from "../store/task-events.js";
 
 export const OUTBOUND_WEBHOOK_CURSOR_SETTING = "outbound_webhook_last_enqueued_seq";
 
@@ -680,7 +680,7 @@ export class OutboundWebhookDispatcher {
       clearTimeout(this.timer);
       this.timer = null;
     }
-    if (this.closing || this.demo || !this.store.db.open) return;
+    if (this.closing || this.demo || !this.store.isOpen()) return;
     const now = this.clock();
     const nextAt = this.store.outboundWebhooks.nextDueDeliveryAt(now.toISOString());
     if (!nextAt) return;
@@ -688,7 +688,7 @@ export class OutboundWebhookDispatcher {
     const delayMs = Number.isFinite(nextMs) ? Math.max(50, Math.min(60_000, nextMs - now.getTime())) : 1_000;
     this.timer = setTimeout(() => {
       this.timer = null;
-      if (this.closing || !this.store.db.open) return;
+      if (this.closing || !this.store.isOpen()) return;
       try {
         this.pump();
       } catch (error: unknown) {

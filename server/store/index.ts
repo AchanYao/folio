@@ -1,6 +1,7 @@
 import { mkdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
+import { types as utilTypes } from "node:util";
 import Database from "better-sqlite3";
 import { createObservability, type Observability } from "../observability/index.js";
 import type { SqlMeta } from "../observability/logging.js";
@@ -30,7 +31,7 @@ import { WorkspaceLabelStateStore, type DeletedTaskExternalWorkspace, type Delet
 import { WorkspaceTitleStateStore } from "./workspace-title-state.js";
 import { WorkflowStore } from "./workflow.js";
 import { runMigrations } from "./migrations/index.js";
-import { presentTaskEvent, type TaskEventDto, type TaskEventRow } from "../domain/task-events.js";
+import { presentTaskEvent, type TaskEventDto, type TaskEventRow } from "./task-events.js";
 
 export type FolioStoreWalOptions = {
   journalSizeLimitBytes?: number;
@@ -39,6 +40,7 @@ export type FolioStoreWalOptions = {
 };
 
 type WalCheckpointRow = { busy: number; log: number; checkpointed: number };
+type SyncResult<T> = T extends PromiseLike<unknown> ? never : T;
 
 export const DEFAULT_BUSY_TIMEOUT_MS = 3_000;
 export const DEFAULT_WAL_JOURNAL_SIZE_LIMIT_BYTES = 8 * 1024 * 1024;
@@ -237,6 +239,41 @@ export class FolioStore {
   private checkpointWal(mode: "PASSIVE" | "TRUNCATE"): WalCheckpointRow | undefined {
     const rows = this.db.pragma(`wal_checkpoint(${mode})`) as WalCheckpointRow[];
     return rows[0];
+  }
+
+  isOpen(): boolean {
+    return this.db.open;
+  }
+
+  inTransaction(): boolean {
+    return this.db.inTransaction;
+  }
+
+  /**
+   * Same-connection snapshot for trusted synchronous queries, not an SQL or JS sandbox.
+   * Callbacks must not schedule work, change PRAGMAs, or publish task changes.
+   */
+  readTransaction<T>(fn: () => SyncResult<T>): T {
+    if (typeof fn !== "function") throw new TypeError("readTransaction callback must be a function");
+    if (utilTypes.isAsyncFunction(fn)) {
+      throw new Error("readTransaction callback must be synchronous (async functions are not allowed)");
+    }
+
+    const prevQueryOnly = Number(this.db.pragma("query_only", { simple: true })) ? 1 : 0;
+    try {
+      if (prevQueryOnly === 0) this.db.pragma("query_only = 1");
+      return this.db.transaction(() => {
+        const result = fn();
+        if ((typeof result === "object" || typeof result === "function") && result !== null
+          && "then" in result && typeof result.then === "function") {
+          if (result instanceof Promise) void result.catch(() => {});
+          throw new Error("readTransaction callback must be synchronous");
+        }
+        return result;
+      }).deferred();
+    } finally {
+      if (this.db.open) this.db.pragma(`query_only = ${prevQueryOnly}`);
+    }
   }
 
   transaction<T>(fn: () => T): T {

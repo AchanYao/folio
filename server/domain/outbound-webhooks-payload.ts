@@ -15,7 +15,7 @@ import {
 import { redactSensitiveText } from "../redact.js";
 import type { FolioStore } from "../store/index.js";
 import type { OutboundWebhookDeliveryRow, OutboundWebhookRow } from "../store/outbound-webhooks.js";
-import { redactEventPayload, type TaskEventDto } from "./task-events.js";
+import { redactEventPayload, type TaskEventDto } from "../store/task-events.js";
 
 export const VALID_OUTBOUND_EVENT_SET = new Set<string>(OUTBOUND_WEBHOOK_EVENT_TYPES);
 const MAX_SUMMARY_LENGTH = 300;

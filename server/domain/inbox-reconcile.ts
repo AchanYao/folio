@@ -185,7 +185,7 @@ function reconcileScopedInboxTasks(
       );
     }
   };
-  if (store.db?.inTransaction) {
+  if (store.inTransaction()) {
     run();
   } else {
     store.transaction(run);

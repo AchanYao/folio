@@ -33,6 +33,7 @@ import {
 } from "@shared/vocab.js";
 import { httpError } from "../errors.js";
 import { redactSensitiveText } from "../redact.js";
+import type { ReadRedactor } from "../read-redact.js";
 import {
   parseReviewBriefAttachmentIds,
   parseReviewBriefAttachmentIdsJson,
@@ -89,6 +90,7 @@ export type NormalizedDecidePayload = {
   targetStageId: string | null;
   notifyCurrentRun: boolean;
   payloadHash: string;
+  batchBytes: number;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -415,7 +417,7 @@ export function normalizeDecidePayload(
     if (typeof raw.note !== "string" || raw.note.trim().length > 4000) {
       throw httpError(400, "bad_field", "review_brief.bad_note");
     }
-    note = maybeRedact(raw.note.trim(), redact, knownSecrets);
+    note = raw.note.trim();
   }
 
   const decisionsById = new Map(revision.decisions.map((decision) => [decision.id, decision]));
@@ -439,7 +441,7 @@ export function normalizeDecidePayload(
         if (typeof entry.note !== "string" || entry.note.trim().length > 1000) {
           throw httpError(400, "bad_field", "review_brief.bad_choice_note");
         }
-        choiceNote = maybeRedact(entry.note.trim(), redact, knownSecrets);
+        choiceNote = entry.note.trim();
       }
       choices.push({ decisionId, optionId, note: choiceNote });
     }
@@ -457,7 +459,7 @@ export function normalizeDecidePayload(
         throw httpError(400, "bad_field", "review_brief.bad_annotation");
       }
       const anchorType = entry.anchorType;
-      const body = maybeRedact(trimBounded(entry.body, 1, 4000, "review_brief.bad_annotation"), redact, knownSecrets);
+      const body = trimBounded(entry.body, 1, 4000, "review_brief.bad_annotation");
       let sectionId: string | null = null;
       let sectionHeading = "";
       let quote = "";
@@ -473,7 +475,7 @@ export function normalizeDecidePayload(
         sectionId = section.id;
         sectionHeading = section.heading;
       } else {
-        quote = maybeRedact(trimBounded(entry.quote, 1, 600, "review_brief.bad_annotation"), redact, knownSecrets);
+        quote = trimBounded(entry.quote, 1, 600, "review_brief.bad_annotation");
         if (entry.sectionId !== undefined && entry.sectionId !== null && entry.sectionId !== "") {
           if (typeof entry.sectionId !== "string") throw httpError(400, "bad_field", "review_brief.bad_annotation");
           const section = sectionsById.get(entry.sectionId.trim());
@@ -496,11 +498,23 @@ export function normalizeDecidePayload(
     throw httpError(400, "bad_field", "review_brief.annotations_too_many");
   }
 
-  const batchBytes = Buffer.byteLength(
-    JSON.stringify({ annotations, note, choiceNotes: choices.map((item) => item.note) }),
-    "utf8",
+  function redactFields(secrets: readonly string[]) {
+    return {
+      note: redactSensitiveText(note, secrets),
+      choices: choices.map((item) => ({ ...item, note: redactSensitiveText(item.note, secrets) })),
+      annotations: annotations.map((item) => ({ ...item, quote: redactSensitiveText(item.quote, secrets), body: redactSensitiveText(item.body, secrets) })),
+    };
+  }
+  const normalized = redact ? redactFields(knownSecrets) : { note, choices, annotations };
+  // The 18afa8c9 hash sorted two copies of the same snapshot before replacing any text.
+  // Repeat entries only for this persisted hash format, never for the stored fields or read redactor.
+  const canonical = redact && idempotencyKey && knownSecrets.length ? redactFields([...knownSecrets, ...knownSecrets]) : normalized;
+  const bytes = (fields: typeof normalized) => Buffer.byteLength(
+    JSON.stringify({ annotations: fields.annotations, note: fields.note, choiceNotes: fields.choices.map((item) => item.note) }),
   );
-  if (batchBytes > REVIEW_BRIEF_MAX_OP_ANNOTATIONS_BYTES) {
+  const batchBytes = bytes(normalized);
+  if (batchBytes > REVIEW_BRIEF_MAX_OP_ANNOTATIONS_BYTES
+    && (canonical === normalized || bytes(canonical) > REVIEW_BRIEF_MAX_OP_ANNOTATIONS_BYTES)) {
     throw httpError(400, "bad_field", "review_brief.annotations_too_large");
   }
 
@@ -527,9 +541,9 @@ export function normalizeDecidePayload(
       expectedRunId,
       expectedRev,
       expectedStatus,
-      choices: [...choices].sort((a, b) => a.decisionId.localeCompare(b.decisionId)),
-      annotations,
-      note,
+      choices: [...canonical.choices].sort((a, b) => a.decisionId.localeCompare(b.decisionId)),
+      annotations: canonical.annotations,
+      note: canonical.note,
       targetStageId,
       notifyCurrentRun,
     }))
@@ -542,12 +556,11 @@ export function normalizeDecidePayload(
     expectedRev,
     expectedStatus,
     idempotencyKey,
-    choices,
-    annotations,
-    note,
+    ...normalized,
     targetStageId,
     notifyCurrentRun,
     payloadHash,
+    batchBytes,
   };
 }
 
@@ -729,6 +742,7 @@ export function buildStageContextReviewBrief(
   store: FolioStore,
   taskId: string,
   stageId: string | null,
+  redactor: ReadRedactor,
 ): StageContextReviewBriefDto | null {
   const brief = (stageId ? store.reviewBriefs.getReusableStageBrief(taskId, stageId) : null)
     ?? store.reviewBriefs.getBlockingBriefForTask(taskId)
@@ -745,7 +759,7 @@ export function buildStageContextReviewBrief(
     kind: brief.kind,
     status: brief.status,
     approvalEffect: brief.approval_effect,
-    bottomLine: truncateText(latest.bottom_line, 200),
+    bottomLine: truncateText(redactor.text(latest.bottom_line), 200),
     decisionCount: decisions.length,
     openAnnotationCount: openAnnotations.length,
     openAnnotationRefs: openAnnotations.slice(0, 15).map((item) => item.short_id),

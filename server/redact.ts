@@ -188,7 +188,9 @@ export function redactSensitiveText(
   for (const secret of secrets) out = out.split(secret).join(REDACTED);
   out = out.replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]");
   for (const [pattern, replacement] of TOKEN_PATTERNS) out = out.replace(pattern, replacement);
+  // Match :// before checking the scheme. The backward scheme scan cannot
+  // cross another ://, so failed candidates do not rescan the same long run.
   return out
-    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+:[^\s/@]+@/gi, "$1[REDACTED]@")
+    .replace(/:\/\/(?<=[a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+:[^\s/@]+@/gi, "://[REDACTED]@")
     .replace(/((?:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|\S+)/gi, "$1[REDACTED]");
 }

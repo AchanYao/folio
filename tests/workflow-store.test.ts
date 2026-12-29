@@ -1,11 +1,12 @@
 import { afterEach, expect, it } from "vitest";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
+import type { StageWaitEventType } from "@shared/dto/workflow.js";
 import { FolioStore } from "../server/store/index.js";
 import { buildTaskRow } from "../server/domain/tasks/factory.js";
 import { StageRunsStore, isUnreconciledRun } from "../server/store/stage-runs.js";
 import { STANDARD_TEMPLATE_ID, TemplatesStore, seedStandardWorkflowTemplate } from "../server/store/templates.js";
 import { WorkflowStore } from "../server/store/workflow.js";
-import type { TaskEventDto } from "../server/domain/task-events.js";
+import type { TaskEventDto } from "../server/store/task-events.js";
 import type { WorkflowStageInput, WorkflowTemplateRow } from "../server/store/templates.js";
 import { activeRunningTaskCount } from "./helpers.js";
 
@@ -325,74 +326,201 @@ it("hands a workflow store a caller transaction so stage writes and rows commit 
   expect(direct.listTaskStages("tsk_1").map((row) => [row.name, row.source_stage_id])).toEqual([["临时", null]]);
 });
 
-it("appends task events through the workflow store with redaction and commit batching", () => {
-  const store = desk();
-  task(store);
-  store.setKnownSecrets(() => ["sk_live_42"]);
-  const batches: Array<{ events: TaskEventDto[]; readyTaskIds: string[] }> = [];
-  const off = store.onCommit((batch) => batches.push(batch));
-
-  const first = store.workflow.appendTaskEvent({
-    type: "task.created", taskId: "tsk_1", projectId: DEFAULT_PROJECT_ID, at: now, payload: { token: "sk_live_42" },
-  });
-  expect(first.seq).toBeGreaterThan(0);
-  expect(JSON.stringify(first.payload)).not.toContain("sk_live_42");
-  expect(batches).toHaveLength(1);
-  expect(batches[0]!.events.map((event) => event.id)).toEqual([first.id]);
-
-  // Inside a caller transaction the event waits in the commit layer and flushes as one batch.
-  store.transaction(() => {
-    store.workflow.appendTaskEvent({ type: "comment.created", taskId: "tsk_1", projectId: DEFAULT_PROJECT_ID, at: now });
-    store.workflow.appendTaskEvent({ type: "stage.delivered", taskId: "tsk_1", projectId: DEFAULT_PROJECT_ID, at: now });
-    expect(batches).toHaveLength(1);
-  });
-  expect(batches).toHaveLength(2);
-  expect(batches[1]!.events).toHaveLength(2);
-  expect(store.workflow.maxTaskEventSeq()).toBe(3);
-  expect(store.workflow.listTaskEvents({ taskId: "tsk_1", afterSeq: 0, limit: 10 }).events).toHaveLength(3);
-  expect(store.workflow.listTaskEvents({ taskId: "tsk_1", types: ["comment.created"], afterSeq: 0, limit: 10 }).events).toHaveLength(1);
-  off();
-});
-
-it("satisfies and refreshes downstream stage waits from the workflow store", () => {
+it("stores and presents redacted event payloads and pages matching events by sequence", () => {
   const store = desk();
   task(store);
   task(store, "tsk_2");
-  store.templates.insertWorkflowTemplate(template(), [stage(0, "开发")]);
+  const secret = "configured-fixture-value";
+  store.setKnownSecrets(() => [secret]);
+  const payload = { nested: { items: [secret, { message: "Bearer sample-credential" }, 7, true, null] }, label: "public" };
+  const redacted = { nested: { items: ["[REDACTED]", { message: "Bearer [REDACTED]" }, 7, true, null] }, label: "public" };
+  const first = store.workflow.appendTaskEvent({
+    type: "task.created", taskId: "tsk_1", projectId: DEFAULT_PROJECT_ID, stageId: "stg_1", stageRunId: "run_1", at: now, payload,
+  });
+  expect(first).toEqual({
+    seq: 1, id: expect.stringMatching(/^evt_/), type: "task.created", taskId: "tsk_1", projectId: DEFAULT_PROJECT_ID,
+    stageId: "stg_1", stageRunId: "run_1", at: now, payload: redacted,
+  });
+  const row = store.db.prepare("SELECT payload_json FROM task_events WHERE seq = ?").get(first.seq) as { payload_json: string };
+  expect(JSON.parse(row.payload_json)).toEqual(redacted);
+  expect(payload.nested.items[0]).toBe(secret);
+
+  store.workflow.appendTaskEvent({ type: "task.created", taskId: "tsk_2", projectId: DEFAULT_PROJECT_ID, at: now });
+  store.workflow.appendTaskEvent({ type: "comment.created", taskId: "tsk_1", projectId: DEFAULT_PROJECT_ID, at: now });
+  const last = store.workflow.appendTaskEvent({ type: "task.created", taskId: "tsk_1", projectId: DEFAULT_PROJECT_ID, at: now });
+  const filter = { taskId: "tsk_1", types: ["task.created"], limit: 1 };
+  expect(last).toMatchObject({ stageId: null, stageRunId: null, payload: {} });
+  expect(store.workflow.maxTaskEventSeq()).toBe(last.seq);
+  expect(store.workflow.listTaskEvents({ ...filter, afterSeq: 0 })).toEqual({ events: [first], nextAfterSeq: first.seq, hasMore: true });
+  expect(store.workflow.listTaskEvents({ ...filter, afterSeq: first.seq })).toEqual({ events: [last], nextAfterSeq: last.seq, hasMore: false });
+  expect(store.workflow.listTaskEvents({ ...filter, afterSeq: last.seq })).toEqual({ events: [], nextAfterSeq: last.seq, hasMore: false });
+});
+
+function waitFixture() {
+  const store = desk();
+  task(store);
+  task(store, "tsk_2");
+  store.templates.insertWorkflowTemplate(template(), [stage(0, "开发"), stage(1, "验收")]);
   store.workflow.bindTaskTemplate("tsk_1", "tpl_1", now);
-  const stageId = store.workflow.listTaskStages("tsk_1")[0]!.id;
+  store.workflow.bindTaskTemplate("tsk_2", "tpl_1", now);
+  const stages = store.workflow.listTaskStages("tsk_2");
   run(store);
-  store.workflow.insertStageWait({
-    id: "wait_1", task_id: "tsk_1", task_stage_id: stageId, stage_run_id: "run_1", reason: "blocked",
-    status: "active", created_after_seq: 0, resumed_run_id: null, created_at: now, updated_at: now,
-    satisfied_at: null, canceled_at: null,
-  }, [{
-    id: "waitc_1", wait_id: "wait_1", target_task_id: "tsk_2", target_title: "上游", target_stage_id: null,
-    event_type: "task.done", satisfied_at: null, event_seq: null, event_at: null, summary_json: null,
-  }]);
   const batches: Array<{ events: TaskEventDto[]; readyTaskIds: string[] }> = [];
   store.onCommit((batch) => batches.push(batch));
+  return { store, batches, targetStage: stages[0]!, otherStage: stages[1]! };
+}
 
-  store.workflow.appendTaskEvent({ type: "task.status_changed", taskId: "tsk_2", projectId: DEFAULT_PROJECT_ID, at: now, payload: { to: "done" } });
-  expect(batches[0]!.readyTaskIds).toContain("tsk_1");
-  expect(store.workflow.hasUnsatisfiedStageWait("tsk_1")).toBe(false);
-
-  // A wait whose condition state changed without an event is picked up by the refresh sweep.
-  store.tasks.updateTask("tsk_2", { status: "done", updated_at: now });
-  store.workflow.appendTaskEvent({ type: "task.created", taskId: "tsk_2", projectId: DEFAULT_PROJECT_ID, at: now });
+function waitFor(store: FolioStore, id: string, conditions: Array<{ type: StageWaitEventType; stageId?: string }>, afterSeq = 0) {
   store.workflow.insertStageWait({
-    id: "wait_2", task_id: "tsk_1", task_stage_id: stageId, stage_run_id: "run_1", reason: "blocked",
-    status: "active", created_after_seq: 0, resumed_run_id: null, created_at: now, updated_at: now,
+    id, task_id: "tsk_1", task_stage_id: store.runs.getStageRun("run_1")!.task_stage_id, stage_run_id: "run_1",
+    reason: "blocked", status: "active", created_after_seq: afterSeq, resumed_run_id: null, created_at: now, updated_at: now,
     satisfied_at: null, canceled_at: null,
-  }, [{
-    id: "waitc_2", wait_id: "wait_2", target_task_id: "tsk_2", target_title: "上游", target_stage_id: null,
-    event_type: "task.done", satisfied_at: null, event_seq: null, event_at: null, summary_json: null,
-  }]);
-  store.workflow.refreshStageWaitStates(now);
-  expect(batches.at(-1)!.readyTaskIds).toContain("tsk_1");
+  }, conditions.map(({ type, stageId }, index) => ({
+    id: `${id}_${index}`, wait_id: id, target_task_id: "tsk_2", target_title: "上游", target_stage_id: stageId ?? null,
+    event_type: type, satisfied_at: null, event_seq: null, event_at: null, summary_json: null,
+  })));
+}
+
+it("merges successful nested event frames after commit and discards rolled-back events and wakeups", () => {
+  const { store, batches, targetStage } = waitFixture();
+  waitFor(store, "wait_1", [{ type: "stage.delivered", stageId: targetStage.id }]);
+  const input = { taskId: "tsk_2", projectId: DEFAULT_PROJECT_ID, at: now, stageId: targetStage.id };
+  const deliver = () => store.workflow.appendTaskEvent({ ...input, type: "stage.delivered" });
+  const list = () => store.workflow.listTaskEvents({ afterSeq: 0, limit: 10 });
+  const deliveries: Array<{ inTransaction: boolean; waiting: boolean }> = [];
+  store.onCommit(() => deliveries.push({ inTransaction: store.db.inTransaction, waiting: store.workflow.hasUnsatisfiedStageWait("tsk_1") }));
+
+  expect(() => store.transaction(() => {
+    const event = store.transaction(deliver);
+    expect(list().events).toEqual([event]);
+    expect(store.workflow.hasUnsatisfiedStageWait("tsk_1")).toBe(false);
+    expect(batches).toEqual([]);
+    throw new Error("rollback outer");
+  })).toThrow("rollback outer");
+  expect(list()).toEqual({ events: [], nextAfterSeq: 0, hasMore: false });
+  expect(store.workflow.maxTaskEventSeq()).toBe(0);
+  expect(store.workflow.hasUnsatisfiedStageWait("tsk_1")).toBe(true);
+  expect(batches).toEqual([]);
+
+  const nonMatching = store.transaction(() => {
+    const event = store.workflow.appendTaskEvent({ ...input, type: "stage.entered" });
+    expect(() => store.transaction(() => {
+      deliver();
+      expect(store.workflow.hasUnsatisfiedStageWait("tsk_1")).toBe(false);
+      throw new Error("rollback inner");
+    })).toThrow("rollback inner");
+    expect(batches).toEqual([]);
+    return event;
+  });
+  expect(list().events).toEqual([nonMatching]);
+  expect(store.workflow.hasUnsatisfiedStageWait("tsk_1")).toBe(true);
+  const firstBatch = { events: [nonMatching], readyTaskIds: [] };
+  expect(batches).toEqual([firstBatch]);
+
+  const committed = store.transaction(() => {
+    const first = store.workflow.appendTaskEvent({ ...input, type: "comment.created" });
+    const second = store.transaction(deliver);
+    const third = store.workflow.appendTaskEvent({ ...input, type: "task.status_changed", payload: { to: "done" } });
+    expect(batches).toEqual([firstBatch]);
+    return [first, second, third];
+  });
+  expect(list().events).toEqual([nonMatching, ...committed]);
+  expect(batches).toEqual([firstBatch, { events: committed, readyTaskIds: ["tsk_1"] }]);
+  expect(deliveries).toEqual([{ inTransaction: false, waiting: true }, { inTransaction: false, waiting: false }]);
+});
+
+it.each<{
+  wait: StageWaitEventType;
+  event: string;
+  stage?: "exact" | "any";
+  to?: "done" | "closed";
+  outcome?: "done" | "closed";
+}>([
+  { wait: "stage.entered", event: "stage.entered", stage: "exact" },
+  { wait: "stage.delivered", event: "stage.delivered", stage: "exact" },
+  { wait: "stage.rejected", event: "stage.rejected", stage: "exact" },
+  { wait: "stage.rejected", event: "stage.rejected", stage: "any" },
+  { wait: "task.done", event: "workflow.completed" },
+  { wait: "task.done", event: "task.status_changed", to: "done" },
+  { wait: "task.closed", event: "task.closed" },
+  { wait: "task.closed", event: "task.status_changed", to: "closed" },
+  { wait: "task.terminal", event: "workflow.completed", outcome: "done" },
+  { wait: "task.terminal", event: "task.closed", outcome: "closed" },
+  { wait: "task.terminal", event: "task.status_changed", to: "done", outcome: "done" },
+  { wait: "task.terminal", event: "task.status_changed", to: "closed", outcome: "closed" },
+])("matches $wait from $event (stage=$stage, status=$to) once, beyond its cursor", ({ wait, event, stage, to, outcome }) => {
+  const { store, batches, targetStage, otherStage } = waitFixture();
+  const eventStage = stage === "exact" ? targetStage : stage === "any" ? otherStage : null;
+  waitFor(store, "wait_1", [{ type: wait, stageId: stage === "exact" ? targetStage.id : undefined }], 1);
+  const input = { type: event, taskId: "tsk_2", projectId: DEFAULT_PROJECT_ID, at: now, stageId: eventStage?.id, payload: to ? { to } : {} };
+  const atCursor = store.workflow.appendTaskEvent(input);
+  expect(atCursor.seq).toBe(1);
+  store.workflow.appendTaskEvent({ ...input, taskId: "tsk_1" });
+  store.workflow.appendTaskEvent({ ...input, type: "comment.created" });
+  if (stage === "exact") store.workflow.appendTaskEvent({ ...input, stageId: otherStage.id });
+  if (wait === "task.done" || wait === "task.closed") {
+    const opposite = wait === "task.done" ? "closed" : "done";
+    store.workflow.appendTaskEvent({ ...input, type: opposite === "done" ? "workflow.completed" : "task.closed" });
+    store.workflow.appendTaskEvent({ ...input, type: "task.status_changed", payload: { to: opposite } });
+  }
+  if (to) {
+    store.setKnownSecrets(() => [to]);
+    const redacted = store.workflow.appendTaskEvent(input);
+    expect(redacted.payload).toEqual({ to: "[REDACTED]" });
+    store.setKnownSecrets(() => []);
+  }
+  expect(batches.flatMap((batch) => batch.readyTaskIds)).toEqual([]);
+  expect(store.workflow.stageWaitConditions("wait_1")[0]).toMatchObject({ satisfied_at: null, event_seq: null, summary_json: null });
+
+  const matched = store.workflow.appendTaskEvent(input);
+  expect(batches.at(-1)).toEqual({ events: [matched], readyTaskIds: ["tsk_1"] });
+  store.workflow.appendTaskEvent({ ...input, at: "2026-12-01T00:01:00.000Z" });
+  expect(batches.at(-1)?.readyTaskIds).toEqual([]);
   expect(store.workflow.hasUnsatisfiedStageWait("tsk_1")).toBe(false);
   expect(store.workflow.activeWaitFullySatisfied("tsk_1")).toBe(true);
-  expect(store.workflow.stageWaitConditions("wait_2").every((row) => row.satisfied_at === now)).toBe(true);
+  const condition = store.workflow.stageWaitConditions("wait_1")[0]!;
+  expect(condition).toMatchObject({ satisfied_at: now, event_at: now, event_seq: matched.seq });
+  expect(JSON.parse(condition.summary_json!)).toEqual({
+    targetTaskId: "tsk_2", targetStageId: stage === "exact" ? targetStage.id : null, stageName: eventStage?.name ?? null,
+    eventType: wait, eventSeq: matched.seq, at: now, ...(outcome ? { outcome } : {}),
+  });
+});
+
+it.each(["done", "closed"] as const)("refreshes wait conditions from %s snapshots without fabricating an event", (status) => {
+  const { store, batches, targetStage } = waitFixture();
+  const taskType = status === "done" ? "task.done" : "task.closed";
+  waitFor(store, "wait_1", [
+    { type: "stage.entered", stageId: targetStage.id }, { type: "stage.delivered", stageId: targetStage.id },
+    { type: taskType }, { type: "task.terminal" },
+  ]);
+  const stageAt = "2026-12-01T00:01:00.000Z";
+  const taskAt = "2026-12-01T00:02:00.000Z";
+  const refreshAt = "2026-12-01T00:03:00.000Z";
+  store.workflow.refreshStageWaitStates(now);
+  expect(store.workflow.stageWaitConditions("wait_1").map((row) => row.satisfied_at)).toEqual([null, null, null, null]);
+  store.workflow.updateTaskStage(targetStage.id, { status: "delivered", updated_at: stageAt });
+  store.workflow.refreshStageWaitStates(stageAt);
+  expect(store.workflow.stageWaitConditions("wait_1").map((row) => row.satisfied_at)).toEqual([stageAt, stageAt, null, null]);
+  expect(batches).toEqual([]);
+
+  // Model a preexisting snapshot; TasksStore.updateTask emits and matches a status event itself.
+  store.db.prepare("UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?").run(status, taskAt, "tsk_2");
+  store.workflow.refreshStageWaitStates(refreshAt);
+  expect(batches).toEqual([{ events: [], readyTaskIds: ["tsk_1"] }]);
+  expect(store.workflow.listTaskEvents({ afterSeq: 0, limit: 1 }).events).toEqual([]);
+  expect(store.workflow.stageWaitConditions("wait_1").map((row) => [row.satisfied_at, row.event_at, row.event_seq])).toEqual([
+    [stageAt, stageAt, null], [stageAt, stageAt, null], [refreshAt, taskAt, null], [refreshAt, taskAt, null],
+  ]);
+  const terminal = store.workflow.stageWaitConditions("wait_1")[3]!;
+  expect(JSON.parse(terminal.summary_json!)).toEqual({
+    targetTaskId: "tsk_2", targetStageId: null, stageName: null, eventType: "task.terminal", eventSeq: null, at: taskAt, outcome: status,
+  });
+
+  store.workflow.markStageWait("wait_1", "satisfied", refreshAt);
+  waitFor(store, "wait_2", [{ type: "stage.rejected", stageId: targetStage.id }]);
+  store.workflow.refreshStageWaitStates(refreshAt);
+  expect(store.workflow.stageWaitConditions("wait_2")[0]).toMatchObject({ satisfied_at: null, event_seq: null, summary_json: null });
+  expect(batches).toHaveLength(1);
 });
 
 it("counts stage slots and task history from the run store", () => {

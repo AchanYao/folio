@@ -351,15 +351,15 @@ async function startCreatedEventInBackground(
   plan: InboundPlan,
   claim: Extract<Claim, { mode: "created" }>,
 ): Promise<void> {
-  if (engine.isStopped?.() || !store.db.open || !eventStillPending(store, claim)) return;
+  if (engine.isStopped?.() || !store.isOpen() || !eventStillPending(store, claim)) return;
   try {
     await engine.startWorkflow(claim.taskId, { kind: "system", name: "Folio" }, { deferRemote: true });
-    if (engine.isStopped?.() || !store.db.open || !eventStillPending(store, claim)) return;
+    if (engine.isStopped?.() || !store.isOpen() || !eventStillPending(store, claim)) return;
     const outcome = classifyStart(store, claim.taskId);
     const error = outcome.error ? redactSensitiveText(outcome.error, engine.knownSecrets?.()) : null;
     settleCreatedStart(store, plan, claim, outcome.status, error);
   } catch (error) {
-    if (engine.isStopped?.() || !store.db.open || !eventStillPending(store, claim)) return;
+    if (engine.isStopped?.() || !store.isOpen() || !eventStillPending(store, claim)) return;
     if (error instanceof HttpError && (error.code === "workflow_busy" || error.code === "already_done")) {
       const outcome = classifyStart(store, claim.taskId);
       const redacted = outcome.error ? redactSensitiveText(outcome.error, engine.knownSecrets?.()) : null;

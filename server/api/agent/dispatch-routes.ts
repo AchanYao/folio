@@ -1,5 +1,5 @@
-import type { Context, Hono } from "hono";
-import type { DeskAgentActor, FolioActor, FolioVariables } from "../../actors.js";
+import type { Hono } from "hono";
+import type { FolioActor, FolioVariables } from "../../actors.js";
 import { dispatchContext } from "../../domain/task-dispatch-context.js";
 import { readDispatchConfig, saveDispatchConfig } from "../../dispatch-settings.js";
 import { httpError } from "../../errors.js";
@@ -13,12 +13,10 @@ import { workflowActorFromAgent } from "../../task-event-http.js";
 
 export function mountAgentDispatchRoutes<E extends { Variables: FolioVariables }>(app: Hono<E>, opts: AdminOptions): void {
   app.get("/api/agent/v1/settings/dispatch", (c) => {
-    requireAdmin(c);
     return c.json(readDispatchConfig(opts.store));
   });
 
   app.patch("/api/agent/v1/settings/dispatch", async (c) => {
-    requireAdmin(c);
     const body = await readJsonObject(c.req.raw, MAX_JSON_BYTES);
     return c.json(saveDispatchConfig(opts.store, body, new Date().toISOString()));
   });
@@ -47,10 +45,4 @@ function gateDispatchActor(store: AdminOptions["store"], actor: FolioActor, task
     return;
   }
   assertDispatchAdminActor(store, taskId);
-}
-
-function requireAdmin<E extends { Variables: FolioVariables }>(c: Context<E>): DeskAgentActor {
-  const actor = c.get("folioActor");
-  if (actor.kind !== "agent") throw httpError(403, "admin_required", "agent.admin_only");
-  return actor;
 }

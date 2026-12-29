@@ -20,8 +20,18 @@ import { summarizeTaskHierarchy } from "../../domain/task-links.js";
 import { publishComment } from "../../events/bus.js";
 import { redactCommentInputRecord } from "../../domain/comment-attachments.js";
 import {
-  presentArtifact, presentAttachment, presentComment, presentStageRun,
-  presentTask, presentTaskLink, presentTaskStages, presentTaskTypeRefFromTask,
+  readRedactor, redactAcceptanceChecklist, redactContextLink, redactContextStages, redactContextTask,
+  redactEvidence, redactEvidenceList, redactModelRespawnHandoff, redactStageRejection, redactTaskParent, truncateJsonBytes, type ReadRedactor,
+} from "../../read-redact.js";
+import {
+  presentArtifact,
+  presentAttachment,
+  presentComment,
+  presentStageRun,
+  presentTask,
+  presentTaskLink,
+  presentTaskStages,
+  presentTaskTypeRefFromTask,
 } from "../present.js";
 import { assertStageRunCurrent } from "../../domain/stage-run-guard.js";
 import { OPEN_RUN, workflowAvailableActions } from "./available-actions.js";
@@ -30,10 +40,7 @@ import { resolveDefaultedStageRunForWrite } from "./stage-task-context.js";
 import { stagePromptContext } from "./stage-prompt-context.js";
 import { createTaskComment, updateTaskComment, commentHasOpenItems } from "../../domain/comments.js";
 import { buildStageCommentContext, lowestPriorityCommentIndex, selectContextComments } from "../../domain/comment-context.js";
-import {
-  isCommentKind, isCommentScope, isCommentStatus,
-  type CommentKind, type CommentScope, type CommentStatus,
-} from "@shared/vocab.js";
+import { isCommentKind, isCommentScope, isCommentStatus } from "@shared/vocab.js";
 
 const DEFAULT_CONTEXT_BYTES = 48 * 1024;
 const DEFAULT_CONTEXT_ATTACHMENTS = 50;
@@ -94,6 +101,7 @@ function buildStageContext(
   actor: FolioActor,
   includeOmitted: boolean,
 ) {
+  const redactor = readRedactor(store);
   const stageId = run?.task_stage_id ?? task.current_stage_id;
   const stage = stageId ? store.workflow.getTaskStage(stageId) : null;
   const stages = store.workflow.listTaskStages(task.id);
@@ -108,6 +116,7 @@ function buildStageContext(
   const defaultReject = stage?.default_reject_position != null
     ? stages.find(({ position, allow_agent_dispatch }) => position === stage.default_reject_position && position < stage.position && allow_agent_dispatch !== 1)
     : undefined;
+  const defaultRejectName = redactor.text(defaultReject?.name ?? "");
   const stageAllowsEdit = stage?.allow_agent_edit_task === 1;
   const canDispatch = Boolean(stage && stage.allow_agent_dispatch === 1 && hasAgentPerm("workflow:write"));
   const handoff = run?.handoff_json ? JSON.parse(run.handoff_json) as ModelRespawnHandoff : null;
@@ -121,7 +130,7 @@ function buildStageContext(
   const linkRows = store.tasks.listTaskLinks(task.id);
   const { parents, childProgress } = summarizeTaskHierarchy(store, task.id, linkRows);
   const links = linkRows.map((row) => {
-    const { id, sourceTaskId, targetTaskId, relation, unlockStageId, unlockStageName, peer } = presentTaskLink(store, row, task.id);
+    const { id, sourceTaskId, targetTaskId, relation, unlockStageId, unlockStageName, peer } = redactContextLink(presentTaskLink(store, row, task.id), redactor);
     const { id: peerId, title, projectName, status, workflowState, currentStageName, taskTypeId, taskType } = peer;
     return {
       id, sourceTaskId, targetTaskId, relation, unlockStageId, unlockStageName,
@@ -134,7 +143,7 @@ function buildStageContext(
   const external = run?.external_session === 1;
   const inject = !external && (!run?.connection_id || store.connections.getConnection(run.connection_id)?.inject_folio_mcp !== 0);
   const canEditTask = stageAllowsEdit && inject && hasAgentPerm("tasks:write");
-  const { omitPrompt, fields: promptFields, runPromptFields } = stagePromptContext(store, task, stage, run, includeOmitted);
+  const { omitPrompt, fields: promptFields, runPromptFields } = stagePromptContext(store, task, stage, run, includeOmitted, redactor);
   const bodyUnchanged = Boolean(
     run
     && run.kind === "agent"
@@ -157,7 +166,7 @@ function buildStageContext(
         ? "Call reject_stage with the current stageId, targetStageId, expectedRunId, and a reason, or leave the blocker for a human in Folio."
         : "There is no earlier stage to send this task back to."
       : canReject
-        ? `With a stage token, call reject_stage with a reason to send work back to an earlier stage only. ${defaultReject ? `Omitting targetStageId sends the task back to "${defaultReject.name}".` : "Supply targetStageId."} Once the hard limit is reached, further automatic send-backs are blocked and handed to a human. Admins must supply the current stageId and expectedRunId.`
+        ? `With a stage token, call reject_stage with a reason to send work back to an earlier stage only. ${defaultReject ? `Omitting targetStageId sends the task back to "${defaultRejectName}".` : "Supply targetStageId."} Once the hard limit is reached, further automatic send-backs are blocked and handed to a human. Admins must supply the current stageId and expectedRunId.`
         : "A stage token cannot send this task back because there is no earlier stage.";
   const editGuidance = canEditTask
     ? "Use the current stage token to call update_task and edit the task requirements. A reason is required and changes are recorded automatically."
@@ -174,26 +183,26 @@ function buildStageContext(
   const canSubmitSetupProposal = Boolean(stage?.allow_agent_submit_setup_proposal === 1 && hasAgentPerm("workflow:write"));
   const evSummary = evidenceSummary(store, task.id);
   const stageRoleName = stage?.role_id ? store.roles.getRole(stage.role_id)?.name ?? null : null;
-  const reviewBrief = buildStageContextReviewBrief(store, task.id, stageId);
+  const reviewBrief = buildStageContextReviewBrief(store, task.id, stageId, redactor);
   return {
     task: {
-      id: task.id, projectId: task.project_id, projectName: task.project_name ?? "", title: task.title,
+      id: task.id, projectId: task.project_id, projectName: redactor.text(task.project_name ?? ""), title: redactor.text(task.title),
       ...(omitDescription
         ? { descriptionInSession: true, descriptionLength: task.description.length }
-        : { description: task.description }),
+        : { description: redactor.text(task.description) }),
       ...(omitAcceptance
         ? { acceptanceCriteriaInSession: true, acceptanceCriteriaLength: task.acceptance_criteria.length }
-        : { acceptanceCriteria: task.acceptance_criteria }),
+        : { acceptanceCriteria: redactor.text(task.acceptance_criteria) }),
       priority: task.priority,
       taskTypeId: task.task_type_id ?? null,
       taskType: presentTaskTypeRefFromTask(task),
       status: task.status, workflowState: task.workflow_state,
       currentStageId: task.current_stage_id, currentRunId: task.current_run_id,
-      maxRejects: task.max_rejects, autoRejectCount: task.auto_reject_count, nextAction: task.next_action,
+      maxRejects: task.max_rejects, autoRejectCount: task.auto_reject_count, nextAction: redactor.text(task.next_action),
       external: { ref: task.external_ref, url: task.external_url, sourceId: task.external_source_id },
     },
     currentRun: run ? {
-      id: run.id, taskStageId: run.task_stage_id, stageName: stage?.name ?? run.task_stage_id,
+      id: run.id, taskStageId: run.task_stage_id, stageName: stage ? redactor.text(stage.name) : run.task_stage_id,
       attempt: run.attempt, kind: run.kind, status: run.status, startedAt: run.started_at,
       provider: startingReplacement?.toProvider ?? run.provider,
       candidateIndex: startingReplacement?.toCandidateIndex ?? run.candidate_index,
@@ -204,7 +213,7 @@ function buildStageContext(
       ...runPromptFields,
     } : null,
     currentStage: stage ? {
-      id: stage.id, position: stage.position, name: stage.name, kind: stage.kind,
+      id: stage.id, position: stage.position, name: redactor.text(stage.name), kind: stage.kind,
       roleId: stage.role_id ?? null,
       roleName: stageRoleName,
       ...promptFields,
@@ -215,13 +224,13 @@ function buildStageContext(
       allowAgentSubmitSetupProposal: stage.allow_agent_submit_setup_proposal === 1,
       allowAgentDispatch: stage.allow_agent_dispatch === 1,
     } : null,
-    stagesSummary: stages.map(({ id, position, name, kind, status }) => ({ id, position, name, kind, status })),
+    stagesSummary: stages.map(({ id, position, name, kind, status }) => ({ id, position, name: redactor.text(name), kind, status })),
     rules: {
       folioMcpInjected: inject,
       deliverableStatuses: Object.keys(OPEN_RUN),
       deliveryGuidance,
       canReject,
-      defaultRejectStage: defaultReject ? { id: defaultReject.id, name: defaultReject.name, position: defaultReject.position } : null,
+      defaultRejectStage: defaultReject ? { id: defaultReject.id, name: defaultRejectName, position: defaultReject.position } : null,
       autoRejectCount: task.auto_reject_count,
       maxRejects: task.max_rejects,
       hardRejectLimit: rejectHardLimit(task.max_rejects),
@@ -243,9 +252,9 @@ function buildStageContext(
     },
     setupProposal: setupProposalSummary(store.setupProposals.latestSetupProposal(task.id)),
     reviewBrief,
-    rejection: run?.rejection_json ? JSON.parse(run.rejection_json) as StageRejection : null,
-    handoff,
-    commentContext: buildStageCommentContext(store, task.id, stageId),
+    rejection: run?.rejection_json ? redactStageRejection(JSON.parse(run.rejection_json) as StageRejection, redactor) : null,
+    handoff: handoff ? redactModelRespawnHandoff(handoff, redactor) : null,
+    commentContext: buildStageCommentContext(store, task.id, stageId, redactor),
     historySummary: store.runs.taskHistoryCounts(task.id),
     evidenceSummary: evSummary,
     readMore: {
@@ -256,45 +265,46 @@ function buildStageContext(
       ...(hasOmittedFields ? { omitted: "Re-read omitted prompt or task body fields with includeOmitted=true (mode=stage) or mode=full." } : {}),
     },
     attachments, attachmentsTotal, attachmentsOmitted,
-    artifacts: store.collaboration.listArtifacts(task.id).map(({ id, label, href }) => ({ id, label, href })),
+    artifacts: store.collaboration.listArtifacts(task.id).map(({ id, label, href }) => ({ id, label: redactor.text(label), href })),
     links,
-    parents,
+    parents: parents.map((parent) => redactTaskParent(parent, redactor)),
     childProgress,
   };
 }
 
 function buildTaskContext(store: FolioStore, task: TaskRow, full: boolean, actor: FolioActor, linkedFrom?: { taskId: string; allowEvidence: boolean }) {
   const taskId = task.id;
+  const redactor = readRedactor(store);
   const source = task.external_source_id ? store.events.getEventSource(task.external_source_id) : null;
   const allCommentRows = store.collaboration.listComments(taskId);
   const commentRows = linkedFrom ? allCommentRows.filter((row) => !row.internal_brief_id) : allCommentRows;
   const runRows = store.runs.listStageRuns(taskId);
   const stages = store.workflow.listTaskStages(taskId);
-  const comments = selectContextComments(commentRows, PROMPT_HISTORY_LIMIT).map((row) => commentView(store, row, false));
-  const runs = runRows.slice(-PROMPT_HISTORY_LIMIT).map((row) => namedRun(store, row, false));
+  const comments = selectContextComments(commentRows, PROMPT_HISTORY_LIMIT).map((row) => commentView(store, row, false, redactor));
+  const runs = runRows.slice(-PROMPT_HISTORY_LIMIT).map((row) => namedRun(store, row, false, redactor));
   const linkRows = store.tasks.listTaskLinks(taskId);
   const hierarchy = linkedFrom ? null : summarizeTaskHierarchy(store, taskId, linkRows);
   const context = {
-    task: presentTask(task),
+    task: redactContextTask(presentTask(task), redactor),
     ...(linkedFrom ? {} : { rules: { availableActions: workflowAvailableActions(store, actor, task) } }),
-    stages: presentTaskStages(store, stages, {
+    stages: redactContextStages(presentTaskStages(store, stages, {
       includeSharedPrompt: full && !linkedFrom,
       redactResources: !(actor.kind === "agent" && actor.permissionSet.has("config:read")),
-    }),
+    }), redactor),
     runs,
     comments,
     commentsMeta: historyMeta(commentRows.length, comments),
     runsMeta: historyMeta(runRows.length, runs),
     attachments: store.collaboration.listAttachments(taskId, full ? -1 : DEFAULT_CONTEXT_ATTACHMENTS).map(presentAttachment),
-    artifacts: store.collaboration.listArtifacts(taskId).map(presentArtifact),
+    artifacts: store.collaboration.listArtifacts(taskId).map((row) => ({ ...presentArtifact(row), label: redactor.text(row.label) })),
     links: linkRows
       .filter((row) => !linkedFrom || row.source_task_id === linkedFrom.taskId || row.target_task_id === linkedFrom.taskId)
       .map((row) => {
-        const link = presentTaskLink(store, row, taskId);
+        const link = redactContextLink(presentTaskLink(store, row, taskId), redactor);
         if (linkedFrom) return link; // Do not embed more task details in a one-hop view.
         const peerId = link.peer.id;
         const latest = store.runs.listStageRuns(peerId).reverse().find((run) => run.status === "delivered");
-        const delivery = latest?.delivery_summary ?? null;
+        const delivery = redactor.nullable(latest?.delivery_summary ?? null);
         if (full) return { ...link, latestDelivery: delivery, peerAttachments: store.collaboration.listAttachments(peerId).map(presentAttachment) };
         const preview = fieldPreview(delivery, false);
         const count = store.collaboration.countAttachments(peerId);
@@ -311,13 +321,17 @@ function buildTaskContext(store: FolioStore, task: TaskRow, full: boolean, actor
       sourceType: source?.source_type ?? null,
       sourceName: source?.name ?? null,
     },
-    ...(hierarchy ? { parents: hierarchy.parents, childProgress: hierarchy.childProgress } : {}),
+    ...(hierarchy ? { parents: hierarchy.parents.map((parent) => redactTaskParent(parent, redactor)), childProgress: hierarchy.childProgress } : {}),
   };
   if (full) {
     const costSummary = summarizeTaskCost(task, runRows, [...stages, ...store.workflow.listArchivedTaskStages(taskId)], new Date());
+    const window = costSummary.contextWindow;
+    if (window && window.stageName !== runRows.find((run) => run.id === window.runId)?.task_stage_id) {
+      window.stageName = redactor.text(window.stageName);
+    }
     if (linkedFrom && !linkedFrom.allowEvidence) return { ...context, costSummary };
     const evidences = listEvidence(store, taskId);
-    return { ...context, costSummary, evidences, acceptanceChecklist: buildChecklist(store, task, evidences) };
+    return { ...context, costSummary, evidences: redactEvidenceList(evidences, redactor), acceptanceChecklist: redactAcceptanceChecklist(buildChecklist(store, task, evidences), redactor) };
   }
   const current = runRows.find(({ id }) => id === task.current_run_id);
   const currentRun = current ? { id: current.id, status: current.status, taskStageId: current.task_stage_id } : null;
@@ -340,6 +354,7 @@ function buildTaskContext(store: FolioStore, task: TaskRow, full: boolean, actor
     const trimmedFields: Array<{ field: string; length: number }> = [];
     let parentsTrimmed = false;
     let compact = false;
+    let capLabels = false;
     let pinned = currentRun && !context.runs.some(({ id }) => id === currentRun.id) ? currentRun : null;
     if (pinned) context.runs.shift(); // Keep the 20-entry cap with an out-of-window current run.
     const artifactTotal = context.artifacts.length;
@@ -360,12 +375,16 @@ function buildTaskContext(store: FolioStore, task: TaskRow, full: boolean, actor
       const attachmentsMeta = collectionMeta(attachmentTotal, context.attachments.length);
       const artifactsMeta = collectionMeta(artifactTotal, context.artifacts.length);
       const linksMeta = collectionMeta(linkTotal, context.links.length);
-      const stages = compact ? fullStages.map(({ id, position, name, kind, status, autoAdvance, allowAgentEditTask, allowAgentSpawnTasks, allowAgentDispatch, promptTemplate, promptTemplateTruncated, promptTemplateLength }) => ({
-        id, position, name, kind, status, autoAdvance, allowAgentEditTask, allowAgentSpawnTasks, allowAgentDispatch,
-        ...(id === activeStageId || !promptTemplate
-          ? { promptTemplate, promptTemplateTruncated, promptTemplateLength }
-          : { promptTemplateTruncated: true, promptTemplateLength: promptTemplateLength ?? promptTemplate.length }),
-      })) : fullStages;
+      const stages = compact ? fullStages.map(({ id, position, name, kind, status, autoAdvance, allowAgentEditTask, allowAgentSpawnTasks, allowAgentDispatch, promptTemplate, promptTemplateTruncated, promptTemplateLength }) => {
+        const label = capLabels ? truncateJsonBytes(name, 240) : name;
+        return {
+          id, position, name: label, kind, status, autoAdvance, allowAgentEditTask, allowAgentSpawnTasks, allowAgentDispatch,
+          ...(label === name ? {} : { nameTruncated: true, nameLength: name.length }),
+          ...(id === activeStageId || !promptTemplate
+            ? { promptTemplate, promptTemplateTruncated, promptTemplateLength }
+            : { promptTemplateTruncated: true, promptTemplateLength: promptTemplateLength ?? promptTemplate.length }),
+        };
+      }) : fullStages;
       const { id, projectId, projectName, title, description, acceptanceCriteria, priority, taskTypeId, taskType, status, workflowState, currentStageId, currentRunId } = task;
       return {
         ...context,
@@ -380,6 +399,7 @@ function buildTaskContext(store: FolioStore, task: TaskRow, full: boolean, actor
             || fullStages.some((stage) => stage.promptTemplateTruncated || stage.modelCandidatesOmitted)
             || context.links.some((link) => "latestDeliveryTruncated" in link && (link.latestDeliveryTruncated || link.peerAttachmentsOmitted > 0)),
           truncatedFields: trimmedFields, ...(compact ? { navigationOnly: true } : {}),
+          ...(stages.length < context.stages.length ? { stagesMeta: collectionMeta(context.stages.length, stages.length) } : {}),
           ...(pinned ? { pinnedCurrentRunId: pinned.id } : {}), artifactsMeta, linksMeta,
         },
         readMore,
@@ -410,48 +430,46 @@ function buildTaskContext(store: FolioStore, task: TaskRow, full: boolean, actor
       } while (excess > 0 && (context.comments.length || context.runs.length));
       refresh();
     }
-    while (excess > 0 && context.attachments.length) {
+    for (const items of [context.attachments, context.artifacts, context.links, context.parents]) {
+      if (excess <= 0) break;
+      if (!items?.length) continue;
+      if (items === context.attachments) {
+        do { excess -= jsonBytes(items.pop()!); } while (excess > 0 && items.length);
+      } else {
+        parentsTrimmed ||= items === context.parents;
+        items.length = 0;
+      }
+      refresh();
+    }
+    if (excess <= 0) return result;
+    compact = true;
+    refresh();
+    for (const fields of [["description", "acceptanceCriteria"], ["title", "projectName"]] as const) {
+      if (excess <= 0) return result;
+      capLabels = fields[0] === "title";
+      for (const field of fields) {
+        const original = task[field];
+        const text = capLabels ? truncateJsonBytes(original, 240) : previewText(original).text;
+        if (text !== original) trimmedFields.push({ field: `task.${field}`, length: original.length });
+        task[field] = text;
+      }
+      const stage = capLabels ? undefined : fullStages.find(({ id }) => id === activeStageId);
+      const prompt = stage && previewText(stage.promptTemplate);
+      if (stage && prompt?.truncated) {
+        trimmedFields.push({ field: "currentStage.promptTemplate", length: prompt.length });
+        Object.assign(stage, { promptTemplate: prompt.text, promptTemplateTruncated: true, promptTemplateLength: prompt.length });
+      }
+      refresh();
+    }
+    let tail = fullStages.length;
+    while (excess > 0 && tail > 0) {
       do {
-        excess -= jsonBytes(context.attachments.pop()!);
-      } while (excess > 0 && context.attachments.length);
+        const stage = result.stages[--tail]!;
+        if (stage.id === activeStageId) continue;
+        excess -= jsonBytes(stage) + 1;
+        fullStages.splice(tail, 1);
+      } while (excess > 0 && tail > 0);
       refresh();
-    }
-    if (excess > 0 && context.artifacts.length) {
-      context.artifacts = [];
-      refresh();
-    }
-    if (excess > 0 && context.links.length) {
-      context.links = [];
-      refresh();
-    }
-    if (excess > 0 && context.parents?.length) {
-      context.parents = [];
-      parentsTrimmed = true;
-      refresh();
-    }
-    if (excess > 0) {
-      // Core navigation is bounded by the existing write limits (30 stages, 80-unit names, 160-unit title).
-      // Drop optional detail before shortening the task body or the active prompt.
-      compact = true;
-      refresh();
-    }
-    if (excess > 0) {
-      for (const field of ["description", "acceptanceCriteria"] as const) {
-        const preview = previewText(task[field]);
-        if (preview.truncated) trimmedFields.push({ field: `task.${field}`, length: preview.length });
-        task[field] = preview.text;
-      }
-      const stage = fullStages.find(({ id }) => id === activeStageId);
-      if (stage) {
-        const preview = previewText(stage.promptTemplate);
-        if (preview.truncated) {
-          trimmedFields.push({ field: "currentStage.promptTemplate", length: preview.length });
-          stage.promptTemplate = preview.text;
-          stage.promptTemplateTruncated = true;
-          stage.promptTemplateLength = preview.length;
-        }
-      }
-      result = snapshot();
     }
     return result;
   }
@@ -468,15 +486,16 @@ export function readTaskComments(
 ) {
   const task = requireTaskAccess(store, taskId, actor);
   if (actor.kind === "run") assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
+  const redactor = readRedactor(store);
   const commentId = optionalRequiredText(query.commentId, "id ");
   if (commentId) {
     const row = store.collaboration.getComment(commentId);
     if (!row || row.task_id !== task.id) throw httpError(404, "not_found", "comment.not_found");
-    return { comment: commentView(store, row, true) };
+    return { comment: commentView(store, row, true, redactor) };
   }
-  const kind = parseCommentKindFilter(query.kind);
-  const status = parseCommentStatusFilter(query.status);
-  const scope = parseCommentScopeFilter(query.scope);
+  const kind = parseEnumFilter(query.kind, isCommentKind, "comment.kind_invalid");
+  const status = parseEnumFilter(query.status, isCommentStatus, "comment.status_invalid");
+  const scope = parseEnumFilter(query.scope, isCommentScope, "comment.scope_invalid");
   const onlyOpen = parseOnlyOpenFilter(query.onlyOpen);
   const rows = store.collaboration.listComments(task.id).filter((row) => {
     if (kind !== undefined && (row.kind ?? "note") !== kind) return false;
@@ -489,28 +508,16 @@ export function readTaskComments(
   if (page.missingCursor) throw httpError(404, "not_found", "comment.not_found");
   const full = historyFull(query.full);
   return {
-    comments: page.page.map((row) => commentView(store, row, full)),
+    comments: page.page.map((row) => commentView(store, row, full, redactor)),
     total: page.total,
     hasMore: page.hasMore,
     nextBeforeId: page.nextBeforeId,
   };
 }
 
-function parseCommentKindFilter(value: unknown): CommentKind | undefined {
+function parseEnumFilter<T extends string>(value: unknown, isValid: (value: string) => value is T, key: Parameters<typeof httpError>[2]): T | undefined {
   if (value === undefined) return undefined;
-  if (typeof value !== "string" || !isCommentKind(value)) throw httpError(400, "bad_field", "comment.kind_invalid");
-  return value;
-}
-
-function parseCommentStatusFilter(value: unknown): CommentStatus | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value !== "string" || !isCommentStatus(value)) throw httpError(400, "bad_field", "comment.status_invalid");
-  return value;
-}
-
-function parseCommentScopeFilter(value: unknown): CommentScope | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value !== "string" || !isCommentScope(value)) throw httpError(400, "bad_field", "comment.scope_invalid");
+  if (typeof value !== "string" || !isValid(value)) throw httpError(400, "bad_field", key);
   return value;
 }
 
@@ -529,18 +536,19 @@ export function readStageRuns(
 ) {
   const task = requireTaskAccess(store, taskId, actor);
   if (actor.kind === "run") assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
+  const redactor = readRedactor(store);
   const runId = optionalRequiredText(query.runId, "id ");
   if (runId) {
     const row = store.runs.getStageRun(runId);
     if (!row || row.task_id !== task.id) throw httpError(404, "not_found", "stage_run.not_found");
-    return { run: namedRun(store, row, true) };
+    return { run: namedRun(store, row, true, redactor) };
   }
   const rows = store.runs.listStageRuns(task.id);
   const page = pageAscending(rows, optionalRequiredText(query.beforeId, "id "), historyLimit(query.limit));
   if (page.missingCursor) throw httpError(404, "not_found", "stage_run.not_found");
   const full = historyFull(query.full);
   return {
-    runs: page.page.map((row) => namedRun(store, row, full)),
+    runs: page.page.map((row) => namedRun(store, row, full, redactor)),
     total: page.total,
     hasMore: page.hasMore,
     nextBeforeId: page.nextBeforeId,
@@ -622,7 +630,6 @@ export function addEvidenceForActor(
   actor: FolioActor,
   taskId: string,
   body: Record<string, unknown>,
-  knownSecrets: string[],
   contextHeaders?: StageContextHeaders,
 ) {
   return store.transaction(() => {
@@ -633,7 +640,8 @@ export function addEvidenceForActor(
       surface: "evidence",
       headers: contextHeaders,
     });
-    return { evidence: insertEvidence(store, task, actor.name, attribution.stageRunId, body, knownSecrets) };
+    const redactor = readRedactor(store);
+    return { evidence: redactEvidence(insertEvidence(store, task, actor.name, attribution.stageRunId, body, [...redactor.secrets]), redactor) };
   });
 }
 
@@ -728,31 +736,33 @@ function commentOrigin(store: FolioStore, stageRunId: string | null): { paseoAge
   return { paseoAgentId: run.paseo_agent_id, hostName: hostOf(store, run.connection_id) };
 }
 
-function commentView(store: FolioStore, row: CommentRow, full: boolean) {
+function commentView(store: FolioStore, row: CommentRow, full: boolean, redactor: ReadRedactor) {
   const origin = commentOrigin(store, row.stage_run_id);
-  const preview = full ? { text: row.body, truncated: false, length: row.body.length } : previewText(row.body);
+  const { mentions, ...comment } = presentComment(row, redactor);
+  const preview = full ? { text: comment.body, truncated: false, length: comment.body.length } : previewText(comment.body);
   return {
-    ...presentComment({ ...row, body: preview.text, mentions_json: preview.truncated ? null : row.mentions_json }),
+    ...comment, body: preview.text, ...(!preview.truncated && mentions ? { mentions } : {}),
     truncated: preview.truncated,
     bodyLength: preview.length,
     paseoAgentId: origin.paseoAgentId,
-    hostName: origin.hostName,
+    hostName: redactor.nullable(origin.hostName),
   };
 }
 
 function fieldPreview(value: string | null, full: boolean): { text: string | null; truncated: boolean; length: number | null } {
   if (value == null) return { text: null, truncated: false, length: null };
   if (full) return { text: value, truncated: false, length: value.length };
-  const preview = previewText(value);
-  return { text: preview.text, truncated: preview.truncated, length: preview.length };
+  return previewText(value);
 }
 
-function runView(store: FolioStore, row: StageRunRow, full: boolean) {
-  const summary = fieldPreview(row.delivery_summary, full);
-  const error = fieldPreview(row.error, full);
-  const last = fieldPreview(row.last_message, full);
+function namedRun(store: FolioStore, row: StageRunRow, full: boolean, redactor: ReadRedactor) {
+  const stage = store.workflow.getTaskStage(row.task_stage_id);
+  const presented = presentStageRun(row, redactor);
+  const summary = fieldPreview(presented.deliverySummary, full);
+  const error = fieldPreview(presented.error, full);
+  const last = fieldPreview(presented.lastMessage, full);
   return {
-    ...presentStageRun(row),
+    ...presented,
     deliverySummary: summary.text,
     error: error.text,
     lastMessage: last.text,
@@ -760,13 +770,9 @@ function runView(store: FolioStore, row: StageRunRow, full: boolean) {
     deliverySummaryLength: summary.length,
     errorLength: error.length,
     lastMessageLength: last.length,
-    hostName: hostOf(store, row.connection_id),
+    hostName: redactor.nullable(hostOf(store, row.connection_id)),
+    stageName: stage ? redactor.text(stage.name) : row.task_stage_id,
   };
-}
-
-function namedRun(store: FolioStore, row: StageRunRow, full: boolean) {
-  const stage = store.workflow.getTaskStage(row.task_stage_id);
-  return { ...runView(store, row, full), stageName: stage?.name ?? row.task_stage_id };
 }
 
 function historyLimit(value: unknown): number {

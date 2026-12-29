@@ -62,6 +62,49 @@ it("preserves original whitespace and uses neither composition header for a sing
   expect(composeEffectiveStagePrompt(shared, local)).toBe(combined(shared, local));
 });
 
+it("redacts reusable prompt snapshots on agent reads without changing dispatch or omission", async () => {
+  const f = await setup();
+  const secret = "synthetic-rotated-connection-credential";
+  const p = await f.prompt(`Procedure ${secret}`, `Shared ${secret}`);
+  const w = await f.workflow("Prompt snapshot redaction", [{ ...stage, sharedPromptId: p.id, promptTemplate: `Local ${secret}` }]);
+  const taskId = await f.start(w.id);
+  const runId = f.store.tasks.getTask(taskId)!.current_run_id!;
+  const runToken = bindRunToken(f.store, runId);
+  const prompt = combined(p.content, `Local ${secret}`);
+  expect(f.session.creates[0]?.options.prompt).toContain(prompt);
+  f.secrets.set(f.connection, secret);
+
+  const stageContext = await json(await f.rest(runToken, `/tasks/${taskId}/context?mode=stage`), 200);
+  expect(stageContext.currentStage).toMatchObject({ sharedPromptId: p.id, promptTemplateInPrompt: true, promptTemplateLength: prompt.length });
+  expect(stageContext.currentStage).not.toHaveProperty("promptTemplate");
+  expect(JSON.stringify(stageContext)).not.toContain(secret);
+
+  const reopened = await f.mcp(runToken, "get_task_context", { taskId, mode: "stage", includeOmitted: true });
+  expect(reopened.currentStage.promptTemplate).toBe(combined("Shared [REDACTED]", "Local [REDACTED]"));
+  expect(reopened.currentRun).toMatchObject({ sharedPromptId: p.id, sharedPromptName: "Procedure [REDACTED]", sharedPromptVersion: 0 });
+  expect(JSON.stringify(reopened)).not.toContain(secret);
+
+  const full = await json(await f.rest(runToken, `/tasks/${taskId}/context?mode=full`), 200);
+  expect(full.stages[0]).toMatchObject({ promptTemplate: "Local [REDACTED]", sharedPromptContent: "Shared [REDACTED]" });
+  expect(JSON.stringify(full)).not.toContain(secret);
+  const history = await f.mcp(runToken, "get_stage_runs", { taskId, runId, full: true });
+  expect(history.run).toMatchObject({ id: runId, sharedPromptId: p.id, sharedPromptName: "Procedure [REDACTED]" });
+
+  const peerId = await f.start(w.id);
+  await json(await f.rest(f.admin, `/tasks/${taskId}/links`, "POST", { targetTaskId: peerId, relation: "relates_to" }), 201);
+  for (const mode of [undefined, "full"]) {
+    const args = { taskId, linkedTaskId: peerId, ...(mode ? { mode } : {}) };
+    const suffix = mode ? "?mode=full" : "";
+    const linkedRest = await json(await f.rest(runToken, `/tasks/${taskId}/linked/${peerId}${suffix}`), 200);
+    const linkedMcp = await f.mcp(runToken, "get_linked_task", args);
+    for (const linked of [linkedRest, linkedMcp]) {
+      expect(linked.stages[0]).toMatchObject({ sharedPromptId: p.id, sharedPromptName: "Procedure [REDACTED]", promptTemplate: "Local [REDACTED]" });
+      expect(linked.stages[0]).not.toHaveProperty("sharedPromptContent");
+      expect(JSON.stringify(linked)).not.toContain(secret);
+    }
+  }
+});
+
 it("checks the exact combined limit in both directions, preserves failed writes, and caps the catalog", async () => {
   const f = await setup();
   const name = "  Shared checklist  ";

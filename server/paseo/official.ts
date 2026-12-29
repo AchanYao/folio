@@ -1,4 +1,4 @@
-import { createPaseoApi, type ConnectionState, type PaseoClient, type PaseoLogger } from "@getpaseo/client";
+import { createPaseoApi, type ConnectionState, type PaseoClient } from "@getpaseo/client";
 import { AgentProviderSwitchError, DaemonClient, type DaemonClientConfig } from "@getpaseo/client/internal/daemon-client";
 import { CreationSubscribeResponseSchema } from "@getpaseo/protocol/messages";
 import type { ModelCandidate, NormalizedAgent, RunStatus } from "@shared/dto/connection.js";
@@ -17,7 +17,7 @@ import {
   type WorkspaceLabelsInspection, type WorkspaceLabelSpec, type WorkspaceTitleInspection,
 } from "../domain/ports/paseo.js";
 import { commandFailureKind, isTempWorktreePath } from "../domain/ports/paseo-helpers.js";
-import { explainConnectError, isCapabilityError, type ExplainedError } from "./explain.js";
+import { explainConnectError, isCapabilityError, redactingLogger, type ExplainedError } from "./explain.js";
 import { buildCatalogProviders } from "./catalog-profiles.js";
 import { readFastCapability, type FastOptions, type FastSession } from "./fast-option.js";
 import { ensureDefaultTaskDirectory } from "./default-task-dir.js";
@@ -131,31 +131,6 @@ export type OpenConfig = {
     minimumMode?: "protected";
   };
 };
-
-function redactingLogger(): PaseoLogger {
-  const write = (level: "info" | "warn" | "error", msg?: string) => {
-    if (!msg) return;
-    const safe = msg
-      .replace(
-        /(password|token|authorization|passphrase|daemonPublicKeyB64)(["']?\s*[:=]\s*)("[^"]*"|'[^']*'|\S+)/gi,
-        "$1$2[redacted]",
-      )
-      .replace(/([?&](?:key|password)=)[^&\s]+/gi, "$1[redacted]");
-    console[level](`[paseo] ${safe}`);
-  };
-  return {
-    debug() {},
-    info(_obj, msg) {
-      write("info", msg);
-    },
-    warn(_obj, msg) {
-      write("warn", msg);
-    },
-    error(_obj, msg) {
-      write("error", msg);
-    },
-  };
-}
 
 export function officialClientConfig(config: OpenConfig) {
   return {

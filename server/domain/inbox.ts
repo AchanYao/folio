@@ -14,6 +14,7 @@ import type {
 } from "../store/inbox-queries.js";
 import type { ReviewBriefRow } from "../store/review-briefs.js";
 import type { TaskRow } from "../store/tasks.js";
+import { readRedactor, redactBriefSummary, type ReadRedactor } from "../read-redact.js";
 import {
   createInboxBatchContext,
   ensureCurrentStagesLoaded,
@@ -190,12 +191,13 @@ export function evaluateTasksInboxBatch(
   options?: { knownTasksById?: ReadonlyMap<string, InboxTaskRow>; includeStage?: boolean },
 ): Map<string, EvaluatedTaskInbox> {
   const results = new Map<string, EvaluatedTaskInbox>();
+  const redactor = readRedactor(store);
   const active = tasks.filter((task) => task.status !== "done" && !isTaskClosed(task));
   if (active.length === 0) return results;
   const ctx = createInboxBatchContext(store, active, options?.knownTasksById);
   const hitTasks: InboxTaskRow[] = [];
   for (const task of active) {
-    const evaluated = evaluateTaskInboxWithLookup(store, task, ctx.lookup, false);
+    const evaluated = evaluateTaskInboxWithLookup(store, task, ctx.lookup, redactor, false);
     if (evaluated) {
       results.set(task.id, evaluated);
       hitTasks.push(task);
@@ -208,22 +210,23 @@ export function evaluateTasksInboxBatch(
         ? ctx.stagesById.get(evaluated.task.current_stage_id) ?? null
         : null;
       const dispatch = oldestWaitingDispatch(evaluated.chosen.reason, evaluated.dispatches);
-      evaluated.stage = stage;
-      evaluated.waitingActor = waitingActor(evaluated.currentRun, stage, dispatch);
+      evaluated.stage = stage === null ? null : { ...stage, name: redactor.text(stage.name) };
+      evaluated.waitingActor = waitingActor(evaluated.currentRun, stage, dispatch, redactor);
     }
   }
   return results;
 }
 
 export function evaluateTaskInboxForRow(store: FolioStore, task: TaskRow | InboxTaskRow): EvaluatedTaskInbox | null {
+  const redactor = readRedactor(store);
   if (task.status === "done" || isTaskClosed(task)) return null;
-  return evaluateTaskInboxWithLookup(store, task, createSingleRowLookup(store), true, true);
+  return evaluateTaskInboxWithLookup(store, task, createSingleRowLookup(store), redactor, true, true);
 }
 
 function evaluateTaskInboxWithLookup(
   store: FolioStore,
   task: InboxTaskLike,
-  lookup: InboxReadLookup,
+  lookup: InboxReadLookup, redactor: ReadRedactor,
   includeStage: boolean,
   singleRow = false,
 ): EvaluatedTaskInbox | null {
@@ -443,15 +446,23 @@ function evaluateTaskInboxWithLookup(
       ?? (singleRow ? (store.workflow.listTaskStages?.(task.id).find((entry) => entry.id === task.current_stage_id) ?? null) : null);
   }
   const dispatch = oldestWaitingDispatch(chosen.reason, dispatches);
+  const safeChosen = {
+    ...chosen,
+    title: redactor.text(chosen.title),
+    projectName: redactor.text(chosen.projectName),
+    detail: { "zh-CN": redactor.text(chosen.detail["zh-CN"]), en: redactor.text(chosen.detail.en) },
+  };
+  const waiting = waitingActor(currentRun, stage, dispatch, redactor);
+  if (stage) stage = { ...stage, name: redactor.text(stage.name) };
   return {
     task,
-    chosen,
+    chosen: safeChosen,
     currentRun,
     dispatches,
     upstreams,
     rejectRisk,
     stage,
-    waitingActor: waitingActor(currentRun, stage, dispatch),
+    waitingActor: waiting,
     cycleKey: chosen.cycleKey,
     pendingBrief,
   };
@@ -463,6 +474,7 @@ export function buildInbox(
   options?: { includeTranslations?: boolean },
 ): InboxItemDto[] {
   const includeTranslations = options?.includeTranslations !== false;
+  const redactor = readRedactor(store);
   let items: InboxItemDto[];
   if (store.inbox) {
     const activeTasks = store.inbox.listActiveTasksForInbox();
@@ -470,7 +482,7 @@ export function buildInbox(
     const ctx = createInboxBatchContext(store, activeTasks);
     const evaluatedItems: Array<EvaluatedTaskInbox & { task: InboxTaskRow }> = [];
     for (const task of activeTasks) {
-      const evaluated = evaluateTaskInboxWithLookup(store, task, ctx.lookup, false);
+      const evaluated = evaluateTaskInboxWithLookup(store, task, ctx.lookup, redactor, false);
       if (evaluated) evaluatedItems.push({ ...evaluated, task });
     }
     if (evaluatedItems.length === 0) return [];
@@ -495,15 +507,15 @@ export function buildInbox(
       }),
     );
     items = evaluatedItems.map((evaluated) =>
-      enrich(store, evaluated, ctx.lookup, language, includeTranslations),
+      enrich(store, evaluated, ctx.lookup, language, includeTranslations, redactor),
     );
   } else {
     const lookup = createSingleRowLookup(store);
     items = [];
     for (const task of store.tasks.listTasks({})) {
-      const evaluated = evaluateTaskInboxWithLookup(store, task, lookup, false, true);
+      const evaluated = evaluateTaskInboxWithLookup(store, task, lookup, redactor, false, true);
       if (evaluated) {
-        items.push(enrich(store, evaluated, lookup, language, includeTranslations));
+        items.push(enrich(store, evaluated, lookup, language, includeTranslations, redactor));
       }
     }
   }
@@ -554,7 +566,7 @@ function enrich(
   evaluated: EvaluatedTaskInbox,
   lookup: InboxReadLookup,
   language: FolioLanguage | undefined,
-  includeTranslations: boolean,
+  includeTranslations: boolean, redactor: ReadRedactor,
 ): InboxItemDto {
   const { task, chosen, currentRun: run, dispatches, upstreams, rejectRisk, pendingBrief } = evaluated;
   const stages = lookup.getActiveTaskStages(task.id);
@@ -565,7 +577,7 @@ function enrich(
     && stages.at(-1)?.status === "delivered"
     && lookup.isDeliveredFinalAcceptance(task, stages);
   const briefSummary = pendingBrief
-    ? presentBriefSummary(store, pendingBrief, lookup.getBriefSummaryPrefetch(pendingBrief))
+    ? redactBriefSummary(presentBriefSummary(store, pendingBrief, lookup.getBriefSummaryPrefetch(pendingBrief)), redactor)
     : null;
   const detail = deliveredFinal
     ? { "zh-CN": "最后阶段已交付，等待人工验收。", en: "The final stage has been delivered and awaits human acceptance." }
@@ -582,15 +594,15 @@ function enrich(
     detail: language === undefined ? detail["zh-CN"] : detail[language],
     ...(language === undefined || !includeTranslations ? {} : { detailByLanguage: detail }),
     stageKind: current?.kind ?? null,
-    stageName: current?.name ?? null,
+    stageName: current?.name != null ? redactor.text(current.name) : null,
     currentStageId: task.current_stage_id,
     currentRunId: task.current_run_id,
     briefSummary,
     workflowState: task.workflow_state,
     waitingSince: waitingStart(lookup, task, chosen.reason, run, current, dispatch, upstreams, unstaged, dispatches, pendingBrief?.updated_at ?? null),
-    ...blockedImpact(lookup, task.id),
+    ...blockedImpact(lookup, task.id, redactor),
     rejectRisk,
-    waitingActor: waitingActor(run, current, dispatch),
+    waitingActor: waitingActor(run, current, dispatch, redactor),
   };
 }
 
@@ -674,13 +686,14 @@ function oldestWaitingDispatch(reason: InboxReason, dispatches: InboxDispatchRow
   return first;
 }
 
-function waitingActor(run: InboxRunRow | null, stage: InboxStageRow | null, dispatch: InboxDispatchRow | null): InboxWaitingActorDto {
-  const stageName = stage?.name.trim() || null;
-  if (dispatch) return { kind: "dispatch_agent", label: dispatch.agent_title.trim() || null };
+function waitingActor(
+  run: InboxRunRow | null, stage: InboxStageRow | null, dispatch: InboxDispatchRow | null, redactor: ReadRedactor,
+): InboxWaitingActorDto {
+  if (dispatch) return { kind: "dispatch_agent", label: redactor.text(dispatch.agent_title).trim() || null };
   const kind = stage?.kind ?? run?.kind;
-  if (kind === "human_only") return { kind: "human_stage", label: stageName };
-  if (kind === "agent") return { kind: "stage_agent", label: run?.paseo_agent_title?.trim() || stageName };
-  return { kind: "system", label: stageName };
+  const agentTitle = kind === "agent" && run?.paseo_agent_title?.trim() ? run.paseo_agent_title : null;
+  const label = redactor.text(agentTitle ?? stage?.name ?? "").trim() || null;
+  return { kind: kind === "human_only" ? "human_stage" : kind === "agent" ? "stage_agent" : "system", label };
 }
 
 function getRejectRisk(task: InboxTaskLike, run: InboxRunRow | null): InboxRejectRiskDto {
@@ -693,7 +706,7 @@ function getRejectRisk(task: InboxTaskLike, run: InboxRunRow | null): InboxRejec
   return { count, softLimit, hardLimit, parked, level };
 }
 
-function blockedImpact(lookup: InboxReadLookup, taskId: string): Pick<InboxItemDto, "blockedDependentsCount" | "blockedDependents"> {
+function blockedImpact(lookup: InboxReadLookup, taskId: string, redactor: ReadRedactor): Pick<InboxItemDto, "blockedDependentsCount" | "blockedDependents"> {
   const targets = new Map<string, { task: InboxTaskLike; unlockStageId: string | null }>();
   for (const link of lookup.getOutgoingBlockLinks(taskId)) {
     if (link.source_task_id !== taskId || link.relation !== "blocks" || targets.has(link.target_task_id) || lookup.isBlockSatisfied(link)) continue;
@@ -704,7 +717,11 @@ function blockedImpact(lookup: InboxReadLookup, taskId: string): Pick<InboxItemD
   const blockedDependents = [...targets.values()]
     .sort((a, b) => timeOrLast(a.task.created_at) - timeOrLast(b.task.created_at) || compareId(a.task.id, b.task.id))
     .slice(0, 3)
-    .map(({ task, unlockStageId }) => ({ taskId: task.id, title: task.title, unlockStageName: unlockStageId ? lookup.getTaskStage(unlockStageId)?.name ?? null : null }));
+    .map(({ task, unlockStageId }) => ({
+      taskId: task.id,
+      title: redactor.text(task.title),
+      unlockStageName: redactor.nullable(unlockStageId ? lookup.getTaskStage(unlockStageId)?.name ?? null : null),
+    }));
   return { blockedDependentsCount: targets.size, blockedDependents };
 }
 

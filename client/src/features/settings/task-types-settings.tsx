@@ -7,7 +7,7 @@ import { notify, usePending } from "@/components/ui/feedback";
 import { ApiError, api } from "@/lib/api";
 import { taskTypeLabel } from "@/lib/labels";
 import { useLanguage, useTranslator } from "@/lib/language";
-import { display, message, type MessageKey } from "@/lib/messages";
+import { display, message, type DisplayText, type MessageKey } from "@/lib/messages";
 
 function nameIssueKey(value: string): MessageKey | null {
   const issue = taskTypeNameIssue(value);
@@ -36,13 +36,13 @@ export function TaskTypesSettingsSection({
   const rowOp = usePending();
 
   const [items, setItems] = useState<TaskTypeDto[] | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<DisplayText | null>(null);
   const [newName, setNewName] = useState("");
-  const [newError, setNewError] = useState<string | null>(null);
+  const [newError, setNewError] = useState<DisplayText | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
-  const [editError, setEditError] = useState<string | null>(null);
-  const [rowError, setRowError] = useState<string | null>(null);
+  const [editError, setEditError] = useState<DisplayText | null>(null);
+  const [rowError, setRowError] = useState<DisplayText | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -57,10 +57,10 @@ export function TaskTypesSettingsSection({
         onExpired();
         return;
       }
-      setLoadError(err instanceof ApiError ? display(err.displayText, language) : t("taskTypesLoadFailed"));
+      setLoadError(err instanceof ApiError ? err.displayText : message("taskTypesLoadFailed"));
     });
     return () => { stop = true; };
-  }, [language, onExpired, t]);
+  }, [onExpired]);
 
   async function reload() {
     const res = await api.request<{ taskTypes: TaskTypeDto[] }>("/api/task-types");
@@ -72,11 +72,11 @@ export function TaskTypesSettingsSection({
     event.preventDefault();
     const issue = nameIssueKey(newName);
     if (issue) {
-      setNewError(t(issue));
+      setNewError(message(issue));
       return;
     }
     if (items && items.length >= TASK_TYPE_MAX_COUNT) {
-      setNewError(t("taskTypesLimitReached", TASK_TYPE_MAX_COUNT));
+      setNewError(message("taskTypesLimitReached", TASK_TYPE_MAX_COUNT));
       return;
     }
     if (!addOp.begin()) return;
@@ -96,7 +96,7 @@ export function TaskTypesSettingsSection({
         onExpired();
         return;
       }
-      setNewError(err instanceof ApiError ? display(err.displayText, language) : t("requestFailed"));
+      setNewError(err instanceof ApiError ? err.displayText : message("requestFailed"));
     } finally {
       addOp.end();
     }
@@ -113,7 +113,7 @@ export function TaskTypesSettingsSection({
     event.preventDefault();
     const issue = nameIssueKey(editName);
     if (issue) {
-      setEditError(t(issue));
+      setEditError(message(issue));
       return;
     }
     if (!rowOp.begin()) return;
@@ -133,7 +133,7 @@ export function TaskTypesSettingsSection({
         onExpired();
         return;
       }
-      setEditError(err instanceof ApiError ? display(err.displayText, language) : t("requestFailed"));
+      setEditError(err instanceof ApiError ? err.displayText : message("requestFailed"));
     } finally {
       rowOp.end();
     }
@@ -157,7 +157,7 @@ export function TaskTypesSettingsSection({
         onExpired();
         return;
       }
-      setRowError(err instanceof ApiError ? display(err.displayText, language) : t("requestFailed"));
+      setRowError(err instanceof ApiError ? err.displayText : message("requestFailed"));
     } finally {
       setTogglingId(null);
       rowOp.end();
@@ -201,18 +201,18 @@ export function TaskTypesSettingsSection({
                 {addOp.pending ? t("taskTypesAdding") : t("taskTypesAdd")}
               </Button>
             </div>
-            {newError ? <span id={newErrorId} className="field-error" role="alert">{newError}</span> : null}
+            {newError ? <span id={newErrorId} className="field-error" role="alert">{display(newError, language)}</span> : null}
           </div>
         </form>
         {loadError ? (
           <div className="settings-row">
-            <span className="field-error" role="alert">{loadError}</span>
+            <span className="field-error" role="alert">{display(loadError, language)}</span>
             <Button type="button" variant="outline" size="sm" onClick={() => { void reload(); }}>{t("retry")}</Button>
           </div>
         ) : null}
         {rowError ? (
           <div className="settings-task-type-error">
-            <span className="field-error" role="alert">{rowError}</span>
+            <span className="field-error" role="alert">{display(rowError, language)}</span>
           </div>
         ) : null}
         {items && items.length === 0 ? (
@@ -244,7 +244,7 @@ export function TaskTypesSettingsSection({
                           {t("cancel")}
                         </Button>
                       </div>
-                      {editError ? <span id={renameErrorId} className="field-error settings-task-type-edit-error" role="alert">{editError}</span> : null}
+                      {editError ? <span id={renameErrorId} className="field-error settings-task-type-edit-error" role="alert">{display(editError, language)}</span> : null}
                     </form>
                   ) : (
                     <>

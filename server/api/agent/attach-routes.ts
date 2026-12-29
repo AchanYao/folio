@@ -3,6 +3,7 @@ import { MAX_JSON_BYTES } from "@shared/dto/common.js";
 import type { FolioVariables } from "../../actors.js";
 import { httpError } from "../../errors.js";
 import { readJsonObject } from "../../http-body.js";
+import { readRedactor } from "../../read-redact.js";
 import { workflowActorFromAgent } from "../../task-event-http.js";
 import { presentAttachSession } from "../present.js";
 import { parseAttachSessionBody } from "../shared/attach-session.js";
@@ -19,6 +20,6 @@ export function mountAgentAttachRoutes<E extends { Variables: FolioVariables }>(
       workflowActorFromAgent(actor),
       input,
     );
-    return c.json(presentAttachSession(result), 201);
+    return c.json(presentAttachSession(result, readRedactor(opts.store)), 201);
   });
 }

@@ -1,8 +1,9 @@
-import { commentItemRef, commentRef, effectiveCommentSummary, truncateText, COMMENT_SUMMARY_MAX } from "@shared/comment-semantics.js";
+import { commentItemRef, commentRef, truncateText, COMMENT_SUMMARY_MAX } from "@shared/comment-semantics.js";
 import type { CommentEntityRefDto, CommentImageAnnotationDto } from "@shared/dto/collaboration.js";
 import type { CommentScope } from "@shared/vocab.js";
 import type { CommentRow } from "../store/collaboration.js";
 import type { FolioStore } from "../store/index.js";
+import { redactCommentSummary, type ReadRedactor } from "../read-redact.js";
 import { commentItems, commentHasOpenItems } from "./comments.js";
 import {
   commentArtifactIds,
@@ -32,6 +33,7 @@ type BoundedCommentExtras = {
 function boundedCommentExtras(
   row: CommentRow,
   annotationBudget: { remaining: number },
+  redactor: ReadRedactor,
 ): BoundedCommentExtras {
   const result: BoundedCommentExtras = {};
   const attachments = commentAttachmentIds(row);
@@ -51,7 +53,7 @@ function boundedCommentExtras(
     const allowed = Math.min(STAGE_CONTEXT_ANNOTATIONS_PER_COMMENT_MAX, annotationBudget.remaining);
     const shown = annotations.slice(0, allowed).map((item) => ({
       ...item,
-      note: truncateText(item.note, STAGE_CONTEXT_ANNOTATION_NOTE_MAX),
+      note: truncateText(redactor.text(item.note), STAGE_CONTEXT_ANNOTATION_NOTE_MAX),
     }));
     annotationBudget.remaining = Math.max(0, annotationBudget.remaining - shown.length);
     if (shown.length > 0) result.annotations = shown;
@@ -62,7 +64,7 @@ function boundedCommentExtras(
   if (refs.length > 0) {
     result.refs = refs.slice(0, STAGE_CONTEXT_REFS_MAX).map((item) => ({
       ...item,
-      label: truncateText(item.label, STAGE_CONTEXT_REF_LABEL_MAX),
+      label: truncateText(redactor.text(item.label), STAGE_CONTEXT_REF_LABEL_MAX),
     }));
     const omitted = refs.length - result.refs.length;
     if (omitted > 0) result.omittedRefs = omitted;
@@ -70,7 +72,16 @@ function boundedCommentExtras(
   return result;
 }
 
-export function buildStageCommentContext(store: FolioStore, taskId: string, stageId: string | null) {
+function redactedSummary(row: CommentRow, redactor: ReadRedactor): string {
+  return redactCommentSummary(row.summary, row.summary?.trim() ? "" : redactor.text(row.body), redactor);
+}
+
+export function buildStageCommentContext(
+  store: FolioStore,
+  taskId: string,
+  stageId: string | null,
+  redactor: ReadRedactor,
+) {
   const rows = store.collaboration.listComments(taskId);
   const inScope = (row: CommentRow) => {
     const scope = row.scope ?? "task";
@@ -92,9 +103,9 @@ export function buildStageCommentContext(store: FolioStore, taskId: string, stag
         row,
         entry: {
           id: row.id, ref: commentRef(seq), itemId: null, kind: row.kind ?? "note",
-          summary: effectiveCommentSummary(row.summary, row.body), parentRef: null,
+          summary: redactedSummary(row, redactor), parentRef: null,
           scope: row.scope ?? "task", scopeStageId: row.scope_stage_id ?? null,
-          actorType: row.actor_type, actorName: row.actor_name, createdAt: row.created_at,
+          actorType: row.actor_type, actorName: redactor.text(row.actor_name), createdAt: row.created_at,
         },
       });
     }
@@ -104,9 +115,9 @@ export function buildStageCommentContext(store: FolioStore, taskId: string, stag
         row,
         entry: {
           id: row.id, ref: commentItemRef(seq, item.id), itemId: item.id, kind: item.kind,
-          summary: truncateText(item.text, COMMENT_SUMMARY_MAX), parentRef: commentRef(seq),
+          summary: truncateText(redactor.text(item.text), COMMENT_SUMMARY_MAX), parentRef: commentRef(seq),
           scope: row.scope ?? "task", scopeStageId: row.scope_stage_id ?? null,
-          actorType: row.actor_type, actorName: row.actor_name, createdAt: row.created_at,
+          actorType: row.actor_type, actorName: redactor.text(row.actor_name), createdAt: row.created_at,
         },
       });
     }
@@ -114,19 +125,19 @@ export function buildStageCommentContext(store: FolioStore, taskId: string, stag
   const annotationBudget = { remaining: STAGE_CONTEXT_ANNOTATIONS_GLOBAL_MAX };
   const openFollowUps: OpenEntry[] = openRaw.slice(0, 15).map(({ entry, row }) => (
     entry.itemId === null
-      ? { ...entry, ...boundedCommentExtras(row, annotationBudget) }
+      ? { ...entry, ...boundedCommentExtras(row, annotationBudget, redactor) }
       : entry
   ));
   const activeDecisions = decisionCandidates.slice(0, 10).map((row) => ({
     id: row.id,
     ref: commentRef(row.seq ?? null),
-    summary: effectiveCommentSummary(row.summary, row.body),
+    summary: redactedSummary(row, redactor),
     scope: row.scope ?? "task",
     scopeStageId: row.scope_stage_id ?? null,
     actorType: row.actor_type,
-    actorName: row.actor_name,
+    actorName: redactor.text(row.actor_name),
     createdAt: row.created_at,
-    ...boundedCommentExtras(row, annotationBudget),
+    ...boundedCommentExtras(row, annotationBudget, redactor),
   }));
   return {
     openCount: openRaw.length,

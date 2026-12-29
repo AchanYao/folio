@@ -2,7 +2,7 @@
 import { act, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { LanguageProvider } from "../client/src/lib/language.js";
+import { LanguageProvider, LanguageSelect } from "../client/src/lib/language.js";
 import { Board } from "../client/src/views/board.js";
 import { PropertiesPanel } from "../client/src/views/detail/properties.js";
 import { CreateDialog } from "../client/src/features/create/create-dialog.js";
@@ -10,11 +10,12 @@ import { TaskTypesSettingsSection } from "../client/src/features/settings/task-t
 import { projectFreeSessions } from "../client/src/features/board/free-sessions.js";
 import type { ConnectionDto } from "../shared/dto/connection.js";
 import type { ProjectDto, TaskDto, TaskTypeDto } from "../shared/dto/task.js";
+import { TASK_TYPE_MAX_COUNT } from "../shared/task-types.js";
 
 let view: Root | null = null;
 
-afterEach(() => {
-  view?.unmount();
+afterEach(async () => {
+  await act(async () => view?.unmount());
   view = null;
   document.body.replaceChildren();
   localStorage.clear();
@@ -37,6 +38,65 @@ const sampleTypes: TaskTypeDto[] = [
   { id: "tt_bug", builtinKey: "bug", name: "缺陷", isCustomName: false, enabled: false, disabledAt: "2026-01-02T00:00:00.000Z", sortOrder: 20, taskCount: 2, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-02T00:00:00.000Z" },
   { id: "tt_custom", builtinKey: null, name: "发布", isCustomName: true, enabled: true, disabledAt: null, sortOrder: 60, taskCount: 0, createdAt: "2026-01-03T00:00:00.000Z", updatedAt: "2026-01-03T00:00:00.000Z" },
 ];
+
+type TaskTypeRequest = { url: string; method: string; body?: unknown };
+
+async function mountTaskTypeSettings(respond: (request: TaskTypeRequest) => Response | Promise<Response> = () => Response.json({ taskTypes: sampleTypes })) {
+  const requests: TaskTypeRequest[] = [];
+  const onExpired = vi.fn();
+  const onChanged = vi.fn();
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const request: TaskTypeRequest = { url, method: init?.method ?? "GET" };
+    if (typeof init?.body === "string") request.body = JSON.parse(init.body);
+    requests.push(request);
+    return respond(request);
+  }));
+  await act(async () => mount(<><LanguageSelect /><TaskTypesSettingsSection onExpired={onExpired} onChanged={onChanged} /></>));
+  const section = document.querySelector<HTMLElement>("#settings-task-types")!;
+  const addInput = section.querySelector<HTMLInputElement>('input[name="taskTypeName"]')!;
+  return { section, addInput, requests, onExpired, onChanged };
+}
+
+it.each(["success", "bilingual error"])("keeps the first task-type load in flight across a language switch (%s)", async (outcome) => {
+  const first = Promise.withResolvers<Response>();
+  let loadCount = 0;
+  const { section, requests } = await mountTaskTypeSettings(() => ++loadCount === 1 ? first.promise : Response.json({ taskTypes: [] }));
+  const select = document.querySelector<HTMLSelectElement>(".language-select")!;
+  await act(async () => {
+    select.value = "en";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await act(async () => first.resolve(outcome === "success" ? Response.json({ taskTypes: sampleTypes }) : Response.json({ error: {
+    code: "unavailable", message: "暂时无法加载任务类型。", translations: {
+      "zh-CN": { message: "暂时无法加载任务类型。" }, en: { message: "Task types are temporarily unavailable." },
+    },
+  } }, { status: 503 })));
+  if (outcome === "success") {
+    expect(section.querySelector(".settings-task-type-name")?.textContent).toBe("Feature");
+  } else {
+    expect(section.querySelector("[role='alert']")?.textContent).toBe("Task types are temporarily unavailable.");
+  }
+  expect(requests).toEqual([{ url: "/api/task-types", method: "GET" }]);
+});
+
+function typeTaskTypeName(field: HTMLInputElement, value: string) {
+  return act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+function clickTaskTypeButton(container: Element, label: string) {
+  const button = [...container.querySelectorAll("button")].find((candidate) => candidate.textContent === label);
+  if (!button) throw new Error(`Missing task type action: ${label}`);
+  return act(async () => button.click());
+}
+
+function taskTypeRow(section: HTMLElement, label: string) {
+  const row = [...section.querySelectorAll("li")].find((item) => item.querySelector(".settings-task-type-name")?.textContent === label);
+  if (!row) throw new Error(`Missing task type: ${label}`);
+  return row;
+}
 
 const sampleProject: ProjectDto = {
   id: "prj_1",
@@ -268,16 +328,176 @@ describe("task types UI", () => {
   });
 
   it("loads task types in settings and exposes no delete action", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ taskTypes: sampleTypes }), { status: 200, headers: { "content-type": "application/json" } }));
-    vi.stubGlobal("fetch", fetchMock);
-    mount(createElement(TaskTypesSettingsSection, { onExpired: () => {} }));
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(document.querySelector("#settings-task-types")?.textContent).toContain("需求");
-    expect(document.querySelector("#settings-task-types")?.textContent).toContain("已停用");
-    const buttons = [...document.querySelectorAll("#settings-task-types button")].map((b) => b.textContent);
+    const load = Promise.withResolvers<Response>();
+    const { section, requests } = await mountTaskTypeSettings(() => load.promise);
+    expect(requests).toEqual([{ url: "/api/task-types", method: "GET" }]);
+    expect(section.textContent).not.toContain("还没有任务类型。");
+    expect(section.querySelector("[role='alert']")).toBeNull();
+    expect(section.querySelector(".settings-task-type-name")).toBeNull();
+
+    await act(async () => load.resolve(Response.json({ taskTypes: sampleTypes })));
+    expect([...section.querySelectorAll(".settings-task-type-name")].map((item) => item.textContent)).toEqual(["需求", "缺陷", "发布"]);
+    expect(taskTypeRow(section, "缺陷").textContent).toContain("已停用");
+    const buttons = [...section.querySelectorAll("button")].map((b) => b.textContent);
     expect(buttons.some((label) => label?.includes("删除"))).toBe(false);
+  });
+
+  it("shows the first load failure and replaces it with the empty state after Retry", async () => {
+    let first = true;
+    const { section, requests, onExpired } = await mountTaskTypeSettings(() => {
+      if (!first) return Response.json({ taskTypes: [] });
+      first = false;
+      return Response.json({ error: { code: "unavailable", message: "无法连接任务类型服务。" } }, { status: 503 });
+    });
+    expect(section.querySelector("[role='alert']")?.textContent).toBe("无法连接任务类型服务。");
+    expect(section.textContent).not.toContain("还没有任务类型。");
+    await clickTaskTypeButton(section, "重试");
+    expect(requests).toEqual([
+      { url: "/api/task-types", method: "GET" },
+      { url: "/api/task-types", method: "GET" },
+    ]);
+    expect(section.querySelector("[role='alert']")).toBeNull();
+    expect(section.textContent).toContain("还没有任务类型。");
+    expect(onExpired).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["   ", "任务类型名称不能为空。"],
+    ["类".repeat(33), "任务类型名称不能超过 32 个字符。"],
+    ["发\u0001布", "任务类型名称不能包含换行或控制字符。"],
+  ])("rejects an invalid new name %j without posting", async (name, message) => {
+    const { section, addInput, requests } = await mountTaskTypeSettings();
+    const hint = addInput.getAttribute("aria-describedby")!;
+    expect(addInput.id).not.toBe("");
+    expect(addInput.labels?.[0]?.textContent).toBe("新增任务类型");
+    expect(document.getElementById(hint)?.textContent).toBe(`共 3 / ${TASK_TYPE_MAX_COUNT} 个类型`);
+    await typeTaskTypeName(addInput, name);
+    await clickTaskTypeButton(section, "新增");
+    const alert = addInput.form!.querySelector("[role='alert']")!;
+    expect(alert.textContent).toBe(message);
+    expect(alert.id).not.toBe("");
+    expect(addInput.getAttribute("aria-invalid")).toBe("true");
+    expect(addInput.getAttribute("aria-describedby")).toBe(`${hint} ${alert.id}`);
+    expect(requests.map(({ method }) => method)).toEqual(["GET"]);
+  });
+
+  it("disables creation when the catalog is at its limit", async () => {
+    const seed = sampleTypes[2]!;
+    const { addInput, requests } = await mountTaskTypeSettings(() => Response.json({
+      taskTypes: Array.from({ length: TASK_TYPE_MAX_COUNT }, (_, index) => ({ ...seed, id: `tt_limit_${index}`, name: `类型 ${index}` })),
+    }));
+    const button = addInput.form!.querySelector("button")!;
+    expect(addInput.disabled).toBe(true);
+    expect(button.disabled).toBe(true);
+    expect(addInput.form!.textContent).toContain(`任务类型数量已达上限（${TASK_TYPE_MAX_COUNT} 个）。`);
+    await act(async () => button.click());
+    expect(requests.map(({ method }) => method)).toEqual(["GET"]);
+  });
+
+  it("posts a new type and displays the server name after existing types", async () => {
+    const created = { ...sampleTypes[2]!, id: "tt_release_notes", name: "发布说明" };
+    const { section, addInput, requests, onChanged } = await mountTaskTypeSettings(({ method }) => method === "GET"
+      ? Response.json({ taskTypes: sampleTypes })
+      : Response.json({ taskType: created }, { status: 201 }));
+    await typeTaskTypeName(addInput, " 发布说明 ");
+    await clickTaskTypeButton(section, "新增");
+    expect(requests.slice(1)).toEqual([{ url: "/api/task-types", method: "POST", body: { name: " 发布说明 " } }]);
+    expect([...section.querySelectorAll(".settings-task-type-name")].map((item) => item.textContent)).toEqual(["需求", "缺陷", "发布", "发布说明"]);
+    expect(addInput.value).toBe("");
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps rename validation linked to the editor, discards a cancelled draft, and patches only the chosen row", async () => {
+    const renamed = { ...sampleTypes[2]!, name: "发布计划" };
+    const { section, requests, onChanged } = await mountTaskTypeSettings(({ method }) => method === "GET"
+      ? Response.json({ taskTypes: sampleTypes })
+      : Response.json({ taskType: renamed }));
+    const row = taskTypeRow(section, "发布");
+    await clickTaskTypeButton(row, "改名");
+    const editor = row.querySelector("input")!;
+    expect(editor.id).not.toBe("");
+    expect(editor.getAttribute("aria-label")).toBe("改名");
+    expect(editor.value).toBe("发布");
+    await typeTaskTypeName(editor, "  ");
+    await clickTaskTypeButton(row, "保存");
+    const alert = row.querySelector("[role='alert']")!;
+    expect(alert.textContent).toBe("任务类型名称不能为空。");
+    expect(alert.id).not.toBe("");
+    expect(editor.getAttribute("aria-invalid")).toBe("true");
+    expect(editor.getAttribute("aria-describedby")).toBe(alert.id);
+
+    await clickTaskTypeButton(row, "取消");
+    expect(row.querySelector("input")).toBeNull();
+    expect(row.textContent).toContain("发布");
+    expect(requests.map(({ method }) => method)).toEqual(["GET"]);
+    await clickTaskTypeButton(row, "改名");
+    const reopened = row.querySelector("input")!;
+    expect(reopened.id).toBe(editor.id);
+    expect(reopened.value).toBe("发布");
+    expect(reopened.hasAttribute("aria-invalid")).toBe(false);
+    await typeTaskTypeName(reopened, "发布计划");
+    await clickTaskTypeButton(row, "保存");
+    expect(requests.slice(1)).toEqual([{ url: "/api/task-types/tt_custom", method: "PATCH", body: { name: "发布计划" } }]);
+    expect([...section.querySelectorAll(".settings-task-type-name")].map((item) => item.textContent)).toEqual(["需求", "缺陷", "发布计划"]);
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { name: "需求", id: "tt_feature", action: "停用", nextAction: "恢复", enabled: false },
+    { name: "缺陷", id: "tt_bug", action: "恢复", nextAction: "停用", enabled: true },
+  ])("$action $name via PATCH without changing other rows", async ({ name, id, action, nextAction, enabled }) => {
+    const original = sampleTypes.find((item) => item.id === id)!;
+    const { section, requests, onChanged } = await mountTaskTypeSettings(({ method }) => method === "GET"
+      ? Response.json({ taskTypes: sampleTypes })
+      : Response.json({ taskType: { ...original, enabled } }));
+    const row = taskTypeRow(section, name);
+    const other = taskTypeRow(section, enabled ? "需求" : "缺陷");
+    const otherBefore = other.textContent;
+    await clickTaskTypeButton(row, action);
+    expect(requests.slice(1)).toEqual([{ url: `/api/task-types/${id}`, method: "PATCH", body: { enabled } }]);
+    expect([...row.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["改名", nextAction]);
+    expect(other.textContent).toBe(otherBefore);
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["load", "add", "rename", "toggle"] as const)("routes a %s 401 to the component expiry callback", async (action) => {
+    const { section, addInput, requests, onChanged, onExpired } = await mountTaskTypeSettings(({ method }) => method === "GET" && action !== "load"
+      ? Response.json({ taskTypes: sampleTypes })
+      : Response.json({ error: { code: "session_expired", message: "会话已过期。" } }, { status: 401 }));
+    if (action === "add") {
+      await typeTaskTypeName(addInput, "修订");
+      await clickTaskTypeButton(section, "新增");
+    } else if (action === "rename") {
+      const row = taskTypeRow(section, "发布");
+      await clickTaskTypeButton(row, "改名");
+      await typeTaskTypeName(row.querySelector("input")!, "修订");
+      await clickTaskTypeButton(row, "保存");
+    } else if (action === "toggle") {
+      await clickTaskTypeButton(taskTypeRow(section, "发布"), "停用");
+    }
+    expect(requests.map(({ method }) => method)).toEqual(action === "load" ? ["GET"] : ["GET", action === "add" ? "POST" : "PATCH"]);
+    expect(onExpired).toHaveBeenCalledTimes(1);
+    expect(onChanged).not.toHaveBeenCalled();
+    expect(section.querySelector("[role='alert']")).toBeNull();
+  });
+
+  it.each(["add", "toggle"] as const)("shows a non-401 %s error without changing the catalog", async (action) => {
+    const { section, addInput, onChanged, onExpired } = await mountTaskTypeSettings(({ method }) => method === "GET"
+      ? Response.json({ taskTypes: sampleTypes })
+      : Response.json({ error: { code: "conflict", message: "任务类型已在别处修改。" } }, { status: 409 }));
+    if (action === "add") {
+      await typeTaskTypeName(addInput, "新增草稿");
+      await clickTaskTypeButton(section, "新增");
+      expect(addInput.value).toBe("新增草稿");
+      expect(addInput.form!.querySelector("[role='alert']")?.textContent).toBe("任务类型已在别处修改。");
+    } else {
+      const row = taskTypeRow(section, "发布");
+      await clickTaskTypeButton(row, "停用");
+      expect([...row.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["改名", "停用"]);
+      expect(section.querySelector("[role='alert']")?.textContent).toBe("任务类型已在别处修改。");
+    }
+    expect([...section.querySelectorAll(".settings-task-type-name")].map((item) => item.textContent)).toEqual(["需求", "缺陷", "发布"]);
+    expect(onExpired).not.toHaveBeenCalled();
+    expect(onChanged).not.toHaveBeenCalled();
   });
 });

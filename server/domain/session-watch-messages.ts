@@ -287,23 +287,8 @@ function latestCompletionSummary(store: FolioStore, task: TaskRow): string | nul
     const summary = run.delivery_summary?.trim();
     if (summary) return summary;
   }
-  const deliveredEvent = store.db.prepare(
-    `SELECT payload_json FROM task_events
-     WHERE task_id = ? AND type = 'stage.delivered'
-     ORDER BY seq DESC
-     LIMIT 1`,
-  ).get(task.id) as { payload_json: string } | undefined;
-  if (deliveredEvent?.payload_json) {
-    try {
-      const parsed = JSON.parse(deliveredEvent.payload_json) as { summary?: unknown };
-      if (typeof parsed.summary === "string" && parsed.summary.trim()) {
-        return parsed.summary.trim();
-      }
-    } catch {
-      /* ignore malformed payload */
-    }
-  }
-  return null;
+  const summary = store.workflow.getLatestTaskEventPayload(task.id, "stage.delivered")?.summary;
+  return typeof summary === "string" ? summary.trim() || null : null;
 }
 
 export function buildTaskProgressSnapshot(

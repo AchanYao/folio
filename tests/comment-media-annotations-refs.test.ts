@@ -8,6 +8,7 @@ import { normalizeAnnotationBox } from "../shared/comment-semantics.js";
 import type { OpenedFolio } from "../server/open.js";
 import { FolioStore } from "../server/store/index.js";
 import { presentComment } from "../server/api/present.js";
+import { readRedactor } from "../server/read-redact.js";
 import { notifyCommentStages } from "../server/domain/comment-notification.js";
 import {
   authed, bindRunToken, boot, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent,
@@ -126,7 +127,7 @@ describe("comment media, annotations and refs migration", () => {
       expect(row.artifact_ids_json).toBeNull();
       expect(row.annotations_json).toBeNull();
       expect(row.refs_json).toBeNull();
-      const dto = presentComment(row);
+      const dto = presentComment(row, readRedactor(upgraded));
       expect(dto).not.toHaveProperty("attachmentIds");
       expect(dto).not.toHaveProperty("artifactIds");
       expect(dto).not.toHaveProperty("imageAnnotations");

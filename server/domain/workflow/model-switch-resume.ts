@@ -124,7 +124,7 @@ export function settleSwitchResume(
   outcome: "accepted" | "not_sent" | "rejected" | "unknown",
   options?: { allowUnknownAccepted?: boolean },
 ): void {
-  if (!record || !deps.store.db.open) return;
+  if (!record || !deps.store.isOpen()) return;
   const settled = deps.store.transaction(() =>
     settleResumeSendResultInTx(deps.store, run.task_id, run.id, record.messageId, outcome, deps.stamp(), options),
   );
@@ -141,7 +141,7 @@ export function clearStuckSwitchSending(
   run: StageRunRow,
   resumeRecord: ResourceResumeRecord | null,
 ): void {
-  if (!resumeRecord || !deps.store.db.open) return;
+  if (!resumeRecord || !deps.store.isOpen()) return;
   const latest = deps.store.runs.getStageRun(run.id);
   const parsed = latest ? parseResourceResumeJson(latest.resource_resume_json) : { ok: true as const, resume: null };
   if (parsed.ok && parsed.resume?.messageId === resumeRecord.messageId && parsed.resume.phase === "sending") {

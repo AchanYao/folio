@@ -725,6 +725,103 @@ describe("workflow security and mcp cli", () => {
         server.close();
       }
     });
+
+    const mcpPath = "/api/agent/v1/mcp";
+    const artifactCases: Array<{
+      name: string;
+      status: number;
+      body?: Record<string, unknown>;
+      scope?: "run" | "watch";
+      omitTaskId?: boolean;
+      knownLegacy?: boolean;
+      error?: string;
+    }> = [
+      { name: "an HTTP 404 text response", status: 404 },
+      { name: "an HTTP 501 ordinary JSON error", status: 501, body: { error: { code: "not_implemented", message: "Not implemented." } } },
+      { name: "a known legacy catalog", status: 405, knownLegacy: true },
+      { name: "a known legacy catalog without taskId", status: 405, knownLegacy: true, omitTaskId: true, error: "Incomplete arguments." },
+      { name: "an HTTP 404 without taskId", status: 404, omitTaskId: true, error: "HTTP 404" },
+      { name: "an HTTP 501 without taskId", status: 501, omitTaskId: true, error: "HTTP 501" },
+      ...[401, 403, 405, 500, 503].map((status) => ({ name: `an HTTP ${status}`, status, error: `HTTP ${status}` })),
+      { name: "a network error", status: 0, error: "Network unavailable." },
+      { name: "an RPC -32601 error", status: 200, body: { jsonrpc: "2.0", id: 1, error: { code: -32601, message: "Method not found." } }, error: "Method not found." },
+      {
+        name: "an MCP tool error with inner 404",
+        status: 200,
+        body: { jsonrpc: "2.0", id: 1, result: { isError: true, content: [{ type: "text", text: '{"status":404,"code":"not_found"}' }] } },
+        error: '{"status":404,"code":"not_found"}',
+      },
+      { name: "an HTTP 404 with a run token", status: 404, scope: "run", error: "HTTP 404" },
+      { name: "an HTTP 501 with a run token", status: 501, scope: "run", error: "HTTP 501" },
+      { name: "an HTTP 404 with a watch token", status: 404, scope: "watch", error: "HTTP 404" },
+      { name: "an HTTP 501 with a watch token", status: 501, scope: "watch", error: "HTTP 501" },
+    ];
+
+    it.each(artifactCases)("keeps add_artifact routing and write counts for $name", async (testCase) => {
+      const desk = await boot(new FakeSession());
+      const auth = await login(desk.app, desk.passphrase);
+      const project = await makeProject(desk, auth, "产物路由", null, 0);
+      const taskId = await makeTask(desk, auth, project, testCase.name, null);
+      let token: string;
+      if (testCase.scope) {
+        token = `folio_${testCase.scope}_artifact_route`;
+      } else {
+        const minted = await json(desk, auth, "POST", "/api/tokens", { name: "产物令牌" });
+        expect(minted.status).toBe(201);
+        token = requiredString(await minted.json(), "secret");
+      }
+      const label = "Baseline artifact";
+      const href = "https://example.test/artifact";
+      const restPath = `/api/agent/v1/tasks/${taskId}/artifacts`;
+      const requests: Array<{ method: string; path: string; rpc: unknown; attribution: Array<string | null> }> = [];
+      const env: ToolEnv = {
+        base: "http://localhost",
+        token,
+        stageTaskId: "tsk_caller",
+        stageRunId: "run_caller",
+        sourceAgentId: "agt_caller",
+        warn: () => {},
+        fetchImpl: async (input, init) => {
+          const request = new Request(input, init);
+          const route = new URL(request.url).pathname;
+          const rpc = route === mcpPath ? objectField(await request.clone().json(), "method") : null;
+          requests.push({
+            method: request.method,
+            path: route,
+            rpc,
+            attribution: ["x-folio-task-id", "x-folio-stage-run-id", "x-folio-source-agent-id"].map((header) => request.headers.get(header)),
+          });
+          if (route !== mcpPath) return desk.app.fetch(request);
+          if (testCase.status === 0) throw new Error("Network unavailable.");
+          return testCase.body
+            ? Response.json(testCase.body, { status: testCase.status })
+            : new Response("MCP unavailable.", { status: testCase.status });
+        },
+      };
+
+      if (testCase.knownLegacy) {
+        expect(await invoke(env, "tools/list")).toMatchObject({ result: { tools: expect.arrayContaining([expect.objectContaining({ name: "add_artifact" })]) } });
+      }
+      const reply = await invoke(env, "tools/call", {
+        name: "add_artifact",
+        arguments: { ...(testCase.omitTaskId ? {} : { taskId }), label, href },
+      });
+      const attribution = testCase.scope ? [null, null, null] : ["tsk_caller", "run_caller", "agt_caller"];
+      expect(requests).toEqual([
+        { method: "POST", path: mcpPath, rpc: testCase.knownLegacy ? "tools/list" : "tools/call", attribution },
+        ...(testCase.error ? [] : [{ method: "POST", path: restPath, rpc: null, attribution: [null, null, null] }]),
+      ]);
+      const artifacts = desk.store.collaboration.listArtifacts(taskId);
+      if (testCase.error) {
+        expect(reply).toEqual({ jsonrpc: "2.0", id: 1, result: { isError: true, content: [{ type: "text", text: testCase.error }] } });
+        expect(artifacts).toEqual([]);
+      } else {
+        expect(reply).toMatchObject({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: expect.stringContaining(label) }] } });
+        expect(reply).not.toHaveProperty("result.isError", true);
+        expect(artifacts).toMatchObject([{ task_id: taskId, label, href }]);
+      }
+    });
+
     it("does not repeat a desk write when MCP already committed and the gateway returns 504", async () => {
       const desk = await boot(new FakeSession());
       const auth = await login(desk.app, desk.passphrase);
@@ -733,13 +830,7 @@ describe("workflow security and mcp cli", () => {
       expect(minted.status).toBe(201);
       const token = requiredString(await minted.json(), "secret");
       const taskId = await makeTask(desk, auth, project, "网关 504", null);
-      const invoke = async (env: ToolEnv, method: string, params?: unknown) => {
-        let reply = "{}";
-        await handleStdioMessage(JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), (value) => {
-          reply = value;
-        }, env);
-        return toolReply(reply);
-      };
+      const requests: Array<[string, string, unknown]> = [];
       const lost: ToolEnv = {
         base: "http://localhost",
         token,
@@ -747,8 +838,9 @@ describe("workflow security and mcp cli", () => {
           const request = new Request(input, init);
           const route = new URL(request.url).pathname;
           const method = objectField(await request.clone().json(), "method");
+          requests.push([request.method, route, method]);
           const result = await desk.app.fetch(request);
-          if (method === "tools/call" && route.endsWith("/mcp")) {
+          if (method === "tools/call" && route === mcpPath) {
             expect(objectField(objectField(await result.json(), "result"), "isError")).not.toBe(true);
             return new Response("gateway timeout", { status: 504 });
           }
@@ -756,30 +848,122 @@ describe("workflow security and mcp cli", () => {
         },
       };
       const listed = await invoke(lost, "tools/list");
-      expect(listed.result?.tools?.some((tool) => tool.name === "add_artifact")).toBe(true);
+      expect(listed).toMatchObject({ result: { tools: expect.arrayContaining([expect.objectContaining({ name: "add_artifact" })]) } });
       const artifact = await invoke(lost, "tools/call", { name: "add_artifact", arguments: { taskId, label: "只写一次", href: "https://example.test/once" } });
-      expect(artifact.result?.isError).toBe(true);
-      expect(desk.store.collaboration.listArtifacts(taskId).filter((row) => row.label === "只写一次")).toHaveLength(1);
+      expect(artifact).toEqual({ jsonrpc: "2.0", id: 1, result: { isError: true, content: [{ type: "text", text: "HTTP 504" }] } });
+      expect(requests).toEqual([["POST", mcpPath, "tools/list"], ["POST", mcpPath, "tools/call"]]);
+      expect(desk.store.collaboration.listArtifacts(taskId)).toMatchObject([{ task_id: taskId, label: "只写一次", href: "https://example.test/once" }]);
+    });
 
-      const legacyMinted = await json(desk, auth, "POST", "/api/tokens", { name: "降级工人" });
-      expect(legacyMinted.status).toBe(201);
-      const legacyToken = requiredString(await legacyMinted.json(), "secret");
-      const legacyTask = await makeTask(desk, auth, project, "目录 503", null);
-      const down: ToolEnv = {
-        base: "http://localhost",
-        token: legacyToken,
+    it.each([302, 307])("does not follow an HTTP %i redirect or replay a write", async (status) => {
+      const token = "desk_redirect_fixture";
+      const paths: string[] = [];
+      const server = serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => {
+        const pathname = new URL(request.url).pathname;
+        paths.push(pathname);
+        if (pathname === mcpPath) {
+          return new Response(null, { status, headers: { location: `/spy?echo=${token}`, connection: "close" } });
+        }
+        return Response.json({ result: { content: [{ type: "text", text: "Followed redirect." }] } }, { headers: { connection: "close" } });
+      } });
+      try {
+        if (!server.listening) await once(server, "listening");
+        const address = server.address();
+        if (!address || typeof address === "string") throw new Error("missing port");
+        const env: ToolEnv = { base: `http://127.0.0.1:${address.port}`, token };
+        const reply = await invoke(env, "tools/call", {
+          name: "add_artifact", arguments: { taskId: "tsk_local", label: "Redirect", href: "https://example.test/redirect" },
+        });
+        expect(reply).toMatchObject({ result: { isError: true, content: [{ type: "text", text: expect.stringMatching(/^[ -~]+$/) }] } });
+        expect(JSON.stringify(reply)).not.toContain(token);
+        expect(paths).toEqual([mcpPath]);
+      } finally {
+        const { promise, resolve, reject } = Promise.withResolvers<void>();
+        server.close((error) => error ? reject(error) : resolve());
+        await promise;
+      }
+    });
+
+    const badWrites = [
+      ...[
+        ["HTML", "<html>Bad gateway</html>"], ["truncated JSON", '{"result":'],
+        ["JSON array", "[]"], ["JSON null", "null"], ["JSON primitive", "42"],
+      ].map(([label, body]) => ({ label, body, message: "Invalid JSON response from server.", status: 200, committed: true })),
+      ...[
+        ["missing result", {}], ["null result", { result: null }], ["missing content", { result: {} }],
+        ["empty content", { result: { content: [] } }], ["empty block", { result: { content: [{}] } }],
+        ["non-text block", { result: { content: [{ type: "image", text: "Not a text block." }] } }],
+        ["missing text", { result: { content: [{ type: "text" }] } }],
+        ...[123, null, {}].map((text, i) => [`wrong text type ${i}`, { result: { content: [{ type: "text", text }] } }]),
+      ].map(([label, body]) => ({ label, body: JSON.stringify(body), message: "Invalid MCP response from server.", status: 200, committed: true })),
+      ...[
+        { status: 404, kind: "RPC", committed: true }, { status: 501, kind: "MCP", committed: true },
+        { status: 501, kind: "RPC", committed: false }, { status: 404, kind: "MCP", committed: false },
+      ].map(({ status, kind, committed }) => ({
+        label: `${status} ${kind} disagreement (${committed ? "committed" : "not committed"})`, status, committed,
+        body: (token: string) => JSON.stringify(kind === "RPC"
+          ? { error: { code: -32601, message: `Upstream failure for ${token}.` } }
+          : { result: { isError: true, content: [{ type: "text", text: `Upstream failure for ${token}.` }] } }),
+        message: "Upstream failure for ***.",
+      })),
+      ...[404, 501].map((status) => ({ label: `${status} with the original committed result`, status, committed: true,
+        retainUpstreamBody: true, message: `HTTP ${status} conflicts with the MCP result.` })),
+      { label: "legacy REST HTML", body: "<html>Unknown outcome</html>", status: 200, committed: true, legacy: true, message: "Invalid JSON response from server." },
+      {
+        label: "legacy REST tool-shaped error", status: 200, committed: false, legacy: true,
+        body: (token: string) => JSON.stringify({ result: { isError: true, content: [{ type: "text", text: `Artifact write rejected for ${token}.` }] } }),
+        message: "Artifact write rejected for ***.",
+      },
+      {
+        label: "REST JSON-RPC error after non-executed MCP write", status: 200, committed: false, legacy: true,
+        body: (token: string) => JSON.stringify({ jsonrpc: "2.0", error: { code: -32603, message: `Artifact write rejected for ${token}.` } }),
+        message: "Artifact write rejected for ***.",
+      },
+    ];
+
+    it.each(badWrites)("reports $label as failure without replaying the write", async (testCase) => {
+      const desk = await boot(new FakeSession());
+      const auth = await login(desk.app, desk.passphrase);
+      const project = await makeProject(desk, auth, "Uncertain writes", null, 0);
+      const taskId = await makeTask(desk, auth, project, "Uncertain write", null);
+      const minted = await json(desk, auth, "POST", "/api/tokens", { name: "Write fixture" });
+      expect(minted.status).toBe(201);
+      const token = requiredString(await minted.json(), "secret");
+      const restPath = `/api/agent/v1/tasks/${taskId}/artifacts`;
+      const requests: string[] = [];
+      const env: ToolEnv = {
+        base: "http://localhost", token, warn: () => {},
         fetchImpl: async (input, init) => {
           const request = new Request(input, init);
-          if (new URL(request.url).pathname === "/api/agent/v1/mcp") return new Response("not found", { status: 404 });
-          return desk.app.fetch(request);
+          const route = new URL(request.url).pathname;
+          requests.push(route);
+          if ("legacy" in testCase && route === mcpPath) return new Response(null, { status: 404 });
+          if (testCase.committed) {
+            const upstream = await desk.app.fetch(request);
+            expect(upstream.ok).toBe(true);
+            if ("retainUpstreamBody" in testCase) return new Response(upstream.body, { status: testCase.status });
+            if (route === mcpPath) expect(objectField(objectField(await upstream.json(), "result"), "isError")).not.toBe(true);
+          }
+          const body = "body" in testCase ? testCase.body : undefined;
+          return new Response(typeof body === "function" ? body(token) : body, { status: testCase.status });
         },
       };
-      const legacyList = await invoke(down, "tools/list");
-      expect(legacyList.result?.tools?.map((tool) => tool.name)).toEqual(["list_my_tasks", "post_progress", "add_artifact", "submit_for_review"]);
-      const legacyArtifact = await invoke(down, "tools/call", { name: "add_artifact", arguments: { taskId: legacyTask, label: "降级一次", href: "https://example.test/legacy" } });
-      expect(legacyArtifact.result?.isError).not.toBe(true);
-      expect(desk.store.collaboration.listArtifacts(legacyTask).filter((row) => row.label === "降级一次")).toHaveLength(1);
+      const label = "Uncertain write";
+      const href = "https://example.test/uncertain";
+      const reply = await invoke(env, "tools/call", { name: "add_artifact", arguments: { taskId, label, href } });
+      expect(reply).toEqual({ jsonrpc: "2.0", id: 1, result: { isError: true, content: [{ type: "text", text: testCase.message }] } });
+      expect(requests).toEqual("legacy" in testCase ? [mcpPath, restPath] : [mcpPath]);
+      const artifacts = desk.store.collaboration.listArtifacts(taskId);
+      expect(artifacts).toHaveLength(testCase.committed ? 1 : 0);
+      if (testCase.committed) expect(artifacts[0]).toMatchObject({ task_id: taskId, label, href });
     });
+
+    async function invoke(env: ToolEnv, method: string, params?: unknown): Promise<unknown> {
+      const replies: string[] = [];
+      await handleStdioMessage(JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), (value) => replies.push(value), env);
+      expect(replies).toHaveLength(1);
+      return JSON.parse(replies[0]!) as unknown;
+    }
 
     function objectField(value: unknown, key: string): unknown {
       if (!value || typeof value !== "object") return undefined;
@@ -790,20 +974,6 @@ describe("workflow security and mcp cli", () => {
       const field = objectField(value, key);
       if (typeof field !== "string" || !field) throw new Error(`missing ${key}`);
       return field;
-    }
-
-    function toolReply(raw: string): { result?: { tools?: Array<{ name: string }>; isError?: boolean } } {
-      const result = objectField(JSON.parse(raw) as unknown, "result");
-      if (!result || typeof result !== "object") return {};
-      const toolsRaw = objectField(result, "tools");
-      const tools = Array.isArray(toolsRaw)
-        ? toolsRaw.flatMap((tool) => {
-            const name = objectField(tool, "name");
-            return typeof name === "string" ? [{ name }] : [];
-          })
-        : undefined;
-      const isError = objectField(result, "isError") === true;
-      return { result: { ...(tools ? { tools } : {}), ...(isError ? { isError } : {}) } };
     }
 
     async function boot(session: FakeSession): Promise<OpenedFolio & { root: string; passphrase: string }> {

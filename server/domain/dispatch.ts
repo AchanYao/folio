@@ -4,6 +4,7 @@ import { newId } from "../crypto.js";
 import type { FolioStore } from "../store/index.js";
 import type { DispatchRow } from "../store/tasks.js";
 import { httpError } from "../errors.js";
+import { readRedactor, type ReadRedactor } from "../read-redact.js";
 import { isUnknownDelivery } from "./ports/paseo-helpers.js";
 import type { DispatchPaseoPort } from "./ports/paseo.js";
 import { assertTaskNotClosed, isTaskClosed } from "./task-closure.js";
@@ -164,22 +165,23 @@ async function runDispatch(input: {
     if (closed) assertTaskNotClosed(closed);
     const unknown = isUnknownDelivery(error);
     const message = error instanceof Error ? error.message : "发送失败";
+    const safeMessage = clip(message, readRedactor(input.store));
     const failedAt = new Date().toISOString();
     const failed = input.store.transaction(() => {
       input.store.tasks.updateDispatch(row.id, {
         state: unknown ? "unknown" : "send_failed",
-        error: clip(message),
+        error: safeMessage,
         updated_at: failedAt,
       });
       addActivity(input.store, task.id, unknown
         ? "发送结果未知。没有自动重试，以免同一条提示送出两次。"
-        : `提示没有被守护进程接受：${clip(message)}`);
+        : `提示没有被守护进程接受：${safeMessage}`);
       reconcileInboxNotificationTasks(input.store, [task.id], { now: failedAt });
       return input.store.tasks.getDispatch(row.id);
     });
     if (!failed) throw error;
     if (unknown) return failed;
-    throw httpError(502, "send_failed", "dispatch.send_failed", { detail: clip(message) });
+    throw httpError(502, "send_failed", "dispatch.send_failed", { detail: safeMessage });
   }
 
   const acceptedAt = new Date().toISOString();
@@ -288,13 +290,16 @@ function applyResult(
     if (!row || (alreadySent(row.state) && row.state !== "running")) return;
     const task = store.tasks.getTask(row.task_id);
     if (!task || isTaskClosed(task)) return;
+    const redactor = result.error !== null || Boolean(result.lastMessage) ? readRedactor(store) : null;
+    const error = redactor && result.error !== null ? redactor.text(result.error) : result.error;
+    // Keep the unbounded activity row raw; its presenter applies read redaction.
     const mapped = mapRunResult(result);
     const now = new Date().toISOString();
     store.tasks.updateDispatch(row.id, {
       state: mapped.dispatchState,
       paseo_status: result.status,
-      last_message: result.lastMessage ? result.lastMessage.slice(0, 100_000) : null,
-      error: result.error,
+      last_message: result.lastMessage && redactor ? redactor.text(result.lastMessage).slice(0, 100_000) : null,
+      error,
       updated_at: now,
     });
     if (store.workflow.taskHasStages(task.id)) {
@@ -321,7 +326,8 @@ function markUnknown(store: FolioStore, row: DispatchRow, error: unknown): void 
     if (!task || isTaskClosed(task)) return;
     const message = error instanceof Error ? error.message : "连接中断，回合结果未知";
     const now = new Date().toISOString();
-    store.tasks.updateDispatch(row.id, { state: "unknown", error: clip(message), updated_at: now });
+    const redactor = readRedactor(store);
+    store.tasks.updateDispatch(row.id, { state: "unknown", error: clip(message, redactor), updated_at: now });
     addActivity(store, row.task_id, "连接中断，未能确认回合结果。这不是超时取消，也不是完成，没有自动重发。");
     reconcileInboxNotificationTasks(store, [row.task_id], { now });
   });
@@ -341,8 +347,8 @@ function addActivity(store: FolioStore, taskId: string, body: string, touchTask 
   if (touchTask) store.tasks.updateTask(taskId, { updated_at: now });
 }
 
-function clip(value: string): string {
-  return value.replace(/\s+/g, " ").slice(0, 500);
+function clip(value: string, redactor: ReadRedactor): string {
+  return redactor.text(value).replace(/\s+/g, " ").slice(0, 500);
 }
 
 export function reconcileUnfinishedDispatches(store: FolioStore): void {

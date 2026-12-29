@@ -4,6 +4,9 @@ import type * as vocab from "@shared/vocab.js";
 import { newId } from "../crypto.js";
 import { httpError } from "../errors.js";
 import {
+  getLatestTaskEventPayload,
+  listRecentTimeoutEscalations,
+  listTaskEventRoundCandidates,
   listTaskEventRows,
   matchStageWaitEvent,
   maxTaskEventSeq,
@@ -13,7 +16,7 @@ import {
   type TaskEventDto,
   type TaskEventFilter,
   type TaskEventRow,
-} from "../domain/task-events.js";
+} from "./task-events.js";
 import { STAGE_CONFIG_COLUMNS, type TemplatesStore, type WorkflowStageInput, type WorkflowStageRow, type WorkflowTemplateRow } from "./templates.js";
 import { assertStageRoleIdsExistInTx } from "./roles.js";
 import { assertPromptLength, SHARED_PROMPT_SNAPSHOT_COLUMNS, type PromptTemplatesStore, type SharedPromptSnapshot } from "./prompt-templates.js";
@@ -523,6 +526,18 @@ export class WorkflowStore {
     const { rows, hasMore } = listTaskEventRows(this.db, filter);
     const events = rows.map(presentTaskEvent);
     return { events, nextAfterSeq: events.at(-1)?.seq ?? filter.afterSeq, hasMore };
+  }
+
+  listTaskEventRoundCandidates(taskId: string, types: string[], afterSeq: number, limit: number) {
+    return listTaskEventRoundCandidates(this.db, { taskId, types, afterSeq, limit });
+  }
+
+  listRecentTimeoutEscalations(taskId: string, runId: string) {
+    return listRecentTimeoutEscalations(this.db, taskId, runId);
+  }
+
+  getLatestTaskEventPayload(taskId: string, type: string): Record<string, unknown> | null {
+    return getLatestTaskEventPayload(this.db, taskId, type);
   }
 
   maxTaskEventSeq(): number {

@@ -17,7 +17,7 @@ import { notify, usePending } from "@/components/ui/feedback";
 import { Select } from "@/components/ui/select";
 import { ApiError, api } from "@/lib/api";
 import { useLanguage, useTranslator } from "@/lib/language";
-import { display, message, type MessageKey } from "@/lib/messages";
+import { display, message, type DisplayText, type MessageKey } from "@/lib/messages";
 import { ResourcePoolDialog, type ResourcePoolAutoConfirm, type ResourcePoolDraftPayload } from "./resource-pool-dialog";
 
 type PendingAutoConfirm =
@@ -90,11 +90,11 @@ export function ResourcePoolsSettingsSection({
   const savedPolicyRef = useRef<SchedulingPolicy | null>(null);
   const ruleRef = useRef<SchedulingPolicy>("continue_current");
   ruleRef.current = rule;
-  const [ruleError, setRuleError] = useState<string | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [ruleError, setRuleError] = useState<DisplayText | null>(null);
+  const [loadError, setLoadError] = useState<DisplayText | null>(null);
   const [selectedPartitionByPool, setSelectedPartitionByPool] = useState<Record<string, string>>({});
   const [dialogState, setDialogState] = useState<{ open: boolean; pool: ResourcePoolDto | null }>({ open: false, pool: null });
-  const [dialogError, setDialogError] = useState<string | null>(null);
+  const [dialogError, setDialogError] = useState<DisplayText | null>(null);
   const [pendingAutoConfirm, setPendingAutoConfirm] = useState<PendingAutoConfirm | null>(null);
 
   const activeProjects = useMemo(() => projects.filter((item) => !item.archivedAt), [projects]);
@@ -127,7 +127,7 @@ export function ResourcePoolsSettingsSection({
     api.request<unknown>("/api/settings/scheduling").then((next) => {
       if (stop) return;
       if (!isSchedulingSettingsDto(next)) {
-        setLoadError(t("requestFailed"));
+        setLoadError(message("requestFailed"));
         return;
       }
       const normalized = normalizeSettings(next);
@@ -139,10 +139,10 @@ export function ResourcePoolsSettingsSection({
         onExpired();
         return;
       }
-      setLoadError(err instanceof ApiError ? display(err.displayText, language) : t("requestFailed"));
+      setLoadError(err instanceof ApiError ? err.displayText : message("requestFailed"));
     });
     return () => { stop = true; };
-  }, [applyConfig, language, onExpired, t]);
+  }, [applyConfig, onExpired]);
 
   async function saveRule(event: FormEvent) {
     event.preventDefault();
@@ -154,7 +154,7 @@ export function ResourcePoolsSettingsSection({
         body: JSON.stringify({ schedulingPolicy: rule, version: config.version }),
       });
       if (!isSchedulingSettingsDto(saved)) {
-        setRuleError(t("requestFailed"));
+        setRuleError(message("requestFailed"));
         return;
       }
       const normalized = normalizeSettings(saved);
@@ -165,7 +165,7 @@ export function ResourcePoolsSettingsSection({
         onExpired();
         return;
       }
-      setRuleError(err instanceof ApiError ? display(err.displayText, language) : t("requestFailed"));
+      setRuleError(err instanceof ApiError ? err.displayText : message("requestFailed"));
       if (err instanceof ApiError && err.status === 409) {
         try { await reload(true); } catch { /* conflict alert already visible */ }
       }
@@ -179,7 +179,7 @@ export function ResourcePoolsSettingsSection({
     setDialogError(null);
     setPendingAutoConfirm(null);
     if (payload.id && !config.resourcePools.some((item) => item.id === payload.id)) {
-      setDialogError(t("resourcePoolDeletedElsewhere"));
+      setDialogError(message("resourcePoolDeletedElsewhere"));
       poolOp.end();
       return;
     }
@@ -197,7 +197,7 @@ export function ResourcePoolsSettingsSection({
         }),
       });
       if (!isSchedulingSettingsDto(saved)) {
-        setDialogError(t("requestFailed"));
+        setDialogError(message("requestFailed"));
         return;
       }
       const normalized = normalizeSettings(saved);
@@ -221,9 +221,9 @@ export function ResourcePoolsSettingsSection({
             deletedElsewhere = true;
           }
         } catch { /* ignore reload failure */ }
-        setDialogError(t(deletedElsewhere ? "resourcePoolDeletedElsewhere" : "resourcePoolConflictReloaded"));
+        setDialogError(message(deletedElsewhere ? "resourcePoolDeletedElsewhere" : "resourcePoolConflictReloaded"));
       } else {
-        setDialogError(err instanceof ApiError ? display(err.displayText, language) : t("requestFailed"));
+        setDialogError(err instanceof ApiError ? err.displayText : message("requestFailed"));
       }
     } finally {
       poolOp.end();
@@ -246,7 +246,7 @@ export function ResourcePoolsSettingsSection({
         }),
       });
       if (!isSchedulingSettingsDto(saved)) {
-        setDialogError(t("requestFailed"));
+        setDialogError(message("requestFailed"));
         return;
       }
       const normalized = normalizeSettings(saved);
@@ -276,9 +276,9 @@ export function ResourcePoolsSettingsSection({
             setDialogState((current) => (current.open ? { open: true, pool: latestPool } : current));
           }
         } catch { /* ignore reload failure */ }
-        setDialogError(t("resourcePoolConflictReloaded"));
+        setDialogError(message("resourcePoolConflictReloaded"));
       } else {
-        setDialogError(err instanceof ApiError ? display(err.displayText, language) : t("requestFailed"));
+        setDialogError(err instanceof ApiError ? err.displayText : message("requestFailed"));
       }
     } finally {
       poolOp.end();
@@ -382,7 +382,7 @@ export function ResourcePoolsSettingsSection({
           </Button>
         </div>
 
-        {loadError ? <p className="rp-banner note bad" role="alert">{loadError}</p> : null}
+        {loadError ? <p className="rp-banner note bad" role="alert">{display(loadError, language)}</p> : null}
         {aliasNotices.length > 0 ? (
           <p className="rp-banner rp-banner-info" role="status">
             {t("resourcePoolsAliasMergedNotice", aliasNotices.length)}
@@ -530,7 +530,7 @@ export function ResourcePoolsSettingsSection({
                   {ruleOp.pending ? t("saving") : t("save")}
                 </Button>
               </div>
-              {ruleError ? <span id={ruleErrorId} className="field-error" role="alert">{ruleError}</span> : null}
+              {ruleError ? <span id={ruleErrorId} className="field-error" role="alert">{display(ruleError, language)}</span> : null}
             </div>
           </div>
         </form>

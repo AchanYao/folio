@@ -1,5 +1,5 @@
 import { pathToFileURL } from "node:url";
-import { readAppVersion } from "../server/version.js";
+import { readCliAppVersion } from "./app-version.js";
 import { discoverTools, callTool, toolEnvFromProcess, type ToolEnv } from "./mcp-tools.js";
 
 type StdioMode = "unknown" | "frames" | "lines";
@@ -55,7 +55,7 @@ export async function handleStdioMessage(body: string, reply: (payload: string) 
     reply(JSON.stringify({
       jsonrpc: "2.0",
       id: message.id,
-      result: { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "folio", version: readAppVersion() } },
+      result: { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "folio", version: readCliAppVersion(import.meta.url) } },
     }));
     return;
   }
@@ -70,7 +70,7 @@ export async function handleStdioMessage(body: string, reply: (payload: string) 
       reply(JSON.stringify({
         jsonrpc: "2.0",
         id: message.id,
-        error: { code: -32000, message: error instanceof Error ? error.message : "The stage tool catalog is temporarily unavailable." },
+        error: { code: -32000, message: (error instanceof Error && error.message) || "The stage tool catalog is temporarily unavailable." },
       }));
     }
     return;
@@ -83,7 +83,7 @@ export async function handleStdioMessage(body: string, reply: (payload: string) 
       reply(JSON.stringify({
         jsonrpc: "2.0",
         id: message.id,
-        result: { content: [{ type: "text", text: error instanceof Error ? error.message : "Tool call failed." }], isError: true },
+        result: { content: [{ type: "text", text: (error instanceof Error && error.message) || "Tool call failed." }], isError: true },
       }));
     }
     return;

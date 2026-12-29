@@ -692,7 +692,7 @@ function recordLabelSyncFailure(ctx: AttachContext, taskId: string, rawError: st
     .trim()
     .slice(0, 240) || "Session label sync failed.";
   try {
-    if (ctx.store.db.open && ctx.store.tasks.getTask(taskId)) {
+    if (ctx.store.isOpen() && ctx.store.tasks.getTask(taskId)) {
       ctx.store.collaboration.insertActivity({
         id: newId("act"),
         task_id: taskId,

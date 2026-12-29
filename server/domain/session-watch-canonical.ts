@@ -203,11 +203,6 @@ function optionalStructuredKey(value: unknown, label: string): string | null {
   return trimmed;
 }
 
-function optionalId(value: unknown, label: string): string | undefined {
-  if (value === undefined) return undefined;
-  return requiredId(value, label, 200);
-}
-
 /** Strict whitelist validator and normalizer for `POST /session-watch-handoff/migrations` `record`. */
 export function normalizeMigrationRecordV1(raw: unknown): {
   normalized: NormalizedMigrationRecordV1;
@@ -235,7 +230,7 @@ export function normalizeMigrationRecordV1(raw: unknown): {
   normalizeBusinessBaseUrl(siteOrigin);
   normalizeBusinessBaseUrl(siteUrl);
 
-  const connectionId = optionalId(obj.connectionId, "record.connectionId");
+  const connectionId = obj.connectionId === undefined ? undefined : requiredId(obj.connectionId, "record.connectionId");
   const legacyCreatedAt = normalizeIsoUtc(obj.legacyCreatedAt, "record.legacyCreatedAt");
   const expiresAt = normalizeIsoUtc(obj.expiresAt, "record.expiresAt");
 
@@ -309,7 +304,7 @@ export function parseCreationWatchIntent(raw: unknown, nowMs: number): CreationW
   const siteId = requiredId(obj.siteId, "creationWatchIntent.siteId", 120);
   const serverId = requiredId(obj.serverId, "creationWatchIntent.serverId", 200);
   const paseoAgentId = requiredId(obj.paseoAgentId, "creationWatchIntent.paseoAgentId", 200);
-  const connectionId = optionalId(obj.connectionId, "creationWatchIntent.connectionId");
+  const connectionId = obj.connectionId === undefined ? undefined : requiredId(obj.connectionId, "creationWatchIntent.connectionId");
   let expiresAt: string | undefined;
   if (obj.expiresAt !== undefined) {
     expiresAt = normalizeIsoUtc(obj.expiresAt, "creationWatchIntent.expiresAt");

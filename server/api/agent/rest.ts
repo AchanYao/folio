@@ -4,7 +4,7 @@ import { matchedRoutes } from "hono/route";
 import type { TaskStatus } from "@shared/vocab.js";
 import { summarizeTaskCost } from "../../domain/task-cost.js";
 import { summarizeTaskHierarchy } from "../../domain/task-links.js";
-import type { DeskAgentActor, FolioActor, FolioVariables } from "../../actors.js";
+import type { FolioActor, FolioVariables } from "../../actors.js";
 import {
   approveTaskStage,
   createLink,
@@ -79,7 +79,6 @@ import {
   presentTaskType, presentTemplate,
 } from "../present.js";
 import { createTaskType, updateTaskType } from "../../task-types.js";
-import type { ConnectionSecrets } from "../../secrets.js";
 import { MAX_JSON_BYTES, SUGGESTED_DAEMON_URL } from "@shared/dto/common.js";
 import {
   assertAgentRouteAuthorized,
@@ -87,15 +86,15 @@ import {
   assertSetupHistoryScenario,
   authenticateClientToken,
   presentSelfToken,
+  requireClientActor,
   requireTokenPermissions,
 } from "./permissions.js";
 import { planInboundEventFromBody } from "../../domain/events.js";
 import { parseStreamingUpload } from "../../storage/multipart.js";
 import { persistTaskAttachment, sendTaskAttachment, uploadFailure } from "../../storage/task-attachments.js";
+import { readRedactor, redactAcceptanceChecklist, redactEvidenceList, redactLabelSync } from "../../read-redact.js";
 
-type AgentApiOptions = AdminOptions & EventApiOptions & {
-  secrets: ConnectionSecrets;
-};
+type AgentApiOptions = AdminOptions & EventApiOptions;
 
 export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono<E>, opts: AgentApiOptions): void {
   app.use("/api/agent/v1/*", async (c, next) => {
@@ -107,24 +106,26 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const match = /^Bearer\s+(.+)$/i.exec(header);
     if (!match?.[1]) throw httpError(401, "agent_auth", "agent.auth_required");
     const raw = match[1].trim();
+    const endpoint = matchedRoutes(c).find((route) => route.path.startsWith("/api/agent/") && !(route.method === "ALL" && route.path === "/api/agent/v1/*"));
+    const endpointMethod = endpoint?.method === "ALL" ? c.req.method : (endpoint?.method ?? c.req.method);
     if (raw.startsWith("folio_run_")) {
       const run = opts.store.auth.findRunTokenByHash(hashToken(raw));
       if (!run) throw httpError(401, "agent_auth", "agent.token_invalid");
       assertStageRunCurrent(opts.store, run.task_id, run.stage_run_id, run.id);
-      c.set("folioActor", { kind: "run", taskId: run.task_id, stageRunId: run.stage_run_id, tokenId: run.id, name: run.actor_name });
+      const actor: FolioActor = { kind: "run", taskId: run.task_id, stageRunId: run.stage_run_id, tokenId: run.id, name: run.actor_name };
+      if (endpoint) assertAgentRouteAuthorized(actor, endpointMethod, endpoint.path);
+      c.set("folioActor", actor);
       await next();
       return;
     }
-    const endpoint = matchedRoutes(c).find((route) => route.path.startsWith("/api/agent/") && !route.path.includes("*"));
     const actor = authenticateClientToken(opts.store, raw);
-    if (endpoint) assertAgentRouteAuthorized(actor, endpoint.method === "ALL" ? c.req.method : endpoint.method, endpoint.path);
+    if (endpoint) assertAgentRouteAuthorized(actor, endpointMethod, endpoint.path);
     c.set("folioActor", actor);
     await next();
   });
 
   app.get("/api/agent/v1/token", (c) => {
-    const actor = actorOf(c);
-    if (actor.kind !== "agent") throw httpError(403, "forbidden", "agent.admin_only");
+    const actor = requireClientActor(actorOf(c));
     c.header("Cache-Control", "no-store");
     const invGen = opts.store.sessionWatches.handoffs.getTokenInvalidationGen(actor.tokenId);
     return c.json(presentSelfToken(actor, invGen));
@@ -166,13 +167,13 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
       name: actor.name,
       stageRunId: actor.kind === "run" ? actor.stageRunId : null,
       ...(actor.kind === "agent" ? { permissions: actor.permissionSet } : {}),
-    }, [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()]);
+    }, opts.store.knownSecrets());
     const redactResources = !(actor.kind === "agent" && actor.permissionSet.has("config:read"));
     return c.json({ setupProposal: presentSetupProposal(opts.store, row, { redactResources }) }, 201);
   });
 
   app.post("/api/agent/v1/setup-task", async (c) => {
-    const actor = requireAdmin(c);
+    const actor = requireClientActor(actorOf(c));
     const body = await readLoose(c);
     const language = body.language === undefined || body.language === null || body.language === "" ? "zh-CN" : body.language;
     if (language !== "zh-CN" && language !== "en") throw httpError(400, "bad_field", "agent.language_invalid");
@@ -184,7 +185,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const actor = actorOf(c);
     const taskId = c.req.param("id");
     assertSetupHistoryScenario(opts.store, actor, taskId);
-    return c.json(await listSetupHistory(opts.store, opts.bridge, taskId, [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()]));
+    return c.json(await listSetupHistory(opts.store, opts.bridge, taskId, opts.store.knownSecrets()));
   });
 
   app.post("/api/agent/v1/tasks/:id/setup-proposal/history/session", async (c) => {
@@ -192,18 +193,18 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const taskId = c.req.param("id");
     assertSetupHistoryScenario(opts.store, actor, taskId);
     const body = await readJson(c);
-    return c.json(await readSetupHistorySession(opts.store, opts.bridge, taskId, body, [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()]));
+    return c.json(await readSetupHistorySession(opts.store, opts.bridge, taskId, body, opts.store.knownSecrets()));
   });
 
   app.get("/api/agent/v1/tasks/:id/evidences", (c) => {
     const task = requireTaskAccess(opts.store, c.req.param("id"), actorOf(c));
-    return c.json({ evidences: listEvidence(opts.store, task.id) });
+    return c.json({ evidences: redactEvidenceList(listEvidence(opts.store, task.id), readRedactor(opts.store)) });
   });
 
   app.post("/api/agent/v1/tasks/:id/evidences", async (c) => {
     const body = await readJson(c);
     const contextHeaders = extractStageContextHeaders((name) => c.req.header(name));
-    return c.json(addEvidenceForActor(opts.store, actorOf(c), c.req.param("id"), body, opts.bridge.knownSecrets(), contextHeaders), 201);
+    return c.json(addEvidenceForActor(opts.store, actorOf(c), c.req.param("id"), body, contextHeaders), 201);
   });
 
   app.get("/api/agent/v1/tasks/:id/comments/:commentId", (c) => {
@@ -266,8 +267,9 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const body = await readJson(c);
     recheckRun(opts.store, actor);
     const contextHeaders = extractStageContextHeaders((name) => c.req.header(name));
-    const result = addTaskComment(opts.store, actor, c.req.param("id"), body, [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()], contextHeaders);
-    return c.json({ comment: presentComment(result.comment) }, result.replay ? 200 : 201);
+    const redactor = readRedactor(opts.store);
+    const result = addTaskComment(opts.store, actor, c.req.param("id"), body, redactor.secrets, contextHeaders);
+    return c.json({ comment: presentComment(result.comment, redactor) }, result.replay ? 200 : 201);
   });
 
   app.patch("/api/agent/v1/tasks/:id/comments/:commentId", async (c) => {
@@ -275,7 +277,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const body = await readJson(c);
     recheckRun(opts.store, actor);
     const row = updateCommentStatusForActor(opts.store, actor, c.req.param("id"), c.req.param("commentId"), body);
-    return c.json({ comment: presentComment(row) });
+    return c.json({ comment: presentComment(row, readRedactor(opts.store)) });
   });
 
   app.delete("/api/agent/v1/tasks/:id/comments/:commentId", (c) => {
@@ -327,20 +329,17 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const actor = actorOf(c);
     const body = await readJson(c);
     recheckRun(opts.store, actor);
-    const secrets = [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()];
+    const secrets = opts.store.knownSecrets();
     const task = await deliverForActor(opts.store, opts.engine, actor, c.req.param("id"), body, responseFinished(c.env), secrets);
     return c.json({ task: presentTask(task) });
   });
 
   app.get("/api/agent/v1/task-events", (c) => {
-    const actor = actorOf(c);
-    if (actor.kind !== "agent") throw httpError(403, "forbidden", "agent.stage_token_events");
     return c.json(listEvents(opts.store, readEventFilter(c)));
   });
 
   app.get("/api/agent/v1/task-events/stream", (c) => {
-    const actor = actorOf(c);
-    if (actor.kind !== "agent") throw httpError(403, "forbidden", "agent.stage_token_events");
+    const actor = requireClientActor(actorOf(c));
     return eventStreamResponse(opts.store, readEventStreamFilter(c), c.req.raw.signal, { tokenId: actor.tokenId, expiresAt: actor.expiresAt });
   });
 
@@ -351,7 +350,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   });
 
   app.post("/api/agent/v1/tasks/:id/stage-wait/cancel", async (c) => {
-    const actor = requireAdmin(c);
+    const actor = requireClientActor(actorOf(c));
     const body = await readJson(c);
     const expected = body.expectedRunId;
     return c.json(await opts.engine.cancelStageWait(
@@ -461,12 +460,10 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   });
 
   app.get("/api/agent/v1/inbox", (c) => {
-    requireAdmin(c);
     return c.json({ items: buildInbox(opts.store, "en", { includeTranslations: false }) });
   });
 
   app.get("/api/agent/v1/projects", (c) => {
-    requireAdmin(c);
     return c.json({ projects: presentProjects(opts.store, opts.store.tasks.listProjects({ includeArchived: parseAgentProjectsIncludeArchived(c.req.query("includeArchived")) })) });
   });
 
@@ -476,40 +473,34 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   });
 
   app.post("/api/agent/v1/task-types", async (c) => {
-    requireAdmin(c);
     return c.json({ taskType: presentTaskType(createTaskType(opts.store, await readJson(c))) }, 201);
   });
 
   app.patch("/api/agent/v1/task-types/:id", async (c) => {
-    requireAdmin(c);
     return c.json({ taskType: presentTaskType(updateTaskType(opts.store, c.req.param("id"), await readJson(c))) });
   });
 
   app.post("/api/agent/v1/projects", async (c) => {
-    requireAdmin(c);
     const body = await readJson(c);
     return c.json({ project: presentProject(opts.store, createProject(opts.store, body)) }, 201);
   });
 
   app.patch("/api/agent/v1/projects/:id", async (c) => {
-    requireAdmin(c);
     const body = await readJson(c);
     return c.json({ project: presentProject(opts.store, await updateProject(opts, c.req.param("id"), body)) });
   });
 
   app.delete("/api/agent/v1/projects/:id", async (c) => {
-    requireAdmin(c);
     await deleteProject(opts, c.req.param("id"));
     return c.json({ ok: true });
   });
 
   app.get("/api/agent/v1/settings/scheduling", (c) => {
-    requireAdmin(c, "forbidden");
     return c.json(presentSchedulingSettings(opts.store));
   });
 
   app.patch("/api/agent/v1/settings/scheduling", async (c) => {
-    const actor = requireAdmin(c, "forbidden");
+    const actor = requireClientActor(actorOf(c));
     saveSchedulingSettings(opts.store, await readJson(c), new Date().toISOString(), {
       canReadTemplates: actor.permissionSet.has("config:read"),
       canReadTasks: actor.permissionSet.has("tasks:read"),
@@ -519,53 +510,48 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   });
 
   app.get("/api/agent/v1/templates", (c) => {
-    requireAdmin(c);
     return c.json(queryAgentTemplates(opts.store, c.req.query(), "rest"));
   });
 
   app.post("/api/agent/v1/templates/seed-defaults", (c) => {
-    requireAdmin(c);
     const seeded = seedTemplates(opts.store);
     return c.json({ template: presentTemplate(opts.store, seeded.row), created: seeded.created }, seeded.created ? 201 : 200);
   });
 
   app.post("/api/agent/v1/templates", async (c) => {
-    const actor = requireAdmin(c);
+    const actor = requireClientActor(actorOf(c));
     const body = await readJson(c);
     const created = createTemplate(opts.store, body, agentTemplateAudit(actor, "admin_rest", "admin_rest"), actor.permissionSet);
     return c.json({ template: presentTemplate(opts.store, created), promptCheck: checkTemplatePrompts(opts.store, created) }, 201);
   });
 
   app.get("/api/agent/v1/templates/:id", (c) => {
-    requireAdmin(c, "forbidden");
     const row = opts.store.templates.getWorkflowTemplate(c.req.param("id"));
     if (!row) throw httpError(404, "not_found", "template.not_found");
     return c.json({ template: presentTemplate(opts.store, row) });
   });
 
   app.get("/api/agent/v1/templates/:id/references", (c) => {
-    requireAdmin(c, "forbidden");
     const preview = opts.store.templates.previewWorkflowTemplateReferences(c.req.param("id"));
     if (!preview) throw httpError(404, "not_found", "template.not_found");
     return c.json(preview);
   });
 
   app.patch("/api/agent/v1/templates/:id", async (c) => {
-    const actor = requireAdmin(c);
+    const actor = requireClientActor(actorOf(c));
     const body = await readJson(c);
     const updated = updateTemplate(opts.store, c.req.param("id"), body, agentTemplateAudit(actor, "admin_rest", auditOriginOf(body, "admin_rest")), actor.permissionSet);
     return c.json({ template: presentTemplate(opts.store, updated), promptCheck: checkTemplatePrompts(opts.store, updated) });
   });
 
   app.get("/api/agent/v1/templates/:id/audits", (c) => {
-    requireAdmin(c, "forbidden");
     const id = c.req.param("id");
     if (!opts.store.templates.getWorkflowTemplate(id)) throw httpError(404, "not_found", "template.not_found");
     return c.json({ audits: listTemplateAudits(opts.store.audit, id, templateAuditLimit(c.req.query("limit"))) });
   });
 
   app.delete("/api/agent/v1/templates/:id", (c) => {
-    const actor = requireAdmin(c, "forbidden");
+    const actor = requireClientActor(actorOf(c));
     const deleted = deleteTemplate(opts.store, c.req.param("id"), {
       actorType: "agent",
       actorName: actor.name,
@@ -576,17 +562,22 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   });
 
   app.post("/api/agent/v1/tasks", async (c) => {
-    const actor = requireAdmin(c);
+    const actor = requireClientActor(actorOf(c));
     const body = await readJson(c);
     const created = await createTaskAndMaybeStart(opts, actor, body, {
       dispatchSource: extractDispatchSourceHeaders((name) => c.req.header(name)),
       allowCreationWatchIntent: true,
     });
+    const task = presentTask(created.task);
+    if (!created.run && !created.startError) {
+      return c.json({ task, started: created.started, ...(created.creationWatch ? { creationWatch: created.creationWatch } : {}) }, 201);
+    }
+    const redactor = readRedactor(opts.store);
     return c.json({
-      task: presentTask(created.task),
+      task,
       started: created.started,
-      ...(created.run ? { run: presentStageRun(created.run), skippedStageIds: created.skippedStageIds, labelSync: created.labelSync } : {}),
-      ...(created.startError ? { startError: created.startError } : {}),
+      ...(created.run ? { run: presentStageRun(created.run, redactor), skippedStageIds: created.skippedStageIds, labelSync: created.labelSync && redactLabelSync(created.labelSync, redactor) } : {}),
+      ...(created.startError ? { startError: redactor.text(created.startError) } : {}),
       ...(created.creationWatch ? { creationWatch: created.creationWatch } : {}),
     }, 201);
   });
@@ -598,25 +589,22 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
       if (c.req.param("id") !== actor.taskId) throw httpError(403, "forbidden", "agent.stage_token_access_own_task");
       return c.json(presentRunTaskContentUpdate(await opts.engine.updateTaskContentByRun(actor, body)));
     }
-    const admin = requireAdmin(c);
-    return c.json({ task: presentTask(await updateTask(opts, admin, c.req.param("id"), body)) });
+    return c.json({ task: presentTask(await updateTask(opts, actor, c.req.param("id"), body)) });
   });
 
   app.delete("/api/agent/v1/tasks/:id", async (c) => {
-    requireAdmin(c);
     await deleteTask(opts, c.req.param("id"));
     return c.json({ ok: true });
   });
 
   app.post("/api/agent/v1/tasks/:id/start", async (c) => {
-    const actor = requireAdmin(c, "forbidden");
+    const actor = requireClientActor(actorOf(c));
     const body = await readJsonObject(c.req.raw, MAX_JSON_BYTES, undefined, true);
     return c.json({ task: presentTask(await startTask(opts, workflowActorFromAgent(actor), c.req.param("id"), body, { allowCustom: true, dispatchSource: extractDispatchSourceHeaders((name) => c.req.header(name)) })) });
   });
 
   app.post("/api/agent/v1/tasks/:id/workflow/patch", async (c) => {
     const actor = actorOf(c);
-    if (actor.kind !== "run") requireAdmin(c, "forbidden");
     const result = patchTaskForActor(opts.store, actor, c.req.param("id"), await readJson(c));
     await opts.engine.drainWaitingSlots(result.task.project_id);
     const redactResources = !(actor.kind === "agent" && actor.permissionSet.has("config:read"));
@@ -624,17 +612,16 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   });
 
   app.post("/api/agent/v1/tasks/:id/close", async (c) => {
-    const actor = requireAdmin(c, "forbidden");
+    const actor = requireClientActor(actorOf(c));
     return c.json(presentCloseTaskResult(await opts.engine.closeTask(c.req.param("id"), { kind: "agent", name: actor.name, allowWorkflowAdmin: true }, await readJson(c))));
   });
 
   app.get("/api/agent/v1/tasks/:id/template-migration/preview", (c) => {
-    requireAdmin(c, "forbidden");
     return c.json(previewTaskTemplateMigration(opts.store, c.req.param("id"), c.req.query("scope"), "en", { includeTranslations: false }));
   });
 
   app.post("/api/agent/v1/tasks/:id/template-migration", async (c) => {
-    const actor = requireAdmin(c, "forbidden");
+    const actor = requireClientActor(actorOf(c));
     const body = await readJson(c);
     rejectRetiredResourceFields(body);
     const result = migrateTaskTemplate(opts.store, c.req.param("id"), body.planToken, { kind: "agent", name: actor.name, permissions: actor.permissionSet }, body.scope);
@@ -643,50 +630,46 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   });
 
   app.post("/api/agent/v1/tasks/:id/stages/:stageId/approve", async (c) => {
-    const actor = requireAdmin(c);
+    const actor = requireClientActor(actorOf(c));
     const body = await readJson(c);
     return c.json({ task: presentTask(await approveTaskStage(opts, actor, c.req.param("id"), c.req.param("stageId"), body)) });
   });
 
   app.post("/api/agent/v1/tasks/:id/stages/:stageId/reject", async (c) => {
-    const actor = requireAdmin(c);
+    const actor = requireClientActor(actorOf(c));
     const body = await readJson(c);
     return c.json({ task: presentTask(await rejectTaskStage(opts, actor, c.req.param("id"), c.req.param("stageId"), body)) });
   });
 
   app.post("/api/agent/v1/tasks/:id/reject-count/reset", async (c) => {
-    const actor = requireAdmin(c);
+    const actor = requireClientActor(actorOf(c));
     const body = await readJson(c);
     return c.json({ task: presentTask(opts.engine.resetRejectCount(c.req.param("id"), { kind: "agent", name: actor.name }, body.reason)) });
   });
 
   app.post("/api/agent/v1/tasks/:id/links", async (c) => {
-    const actor = requireAdmin(c);
+    const actor = requireClientActor(actorOf(c));
     const body = await readJson(c);
     const row = await createLink(opts, actor, c.req.param("id"), body);
     return c.json({ link: presentTaskLink(opts.store, row, c.req.param("id")) }, 201);
   });
 
   app.patch("/api/agent/v1/tasks/:id/links/:linkId", async (c) => {
-    requireAdmin(c);
     const body = await readJson(c);
     const row = await updateLink(opts, c.req.param("id"), c.req.param("linkId"), body);
     return c.json({ link: presentTaskLink(opts.store, row, c.req.param("id")) });
   });
 
   app.delete("/api/agent/v1/tasks/:id/links/:linkId", async (c) => {
-    requireAdmin(c);
     await deleteLink(opts, c.req.param("id"), c.req.param("linkId"));
     return c.json({ ok: true });
   });
 
   app.get("/api/agent/v1/connections", (c) => {
-    requireAdmin(c);
     return c.json({ connections: presentAgentConnections(opts.bridge, opts.store, parseConnectionListQuery(c.req.query(), "rest")), suggestedUrl: SUGGESTED_DAEMON_URL });
   });
 
   app.get("/api/agent/v1/connections/:id/catalog", async (c) => {
-    requireAdmin(c);
     const id = c.req.param("id");
     if (!opts.store.connections.getConnection(id)) throw httpError(404, "not_found", "connection.not_found");
     try {
@@ -699,16 +682,15 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   });
 
   app.get("/api/agent/v1/schedules", async (c) => {
-    requireAdmin(c);
     return c.json(await queryAgentSchedules(opts.store, opts.bridge, c.req.query(), "rest"));
   });
 
   mountEventRoutes(app, "/api/agent/v1", opts, (c) => {
-    requireAdmin(c);
+    requireClientActor(actorOf(c));
   }, false, {
     beforeSourceMutate: (c, body, mergedRow) => assertEventSourceMutationPermissions(actorOf(c), body, mergedRow),
     beforeIngest: (c, body) => {
-      const actor = requireAdmin(c);
+      const actor = requireClientActor(actorOf(c));
       const plan = planInboundEventFromBody(opts.store, body);
       if (plan.autoStart) requireTokenPermissions(actor, "events:ingest", "workflow:write");
       return { redactTask: !actor.permissionSet.has("tasks:read") };
@@ -716,7 +698,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     dryRunLanguage: () => ({ language: AGENT_LANGUAGE.language, includeTranslations: false }),
   });
   mountModelSwitchRoutes(app, "/api/agent/v1/model-switch", { store: opts.store, secrets: () => opts.bridge.knownSecrets() }, (c) => {
-    const actor = requireAdmin(c);
+    const actor = requireClientActor(actorOf(c));
     return { actorType: "agent", actorName: actor.name, actorTokenId: actor.tokenId, entry: "admin_rest" };
   });
   mountAgentAttachRoutes(app, opts);
@@ -745,16 +727,11 @@ function assertSetupProposalActor(store: FolioStore, actor: FolioActor, taskId: 
   }
 }
 
-function requireAdmin<E extends { Variables: FolioVariables }>(c: Context<E>, errorCode = "admin_required"): DeskAgentActor {
-  const actor = actorOf(c);
-  if (actor.kind !== "agent") throw httpError(403, errorCode, "agent.admin_only");
-  return actor;
-}
-
 function taskDetail(opts: AgentApiOptions, id: string, actor: FolioActor) {
   const store = opts.store;
   const task = store.tasks.getTask(id);
   if (!task) throw httpError(404, "not_found", "task.not_found");
+  const redactor = readRedactor(store);
   const evidences = listEvidence(store, id);
   const stages = store.workflow.listTaskStages(id);
   const archivedStages = store.workflow.listArchivedTaskStages(id);
@@ -766,18 +743,18 @@ function taskDetail(opts: AgentApiOptions, id: string, actor: FolioActor) {
   const redactResources = !(actor.kind === "agent" && actor.permissionSet.has("config:read"));
   return {
     task: presentTask(task),
-    ...presentAgentTaskDetailExtensions(opts, task, stages, currentStage, currentRun, actor),
-    evidences,
-    acceptanceChecklist: buildChecklist(store, task, evidences),
+    ...presentAgentTaskDetailExtensions(opts, task, stages, currentStage, currentRun, redactor, actor),
+    evidences: redactEvidenceList(evidences, redactor),
+    acceptanceChecklist: redactAcceptanceChecklist(buildChecklist(store, task, evidences), redactor),
     costSummary: summarizeTaskCost(task, runs, [...stages, ...archivedStages], new Date()),
     artifacts: store.collaboration.listArtifacts(id).map(presentArtifact),
-    activity: store.collaboration.listActivity(id).filter(isPublicActivity).map(presentActivity),
-    associations: store.tasks.listAssociations(id).map(presentAssociation),
-    dispatches: store.tasks.listDispatches(id).map(presentDispatch),
+    activity: store.collaboration.listActivity(id).filter(isPublicActivity).map((row) => presentActivity(row, redactor)),
+    associations: store.tasks.listAssociations(id).map((row) => presentAssociation(row, redactor)),
+    dispatches: store.tasks.listDispatches(id).map((row) => presentDispatch(row, redactor)),
     stages: stages.map((stage) => presentTaskStage(stage, roleNames, { redactResources })),
     archivedStages: archivedStages.map((stage) => presentTaskStage(stage, roleNames, { redactResources })),
-    runs: runs.map(presentStageRun),
-    comments: store.collaboration.listComments(id).map(presentComment),
+    runs: runs.map((row) => presentStageRun(row, redactor)),
+    comments: store.collaboration.listComments(id).map((row) => presentComment(row, redactor)),
     attachments: store.collaboration.listAttachments(id).map(presentAttachment),
     links: linkRows.map((row) => presentTaskLink(store, row, id)),
     ...summarizeTaskHierarchy(store, id, linkRows),

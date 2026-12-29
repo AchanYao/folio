@@ -76,12 +76,12 @@ import { callPromptTemplateTool } from "./mcp-prompt-templates.js";
 import { PROMPT_TEMPLATE_TOOL_SCHEMAS } from "./mcp-prompt-template-schemas.js";
 import { parseAttachSessionBody } from "../shared/attach-session.js";
 import { createTaskType, updateTaskType } from "../../task-types.js";
-import type { ConnectionSecrets } from "../../secrets.js";
 import { newId } from "../../crypto.js";
 import type { FolioStore } from "../../store/index.js";
 import { presentSchedulingSettings, saveSchedulingSettings } from "../../scheduling-settings.js";
 import { readTimeoutPolicy, saveTimeoutPolicy } from "../../timeout-settings.js";
 import { assertStageRunCurrent } from "../../domain/stage-run-guard.js";
+import { readRedactor, redactLabelSync } from "../../read-redact.js";
 import {
   diagnoseModelSwitch,
   listModelSwitchEvents,
@@ -90,7 +90,7 @@ import {
 } from "../../model-switch.js";
 
 export async function callTool(
-  opts: AdminOptions & { secrets: ConnectionSecrets },
+  opts: AdminOptions,
   actor: FolioActor,
   name: string,
   args: Record<string, unknown>,
@@ -139,24 +139,25 @@ export async function callTool(
     return linkedTaskContext(opts.store, actor, taskIdOf(actor, args), linkedTaskId, args.mode);
   }
   if (name === "add_comment") {
-    const result = addTaskComment(opts.store, actor, taskIdOf(actor, args), args, [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()], contextHeaders);
-    return { comment: presentComment(result.comment) };
+    const redactor = readRedactor(opts.store);
+    const result = addTaskComment(opts.store, actor, taskIdOf(actor, args), args, redactor.secrets, contextHeaders);
+    return { comment: presentComment(result.comment, redactor) };
   }
   if (name === "update_comment_status") {
     const { taskId: _taskId, commentId, ...patch } = args;
     void _taskId;
+    const redactor = readRedactor(opts.store);
     return {
       comment: presentComment(updateCommentStatusForActor(
         opts.store, actor, taskIdOf(actor, args), requiredText(commentId, "评论"), patch,
-      )),
+      ), redactor),
     };
   }
   if (name === "add_artifact") return addArtifact(opts.store, actor, taskIdOf(actor, args), args);
-  if (name === "add_evidence") return addEvidenceForActor(opts.store, actor, taskIdOf(actor, args), args, opts.bridge.knownSecrets(), contextHeaders);
+  if (name === "add_evidence") return addEvidenceForActor(opts.store, actor, taskIdOf(actor, args), args, contextHeaders);
   if (name === "submit_review_brief") {
-    const secrets = [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()];
     const taskId = taskIdOf(actor, args);
-    return submitReviewBrief(opts.store, taskId, actor, args, secrets, defaultedStageRun
+    return submitReviewBrief(opts.store, taskId, actor, args, defaultedStageRun
       ? {
           resolveDefaultRunId: (task) => resolveDefaultedStageRunForWrite(opts.store, task, args.stageRunId, defaultedStageRun).stageRunId ?? "",
         }
@@ -189,7 +190,7 @@ export async function callTool(
     return { brief: getTaskReviewBrief(opts.store, taskId, { briefId, rev, annotationFilter }) };
   }
   if (name === "deliver_stage") {
-    const secrets = [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()];
+    const secrets = opts.store.knownSecrets();
     return { task: presentTask(await deliverForActor(opts.store, opts.engine, actor, taskIdOf(actor, args), args, deliveryResponse, secrets, defaultedStageRun)) };
   }
   if (name === "wait_for_task_events") return opts.engine.declareStageWait(taskIdOf(actor, args), workflowActor(actor), args);
@@ -201,7 +202,7 @@ export async function callTool(
   }
   if (name === "get_setup_context" || name === "submit_setup_proposal") {
     const taskId = taskIdOf(actor, args);
-    const secrets = [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()];
+    const secrets = opts.store.knownSecrets();
     const redactResources = !(actor.kind === "agent" && actor.permissionSet.has("config:read"));
     if (name === "get_setup_context") {
       return setupContext(opts.store, taskId, (connectionId) => {
@@ -223,7 +224,7 @@ export async function callTool(
   if (name === "list_setup_history" || name === "read_setup_history_session") {
     const taskId = taskIdOf(actor, args);
     assertSetupHistoryScenario(opts.store, actor, taskId);
-    const secrets = [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()];
+    const secrets = opts.store.knownSecrets();
     if (name === "list_setup_history") return listSetupHistory(opts.store, opts.bridge, taskId, secrets);
     return readSetupHistorySession(opts.store, opts.bridge, taskId, args, secrets);
   }
@@ -349,11 +350,14 @@ export async function callTool(
   if (name === "list_tasks") return queryAgentTasks(opts.store, actor, args, "mcp");
   if (name === "create_task") {
     const created = await createTaskAndMaybeStart(opts, actor, args, dispatchSource ? { dispatchSource } : undefined);
+    const task = presentTask(created.task);
+    if (!created.run && !created.startError) return { task, started: created.started };
+    const redactor = readRedactor(opts.store);
     return {
-      task: presentTask(created.task),
+      task,
       started: created.started,
-      ...(created.run ? { run: presentStageRun(created.run), skippedStageIds: created.skippedStageIds, labelSync: created.labelSync } : {}),
-      ...(created.startError ? { startError: created.startError } : {}),
+      ...(created.run ? { run: presentStageRun(created.run, redactor), skippedStageIds: created.skippedStageIds, labelSync: created.labelSync && redactLabelSync(created.labelSync, redactor) } : {}),
+      ...(created.startError ? { startError: redactor.text(created.startError) } : {}),
     };
   }
   if (name === "list_schedules") return queryAgentSchedules(opts.store, opts.bridge, args, "mcp");
@@ -390,11 +394,12 @@ export async function callTool(
   if (name === "start_workflow") return { task: presentTask(await startTask(opts, workflowActorFromAgent(actor), taskIdOf(actor, args), args, { allowCustom: true, ...(dispatchSource ? { dispatchSource } : {}) })) };
   if (name === "attach_session") {
     const input = parseAttachSessionBody(args);
-    return presentAttachSession(await opts.engine.attachExternalSession(
+    const result = await opts.engine.attachExternalSession(
       taskIdOf(actor, args),
       workflowActorFromAgent(actor),
       input,
-    ));
+    );
+    return presentAttachSession(result, readRedactor(opts.store));
   }
   if (name === "patch_task_workflow") {
     const result = patchTaskForActor(opts.store, actor, taskIdOf(actor, args), args);

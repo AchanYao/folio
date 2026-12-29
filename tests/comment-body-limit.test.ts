@@ -203,7 +203,8 @@ describe("comment body limits at the API boundary", () => {
     const result = await toolValue(await f.mcp(f.run, { body: shrinking }));
     expect(result.comment.body).toBe(`${"a".repeat(19_983)} token=[REDACTED]`);
     const unattributed = await created<{ comment: CommentDto }>(await f.rest(f.admin, { body: growing, stageRunId: null }));
-    expect(unattributed.comment.body).toBe(growing);
+    expect(f.store.collaboration.getComment(unattributed.comment.id)).toMatchObject({ body: growing, stage_run_id: null });
+    expect(unattributed.comment.body).toBe(`${"a".repeat(19_992)} token=[REDACTED]`);
 
     const proposal = await f.request(`/api/agent/v1/tasks/${f.taskId}/setup-proposal`, f.run, JSON.stringify({
       templates: [{ key: "flow", name: `  ${"流".repeat(81)}  `, catalogConnectionId: catalogConnectionFor(f.store), stages: [{ name: "Build", kind: "agent", provider: "codex/gpt" }] }],

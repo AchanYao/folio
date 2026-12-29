@@ -9,6 +9,7 @@ import { httpError } from "../../errors.js";
 import { publishComment } from "../../events/bus.js";
 import { text } from "../../http/validate.js";
 import type { PaseoBridge } from "../../paseo/bridge.js";
+import { readRedactor } from "../../read-redact.js";
 import { presentComment } from "../present.js";
 import type { FolioStore } from "../../store/index.js";
 import { readStrictBody, requireHuman, requireTask, type AppEnv } from "./context.js";
@@ -75,10 +76,11 @@ export function mountHumanCommentsApi(app: Hono<AppEnv>, opts: { store: FolioSto
       }
       return { task, row: opts.store.collaboration.getComment(row.id) ?? row, plan, replay: created.replay };
     });
-    if (replay) return c.json({ comment: presentComment(row) }, 200);
+    const redactor = readRedactor(opts.store);
+    if (replay) return c.json({ comment: presentComment(row, redactor) }, 200);
     publishComment(row);
     if (plan && plan.remoteGroups.length > 0) scheduleCommentNotifications(opts, task, row, plan);
-    return c.json({ comment: presentComment(row) }, 201);
+    return c.json({ comment: presentComment(row, redactor) }, 201);
   });
 
   app.delete("/api/tasks/:id/comments/:commentId", (c) => {
@@ -96,6 +98,6 @@ export function mountHumanCommentsApi(app: Hono<AppEnv>, opts: { store: FolioSto
     const task = requireTask(opts.store, c.req.param("id"));
     assertTaskNotClosed(task);
     const updated = updateCommentService(opts.store, task.id, c.req.param("commentId"), { kind: "human", name: actor.name }, body);
-    return c.json({ comment: presentComment(updated) });
+    return c.json({ comment: presentComment(updated, readRedactor(opts.store)) });
   });
 }

@@ -42,7 +42,7 @@ export function previewTaskTemplateMigration(
   options?: { includeTranslations?: boolean },
 ): Preview {
   rejectMigrationScope(rawScope);
-  return store.db.transaction(() => planMigration(store, taskId, language, options?.includeTranslations !== false).preview)();
+  return store.readTransaction(() => planMigration(store, taskId, language, options?.includeTranslations !== false).preview);
 }
 
 export function migrateTaskTemplate(

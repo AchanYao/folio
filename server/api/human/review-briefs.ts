@@ -2,13 +2,14 @@ import type { Hono } from "hono";
 import { httpError } from "../../errors.js";
 import {
   decideReviewBrief,
-  getActiveTaskReviewBriefDetail,
   getTaskReviewBrief,
-  listTaskReviewBriefSummaries,
+  readTaskReviewBriefs,
+  redactBriefDecisionResult,
   updateReviewBriefAnnotationStatus,
 } from "../../domain/review-briefs.js";
 import { requireTask } from "../../domain/workflow/rules.js";
 import { presentTask } from "../present.js";
+import { readRedactor } from "../../read-redact.js";
 import { readStrictBody, requireHuman, type AppEnv, type FolioAppOptions } from "./context.js";
 
 function parseRevQuery(raw: string | undefined): number | undefined {
@@ -30,17 +31,13 @@ export function mountHumanReviewBriefsApi(app: Hono<AppEnv>, opts: FolioAppOptio
     store: opts.store,
     bridge: opts.bridge,
     engine: opts.engine,
-    knownSecrets: () => [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()],
+    knownSecrets: () => opts.store.knownSecrets(),
   };
 
   app.get("/api/tasks/:id/briefs", (c) => {
     requireHuman(c, opts.store);
-    const id = c.req.param("id");
-    requireTask(opts.store, id);
-    return c.json({
-      briefs: listTaskReviewBriefSummaries(opts.store, id),
-      activeBrief: getActiveTaskReviewBriefDetail(opts.store, id),
-    });
+    const task = requireTask(opts.store, c.req.param("id"));
+    return c.json(readTaskReviewBriefs(opts.store, task, readRedactor(opts.store)));
   });
 
   app.get("/api/tasks/:id/briefs/:briefId", (c) => {
@@ -59,13 +56,14 @@ export function mountHumanReviewBriefsApi(app: Hono<AppEnv>, opts: FolioAppOptio
     const actor = requireHuman(c, opts.store);
     const body = await readStrictBody(c);
     const result = await decideReviewBrief(serviceCtx, c.req.param("id"), c.req.param("briefId"), actor, body);
+    const projected = redactBriefDecisionResult(result, readRedactor(opts.store));
     return c.json({
-      brief: result.brief,
-      task: presentTask(result.task),
-      commentId: result.commentId,
-      createdAnnotations: result.createdAnnotations,
-      ...(result.continuation ? { continuation: result.continuation } : {}),
-      ...(result.notification ? { notification: result.notification } : {}),
+      brief: projected.brief,
+      task: presentTask(projected.task),
+      commentId: projected.commentId,
+      createdAnnotations: projected.createdAnnotations,
+      ...(projected.continuation ? { continuation: projected.continuation } : {}),
+      ...(projected.notification ? { notification: projected.notification } : {}),
     });
   });
 

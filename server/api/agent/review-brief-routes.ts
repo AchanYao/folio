@@ -3,9 +3,9 @@ import type { FolioActor } from "../../actors.js";
 import {
   acceptTaskByAdmin,
   decideReviewBrief,
-  getActiveTaskReviewBriefDetail,
   getTaskReviewBrief,
-  listTaskReviewBriefSummaries,
+  readTaskReviewBriefs,
+  redactBriefDecisionResult,
   rejectUnstagedTaskByAdmin,
   submitReviewBrief,
   updateReviewBriefAnnotationStatus,
@@ -21,6 +21,7 @@ import type { StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
 import type { TaskStageRow } from "../../store/workflow.js";
 import type { FolioAppOptions } from "../human/context.js";
+import { readRedactor, type ReadRedactor } from "../../read-redact.js";
 import { presentTask } from "../present.js";
 import { requireTaskAccess } from "./ops.js";
 
@@ -48,7 +49,7 @@ function parseFilterQuery(raw: string | undefined): "all" | "open" | "addressed"
   throw httpError(400, "bad_field", "review_brief.bad_filter");
 }
 
-export type AgentReviewBriefOptions = Pick<FolioAppOptions, "store" | "bridge" | "secrets" | "engine">;
+export type AgentReviewBriefOptions = Pick<FolioAppOptions, "store" | "bridge" | "engine">;
 
 export function presentAgentTaskDetailExtensions(
   opts: AgentReviewBriefOptions,
@@ -56,10 +57,10 @@ export function presentAgentTaskDetailExtensions(
   stages: TaskStageRow[],
   currentStage: TaskStageRow | null,
   currentRun: StageRunRow | null,
+  redactor: ReadRedactor,
   actor?: FolioActor,
 ) {
   const store = opts.store;
-  const secrets = opts.secrets.allValues();
   const proposal = store.setupProposals.latestSetupProposal(task.id);
   let acceptanceAction = humanAcceptanceAction(store, task, stages, currentRun);
   if (acceptanceAction && actor?.kind === "agent") {
@@ -93,11 +94,10 @@ export function presentAgentTaskDetailExtensions(
   }
   return {
     acceptanceAction,
-    stageStopReason: readStageStopReason(store, task, currentStage, currentRun, secrets),
+    stageStopReason: readStageStopReason(store, task, currentStage, currentRun, redactor.secrets),
     ...(currentRun?.timeout_escalated_at ? { paseoPermissionPending: observedPermissions(store, currentRun).length > 0 } : {}),
     setupProposal: proposal ? presentSetupProposal(store, proposal, { redactResources: !canReadPools }) : null,
-    activeBrief: getActiveTaskReviewBriefDetail(store, task.id),
-    briefs: listTaskReviewBriefSummaries(store, task.id),
+    ...readTaskReviewBriefs(store, task, redactor),
     slotWait: canReadPools ? presentSlotWait(store, task, opts.engine.slotWaitEligibility()) : null,
     stageResources,
     resourceResume: presentResourceResumeForTask(store, opts.bridge, task, currentRun),
@@ -108,21 +108,17 @@ export function mountAgentReviewBriefRoutes<E extends AgentRouteEnv>(
   app: Hono<E>,
   opts: AgentReviewBriefOptions,
 ): void {
-  const knownSecrets = () => [...opts.secrets.allValues(), ...opts.bridge.knownSecrets()];
   const serviceCtx = {
     store: opts.store,
     bridge: opts.bridge,
     engine: opts.engine,
-    knownSecrets,
+    knownSecrets: () => opts.store.knownSecrets(),
   };
 
   app.get("/api/agent/v1/tasks/:id/briefs", (c) => {
     const actor = actorOf(c);
     const task = requireTaskAccess(opts.store, c.req.param("id"), actor);
-    return c.json({
-      briefs: listTaskReviewBriefSummaries(opts.store, task.id),
-      activeBrief: getActiveTaskReviewBriefDetail(opts.store, task.id),
-    });
+    return c.json(readTaskReviewBriefs(opts.store, task, readRedactor(opts.store)));
   });
 
   app.get("/api/agent/v1/tasks/:id/briefs/:briefId", (c) => {
@@ -140,8 +136,7 @@ export function mountAgentReviewBriefRoutes<E extends AgentRouteEnv>(
     const actor = actorOf(c);
     const body = await readJson(c);
     const task = requireTaskAccess(opts.store, c.req.param("id"), actor);
-    const result = submitReviewBrief(opts.store, task.id, actor, body, knownSecrets());
-    return c.json(result, 201);
+    return c.json(submitReviewBrief(opts.store, task.id, actor, body), 201);
   });
 
   app.post("/api/agent/v1/tasks/:id/briefs/:briefId/decide", async (c) => {
@@ -149,13 +144,14 @@ export function mountAgentReviewBriefRoutes<E extends AgentRouteEnv>(
     if (actor.kind === "run") throw httpError(403, "forbidden", "review_brief.decide_forbidden");
     const body = await readJson(c);
     const result = await decideReviewBrief(serviceCtx, c.req.param("id"), c.req.param("briefId"), actor, body);
+    const projected = redactBriefDecisionResult(result, readRedactor(opts.store));
     return c.json({
-      brief: result.brief,
-      task: presentTask(result.task),
-      commentId: result.commentId,
-      createdAnnotations: result.createdAnnotations,
-      ...(result.continuation ? { continuation: result.continuation } : {}),
-      ...(result.notification ? { notification: result.notification } : {}),
+      brief: projected.brief,
+      task: presentTask(projected.task),
+      commentId: projected.commentId,
+      createdAnnotations: projected.createdAnnotations,
+      ...(projected.continuation ? { continuation: projected.continuation } : {}),
+      ...(projected.notification ? { notification: projected.notification } : {}),
     });
   });
 

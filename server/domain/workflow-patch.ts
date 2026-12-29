@@ -250,7 +250,7 @@ export function applyWorkflowPatch(
     });
     return { task: store.tasks.getTask(taskId)!, stages: store.workflow.listTaskStages(taskId), changed: true };
   };
-  if (store.db.inTransaction) return run();
+  if (store.inTransaction()) return run();
   return store.transaction(run);
 }
 

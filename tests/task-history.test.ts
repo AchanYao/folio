@@ -222,6 +222,12 @@ describe("task history and stage context", () => {
     const adminMcpText = (await call(admin, "get_task_context", { taskId })).body.result!.content![0]!.text!;
     const runRestText = await read(runToken, "/context");
     const mcpText = (await call(runToken, "get_task_context", {})).body.result!.content![0]!.text!;
+    expect(await read(admin, `/context?runId=${currentRun.id}`)).toBe(restText);
+    expect(await read(runToken, `/context?runId=${currentRun.id}`)).toBe(runRestText);
+    expect((await call(runToken, "get_task_context", { runId: currentRun.id })).body.result?.content?.[0]?.text).toBe(runRestText);
+    const forbiddenRun = await agentJson(desk, runToken, "GET", `${base}/context?runId=run_budget_0`);
+    expect(forbiddenRun.status).toBe(403);
+    expect(await forbiddenRun.json()).toMatchObject({ error: { code: "forbidden" } });
     expect(Buffer.byteLength(restText)).toBeLessThanOrEqual(48 * 1024);
     expect(Buffer.byteLength(runRestText)).toBeLessThanOrEqual(48 * 1024);
     expect(Buffer.byteLength(mcpText)).toBeLessThanOrEqual(48 * 1024);
@@ -258,11 +264,40 @@ describe("task history and stage context", () => {
       expect(history.map((item: { id: string }) => item.id)).not.toContain(rows[0]!.id);
     }
     const peer = peerIds[0]!;
-    const linked = toolJson((await call(runToken, "get_linked_task", { linkedTaskId: peer })).body);
-    expect(linked.links).toMatchObject([{ peer: { id: taskId } }]);
-    const linkedFull = toolJson((await call(runToken, "get_linked_task", { linkedTaskId: peer, mode: "full" })).body);
-    expect(linkedFull).not.toHaveProperty("evidences");
-    expect(linkedFull).not.toHaveProperty("acceptanceChecklist");
+    const peerCommentIds = Array.from({ length: 21 }, (_, i) => `cmt_peer_${i}`);
+    for (const id of peerCommentIds) putComment(desk, { id, taskId: peer, body: text, createdAt: timestamp, actorType: "human", actorName: "测试" });
+    const linkedPath = `/linked/${peer}`;
+    const linkedText = await read(runToken, linkedPath);
+    expect(Buffer.byteLength(linkedText)).toBeLessThanOrEqual(48 * 1024);
+    const linked = JSON.parse(linkedText);
+    const linkedMcpText = (await call(runToken, "get_linked_task", { linkedTaskId: peer })).body.result!.content![0]!.text!;
+    expect(Buffer.byteLength(linkedMcpText)).toBeLessThanOrEqual(48 * 1024);
+    expect(JSON.parse(linkedMcpText)).toEqual(linked);
+    const shown = linked.comments.length;
+    expect(shown).toBeGreaterThan(0);
+    expect(shown).toBeLessThanOrEqual(20);
+    const omitted = peerCommentIds.length - shown;
+    const linkedFullArgs = { taskId, linkedTaskId: peer, mode: "full" };
+    expect(linked).toMatchObject({
+      task: { id: peer, projectId }, currentRun: null,
+      contextMeta: { mode: "default", budgetBytes: 49152, truncated: true },
+      comments: peerCommentIds.slice(omitted).map((id) => ({ id, truncated: true, bodyLength: text.length })),
+      commentsMeta: { total: 21, shown, omitted, hasMore: true, nextBeforeId: peerCommentIds[omitted] },
+      runsMeta: { total: 1, hasMore: false, nextBeforeId: null },
+      links: [{ peer: { id: taskId } }],
+      readMore: { full: { tool: "get_linked_task", ...linkedFullArgs } },
+    });
+    const olderPeerComments = toolJson((await call(admin, "get_task_comments", { taskId: peer, beforeId: linked.commentsMeta.nextBeforeId, full: true })).body);
+    expect(olderPeerComments).toMatchObject({ comments: peerCommentIds.slice(0, omitted).map((id) => ({ id, body: text })), hasMore: false, nextBeforeId: null });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const linkedFull = toolJson((await call(runToken, "get_linked_task", linkedFullArgs)).body);
+      expect(linkedFull).toEqual(JSON.parse(await read(runToken, `${linkedPath}?mode=full`)));
+      expect(linkedFull).toMatchObject({ task: { id: peer }, stages: prompts.map((promptTemplate) => ({ promptTemplate })) });
+      expect(linkedFull).not.toHaveProperty("contextMeta");
+      expect(linkedFull).not.toHaveProperty("evidences");
+      expect(linkedFull).not.toHaveProperty("acceptanceChecklist");
+    } finally { vi.useRealTimers(); }
     expect(toolJson((await call(admin, "get_linked_task", { taskId, linkedTaskId: peer, mode: "full" })).body))
       .toMatchObject({ evidences: [{ title: "Linked task evidence" }], links: [{ peer: { id: taskId } }] });
     expect(toolJson((await call(runToken, "get_task_context", { taskId: peer, mode: "full" })).body)).toMatchObject({ status: 403, code: "forbidden" });
@@ -317,6 +352,94 @@ describe("task history and stage context", () => {
     desk.store.auth.revokeRunTokens(currentRun.id, timestamp);
     expect((await agentJson(desk, runToken, "GET", `${base}/context`)).status).toBe(401);
     expect((await call(runToken, "get_linked_task", { linkedTaskId: peer, mode: "full" })).status).toBe(401);
+  });
+
+  it.each(["mask expansion", "stage skeleton"] as const)("enforces the default byte budget on every read after %s", async (scenario) => {
+    const desk = await boot(new FakeSession());
+    const auth = await login(desk.app, desk.passphrase);
+    const connection = await connect(desk, auth);
+    const projectId = await makeProject(desk, auth, "Budget edge", connection);
+    const admin = await issue(desk, auth, "Budget reader");
+    const call = (name: string, args: object) => rpc(desk, admin, "tools/call", { name, arguments: args });
+    const expanded = scenario === "mask expansion";
+    const name = "D".repeat(75);
+    const templateRes = await json(desk, auth, "POST", "/api/templates", {
+      name: "Budget edge workflow",
+      stages: Array.from({ length: expanded ? 30 : 1 }, (_, i) => ({ name: `${name}${i}`, kind: "human_only" })),
+    });
+    expect(templateRes.status).toBe(201);
+    const { template: { id: template } } = await templateRes.json() as { template: { id: string } };
+    const taskId = await makeTask(desk, auth, projectId, "Budget target", template);
+    const origin = await makeTask(desk, auth, projectId, "Budget source", null);
+    expect((await json(desk, auth, "POST", `/api/tasks/${origin}/links`, { targetTaskId: taskId, relation: "relates_to" })).status).toBe(201);
+    if (expanded) {
+      const second = await json(desk, auth, "POST", "/api/connections", { name: "Second", url: "ws://127.0.0.1:6768/ws" });
+      expect(second.status).toBe(201);
+      const { connection: { id } } = await second.json() as { connection: { id: string } };
+      desk.secrets.set(connection, "D");
+      desk.secrets.set(id, "D");
+    } else {
+      const inserts = Array.from({ length: 699 }, (_, i) => ({
+        op: "insert_stage", id: `s${i}`.padEnd(80, "x"), at: 1, stage: { name: `Review ${i}`, kind: "human_only" },
+      }));
+      for (let i = 0; i < inserts.length; i += 60) {
+        const patch = await call("patch_task_workflow", {
+          taskId, expectedStageId: null, expectedRunId: null, reason: "Extend upcoming workflow", ops: inserts.slice(i, i + 60),
+        });
+        expect(patch.body.result?.isError, patch.body.result?.content?.[0]?.text).not.toBe(true);
+      }
+    }
+    expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
+    const active = desk.store.tasks.getTask(taskId)!;
+    const stages = desk.store.workflow.listTaskStages(taskId);
+    expect(stages).toHaveLength(expanded ? 30 : 700);
+    const commentId = "cmt_budget_edge";
+    putComment(desk, { id: commentId, taskId, body: "Full history", createdAt: "2026-01-01T00:00:00.000Z", actorType: "human", actorName: "Tester" });
+    const path = `/api/agent/v1/tasks/${taskId}/context`;
+    const linked = `/api/agent/v1/tasks/${origin}/linked/${taskId}`;
+    for (const [route, tool, args] of [
+      [path, "get_task_context", { taskId }],
+      [`${path}?runId=${active.current_run_id}`, "get_task_context", { taskId, runId: active.current_run_id }],
+      [linked, "get_linked_task", { taskId: origin, linkedTaskId: taskId }],
+    ] as const) {
+      const response = await agentJson(desk, admin, "GET", route);
+      expect(response.status).toBe(200);
+      const reply = await call(tool, args);
+      expect(reply.body.result?.isError).not.toBe(true);
+      for (const text of [await response.text(), reply.body.result!.content![0]!.text!]) {
+        expect(Buffer.byteLength(text)).toBeLessThanOrEqual(49_152);
+        if (expanded) expect(text).not.toContain(name);
+        expect(text).not.toContain("\uFFFD");
+        const packed = JSON.parse(text);
+        expect(packed).toMatchObject({
+          task: { id: taskId, projectId, currentStageId: active.current_stage_id, currentRunId: active.current_run_id },
+          currentRun: { id: active.current_run_id, taskStageId: active.current_stage_id },
+          commentsMeta: { total: 1, shown: 0, omitted: 1, hasMore: true, nextBeforeId: null },
+          contextMeta: { budgetBytes: 49_152, truncated: true },
+          readMore: { full: { tool, ...(tool === "get_task_context" ? { taskId } : args), mode: "full" } },
+        });
+        expect(packed.stages).toEqual(expect.arrayContaining([expect.objectContaining({ id: active.current_stage_id })]));
+        if (expanded) {
+          expect(packed.stages).toMatchObject(stages.map(({ id }) => ({ id, nameTruncated: true, nameLength: expect.any(Number) })));
+        } else {
+          const shown = packed.stages.length;
+          expect(shown).toBeLessThan(700);
+          expect(packed.contextMeta.stagesMeta).toEqual({ total: 700, shown, omitted: 700 - shown, hasMore: true });
+          expect(packed.stages).toMatchObject(stages.slice(0, shown).map(({ id }) => ({ id })));
+        }
+      }
+    }
+    for (const full of [
+      await (await agentJson(desk, admin, "GET", `${path}?mode=full`)).json(),
+      await (await agentJson(desk, admin, "GET", `${linked}?mode=full`)).json(),
+      toolJson((await call("get_task_context", { taskId, mode: "full" })).body),
+      toolJson((await call("get_linked_task", { taskId: origin, linkedTaskId: taskId, mode: "full" })).body),
+    ]) {
+      expect(full).toMatchObject({
+        stages: stages.map(({ id, name }) => ({ id, name: expanded ? name.replaceAll("D", "[RE[REDACTED]ACTE[REDACTED]]") : name })),
+        comments: [expect.objectContaining({ id: commentId })],
+      });
+    }
   });
 
   it("keeps small default task fields and history intact", async () => {

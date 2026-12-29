@@ -5,6 +5,7 @@ import type { NormalizedAgent } from "../shared/dto/connection.js";
 import { FolioStore } from "../server/store/index.js";
 import { openFolio, type OpenedFolio } from "../server/open.js";
 import { presentComment } from "../server/api/present.js";
+import { readRedactor } from "../server/read-redact.js";
 import { authed, bindRunToken, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, login } from "./helpers.js";
 
 const desks: (OpenedFolio & { root: string })[] = [];
@@ -601,11 +602,12 @@ it("settles interrupted verification and interrupted sends differently on restar
   desks.splice(desks.findIndex((desk) => desk.root === f.root), 1);
   const reopened = openFolio({ DESK_DATA_DIR: f.dataDir }, { opener: () => f.session });
   desks.push({ ...reopened, root: f.root });
-  const comments = reopened.store.collaboration.listComments(f.id).map(presentComment);
+  const redactor = readRedactor(reopened.store);
+  const comments = reopened.store.collaboration.listComments(f.id).map((row) => presentComment(row, redactor));
   expect(comments[0]).toMatchObject({ ...existing[0], notifications: [{ status: "skipped", reason: "inspection_failed" }] });
   expect(comments[1]).toMatchObject({ ...existing[1], notifications: [{ status: "unknown", reason: "unconfirmed" }, { status: "sent" }] });
   reopened.store.collaboration.settleInterruptedCommentNotifications();
-  expect(reopened.store.collaboration.listComments(f.id).map(presentComment)).toEqual(comments);
+  expect(reopened.store.collaboration.listComments(f.id).map((row) => presentComment(row, redactor))).toEqual(comments);
   expect(f.session.sends).toEqual([]);
 });
 
@@ -634,7 +636,10 @@ it("keeps stored comments intact when a pre-notification database is reopened tw
     ALTER TABLE comments DROP COLUMN mentions_json;`);
   for (let i = 0; i < 2; i++) {
     const reopened = new FolioStore(path.join(f.dataDir, "desk.sqlite"));
-    try { expect(reopened.collaboration.listComments(f.id).map(presentComment)).toEqual([original]); }
+    try {
+      const redactor = readRedactor(reopened);
+      expect(reopened.collaboration.listComments(f.id).map((row) => presentComment(row, redactor))).toEqual([original]);
+    }
     finally { reopened.close(); }
   }
   const notification = await saved(await f.post(f.stages[0]!.id, "after_migration"));
@@ -654,7 +659,8 @@ it("keeps deployed single and multi receipts without inventing mentions on upgra
   for (let i = 0; i < 2; i++) {
     const reopened = openFolio({ DESK_DATA_DIR: f.dataDir });
     try {
-      expect(reopened.store.collaboration.listComments(f.id).map(presentComment)).toEqual([
+      const redactor = readRedactor(reopened.store);
+      expect(reopened.store.collaboration.listComments(f.id).map((row) => presentComment(row, redactor))).toEqual([
         { ...single, notifications: [receipt] }, { ...multi, notifications },
       ]);
     } finally { await reopened.close(); }

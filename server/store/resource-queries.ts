@@ -45,6 +45,13 @@ export type StageClaimRefRow = {
 export class ResourceQueriesStore {
   constructor(private readonly db: Database.Database) {}
 
+  backfillWaitingSlotWaitSeq(): void {
+    if (!this.db.inTransaction) throw new Error("backfillWaitingSlotWaitSeq requires an active transaction");
+    this.db.prepare(
+      `UPDATE tasks SET slot_wait_seq = 1 WHERE workflow_state = 'waiting_slot' AND slot_wait_seq IS NULL`,
+    ).run();
+  }
+
   /**
    * All non-terminal tasks whose current stage/run may hold resources or wait for admission.
    * Covers active, blocked, awaiting_delivery, waiting_slot, and queued/sending/unknown resumes

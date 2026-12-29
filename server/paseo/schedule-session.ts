@@ -1,4 +1,3 @@
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { renderError, type ErrorKey } from "@shared/errors.js";
 import { AGENT_LANGUAGE, explainedErrorBody } from "../i18n.js";
 import { redactSensitiveText } from "../redact.js";
@@ -82,11 +81,27 @@ export type ScheduleUpdateInput = {
   expiresAt?: string | null;
 };
 
-type ScheduleRpc = {
-  error?: string | null;
-  schedules?: unknown[];
-  schedule?: unknown;
-  runs?: unknown[];
+type ScheduleRpc = { error: string | null };
+type ScheduleListRpc = ScheduleRpc & { schedules: unknown[] };
+type ScheduleSingleRpc = ScheduleRpc & { schedule: object | null };
+type ScheduleLogsRpc = ScheduleRpc & { runs: unknown[] };
+type ScheduleId = { id: string };
+
+type ScheduleDaemon = {
+  scheduleList(): Promise<ScheduleListRpc>;
+  scheduleInspect(input: ScheduleId): Promise<ScheduleSingleRpc>;
+  scheduleLogs(input: ScheduleId): Promise<ScheduleLogsRpc>;
+  scheduleCreate(input: Omit<ScheduleCreateInput, "target" | "name"> & {
+    name?: string;
+    target: { type: "agent"; agentId: string } | { type: "new-agent"; config: ReturnType<typeof wireNewAgent> };
+  }): Promise<ScheduleSingleRpc>;
+  scheduleUpdate(input: ScheduleId & Omit<ScheduleUpdateInput, "newAgentConfig"> & {
+    newAgentConfig?: NonNullable<ScheduleUpdateInput["newAgentConfig"]>;
+  }): Promise<ScheduleSingleRpc>;
+  schedulePause(input: ScheduleId): Promise<ScheduleSingleRpc>;
+  scheduleResume(input: ScheduleId): Promise<ScheduleSingleRpc>;
+  scheduleRunOnce(input: ScheduleId): Promise<ScheduleSingleRpc>;
+  scheduleDelete(input: ScheduleId): Promise<ScheduleRpc>;
 };
 
 export function splitProviderModel(provider: string, model?: string | null): { provider: string; model?: string } {
@@ -144,7 +159,7 @@ async function callSchedule<T extends ScheduleRpc>(work: Promise<T>, kind: "read
   }
 }
 
-function daemonOf(daemon: DaemonClient | null): DaemonClient {
+function daemonOf(daemon: ScheduleDaemon | null): ScheduleDaemon {
   if (daemon) return daemon;
   throw asScheduleError(new Error("unsupported schedule rpc"));
 }
@@ -159,22 +174,22 @@ function readRuns(value: unknown): ScheduleRunRaw[] {
   return value as ScheduleRunRaw[];
 }
 
-export async function listDaemonSchedules(daemon: DaemonClient | null): Promise<ScheduleRecordRaw[]> {
+export async function listDaemonSchedules(daemon: ScheduleDaemon | null): Promise<ScheduleRecordRaw[]> {
   const payload = await callSchedule(daemonOf(daemon).scheduleList());
   return (payload.schedules ?? []).map(readSchedule);
 }
 
-export async function inspectDaemonSchedule(daemon: DaemonClient | null, scheduleId: string): Promise<ScheduleRecordRaw> {
+export async function inspectDaemonSchedule(daemon: ScheduleDaemon | null, scheduleId: string): Promise<ScheduleRecordRaw> {
   const payload = await callSchedule(daemonOf(daemon).scheduleInspect({ id: scheduleId }));
   return readSchedule(payload.schedule);
 }
 
-export async function daemonScheduleLogs(daemon: DaemonClient | null, scheduleId: string): Promise<ScheduleRunRaw[]> {
+export async function daemonScheduleLogs(daemon: ScheduleDaemon | null, scheduleId: string): Promise<ScheduleRunRaw[]> {
   const payload = await callSchedule(daemonOf(daemon).scheduleLogs({ id: scheduleId }));
   return readRuns(payload.runs);
 }
 
-export async function createDaemonSchedule(daemon: DaemonClient | null, input: ScheduleCreateInput): Promise<ScheduleRecordRaw> {
+export async function createDaemonSchedule(daemon: ScheduleDaemon | null, input: ScheduleCreateInput): Promise<ScheduleRecordRaw> {
   const target = input.target.type === "agent"
     ? { type: "agent" as const, agentId: input.target.agentId }
     : { type: "new-agent" as const, config: wireNewAgent(input.target.config) };
@@ -190,7 +205,7 @@ export async function createDaemonSchedule(daemon: DaemonClient | null, input: S
   return readSchedule(payload.schedule);
 }
 
-export async function updateDaemonSchedule(daemon: DaemonClient | null, scheduleId: string, input: ScheduleUpdateInput): Promise<ScheduleRecordRaw> {
+export async function updateDaemonSchedule(daemon: ScheduleDaemon | null, scheduleId: string, input: ScheduleUpdateInput): Promise<ScheduleRecordRaw> {
   const payload = await callSchedule(daemonOf(daemon).scheduleUpdate({
     id: scheduleId,
     ...(input.name !== undefined ? { name: input.name } : {}),
@@ -203,12 +218,12 @@ export async function updateDaemonSchedule(daemon: DaemonClient | null, schedule
   return readSchedule(payload.schedule);
 }
 
-export async function pauseDaemonSchedule(daemon: DaemonClient | null, scheduleId: string): Promise<ScheduleRecordRaw> {
+export async function pauseDaemonSchedule(daemon: ScheduleDaemon | null, scheduleId: string): Promise<ScheduleRecordRaw> {
   const payload = await callSchedule(daemonOf(daemon).schedulePause({ id: scheduleId }), "write");
   return readSchedule(payload.schedule);
 }
 
-export async function resumeDaemonSchedule(daemon: DaemonClient | null, scheduleId: string): Promise<ScheduleRecordRaw> {
+export async function resumeDaemonSchedule(daemon: ScheduleDaemon | null, scheduleId: string): Promise<ScheduleRecordRaw> {
   const payload = await callSchedule(daemonOf(daemon).scheduleResume({ id: scheduleId }), "write");
   return readSchedule(payload.schedule);
 }
@@ -219,7 +234,7 @@ export type ScheduleRunOnceResult = {
   run: ScheduleRunRaw | null;
 };
 
-export async function runDaemonScheduleOnce(daemon: DaemonClient | null, scheduleId: string): Promise<ScheduleRunOnceResult> {
+export async function runDaemonScheduleOnce(daemon: ScheduleDaemon | null, scheduleId: string): Promise<ScheduleRunOnceResult> {
   let before: ScheduleRunRaw[] | null;
   try {
     before = await daemonScheduleLogs(daemon, scheduleId);
@@ -233,7 +248,7 @@ export async function runDaemonScheduleOnce(daemon: DaemonClient | null, schedul
   return { schedule, triggered: true, run: added.length === 1 ? added[0] ?? null : null };
 }
 
-export async function deleteDaemonSchedule(daemon: DaemonClient | null, scheduleId: string): Promise<void> {
+export async function deleteDaemonSchedule(daemon: ScheduleDaemon | null, scheduleId: string): Promise<void> {
   await callSchedule(daemonOf(daemon).scheduleDelete({ id: scheduleId }), "write");
 }
 

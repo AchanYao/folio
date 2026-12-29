@@ -4,15 +4,15 @@
   "maxFileLines": 800,
   "over800": {
     "server/paseo/bridge.ts": {
-      "maxLines": 1406,
+      "maxLines": 1401,
       "reason": "Paseo 多宿主机连接池、重连状态机、活跃度推导与日程/历史门面共享同一组连接不变量"
     },
     "server/paseo/official.ts": {
-      "maxLines": 1035,
+      "maxLines": 1023,
       "reason": "唯一允许导入 @getpaseo/client 内部 daemon-client 的官方 SDK 适配边界"
     },
     "server/domain/setup-proposal.ts": {
-      "maxLines": 891,
+      "maxLines": 884,
       "reason": "初始化提案校验、绑定推导、预览渲染与事务落库共享同一组提案不变量"
     }
   }

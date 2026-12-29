@@ -1,19 +1,93 @@
 import type Database from "better-sqlite3";
 import type { StageKind, TimeoutEscalationMode } from "@shared/vocab.js";
-import type { TemplateChangeAudit } from "../admin-audit.js";
 import { newId } from "../crypto.js";
 import { httpError } from "../errors.js";
-import type { AdminAuditStore } from "./audit.js";
+import type { AdminAuditActor, AdminAuditStore } from "./audit.js";
 import type { PromptTemplatesStore } from "./prompt-templates.js";
 import { assertStageRoleIdsExistInTx } from "./roles.js";
-import {
-  logWorkflowTemplateDeleted,
-  stripTemplateIdFromRules,
-  type TemplateDeleteAudit,
-  type TemplateDeleteResult,
-  type TemplateReferencePreview,
-  type TemplateReferences,
-} from "../template-deletion.js";
+
+export type TemplateAuditStage = {
+  id: string;
+  position: number;
+  name: string;
+  kind: string;
+  prompt_template: string;
+  auto_advance: number;
+  isolate_workspace: number;
+  model_candidates_json: string;
+  default_reject_position: number | null;
+  allow_agent_edit_task: number;
+  allow_agent_spawn_tasks: number;
+  allow_agent_edit_future_stages: number;
+  allow_agent_submit_setup_proposal: number;
+  allow_agent_dispatch: number;
+  timeout_seconds: number | null;
+  timeout_escalation: string | null;
+  host_weight: number | null;
+  resource_claims_json: string;
+  role_id: string | null;
+  shared_prompt_id?: string | null;
+  delay_seconds: number | null;
+  wait_until: string | null;
+  wait_until_time: string | null;
+  wait_timezone: string | null;
+  connection_id: string | null;
+  cwd: string | null;
+};
+
+export type TemplateAuditSide = {
+  row: {
+    name: string;
+    description: string;
+    catalog_connection_id: string | null;
+    max_rejects: number;
+    reject_limit_prompt: string;
+    archive_agent_on_stage_deliver?: number;
+    archive_workspace_on_workflow_complete?: number;
+    reuse_stage_agent?: number;
+  };
+  stages: TemplateAuditStage[];
+};
+
+export type TemplateChangeAudit = {
+  actor: AdminAuditActor;
+  affected: (snapshot: { before: TemplateAuditSide | null; after: TemplateAuditSide }) => unknown;
+};
+
+type TemplateRef = { id: string; name: string };
+
+type TemplateRuleRef = TemplateRef & { matchedRulesCount: number };
+
+export type TemplateReferences = {
+  projectDefaults: TemplateRef[];
+  eventSourceDefaults: TemplateRef[];
+  eventSourceRoutingRules: TemplateRuleRef[];
+  unboundPreferenceTaskCount: number;
+  boundTaskCount: number;
+};
+
+export type TemplateDeleteAudit = AdminAuditActor;
+
+type TemplateDeleteAffected = {
+  clearedProjects: TemplateRef[];
+  clearedEventSourceDefaults: TemplateRef[];
+  clearedEventSourceRoutingRules: Array<TemplateRef & { clearedRulesCount: number }>;
+  unboundPreferenceTaskCount: number;
+  boundTaskCount: number;
+};
+
+export type TemplateDeleteResult = {
+  deleted: TemplateRef;
+  affected: TemplateDeleteAffected;
+  auditId: string;
+};
+
+export type TemplateDeleteRecord = TemplateDeleteResult & { createdAt: string };
+
+export type TemplateReferencePreview = {
+  template: TemplateRef;
+  references: TemplateReferences;
+};
 
 export type WorkflowTemplateRow = {
   id: string;
@@ -235,7 +309,7 @@ export class TemplatesStore {
   }
 
   // IMMEDIATE so two deletes serialize: the loser sees the row gone and writes no audit.
-  deleteWorkflowTemplate(id: string, audit: TemplateDeleteAudit): TemplateDeleteResult | null {
+  deleteWorkflowTemplate(id: string, audit: TemplateDeleteAudit): TemplateDeleteRecord | null {
     const tx = this.db.transaction(() => {
       const current = this.getWorkflowTemplate(id);
       if (!current) return;
@@ -272,20 +346,7 @@ export class TemplatesStore {
       const auditId = this.audit.insert("workflow_template.deleted", { id: current.id, name: current.name }, audit, affected, now);
       return { deleted: { id: current.id, name: current.name }, affected, auditId, createdAt: now };
     });
-    const result = tx.immediate() ?? null;
-    if (result == null) return null;
-    logWorkflowTemplateDeleted({
-      auditId: result.auditId,
-      templateId: result.deleted.id,
-      templateName: result.deleted.name,
-      actorType: audit.actorType,
-      actorName: audit.actorName,
-      actorTokenId: audit.actorTokenId,
-      entry: audit.entry,
-      affected: result.affected,
-      createdAt: result.createdAt,
-    });
-    return { deleted: result.deleted, affected: result.affected, auditId: result.auditId };
+    return tx.immediate() ?? null;
   }
 
   private templateReferences(id: string): TemplateReferences {
@@ -432,6 +493,28 @@ export class TemplatesStore {
         id: (preserveIds ? stage.id : undefined) ?? newId("stg"), templateId, timestamp });
     }
   }
+}
+
+// Malformed JSON is left untouched so one bad row cannot abort the delete.
+function stripTemplateIdFromRules(raw: string, templateId: string): { json: string; cleared: number } | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw) as unknown;
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(value)) return null;
+  let cleared = 0;
+  for (const item of value) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const record = item as Record<string, unknown>;
+    if (record.templateId === templateId) {
+      delete record.templateId;
+      cleared += 1;
+    }
+  }
+  if (cleared === 0) return null;
+  return { json: JSON.stringify(value), cleared };
 }
 
 export const STANDARD_TEMPLATE_ID = "tpl_standard_workflow";

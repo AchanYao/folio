@@ -21,6 +21,7 @@ import {
 import { openLiveSession, type DeskSession } from "../server/paseo/official.js";
 import { hashToken } from "../server/crypto.js";
 import { runToolCli } from "../cli/agent-tool.js";
+import { renderError } from "../shared/errors.js";
 import { cleanup, FakeSession } from "./helpers.js";
 
 async function json<T>(res: Response): Promise<T> {
@@ -469,6 +470,16 @@ describe("Session watches unified permissions v4 contract", () => {
       human: true,
       body: { projectId: project.id, title: "X", creationWatchIntent: { handoffId: "h0", siteId, serverId: "srv_host_1", paseoAgentId: "agt_creator", wakeEnabled: true } },
     })).status).toBe(400);
+    const mcpCreate = await ctx.mcpCall(tok.secret, "tools/call", {
+      name: "create_task",
+      arguments: { projectId: project.id, title: "No MCP handoff", creationWatchIntent: { handoffId: "h_mcp", siteId, serverId: "srv_host_1", paseoAgentId: "agt_creator", wakeEnabled: true } },
+    }, { "x-folio-language": "en" });
+    const { result } = await json<{ result: { isError?: boolean; content: [{ text: string }] } }>(mcpCreate);
+    expect(result.isError).toBe(true);
+    expect(JSON.parse(result.content[0].text)).toMatchObject({
+      status: 400, code: "bad_field", message: renderError("agent.session_watch_creation_intent_forbidden", "en"),
+    });
+    expect(ctx.desk.store.tasks.listTasks({ projectId: project.id })).not.toContainEqual(expect.objectContaining({ title: "No MCP handoff" }));
 
     // wakeEnabled: false requires no session_watches:write.
     const noWatchTok = await ctx.issueToken("no-watch", ["tasks:read", "tasks:write"]);
@@ -503,8 +514,10 @@ describe("Session watches unified permissions v4 contract", () => {
         creationWatchIntent: { handoffId: "h_1", siteId, serverId: "srv_host_1", paseoAgentId: "agt_creator", connectionId: conn.id, wakeEnabled: true },
       },
     });
-    const replayed = (await replayRes.json()) as { task: { id: string } };
+    expect(replayRes.status).toBe(201);
+    const replayed = await json<typeof created>(replayRes);
     expect(replayed.task.id).toBe(created.task.id);
+    expect(replayed.creationWatch).toEqual(created.creationWatch);
 
     // Activate creation source + add manual source on same task -> shares 1 head, sends 1 terminal message.
     expect((await ctx.req("POST", "/api/agent/v1/session-watch-handoff/watches", {

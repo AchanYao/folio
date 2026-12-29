@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { CommentDto } from "../shared/dto/collaboration.js";
 import { openFolio, type OpenedFolio } from "../server/open.js";
 import { presentComment } from "../server/api/present.js";
+import { readRedactor } from "../server/read-redact.js";
 import { authed, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, login } from "./helpers.js";
 
 const desks: (OpenedFolio & { root: string })[] = [];
@@ -215,7 +216,8 @@ it("guards shutdown during in-flight checking and sending and settles precisely 
 
   const reopened = openFolio({ DESK_DATA_DIR: dataDir }, { opener: () => session });
   desks.push({ ...reopened, root });
-  const comments = reopened.store.collaboration.listComments(f.id).map(presentComment);
+  const redactor = readRedactor(reopened.store);
+  const comments = reopened.store.collaboration.listComments(f.id).map((row) => presentComment(row, redactor));
   expect(comments.find((c) => c.id === checkId)?.notifications).toMatchObject([
     { stageId: f.stages[0]!.id, status: "skipped", reason: "inspection_failed" },
   ]);

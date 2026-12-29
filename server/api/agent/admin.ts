@@ -6,7 +6,7 @@ import type { DeskAgentActor, FolioActor } from "../../actors.js";
 import { assertTemplateStagePermissions } from "../../token-auth.js";
 import { newId } from "../../crypto.js";
 import { type FolioStore } from "../../store/index.js";
-import { seedStandardWorkflowTemplate } from "../../store/templates.js";
+import { seedStandardWorkflowTemplate, type TemplateChangeAudit, type TemplateDeleteAudit, type TemplateDeleteResult } from "../../store/templates.js";
 import type { TaskRow } from "../../store/tasks.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
 import type { DispatchSourceHeaders } from "../../domain/dispatch-env.js";
@@ -32,8 +32,7 @@ import { parseOptimisticVersion } from "../../optimistic-version.js";
 import { updateWorkflowTemplateFromBody } from "../../template-change.js";
 import { parseProjectModelCandidates, parseProjectPromptTemplate, parseProjectWorktreeEnabled, parseWorktreeBase, rejectRetiredSchedulingPolicy } from "../../project-fields.js";
 import { assertCanDeleteProjectInTx, assertCanDeleteTemplateInTx, onProjectDeletedInTx, rejectRetiredResourceFields } from "../../domain/resource-pools/settings.js";
-import { deletedTemplateOrThrow, type TemplateDeleteAudit, type TemplateDeleteResult } from "../../template-deletion.js";
-import type { TemplateChangeAudit } from "../../admin-audit.js";
+import { deletedTemplateOrThrow, finalizeTemplateDeletion } from "../../template-deletion.js";
 import { parsePriorityFilter } from "../../priority.js";
 import { parseTaskTypeFilter } from "../../task-types.js";
 import { parseStartCustomization, parseWorkflowPatchBody } from "../../workflow-patch-parse.js";
@@ -195,10 +194,11 @@ export function updateTemplate(
 }
 
 export function deleteTemplate(store: FolioStore, id: string, audit: TemplateDeleteAudit): TemplateDeleteResult {
-  return store.transaction(() => {
+  const committed = store.transaction(() => {
     assertCanDeleteTemplateInTx(store, id);
     return deletedTemplateOrThrow(store.templates.deleteWorkflowTemplate(id, audit));
   });
+  return finalizeTemplateDeletion(committed, audit);
 }
 
 export function seedTemplates(store: FolioStore) {

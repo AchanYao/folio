@@ -14,6 +14,7 @@ import type { CommentEntityRefDto, CommentImageAnnotationDto } from "@shared/dto
 import { isCommentEntityRefKind } from "@shared/vocab.js";
 import { httpError } from "../errors.js";
 import { redactSensitiveText } from "../redact.js";
+import { readRedactor } from "../read-redact.js";
 import type { CommentRow } from "../store/collaboration.js";
 import type { FolioStore } from "../store/index.js";
 
@@ -197,6 +198,8 @@ export function parseCommentEntityRefs(
   if (!Array.isArray(value) || value.length > COMMENT_REFS_MAX) {
     throw httpError(400, "bad_field", "comment.refs_invalid");
   }
+  if (value.length === 0) return [];
+  const redactor = readRedactor(store);
   let criteria: ReturnType<typeof parseAcceptanceChecklist> | null = null;
   let artifactsById: Map<string, { id: string; label: string }> | null = null;
   const seen = new Set<string>();
@@ -241,7 +244,7 @@ export function parseCommentEntityRefs(
       resolved = {
         kind: "criterion",
         id: match.itemKey,
-        label: truncateText(`#${match.index} ${match.text}`, COMMENT_REF_LABEL_MAX),
+        label: truncateText(redactor.text(`#${match.index} ${match.text}`), COMMENT_REF_LABEL_MAX),
       };
     } else {
       if (typeof record.id !== "string" || !record.id.trim() || record.id.trim().length > 120) {
@@ -255,7 +258,7 @@ export function parseCommentEntityRefs(
         resolved = {
           kind: "stage_run",
           id: run.id,
-          label: truncateText(`${stage?.name ?? run.task_stage_id} #${run.attempt}`, COMMENT_REF_LABEL_MAX),
+          label: truncateText(redactor.text(`${stage?.name ?? run.task_stage_id} #${run.attempt}`), COMMENT_REF_LABEL_MAX),
         };
       } else if (record.kind === "artifact") {
         if (!artifactsById) {
@@ -266,7 +269,7 @@ export function parseCommentEntityRefs(
         resolved = {
           kind: "artifact",
           id: artifact.id,
-          label: truncateText(artifact.label, COMMENT_REF_LABEL_MAX),
+          label: truncateText(redactor.text(artifact.label), COMMENT_REF_LABEL_MAX),
         };
       } else {
         const attachment = store.collaboration.getAttachment(id);
@@ -276,7 +279,7 @@ export function parseCommentEntityRefs(
         resolved = {
           kind: "attachment",
           id: attachment.id,
-          label: truncateText(attachment.filename, COMMENT_REF_LABEL_MAX),
+          label: truncateText(redactor.text(attachment.filename), COMMENT_REF_LABEL_MAX),
         };
       }
     }

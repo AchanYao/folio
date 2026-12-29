@@ -187,7 +187,7 @@ export class WorkspaceTitleSync {
   }
 
   private dispatchDirty(yieldBetweenChunks = true): void {
-    if (this.closed || !this.store.db.open) return;
+    if (this.closed || !this.store.isOpen()) return;
     const all = this.dirtyAll;
     const tasks = [...this.dirtyTasks];
     const connections = [...this.dirtyConnections];
@@ -249,11 +249,11 @@ export class WorkspaceTitleSync {
   }
 
   private drainQueuedTargets(yieldBetweenChunks: boolean): void {
-    if (this.closed || !this.store.db.open) {
+    if (this.closed || !this.store.isOpen()) {
       this.queuedTargets.clear();
       return;
     }
-    while (this.queuedTargets.size > 0 && !this.closed && this.store.db.open) {
+    while (this.queuedTargets.size > 0 && !this.closed && this.store.isOpen()) {
       const chunk = [...this.queuedTargets.entries()].slice(0, DISPATCH_CHUNK_SIZE);
       for (const [key, target] of chunk) {
         this.queuedTargets.delete(key);
@@ -333,7 +333,7 @@ export class WorkspaceTitleSync {
   }
 
   private async reconcileWorkspace(target: WorkspaceRef): Promise<void> {
-    if (this.closed || !this.store.db.open) return;
+    if (this.closed || !this.store.isOpen()) return;
 
     const task = this.store.tasks.getTask(target.taskId);
     if (!task || task.status === "done" || isTaskClosed(task)) return;
@@ -352,7 +352,7 @@ export class WorkspaceTitleSync {
     const inspected = await this.withTimeout(
       this.bridge.inspectWorkspaceTitle(target.connectionId, target.workspaceId, target.endpointGeneration),
     );
-    if (this.closed || !this.store.db.open) return;
+    if (this.closed || !this.store.isOpen()) return;
     if (!inspected.found) {
       if (row) this.store.workspaceTitleState.deleteWorkspace(target.connectionId, target.endpointGeneration, target.workspaceId);
       return;
@@ -384,7 +384,7 @@ export class WorkspaceTitleSync {
     const result = await this.withTimeout(
       this.bridge.setWorkspaceTitle(target.connectionId, target.workspaceId, latestTitle, target.endpointGeneration),
     );
-    if (this.closed || !this.store.db.open) return;
+    if (this.closed || !this.store.isOpen()) return;
     if (!result.found) {
       if (row) this.store.workspaceTitleState.deleteWorkspace(target.connectionId, target.endpointGeneration, target.workspaceId);
       return;
@@ -403,7 +403,7 @@ export class WorkspaceTitleSync {
   }
 
   private canPersistLedger(target: WorkspaceRef): boolean {
-    if (this.closed || !this.store.db.open) return false;
+    if (this.closed || !this.store.isOpen()) return false;
     if (!this.store.tasks.getTask(target.taskId)) return false;
     const connection = this.store.connections.getConnection(target.connectionId);
     return Boolean(connection && connection.endpoint_generation === target.endpointGeneration);

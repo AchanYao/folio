@@ -48,7 +48,7 @@ export async function notifyReviewBriefRun(
   try {
     agent = await bridge.inspectLive(connection.id, run.paseo_agent_id);
   } catch (error) {
-    if (!store.db.open) return { status: "skipped", reason: "closed", hostName };
+    if (!store.isOpen()) return { status: "skipped", reason: "closed", hostName };
     if (!sameEndpoint(run, store.connections.getConnection(connection.id))) {
       return { status: "skipped", reason: "endpoint_changed", hostName };
     }
@@ -58,7 +58,7 @@ export async function notifyReviewBriefRun(
       hostName,
     };
   }
-  if (!store.db.open) return { status: "skipped", reason: "closed", hostName };
+  if (!store.isOpen()) return { status: "skipped", reason: "closed", hostName };
   if (!agent) return { status: "skipped", reason: "agent_missing", hostName };
   if (agent.archivedAt != null) return { status: "skipped", reason: "archived", hostName };
   if (agent.pendingPermissions.length > 0) return { status: "skipped", reason: "permissions", hostName };
@@ -140,15 +140,15 @@ export async function notifyReviewBriefRun(
     return { status: "dispatched", hostName };
   } catch (error) {
     const outcome = error instanceof Error && error.name === "DaemonProtocolError" ? "unknown" : commandFailureKind(error);
-    if (guardedRun && outcome !== "unknown" && store.db.open) {
+    if (guardedRun && outcome !== "unknown" && store.isOpen()) {
       store.collaboration.removeCommentTurnDispatch(guardedRun.id, messageId);
     }
     if (outcome === "not_sent") {
       return {
         status: "skipped",
-        reason: store.db.open && sameEndpoint(freshRun, store.connections.getConnection(freshConnection.id))
+        reason: store.isOpen() && sameEndpoint(freshRun, store.connections.getConnection(freshConnection.id))
           ? "offline"
-          : store.db.open
+          : store.isOpen()
             ? "endpoint_changed"
             : "closed",
         hostName,

@@ -70,6 +70,7 @@ function inbox(task: Partial<TaskRow>, runPatch: Partial<StageRunRow>) {
     ...runPatch,
   } as StageRunRow;
   const store = {
+    knownSecrets: () => [],
     tasks: {
       listTasks: () => [taskRow],
       listDispatches: () => [],

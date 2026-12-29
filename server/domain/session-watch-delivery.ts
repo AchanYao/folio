@@ -175,12 +175,7 @@ export function reconcileHeadsForTask(deps: SessionWatchDeliveryDeps, taskId: st
             changed += 1;
           }
         } else if (del.last_error === "blocked_round" && round && !matchesBlockedRound(head, round)) {
-          deps.store.db.prepare(
-            `UPDATE session_watch_deliveries
-             SET next_attempt_at = ?, last_error = NULL, updated_at = ?
-             WHERE id = ? AND delivery_state = 'queued'`,
-          ).run(nowIso, nowIso, del.id);
-          changed += 1;
+          if (deps.store.sessionWatches.rescheduleQueuedDelivery({ id: del.id, nextAttemptAt: nowIso, lastError: null, updatedAt: nowIso })) changed += 1;
         }
       }
 
@@ -601,11 +596,7 @@ function preValidateDelivery(
   if (matchesBlockedRound(head, round)) {
     // Push next_attempt_at forward so pump() does not tight-loop on a locked round.
     const deferUntil = new Date(nowMs + 60_000).toISOString();
-    deps.store.db.prepare(
-      `UPDATE session_watch_deliveries
-       SET next_attempt_at = ?, last_error = 'blocked_round', updated_at = ?
-       WHERE id = ? AND delivery_state = 'queued'`,
-    ).run(deferUntil, nowIso, del.id);
+    deps.store.sessionWatches.rescheduleQueuedDelivery({ id: del.id, nextAttemptAt: deferUntil, lastError: "blocked_round", updatedAt: nowIso });
     return null;
   }
   return {
@@ -674,11 +665,7 @@ function deferDelivery(
     });
     return;
   }
-  deps.store.db.prepare(
-    `UPDATE session_watch_deliveries
-     SET next_attempt_at = ?, last_error = ?, updated_at = ?
-     WHERE id = ? AND delivery_state = 'queued'`,
-  ).run(nextAttemptAt, reason, nowIso, delivery.id);
+  deps.store.sessionWatches.rescheduleQueuedDelivery({ id: delivery.id, nextAttemptAt, lastError: reason, updatedAt: nowIso });
 }
 
 function endEndpointChanged(

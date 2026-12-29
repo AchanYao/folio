@@ -1,8 +1,28 @@
+import type { PaseoLogger } from "@getpaseo/client";
 import { renderError, renderErrorHint, type ErrorKey, type ErrorParams } from "@shared/errors.js";
 import { SDK_PIN } from "@shared/dto/common.js";
 import { HttpError } from "../errors.js";
 
 export type ExplainedError = { code: string; message: string; hint: string };
+
+export function redactingLogger(): PaseoLogger {
+  const write = (level: "info" | "warn" | "error", msg?: string) => {
+    if (!msg) return;
+    const safe = msg
+      .replace(
+        /(password|token|authorization|passphrase|daemonPublicKeyB64)(["']?\s*[:=]\s*)("[^"]*"|'[^']*'|\S+)/gi,
+        "$1$2[redacted]",
+      )
+      .replace(/([?&](?:key|password)=)[^&\s]+/gi, "$1[redacted]");
+    console[level](`[paseo] ${safe}`);
+  };
+  return {
+    debug() {},
+    info(_obj, msg) { write("info", msg); },
+    warn(_obj, msg) { write("warn", msg); },
+    error(_obj, msg) { write("error", msg); },
+  };
+}
 
 /**
  * Catalog metadata for an explained error. It is kept off the object so the

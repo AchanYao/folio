@@ -8,9 +8,11 @@ import {
   assertAgentRouteAuthorized,
   assertMcpToolEntryAuthorized,
 } from "../server/api/agent/permissions.js";
+import { hashToken } from "../server/crypto.js";
+import { renderError } from "../shared/errors.js";
 import { discoverTools, type ToolEnv } from "../cli/mcp-tools.js";
 import type { OpenedFolio } from "../server/open.js";
-import { authed, boot, catalogConnectionFor, cleanup, FakeSession, login } from "./helpers.js";
+import { authed, boot, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent } from "./helpers.js";
 
 const opened: Array<{ root: string; close: () => Promise<void> }> = [];
 
@@ -73,10 +75,11 @@ describe("fine-grained tokens: policy bijection, default-deny, and introspection
     const desk = await boot({ session: new FakeSession() });
     opened.push(desk);
 
-    const mountedAgentRoutes = desk.app.routes
-      .filter((route) => route.method !== "ALL" && route.path.startsWith("/api/agent/"))
-      .map((route) => `${route.method} ${route.path}`)
-      .sort();
+    const authMiddleware = "ALL /api/agent/v1/*";
+    const agentRoutes = desk.app.routes.filter(({ path }) => path.startsWith("/api/agent/"))
+      .map(({ method, path }) => `${method} ${path}`);
+    expect(agentRoutes.filter((key) => key === authMiddleware)).toEqual([authMiddleware]);
+    const mountedAgentRoutes = agentRoutes.filter((key) => key !== authMiddleware).sort();
     expect(Object.keys(AGENT_ROUTE_POLICIES).sort()).toEqual(mountedAgentRoutes);
     expect(mountedAgentRoutes).toHaveLength(118);
 
@@ -103,8 +106,15 @@ describe("fine-grained tokens: policy bijection, default-deny, and introspection
   it("exposes capabilities.fineGrainedTokens and GET /api/agent/v1/token introspection without secrets", async () => {
     const session = new FakeSession();
     session.holdWaits = true;
+    session.serverId = "token-policy-test-host";
     const desk = await boot({ session });
     opened.push(desk);
+    const probe = "/api/agent/v1/__unlisted_policy_probe";
+    let handlerExecuted = false;
+    desk.app.get(probe, (c) => {
+      handlerExecuted = true;
+      return c.text("unexpected handler execution");
+    });
     const auth = await login(desk.app, desk.passphrase);
     const connectionId = catalogConnectionFor(desk.store);
     await desk.bridge.watch(connectionId);
@@ -155,6 +165,37 @@ describe("fine-grained tokens: policy bijection, default-deny, and introspection
     const runToken = session.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
     expect(runToken.startsWith("folio_run_")).toBe(true);
     expect((await agentJson(desk, runToken, "GET", "/api/agent/v1/token")).status).toBe(403);
+
+    const { secret: client } = await (await humanJson(desk, auth, "POST", "/api/tokens", { name: "Full client" })).json() as { secret: string };
+    const requestProbe = async (token: string, status: number, code: string, key: Parameters<typeof renderError>[0], params?: { permissions: string }) => {
+      const response = await agentJson(desk, token, "GET", probe);
+      expect(response.status, `${code}: ${key}`).toBe(status);
+      expect(await response.json()).toMatchObject({ error: { code, message: renderError(key, "en", params) } });
+      expect(handlerExecuted).toBe(false);
+    };
+    await requestProbe(client, 403, "insufficient_permission", "agent.insufficient_permission", { permissions: "admin" });
+    await requestProbe(runToken, 403, "forbidden", "agent.admin_only");
+    await requestProbe("desk_invalid", 401, "agent_auth", "agent.token_invalid");
+    await requestProbe("folio_run_invalid", 401, "agent_auth", "agent.token_invalid");
+    for (const token of [client, runToken]) {
+      expect((await agentJson(desk, token, "GET", `${probe}_not_mounted`)).status).toBe(404);
+    }
+    const run = desk.store.auth.findRunTokenByHash(hashToken(runToken))!;
+    const now = new Date().toISOString();
+    desk.store.runs.updateStageRun(run.stage_run_id, { status: "delivered", updated_at: now });
+    await requestProbe(runToken, 409, "not_active", "workflow.run_ended");
+    desk.store.auth.revokeRunToken(run.id, now);
+    await requestProbe(runToken, 401, "agent_auth", "agent.token_invalid");
+
+    const method = await desk.app.request("http://localhost/api/agent/v1/mcp");
+    expect(method.status).toBe(405);
+    expect(method.headers.get("allow")).toBe("POST");
+    const watchAgent = sampleAgent({ id: "00000000-0000-4000-8000-000000000041" });
+    session.agents = [watchAgent];
+    const { secret: watch } = await issueScoped(desk, auth, "Watch only", ["session_watches:write"]);
+    expect((await agentJson(desk, watch, "GET", `/api/agent/v1/session-watches?paseoAgentId=${watchAgent.id}&connectionId=${connectionId}`)).status).toBe(200);
+    await requestProbe(watch, 403, "insufficient_permission", "agent.insufficient_permission", { permissions: "admin" });
+    await requestProbe("folio_watch_retired_fixture", 401, "agent_auth", "agent.token_invalid");
   });
 
   it("filters MCP tools/list, availableActions, acceptanceAction, and cli discoverTools cleanly", async () => {

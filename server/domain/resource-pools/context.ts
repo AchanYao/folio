@@ -247,9 +247,7 @@ export function assertResourceMigrationReady(store: FolioStore): void {
     if (store.resources.hasLegacyConcurrencyData()) {
       throw httpError(409, "resource_migration_required", "resource.migration_required");
     }
-    store.db.prepare(
-      `UPDATE tasks SET slot_wait_seq = 1 WHERE workflow_state = 'waiting_slot' AND slot_wait_seq IS NULL`,
-    ).run();
+    store.resources.backfillWaitingSlotWaitSeq();
     store.settings.setSetting(
       RESOURCE_MIGRATION_SETTING_KEY,
       JSON.stringify({ version: 1, mode: "auto_empty", completedAt: new Date().toISOString() }),

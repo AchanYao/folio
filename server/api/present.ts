@@ -1,4 +1,4 @@
-import type { ActivityDto, ArtifactDto, AttachmentDto, CommentDto } from "@shared/dto/collaboration.js";
+import type { ActivityDto, ArtifactDto, AttachmentDto, CommentDto, CommentMention, CommentNotification } from "@shared/dto/collaboration.js";
 import type { AssociationDto, DispatchDto, ModelCandidate, ModelSwitchEvent } from "@shared/dto/connection.js";
 import type { DefaultTemplateStageSummaryDto, ProjectDto, TaskDto, TaskLinkDto, TaskSummaryDto, TaskTypeDto, TaskTypeRefDto, CloseTaskResult } from "@shared/dto/task.js";
 import type { StageRunDto, TaskStageDto, WorkflowStageDto, WorkflowTemplateDto } from "@shared/dto/workflow.js";
@@ -34,7 +34,8 @@ import {
   commentEntityRefs,
   commentImageAnnotations,
 } from "../domain/comment-attachments.js";
-import { commentRef, effectiveCommentSummary } from "@shared/comment-semantics.js";
+import { commentRef } from "@shared/comment-semantics.js";
+import { recalibrateCommentMentions, redactCommentSummary, redactLabelSync, type ReadRedactor } from "../read-redact.js";
 
 export function presentTaskType(row: TaskTypeRow): TaskTypeDto {
   return {
@@ -160,41 +161,41 @@ export function isPublicActivity(row: Pick<ActivityRow, "kind">): boolean {
   return row.kind !== DISPATCH_AUTO_ENV_KIND;
 }
 
-export function presentActivity(row: ActivityRow): ActivityDto {
+export function presentActivity(row: ActivityRow, redactor: ReadRedactor): ActivityDto {
   return {
     id: row.id,
     taskId: row.task_id,
     actorType: row.actor_type,
-    actorName: row.actor_name,
+    actorName: redactor.text(row.actor_name),
     kind: row.kind,
-    body: row.body,
+    body: redactor.text(row.body),
     createdAt: row.created_at,
   };
 }
 
-export function presentAssociation(row: AssociationRow): AssociationDto {
+export function presentAssociation(row: AssociationRow, redactor: ReadRedactor): AssociationDto {
   return {
     id: row.id,
     taskId: row.task_id,
     connectionId: row.connection_id,
     agentId: row.agent_id,
-    agentTitle: row.agent_title,
+    agentTitle: redactor.text(row.agent_title),
     createdAt: row.created_at,
   };
 }
 
-export function presentDispatch(row: DispatchRow): DispatchDto {
+export function presentDispatch(row: DispatchRow, redactor: ReadRedactor): DispatchDto {
   return {
     id: row.id,
     taskId: row.task_id,
     connectionId: row.connection_id,
     agentId: row.agent_id,
-    agentTitle: row.agent_title,
+    agentTitle: redactor.text(row.agent_title),
     idempotencyKey: row.idempotency_key,
     state: row.state,
     paseoStatus: row.paseo_status,
-    lastMessage: row.last_message,
-    error: row.error,
+    lastMessage: redactor.nullable(row.last_message),
+    error: redactor.nullable(row.error),
     allowInterrupt: row.allow_interrupt === 1,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -390,7 +391,7 @@ export function presentTaskStage(
   };
 }
 
-export function presentStageRun(row: StageRunRow): Omit<StageRunDto, "paseoWorkspaceId" | "paseoAgentUrl"> {
+export function presentStageRun(row: StageRunRow, redactor: ReadRedactor): Omit<StageRunDto, "paseoWorkspaceId" | "paseoAgentUrl"> {
   return {
     id: row.id,
     taskId: row.task_id,
@@ -400,16 +401,16 @@ export function presentStageRun(row: StageRunRow): Omit<StageRunDto, "paseoWorks
     status: row.status,
     connectionId: row.connection_id,
     paseoAgentId: row.paseo_agent_id,
-    paseoAgentTitle: row.paseo_agent_title,
+    paseoAgentTitle: redactor.nullable(row.paseo_agent_title),
     provider: row.provider,
     candidateIndex: row.candidate_index,
-    fallbackHistory: parseFallbackHistory(row.fallback_history_json),
+    fallbackHistory: parseFallbackHistory(row.fallback_history_json, redactor),
     cwd: row.cwd,
     wakeAt: row.wake_at,
-    deliverySummary: row.delivery_summary,
-    deliveredBy: row.delivered_by,
-    lastMessage: row.last_message,
-    error: row.error,
+    deliverySummary: redactor.nullable(row.delivery_summary),
+    deliveredBy: redactor.nullable(row.delivered_by),
+    lastMessage: redactor.nullable(row.last_message),
+    error: redactor.nullable(row.error),
     ...(row.paseo_session_failure ? { paseoSessionFailure: row.paseo_session_failure } : {}),
     ...(row.workspace_restore_suggested === 1 ? { workspaceRestoreSuggested: true } : {}),
     startedAt: row.started_at,
@@ -420,7 +421,7 @@ export function presentStageRun(row: StageRunRow): Omit<StageRunDto, "paseoWorks
     unreconciled: isUnreconciledRun(row),
     autoRejectParked: row.auto_reject_parked === 1,
     paseoUnreachableAt: row.paseo_unreachable_at ?? null,
-    paseoUnreachableReason: row.paseo_unreachable_reason ?? null,
+    paseoUnreachableReason: redactor.nullable(row.paseo_unreachable_reason ?? null),
     usage: stageRunUsage(row),
     timeoutEscalatedAt: row.timeout_escalated_at ?? null,
     timeoutSnoozedUntil: row.timeout_snoozed_until ?? null,
@@ -432,24 +433,30 @@ export function presentStageRun(row: StageRunRow): Omit<StageRunDto, "paseoWorks
     roleName: row.role_name ?? null,
     roleVersion: row.role_version ?? null,
     rolePromptDelivery: row.role_prompt_delivery ?? null,
-    ...presentSharedPromptMetadata(row),
+    ...presentSharedPromptMetadata(row, redactor),
   };
 }
 
 export function presentSharedPromptMetadata(row: {
   shared_prompt_id?: string | null; shared_prompt_name?: string | null; shared_prompt_version?: number | null;
-}) {
-  return row.shared_prompt_id ? {
-    sharedPromptId: row.shared_prompt_id, sharedPromptName: row.shared_prompt_name ?? null, sharedPromptVersion: row.shared_prompt_version ?? null,
-  } : {};
+}, redactor?: ReadRedactor) {
+  if (!row.shared_prompt_id) return {};
+  const name = row.shared_prompt_name ?? null;
+  return {
+    sharedPromptId: row.shared_prompt_id, sharedPromptName: redactor ? redactor.nullable(name) : name, sharedPromptVersion: row.shared_prompt_version ?? null,
+  };
 }
 
-export function presentComment(row: CommentRow): CommentDto {
+export function presentComment(row: CommentRow, redactor: ReadRedactor): CommentDto {
   const seq = row.seq ?? 0;
   const attachmentIds = commentAttachmentIds(row);
   const artifactIds = commentArtifactIds(row);
   const imageAnnotations = commentImageAnnotations(row);
   const refs = commentEntityRefs(row);
+  const body = redactor.text(row.body);
+  const mentions = row.mentions_json
+    ? recalibrateCommentMentions(JSON.parse(row.mentions_json) as CommentMention[], row.body, body, redactor)
+    : [];
   return {
     id: row.id,
     taskId: row.task_id,
@@ -457,27 +464,28 @@ export function presentComment(row: CommentRow): CommentDto {
     ref: commentRef(seq),
     stageRunId: row.stage_run_id,
     actorType: row.actor_type,
-    actorName: row.actor_name,
-    body: row.body,
+    actorName: redactor.text(row.actor_name),
+    body,
     createdAt: row.created_at,
     kind: row.kind ?? "note",
     status: row.status ?? null,
     scope: row.scope ?? "task",
     scopeStageId: row.scope_stage_id ?? null,
-    summary: effectiveCommentSummary(row.summary, row.body),
-    items: commentItems(row),
+    summary: redactCommentSummary(row.summary, body, redactor),
+    items: commentItems(row).map((item) => ({ ...item, text: redactor.text(item.text), resolvedBy: redactor.nullable(item.resolvedBy) })),
     parentCommentId: row.parent_comment_id ?? null,
     targetItemId: row.target_item_id ?? null,
-    resolvedBy: row.resolved_by ?? null,
+    resolvedBy: redactor.nullable(row.resolved_by ?? null),
     resolvedAt: row.resolved_at ?? null,
     resolvedByCommentId: row.resolved_by_comment_id ?? null,
     supersededByCommentId: row.superseded_by_comment_id ?? null,
-    ...(row.notification_json ? { notifications: JSON.parse(row.notification_json) } : {}),
-    ...(row.mentions_json ? { mentions: JSON.parse(row.mentions_json) } : {}),
+    ...(row.notification_json ? { notifications: (JSON.parse(row.notification_json) as CommentNotification[])
+      .map((receipt) => ({ ...receipt, stageName: redactor.text(receipt.stageName) })) } : {}),
+    ...(mentions.length ? { mentions } : {}),
     ...(attachmentIds.length ? { attachmentIds } : {}),
     ...(artifactIds.length ? { artifactIds } : {}),
-    ...(imageAnnotations.length ? { imageAnnotations } : {}),
-    ...(refs.length ? { refs } : {}),
+    ...(imageAnnotations.length ? { imageAnnotations: imageAnnotations.map((annotation) => ({ ...annotation, note: redactor.text(annotation.note) })) } : {}),
+    ...(refs.length ? { refs: refs.map((ref) => ({ ...ref, label: redactor.text(ref.label) })) } : {}),
   };
 }
 
@@ -613,7 +621,7 @@ export function presentAttachSession(result: {
   run: StageRunRow;
   skippedStageIds: string[];
   labelSync: { synced: true } | { synced: false; error: string };
-}): {
+}, redactor: ReadRedactor): {
   task: TaskDto;
   run: Omit<StageRunDto, "paseoWorkspaceId" | "paseoAgentUrl">;
   skippedStageIds: string[];
@@ -621,9 +629,9 @@ export function presentAttachSession(result: {
 } {
   return {
     task: presentTask(result.task),
-    run: presentStageRun(result.run),
+    run: presentStageRun(result.run, redactor),
     skippedStageIds: result.skippedStageIds,
-    labelSync: result.labelSync,
+    labelSync: redactLabelSync(result.labelSync, redactor),
   };
 }
 
@@ -661,7 +669,7 @@ function parseModelCandidates(raw: string): ModelCandidate[] {
   return candidates;
 }
 
-function parseFallbackHistory(raw: string): ModelSwitchEvent[] {
+function parseFallbackHistory(raw: string, redactor: ReadRedactor): ModelSwitchEvent[] {
   let value: unknown;
   try {
     value = JSON.parse(raw);
@@ -680,7 +688,7 @@ function parseFallbackHistory(raw: string): ModelSwitchEvent[] {
     events.push({
       fromProvider: record.fromProvider,
       toProvider: record.toProvider,
-      reason: record.reason,
+      reason: redactor.text(record.reason),
       switchedAt: record.switchedAt,
       mode: record.mode,
       ...(source ? { source } : {}),

@@ -1,3 +1,4 @@
+import type { ErrorKey } from "@shared/errors.js";
 import type { TokenPermission } from "@shared/token-permissions.js";
 import type { DeskAgentActor, FolioActor } from "../../actors.js";
 import { httpError } from "../../errors.js";
@@ -27,12 +28,19 @@ export {
   requireTokenPermissions,
 };
 
-export type RoutePermissionPolicy =
+type ClientRoutePermissionPolicy =
   | { kind: "self_introspect" }
   | { kind: "mcp" }
   | { kind: "forbidden" }
   | { kind: "all"; permissions: readonly TokenPermission[] }
   | { kind: "any"; permissions: readonly TokenPermission[] };
+
+type RunRoutePermissionPolicy =
+  | { kind: "allow" }
+  | { kind: "handler" }
+  | { kind: "deny"; code: string; errorKey: ErrorKey };
+
+type RoutePermissionPolicy = { client: ClientRoutePermissionPolicy; run: RunRoutePermissionPolicy };
 
 export type McpToolPermissionPolicy =
   | { kind: "all"; permissions: readonly TokenPermission[] }
@@ -48,152 +56,159 @@ const any = (...permissions: TokenPermission[]): { kind: "any"; permissions: rea
   permissions,
 });
 
-/**
- * Single authoritative default-deny permission policy table for all 107 Agent HTTP routes.
- * Any route under /api/agent/v1/* absent from this table is denied by default.
- */
+const RUN_ALLOW = { kind: "allow" } as const;
+const RUN_HANDLER = { kind: "handler" } as const;
+const runDeny = (code: string, errorKey: ErrorKey): RunRoutePermissionPolicy => ({ kind: "deny", code, errorKey });
+const RUN_ADMIN_REQUIRED = runDeny("admin_required", "agent.admin_only");
+const RUN_ADMIN_ONLY = runDeny("forbidden", "agent.admin_only");
+const RUN_WATCH_FORBIDDEN = runDeny("forbidden", "agent.tool_forbidden");
+const RUN_EVENTS_FORBIDDEN = runDeny("forbidden", "agent.stage_token_events");
+
+/** Entry policy for every mounted Agent HTTP route. Handler admission is not business authorization. */
 export const AGENT_ROUTE_POLICIES: Readonly<Record<string, RoutePermissionPolicy>> = {
   // Self introspection & MCP transport
-  "GET /api/agent/v1/token": { kind: "self_introspect" },
-  "POST /api/agent/v1/mcp": { kind: "mcp" },
+  "GET /api/agent/v1/token": { client: { kind: "self_introspect" }, run: RUN_ADMIN_ONLY },
+  "POST /api/agent/v1/mcp": { client: { kind: "mcp" }, run: RUN_ALLOW },
 
   // Unconditionally forbidden for client tokens (route handlers emit their domain 403)
-  "DELETE /api/agent/v1/tasks/:id/comments/:commentId": { kind: "forbidden" },
-  "POST /api/agent/v1/tasks/:id/done": { kind: "forbidden" },
-  "POST /api/agent/v1/tasks/:id/reject": { kind: "forbidden" },
+  "DELETE /api/agent/v1/tasks/:id/comments/:commentId": { client: { kind: "forbidden" }, run: RUN_HANDLER },
+  "POST /api/agent/v1/tasks/:id/done": { client: { kind: "forbidden" }, run: runDeny("human_accept_required", "agent.no_done_route") },
+  "POST /api/agent/v1/tasks/:id/reject": { client: { kind: "forbidden" }, run: RUN_ALLOW },
 
-  // Ordinary session task subscriptions & handoff (unified desk_ fine-grained permission)
-  "GET /api/agent/v1/session-watches": all("session_watches:write"),
-  "POST /api/agent/v1/session-watches": all("session_watches:write"),
-  "DELETE /api/agent/v1/session-watches/:taskId": all("session_watches:write"),
-  "POST /api/agent/v1/session-watch-handoff/watches": all("session_watches:write"),
-  "POST /api/agent/v1/session-watch-handoff/migrations": all("session_watches:write"),
-  "GET /api/agent/v1/session-watch-handoff/receipts/:handoffId": all("session_watches:write"),
-  "POST /api/agent/v1/session-watch-handoff/watches/:taskId/cancel": all("session_watches:write"),
-  "POST /api/agent/v1/session-watch-handoff/invalidate": all("session_watches:write"),
+  // Ordinary session task subscriptions & handoff
+  "GET /api/agent/v1/session-watches": { client: all("session_watches:write"), run: RUN_WATCH_FORBIDDEN },
+  "POST /api/agent/v1/session-watches": { client: all("session_watches:write"), run: RUN_WATCH_FORBIDDEN },
+  "DELETE /api/agent/v1/session-watches/:taskId": { client: all("session_watches:write"), run: RUN_WATCH_FORBIDDEN },
+  "POST /api/agent/v1/session-watch-handoff/watches": { client: all("session_watches:write"), run: RUN_WATCH_FORBIDDEN },
+  "POST /api/agent/v1/session-watch-handoff/migrations": { client: all("session_watches:write"), run: RUN_WATCH_FORBIDDEN },
+  "GET /api/agent/v1/session-watch-handoff/receipts/:handoffId": { client: all("session_watches:write"), run: RUN_WATCH_FORBIDDEN },
+  "POST /api/agent/v1/session-watch-handoff/watches/:taskId/cancel": { client: all("session_watches:write"), run: RUN_WATCH_FORBIDDEN },
+  "POST /api/agent/v1/session-watch-handoff/invalidate": { client: all("session_watches:write"), run: RUN_WATCH_FORBIDDEN },
 
   // 1. Tasks & Collaboration
-  "GET /api/agent/v1/inbox": all("tasks:read"),
-  "GET /api/agent/v1/insights": all("tasks:read"),
-  "GET /api/agent/v1/task-events": all("tasks:read"),
-  "GET /api/agent/v1/task-events/stream": all("tasks:read"),
-  "GET /api/agent/v1/tasks": all("tasks:read"),
-  "GET /api/agent/v1/tasks/:id": all("tasks:read"),
-  "GET /api/agent/v1/tasks/:id/attachments/:attId": all("tasks:read"),
-  "GET /api/agent/v1/tasks/:id/briefs": all("tasks:read"),
-  "GET /api/agent/v1/tasks/:id/briefs/:briefId": all("tasks:read"),
-  "GET /api/agent/v1/tasks/:id/comments": all("tasks:read"),
-  "GET /api/agent/v1/tasks/:id/comments/:commentId": all("tasks:read"),
-  "GET /api/agent/v1/tasks/:id/context": all("tasks:read"),
-  "GET /api/agent/v1/tasks/:id/evidences": all("tasks:read"),
-  "GET /api/agent/v1/tasks/:id/linked/:linkedTaskId": all("tasks:read"),
-  "GET /api/agent/v1/tasks/:id/linked/:linkedTaskId/attachments/:attId": all("tasks:read"),
-  "GET /api/agent/v1/tasks/:id/runs": all("tasks:read"),
-  "GET /api/agent/v1/tasks/:id/runs/:runId": all("tasks:read"),
+  "GET /api/agent/v1/inbox": { client: all("tasks:read"), run: RUN_ADMIN_REQUIRED },
+  "GET /api/agent/v1/insights": { client: all("tasks:read"), run: RUN_ADMIN_ONLY },
+  "GET /api/agent/v1/task-events": { client: all("tasks:read"), run: RUN_EVENTS_FORBIDDEN },
+  "GET /api/agent/v1/task-events/stream": { client: all("tasks:read"), run: RUN_EVENTS_FORBIDDEN },
+  "GET /api/agent/v1/tasks": { client: all("tasks:read"), run: RUN_ALLOW },
+  "GET /api/agent/v1/tasks/:id": { client: all("tasks:read"), run: RUN_ALLOW },
+  "GET /api/agent/v1/tasks/:id/attachments/:attId": { client: all("tasks:read"), run: RUN_ALLOW },
+  "GET /api/agent/v1/tasks/:id/briefs": { client: all("tasks:read"), run: RUN_ALLOW },
+  "GET /api/agent/v1/tasks/:id/briefs/:briefId": { client: all("tasks:read"), run: RUN_ALLOW },
+  "GET /api/agent/v1/tasks/:id/comments": { client: all("tasks:read"), run: RUN_ALLOW },
+  "GET /api/agent/v1/tasks/:id/comments/:commentId": { client: all("tasks:read"), run: RUN_ALLOW },
+  "GET /api/agent/v1/tasks/:id/context": { client: all("tasks:read"), run: RUN_ALLOW },
+  "GET /api/agent/v1/tasks/:id/evidences": { client: all("tasks:read"), run: RUN_ALLOW },
+  "GET /api/agent/v1/tasks/:id/linked/:linkedTaskId": { client: all("tasks:read"), run: RUN_ALLOW },
+  "GET /api/agent/v1/tasks/:id/linked/:linkedTaskId/attachments/:attId": { client: all("tasks:read"), run: RUN_ALLOW },
+  "GET /api/agent/v1/tasks/:id/runs": { client: all("tasks:read"), run: RUN_ALLOW },
+  "GET /api/agent/v1/tasks/:id/runs/:runId": { client: all("tasks:read"), run: RUN_ALLOW },
 
-  "POST /api/agent/v1/tasks": all("tasks:write"),
-  "PATCH /api/agent/v1/tasks/:id": all("tasks:write"),
-  "POST /api/agent/v1/tasks/:id/comments": all("tasks:write"),
-  "PATCH /api/agent/v1/tasks/:id/comments/:commentId": all("tasks:write"),
-  "POST /api/agent/v1/tasks/:id/attachments": all("tasks:write"),
-  "POST /api/agent/v1/tasks/:id/artifacts": all("tasks:write"),
-  "POST /api/agent/v1/tasks/:id/evidences": all("tasks:write"),
-  "POST /api/agent/v1/tasks/:id/briefs": all("tasks:write"),
-  "POST /api/agent/v1/tasks/:id/links": all("tasks:write"),
-  "PATCH /api/agent/v1/tasks/:id/links/:linkId": all("tasks:write"),
-  "DELETE /api/agent/v1/tasks/:id/links/:linkId": all("tasks:write"),
-  "POST /api/agent/v1/tasks/:id/child-tasks": all("tasks:write"),
-  "POST /api/agent/v1/tasks/:id/progress": all("tasks:write"),
-  "POST /api/agent/v1/tasks/:id/submit": all("tasks:write"),
+  "POST /api/agent/v1/tasks": { client: all("tasks:write"), run: RUN_ADMIN_REQUIRED },
+  "PATCH /api/agent/v1/tasks/:id": { client: all("tasks:write"), run: RUN_ALLOW },
+  "POST /api/agent/v1/tasks/:id/comments": { client: all("tasks:write"), run: RUN_ALLOW },
+  "PATCH /api/agent/v1/tasks/:id/comments/:commentId": { client: all("tasks:write"), run: RUN_ALLOW },
+  "POST /api/agent/v1/tasks/:id/attachments": { client: all("tasks:write"), run: RUN_ALLOW },
+  "POST /api/agent/v1/tasks/:id/artifacts": { client: all("tasks:write"), run: RUN_ALLOW },
+  "POST /api/agent/v1/tasks/:id/evidences": { client: all("tasks:write"), run: RUN_ALLOW },
+  "POST /api/agent/v1/tasks/:id/briefs": { client: all("tasks:write"), run: RUN_ALLOW },
+  "POST /api/agent/v1/tasks/:id/links": { client: all("tasks:write"), run: RUN_ADMIN_REQUIRED },
+  "PATCH /api/agent/v1/tasks/:id/links/:linkId": { client: all("tasks:write"), run: RUN_ADMIN_REQUIRED },
+  "DELETE /api/agent/v1/tasks/:id/links/:linkId": { client: all("tasks:write"), run: RUN_ADMIN_REQUIRED },
+  "POST /api/agent/v1/tasks/:id/child-tasks": { client: all("tasks:write"), run: RUN_ALLOW },
+  "POST /api/agent/v1/tasks/:id/progress": { client: all("tasks:write"), run: RUN_ALLOW },
+  "POST /api/agent/v1/tasks/:id/submit": { client: all("tasks:write"), run: RUN_ALLOW },
 
-  "DELETE /api/agent/v1/tasks/:id": all("tasks:delete"),
+  "DELETE /api/agent/v1/tasks/:id": { client: all("tasks:delete"), run: RUN_ADMIN_REQUIRED },
 
   // 2. Workflow Execution & Control
-  "POST /api/agent/v1/tasks/:id/start": all("workflow:write"),
-  "POST /api/agent/v1/tasks/:id/attach-session": all("workflow:write"),
-  "POST /api/agent/v1/tasks/:id/deliver": any("workflow:write", "workflow:approve_human"),
-  "POST /api/agent/v1/tasks/:id/stages/:stageId/approve": any("workflow:write", "workflow:approve_human"),
-  "POST /api/agent/v1/tasks/:id/stages/:stageId/reject": all("workflow:write"),
-  "POST /api/agent/v1/tasks/:id/reject-count/reset": all("workflow:write"),
-  "POST /api/agent/v1/tasks/:id/workflow/patch": all("workflow:write"),
-  "POST /api/agent/v1/tasks/:id/template-migration": all("workflow:write"),
-  "POST /api/agent/v1/tasks/:id/stage-wait": all("workflow:write"),
-  "POST /api/agent/v1/tasks/:id/stage-wait/cancel": all("workflow:write"),
-  "POST /api/agent/v1/tasks/:id/dispatch": all("workflow:write"),
-  "POST /api/agent/v1/tasks/:id/close": all("workflow:write"),
-  "POST /api/agent/v1/tasks/:id/setup-proposal": all("workflow:write"),
-  "POST /api/agent/v1/setup-task": all("tasks:write", "workflow:write"),
+  "POST /api/agent/v1/tasks/:id/start": { client: all("workflow:write"), run: RUN_ADMIN_ONLY },
+  "POST /api/agent/v1/tasks/:id/attach-session": { client: all("workflow:write"), run: RUN_ADMIN_REQUIRED },
+  "POST /api/agent/v1/tasks/:id/deliver": { client: any("workflow:write", "workflow:approve_human"), run: RUN_ALLOW },
+  "POST /api/agent/v1/tasks/:id/stages/:stageId/approve": { client: any("workflow:write", "workflow:approve_human"), run: RUN_ADMIN_REQUIRED },
+  "POST /api/agent/v1/tasks/:id/stages/:stageId/reject": { client: all("workflow:write"), run: RUN_ADMIN_REQUIRED },
+  "POST /api/agent/v1/tasks/:id/reject-count/reset": { client: all("workflow:write"), run: RUN_ADMIN_REQUIRED },
+  "POST /api/agent/v1/tasks/:id/workflow/patch": { client: all("workflow:write"), run: RUN_ALLOW },
+  "POST /api/agent/v1/tasks/:id/template-migration": { client: all("workflow:write"), run: RUN_ADMIN_ONLY },
+  "POST /api/agent/v1/tasks/:id/stage-wait": { client: all("workflow:write"), run: RUN_ALLOW },
+  "POST /api/agent/v1/tasks/:id/stage-wait/cancel": { client: all("workflow:write"), run: RUN_ADMIN_REQUIRED },
+  "POST /api/agent/v1/tasks/:id/dispatch": { client: all("workflow:write"), run: RUN_ALLOW },
+  "POST /api/agent/v1/tasks/:id/close": { client: all("workflow:write"), run: RUN_ADMIN_ONLY },
+  "POST /api/agent/v1/tasks/:id/setup-proposal": { client: all("workflow:write"), run: RUN_ALLOW },
+  "POST /api/agent/v1/setup-task": { client: all("tasks:write", "workflow:write"), run: RUN_ADMIN_REQUIRED },
 
   // 3. Human Approvals & Final Acceptance
-  "POST /api/agent/v1/tasks/:id/briefs/:briefId/decide": all("briefs:decide"),
-  "PATCH /api/agent/v1/tasks/:id/briefs/:briefId/annotations/:annId": all("briefs:decide"),
-  "POST /api/agent/v1/tasks/:id/accept": all("tasks:accept"),
-  "POST /api/agent/v1/tasks/:id/reject-unstaged": all("tasks:accept"),
+  "POST /api/agent/v1/tasks/:id/briefs/:briefId/decide": { client: all("briefs:decide"), run: runDeny("forbidden", "review_brief.decide_forbidden") },
+  "PATCH /api/agent/v1/tasks/:id/briefs/:briefId/annotations/:annId": { client: all("briefs:decide"), run: runDeny("forbidden", "review_brief.annotation_update_forbidden") },
+  "POST /api/agent/v1/tasks/:id/accept": { client: all("tasks:accept"), run: runDeny("human_accept_required", "review_brief.admin_accept_run_forbidden") },
+  "POST /api/agent/v1/tasks/:id/reject-unstaged": { client: all("tasks:accept"), run: runDeny("forbidden", "review_brief.admin_reject_unstaged_run_forbidden") },
 
   // 4. External Events
-  "GET /api/agent/v1/event-sources": all("events:read"),
-  "GET /api/agent/v1/events": all("events:read"),
-  "POST /api/agent/v1/events/dry-run": all("events:read"),
-  "POST /api/agent/v1/events/ingest": all("events:ingest"),
-  "POST /api/agent/v1/event-sources": all("config:write"),
-  "PATCH /api/agent/v1/event-sources/:id": all("config:write"),
-  "DELETE /api/agent/v1/event-sources/:id": all("config:write"),
+  "GET /api/agent/v1/event-sources": { client: all("events:read"), run: RUN_ADMIN_REQUIRED },
+  "GET /api/agent/v1/events": { client: all("events:read"), run: RUN_ADMIN_REQUIRED },
+  "POST /api/agent/v1/events/dry-run": { client: all("events:read"), run: runDeny("forbidden", "event.stage_token_dry_run") },
+  "POST /api/agent/v1/events/ingest": { client: all("events:ingest"), run: RUN_ADMIN_REQUIRED },
+  "POST /api/agent/v1/event-sources": { client: all("config:write"), run: RUN_ADMIN_REQUIRED },
+  "PATCH /api/agent/v1/event-sources/:id": { client: all("config:write"), run: RUN_ADMIN_REQUIRED },
+  "DELETE /api/agent/v1/event-sources/:id": { client: all("config:write"), run: RUN_ADMIN_REQUIRED },
 
   // 5. Site Configuration & Privileged Observation
-  "GET /api/agent/v1/projects": all("config:read"),
-  "GET /api/agent/v1/templates": all("config:read"),
-  "GET /api/agent/v1/templates/:id": all("config:read"),
-  "GET /api/agent/v1/templates/:id/audits": all("config:read"),
-  "GET /api/agent/v1/roles": all("config:read"),
-  "GET /api/agent/v1/roles/:id": all("config:read"),
-  "GET /api/agent/v1/prompt-templates": all("config:read"),
-  "GET /api/agent/v1/prompt-templates/:id": all("config:read"),
-  "GET /api/agent/v1/task-types": all("config:read"),
-  "GET /api/agent/v1/connections": all("config:read"),
-  "GET /api/agent/v1/connections/:id/catalog": all("config:read"),
-  "GET /api/agent/v1/schedules": all("config:read"),
-  "GET /api/agent/v1/settings/scheduling": all("config:read"),
-  "GET /api/agent/v1/settings/timeout": all("config:read"),
-  "GET /api/agent/v1/settings/dispatch": all("config:read"),
-  "GET /api/agent/v1/model-switch/config": all("config:read"),
-  "GET /api/agent/v1/model-switch/cooldowns": all("config:read"),
-  "GET /api/agent/v1/model-switch/events": all("config:read"),
-  "POST /api/agent/v1/model-switch/test": all("config:read"),
+  "GET /api/agent/v1/projects": { client: all("config:read"), run: RUN_ADMIN_REQUIRED },
+  "GET /api/agent/v1/templates": { client: all("config:read"), run: RUN_ADMIN_REQUIRED },
+  "GET /api/agent/v1/templates/:id": { client: all("config:read"), run: RUN_ADMIN_ONLY },
+  "GET /api/agent/v1/templates/:id/audits": { client: all("config:read"), run: RUN_ADMIN_ONLY },
+  "GET /api/agent/v1/roles": { client: all("config:read"), run: RUN_ADMIN_ONLY },
+  "GET /api/agent/v1/roles/:id": { client: all("config:read"), run: RUN_ADMIN_ONLY },
+  "GET /api/agent/v1/task-types": { client: all("config:read"), run: RUN_ALLOW },
+  "GET /api/agent/v1/connections": { client: all("config:read"), run: RUN_ADMIN_REQUIRED },
+  "GET /api/agent/v1/connections/:id/catalog": { client: all("config:read"), run: RUN_ADMIN_REQUIRED },
+  "GET /api/agent/v1/schedules": { client: all("config:read"), run: RUN_ADMIN_REQUIRED },
+  "GET /api/agent/v1/settings/scheduling": { client: all("config:read"), run: RUN_ADMIN_ONLY },
+  "GET /api/agent/v1/settings/timeout": { client: all("config:read"), run: RUN_ADMIN_REQUIRED },
+  "GET /api/agent/v1/settings/dispatch": { client: all("config:read"), run: RUN_ADMIN_REQUIRED },
+  "GET /api/agent/v1/model-switch/config": { client: all("config:read"), run: RUN_ADMIN_REQUIRED },
+  "GET /api/agent/v1/model-switch/cooldowns": { client: all("config:read"), run: RUN_ADMIN_REQUIRED },
+  "GET /api/agent/v1/model-switch/events": { client: all("config:read"), run: RUN_ADMIN_REQUIRED },
+  "POST /api/agent/v1/model-switch/test": { client: all("config:read"), run: RUN_ADMIN_REQUIRED },
 
   // Cross-module read combinations
-  "GET /api/agent/v1/tasks/:id/template-migration/preview": all("tasks:read", "config:read"),
-  "GET /api/agent/v1/tasks/:id/dispatch/context": all("tasks:read", "config:read"),
-  "GET /api/agent/v1/tasks/:id/setup-proposal/context": all("tasks:read", "config:read"),
-  "GET /api/agent/v1/roles/:id/references": all("tasks:read", "config:read"),
-  "GET /api/agent/v1/prompt-templates/:id/references": all("tasks:read", "config:read"),
-  "GET /api/agent/v1/templates/:id/references": all("tasks:read", "config:read"),
+  "GET /api/agent/v1/tasks/:id/template-migration/preview": { client: all("tasks:read", "config:read"), run: RUN_ADMIN_ONLY },
+  "GET /api/agent/v1/tasks/:id/dispatch/context": { client: all("tasks:read", "config:read"), run: RUN_ALLOW },
+  "GET /api/agent/v1/tasks/:id/setup-proposal/context": { client: all("tasks:read", "config:read"), run: RUN_ALLOW },
+  "GET /api/agent/v1/roles/:id/references": { client: all("tasks:read", "config:read"), run: RUN_ADMIN_ONLY },
+  "GET /api/agent/v1/templates/:id/references": { client: all("tasks:read", "config:read"), run: RUN_ADMIN_ONLY },
 
   // Site configuration writes (G7 cascading delete requires tasks:delete)
-  "POST /api/agent/v1/projects": all("config:write"),
-  "PATCH /api/agent/v1/projects/:id": all("config:write"),
-  "DELETE /api/agent/v1/projects/:id": all("config:write", "tasks:delete"),
-  "POST /api/agent/v1/templates": all("config:write"),
-  "POST /api/agent/v1/templates/seed-defaults": all("config:write"),
-  "PATCH /api/agent/v1/templates/:id": all("config:write"),
-  "DELETE /api/agent/v1/templates/:id": all("config:write"),
-  "POST /api/agent/v1/roles": all("config:write"),
-  "PATCH /api/agent/v1/roles/:id": all("config:write"),
-  "DELETE /api/agent/v1/roles/:id": all("config:write"),
-  "POST /api/agent/v1/prompt-templates": all("config:write"),
-  "PATCH /api/agent/v1/prompt-templates/:id": all("config:write"),
-  "DELETE /api/agent/v1/prompt-templates/:id": all("config:write"),
-  "POST /api/agent/v1/task-types": all("config:write"),
-  "PATCH /api/agent/v1/task-types/:id": all("config:write"),
-  "PATCH /api/agent/v1/settings/scheduling": all("config:write"),
-  "PATCH /api/agent/v1/settings/timeout": all("config:write"),
-  "PATCH /api/agent/v1/settings/dispatch": all("config:write"),
-  "PUT /api/agent/v1/model-switch/config": all("config:write"),
-  "POST /api/agent/v1/model-switch/config/reset-builtins": all("config:write"),
-  "DELETE /api/agent/v1/model-switch/cooldowns": all("config:write"),
+  "POST /api/agent/v1/projects": { client: all("config:write"), run: RUN_ADMIN_REQUIRED },
+  "PATCH /api/agent/v1/projects/:id": { client: all("config:write"), run: RUN_ADMIN_REQUIRED },
+  "DELETE /api/agent/v1/projects/:id": { client: all("config:write", "tasks:delete"), run: RUN_ADMIN_REQUIRED },
+  "POST /api/agent/v1/templates": { client: all("config:write"), run: RUN_ADMIN_REQUIRED },
+  "POST /api/agent/v1/templates/seed-defaults": { client: all("config:write"), run: RUN_ADMIN_REQUIRED },
+  "PATCH /api/agent/v1/templates/:id": { client: all("config:write"), run: RUN_ADMIN_REQUIRED },
+  "DELETE /api/agent/v1/templates/:id": { client: all("config:write"), run: RUN_ADMIN_ONLY },
+  "POST /api/agent/v1/roles": { client: all("config:write"), run: RUN_ADMIN_ONLY },
+  "PATCH /api/agent/v1/roles/:id": { client: all("config:write"), run: RUN_ADMIN_ONLY },
+  "DELETE /api/agent/v1/roles/:id": { client: all("config:write"), run: RUN_ADMIN_ONLY },
+  "POST /api/agent/v1/task-types": { client: all("config:write"), run: RUN_ADMIN_REQUIRED },
+  "PATCH /api/agent/v1/task-types/:id": { client: all("config:write"), run: RUN_ADMIN_REQUIRED },
+  "PATCH /api/agent/v1/settings/scheduling": { client: all("config:write"), run: RUN_ADMIN_ONLY },
+  "PATCH /api/agent/v1/settings/timeout": { client: all("config:write"), run: RUN_ADMIN_REQUIRED },
+  "PATCH /api/agent/v1/settings/dispatch": { client: all("config:write"), run: RUN_ADMIN_REQUIRED },
+  "PUT /api/agent/v1/model-switch/config": { client: all("config:write"), run: RUN_ADMIN_REQUIRED },
+  "POST /api/agent/v1/model-switch/config/reset-builtins": { client: all("config:write"), run: RUN_ADMIN_REQUIRED },
+  "DELETE /api/agent/v1/model-switch/cooldowns": { client: all("config:write"), run: RUN_ADMIN_REQUIRED },
+
+  // Reusable prompt templates
+  "GET /api/agent/v1/prompt-templates": { client: all("config:read"), run: RUN_ADMIN_ONLY },
+  "GET /api/agent/v1/prompt-templates/:id": { client: all("config:read"), run: RUN_ADMIN_ONLY },
+  "GET /api/agent/v1/prompt-templates/:id/references": { client: all("tasks:read", "config:read"), run: RUN_ADMIN_ONLY },
+  "POST /api/agent/v1/prompt-templates": { client: all("config:write"), run: RUN_ADMIN_ONLY },
+  "PATCH /api/agent/v1/prompt-templates/:id": { client: all("config:write"), run: RUN_ADMIN_ONLY },
+  "DELETE /api/agent/v1/prompt-templates/:id": { client: all("config:write"), run: RUN_ADMIN_ONLY },
 
   // Privileged cross-host setup history (G10)
-  "POST /api/agent/v1/tasks/:id/setup-proposal/history/sessions": all("tasks:read", "config:read", "setup_history:read"),
-  "POST /api/agent/v1/tasks/:id/setup-proposal/history/session": all("tasks:read", "config:read", "setup_history:read"),
+  "POST /api/agent/v1/tasks/:id/setup-proposal/history/sessions": { client: all("tasks:read", "config:read", "setup_history:read"), run: RUN_ALLOW },
+  "POST /api/agent/v1/tasks/:id/setup-proposal/history/session": { client: all("tasks:read", "config:read", "setup_history:read"), run: RUN_ALLOW },
 };
 
 /**
@@ -289,20 +304,26 @@ export const AGENT_MCP_TOOL_POLICIES: Readonly<Record<string, McpToolPermissionP
 };
 
 export function assertAgentRouteAuthorized(actor: FolioActor, method: string, matchedPath: string): void {
-  if (actor.kind !== "agent") return;
   const key = `${method.toUpperCase()} ${matchedPath}`;
   const policy = AGENT_ROUTE_POLICIES[key];
   if (!policy) {
+    if (actor.kind === "run") throw httpError(403, "forbidden", "agent.admin_only");
     throw httpError(403, "insufficient_permission", "agent.insufficient_permission", {
       permissions: "admin",
     });
   }
-  if (policy.kind === "self_introspect" || policy.kind === "mcp" || policy.kind === "forbidden") return;
-  if (policy.kind === "all") {
-    requireTokenPermissions(actor, ...policy.permissions);
+  if (actor.kind === "run") {
+    if (policy.run.kind === "deny") throw httpError(403, policy.run.code, policy.run.errorKey);
     return;
   }
-  requireAnyTokenPermission(actor, ...policy.permissions);
+  const { client } = policy;
+  if (client.kind === "all") requireTokenPermissions(actor, ...client.permissions);
+  if (client.kind === "any") requireAnyTokenPermission(actor, ...client.permissions);
+}
+
+export function requireClientActor(actor: FolioActor | undefined): DeskAgentActor {
+  if (actor?.kind !== "agent") throw httpError(403, "forbidden", "agent.admin_only");
+  return actor;
 }
 
 export function canListMcpTool(actor: DeskAgentActor, toolName: string): boolean {

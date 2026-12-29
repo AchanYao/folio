@@ -13,14 +13,10 @@ import {
   rejectLimitPromptOf,
   templateNeedsCatalogConnection,
 } from "./domain/templates/stages.js";
-import {
-  type TemplateAuditOrigin,
-  type TemplateAuditSide,
-  type TemplateChangeAudit,
-} from "./admin-audit.js";
+import type { TemplateAuditOrigin } from "./admin-audit.js";
 import type { AdminAuditActor } from "./store/audit.js";
 import type { FolioStore } from "./store/index.js";
-import type { WorkflowTemplateRow } from "./store/templates.js";
+import type { TemplateAuditSide, TemplateChangeAudit, WorkflowTemplateRow } from "./store/templates.js";
 import { rejectRetiredResourceFields } from "./domain/resource-pools/settings.js";
 import { bindPortableStages } from "./template-stage-bind.js";
 

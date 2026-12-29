@@ -13,7 +13,7 @@ import { TimeoutSettingsSection } from "@/features/settings/timeout-settings";
 import { ApiError, api } from "@/lib/api";
 import { isFreeSessionSettings, type FreeSessionSettings } from "@/lib/free-session-settings";
 import { useLanguage, useTranslator } from "@/lib/language";
-import { display, message, type MessageKey } from "@/lib/messages";
+import { display, message, type DisplayText, type MessageKey } from "@/lib/messages";
 import { displayNameIssue as classifyDisplayName } from "@shared/human-identity";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project";
 import type { ProjectDto } from "@shared/dto/task";
@@ -52,7 +52,7 @@ export function Settings({ meta, humanName, projects, connections = [], template
   const stayId = useId();
   const nextId = useId();
   const [name, setName] = useState(humanName);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<DisplayText | null>(null);
   const [afterAction, setAfterAction] = useState<InboxAfterAction>(readInboxAfterAction);
   const op = usePending();
   const freeSessionId = useId();
@@ -62,7 +62,7 @@ export function Settings({ meta, humanName, projects, connections = [], template
   const freeOp = usePending();
   const [freeConfig, setFreeConfig] = useState<FreeSessionSettings | null>(null);
   const [showOnBoard, setShowOnBoard] = useState(false);
-  const [freeError, setFreeError] = useState<string | null>(null);
+  const [freeError, setFreeError] = useState<DisplayText | null>(null);
   const [taskTypesVersion, setTaskTypesVersion] = useState(0);
 
   useEffect(() => {
@@ -86,7 +86,7 @@ export function Settings({ meta, humanName, projects, connections = [], template
     api.request<unknown>("/api/settings/free-sessions").then((next) => {
       if (stop) return;
       if (!isFreeSessionSettings(next)) {
-        setFreeError(t("requestFailed"));
+        setFreeError(message("requestFailed"));
         return;
       }
       setFreeConfig(next);
@@ -97,10 +97,10 @@ export function Settings({ meta, humanName, projects, connections = [], template
         onExpired();
         return;
       }
-      setFreeError(err instanceof ApiError ? display(err.displayText, language) : t("requestFailed"));
+      setFreeError(err instanceof ApiError ? err.displayText : message("requestFailed"));
     });
     return () => { stop = true; };
-  }, [language, onExpired, t]);
+  }, [onExpired]);
 
   function chooseAfterAction(value: InboxAfterAction) {
     setAfterAction(value);
@@ -111,7 +111,7 @@ export function Settings({ meta, humanName, projects, connections = [], template
     event.preventDefault();
     const issue = displayNameIssue(name);
     if (issue) {
-      setError(t(issue));
+      setError(message(issue));
       return;
     }
     if (!op.begin()) return;
@@ -129,7 +129,7 @@ export function Settings({ meta, humanName, projects, connections = [], template
         onExpired();
         return;
       }
-      setError(err instanceof ApiError ? display(err.displayText, language) : t("requestFailed"));
+      setError(err instanceof ApiError ? err.displayText : message("requestFailed"));
     } finally {
       op.end();
     }
@@ -152,7 +152,7 @@ export function Settings({ meta, humanName, projects, connections = [], template
         body: JSON.stringify({ showOnBoard, version: freeConfig.version }),
       });
       if (!isFreeSessionSettings(saved)) {
-        setFreeError(t("requestFailed"));
+        setFreeError(message("requestFailed"));
         return;
       }
       setFreeConfig(saved);
@@ -164,7 +164,7 @@ export function Settings({ meta, humanName, projects, connections = [], template
         onExpired();
         return;
       }
-      setFreeError(err instanceof ApiError ? display(err.displayText, language) : t("requestFailed"));
+      setFreeError(err instanceof ApiError ? err.displayText : message("requestFailed"));
       if (err instanceof ApiError && err.status === 409) {
         try { await reloadFreeSession(); } catch { /* the conflict text already asks for a refresh */ }
       }
@@ -212,7 +212,7 @@ export function Settings({ meta, humanName, projects, connections = [], template
                   {op.pending ? t("saving") : t("save")}
                 </Button>
               </div>
-              {error ? <span id={errorId} className="field-error" role="alert">{error}</span> : null}
+              {error ? <span id={errorId} className="field-error" role="alert">{display(error, language)}</span> : null}
             </div>
           </div>
         </form>
@@ -273,7 +273,7 @@ export function Settings({ meta, humanName, projects, connections = [], template
                     {freeOp.pending ? t("saving") : t("save")}
                   </Button>
                 </div>
-                {freeError ? <span id={showFreeErrorId} className="field-error" role="alert">{freeError}</span> : null}
+                {freeError ? <span id={showFreeErrorId} className="field-error" role="alert">{display(freeError, language)}</span> : null}
               </div>
             </div>
           </form>

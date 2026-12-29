@@ -21,8 +21,8 @@ import { Dialog } from "@/components/ui/dialog";
 import { Disclosure } from "@/components/ui/disclosure";
 import { Field } from "@/components/ui/field";
 import { Select } from "@/components/ui/select";
-import { useTranslator } from "@/lib/language";
-import type { MessageKey } from "@/lib/messages";
+import { useLanguage, useTranslator } from "@/lib/language";
+import { display, message, type DisplayText, type MessageKey } from "@/lib/messages";
 
 export type ResourcePoolDraftPayload = Omit<ResourcePoolDto, "id"> & { id?: string };
 
@@ -77,7 +77,7 @@ export function ResourcePoolDialog({
   projects: ProjectDto[];
   templates: WorkflowTemplateDto[];
   busy: boolean;
-  serverError: string | null;
+  serverError: DisplayText | null;
   autoConfirm?: ResourcePoolAutoConfirm | null;
   onClearServerError: () => void;
   onOpenChange: (open: boolean) => void;
@@ -87,6 +87,7 @@ export function ResourcePoolDialog({
   onCancelAutoConfirm?: () => void;
 }) {
   const t = useTranslator();
+  const language = useLanguage();
   const isEdit = Boolean(pool);
 
   const [name, setName] = useState("");
@@ -95,7 +96,7 @@ export function ResourcePoolDialog({
   const [capacity, setCapacity] = useState("6");
   const [release, setRelease] = useState<ResourcePoolRelease>("run");
   const [partitions, setPartitions] = useState<Record<string, string>>({});
-  const [localError, setLocalError] = useState<string | null>(null);
+  const [localError, setLocalError] = useState<DisplayText | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const defaultConnIdRef = useRef(connections[0]?.id ?? "");
@@ -173,16 +174,16 @@ export function ResourcePoolDialog({
 
     const trimmedName = name.trim();
     if (trimmedName.length < POOL_NAME_MIN || trimmedName.length > POOL_NAME_MAX || poolNameHasControlChars(trimmedName)) {
-      setLocalError(t("resourcePoolValidationName"));
+      setLocalError(message("resourcePoolValidationName"));
       return;
     }
     if (needsTarget && !targetId.trim()) {
-      setLocalError(t("resourcePoolValidationTarget"));
+      setLocalError(message("resourcePoolValidationTarget"));
       return;
     }
     const parsedCapacity = parseWhole(capacity);
     if (parsedCapacity === null || parsedCapacity < minCapacity || parsedCapacity > POOL_CAPACITY_MAX) {
-      setLocalError(t("resourcePoolValidationCapacity", minCapacity, POOL_CAPACITY_MAX));
+      setLocalError(message("resourcePoolValidationCapacity", minCapacity, POOL_CAPACITY_MAX));
       return;
     }
 
@@ -194,7 +195,7 @@ export function ResourcePoolDialog({
         if (!raw) continue;
         const val = parseWhole(raw);
         if (val === null || val < POOL_CAPACITY_MIN || val > POOL_CAPACITY_MAX) {
-          setLocalError(t("resourcePoolValidationPartition"));
+          setLocalError(message("resourcePoolValidationPartition"));
           return;
         }
         list.push({ projectId: project.id, capacity: val });
@@ -507,7 +508,7 @@ export function ResourcePoolDialog({
 
         {isEdit ? <p className="rp-lock-hint">{t("resourcePoolIdentityLockedHint")}</p> : null}
 
-        {activeError ? <p className="note bad" role="alert">{activeError}</p> : null}
+        {activeError ? <p className="note bad" role="alert">{display(activeError, language)}</p> : null}
 
         {autoConfirm && onConfirmAuto ? (
           <div

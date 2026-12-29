@@ -5,10 +5,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { ProjectDto, TaskDto } from "@shared/dto/task";
 import type { WorkflowTemplateDto } from "@shared/dto/workflow";
-import type { ResourceResumeDto, SchedulingSettingsDto, SlotWaitDto, StageResourceReadoutDto } from "@shared/resource-pools";
+import type { ResourcePoolDto, ResourceResumeDto, SchedulingSettingsDto, SlotWaitDto, StageResourceReadoutDto } from "@shared/resource-pools";
 import { TASK_STATUSES } from "@shared/vocab";
-import { LanguageProvider } from "../client/src/lib/language.js";
+import { LANGUAGE_STORAGE_KEY, LanguageProvider, LanguageSelect } from "../client/src/lib/language.js";
 import { Settings } from "../client/src/views/settings.js";
+import { ResourcePoolDialog } from "../client/src/features/settings/resource-pool-dialog.js";
+import { ResourcePoolsSettingsSection } from "../client/src/features/settings/resource-pools-settings.js";
 import { DecisionPanel } from "../client/src/views/detail/decision-panel.js";
 import { buildDetailView } from "../client/src/views/detail/detail-view.js";
 import type { DetailPayload } from "../client/src/views/detail/types.js";
@@ -23,6 +25,7 @@ afterEach(async () => {
   await act(async () => view?.unmount());
   view = null;
   document.body.replaceChildren();
+  localStorage.removeItem(LANGUAGE_STORAGE_KEY);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -55,8 +58,102 @@ const templates: WorkflowTemplateDto[] = [{
   createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", stages: [],
 }];
 
+const schedulingSnapshot: SchedulingSettingsDto = {
+  schedulingPolicy: "continue_current", version: 2, updatedAt: null, resourcePools: [], poolUsage: [],
+};
+
+function chooseEnglish() {
+  const select = document.querySelector<HTMLSelectElement>(".language-select")!;
+  return act(async () => {
+    select.value = "en";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+
+it("translates the local dialog error above a server error without replacing the open form", async () => {
+  localStorage.setItem(LANGUAGE_STORAGE_KEY, "zh-CN");
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.body.appendChild(document.createElement("div"));
+  const onSubmit = vi.fn(async () => undefined);
+  view = createRoot(host);
+  await act(async () => view?.render(
+    <LanguageProvider>
+      <LanguageSelect />
+      <ResourcePoolDialog open pool={null} connections={connections} projects={projects} templates={templates}
+        busy={false} serverError="Untranslated server error" onClearServerError={() => {}} onOpenChange={() => {}} onSubmit={onSubmit} />
+    </LanguageProvider>,
+  ));
+  const dialog = document.querySelector<HTMLElement>(".resource-pool-dialog")!;
+  const name = dialog.querySelector<HTMLInputElement>('input[name="poolName"]')!;
+  const capacity = dialog.querySelector<HTMLInputElement>('input[name="poolCapacity"]')!;
+  const alert = () => dialog.querySelector("[role='alert']")?.textContent;
+  expect(alert()).toBe("Untranslated server error");
+  await act(async () => {
+    for (const [field, value] of [[name, "Pool draft"], [capacity, "1"]] as const) {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+  });
+  expect(alert()).toMatch(/^容量须为 /);
+  await chooseEnglish();
+  expect(alert()).toMatch(/^Capacity must be an integer from /);
+  expect(document.querySelector(".resource-pool-dialog")).toBe(dialog);
+  expect([name.value, capacity.value]).toEqual(["Pool draft", "1"]);
+  expect(onSubmit).not.toHaveBeenCalled();
+});
+
+async function mountScheduling(respond: (method: string) => Response) {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const requests: Array<{ method: string; body: unknown }> = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url !== "/api/settings/scheduling") throw new Error(`Unexpected scheduling request: ${url}`);
+    const method = init?.method ?? "GET";
+    const body: unknown = init?.body ? JSON.parse(String(init.body)) : null;
+    requests.push({ method, body });
+    return respond(method);
+  }));
+  const onExpired = vi.fn();
+  const host = document.body.appendChild(document.createElement("div"));
+  view = createRoot(host);
+  await act(async () => view?.render(
+    <LanguageProvider>
+      <ResourcePoolsSettingsSection projects={projects} connections={connections} templates={templates} onExpired={onExpired} />
+    </LanguageProvider>,
+  ));
+  const section = host.querySelector("#settings-scheduling")!;
+  const rule = section.querySelector<HTMLSelectElement>('select[name="schedulingPolicy"]')!;
+  const saveRule = rule.form!.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  return { section, rule, saveRule, requests, onExpired };
+}
+
+function chooseSchedulingRule(rule: HTMLSelectElement, value: SchedulingSettingsDto["schedulingPolicy"]) {
+  return act(async () => {
+    rule.value = value;
+    rule.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+
+function mountPoolDialog(pool: ResourcePoolDto | null) {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const onSubmit = vi.fn(async () => undefined);
+  const host = document.body.appendChild(document.createElement("div"));
+  view = createRoot(host);
+  const render = async (serverError: string | null = null) => {
+    await act(async () => view?.render(
+      <LanguageProvider>
+        <ResourcePoolDialog open pool={pool} connections={connections} projects={projects} templates={templates}
+          busy={false} serverError={serverError} onClearServerError={() => {}} onOpenChange={() => {}} onSubmit={onSubmit} />
+      </LanguageProvider>,
+    ));
+    return document.querySelector<HTMLElement>(".resource-pool-dialog")!;
+  };
+  return { render, onSubmit };
+}
+
 describe("Resource Pools UI components", () => {
   it("renders pool usage, per_project partition selector, over-budget banner, and preserves dialog draft on 409 conflict", async () => {
+    localStorage.setItem(LANGUAGE_STORAGE_KEY, "zh-CN");
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     let settings: SchedulingSettingsDto = {
       schedulingPolicy: "continue_current",
@@ -77,11 +174,15 @@ describe("Resource Pools UI components", () => {
     };
     let conflictOnce = true;
     const patches: unknown[] = [];
+    let loads = 0;
 
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       const method = (init?.method ?? "GET").toUpperCase();
-      if (url === "/api/settings/scheduling" && method === "GET") return Response.json(settings);
+      if (url === "/api/settings/scheduling" && method === "GET") {
+        loads += 1;
+        return Response.json(settings);
+      }
       if (url === "/api/settings/scheduling" && method === "PATCH") {
         const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
         patches.push(body);
@@ -112,7 +213,7 @@ describe("Resource Pools UI components", () => {
     document.body.append(host);
     view = createRoot(host);
     await act(async () => {
-      view?.render(createElement(LanguageProvider, null, createElement(Settings, {
+      view?.render(createElement(LanguageProvider, null, createElement(LanguageSelect), createElement(Settings, {
         humanName: "Owner",
         projects,
         connections,
@@ -161,6 +262,13 @@ describe("Resource Pools UI components", () => {
       expect(dialog().textContent).toContain("已刷新最新版本");
     });
     expect(dialog().querySelector<HTMLInputElement>('input[name="poolName"]')?.value).toBe("云端显卡");
+    expect(loads).toBe(2);
+    const beforeSwitch = dialog();
+    await chooseEnglish();
+    expect(dialog()).toBe(beforeSwitch);
+    expect(dialog().querySelector("[role='alert']")?.textContent).toBe("Scheduling settings changed elsewhere and were reloaded. Review your draft and save again.");
+    expect(dialog().querySelector<HTMLInputElement>('input[name="poolName"]')?.value).toBe("云端显卡");
+    expect(loads).toBe(2);
 
     // Second submit uses reloaded version 3 and closes dialog!
     await act(async () => {
@@ -511,5 +619,157 @@ describe("Resource Pools UI components", () => {
     expect(dlg4.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
     expect(dlg4.textContent).toContain("原会话仍在运行中");
     await act(async () => root4.unmount());
+  });
+
+  it("loads the scheduling rule and saves using the latest returned version", async () => {
+    let patches = 0;
+    const { rule, saveRule, requests } = await mountScheduling((method) => method === "GET"
+      ? Response.json({ ...schedulingSnapshot, schedulingPolicy: "earlier_first" })
+      : Response.json({ ...schedulingSnapshot, schedulingPolicy: ++patches === 1 ? "continue_current" : "earlier_first", version: 2 + patches }));
+    expect(rule.value).toBe("earlier_first");
+    expect(rule.disabled).toBe(false);
+    await chooseSchedulingRule(rule, "continue_current");
+    await act(async () => saveRule.click());
+    await chooseSchedulingRule(rule, "earlier_first");
+    await act(async () => saveRule.click());
+    expect(requests).toEqual([
+      { method: "GET", body: null },
+      { method: "PATCH", body: { schedulingPolicy: "continue_current", version: 2 } },
+      { method: "PATCH", body: { schedulingPolicy: "earlier_first", version: 3 } },
+    ]);
+    expect(rule.value).toBe("earlier_first");
+    expect(rule.form!.querySelector("[role='alert']")).toBeNull();
+  });
+
+  it.each(["GET", "PATCH"])("routes scheduling %s 401 to onExpired even with a non-unauthorized code", async (expiredMethod) => {
+    const { section, rule, saveRule, requests, onExpired } = await mountScheduling((method) => method === expiredMethod
+      ? Response.json({ error: { code: "session_revoked", message: "会话已撤销" } }, { status: 401 })
+      : Response.json(schedulingSnapshot));
+    if (expiredMethod === "PATCH") {
+      await chooseSchedulingRule(rule, "earlier_first");
+      await act(async () => saveRule.click());
+      expect(rule.value).toBe("earlier_first");
+    } else {
+      expect(rule.disabled).toBe(true);
+      expect(saveRule.disabled).toBe(true);
+    }
+    expect(requests.map(({ method }) => method)).toEqual(expiredMethod === "GET" ? ["GET"] : ["GET", "PATCH"]);
+    expect(onExpired).toHaveBeenCalledTimes(1);
+    expect(section.querySelector("[role='alert']")).toBeNull();
+  });
+
+  it.each([true, false])("keeps the rule conflict alert after the recovery GET (refresh succeeds: %s)", async (refreshSucceeds) => {
+    let conflict = false;
+    const { rule, saveRule, requests } = await mountScheduling((method) => {
+      if (method === "PATCH") {
+        conflict = true;
+        return Response.json({ error: { code: "conflict", message: "调度设置版本冲突" } }, { status: 409 });
+      }
+      if (!conflict) return Response.json(schedulingSnapshot);
+      return refreshSucceeds
+        ? Response.json({ ...schedulingSnapshot, version: 3 })
+        : Response.json({ error: { code: "unavailable", message: "调度暂不可用" } }, { status: 503 });
+    });
+    const hint = rule.getAttribute("aria-describedby")!;
+    expect(rule.id).not.toBe("");
+    expect(rule.labels?.[0]?.textContent).toBe("同批次的排队顺序");
+    expect(document.getElementById(hint)?.textContent).toContain("只在同一批次争用同一资源时生效");
+    await chooseSchedulingRule(rule, "earlier_first");
+    await act(async () => saveRule.click());
+    expect(requests).toEqual([
+      { method: "GET", body: null },
+      { method: "PATCH", body: { schedulingPolicy: "earlier_first", version: 2 } },
+      { method: "GET", body: null },
+    ]);
+    expect(rule.value).toBe(refreshSucceeds ? "continue_current" : "earlier_first");
+    const alert = rule.form!.querySelector("[role='alert']")!;
+    expect(alert.textContent).toBe("调度设置版本冲突");
+    expect(alert.id).not.toBe("");
+    expect(rule.getAttribute("aria-describedby")).toBe(`${hint} ${alert.id}`);
+  });
+
+  it("keeps the scheduling draft after a pool conflict and never writes the remotely deleted pool again", async () => {
+    const pool: ResourcePoolDto = { id: "rpl_gpu", name: "Cloud GPU", scope: "global", targetId: null, capacity: 2, release: "run" };
+    let deleted = false;
+    const { section, rule, requests } = await mountScheduling((method) => {
+      if (method === "GET") return Response.json(deleted ? { ...schedulingSnapshot, version: 3 } : { ...schedulingSnapshot, resourcePools: [pool] });
+      deleted = true;
+      return Response.json({ error: { code: "conflict", message: "版本冲突" } }, { status: 409 });
+    });
+    await chooseSchedulingRule(rule, "earlier_first");
+    await act(async () => section.querySelector<HTMLButtonElement>(".rp-cell-actions button")!.click());
+    const dialog = document.querySelector<HTMLElement>(".resource-pool-dialog")!;
+    expect(dialog.querySelector<HTMLInputElement>('input[name="poolName"]')?.value).toBe("Cloud GPU");
+    const savePool = dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    await act(async () => savePool.click());
+    expect(dialog.querySelector("[role='alert']")?.textContent).toContain("已在别处被删除");
+    expect(section.querySelector(".rp-list")).toBeNull();
+    expect(rule.value).toBe("earlier_first");
+
+    const name = dialog.querySelector<HTMLInputElement>('input[name="poolName"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "云端显卡");
+      name.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(dialog.querySelector("[role='alert']")).toBeNull();
+    const retrySave = dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    expect(retrySave.disabled).toBe(false);
+    await act(async () => retrySave.click());
+    expect(requests).toEqual([
+      { method: "GET", body: null },
+      { method: "PATCH", body: { schedulingPolicy: "continue_current", resourcePools: [pool], version: 2 } },
+      { method: "GET", body: null },
+    ]);
+    expect(dialog.isConnected).toBe(true);
+    expect(dialog.querySelector("[role='alert']")?.textContent).toContain("已在别处被删除");
+    expect(rule.value).toBe("earlier_first");
+  });
+
+  it("shows local pool validation ahead of server errors until the invalid field is edited", async () => {
+    const { render, onSubmit } = mountPoolDialog(null);
+    const dialog = await render("服务端保存失败");
+    expect(dialog.querySelector("[role='alert']")?.textContent).toBe("服务端保存失败");
+    await act(async () => dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+    expect(dialog.querySelector("[role='alert']")?.textContent).toBe("池名称须为 1–80 字且不含控制字符。");
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    await render("新的服务端错误");
+    expect(dialog.querySelector("[role='alert']")?.textContent).toBe("池名称须为 1–80 字且不含控制字符。");
+    const field = dialog.querySelector<HTMLInputElement>('input[name="poolName"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "云端显卡");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(dialog.querySelector("[role='alert']")?.textContent).toBe("新的服务端错误");
+  });
+
+  it("keeps pool field names and partition labels associated, and moves focus with the release selection", async () => {
+    const { render } = mountPoolDialog({
+      id: "rpl_branch", name: "Branch Lock", scope: "per_project", targetId: null, capacity: 1, release: "stage",
+      partitionCapacities: [{ projectId: "prj_a", capacity: 2 }],
+    });
+    const dialog = await render();
+    expect(dialog.querySelector<HTMLInputElement>('input[name="poolName"]')?.value).toBe("Branch Lock");
+    expect(dialog.querySelector<HTMLSelectElement>('select[name="poolScope"]')?.value).toBe("per_project");
+    expect(dialog.querySelector<HTMLInputElement>('input[name="poolCapacity"]')?.value).toBe("1");
+    const activePartition = dialog.querySelector<HTMLInputElement>("#rp-part-prj_a")!;
+    const archivedPartition = dialog.querySelector<HTMLInputElement>("#rp-part-prj_b")!;
+    expect(activePartition.value).toBe("2");
+    expect(activePartition.labels?.[0]?.textContent).toBe("Atlas");
+    expect(archivedPartition.labels?.[0]?.textContent).toBe("Field Notes（已归档）");
+
+    const group = dialog.querySelector<HTMLElement>('[role="radiogroup"]')!;
+    expect(group.getAttribute("aria-label")).toBe("释放时机");
+    const radios = [...group.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+    expect(radios.map((radio) => radio.getAttribute("aria-checked"))).toEqual(["false", "true"]);
+    expect(radios.map((radio) => radio.tabIndex)).toEqual([-1, 0]);
+    radios[1]!.focus();
+    await act(async () => radios[1]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })));
+    expect(radios.map((radio) => radio.getAttribute("aria-checked"))).toEqual(["true", "false"]);
+    expect(radios.map((radio) => radio.tabIndex)).toEqual([0, -1]);
+    expect(document.activeElement).toBe(radios[0]);
+    await act(async () => radios[0]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })));
+    expect(radios.map((radio) => radio.getAttribute("aria-checked"))).toEqual(["false", "true"]);
+    expect(document.activeElement).toBe(radios[1]);
   });
 });

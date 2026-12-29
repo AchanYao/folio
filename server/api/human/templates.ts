@@ -24,9 +24,9 @@ import { text } from "../../http/validate.js";
 import { requestLanguage } from "../../i18n.js";
 import { presentTemplate, presentTemplates } from "../present.js";
 import type { FolioStore } from "../../store/index.js";
-import { seedStandardWorkflowTemplate } from "../../store/templates.js";
+import { seedStandardWorkflowTemplate, type TemplateDeleteAudit } from "../../store/templates.js";
 import { auditOriginOf, templateChangeAudit, updateWorkflowTemplateFromBody } from "../../template-change.js";
-import { deletedTemplateOrThrow, type TemplateDeleteAudit } from "../../template-deletion.js";
+import { deletedTemplateOrThrow, finalizeTemplateDeletion } from "../../template-deletion.js";
 import { decodeShareBody, wantsYaml } from "../../template-document.js";
 import { previewTemplateImport } from "../../template-share-parse.js";
 import { importPreviewResponse } from "./template-share-preview.js";
@@ -172,10 +172,11 @@ export function mountHumanTemplatesApi(app: Hono<AppEnv>, opts: { store: FolioSt
   app.delete("/api/templates/:id", (c) => {
     const actor = requireHuman(c, opts.store);
     const id = c.req.param("id");
-    const deleted = opts.store.transaction(() => {
+    const audit = humanTemplateDeleteAudit(actor.name);
+    const committed = opts.store.transaction(() => {
       assertCanDeleteTemplateInTx(opts.store, id);
-      return deletedTemplateOrThrow(opts.store.templates.deleteWorkflowTemplate(id, humanTemplateDeleteAudit(actor.name)));
+      return deletedTemplateOrThrow(opts.store.templates.deleteWorkflowTemplate(id, audit));
     });
-    return c.json({ ok: true, ...deleted });
+    return c.json({ ok: true, ...finalizeTemplateDeletion(committed, audit) });
   });
 }

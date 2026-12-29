@@ -558,6 +558,13 @@ export class SessionWatchesStore {
     return info.changes;
   }
 
+  rescheduleQueuedDelivery(input: { id: string; nextAttemptAt: string; lastError: string | null; updatedAt: string }): boolean {
+    return this.db.prepare(
+      `UPDATE session_watch_deliveries SET next_attempt_at = ?, last_error = ?, updated_at = ?
+       WHERE id = ? AND delivery_state = 'queued'`,
+    ).run(input.nextAttemptAt, input.lastError, input.updatedAt, input.id).changes === 1;
+  }
+
   requeueConnectionDeliveries(connectionId: string, nowIso: string): number {
     const info = this.db.prepare(
       `UPDATE session_watch_deliveries

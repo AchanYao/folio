@@ -496,18 +496,10 @@ export class PaseoBridge implements PaseoPort {
   }
   async captureHostAnchor(cid: string, aid: string, gen: number) { return this.requireLiveEndpoint(cid, gen).captureHostAnchor?.(aid) ?? null; }
   async inspectMessageDelivery(connectionId: string, agentId: string, options: MessageDeliveryCheckOptions, expectedEndpointGeneration: number) {
-    const session = this.requireLiveEndpoint(connectionId, expectedEndpointGeneration);
-    return session.inspectMessageDelivery ? session.inspectMessageDelivery(agentId, options) : { status: "unknown" as const };
+    return this.requireLiveEndpoint(connectionId, expectedEndpointGeneration).inspectMessageDelivery?.(agentId, options) ?? { status: "unknown" as const };
   }
-
-  async matchPromptTurn(connectionId: string, agentId: string, messageId: string, expected: PromptTurn, endpointGeneration: number): Promise<string | null> {
-    return this.requireLiveEndpoint(connectionId, endpointGeneration).matchPromptTurn(agentId, messageId, expected);
-  }
-
-  openingPrompt(connectionId: string, snapshot: NormalizedAgent, endpointGeneration: number) {
-    return this.requireLiveEndpoint(connectionId, endpointGeneration).openingPrompt(snapshot.id, snapshot);
-  }
-
+  async matchPromptTurn(connectionId: string, agentId: string, messageId: string, expected: PromptTurn, endpointGeneration: number): Promise<string | null> { return this.requireLiveEndpoint(connectionId, endpointGeneration).matchPromptTurn(agentId, messageId, expected); }
+  openingPrompt(connectionId: string, snapshot: NormalizedAgent, endpointGeneration: number) { return this.requireLiveEndpoint(connectionId, endpointGeneration).openingPrompt(snapshot.id, snapshot); }
   inspectClosedTurn(connectionId: string, snapshot: NormalizedAgent, endpointGeneration: number) { return this.requireLiveEndpoint(connectionId, endpointGeneration).inspectClosedTurn(snapshot.id, snapshot); }
   verifySettledTurnUsage(connectionId: string, snapshot: NormalizedAgent, identity: SettledTurnIdentity, endpointGeneration: number): Promise<SettledTurnUsageProof> { return this.requireLiveEndpoint(connectionId, endpointGeneration).verifySettledTurnUsage(snapshot.id, snapshot, identity); }
   async wait(connectionId: string, agentId: string, timeoutMs: number): Promise<WaitReceipt> {

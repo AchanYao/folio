@@ -1,8 +1,9 @@
 import type { TokenPermission } from "@shared/token-permissions.js";
-import type {
-  ReviewBriefAnnotationDto,
-  ReviewBriefDeliveryReceiptDto,
-  ReviewBriefDetailDto,
+import {
+  REVIEW_BRIEF_MAX_OP_ANNOTATIONS_BYTES,
+  type ReviewBriefAnnotationDto,
+  type ReviewBriefDeliveryReceiptDto,
+  type ReviewBriefDetailDto,
 } from "@shared/dto/review-brief.js";
 import type { HumanAgentActorType } from "@shared/vocab.js";
 import { newId } from "../crypto.js";
@@ -162,6 +163,9 @@ export async function decideReviewBrief(
       }
     }
 
+    if (parsed.batchBytes > REVIEW_BRIEF_MAX_OP_ANNOTATIONS_BYTES) {
+      throw httpError(400, "bad_field", "review_brief.annotations_too_large");
+    }
     assertTaskNotClosed(freshTask);
     const currentRun = freshTask.current_run_id ? store.runs.getStageRun(freshTask.current_run_id) : null;
     if (currentRun?.paseo_unreachable_at) {
@@ -524,7 +528,7 @@ export async function decideReviewBrief(
   const finalResult: DecideBriefDomainResult = { ...tx.result };
   if (tx.continuePlan?.kind === "send_now") {
     finalResult.continuation = await resourceResume.executeBriefContinue(tx.freshTask, tx.freshBrief, tx.continuePlan);
-    if (store.db.open) {
+    if (store.isOpen()) {
       const latestTask = store.tasks.getTask(taskId);
       const latestRun = latestTask?.current_run_id ? store.runs.getStageRun(latestTask.current_run_id) : null;
       // Avoid emitting a false awaiting_delivery inbox alert when wakeup was dispatched
@@ -533,7 +537,7 @@ export async function decideReviewBrief(
         reconcileInboxNotificationTasks(store, [taskId], { now: stamp() });
       }
     }
-  } else if (tx.continuePlan && store.db.open) {
+  } else if (tx.continuePlan && store.isOpen()) {
     reconcileInboxNotificationTasks(store, [taskId], { now: stamp() });
   }
   if (tx.notifyAsk) {
@@ -544,7 +548,7 @@ export async function decideReviewBrief(
       eventId: tx.notifyAsk.eventId,
     });
   }
-  if (!store.db.open) return finalResult;
+  if (!store.isOpen()) return finalResult;
   if (tx.idempotencyKey && (finalResult.continuation || finalResult.notification)) {
     store.reviewBriefs.updateOpResponse(briefId, tx.idempotencyKey, JSON.stringify({
       brief: finalResult.brief,

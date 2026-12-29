@@ -9,9 +9,8 @@ import {
   parseEventLimit,
   parseEventTail,
   parseEventTypes,
-  type TaskEventDto,
-  type TaskEventFilter,
 } from "./domain/task-events.js";
+import type { TaskEventDto, TaskEventFilter } from "./store/task-events.js";
 import { httpError } from "./errors.js";
 import type { DeskAgentActor, FolioActor } from "./actors.js";
 import type { TokenPermission } from "@shared/token-permissions.js";

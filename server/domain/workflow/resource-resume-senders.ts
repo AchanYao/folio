@@ -106,7 +106,7 @@ export async function sendBriefContinuePayload(
 ): Promise<ReviewBriefDeliveryReceiptDto> {
   const { store, bridge, host } = deps;
   const clearAndDrain = (outcome: "accepted" | "not_sent" | "rejected" | "unknown"): void => {
-    if (!store.db.open) return;
+    if (!store.isOpen()) return;
     store.transaction(() => {
       settleResumeSendResultInTx(store, taskId, runId, record.messageId, outcome, host.stamp());
     });
@@ -143,14 +143,14 @@ export async function sendBriefContinuePayload(
   try {
     agent = await bridge.inspectLive(connection.id, run.paseo_agent_id);
   } catch (error) {
-    if (!store.db.open) return { status: "skipped", reason: "closed", hostName };
+    if (!store.isOpen()) return { status: "skipped", reason: "closed", hostName };
     clearAndDrain("not_sent");
     if (!sameEndpoint(run, store.connections.getConnection(connection.id))) {
       return { status: "skipped", reason: "endpoint_changed", hostName };
     }
     return { status: "skipped", reason: commandFailureKind(error) === "not_sent" ? "offline" : "inspection_failed", hostName };
   }
-  if (!store.db.open) return { status: "skipped", reason: "closed", hostName };
+  if (!store.isOpen()) return { status: "skipped", reason: "closed", hostName };
 
   const skipReason = !agent ? "agent_missing"
     : agent.archivedAt != null ? "archived"
@@ -205,16 +205,16 @@ export async function sendBriefContinuePayload(
     if (outcome === "not_sent") {
       return {
         status: "skipped",
-        reason: store.db.open && sameEndpoint(freshRun, store.connections.getConnection(freshConnection.id))
+        reason: store.isOpen() && sameEndpoint(freshRun, store.connections.getConnection(freshConnection.id))
           ? "offline"
-          : store.db.open ? "endpoint_changed" : "closed",
+          : store.isOpen() ? "endpoint_changed" : "closed",
         hostName,
       };
     }
     return { status: "failed", reason: "rejected", hostName };
   }
 
-  if (!store.db.open) return { status: "dispatched", hostName };
+  if (!store.isOpen()) return { status: "dispatched", hostName };
   const settled = store.transaction(() =>
     settleResumeSendResultInTx(store, taskId, runId, record.messageId, "accepted", host.stamp(), { skipReconcile: true }),
   );
@@ -248,7 +248,7 @@ export async function sendOutagePayload(
       activeTurnBehavior: "steer",
     }, record.endpointGeneration ?? fresh.paseo_endpoint_generation ?? 0);
   } catch (error) {
-    if (host.stopped() || !store.db.open || host.turnGenerationOf(fresh.id) !== turnGeneration) return;
+    if (host.stopped() || !store.isOpen() || host.turnGenerationOf(fresh.id) !== turnGeneration) return;
     const outcome = classifySendError(error);
     if (outcome === "unknown") {
       store.transaction(() => {
@@ -280,7 +280,7 @@ export async function sendOutagePayload(
     return;
   }
 
-  if (host.stopped() || !store.db.open) return;
+  if (host.stopped() || !store.isOpen()) return;
   const settled = store.transaction(() =>
     settleResumeSendResultInTx(store, fresh.task_id, fresh.id, record.messageId, "accepted", host.stamp(), { skipReconcile: true }),
   );
@@ -314,7 +314,7 @@ export async function sendInterruptedPayload(
       activeTurnBehavior: "steer",
     }, record.endpointGeneration ?? fresh.paseo_endpoint_generation ?? 0);
   } catch (error) {
-    if (host.stopped() || !store.db.open || host.turnGenerationOf(fresh.id) !== turnGeneration) return;
+    if (host.stopped() || !store.isOpen() || host.turnGenerationOf(fresh.id) !== turnGeneration) return;
     const outcome = classifySendError(error);
     if (outcome === "unknown") {
       store.transaction(() => {
@@ -346,7 +346,7 @@ export async function sendInterruptedPayload(
     return;
   }
 
-  if (host.stopped() || !store.db.open) return;
+  if (host.stopped() || !store.isOpen()) return;
   const settled = store.transaction(() =>
     settleResumeSendResultInTx(store, fresh.task_id, fresh.id, record.messageId, "accepted", host.stamp(), { skipReconcile: true }),
   );
@@ -463,7 +463,7 @@ export async function runCreateRetryWithSafetyNet(
   } finally {
     // Safety net: if spawnAgent/continuePendingSwitch exited early (e.g., !ready, unverified, isLaunching, reused,
     // stale, armed===null), never leave resource_resume_json stuck in phase="sending".
-    if (store.db.open) {
+    if (store.isOpen()) {
       const afterRun = store.runs.getStageRun(fresh.id);
       const afterTask = afterRun ? store.tasks.getTask(afterRun.task_id) : null;
       const parsed = afterRun ? parseResourceResumeJson(afterRun.resource_resume_json) : { ok: true as const, resume: null };
@@ -500,7 +500,7 @@ function requeueCreateRetry(
   scheduleBackoff = false,
 ): void {
   const { store, host, observations } = deps;
-  if (!store.db.open) return;
+  if (!store.isOpen()) return;
   const now = host.stamp();
   let requeuedConnectionId: string | null = null;
   store.transaction(() => {

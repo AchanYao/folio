@@ -13,7 +13,7 @@ import { buildEffectivePoolContext, presentResourceResumeForTask, presentSlotWai
 import { readStageStopReason } from "../../domain/stage-stop.js";
 import { presentStageWait } from "../../domain/stage-waits.js";
 import { presentSetupProposal } from "../../domain/setup-proposal.js";
-import { getActiveTaskReviewBriefDetail, listTaskReviewBriefSummaries } from "../../domain/review-briefs.js";
+import { readTaskReviewBriefs } from "../../domain/review-briefs.js";
 import { assertStageDecisionGates, canAcceptUnstagedTask, closedUpstreamTasks, humanAcceptanceAction, observedPermissions } from "../../domain/workflow/rules.js";
 import { httpError } from "../../errors.js";
 import { artifactHref, requiredRunId, text } from "../../http/validate.js";
@@ -23,7 +23,7 @@ import { resolveLatestHistoricalAgent, resolveStageRunAgentUrl } from "../../pas
 import { resolveListedCurrentAgents } from "../../paseo/current-agent.js";
 import { parsePriorityFilter } from "../../priority.js";
 import { parseTaskTypeFilter } from "../../task-types.js";
-import { redactSensitiveText } from "../../redact.js";
+import { readRedactor, redactAcceptanceChecklist, redactEvidenceList } from "../../read-redact.js";
 import { isUnreconciledRun } from "../../store/stage-runs.js";
 import type { FolioStore } from "../../store/index.js";
 import type { ConnectionRow } from "../../store/connections.js";
@@ -147,7 +147,7 @@ export function mountHumanTasksApi(app: Hono<AppEnv>, opts: FolioAppOptions, wai
     if (!c.req.header("origin")) throw httpError(403, "origin", "auth.origin_rejected");
     const body = await readBody(c);
     const acceptanceChecklist = setAcceptanceCheck(opts.store, c.req.param("id"), c.req.param("itemKey"), body, actor.name);
-    return c.json({ acceptanceChecklist });
+    return c.json({ acceptanceChecklist: redactAcceptanceChecklist(acceptanceChecklist, readRedactor(opts.store)) });
   });
 
   app.post("/api/tasks/:id/close", async (c) => {
@@ -240,7 +240,7 @@ export function mountHumanTasksApi(app: Hono<AppEnv>, opts: FolioAppOptions, wai
     const connection = opts.store.connections.getConnection(connectionId);
     if (!connection) throw httpError(404, "not_found", "connection.not_found");
     const existing = opts.store.tasks.getAssociation(task.id, connectionId, agentId);
-    if (existing) return c.json({ association: presentAssociation(existing) });
+    if (existing) return c.json({ association: presentAssociation(existing, readRedactor(opts.store)) });
     const view = opts.bridge.viewOne(connectionId);
     const agent = view.agents.find((item) => item.id === agentId);
     if (!agent) {
@@ -259,7 +259,7 @@ export function mountHumanTasksApi(app: Hono<AppEnv>, opts: FolioAppOptions, wai
     };
     opts.store.tasks.insertAssociation(row);
     record(opts.store, task.id, actor, "associated", `关联了会话「${row.agent_title}」。还没有派发。`);
-    return c.json({ association: presentAssociation(row) }, 201);
+    return c.json({ association: presentAssociation(row, readRedactor(opts.store)) }, 201);
   });
 
   app.delete("/api/tasks/:id/associations/:associationId", (c) => {
@@ -293,7 +293,7 @@ export function mountHumanTasksApi(app: Hono<AppEnv>, opts: FolioAppOptions, wai
       actorName: actor.name,
       waitTimeoutMs,
     });
-    return c.json({ dispatch: presentDispatch(opts.store.tasks.getDispatch(row.id) ?? row) });
+    return c.json({ dispatch: presentDispatch(opts.store.tasks.getDispatch(row.id) ?? row, readRedactor(opts.store)) });
   });
 
   app.post("/api/tasks/:id/attach-session", async (c) => {
@@ -301,13 +301,14 @@ export function mountHumanTasksApi(app: Hono<AppEnv>, opts: FolioAppOptions, wai
     const body = await readBody(c);
     const input = parseAttachSessionBody(body);
     const result = await opts.engine.attachExternalSession(c.req.param("id"), { kind: "human", name: actor.name }, input);
-    return c.json(presentAttachSession(result), 201);
+    return c.json(presentAttachSession(result, readRedactor(opts.store)), 201);
   });
 }
 
 function taskDetail(opts: FolioAppOptions, id: string) {
   const store = opts.store;
   const task = requireTask(store, id);
+  const redactor = readRedactor(store);
   const stages = store.workflow.listTaskStages(id);
   const archivedStages = store.workflow.listArchivedTaskStages(id);
   const runs = store.runs.listStageRuns(id);
@@ -326,8 +327,6 @@ function taskDetail(opts: FolioAppOptions, id: string) {
     deliveries: runs.filter((run) => run.status === "delivered" && run.delivery_summary?.trim()).length,
     artifacts: artifacts.length, attachments: attachments.length,
   });
-  const secrets = opts.secrets.allValues();
-  const redact = (value: string | null) => value == null ? value : redactSensitiveText(value, secrets);
   const stageRoleNames = store.roles.listRoleNamesByIds([...stages, ...archivedStages].map((stage) => stage.role_id));
   const poolCtx = buildEffectivePoolContext(store);
   const stageResources: Record<string, NonNullable<ReturnType<typeof presentStageResources>>> = {};
@@ -338,7 +337,7 @@ function taskDetail(opts: FolioAppOptions, id: string) {
   return {
     task: presentTask(task),
     costSummary: summarizeTaskCost(task, runs, [...stages, ...archivedStages], new Date()),
-    stageStopReason: readStageStopReason(store, task, currentStage, currentRun, opts.secrets.allValues()),
+    stageStopReason: readStageStopReason(store, task, currentStage, currentRun, redactor.secrets),
     ...(currentRun?.timeout_escalated_at ? { paseoPermissionPending: observedPermissions(store, currentRun).length > 0 } : {}),
     closePreview: opts.engine.closePreview(task, runs),
     closedUpstreams: closedUpstreamTasks(store, id).map((source) => ({ taskId: source.id, title: source.title })),
@@ -347,33 +346,26 @@ function taskDetail(opts: FolioAppOptions, id: string) {
       const proposal = store.setupProposals.latestSetupProposal(id);
       return proposal ? presentSetupProposal(store, proposal) : null;
     })(),
-    activeBrief: getActiveTaskReviewBriefDetail(store, id),
-    briefs: listTaskReviewBriefSummaries(store, id),
+    ...readTaskReviewBriefs(store, task, redactor),
     slotWait: presentSlotWait(store, task, opts.engine.slotWaitEligibility()),
     stageResources,
     resourceResume: presentResourceResumeForTask(store, opts.bridge, task, currentRun),
-    evidencePack,
-    acceptanceChecklist: buildChecklist(store, task, evidencePack.evidences),
+    evidencePack: { ...evidencePack, evidences: redactEvidenceList(evidencePack.evidences, redactor) },
+    acceptanceChecklist: redactAcceptanceChecklist(buildChecklist(store, task, evidencePack.evidences), redactor),
     acceptanceChecklistRevision: task.acceptance_checklist_revision,
     artifacts: artifacts.map(presentArtifact),
-    activity: store.collaboration.listActivity(id).filter(isPublicActivity).map((row) => {
-      const activity = presentActivity(row);
-      return { ...activity, body: redactSensitiveText(activity.body, secrets) };
-    }),
-    associations: store.tasks.listAssociations(id).map(presentAssociation),
-    dispatches: store.tasks.listDispatches(id).map(presentDispatch),
+    activity: store.collaboration.listActivity(id).filter(isPublicActivity).map((row) => presentActivity(row, redactor)),
+    associations: store.tasks.listAssociations(id).map((row) => presentAssociation(row, redactor)),
+    dispatches: store.tasks.listDispatches(id).map((row) => presentDispatch(row, redactor)),
     stages: stages.map((stage) => presentTaskStage(stage, stageRoleNames)),
     commentStageIds: isTaskClosed(task) ? [] : stages.filter((stage) => stage.kind === "agent" && store.runs.latestBoundStageAgent(id, stage.id)).map((stage) => stage.id),
     archivedStages: archivedStages.map((stage) => presentTaskStage(stage, stageRoleNames)),
-    runs: runs.map((row) => {
-      const run = {
-        ...presentStageRun(row),
-        paseoWorkspaceId: row.paseo_workspace_id,
-        paseoAgentUrl: resolveStageRunAgentUrl(row, loadConnection, opts.paseoWebBaseUrl),
-      };
-      return { ...run, error: redact(run.error), lastMessage: redact(run.lastMessage) };
-    }),
-    comments: store.collaboration.listComments(id).map(presentComment),
+    runs: runs.map((row) => ({
+      ...presentStageRun(row, redactor),
+      paseoWorkspaceId: row.paseo_workspace_id,
+      paseoAgentUrl: resolveStageRunAgentUrl(row, loadConnection, opts.paseoWebBaseUrl),
+    })),
+    comments: store.collaboration.listComments(id).map((row) => presentComment(row, redactor)),
     attachments: attachments.map(presentAttachment),
     ...(() => {
       const linkRows = store.tasks.listTaskLinks(id);

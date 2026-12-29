@@ -232,7 +232,7 @@ export class WorkspaceLabelSync {
   }
 
   private dispatchDirty(yieldBetweenChunks = true): void {
-    if (this.closed || !this.store.db.open) return;
+    if (this.closed || !this.store.isOpen()) return;
     const all = this.dirtyAll;
     const tasks = [...this.dirtyTasks];
     const connections = [...this.dirtyConnections];
@@ -325,11 +325,11 @@ export class WorkspaceLabelSync {
   }
 
   private drainQueuedTargets(yieldBetweenChunks: boolean): void {
-    if (this.closed || !this.store.db.open) {
+    if (this.closed || !this.store.isOpen()) {
       this.queuedTargets.clear();
       return;
     }
-    while (this.queuedTargets.size > 0 && !this.closed && this.store.db.open) {
+    while (this.queuedTargets.size > 0 && !this.closed && this.store.isOpen()) {
       const chunk = [...this.queuedTargets.entries()].slice(0, DISPATCH_CHUNK_SIZE);
       for (const [key, target] of chunk) {
         this.queuedTargets.delete(key);
@@ -424,7 +424,7 @@ export class WorkspaceLabelSync {
   }
 
   private async reconcileDeletedLabels(items: readonly DeletedTaskMountedLabel[]): Promise<void> {
-    if (this.closed || !this.store.db.open || items.length === 0) return;
+    if (this.closed || !this.store.isOpen() || items.length === 0) return;
     const settings = readPaseoWorkspaceLabelSettings(this.store);
     const colorBySlot = new Map(settings.rules.map((rule) => [rule.id, rule.labelColor]));
     const byKey = new Map<string, DeletedTaskMountedLabel[]>();
@@ -451,7 +451,7 @@ export class WorkspaceLabelSync {
       const inspected = await this.withTimeout(
         this.bridge.inspectWorkspaceLabels(ref.connectionId, ref.workspaceId, ref.endpointGeneration),
       );
-      if (this.closed || !this.store.db.open || !inspected.found) continue;
+      if (this.closed || !this.store.isOpen() || !inspected.found) continue;
       let labels = inspected.labels;
       for (const item of group) {
         const key = workspaceLabelKey(item.labelName);
@@ -467,14 +467,14 @@ export class WorkspaceLabelSync {
             ref.endpointGeneration,
           ),
         );
-        if (this.closed || !this.store.db.open || !result.found) break;
+        if (this.closed || !this.store.isOpen() || !result.found) break;
         labels = result.workspaceLabels;
       }
     }
   }
 
   private async reconcileWorkspace(target: WorkspaceTarget): Promise<void> {
-    if (this.closed || !this.store.db.open) return;
+    if (this.closed || !this.store.isOpen()) return;
 
     const runs = this.store.runs.listStageRuns(target.taskId);
     if (!this.passesOwnershipGuard(target, runs)) return;
@@ -489,7 +489,7 @@ export class WorkspaceLabelSync {
     const inspected = await this.withTimeout(
       this.bridge.inspectWorkspaceLabels(target.connectionId, target.workspaceId, target.endpointGeneration),
     );
-    if (this.closed || !this.store.db.open) return;
+    if (this.closed || !this.store.isOpen()) return;
     if (!inspected.found) {
       this.store.workspaceLabelState.deleteWorkspace(target.connectionId, target.endpointGeneration, target.workspaceId);
       return;
@@ -599,7 +599,7 @@ export class WorkspaceLabelSync {
               target.endpointGeneration,
             ),
           );
-          if (this.closed || !this.store.db.open) return { labels, aborted: true };
+          if (this.closed || !this.store.isOpen()) return { labels, aborted: true };
           if (!result.found) return { labels, missing: true };
           labels = result.workspaceLabels;
         }
@@ -664,7 +664,7 @@ export class WorkspaceLabelSync {
         target.endpointGeneration,
       ),
     );
-    if (this.closed || !this.store.db.open) return { labels: remoteLabels, aborted: true };
+    if (this.closed || !this.store.isOpen()) return { labels: remoteLabels, aborted: true };
     if (!result.found) return { labels: remoteLabels, missing: true };
 
     const mountedName = result.label?.name ?? labelName;
@@ -712,7 +712,7 @@ export class WorkspaceLabelSync {
   }
 
   private canPersistLedger(target: WorkspaceRef): boolean {
-    if (this.closed || !this.store.db.open) return false;
+    if (this.closed || !this.store.isOpen()) return false;
     if (!this.store.tasks.getTask(target.taskId)) return false;
     const connection = this.store.connections.getConnection(target.connectionId);
     return Boolean(connection && connection.endpoint_generation === target.endpointGeneration);
