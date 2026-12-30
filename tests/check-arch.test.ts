@@ -389,18 +389,17 @@ describe("architecture final-state gate", () => {
     expect(lowCapRun.stderr).toContain("maxLines 必须是大于 800 的整数");
   });
 
-  it("blocks local validation helper copies outside server/http/validate.ts", () => {
-    for (const name of helperNames) {
-      const copy = fixture(
-        { "server/dup.ts": `export function ${name}() {\n  return 1;\n}\n` },
-        baseline(),
-      );
-      const copyRun = run(copy.root, copy.baselinePath);
-      expect(copyRun.status).toBe(1);
-      expect(copyRun.stderr).toContain(`helper: server/dup.ts:1`);
-      expect(copyRun.stderr).toContain(`本地校验原语 ${name}`);
-    }
+  it.each(helperNames)("blocks local validation helper %s outside server/http/validate.ts", (name) => {
+    const copy = fixture(
+      { "server/dup.ts": `export function ${name}() {\n  return 1;\n}\n` },
+      baseline(),
+    );
+    const copyRun = run(copy.root, copy.baselinePath);
+    expect(copyRun.status, copyRun.stderr).toBe(1);
+    expect(copyRun.stderr).toContain(`helper: server/dup.ts:1 定义了本地校验原语 ${name}，`);
+  });
 
+  it("allows local validation helpers defined in server/http/validate.ts", () => {
     const centralized = fixture(
       {
         "server/http/validate.ts": helperNames
@@ -409,8 +408,12 @@ describe("architecture final-state gate", () => {
       },
       baseline(),
     );
-    expect(run(centralized.root, centralized.baselinePath).status).toBe(0);
+    const centralizedRun = run(centralized.root, centralized.baselinePath);
+    expect(centralizedRun.status, centralizedRun.stderr).toBe(0);
+    expect(centralizedRun.stderr).toBe("");
+  });
 
+  it("ignores local validation helper names in comments and strings", () => {
     const decoys = fixture(
       {
         "server/notes.ts": [
@@ -421,7 +424,9 @@ describe("architecture final-state gate", () => {
       },
       baseline(),
     );
-    expect(run(decoys.root, decoys.baselinePath).status).toBe(0);
+    const decoysRun = run(decoys.root, decoys.baselinePath);
+    expect(decoysRun.status, decoysRun.stderr).toBe(0);
+    expect(decoysRun.stderr).toBe("");
   });
 
   it("blocks process.env outside server/config.ts and server/windows-native.ts", () => {
