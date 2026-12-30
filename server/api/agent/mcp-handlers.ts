@@ -114,18 +114,7 @@ export async function callTool(
   }
   assertToolArgs(name, args, actor.kind !== "run");
   if (name === "get_task_context") return readTaskContext(opts.store, actor, taskIdOf(actor, args), args);
-  if (name === "get_task_comments") {
-    return readTaskComments(opts.store, actor, taskIdOf(actor, args), {
-      commentId: args.commentId,
-      limit: args.limit,
-      beforeId: args.beforeId,
-      full: args.full,
-      kind: args.kind,
-      status: args.status,
-      scope: args.scope,
-      onlyOpen: args.onlyOpen,
-    });
-  }
+  if (name === "get_task_comments") return readTaskComments(opts.store, actor, taskIdOf(actor, args), args);
   if (name === "get_stage_runs") {
     return readStageRuns(opts.store, actor, taskIdOf(actor, args), {
       runId: args.runId,
@@ -135,7 +124,7 @@ export async function callTool(
     });
   }
   if (name === "get_linked_task") {
-    const linkedTaskId = requiredText(args.linkedTaskId, "关联任务");
+    const linkedTaskId = requiredText(args.linkedTaskId, "linkedTaskId");
     return linkedTaskContext(opts.store, actor, taskIdOf(actor, args), linkedTaskId, args.mode);
   }
   if (name === "add_comment") {

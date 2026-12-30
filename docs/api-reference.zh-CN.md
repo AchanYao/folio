@@ -56,6 +56,7 @@ FOLIO_BASE_URL=http://127.0.0.1:47321 FOLIO_TOKEN=desk_... npm run mcp
 | 令牌自省 | `GET /token` | 任意有效 `desk_` 客户端令牌（`Cache-Control: no-store`，返回已授 `permissions`/`scope`/`expiresAt`/`sessionWatchInvalidationGen`；`folio_run_` 返 `403`） |
 | 任务与上下文 | `GET /tasks`、`POST /tasks`、`GET /tasks/:id`、`PATCH /tasks/:id`、`DELETE /tasks/:id`、`GET /tasks/:id/context`（`mode=stage\|full`、`includeOmitted=true`）、`GET /tasks/:id/linked/:linkedTaskId`、`GET /inbox` | 阶段（本任务只读/上下文/授权改正文）/ 客户端（`tasks:read`/`tasks:write`/`tasks:delete`） |
 | 评论、运行、产物与证据 | `GET/POST /tasks/:id/comments`、`GET/PATCH/DELETE /tasks/:id/comments/:commentId`（评论追加不可变，`DELETE` 返回 `403 forbidden`）、`GET /tasks/:id/runs`、`GET /tasks/:id/runs/:runId`、`POST /tasks/:id/artifacts`、`GET/POST /tasks/:id/evidences` | 阶段（本任务）/ 管理 |
+| 关联评论 | `GET /tasks/:id/linked/:linkedTaskId/comments`、`GET /tasks/:id/linked/:linkedTaskId/comments/:commentId` | 阶段（以本任务为源）/ 客户端（`tasks:read`）；须存在直接关联 |
 | 结构化审阅简报 | `GET/POST /tasks/:id/briefs`、`GET /tasks/:id/briefs/:briefId`、`POST /tasks/:id/briefs/:briefId/decide`、`PATCH /tasks/:id/briefs/:briefId/annotations/:annId` | 阶段（读取与提交简报）/ 管理（含拍板与批注状态更新） |
 | 流程与阶段控制 | `POST /tasks/:id/start`、`POST /tasks/:id/attach-session`、`POST /tasks/:id/deliver`、`POST /tasks/:id/reject`（阶段令牌）、`POST /tasks/:id/accept`（管理 REST）、`POST /tasks/:id/reject-unstaged`（管理 REST）、`POST /tasks/:id/stages/:stageId/approve`、`POST /tasks/:id/stages/:stageId/reject`、`POST /tasks/:id/reject-count/reset`、`POST /tasks/:id/workflow/patch`、`POST /tasks/:id/close`、`POST /tasks/:id/child-tasks`、`POST /tasks/:id/stage-wait`、`POST /tasks/:id/stage-wait/cancel`、`GET /tasks/:id/template-migration/preview`、`POST /tasks/:id/template-migration` | 阶段（受权操作）/ 管理 |
 | 任务类型 | `GET/POST /task-types`、`PATCH /task-types/:id` | 阶段（仅只读 `GET`）/ 管理 |
@@ -160,6 +161,14 @@ info=$(folio tool info add_comment --json) && printf '%s\n' "$info" | jq '.input
 - **阶段指令：** 已知支持原生系统提示词的提供方按宿主机、角色、阶段指令的顺序接收固定指令。开场只标识任务、引导首读，不重复固定指令或内联任务详情。其他提供方仅在首条消息接收角色和阶段指令一次，宿主机提示词不移入对话。阶段指令由任务冻结的共享规程与本地补充组成。同阶段重入时，指令变更或无法确认旧会话仍具备指令，则新建会话。因限流换模型时，仅在目标能保留指令且安全时沿用原对话；送达不明先核实，不重复派发。
 - **上下文预算（`get_task_context`）：** 精简首读（`mode: "stage"` 或 `GET /api/agent/v1/tasks/:id/context` 传 `mode=stage`）返回运行规则、打回或换模型交接及摘要计数，不带历史预览。无论经哪个通道派发，省略已随派发提供的阶段指令时标出 `promptTemplateInPrompt: true` 与 `promptTemplateLength`。按 `readMore.omitted` 指引，用同一 `runId` 加 `mode: "stage", includeOmitted: true` 回读被省略的原文及共享规程版本；`mode: "full"` 查看的是当前配置，而不是历史派发原文。经确认复用原会话时，未变更的任务说明与验收标准也可省略（标出 `descriptionInSession` / `acceptanceCriteriaInSession` 与长度元数据）。MCP 中阶段令牌可省略 `taskId` 且只能指定自身 `runId`；未注入 MCP 时预配 `admin` 令牌仍可按任务 ID 首读并交付。仅在存在附件时输出 `readMore.attachments`。省略 `mode` 返回不超过 48 KiB 的有界视图及省略计数与指引（`promptTemplateLength` 为 UTF-16 单元数）。`mode: "full"` 中评论和运行仍各预览最近 20 条，原文通过 `get_task_comments` 与 `get_stage_runs` 读取。`get_linked_task` 同样支持有界默认视图及 `mode: "full"`。
 - **按需结构化证据：** 模板或阶段明确需要时，通过 `add_evidence` 或 `POST /api/agent/v1/tasks/:id/evidences` 记录实际核验结果（必填 `kind`：`diff`/`check`/`review`/`note` 与 `title`；可选结果、摘要、命令、变更文件、产物/附件引用及按稳定键或 1 起序号关联的验收项）。阶段令牌绑定自身开放运行。精简首读始终返回 `evidenceSummary` 计数，省略默认 `rules.evidenceGuidance`，仅在已有证据时返回 `readMore.evidences`（正文经 `GET /api/agent/v1/tasks/:id/evidences` 或 `mode: "full"` 读取）。`criteriaRefs[].currentItemKey` 指向可确认的当前验收项，历史或无法确认的关联为 `null`（保留查阅但不计入当前覆盖）。
+
+### 读取直接关联任务的评论
+
+`get_linked_task`（或 `GET /api/agent/v1/tasks/:id/linked/:linkedTaskId`）最多返回 20 条精选评论和 20 条近期运行的预览。预览正文保留至多 200 个 UTF-16 单元，截短后加省略号。`truncated`、长度字段（评论 `bodyLength` 为脱敏后长度）及 `commentsMeta` / `runsMeta` 标出截短或省略。默认视图脱敏后不超过 49,152 个 UTF-8 字节；`mode: "full"` 取消整体体积限制，不展开历史预览全文。
+
+- **读一条：** 将条目的 `id` 作为 `commentId`，调用 `get_task_comments({ taskId, linkedTaskId, commentId })`，或 `GET /api/agent/v1/tasks/:id/linked/:linkedTaskId/comments/:commentId`。响应 `{ comment }` 含脱敏全文、`truncated: false` 及脱敏后的 UTF-16 长度。
+- **翻找其他评论：** 从 `get_task_comments({ taskId, linkedTaskId })` 或 `GET /api/agent/v1/tasks/:id/linked/:linkedTaskId/comments` 另起首页，首读不传 `beforeId` 和 `full`。精选预览不是连续页；保持过滤条件（`kind`、`status`、`scope`、`onlyOpen`）不变，只用该列表的 `nextBeforeId` 作为下一次的 `beforeId`。页内按时间正序，同时间按写入顺序；`limit` 默认 20（1–100）。关联列表传 `full=true` 返回 `400 bad_field`；MCP 省略 `linkedTaskId` 时仍读取本任务，支持 `full: true`。
+- **不换源任务或凭据：** `taskId` / `:id` 始终为源任务。MCP 阶段令牌或已校验成对阶段头的客户端可省略源，关联目标必须显式传入。客户端需有 `tasks:read`。每次读取均校验任一方向的直接边；自指、无边、解绑后二次读或间接关联返回 `403 not_linked`。私密审阅记录和简报附件不入结果，错属、隐藏或不存在的评论 ID 和游标返回 `404 not_found`。该读法不授予关联运行全文读取或跨任务写入权限。
 
 ## 外部事件 Webhook
 

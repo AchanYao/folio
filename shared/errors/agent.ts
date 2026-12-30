@@ -54,6 +54,7 @@ export const agentErrors = {
   "agent.query_boolean_field": { zh: "{field} 必须是 true 或 false。", en: "{field} must be true or false." },
   "agent.query_id_required": { zh: "{field} 必须是非空字符串。", en: "{field} must be a non-empty string." },
   "agent.full_boolean": { zh: "full 必须是布尔值。", en: "full must be true or false." },
+  "agent.linked_comments_preview_only": { zh: "关联评论列表仅返回预览。请传入 commentId 读取一条全文。", en: "Linked comment lists return previews only. Pass commentId to read one full comment." },
   "agent.include_omitted_boolean": { zh: "includeOmitted 必须是布尔值。", en: "includeOmitted must be true or false." },
   "agent.template_id_mismatch": { zh: "id 与 templateId 不一致。", en: "id and templateId do not match." },
   "agent.config_version_invalid": { zh: "配置版本必须是非负整数。", en: "Configuration version must be a non-negative integer." },

@@ -167,6 +167,10 @@ export class CollaborationStore {
     return this.db.prepare("SELECT * FROM comments WHERE task_id = ? ORDER BY created_at ASC, rowid ASC").all(taskId) as CommentRow[];
   }
 
+  listInternalBriefCommentIds(taskId: string): string[] {
+    return this.db.prepare("SELECT id FROM comments WHERE task_id = ? AND internal_brief_id IS NOT NULL").pluck().all(taskId) as string[];
+  }
+
   getComment(id: string): CommentRow | null {
     return (this.db.prepare("SELECT * FROM comments WHERE id = ?").get(id) as CommentRow | undefined) ?? null;
   }

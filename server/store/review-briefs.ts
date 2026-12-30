@@ -265,6 +265,14 @@ export class ReviewBriefsStore {
       .all(briefId) as ReviewBriefRevisionRow[];
   }
 
+  *taskAttachmentSnapshots(taskId: string): Iterable<string> {
+    yield* this.db.prepare(`
+      SELECT r.attachment_ids_json FROM task_review_briefs b
+      JOIN task_review_brief_revisions r ON r.brief_id = b.id
+      WHERE b.task_id = ? AND r.attachment_ids_json IS NOT NULL
+    `).pluck().iterate(taskId) as Iterable<string>;
+  }
+
   updateRevisionOutcome(
     briefId: string,
     rev: number,

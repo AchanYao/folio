@@ -20,7 +20,7 @@ Use the `folio` CLI (`folio attachment upload|download`) to stream attachment by
 
 `{baseUrl}/api/agent/v1/tasks/{taskId}/linked/{linkedTaskId}/attachments/{attachmentId}`
 
-The stage's own `taskId` comes first and `linkedTaskId` must be directly linked. URL-encode each ID path segment, send `Authorization: Bearer <token>`, disable redirects, expect HTTP `200`, write to a safe path without overwriting existing files unless requested, discard partial files on error, and verify `Content-Length` or expected SHA-256 when available. Stage context's `readMore.attachments` points to the same route when linked attachments exist.
+The stage's own `taskId` comes first and `linkedTaskId` must be directly linked. Review brief attachments are not visible or downloadable through this linked route. URL-encode each ID path segment, send `Authorization: Bearer <token>`, disable redirects, expect HTTP `200`, write to a safe path without overwriting existing files unless requested, discard partial files on error, and verify `Content-Length` or expected SHA-256 when available. Stage context's `readMore.attachments` points to the same route when visible linked attachments exist.
 
 ## Credential resolution and isolation
 

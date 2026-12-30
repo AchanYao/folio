@@ -85,6 +85,19 @@ wait_for_task_events
 - **2 global optional-filter queries never default:** `list_task_events` and `list_model_switch_events` can query across tasks when `taskId` is omitted, blank, or `null`, even with valid paired headers. Pass a valid explicit `taskId` when you intend to limit the query to that task.
 - **Cross-task comment/evidence attribution:** same-task same-stage `desk_` `add_comment`/`add_evidence` calls automatically record the calling run and default `scope: "stage"` comments to that stage. Cross-task calls (context task differs from target `taskId`) and same-task cross-stage `scope: "stage"` comments return `400 bad_field` unless `stageRunId` is explicit (`null` for unattributed, or a valid target-task run ID); `scope: "stage"` with `stageRunId: null` also requires `scopeStageId`. External callers without stage context stay unattributed; stage tokens ignore headers and return `403` on mismatches.
 
+### Linked task comments
+
+`get_linked_task` defaults to at most 49,152 UTF-8 bytes after redaction. Both default and `mode: "full"` show at most 20 selected comments and 20 recent runs as previews. Preview text is capped at 200 UTF-16 code units before an ellipsis and marked `truncated` when shortened; `commentsMeta` reports omitted comments. Full mode lifts the overall size cap without expanding comment or run previews.
+
+With your current stage identity, pass the linked target explicitly and keep `taskId` as the source. The examples omit the source for a stage token or client with validated paired stage headers; other clients must add `"taskId": "<source-id>"`. Clients need `tasks:read`.
+
+```bash
+printf '%s' '{"linkedTaskId":"<peer-id>","commentId":"<comment-id>"}' | folio tool call get_task_comments
+printf '%s' '{"linkedTaskId":"<peer-id>"}' | folio tool call get_task_comments
+```
+
+The first call reads one full redacted body by the displayed comment `id`. The second starts an independent chronological preview list without `beforeId`. Continue with that list's `nextBeforeId` as `beforeId`, never an ID from the selected context previews. Linked lists reject `full: true`; it still works for the source task. Only a current direct link permits reading; private review records and brief attachments are excluded. For REST, use `GET /api/agent/v1/tasks/:id/linked/:linkedTaskId/comments`, adding `/:commentId` for one comment.
+
 ## 3. Tasks, dispatch, queues, and scheduling
 
 - **Creation and start precedence:** omitting `projectId` in `create_task` uses the default dispatch project. Start precedence is explicit `stages`/`stagePatches` → explicit/task/project template → default dispatch project with dispatch enabled inserts a dispatch stage (`allowAgentDispatch: true`) → project direct-run env (`defaultConnectionId` + `defaultCwd`, `hasDirectRunEnv: true` in `get_dispatch_context`) runs a template-less single stage. Use live `list_projects`/`list_templates`; omit `templateId` for project default.

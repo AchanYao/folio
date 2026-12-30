@@ -90,6 +90,8 @@ printf '%s' '{"mode":"stage"}' | folio tool call get_task_context
 
 Check `rules.availableActions`, `reviewBrief`, `commentContext`, `parents`, and `childProgress`. If `historySummary`/`commentContext` omits or truncates load-bearing details, or `*InPrompt`/`*InSession` omits needed text, fetch via `get_task_comments`/`get_stage_runs` (`full: true`) or re-read with `includeOmitted: true` / `mode: "full"`. If Folio is unreachable, stop and report the exact error.
 
+For a parent or other directly linked task, keep the same identity and source `taskId`. `get_linked_task` shows only selected previews even in `mode: "full"`; follow `readMore.comments` to read one comment or search the independent preview list. See “Linked task comments” in the [capability reference](references/capabilities.md). Do not switch `taskId` to the peer or use a selected preview ID as a page cursor.
+
 Apply the applicable path:
 
 1. **Dispatch stage (`dispatch_task` in `availableActions`):** call `get_dispatch_context`, then call `dispatch_task` once (`complete` | `run_direct` | `route_project_template` | `split`) with a clear `reason` (`deliver_stage` returns `409 dispatch_required`; keep all `allowAgent*` permission flags off on proposed stages, since enabling them returns `403 future_permission_spread`). If core information is missing, post a concise numbered question via `add_comment(kind: "question", status: "open")` or `submit_review_brief(approvalEffect: "continue_stage")` and end the turn.

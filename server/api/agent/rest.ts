@@ -30,6 +30,7 @@ import { extractStageContextHeaders } from "./stage-attribution.js";
 import { parseConnectionListQuery, presentAgentConnections } from "./connections.js";
 import { queryAgentSchedules, queryAgentTasks, queryAgentTemplates } from "./list-projection.js";
 import { mountAgentAttachRoutes } from "./attach-routes.js";
+import { mountAgentCommentReadRoutes } from "./comment-read-routes.js";
 import { mountAgentDispatchRoutes } from "./dispatch-routes.js";
 import { mountAgentTimeoutRoutes } from "./timeout-routes.js";
 import { mountAgentInsightsRoutes, parseAgentProjectsIncludeArchived } from "./insights.js";
@@ -42,6 +43,7 @@ import { presentSchedulingSettings, saveSchedulingSettings } from "../../schedul
 import { declareFromAgent, eventStreamResponse, listEvents, readEventFilter, readEventStreamFilter, workflowActorFromAgent } from "../../task-event-http.js";
 import { responseFinished } from "../../response-finished.js";
 import { assertStageRunCurrent } from "../../domain/stage-run-guard.js";
+import { privateBriefAttachmentIds } from "../../domain/review-brief-attachments.js";
 import { listTemplateAudits, templateAuditLimit } from "../../admin-audit.js";
 import { agentTemplateAudit, auditOriginOf } from "../../template-change.js";
 import { checkTemplatePrompts } from "../../domain/templates/prompt-check.js";
@@ -52,8 +54,8 @@ import {
   deliverForActor,
   linkedTaskContext,
   readStageRuns,
-  readTaskComments,
   readTaskContext,
+  requireLinkedTaskAccess,
   requireTaskAccess,
 } from "./ops.js";
 import { hashToken, newId } from "../../crypto.js";
@@ -207,23 +209,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     return c.json(addEvidenceForActor(opts.store, actorOf(c), c.req.param("id"), body, contextHeaders), 201);
   });
 
-  app.get("/api/agent/v1/tasks/:id/comments/:commentId", (c) => {
-    const actor = actorOf(c);
-    return c.json(readTaskComments(opts.store, actor, c.req.param("id"), { commentId: c.req.param("commentId") }));
-  });
-
-  app.get("/api/agent/v1/tasks/:id/comments", (c) => {
-    const actor = actorOf(c);
-    return c.json(readTaskComments(opts.store, actor, c.req.param("id"), {
-      limit: c.req.query("limit"),
-      beforeId: c.req.query("beforeId"),
-      full: c.req.query("full"),
-      kind: c.req.query("kind"),
-      status: c.req.query("status"),
-      scope: c.req.query("scope"),
-      onlyOpen: c.req.query("onlyOpen"),
-    }));
-  });
+  mountAgentCommentReadRoutes(app, opts.store);
 
   app.get("/api/agent/v1/tasks/:id/runs/:runId", (c) => {
     const actor = actorOf(c);
@@ -245,15 +231,10 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
   });
 
   app.get("/api/agent/v1/tasks/:id/linked/:linkedTaskId/attachments/:attId", async (c) => {
-    const actor = actorOf(c);
-    const taskId = c.req.param("id");
-    const linkedTaskId = c.req.param("linkedTaskId");
-    requireTaskAccess(opts.store, taskId, actor);
-    const linked = opts.store.tasks.listTaskLinks(taskId).some((link) => link.source_task_id === linkedTaskId || link.target_task_id === linkedTaskId);
-    if (!linked) throw httpError(403, "not_linked", "agent.task_not_linked");
-    const row = opts.store.collaboration.getAttachment(c.req.param("attId"));
-    if (!row || row.task_id !== linkedTaskId) throw httpError(404, "not_found", "attachment.not_found");
-    return sendTaskAttachment(c, opts, linkedTaskId, row.id);
+    const task = requireLinkedTaskAccess(opts.store, actorOf(c), c.req.param("id"), c.req.param("linkedTaskId"));
+    const attachmentId = c.req.param("attId");
+    if (privateBriefAttachmentIds(opts.store, task.id)?.has(attachmentId)) throw httpError(404, "not_found", "attachment.not_found");
+    return sendTaskAttachment(c, opts, task.id, attachmentId);
   });
 
   app.get("/api/agent/v1/tasks/:id", (c) => {

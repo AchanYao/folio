@@ -103,6 +103,8 @@ const routes = [
   route("GET /tasks/:id/evidences", tasksRead, allow, taskMissing),
   route("GET /tasks/:id/linked/:linkedTaskId", tasksRead, allow, taskMissing),
   route("GET /tasks/:id/linked/:linkedTaskId/attachments/:attId", tasksRead, allow, taskMissing),
+  route("GET /tasks/:id/linked/:linkedTaskId/comments", tasksRead, allow, taskMissing),
+  route("GET /tasks/:id/linked/:linkedTaskId/comments/:commentId", tasksRead, allow, taskMissing),
   route("GET /tasks/:id/runs", tasksRead, allow, taskMissing),
   route("GET /tasks/:id/runs/:runId", tasksRead, allow, taskMissing),
   route("POST /tasks", tasksWrite, admin, created({ title: "Scoped task" })),
@@ -317,7 +319,7 @@ function revoke(desk: Desk, token: string) {
   desk.store.auth.revokeRunToken(row.id, new Date().toISOString());
 }
 
-describe("118 mounted Agent route contracts", () => {
+describe("120 mounted Agent route contracts", () => {
   let f: Fixture;
   let run: OpenRun;
   let dispatch: OpenRun;
@@ -340,13 +342,13 @@ describe("118 mounted Agent route contracts", () => {
     const actual = mounted.filter((entry) => !middleware.includes(entry)).map(({ method, path }) => `${method} ${path}`);
     expect(middleware.map(({ method, path }) => `${method} ${path}`)).toEqual([`ALL ${BASE}/*`]);
     expect(actual.sort()).toEqual(routes.map(({ key }) => key).sort());
-    expect(new Set(actual).size).toBe(118);
-    expect(routes.filter(({ run }) => run.kind === "allow")).toHaveLength(35);
+    expect(new Set(actual).size).toBe(120);
+    expect(routes.filter(({ run }) => run.kind === "allow")).toHaveLength(37);
     expect(routes.filter(({ run }) => run.kind === "handler")).toHaveLength(1);
     expect(routes.filter(({ run }) => run === admin)).toHaveLength(42);
     expect(routes.filter(({ run }) => run === adminForbidden)).toHaveLength(24);
     expect(routes.filter(({ run }) => run.kind === "deny")).toHaveLength(82);
-    expect(routes.filter(({ client }) => client.kind === "all")).toHaveLength(111);
+    expect(routes.filter(({ client }) => client.kind === "all")).toHaveLength(113);
     expect(routes.filter(({ client }) => client.kind === "any")).toHaveLength(2);
     expect(routes.filter(({ client }) => client.kind === "forbidden")).toHaveLength(3);
   });
@@ -771,7 +773,7 @@ function verifyCentralizedRunAdmission(expectedRoutes: typeof routes) {
 }
 
 describe("centralized Agent admission (independent of route handlers)", () => {
-  it("enforces all 118 run entries with their exact denials", () => {
+  it("enforces all 120 run entries with their exact denials", () => {
     verifyCentralizedRunAdmission(routes);
   });
 

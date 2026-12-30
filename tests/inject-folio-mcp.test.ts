@@ -317,7 +317,7 @@ describe("inject folio mcp", () => {
         task: { title: "混合 Title", projectName: "产品 Project" },
         currentStage: { name: stageName, promptTemplateInPrompt: true, promptTemplateLength: `${stageName}角色`.length },
         rules: { canReject: position > 0, canEditTask: position === 2 },
-        readMore: { comments: "get_task_comments", runs: "get_stage_runs", linkedTask: "get_linked_task" },
+        readMore: { comments: "get_task_comments", runs: "get_stage_runs", linkedTask: expect.stringMatching(/get_linked_task.*mode=full.*previews.*readMore\.comments/) },
       });
       const { rules, readMore } = baseline;
       expect(baseline.currentStage).not.toHaveProperty("promptTemplate");

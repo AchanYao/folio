@@ -92,12 +92,13 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     templates: field("array", "Proposed new workflows, 0 to 30 items. Combined with projects, must contain at least 1 item.", { items: field("object", "Workflow item") }),
     projects: field("array", "Proposed imported projects, 0 to 50 items (optional). Preset setup tasks must omit this or pass an empty array. Combined with templates, must contain at least 1 item.", { items: field("object", "Project item") }),
   }),
-  get_task_comments: schema("Read the full text of a comment by ID, or paginate older comments with optional filters for kind, status, scope, and open items. Stage tokens may omit taskId.", {
-    taskId: field("string", "Task ID"),
-    commentId: field("string", "Comment ID. When provided, returns the full text of that comment."),
+  get_task_comments: schema("Read one comment's full redacted text by ID, or paginate comment previews with optional filters. To read a directly linked task, pass its ID as linkedTaskId and keep taskId set to the source task. Stage tokens may omit taskId.", {
+    taskId: field("string", "Source task ID; do not replace it with the linked task ID"),
+    linkedTaskId: field("string", "Optional directly linked target task ID. Omit to read the source task's comments."),
+    commentId: field("string", "Comment ID. When provided, returns that comment's full redacted text."),
     limit: field("number", "Number of comments to return, 1 to 100. Defaults to 20."),
-    beforeId: field("string", "Return only comments older than this comment ID"),
-    full: field("boolean", "Return full comment bodies in list results. Defaults to false."),
+    beforeId: field("string", "Return only comments older than this ID. With linkedTaskId, omit for the first page and use only this list's nextBeforeId for subsequent pages, not a context preview ID."),
+    full: field("boolean", "Return full comment bodies in source-task list results. Defaults to false. Linked lists allow previews only."),
     kind: { type: "string", enum: [...COMMENT_KINDS], description: "Filter by comment kind" },
     status: { type: "string", enum: [...COMMENT_STATUSES], description: "Filter by comment lifecycle status" },
     scope: { type: "string", enum: [...COMMENT_SCOPES], description: "Filter by comment scope: task or stage" },
@@ -110,9 +111,9 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     beforeId: field("string", "Return only runs older than this run ID"),
     full: field("boolean", "Return full run records in list results. Defaults to false."),
   }),
-  get_linked_task: schema("Read a one-hop linked task without expanding second-hop links. Omit mode for the bounded view; pass mode=full for the unshrunk one-hop view.", {
-    taskId: field("string", "Current task ID"), linkedTaskId: field("string", "Linked task ID"),
-    mode: { type: "string", enum: ["full"], description: "full for the unshrunk one-hop view" },
+  get_linked_task: schema("Read a directly linked task. Omit mode for the 48 KiB default view. Both modes show up to 20 selected comment previews and 20 recent run previews; text is capped at 200 UTF-16 code units before the ellipsis and marked truncated. Use get_task_comments with the same source taskId and linkedTaskId plus commentId to read one full redacted comment, or start its independent preview list without beforeId to search history.", {
+    taskId: field("string", "Source task ID"), linkedTaskId: field("string", "Directly linked target task ID"),
+    mode: { type: "string", enum: ["full"], description: "full removes the overall size cap, but comments and runs remain previews" },
   }, ["linkedTaskId"]),
   add_comment: schema(`Append a comment to a task. ${COMMENT_DETAIL}`, {
     taskId: field("string", "Task ID"),

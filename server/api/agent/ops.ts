@@ -21,13 +21,11 @@ import { publishComment } from "../../events/bus.js";
 import { redactCommentInputRecord } from "../../domain/comment-attachments.js";
 import {
   readRedactor, redactAcceptanceChecklist, redactContextLink, redactContextStages, redactContextTask,
-  redactEvidence, redactEvidenceList, redactModelRespawnHandoff, redactStageRejection, redactTaskParent, truncateJsonBytes, type ReadRedactor,
+  redactEvidence, redactEvidenceList, redactModelRespawnHandoff, redactStageRejection, redactTaskParent, truncateJsonBytes,
 } from "../../read-redact.js";
 import {
   presentArtifact,
   presentAttachment,
-  presentComment,
-  presentStageRun,
   presentTask,
   presentTaskLink,
   presentTaskStages,
@@ -42,15 +40,34 @@ import { parsePendingSwitch } from "../../domain/workflow/model-switch-state.js"
 import { createTaskComment, updateTaskComment, commentHasOpenItems } from "../../domain/comments.js";
 import { buildStageCommentContext, lowestPriorityCommentIndex, selectContextComments } from "../../domain/comment-context.js";
 import { isCommentKind, isCommentScope, isCommentStatus } from "@shared/vocab.js";
+import { commentView, countLinkedAttachments, fieldPreview, isLinkedCommentVisible, linkedAttachments, linkedHistoryPrivacy, namedRun } from "./history-view.js";
+import { assertClientTokenStillActive, requireTokenPermissions } from "../../token-auth.js";
 
 const DEFAULT_CONTEXT_BYTES = 48 * 1024;
 const DEFAULT_CONTEXT_ATTACHMENTS = 50;
 const STAGE_CANDIDATES_BYTES = 1024;
+const LINKED_TASK_GUIDANCE = "get_linked_task: pass the source taskId and the peer ID as linkedTaskId. The default is capped at 48 KiB; mode=full removes that cap, not the comment or run previews. Follow readMore.comments in the linked response to read one comment or find older comments.";
 
 export function requireTaskAccess(store: FolioStore, id: string, actor: FolioActor): TaskRow {
   const task = store.tasks.getTask(id);
   if (!task) throw httpError(404, "not_found", "task.not_found");
   if (actor.kind === "run" && actor.taskId !== task.id) throw httpError(403, "forbidden", "agent.stage_token_access_own_task");
+  return task;
+}
+
+export function requireLinkedTaskAccess(store: FolioStore, actor: FolioActor, taskId: string, linkedTaskId: string): TaskRow {
+  if (actor.kind === "run") {
+    if (actor.taskId !== taskId) throw httpError(403, "forbidden", "agent.stage_token_access_own_task");
+    assertStageRunCurrent(store, taskId, actor.stageRunId, actor.tokenId);
+  } else {
+    requireTokenPermissions(assertClientTokenStillActive(store, actor.tokenId), "tasks:read");
+    requireTaskAccess(store, taskId, actor);
+  }
+  if (linkedTaskId === taskId || !store.tasks.listTaskLinks(taskId).some((link) => link.source_task_id === linkedTaskId || link.target_task_id === linkedTaskId)) {
+    throw httpError(403, "not_linked", "agent.task_not_linked");
+  }
+  const task = store.tasks.getTask(linkedTaskId);
+  if (!task) throw httpError(404, "not_found", "task.not_found");
   return task;
 }
 
@@ -137,7 +154,7 @@ function buildStageContext(
     return {
       id, sourceTaskId, targetTaskId, relation, unlockStageId, unlockStageName,
       peer: { id: peerId, title, projectName, status, workflowState, currentStageName, taskTypeId, taskType },
-      peerAttachmentsCount: store.collaboration.countAttachments(peerId),
+      peerAttachmentsCount: countLinkedAttachments(store, peerId),
     };
   });
   const hasLinkedAttachments = links.some((link) => link.peerAttachmentsCount > 0);
@@ -260,7 +277,7 @@ function buildStageContext(
     historySummary: store.runs.taskHistoryCounts(task.id),
     evidenceSummary: evSummary,
     readMore: {
-      comments: "get_task_comments", runs: "get_stage_runs", linkedTask: "get_linked_task",
+      comments: "get_task_comments", runs: "get_stage_runs", linkedTask: LINKED_TASK_GUIDANCE,
       ...(reviewBrief ? { brief: "get_review_brief" } : {}),
       ...(evSummary.total > 0 ? { evidences: "Use mode=full or GET /api/agent/v1/tasks/{taskId}/evidences to read evidence." } : {}),
       ...(attachmentsReadMore ? { attachments: attachmentsReadMore } : {}),
@@ -279,13 +296,21 @@ function buildTaskContext(store: FolioStore, task: TaskRow, full: boolean, actor
   const redactor = readRedactor(store);
   const source = task.external_source_id ? store.events.getEventSource(task.external_source_id) : null;
   const allCommentRows = store.collaboration.listComments(taskId);
-  const commentRows = linkedFrom ? allCommentRows.filter((row) => !row.internal_brief_id) : allCommentRows;
+  const commentRows = linkedFrom ? allCommentRows.filter(isLinkedCommentVisible) : allCommentRows;
+  const privacy = linkedFrom ? linkedHistoryPrivacy(store, taskId) : undefined;
+  const hiddenAttachments = privacy?.attachmentIds;
+  const visibleAttachments = hiddenAttachments ? linkedAttachments(store, taskId, hiddenAttachments) : undefined;
   const runRows = store.runs.listStageRuns(taskId);
   const stages = store.workflow.listTaskStages(taskId);
-  const comments = selectContextComments(commentRows, PROMPT_HISTORY_LIMIT).map((row) => commentView(store, row, false, redactor));
+  const comments = selectContextComments(commentRows, PROMPT_HISTORY_LIMIT).map((row) => commentView(store, row, false, redactor, privacy));
   const runs = runRows.slice(-PROMPT_HISTORY_LIMIT).map((row) => namedRun(store, row, false, redactor));
   const linkRows = store.tasks.listTaskLinks(taskId);
   const hierarchy = linkedFrom ? null : summarizeTaskHierarchy(store, taskId, linkRows);
+  const linkedCommentsReadMore = linkedFrom && [
+    `get_task_comments with ${JSON.stringify({ taskId: linkedFrom.taskId, linkedTaskId: taskId })}.`,
+    "These are selected previews (up to 20, 200 UTF-16 code units each before an ellipsis; truncated flags shortened text). Add commentId for one redacted full body.",
+    "To find a comment, start the separate preview list without beforeId or full, then use only that list's nextBeforeId as beforeId. Do not page from a selected preview ID.",
+  ].join(" ");
   const context = {
     task: redactContextTask(presentTask(task), redactor),
     ...(linkedFrom ? {} : { rules: { availableActions: workflowAvailableActions(store, actor, task) } }),
@@ -297,7 +322,10 @@ function buildTaskContext(store: FolioStore, task: TaskRow, full: boolean, actor
     comments,
     commentsMeta: historyMeta(commentRows.length, comments),
     runsMeta: historyMeta(runRows.length, runs),
-    attachments: store.collaboration.listAttachments(taskId, full ? -1 : DEFAULT_CONTEXT_ATTACHMENTS).map(presentAttachment),
+    ...(linkedCommentsReadMore ? { readMore: { comments: linkedCommentsReadMore } } : {}),
+    attachments: (visibleAttachments
+      ? (full ? visibleAttachments : visibleAttachments.slice(0, DEFAULT_CONTEXT_ATTACHMENTS))
+      : store.collaboration.listAttachments(taskId, full ? -1 : DEFAULT_CONTEXT_ATTACHMENTS)).map(presentAttachment),
     artifacts: store.collaboration.listArtifacts(taskId).map((row) => ({ ...presentArtifact(row), label: redactor.text(row.label) })),
     links: linkRows
       .filter((row) => !linkedFrom || row.source_task_id === linkedFrom.taskId || row.target_task_id === linkedFrom.taskId)
@@ -307,9 +335,9 @@ function buildTaskContext(store: FolioStore, task: TaskRow, full: boolean, actor
         const peerId = link.peer.id;
         const latest = store.runs.listStageRuns(peerId).reverse().find((run) => run.status === "delivered");
         const delivery = redactor.nullable(latest?.delivery_summary ?? null);
-        if (full) return { ...link, latestDelivery: delivery, peerAttachments: store.collaboration.listAttachments(peerId).map(presentAttachment) };
+        if (full) return { ...link, latestDelivery: delivery, peerAttachments: linkedAttachments(store, peerId).map(presentAttachment) };
         const preview = fieldPreview(delivery, false);
-        const count = store.collaboration.countAttachments(peerId);
+        const count = countLinkedAttachments(store, peerId);
         return {
           ...link, latestDelivery: preview.text, latestDeliveryTruncated: preview.truncated,
           latestDeliveryLength: preview.length, latestDeliveryRunId: latest?.id ?? null,
@@ -333,6 +361,9 @@ function buildTaskContext(store: FolioStore, task: TaskRow, full: boolean, actor
     }
     if (linkedFrom && !linkedFrom.allowEvidence) return { ...context, costSummary };
     const evidences = listEvidence(store, taskId);
+    if (hiddenAttachments) for (const evidence of evidences) {
+      evidence.attachmentIds = evidence.attachmentIds.filter((id) => !hiddenAttachments.has(id));
+    }
     return { ...context, costSummary, evidences: redactEvidenceList(evidences, redactor), acceptanceChecklist: redactAcceptanceChecklist(buildChecklist(store, task, evidences), redactor) };
   }
   const current = runRows.find(({ id }) => id === task.current_run_id);
@@ -340,7 +371,7 @@ function buildTaskContext(store: FolioStore, task: TaskRow, full: boolean, actor
   return boundTaskContext();
 
   function boundTaskContext() {
-    const attachmentTotal = store.collaboration.countAttachments(taskId);
+    const attachmentTotal = visibleAttachments?.length ?? store.collaboration.countAttachments(taskId);
     const activeStageId = context.task.currentStageId;
     const fullStages = context.stages.map((stage) => {
       const { promptTemplate, modelCandidates } = stage;
@@ -365,14 +396,16 @@ function buildTaskContext(store: FolioStore, task: TaskRow, full: boolean, actor
       full: linkedFrom
         ? { tool: "get_linked_task", taskId: linkedFrom.taskId, linkedTaskId: task.id, mode: "full" }
         : { tool: "get_task_context", taskId: task.id, mode: "full" },
-      comments: "get_task_comments: commentId for original text; beforeId=commentsMeta.nextBeforeId, or omit beforeId when null.",
-      runs: "get_stage_runs: runId for original text; beforeId=runsMeta.nextBeforeId, or omit beforeId when null. De-duplicate the pinned current run by id.",
-      linkedTask: "get_linked_task: linkedTaskId=peer.id, mode=full for the complete one-hop view. For the full latestDelivery, use readMore.full here or get_stage_runs by latestDeliveryRunId with direct access to the peer.",
-      attachments: "Use readMore.full to list all attachments, then download by id via the existing attachment HTTP route.",
+      comments: linkedCommentsReadMore || "get_task_comments: commentId for original text; beforeId=commentsMeta.nextBeforeId, or omit beforeId when null.",
+      ...(linkedFrom ? {} : {
+        runs: "get_stage_runs: runId for original text; beforeId=runsMeta.nextBeforeId, or omit beforeId when null. De-duplicate the pinned current run by id.",
+        linkedTask: `${LINKED_TASK_GUIDANCE} For a link's full latestDelivery summary, use readMore.full here.`,
+      }),
+      attachments: "Use readMore.full to list visible attachments, then download by id via the existing attachment HTTP route.",
     };
     const snapshot = () => {
       const runs = pinned ? [{ ...pinned, truncated: true }, ...context.runs] : context.runs;
-      const commentsMeta = contextHistoryMeta(context.commentsMeta.total, context.comments);
+      const commentsMeta = linkedFrom ? historyMeta(context.commentsMeta.total, context.comments) : contextHistoryMeta(context.commentsMeta.total, context.comments);
       const runsMeta = contextHistoryMeta(context.runsMeta.total, runs, context.runs[0]?.id ?? null);
       const attachmentsMeta = collectionMeta(attachmentTotal, context.attachments.length);
       const artifactsMeta = collectionMeta(artifactTotal, context.artifacts.length);
@@ -482,24 +515,29 @@ export function readTaskComments(
   actor: FolioActor,
   taskId: string,
   query: {
-    commentId?: unknown; limit?: unknown; beforeId?: unknown; full?: unknown;
+    linkedTaskId?: unknown; commentId?: unknown; limit?: unknown; beforeId?: unknown; full?: unknown;
     kind?: unknown; status?: unknown; scope?: unknown; onlyOpen?: unknown;
   },
 ) {
-  const task = requireTaskAccess(store, taskId, actor);
-  if (actor.kind === "run") assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
-  const redactor = readRedactor(store);
+  const linkedTaskId = optionalRequiredText(query.linkedTaskId, "linkedTaskId");
+  const linked = linkedTaskId !== undefined;
+  const task = linked ? requireLinkedTaskAccess(store, actor, taskId, linkedTaskId) : requireTaskAccess(store, taskId, actor);
+  if (!linked && actor.kind === "run") assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
   const commentId = optionalRequiredText(query.commentId, "id ");
   if (commentId) {
     const row = store.collaboration.getComment(commentId);
-    if (!row || row.task_id !== task.id) throw httpError(404, "not_found", "comment.not_found");
-    return { comment: commentView(store, row, true, redactor) };
+    if (!row || row.task_id !== task.id || (linked && !isLinkedCommentVisible(row))) {
+      throw httpError(404, "not_found", "comment.not_found");
+    }
+    return { comment: commentView(store, row, true, readRedactor(store), linked ? linkedHistoryPrivacy(store, task.id) : undefined) };
   }
+  if (linked && historyFull(query.full)) throw httpError(400, "bad_field", "agent.linked_comments_preview_only");
   const kind = parseEnumFilter(query.kind, isCommentKind, "comment.kind_invalid");
   const status = parseEnumFilter(query.status, isCommentStatus, "comment.status_invalid");
   const scope = parseEnumFilter(query.scope, isCommentScope, "comment.scope_invalid");
   const onlyOpen = parseOnlyOpenFilter(query.onlyOpen);
   const rows = store.collaboration.listComments(task.id).filter((row) => {
+    if (linked && !isLinkedCommentVisible(row)) return false;
     if (kind !== undefined && (row.kind ?? "note") !== kind) return false;
     if (status !== undefined && (row.status ?? null) !== status) return false;
     if (scope !== undefined && (row.scope ?? "task") !== scope) return false;
@@ -508,9 +546,11 @@ export function readTaskComments(
   });
   const page = pageAscending(rows, optionalRequiredText(query.beforeId, "id "), historyLimit(query.limit));
   if (page.missingCursor) throw httpError(404, "not_found", "comment.not_found");
-  const full = historyFull(query.full);
+  const full = !linked && historyFull(query.full);
+  const redactor = readRedactor(store);
+  const privacy = linked && page.page.length ? linkedHistoryPrivacy(store, task.id) : undefined;
   return {
-    comments: page.page.map((row) => commentView(store, row, full, redactor)),
+    comments: page.page.map((row) => commentView(store, row, full, redactor, privacy)),
     total: page.total,
     hasMore: page.hasMore,
     nextBeforeId: page.nextBeforeId,
@@ -558,12 +598,8 @@ export function readStageRuns(
 }
 
 export function linkedTaskContext(store: FolioStore, actor: FolioActor, taskId: string, linkedTaskId: string, mode?: unknown) {
-  requireTaskAccess(store, taskId, actor);
-  const linked = store.tasks.listTaskLinks(taskId).some((link) => link.source_task_id === linkedTaskId || link.target_task_id === linkedTaskId);
-  if (!linked) throw httpError(403, "not_linked", "agent.task_not_linked");
+  const task = requireLinkedTaskAccess(store, actor, taskId, linkedTaskId);
   if (mode !== undefined && mode !== "full") throw httpError(400, "bad_field", "agent.mode_full");
-  const task = store.tasks.getTask(linkedTaskId);
-  if (!task) throw httpError(404, "not_found", "task.not_found");
   return buildTaskContext(store, task, mode === "full", actor, { taskId, allowEvidence: actor.kind !== "run" });
 }
 
@@ -723,58 +759,6 @@ function contextHistoryMeta(total: number, shown: Array<{ id: string; truncated:
 
 function jsonBytes(value: unknown): number {
   return Buffer.byteLength(JSON.stringify(value), "utf8");
-}
-
-function hostOf(store: FolioStore, connectionId: string | null): string | null {
-  if (!connectionId) return null;
-  const name = store.connections.getConnection(connectionId)?.name ?? "";
-  return name.length > 0 ? name : null;
-}
-
-function commentOrigin(store: FolioStore, stageRunId: string | null): { paseoAgentId: string | null; hostName: string | null } {
-  if (!stageRunId) return { paseoAgentId: null, hostName: null };
-  const run = store.runs.getStageRun(stageRunId);
-  if (!run) return { paseoAgentId: null, hostName: null };
-  return { paseoAgentId: run.paseo_agent_id, hostName: hostOf(store, run.connection_id) };
-}
-
-function commentView(store: FolioStore, row: CommentRow, full: boolean, redactor: ReadRedactor) {
-  const origin = commentOrigin(store, row.stage_run_id);
-  const { mentions, ...comment } = presentComment(row, redactor);
-  const preview = full ? { text: comment.body, truncated: false, length: comment.body.length } : previewText(comment.body);
-  return {
-    ...comment, body: preview.text, ...(!preview.truncated && mentions ? { mentions } : {}),
-    truncated: preview.truncated,
-    bodyLength: preview.length,
-    paseoAgentId: origin.paseoAgentId,
-    hostName: redactor.nullable(origin.hostName),
-  };
-}
-
-function fieldPreview(value: string | null, full: boolean): { text: string | null; truncated: boolean; length: number | null } {
-  if (value == null) return { text: null, truncated: false, length: null };
-  if (full) return { text: value, truncated: false, length: value.length };
-  return previewText(value);
-}
-
-function namedRun(store: FolioStore, row: StageRunRow, full: boolean, redactor: ReadRedactor) {
-  const stage = store.workflow.getTaskStage(row.task_stage_id);
-  const presented = presentStageRun(row, redactor);
-  const summary = fieldPreview(presented.deliverySummary, full);
-  const error = fieldPreview(presented.error, full);
-  const last = fieldPreview(presented.lastMessage, full);
-  return {
-    ...presented,
-    deliverySummary: summary.text,
-    error: error.text,
-    lastMessage: last.text,
-    truncated: summary.truncated || error.truncated || last.truncated,
-    deliverySummaryLength: summary.length,
-    errorLength: error.length,
-    lastMessageLength: last.length,
-    hostName: redactor.nullable(hostOf(store, row.connection_id)),
-    stageName: stage ? redactor.text(stage.name) : row.task_stage_id,
-  };
 }
 
 function historyLimit(value: unknown): number {

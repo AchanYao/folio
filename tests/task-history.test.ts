@@ -282,18 +282,21 @@ describe("task history and stage context", () => {
       task: { id: peer, projectId }, currentRun: null,
       contextMeta: { mode: "default", budgetBytes: 49152, truncated: true },
       comments: peerCommentIds.slice(omitted).map((id) => ({ id, truncated: true, bodyLength: text.length })),
-      commentsMeta: { total: 21, shown, omitted, hasMore: true, nextBeforeId: peerCommentIds[omitted] },
+      commentsMeta: { total: 21, shown, omitted, hasMore: true },
       runsMeta: { total: 1, hasMore: false, nextBeforeId: null },
       links: [{ peer: { id: taskId } }],
       readMore: { full: { tool: "get_linked_task", ...linkedFullArgs } },
     });
-    const olderPeerComments = toolJson((await call(admin, "get_task_comments", { taskId: peer, beforeId: linked.commentsMeta.nextBeforeId, full: true })).body);
-    expect(olderPeerComments).toMatchObject({ comments: peerCommentIds.slice(0, omitted).map((id) => ({ id, body: text })), hasMore: false, nextBeforeId: null });
+    const latestPage = toolJson((await call(runToken, "get_task_comments", { linkedTaskId: peer, limit: shown })).body);
+    expect(latestPage).toMatchObject({ comments: peerCommentIds.slice(omitted).map((id) => ({ id, truncated: true })), hasMore: true, nextBeforeId: peerCommentIds[omitted] });
+    const olderPeerComments = toolJson((await call(runToken, "get_task_comments", { linkedTaskId: peer, beforeId: latestPage.nextBeforeId })).body);
+    expect(olderPeerComments).toMatchObject({ comments: peerCommentIds.slice(0, omitted).map((id) => ({ id, truncated: true })), hasMore: false, nextBeforeId: null });
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
       const linkedFull = toolJson((await call(runToken, "get_linked_task", linkedFullArgs)).body);
       expect(linkedFull).toEqual(JSON.parse(await read(runToken, `${linkedPath}?mode=full`)));
       expect(linkedFull).toMatchObject({ task: { id: peer }, stages: prompts.map((promptTemplate) => ({ promptTemplate })) });
+      expect(linkedFull).toMatchObject({ runs: [{ id: "run_peer_0", truncated: true, deliverySummaryLength: prompt.length }] });
       expect(linkedFull).not.toHaveProperty("contextMeta");
       expect(linkedFull).not.toHaveProperty("evidences");
       expect(linkedFull).not.toHaveProperty("acceptanceChecklist");
@@ -414,10 +417,11 @@ describe("task history and stage context", () => {
         expect(packed).toMatchObject({
           task: { id: taskId, projectId, currentStageId: active.current_stage_id, currentRunId: active.current_run_id },
           currentRun: { id: active.current_run_id, taskStageId: active.current_stage_id },
-          commentsMeta: { total: 1, shown: 0, omitted: 1, hasMore: true, nextBeforeId: null },
+          commentsMeta: { total: 1, shown: 0, omitted: 1, hasMore: true, ...(tool === "get_task_context" ? { nextBeforeId: null } : {}) },
           contextMeta: { budgetBytes: 49_152, truncated: true },
           readMore: { full: { tool, ...(tool === "get_task_context" ? { taskId } : args), mode: "full" } },
         });
+        if (tool === "get_linked_task") expect(packed.commentsMeta).not.toHaveProperty("nextBeforeId");
         expect(packed.stages).toEqual(expect.arrayContaining([expect.objectContaining({ id: active.current_stage_id })]));
         if (expanded) {
           expect(packed.stages).toMatchObject(stages.map(({ id }) => ({ id, nameTruncated: true, nameLength: expect.any(Number) })));

@@ -55,6 +55,14 @@ export function parseReviewBriefAttachmentIdsJson(raw: string | null | undefined
   }
 }
 
+export function privateBriefAttachmentIds(store: FolioStore, taskId: string): ReadonlySet<string> | undefined {
+  let hidden: Set<string> | undefined;
+  for (const snapshot of store.reviewBriefs.taskAttachmentSnapshots(taskId)) {
+    for (const id of parseReviewBriefAttachmentIdsJson(snapshot)) (hidden ??= new Set()).add(id);
+  }
+  return hidden;
+}
+
 export function presentReviewBriefAttachment(row: AttachmentRow): ReviewBriefAttachmentDto {
   return {
     id: row.id,

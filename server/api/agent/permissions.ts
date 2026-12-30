@@ -101,6 +101,8 @@ export const AGENT_ROUTE_POLICIES: Readonly<Record<string, RoutePermissionPolicy
   "GET /api/agent/v1/tasks/:id/evidences": { client: all("tasks:read"), run: RUN_ALLOW },
   "GET /api/agent/v1/tasks/:id/linked/:linkedTaskId": { client: all("tasks:read"), run: RUN_ALLOW },
   "GET /api/agent/v1/tasks/:id/linked/:linkedTaskId/attachments/:attId": { client: all("tasks:read"), run: RUN_ALLOW },
+  "GET /api/agent/v1/tasks/:id/linked/:linkedTaskId/comments": { client: all("tasks:read"), run: RUN_ALLOW },
+  "GET /api/agent/v1/tasks/:id/linked/:linkedTaskId/comments/:commentId": { client: all("tasks:read"), run: RUN_ALLOW },
   "GET /api/agent/v1/tasks/:id/runs": { client: all("tasks:read"), run: RUN_ALLOW },
   "GET /api/agent/v1/tasks/:id/runs/:runId": { client: all("tasks:read"), run: RUN_ALLOW },
 
