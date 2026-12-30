@@ -77,11 +77,11 @@ const TASK_CARD_TOOL = "Keep task descriptions and acceptance criteria readable 
 const COMMENT_DETAIL = "Use this for code references, log evidence, technical designs, and implementation details.";
 
 const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchema; optionalTaskId?: boolean }> = {
-  get_task_context: schema("Read task context. Omit mode for the bounded default view (up to 48 KiB) with omission and pagination metadata. mode=stage returns a compact first-read view that omits unchanged stage instructions and task text already delivered in the prompt or same session (with omission markers); pass includeOmitted=true to re-read omitted fields explicitly. mode=full returns the unshrunk view, with history still limited to the latest 20 entries and 200 UTF-16 code units per preview. Stage tokens may omit taskId.", {
+  get_task_context: schema("Read task context. Omit mode for the bounded default view (up to 48 KiB) with omission and pagination metadata. mode=stage omits already-dispatched stage instructions and unchanged task text available in the same session. Use mode=stage, includeOmitted=true and the same runId to re-read omitted instructions. mode=full shows current stage configuration, not the dispatched instructions, with history limited to the latest 20 entries and 200 UTF-16 code units per preview. Stage tokens may omit taskId.", {
     taskId: field("string", "Task ID"),
     mode: { type: "string", enum: ["stage", "full"], description: "Omit for the bounded default view; stage for compact first read; full for the unshrunk view" },
     runId: field("string", "Run ID for first-read context. Defaults to the current run; stage tokens may only specify their own run"),
-    includeOmitted: field("boolean", "When mode=stage, explicitly re-read fields omitted because they were already delivered in the prompt or an earlier session. Defaults to false."),
+    includeOmitted: field("boolean", "When mode=stage, explicitly re-read fields omitted because they were already dispatched or are available in the same session. Defaults to false."),
   }),
   get_setup_context: schema("Read hosts, existing projects, existing workflow templates, and the current setup proposal. Excludes passwords, pairing keys, and credential URLs. Stage tokens may use this only when submission permission is enabled and may omit taskId.", {
     taskId: field("string", "Task ID. Stage tokens may omit it; if provided, it must match their own task."),

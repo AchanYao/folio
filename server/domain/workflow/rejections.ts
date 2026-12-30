@@ -13,6 +13,7 @@ import { assertTaskNotClosed } from "../task-closure.js";
 import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import { assertStagePoolsValidForTask } from "../resource-pools/guards.js";
 import { optionalNextAction } from "../../http/validate.js";
+import { clearTerminalStagePrompt } from "./stage-prompt.js";
 import {
   assertExpectedRun,
   assertPaseoAction,
@@ -205,6 +206,7 @@ export class Rejections {
         this.host.captureCachedUsage(openRun);
         lateUsage = this.host.prepareLateUsage(openRun, "rejected");
         store.auth.revokeRunTokens(openRun.id, now);
+        clearTerminalStagePrompt(store, openRun);
         store.runs.updateStageRun(openRun.id, {
           status: "rejected",
           delivery_summary: reason,
@@ -357,6 +359,7 @@ export class Rejections {
       this.host.captureCachedUsage(freshRun);
       const lateUsage = this.host.prepareLateUsage(freshRun, "rejected");
       store.auth.revokeRunTokens(freshRun.id, now);
+      clearTerminalStagePrompt(store, freshRun);
       store.runs.updateStageRun(freshRun.id, {
         status: "rejected",
         delivery_summary: reason,

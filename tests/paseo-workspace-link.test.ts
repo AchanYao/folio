@@ -290,7 +290,7 @@ describe("current paseo workspace", () => {
     const runId = (await load(desk, auth, taskId)).task.currentRunId;
     const release = holdCreate(session);
     session.createdWorkspaceId = "ws_new";
-    session.releaseWait({ status: "error", error: "429 insufficient_quota", lastMessage: "跨厂" });
+    session.releaseAgentError({ error: "429 insufficient_quota", lastMessage: "跨厂" });
     await until(async () => {
       const detail = await load(desk, auth, taskId);
       const run = detail.runs.find((item) => item.id === runId);
@@ -526,7 +526,7 @@ describe("current paseo workspace", () => {
     const connectionId = before.currentWorkspace?.connectionId ?? "";
     const release = holdCreate(session);
     session.createdWorkspaceId = "ws_created_on_A";
-    session.releaseWait({ status: "error", error: "429 insufficient_quota", lastMessage: "跨厂" });
+    session.releaseAgentError({ error: "429 insufficient_quota", lastMessage: "跨厂" });
     await until(() => {
       const run = desk.store.runs.getStageRun(before.task.currentRunId ?? "");
       return run?.status === "starting" && !run.paseo_agent_id && run.paseo_workspace_id === "ws_anchor";
@@ -557,7 +557,7 @@ describe("current paseo workspace", () => {
     ]);
     const runId = (await load(desk, auth, taskId)).task.currentRunId ?? "";
     session.failCreate = new Error("replacement failed");
-    session.releaseWait({ status: "error", error: "429 insufficient_quota", lastMessage: "跨厂" });
+    session.releaseAgentError({ error: "429 insufficient_quota", lastMessage: "跨厂" });
     await until(async () => (await load(desk, auth, taskId)).task.workflowState === "failed");
     const failed = await load(desk, auth, taskId);
     expect(failed.currentWorkspace).toBeNull();

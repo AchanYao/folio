@@ -6,9 +6,15 @@ import type { StageRunRow } from "../server/store/stage-runs.js";
 import { hashToken } from "../server/crypto.js";
 import { WorkflowEngine } from "../server/domain/workflow/engine.js";
 import type { OpenedFolio } from "../server/open.js";
-import { authed, boot, catalogConnectionFor, cleanup, expectedReusePrompt, FakeSession, login, withStoredMcpVersion, withStoredVersion } from "./helpers.js";
+import { authed, boot, catalogConnectionFor, cleanup, FakeSession, login, withStoredMcpVersion, withStoredVersion } from "./helpers.js";
 
 const human = { kind: "human", name: "Owner" } as const;
+const STAGE_FIRST_READ = 'First read this task\'s compact stage context from Folio (get_task_context, mode: "stage"), then follow its instructions to complete the current stage.';
+function reusePrompt(stageName: string, attempt: number, runId: string, inject: boolean): string {
+  const header = `The task has re-entered "${stageName}" (attempt ${attempt}). Continue in this session and redo the stage using the latest task details and send-back feedback. Current run ID: ${runId}.`
+    + (inject ? " When calling Folio tools, omit stageRunId to use the run bound to the current token. Do not pass the old FOLIO_STAGE_RUN_ID." : "");
+  return `${header}\n\n${STAGE_FIRST_READ}`;
+}
 type RunningDesk = OpenedFolio & { root: string; passphrase: string; session: FakeSession };
 const opened: RunningDesk[] = [];
 afterEach(async () => {
@@ -105,6 +111,10 @@ async function drainWaits(session: FakeSession) {
 }
 
 function releaseQuota(session: FakeSession, usage?: { inputTokens: number; at: string }) {
+  const failedAgent = session.creates.at(-1)?.agentId;
+  if (failedAgent) {
+    session.agents = session.agents.map((agent) => agent.id === failedAgent ? { ...agent, status: "error", activeTurn: null } : agent);
+  }
   session.releaseWait({
     status: "error", error: "429 insufficient_quota", lastMessage: "跨厂输出",
     ...(usage ? { lastUsage: { inputTokens: usage.inputTokens, cachedInputTokens: null, outputTokens: null, totalCostUsd: 0,
@@ -165,7 +175,7 @@ it.each([true, false])("reuses the previous provider's agent after a send-back f
   expect(resumed.pending_switch_json).toBeNull();
   const text = f.session.sends.at(-1)!;
   expect(text.id).toBe(previous);
-  expect(text.text).toBe(expectedReusePrompt("执行", resumed.attempt, resumed.id, inject, ""));
+  expect(text.text).toBe(reusePrompt("执行", resumed.attempt, resumed.id, inject));
   expect(text.text).not.toMatch(/insufficient_quota|跨厂输出|先读定稿|Keep this wording|请重做/);
   const kinds = f.store.collaboration.listActivity(f.id).map((item) => item.kind);
   expect(kinds).toContain("stage_agent_reused");
@@ -341,6 +351,57 @@ it("creates a replacement when the resumed send is rejected online", async () =>
   const context = JSON.parse((await f.mcp("get_task_context", { mode: "stage" }, bearerOf(f.session, 3))).body.result.content[0].text);
   expect(context.handoff).toMatchObject({ kind: "model_switch_respawn", toProvider: "codex/gpt-6.1-sol" });
   expect(context.handoff.reason).not.toMatch(/folio_run_/);
+});
+
+it("creates a replacement after a recovered fallback reuse send is rejected online", async () => {
+  const f = await setup();
+  releaseQuota(f.session);
+  await settleSwitch(f, 2);
+  const previous = f.current().paseo_agent_id!;
+  await deliverAndReject(f);
+  const refresh = f.session.refreshAgent.bind(f.session);
+  const gate = Promise.withResolvers<void>();
+  const entered = Promise.withResolvers<void>();
+  let lookups = 0;
+  vi.spyOn(f.session, "refreshAgent").mockImplementation(async (id) => {
+    if (id === previous && ++lookups === 1) {
+      entered.resolve();
+      await gate.promise;
+    }
+    return refresh(id);
+  });
+  releaseQuota(f.session);
+  await entered.promise;
+  expect(f.current().status).toBe("starting");
+  expect(f.current().spawn_nonce).toBeNull();
+  expect(f.current().pending_switch_json).toContain('"newTokenId":""');
+  expect(f.session.creates).toHaveLength(3);
+  await f.engine.close();
+  gate.resolve();
+  await setImmediate();
+
+  f.session.failSend = new Error("host refused the resume");
+  const engine = new WorkflowEngine(f.store, f.bridge, "http://folio.test", 30, { timerPollMs: 0 });
+  try {
+    await engine.start();
+    await settleSwitch(f, 4);
+    const created = f.current();
+    expect(created).toMatchObject({
+      status: "running",
+      provider: "codex/gpt-6.1-sol",
+      candidate_index: 1,
+      pending_switch_json: null,
+    });
+    expect(created.paseo_agent_id).toBe(f.session.creates[3]!.agentId);
+    expect(created.paseo_agent_id).not.toBe(previous);
+    const skipped = f.store.collaboration.listActivity(f.id).filter((item) => item.kind === "stage_agent_reuse_skipped");
+    expect(skipped[0]?.body).toContain("host refused the resume");
+    const context = JSON.parse((await f.mcp("get_task_context", { mode: "stage" }, bearerOf(f.session, 3))).body.result.content[0].text);
+    expect(context.handoff).toMatchObject({ kind: "model_switch_respawn", toProvider: "codex/gpt-6.1-sol" });
+    expect(context.currentRun).toMatchObject({ id: created.id, provider: "codex/gpt-6.1-sol", candidateIndex: 1 });
+  } finally {
+    await engine.close();
+  }
 });
 
 it("waits without a second agent when reuse cannot be confirmed yet", async () => {
@@ -705,4 +766,69 @@ it("does not reuse a migrated agent whose explicit mode can no longer be restore
   await settleSwitch(f, 4);
   expect(f.current().paseo_agent_id).not.toBe(previous);
   expect(f.store.collaboration.listActivity(f.id).filter((item) => item.kind === "stage_agent_reuse_skipped")[0]?.body).toContain("无法确认原代理已恢复模型默认设置");
+});
+
+it("skips fallback reuse when the stage prompt changed after the candidate was confirmed", async () => {
+  const f = await setup();
+  releaseQuota(f.session);
+  await settleSwitch(f, 2);
+  await deliverAndReject(f);
+  expect(f.session.creates).toHaveLength(3);
+  const stageId = f.store.runs.getStageRun(f.current().id)!.task_stage_id;
+  f.store.workflow.updateActiveStagePrompt(f.id, stageId, "CHANGED", new Date().toISOString());
+  const priorAgent = f.session.creates[1]!.agentId;
+  releaseQuota(f.session);
+  await settleSwitch(f, 4);
+  expect(f.session.creates).toHaveLength(4);
+  expect(f.session.creates[3]!.options.systemPrompt).toContain("CHANGED");
+  expect(f.session.sends.filter((item) => item.id === priorAgent)).toHaveLength(0);
+  expect(f.store.collaboration.listActivity(f.id).some((item) => item.kind === "stage_agent_reuse_skipped" && item.body.includes("阶段有效提示词已变更"))).toBe(true);
+});
+
+it("skips fallback reuse for a legacy confirmation without a delivery channel", async () => {
+  const f = await setup();
+  releaseQuota(f.session);
+  await settleSwitch(f, 2);
+  await deliverAndReject(f);
+  const priorAgent = f.session.creates[1]!.agentId;
+  f.store.db.prepare("UPDATE stage_prompt_confirmations SET stage_prompt_delivery = NULL WHERE task_id = ? AND agent_id = ?").run(f.id, priorAgent);
+  releaseQuota(f.session);
+  await settleSwitch(f, 4);
+  expect(f.session.creates).toHaveLength(4);
+  expect(f.store.collaboration.listActivity(f.id).some((item) => item.kind === "stage_agent_reuse_skipped" && item.body.includes("原会话阶段指令未经确认"))).toBe(true);
+});
+
+it("skips fallback reuse when the candidate still has an unresolved replacement switch", async () => {
+  const f = await setup();
+  releaseQuota(f.session);
+  await settleSwitch(f, 2);
+  await deliverAndReject(f);
+  const candidateAgent = f.session.creates[1]!.agentId;
+  const candidateRunId = f.store.runs.listStageRuns(f.id).find((run) => run.paseo_agent_id === candidateAgent)!.id;
+  f.store.runs.updateStageRun(candidateRunId, {
+    pending_switch_json: JSON.stringify({
+      nonce: "", targetCandidateIndex: 0, targetProvider: "codex/gpt-6.1-sol",
+      targetModeId: null, targetThinkingOptionId: null, newTokenId: "", newTokenHash: "",
+      reason: "pending", lastMessage: null, oldAgentId: null, transport: "respawn",
+    }),
+    updated_at: new Date().toISOString(),
+  });
+  releaseQuota(f.session);
+  await settleSwitch(f, 4);
+  expect(f.session.creates).toHaveLength(4);
+  expect(f.store.collaboration.listActivity(f.id).some((item) => item.kind === "stage_agent_reuse_skipped" && item.body.includes("原阶段代理仍有未结的模型切换"))).toBe(true);
+});
+
+it("fails the run on a missing shared prompt snapshot before attempting fallback reuse", async () => {
+  const f = await setup();
+  releaseQuota(f.session);
+  await settleSwitch(f, 2);
+  await deliverAndReject(f);
+  const stageId = f.store.runs.getStageRun(f.current().id)!.task_stage_id;
+  const skipsBefore = f.store.collaboration.listActivity(f.id).filter((item) => item.kind === "stage_agent_reuse_skipped").length;
+  f.store.db.prepare("UPDATE task_stages SET shared_prompt_id = ?, shared_prompt_content = NULL WHERE id = ?").run("pt_missing", stageId);
+  releaseQuota(f.session);
+  await expect.poll(() => f.current().status).toBe("error");
+  expect(f.session.creates).toHaveLength(3);
+  expect(f.store.collaboration.listActivity(f.id).filter((item) => item.kind === "stage_agent_reuse_skipped")).toHaveLength(skipsBefore);
 });

@@ -161,6 +161,7 @@ export function claimQueuedResumeInTx(
   runId: string,
   eligibility: AdmissionEligibility,
   now: string,
+  retainWaitOrder?: (record: ResourceResumeRecord) => boolean,
 ): ClaimedQueuedResume | null {
   const task = store.tasks.getTask(taskId);
   const run = store.runs.getStageRun(runId);
@@ -190,7 +191,7 @@ export function claimQueuedResumeInTx(
     resource_resume_json: JSON.stringify(nextRecord),
     updated_at: now,
   });
-  if (task.slot_wait_seq != null || (task.slot_continuation ?? 0) !== 0) {
+  if ((task.slot_wait_seq != null || (task.slot_continuation ?? 0) !== 0) && !retainWaitOrder?.(nextRecord)) {
     store.tasks.updateTask(task.id, {
       slot_wait_seq: null,
       slot_continuation: 0,
@@ -216,7 +217,7 @@ export function settleResumeSendResultInTx(
   messageId: string,
   outcome: "accepted" | "not_sent" | "rejected" | "unknown",
   now: string,
-  options?: { skipReconcile?: boolean; allowUnknownAccepted?: boolean },
+  options?: { skipReconcile?: boolean; allowUnknownAccepted?: boolean; allowQueuedAccepted?: boolean },
 ): boolean {
   const task = store.tasks.getTask(taskId);
   const run = store.runs.getStageRun(runId);
@@ -224,6 +225,7 @@ export function settleResumeSendResultInTx(
   const parsed = parseResourceResumeJson(run.resource_resume_json);
   if (!parsed.ok || !parsed.resume || parsed.resume.messageId !== messageId) return false;
   const phaseOk = parsed.resume.phase === "sending"
+    || (options?.allowQueuedAccepted === true && outcome === "accepted" && parsed.resume.phase === "queued")
     || (options?.allowUnknownAccepted === true && outcome === "accepted" && parsed.resume.phase === "unknown");
   if (!phaseOk) return false;
 

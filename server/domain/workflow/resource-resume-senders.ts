@@ -25,6 +25,7 @@ export type ResourceResumeHost = {
   isLaunching(runId: string): boolean;
   hasPendingAgentArchive(runId: string): boolean;
   exclusive<T>(runId: string, fn: () => Promise<T>): Promise<T>;
+  settleProviderContinue(run: StageRunRow, agent: NormalizedAgent, pending: PendingSwitch): Promise<void>;
   turnGenerationOf(runId: string): number;
   advanceTurnGeneration(runId: string): void;
   runOnCurrentEndpoint(run: StageRunRow): boolean;

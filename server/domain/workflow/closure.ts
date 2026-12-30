@@ -6,6 +6,7 @@ import type { StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
 import { isTaskClosed } from "../task-closure.js";
 import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
+import { clearTerminalStagePrompt } from "./stage-prompt.js";
 import {
   isBlockSatisfied,
   OPEN_RUN_STATUS,
@@ -94,6 +95,7 @@ export class Closure {
       const blockedDependents = this.blockedDependents(taskId);
       for (const run of runs) {
         this.deps.host.captureCachedUsage(run);
+        clearTerminalStagePrompt(store, run);
         store.runs.updateStageRun(run.id, {
           status: "canceled", finished_at: now, updated_at: now, auto_reject_parked: 0,
           paseo_unreachable_at: null, paseo_unreachable_reason: null, pending_switch_json: null, reuse_baseline_json: null, resource_resume_json: null,

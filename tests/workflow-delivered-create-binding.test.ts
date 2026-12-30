@@ -150,8 +150,63 @@ describe("stage delivery before the create receipt", () => {
     expect(f.store.collaboration.listActivity(f.taskId).some((row) => row.kind === "orphan_agent")).toBe(false);
     expect(f.session.pendingWaitCount()).toBe(0);
     expect(afterBackfill.pending_stage_prompt ?? null).toBeNull();
+    const runTokens = f.store.auth.listRunTokens(run.id);
+    expect(runTokens).toHaveLength(1);
+    expect(afterBackfill.agent_token_id).toBe(runTokens[0]!.id);
     expect(await detailMentionStages(f)).toEqual([stageId]);
     expect((await starting).status).toBe(200);
+  });
+
+  it("binds only the real replacement credential on early delivery, late ACK, and subsequent reuse", async () => {
+    const f = await setup([agentStage({
+      autoAdvance: false,
+      promptTemplate: "固定检查表",
+      modelCandidates: [{ provider: "codex/gpt" }, { provider: "claude/sonnet" }],
+    })]);
+    expect((await f.request("POST", `/api/tasks/${f.taskId}/start`, {})).status).toBe(200);
+    const run = f.store.runs.listStageRuns(f.taskId)[0]!;
+    const original = f.store.auth.listRunTokens(run.id)[0]!;
+    f.store.tasks.updateTask(f.taskId, { reuse_stage_agent: 1, updated_at: run.updated_at });
+
+    const held = armFirstCreate(f, { emit: false });
+    try {
+      f.session.releaseAgentError({ error: "429 rate limit", lastMessage: null }, run.paseo_agent_id!);
+      await until(() => f.session.creates.length === 2);
+      const created = f.session.creates[1]!;
+      const token = created.options.env!.FOLIO_TOKEN!;
+      const tokens = f.store.auth.listRunTokens(run.id);
+      expect(tokens).toHaveLength(2);
+      const replacement = tokens.find(({ id }) => id !== original.id)!;
+      const revokedAt = f.store.auth.getRunToken(original.id)?.revoked_at;
+      expect(revokedAt).toBeTruthy();
+      expect((await deliverBeforeReceipt(f, token)).status).toBe(200);
+      f.session.emitAgents();
+      await until(() => f.store.runs.getStageRun(run.id)?.paseo_agent_id === created.agentId);
+      const binding = {
+        status: "delivered", paseo_agent_id: created.agentId, paseo_workspace_id: "workspace_1",
+        provider: "claude/sonnet", candidate_index: 1, agent_token_id: replacement.id, pending_switch_json: null,
+      };
+      expect(f.store.runs.getStageRun(run.id)).toMatchObject(binding);
+      expect(f.store.auth.getRunToken(replacement.id)?.revoked_at).toBeTruthy();
+      held.release();
+      await until(() => !f.engine.isRunLaunching(run.id));
+      expect(f.store.runs.getStageRun(run.id)).toMatchObject(binding);
+      expect(f.store.collaboration.listActivity(f.taskId).some((row) => row.kind === "orphan_agent")).toBe(false);
+      const confirmations = f.store.db.prepare("SELECT agent_id, prompt, stage_prompt_delivery FROM stage_prompt_confirmations WHERE stage_run_id = ? ORDER BY id").all(run.id);
+      expect(confirmations).toEqual([run.paseo_agent_id, created.agentId].map((agentId) => ({ agent_id: agentId, prompt: "固定检查表", stage_prompt_delivery: "native" })));
+
+      await f.engine.rejectStage(f.taskId, run.task_stage_id, { kind: "human", name: "Owner" }, { reason: "重做", expectedRunId: run.id });
+      await f.bridge.drain();
+      const retriedId = f.store.tasks.getTask(f.taskId)?.current_run_id;
+      expect(retriedId).not.toBe(run.id);
+      expect(f.store.runs.getStageRun(retriedId!)).toMatchObject({ status: "running", paseo_agent_id: created.agentId, agent_token_id: replacement.id });
+      expect(f.session.sends.at(-1)?.id).toBe(created.agentId);
+      expect(f.session.creates).toHaveLength(2);
+      expect(f.store.auth.getRunToken(replacement.id)).toMatchObject({ stage_run_id: retriedId, revoked_at: null });
+      expect(f.store.auth.getRunToken(original.id)).toMatchObject({ stage_run_id: run.id, revoked_at: revokedAt });
+    } finally {
+      held.release();
+    }
   });
 
   it("claims a delivered stage when the directory push arrives before the create receipt", async () => {

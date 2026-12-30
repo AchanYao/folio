@@ -216,7 +216,7 @@ describe("plain workspace auto-archive with worktree disabled", () => {
     const taskId = await makeTask(desk, auth, projectId, tpl, "跨提供方重建");
     await start(desk, auth, taskId);
     await until(() => Boolean(desk.store.runs.listStageRuns(taskId)[0]?.paseo_workspace_id));
-    session.releaseWait({ status: "error", error: "429 insufficient_quota", lastMessage: "切模型" });
+    session.releaseAgentError({ error: "429 insufficient_quota", lastMessage: "切模型" });
     await until(() => {
       const run = desk.store.runs.listStageRuns(taskId).at(-1);
       return run?.provider === "codex/gpt-6.1-sol" && run.status === "running" && Boolean(run.paseo_workspace_id);
@@ -239,7 +239,7 @@ describe("plain workspace auto-archive with worktree disabled", () => {
     tracked.gone.add(oldWs);
     // Drain the prior delivered task's pending wait before failing fallbackTask's active wait.
     session.releaseWait({ status: "idle", error: null, lastMessage: "前任务结束" });
-    session.releaseWait({ status: "error", error: "429 insufficient_quota", lastMessage: "原工作区已失效" });
+    session.releaseAgentError({ error: "429 insufficient_quota", lastMessage: "原工作区已失效" });
     await until(() => {
       const run = desk.store.runs.listStageRuns(fallbackTask).at(-1);
       return run?.provider === "codex/gpt-6.1-sol" && run.status === "running" && Boolean(run.paseo_workspace_id) && run.paseo_workspace_id !== oldWs;
@@ -261,7 +261,7 @@ describe("plain workspace auto-archive with worktree disabled", () => {
     const nonOwnedRun = desk.store.runs.listStageRuns(nonOwnedTask)[0]!;
     desk.store.db.prepare("UPDATE stage_runs SET workspace_created_by_folio = 0, workspace_creation_nonce = NULL, workspace_creation_cwd = NULL WHERE id = ?").run(nonOwnedRun.id);
     session.releaseWait({ status: "idle", error: null, lastMessage: "前任务结束" });
-    session.releaseWait({ status: "error", error: "429 insufficient_quota", lastMessage: "切模型" });
+    session.releaseAgentError({ error: "429 insufficient_quota", lastMessage: "切模型" });
     await until(() => {
       const run = desk.store.runs.listStageRuns(nonOwnedTask).at(-1);
       return run?.provider === "codex/gpt-6.1-sol" && run.status === "running" && Boolean(run.paseo_workspace_id);

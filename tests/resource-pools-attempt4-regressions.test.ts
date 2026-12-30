@@ -249,10 +249,24 @@ describe("Attempt 4 send-back regression suite (#C17 R3-B1, R3-B2, and Polish #2
       updated_at: now,
     });
     desk.store.tasks.updateTask(taskId, { workflow_state: "awaiting_delivery", updated_at: now });
+    // Authoritative source-session snapshot for replayed intent admission.
+    const sourceAgent = sampleAgent({
+      id: run.paseo_agent_id!,
+      provider: "omp/viate/grok-4.7",
+      status: "error",
+      lastError: "429 rate limit exceeded",
+      activeTurn: null,
+      cwd: "/work/atlas",
+      labels: { "folio.task_id": taskId },
+      workspaceId: run.paseo_workspace_id ?? "workspace_1",
+    });
+    session.agents = session.agents.map((agent) => (agent.id === run.paseo_agent_id ? sourceAgent : agent));
     let capturedSwitchMsgId: string | null = null;
     const origSwitchProvider = session.switchAgentProvider.bind(session);
     session.switchAgentProvider = async (_agentId, options) => {
       capturedSwitchMsgId = options.messageId;
+      session.agents = session.agents.map((agent) => agent.id === run.paseo_agent_id
+        ? { ...agent, status: "idle", lastError: null } : agent);
       return { accepted: false, reason: "agent busy", agent: null, deliveryStatus: null };
     };
     const sendsBeforeReject = session.sends.length;

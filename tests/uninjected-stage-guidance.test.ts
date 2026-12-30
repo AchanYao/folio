@@ -118,7 +118,7 @@ describe("uninjected stage guidance", () => {
     const taskId = await desk.createTask("Uninjected startup");
     await desk.startTask(taskId);
     const options = desk.session.creates[0]!.options;
-    expect(options.prompt).toBe(expectedStartupPrompt(taskId, "Uninjected startup", "", inject));
+    expect(options.prompt).toBe(expectedStartupPrompt(taskId, "Uninjected startup"));
     expect(options.prompt?.split("\n")).toHaveLength(4);
     expect(options.prompt!.replace("Uninjected startup", "").replace(taskId, "")).not.toMatch(FORBIDDEN_PROMPT);
     if (inject) {
@@ -144,7 +144,7 @@ describe("uninjected stage guidance", () => {
     expect(resumed.attempt).toBe(2);
     expect(desk.session.sends).toHaveLength(1);
     const text = desk.session.sends[0]!.text;
-    expect(text).toBe(expectedReusePrompt("Implement", 2, resumed.id, inject, ""));
+    expect(text).toBe(expectedReusePrompt("Implement", 2, resumed.id, inject));
     if (inject) {
       expect(text).toMatch(/omit stageRunId.*FOLIO_STAGE_RUN_ID/);
       expect(text).not.toMatch(/did not inject Folio MCP|No Folio MCP|pre-authorized/i);

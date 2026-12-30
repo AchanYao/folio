@@ -21,6 +21,9 @@ import {
   type ClaimedQueuedResume,
 } from "../resource-pools/resume.js";
 import { MAX_INTERRUPTED_RESUMES } from "../runtime-interrupted.js";
+import { alignContinueIntentInTx } from "./continue-intent.js";
+import { observeContinueIfPending, recoverContinueSendingStartup } from "./continue-observation.js";
+import { parsePendingSwitch } from "./model-switch-state.js";
 import { MAX_CREATE_RETRIES, observedPermissions, OPEN_RUN_STATUS } from "./rules.js";
 import {
   dispatchQueuedCreateRetry,
@@ -524,8 +527,9 @@ export class ResourceResumeFlow {
 
   /** Claims one queued resume inside the caller's active write transaction. */
   claimQueuedInTx(taskId: string, runId: string, eligibility: AdmissionEligibility, now: string): ClaimedQueuedResume | null {
-    const claimed = claimQueuedResumeInTx(this.store, taskId, runId, eligibility, now);
+    const claimed = claimQueuedResumeInTx(this.store, taskId, runId, eligibility, now, (resume) => resume.kind === "switch_model");
     if (!claimed) return null;
+    if (claimed.record.kind === "switch_model") alignContinueIntentInTx(this.store, claimed.run, claimed.record);
     if (claimed.record.kind === "interrupted") {
       const attempts = claimed.run.interrupted_resume_count ?? 0;
       const snapshotAt = claimed.record.meta?.snapshotAt ?? claimed.record.sourceRef ?? "";
@@ -606,6 +610,12 @@ export class ResourceResumeFlow {
       const resume = parsed.resume;
       const now = this.host.stamp();
 
+      if (resume.kind === "switch_model" && parsePendingSwitch(run.pending_switch_json)?.transport === "continue") {
+        const outcome = await this.host.exclusive(run.id, () => recoverContinueSendingStartup(this.deps, run, resume, now));
+        if (outcome === "drain" && !this.host.stopped()) this.host.scheduleSlotDrain();
+        continue;
+      }
+
       if (resume.kind === "create_retry") {
         // Creating has not armed a new nonce yet (arming clears resource_resume_json), so safe to re-queue.
         this.store.transaction(() => {
@@ -665,7 +675,14 @@ export class ResourceResumeFlow {
    * escalates unconsumed `sending` intents to `unknown`.
    */
   async onObservedAgentState(run: StageRunRow, agent: NormalizedAgent): Promise<void> {
-    if (!run.resource_resume_json || this.host.stopped()) return;
+    if (this.host.stopped()) return;
+    const continueRoute = await observeContinueIfPending(this.deps, run, agent, this.inFlightSendIds);
+    if (continueRoute === "stop") return;
+    if (continueRoute === "requeue") {
+      this.host.scheduleSlotDrain();
+      return;
+    }
+    if (!run.resource_resume_json) return;
     const parsed = parseResourceResumeJson(run.resource_resume_json);
     if (!parsed.ok || !parsed.resume) return;
     const resume = parsed.resume;

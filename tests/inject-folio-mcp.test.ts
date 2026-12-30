@@ -113,7 +113,7 @@ describe("inject folio mcp", () => {
       const run = desk.store.runs.getStageRun(current())!;
       const options = session.creates.at(-1)!.options;
       const stageName = desk.store.workflow.listTaskStages(taskId).find((row) => row.id === stageId)!.name;
-      assertStartupPrompt(options.prompt, taskId, title, marked(stageName), inject);
+      assertStartupPrompt(options, taskId, title, marked(stageName));
       expect(options.prompt).not.toMatch(/任务说明原文|验收条件原文|只通过 Folio|task-history|Attachments:|External artifacts:|Linked tasks:|Tools:|MCP folio|REJECT THRESHOLD|Current stage:|nextAction|首读验证|上一模型内容|429 rate limit|folio_run_|desk_|external-probe-9f3a/);
       expect(options).toMatchObject({
         cwd: "/work/app", provider: run.provider, modeId: null, thinkingOptionId: null,
@@ -188,7 +188,7 @@ describe("inject folio mcp", () => {
       const previousAgentId = desk.store.runs.getStageRun(finalRun)!.paseo_agent_id;
       const reason = `429 rate limit ${candidate} ${"中断原因。".repeat(120)}`;
       const lastMessage = `第 ${candidate} 个输出 ${"上一模型内容。".repeat(480)}`;
-      session.releaseWait({ status: "error", error: `${reason} Bearer desk_fixture_secret`, lastMessage: `${lastMessage} Bearer folio_run_fixture_secret` });
+      session.releaseAgentError({ error: `${reason} Bearer desk_fixture_secret`, lastMessage: `${lastMessage} Bearer folio_run_fixture_secret` });
       await until(() => desk.store.runs.getStageRun(finalRun)?.candidate_index === candidate);
       replaceToken = assertCreate(source!.id, false);
       const result = await tool(admin, "get_task_context", args);
@@ -227,7 +227,7 @@ describe("inject folio mcp", () => {
     }));
     expect(start.status).toBe(200);
     expect(session.creates).toHaveLength(1);
-    assertStartupPrompt(session.creates[0]!.options.prompt, taskId, normalized, "开发角色", inject);
+    assertStartupPrompt(session.creates[0]!.options, taskId, normalized, "开发角色");
     expect(desk.store.tasks.getTask(taskId)?.title).toBe(original);
     const runId = desk.store.tasks.getTask(taskId)!.current_run_id!;
 
@@ -239,8 +239,8 @@ describe("inject folio mcp", () => {
 
     expect(session.creates).toHaveLength(2);
     expect(session.sends).toHaveLength(0);
-    assertStartupPrompt(session.creates[0]!.options.prompt, taskId, normalized, "开发角色", inject);
-    assertStartupPrompt(session.creates[1]!.options.prompt, taskId, latest, "复查角色", inject);
+    assertStartupPrompt(session.creates[0]!.options, taskId, normalized, "开发角色");
+    assertStartupPrompt(session.creates[1]!.options, taskId, latest, "复查角色");
   });
 
   it.each([false, true])("returns the same English stage guidance across transports, token scopes and Web languages (custom limit prompt: %s)", async (hasCustom) => {
@@ -428,7 +428,7 @@ describe("inject folio mcp", () => {
     const previousAgentId = desk.store.runs.getStageRun(runId)!.paseo_agent_id;
     const lastMessage = "切换前已经完成的工作。".repeat(300);
     session.failCreate = new Error("Transport not connected");
-    session.releaseWait({ status: "error", error: `429 rate limit ${knownSecret}`, lastMessage: `${lastMessage} ${knownSecret} https://user:example@host.test` });
+    session.releaseAgentError({ error: `429 rate limit ${knownSecret}`, lastMessage: `${lastMessage} ${knownSecret} https://user:example@host.test` });
     await until(() => {
       const run = desk.store.runs.getStageRun(runId);
       return Boolean(run?.pending_switch_json && !run.spawn_nonce && run.paseo_unreachable_at);
@@ -565,7 +565,7 @@ describe("inject folio mcp", () => {
       beforeCreate = { handoff: JSON.parse(run.handoff_json!), pending: JSON.parse(run.pending_switch_json!) };
       return create(options);
     };
-    session.releaseWait({ status: "error", error: `429 rate limit (${input}) retry later`, lastMessage: `${output}\n${input}\nNext: verify the changes.` });
+    session.releaseAgentError({ error: `429 rate limit (${input}) retry later`, lastMessage: `${output}\n${input}\nNext: verify the changes.` });
     await until(() => desk.store.runs.getStageRun(runId)?.status === "running" && desk.store.runs.getStageRun(runId)?.candidate_index === 1);
 
     const token = session.creates[1]!.options.env!.FOLIO_TOKEN!;
@@ -609,7 +609,7 @@ describe("inject folio mcp", () => {
     };
     const reason = `429 rate limit ${"限流中断详情。".repeat(120)}`;
     const ambiguousLastMessage = "旧版通用列：可能是本次输出，也可能是上次普通停顿。".repeat(120);
-    session.releaseWait({ status: "error", error: reason, lastMessage: dispatch === "unsent" ? ambiguousLastMessage : null });
+    session.releaseAgentError({ error: reason, lastMessage: dispatch === "unsent" ? ambiguousLastMessage : null });
     await until(() => Boolean(desk.store.runs.getStageRun(runId)?.paseo_unreachable_at));
     await desk.engine.close();
     expect(attempts).toHaveLength(1);
@@ -669,7 +669,7 @@ describe("inject folio mcp", () => {
       expect(JSON.parse(bound.handoff_json!)).toEqual(expect.objectContaining(expected));
       if (dispatch === "unsent") {
         expect(beforeCreate).toEqual(JSON.parse(bound.handoff_json!));
-        assertStartupPrompt(replacement.options.prompt, taskId, "旧版已写入切换计划", "实现角色");
+        assertStartupPrompt(replacement.options, taskId, "旧版已写入切换计划", "实现角色");
       } else {
         expect(beforeCreate).toBeUndefined();
       }
@@ -1053,7 +1053,7 @@ describe("inject folio mcp", () => {
     const tokenRow = desk.store.db.prepare("SELECT revoked_at FROM run_tokens WHERE token_hash = ?").get(hashToken(firstToken)) as { revoked_at: string | null };
     expect(tokenRow.revoked_at).toBeNull();
 
-    session.releaseWait({ status: "error", error: "429 insufficient_quota", lastMessage: "写到一半" });
+    session.releaseAgentError({ error: "429 insufficient_quota", lastMessage: "写到一半" });
     await until(() => session.creates.length === 2);
     assertNotInjected(session.creates[1]?.options, "跑着关掉", "开发角色");
     const admin = await issue(desk, auth, "未注入交接检验");
@@ -1354,13 +1354,14 @@ describe("inject folio mcp", () => {
   });
 });
 
-function assertStartupPrompt(prompt: string | undefined, taskId: string | undefined, title: string, promptTemplate: string, inject = true): void {
+function assertStartupPrompt(options: { prompt?: string; systemPrompt?: string } | undefined, taskId: string | undefined, title: string, promptTemplate: string): void {
   expect(taskId).toBeTruthy();
-  expect(prompt).toBe(expectedStartupPrompt(taskId ?? "", title, promptTemplate, inject));
+  expect(options?.prompt).toBe(expectedStartupPrompt(taskId ?? "", title));
+  expect(options?.systemPrompt).toContain(`<stage-instructions>\n${promptTemplate}\n</stage-instructions>`);
 }
 
 function assertNotInjected(
-  options: { prompt?: string; env?: Record<string, string>; mcpServers?: unknown; toolPolicy?: unknown } | undefined,
+  options: { prompt?: string; systemPrompt?: string; env?: Record<string, string>; mcpServers?: unknown; toolPolicy?: unknown } | undefined,
   title: string,
   promptTemplate: string,
 ): void {
@@ -1374,13 +1375,14 @@ function assertNotInjected(
   expect(Object.keys(options?.env ?? {}).sort()).toEqual(["FOLIO_STAGE_RUN_ID", "FOLIO_TASK_ID"]);
   const packed = JSON.stringify(options);
   expect(packed).not.toMatch(/FOLIO_BASE_URL|FOLIO_TOKEN|folio_run_|mcpServers|toolPolicy/);
-  expect(options?.prompt).toBe(expectedStartupPrompt(options?.env?.FOLIO_TASK_ID ?? "", title, promptTemplate, false));
+  assertStartupPrompt(options, options?.env?.FOLIO_TASK_ID, title, promptTemplate);
   expect(options?.prompt?.split("\n").filter((_, index) => index !== 1).join("\n")).not.toContain("add_evidence");
 }
 
 function assertInjected(
   options: {
     prompt?: string;
+    systemPrompt?: string;
     env?: Record<string, string>;
     mcpServers?: { folio?: { type?: string; url?: string; headers?: { Authorization?: string } } };
     toolPolicy?: unknown;
@@ -1401,7 +1403,7 @@ function assertInjected(
     headers: { Authorization: `Bearer ${options?.env?.FOLIO_TOKEN}` },
   });
   expect(preapprovedTools(options?.toolPolicy)).toEqual(tools);
-  assertStartupPrompt(options?.prompt, options?.env?.FOLIO_TASK_ID, title, promptTemplate);
+  assertStartupPrompt(options, options?.env?.FOLIO_TASK_ID, title, promptTemplate);
 }
 
 function preapprovedTools(policy: unknown): string[] {

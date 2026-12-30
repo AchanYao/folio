@@ -772,6 +772,7 @@ describe("Scheduling and Rejections background failure isolation", () => {
             listOpenStageRuns: () => [run],
             listStageRuns: () => [run],
             updateStageRun: () => undefined,
+            clearPendingStagePrompt: () => undefined,
           },
           auth: { revokeRunTokens: () => undefined },
           collaboration: { insertComment: () => undefined },

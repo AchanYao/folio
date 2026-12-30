@@ -35,7 +35,7 @@ import { DeliveryCommit } from "./delivery-commit.js";
 import type { EngineCore, WorkflowFlows } from "./engine-core.js";
 import { buildHosts, type Hosts } from "./hosts.js";
 import { ModelSwitchFlow } from "./model-switch-flow.js";
-import { parsePendingSwitch } from "./model-switch-state.js";
+import { canContinueStatus, parsePendingSwitch } from "./model-switch-state.js";
 import { ObservationsCommit } from "./observations-commit.js";
 import { Rejections } from "./rejections.js";
 import { ResourceResumeFlow } from "./resource-resume-flow.js";
@@ -761,18 +761,21 @@ export class WorkflowEngine {
       return;
     }
     const pendingContinue = parsePendingSwitch(run.pending_switch_json);
-    if (pendingContinue?.transport === "continue" && pendingContinue.phase === "intent" && run.paseo_agent_id) {
+    if (pendingContinue?.transport === "continue" && pendingContinue.phase === "intent" && run.paseo_agent_id
+      && canContinueStatus(run, pendingContinue.messageId ?? pendingContinue.nonce)) {
       // Hold the run lock across the host call. A directory check from this same
       // reconnect must not settle the armed switch before that call returns.
       await this.exclusive(run.id, async () => {
         const fresh = this.store.runs.getStageRun(run.id);
         const pending = fresh ? parsePendingSwitch(fresh.pending_switch_json) : null;
-        if (!fresh || fresh.status !== "running" || !fresh.paseo_agent_id || !fresh.connection_id
-          || pending?.transport !== "continue" || pending.phase !== "intent" || !runOnCurrentEndpoint(this.store, fresh)) return;
+        const messageId = pending?.messageId ?? pending?.nonce ?? "";
+        if (!fresh || !fresh.paseo_agent_id || !fresh.connection_id
+          || pending?.transport !== "continue" || pending.phase !== "intent"
+          || !canContinueStatus(fresh, messageId) || !runOnCurrentEndpoint(this.store, fresh)) return;
         await this.flows.modelSwitch.resumeProviderContinue(fresh, pending, () => {
           const current = this.store.runs.getStageRun(fresh.id) ?? fresh;
-          if (current.status !== "running" || !runOnCurrentEndpoint(this.store, current)) {
-            if (current.status === "running") this.flows.observationsCommit.markUnreachable(current, RETARGETED_RUN);
+          if (!canContinueStatus(current, messageId) || !runOnCurrentEndpoint(this.store, current)) {
+            if (current.status === "running" && !runOnCurrentEndpoint(this.store, current)) this.flows.observationsCommit.markUnreachable(current, RETARGETED_RUN);
             return false;
           }
           return Boolean(current.connection_id && this.observations.ready(current.connection_id));

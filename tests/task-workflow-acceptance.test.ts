@@ -184,7 +184,7 @@ it("uses the site resolution order, global fallback, disabled switch, and timeou
   await configure(second.desk, second.auth, (config) => {
     config.globalFallbackChain = [{ provider: "codex/global", modeId: null, thinkingOptionId: null }];
   });
-  fallback.releaseWait({ status: "error", error: "429 rate limit", lastMessage: null });
+  fallback.releaseAgentError({ error: "429 rate limit", lastMessage: null });
   await until(() => fallback.creates.length === 2);
   await until(() => second.desk.store.runs.getStageRun(second.runId)?.provider === "codex/global");
   expect(second.desk.store.runs.getStageRun(second.runId)?.candidate_index).toBe(0);

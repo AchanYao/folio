@@ -235,6 +235,90 @@ describe("delivered stage workspace backfill", () => {
     expect((await starting).status).toBe(200);
   });
 
+  it("reconciles a replacement switch identity on workspace backfill and keeps the late receipt idempotent", async () => {
+    const f = await setup([
+      agentStage({
+        isolateWorkspace: true,
+        modelCandidates: [{ provider: "codex/gpt" }, { provider: "claude/sonnet" }],
+      }),
+      agentStage({ name: "审查" }),
+    ]);
+    f.session.createdWorkspaceId = "ws_isolated";
+    const held = armFirstCreate(f);
+    const { starting, run, token, createdId } = await startHeld(f, held);
+    const tokenRow = f.store.auth.listRunTokens(run.id)[0]!;
+    expect(tokenRow).toBeTruthy();
+    const originalTokenId = "fixture-revoked-original";
+    const revokedAt = "2026-01-01T00:01:00.000Z";
+    f.store.auth.insertRunToken({ id: originalTokenId, stage_run_id: run.id, task_id: f.taskId,
+      actor_name: "Previous Agent", token_hash: "c".repeat(64), created_at: "2026-01-01T00:00:00.000Z", revoked_at: revokedAt });
+    f.store.runs.updateStageRun(run.id, {
+      agent_token_id: originalTokenId,
+      pending_switch_json: JSON.stringify({
+        nonce: run.spawn_nonce,
+        targetCandidateIndex: 1,
+        targetProvider: "claude/sonnet",
+        targetModeId: null,
+        targetThinkingOptionId: null,
+        newTokenId: tokenRow.id,
+        newTokenHash: tokenRow.token_hash,
+        reason: "429 rate limit",
+        lastMessage: null,
+        oldAgentId: null,
+        transport: "respawn",
+        source: "stage_candidate",
+        ruleId: null,
+        ruleName: null,
+        fromModeId: null,
+        fromThinkingOptionId: null,
+        toModeId: null,
+        toThinkingOptionId: null,
+      }),
+      updated_at: new Date().toISOString(),
+    });
+
+    expect((await deliver(f, token)).status).toBe(200);
+    expect(f.store.auth.getRunToken(tokenRow.id)?.revoked_at).not.toBeNull();
+    await until(() => f.session.creates.length === 2 && f.store.runs.getStageRun(run.id)?.paseo_agent_id === createdId);
+    const owner = f.store.runs.getStageRun(run.id)!;
+    expect(owner).toMatchObject({
+      status: "delivered",
+      paseo_agent_id: createdId,
+      paseo_workspace_id: "ws_isolated",
+      provider: "claude/sonnet",
+      candidate_index: 1,
+      agent_token_id: tokenRow.id,
+      pending_switch_json: null,
+    });
+    expect(owner.pending_stage_prompt ?? null).toBeNull();
+    expect(owner.pending_stage_prompt_delivery ?? null).toBeNull();
+    expect(f.store.auth.getRunToken(tokenRow.id)?.revoked_at).not.toBeNull();
+    expect(f.store.auth.getRunToken(originalTokenId)).toMatchObject({ stage_run_id: run.id, revoked_at: revokedAt });
+    expect(f.store.runs.latestConfirmedRunSessionState({
+      stageRunId: run.id,
+      connectionId: f.connectionId,
+      endpointGeneration: owner.paseo_endpoint_generation ?? 0,
+      agentId: createdId,
+    })).toMatchObject({ prompt: "", stagePromptDelivery: "native" });
+
+    held.release();
+    await until(() => !f.engine.isRunLaunching(run.id));
+    expect((await starting).status).toBe(200);
+    expect(f.store.runs.getStageRun(run.id)).toMatchObject({
+      status: "delivered",
+      paseo_agent_id: createdId,
+      paseo_workspace_id: "ws_isolated",
+      provider: "claude/sonnet",
+      candidate_index: 1,
+      agent_token_id: tokenRow.id,
+      pending_switch_json: null,
+    });
+    expect(f.store.collaboration.listActivity(f.taskId).some((row) => row.kind === "orphan_agent")).toBe(false);
+    expect((f.store.db.prepare("SELECT COUNT(*) AS n FROM stage_prompt_confirmations WHERE stage_run_id = ?").get(run.id) as { n: number }).n).toBe(1);
+    expect(f.store.auth.getRunToken(tokenRow.id)?.revoked_at).not.toBeNull();
+  });
+
+
   it.each([
     ["a retargeted owner endpoint", "retargeted", "连接端点已变更，无法复用阶段『实现』的 worktree。"],
     ["a missing directory spawn", "missing", "找不到前序 worktree：阶段『实现』的远端目录中没有对应的代理"],

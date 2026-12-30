@@ -274,7 +274,7 @@ describe("workflow engine", () => {
     const auth = await login(desk.app, desk.passphrase);
     const taskId = await startSingle(desk, auth, session, ["omp/viate/grok-4.7", "codex/gpt-6.1-sol"]);
     const firstToken = session.creates[0]?.options.env?.FOLIO_TOKEN ?? "";
-    session.releaseWait({ status: "error", error: "429 insufficient_quota", lastMessage: "跨厂" });
+    session.releaseAgentError({ error: "429 insufficient_quota", lastMessage: "跨厂" });
     await until(() => session.creates.length === 2);
     expect(session.switches).toEqual([]);
     const detail = await load(desk, auth, taskId);

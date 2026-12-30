@@ -32,6 +32,7 @@ paseo_unreachable_reason TEXT
 paseo_workspace_id TEXT
 pending_body_hash TEXT
 pending_stage_prompt TEXT
+pending_stage_prompt_delivery TEXT
 pending_switch_json TEXT
 provider TEXT
 rejection_json TEXT

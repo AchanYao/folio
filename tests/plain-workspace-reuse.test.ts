@@ -224,7 +224,7 @@ it("returns to the same ordinary workspace after a human stage, a delay, a rejec
   expect(session.creates[1]?.agentId).not.toBe(session.creates[0]?.agentId);
 
   session.releaseWait({ status: "idle", error: null, lastMessage: "开发回合" });
-  session.releaseWait({ status: "error", error: "429 insufficient_quota", lastMessage: "跨厂" });
+  session.releaseAgentError({ error: "429 insufficient_quota", lastMessage: "跨厂" });
   await until(() => session.creates.length === 3);
   expect(session.creates[2]?.options.workspaceId).toBe("ws_mint_1");
   expect(session.creates[2]?.options.worktree).toBeUndefined();
@@ -464,7 +464,7 @@ it("keeps a provider rebuild on the ordinary workspace, and switches provider if
   await until(() => session.creates.length === 1);
   tracked.reject.id = "ws_mint_1";
   tracked.reject.mode = "not_sent";
-  session.releaseWait({ status: "error", error: "429 insufficient_quota", lastMessage: "跨厂" });
+  session.releaseAgentError({ error: "429 insufficient_quota", lastMessage: "跨厂" });
   await until(() => session.creates.length === 2);
   expect(tracked.attempts).toEqual([undefined, "ws_mint_1", "ws_mint_1"]);
   expect(session.creates[1]?.options).toMatchObject({ workspaceId: "ws_mint_1", provider: "codex/gpt-6.1-sol" });
@@ -483,7 +483,7 @@ it("keeps a provider rebuild on the ordinary workspace, and switches provider if
   tracked.reject.id = desk.store.runs.listStageRuns(gone)[0]?.paseo_workspace_id ?? null;
   tracked.reject.mode = "gone";
   session.releaseWait({ status: "idle", error: null, lastMessage: "先完成" });
-  session.releaseWait({ status: "error", error: "429 insufficient_quota", lastMessage: "跨厂" });
+  session.releaseAgentError({ error: "429 insufficient_quota", lastMessage: "跨厂" });
   await until(() => session.creates.length === 4);
   expect(tracked.attempts.slice(before)).toEqual([tracked.reject.id, undefined]);
   expect(session.creates[3]?.options).toMatchObject({ provider: "codex/gpt-6.1-sol" });

@@ -938,8 +938,10 @@ describe("unified agent stage", () => {
     expect(offPrompt).toBe(onPrompt.replace(onOptions.env!.FOLIO_TASK_ID!, taskId));
     expect(offPrompt).not.toMatch(/did not inject Folio MCP or a stage token|pre-authorized/i);
     expect(onPrompt).not.toMatch(/did not inject Folio MCP or a stage token|pre-authorized/i);
-    expect(offPrompt).toBe(expectedStartupPrompt(taskId, "切换", "开发角色", false));
-    expect(onPrompt).toBe(expectedStartupPrompt(onOptions.env!.FOLIO_TASK_ID!, "切换", "开发角色"));
+    expect(offPrompt).toBe(expectedStartupPrompt(taskId, "切换"));
+    expect(onPrompt).toBe(expectedStartupPrompt(onOptions.env!.FOLIO_TASK_ID!, "切换"));
+    expect(onOptions.systemPrompt).toContain("<stage-instructions>\n开发角色\n</stage-instructions>");
+    expect(off.creates[0]?.options.systemPrompt).toBe(onOptions.systemPrompt);
   });
 
   it("omits the stage-instructions block when the stage prompt is empty", async () => {
@@ -953,9 +955,10 @@ describe("unified agent stage", () => {
     const taskId = await makeTask(desk, auth, project, "空白", templateId);
     expect((await json(desk, auth, "POST", `/api/tasks/${taskId}/start`, {})).status).toBe(200);
     const prompt = session.creates[0]?.options.prompt ?? "";
-    expect(prompt).toBe(expectedStartupPrompt(taskId, "空白", ""));
+    expect(prompt).toBe(expectedStartupPrompt(taskId, "空白"));
     expect(prompt.split("\n")).toHaveLength(4);
     expect(prompt).not.toContain("Stage instructions:");
+    expect(session.creates[0]?.options.systemPrompt).toBeUndefined();
   });
 
   it("writes the clarify role prompt only when the standard template is inserted", () => {

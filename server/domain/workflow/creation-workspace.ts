@@ -1,6 +1,6 @@
 import { getUnattendedModeId } from "@getpaseo/protocol/provider-manifest";
 import { DISPATCH_TOOLS, SETUP_TOOLS, STAGE_TOOLS } from "@shared/agent-tools.js";
-import { composeSystemPrompt, formatStageRolePrompt } from "@shared/system-prompt-support.js";
+import { composeSystemPrompt, formatStageInstructionsPrompt, formatStageRolePrompt, resolveStagePromptDelivery } from "@shared/system-prompt-support.js";
 import { truncateUtf16 } from "@shared/text.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import type { ModelCandidate } from "@shared/dto/connection.js";
@@ -18,6 +18,7 @@ import { waitResumeText } from "../stage-waits.js";
 import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import { spawnWorkspaceBinding } from "../workflow-archive.js";
 import type { WorkflowObservations } from "../workflow-observations.js";
+import { deliveredBindingIdentityPatch } from "./creation-binding.js";
 import { matchSpawn } from "./creation-ledger.js";
 import { parsePendingSwitch, type PendingSwitch } from "./model-switch-state.js";
 import { STAGE_FIRST_READ } from "./rules.js";
@@ -158,12 +159,14 @@ export class CreationWorkspace {
       }
       const now = host.stamp();
       const binding = spawnWorkspaceBinding(current, workspaceId);
-      const usageHistory = updateUsageHistory({ ...current, ...binding, paseo_agent_id: remote.id }, remote.lastUsage
+      const identityPatch = deliveredBindingIdentityPatch(store, current);
+      const usageHistory = updateUsageHistory({ ...current, ...binding, ...identityPatch, paseo_agent_id: remote.id }, remote.lastUsage
         ? { usage: remote.lastUsage, updatedAt: remote.updatedAt, observedAt: now } : null);
       store.runs.updateStageRun(current.id, {
         paseo_agent_id: remote.id,
         paseo_agent_title: remote.title,
         ...binding,
+        ...identityPatch,
         paseo_endpoint_generation: endpointGeneration,
         ...(usageHistory ? { usage_json: usageHistory } : {}),
         updated_at: now,
@@ -365,9 +368,9 @@ export class CreationWorkspace {
     const formattedRolePrompt = frozenRole
       ? formatStageRolePrompt(frozenRole.roleName, frozenRole.rolePrompt)
       : "";
-    const nativeRolePrompt = frozenRole?.delivery === "native" ? formattedRolePrompt : null;
-    const fallbackRolePrompt = frozenRole?.delivery === "prompt_fallback" ? formattedRolePrompt : null;
-    const systemPrompt = composeSystemPrompt(hostPrompt, nativeRolePrompt);
+    const native = resolveStagePromptDelivery(selected.provider) === "native";
+    const systemPrompt = composeSystemPrompt(hostPrompt, native ? formattedRolePrompt : null,
+      native ? formatStageInstructionsPrompt(promptTemplate) : null);
     const branch = `folio/${shortTaskId(task.id)}-s${stage.position}-a${run.attempt}${respawn ? `-f${run.candidate_index + 1}` : ""}-n${nonce.slice(-6)}`;
     // An unattended mode already runs every tool without prompts. Some providers (omp) reject
     // toolPolicy outright, so only send preapprovals when the mode would otherwise ask.
@@ -379,7 +382,7 @@ export class CreationWorkspace {
       FOLIO_STAGE_RUN_ID: run.id,
       ...(inject ? { FOLIO_TOKEN: token } : {}),
     };
-    const startup = startupPrompt(task.id, normalizedTitle, promptTemplate, fallbackRolePrompt);
+    const startup = startupPrompt(task.id, normalizedTitle, native ? "" : promptTemplate, native ? null : formattedRolePrompt);
     const waitResume = waitResumeText(store, run.id);
     const prompt = waitResume ? `${startup}\n\n${waitResume}` : startup;
     return {

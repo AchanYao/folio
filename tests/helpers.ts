@@ -326,6 +326,13 @@ export class FakeSession implements DeskSession {
     else this.waits.push(result);
   }
 
+  releaseAgentError(result: Omit<WaitReceipt, "status">, agentId = this.agents.at(-1)?.id): void {
+    const agent = this.agents.find((item) => item.id === agentId);
+    if (!agent) throw new Error("No live agent for the error receipt");
+    Object.assign(agent, { status: "error", activeTurn: null, lastError: result.error });
+    this.releaseWait({ ...result, status: "error" });
+  }
+
   emitAgents(): void {
     for (const listener of this.agentListeners) listener([...this.agents]);
   }
@@ -490,7 +497,7 @@ export class FakeSession implements DeskSession {
         return { accepted: false, reason, agent: agent ? { ...agent } : null };
       }
       const agent = this.applyProviderSwitch(agentId, options, script === "accepted-idle" ? "idle" : "running");
-      this.providerHandoff = { agentId, included: [...this.transcript], text: options.text };
+      this.providerHandoff = { agentId, included: this.transcript.slice(-80), text: options.text };
       return { accepted: true, agent, deliveryStatus: null };
     } finally {
       this.onProviderSwitchFinished?.();
@@ -825,18 +832,14 @@ export function bindTaskSnapshot(store: FolioStore, taskId: string, templateId: 
 
 export const STAGE_FIRST_READ = 'First read this task\'s compact stage context from Folio (get_task_context, mode: "stage"), then follow its instructions to complete the current stage.';
 
-export function expectedStartupPrompt(taskId: string, title: string, promptTemplate: string, _inject = true): string {
-  const lead = `Task ID: ${taskId}\nTitle: ${title}\n\n${STAGE_FIRST_READ}`;
-  if (promptTemplate.trim() === "") return lead;
-  return `${lead}\n\nStage instructions:\n${promptTemplate}`;
+export function expectedStartupPrompt(taskId: string, title: string): string {
+  return `Task ID: ${taskId}\nTitle: ${title}\n\n${STAGE_FIRST_READ}`;
 }
 
-export function expectedReusePrompt(stageName: string, attempt: number, runId: string, inject: boolean, promptTemplate: string): string {
+export function expectedReusePrompt(stageName: string, attempt: number, runId: string, inject: boolean): string {
   const header = `The task has re-entered "${stageName}" (attempt ${attempt}). Continue in this session and redo the stage using the latest task details and send-back feedback. Current run ID: ${runId}.`
     + (inject ? " When calling Folio tools, omit stageRunId to use the run bound to the current token. Do not pass the old FOLIO_STAGE_RUN_ID." : "");
-  const lead = `${header}\n\n${STAGE_FIRST_READ}`;
-  if (promptTemplate.trim() === "") return lead;
-  return `${lead}\n\nStage instructions:\n${promptTemplate}`;
+  return `${header}\n\n${STAGE_FIRST_READ}`;
 }
 
 /** Supplies the stored `version` for legacy test PATCH bodies that do not test optimistic locking. */

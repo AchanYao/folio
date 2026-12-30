@@ -184,7 +184,7 @@ it("migrates a Fast-only edit without touching the turn, then clears the managed
 it.each([false, true])("applies the Codex backup's explicit off on a cross-provider fallback (native: %s)", async (native) => {
   const codex = { provider: "codex/sol", fast: false };
   const f = await runningWorkflow(stagesFor([{ ...sol, fast: true }, codex]), native);
-  f.session.releaseWait({ status: "error", error: "429 rate limit", lastMessage: null });
+  f.session.releaseAgentError({ error: "429 rate limit", lastMessage: null });
   await expect.poll(() => f.current().provider).toBe(codex.provider);
   expect(f.session.firstTurns).toEqual([
     { provider: sol.provider, fast: { fast_mode: true } },
@@ -199,7 +199,7 @@ it("continues with the selected same-family default without copying Fast into an
   f.session.releaseWait({ status: "error", error: "429 rate limit", lastMessage: null });
   await expect.poll(() => f.current().candidate_index).toBe(1);
   expect(f.session.patches).toEqual([{ fast_mode: null }]);
-  f.session.releaseWait({ status: "error", error: "429 rate limit", lastMessage: null });
+  f.session.releaseAgentError({ error: "429 rate limit", lastMessage: null });
   await expect.poll(() => f.current().candidate_index).toBe(2);
   expect(f.session.firstTurns.at(-1)).toEqual({ provider: neon.provider, fast: undefined });
   const { runs } = await (await f.request(`/tasks/${f.taskId}`)).json();

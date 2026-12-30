@@ -2,7 +2,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OpenedFolio } from "../server/open.js";
 import { FolioStore } from "../server/store/index.js";
 import { runMigrations } from "../server/store/migrations/index.js";
@@ -28,12 +28,14 @@ async function setupDesk(opts: {
     kind: "agent" | "human_only" | "delay";
     provider?: string;
     promptTemplate?: string;
+    bindSharedPrompt?: boolean;
     delaySeconds?: number;
     allowAgentDispatch?: boolean;
     allowAgentEditFutureStages?: boolean;
     allowAgentSubmitSetupProposal?: boolean;
     modelCandidates?: Array<{ provider: string; modeId: string | null; thinkingOptionId: string | null }>;
   }>;
+  sharedPrompt?: { name: string; content: string };
 }) {
   const desk = await boot();
   opened.push(desk);
@@ -46,12 +48,18 @@ async function setupDesk(opts: {
   if (opts.inject === false) {
     expect((await request(`/connections/${connectionId}`, "PATCH", { injectFolioMcp: false })).status).toBe(200);
   }
+  let sharedPromptId: string | null = null;
+  if (opts.sharedPrompt) {
+    const promptResponse = await request("/prompt-templates", "POST", opts.sharedPrompt);
+    expect(promptResponse.status).toBe(201);
+    sharedPromptId = ((await promptResponse.json()) as { promptTemplate: { id: string } }).promptTemplate.id;
+  }
   const { project } = await (await request("/projects", "POST", {
     name: "Dedup", defaultConnectionId: connectionId, defaultCwd: "/repo",
   })).json() as { project: { id: string } };
   const { template } = await (await request("/templates", "POST", {
     name: "Dedup", catalogConnectionId: connectionId, reuseStageAgent: opts.reuseStageAgent ?? true,
-    stages: opts.stages,
+    stages: opts.stages.map(({ bindSharedPrompt, ...stage }) => bindSharedPrompt ? { ...stage, sharedPromptId } : stage),
   })).json() as { template: { id: string } };
   const createTask = async (title: string, description = "", acceptanceCriteria = "") => {
     const { task } = await (await request("/tasks", "POST", {
@@ -68,7 +76,7 @@ async function setupDesk(opts: {
     expect(res.status).toBe(201);
     return (await res.json() as { secret: string }).secret;
   };
-  return { ...desk, auth, connectionId, projectId: project.id, templateId: template.id, request, createTask, startTask, issueAdmin };
+  return { ...desk, auth, connectionId, projectId: project.id, templateId: template.id, sharedPromptId, request, createTask, startTask, issueAdmin };
 }
 
 async function readContext(
@@ -76,12 +84,13 @@ async function readContext(
   token: string,
   taskId: string,
   transport: "REST" | "MCP",
-  params: { mode?: string; includeOmitted?: unknown } = {},
+  params: { mode?: string; includeOmitted?: unknown; runId?: string } = {},
 ) {
   if (transport === "REST") {
     const search = new URLSearchParams();
     if (params.mode !== undefined) search.set("mode", params.mode);
     if (params.includeOmitted !== undefined) search.set("includeOmitted", String(params.includeOmitted));
+    if (params.runId !== undefined) search.set("runId", params.runId);
     const response = await desk.app.request(`http://localhost/api/agent/v1/tasks/${taskId}/context?${search.toString()}`, {
       headers: { authorization: `Bearer ${token}` },
     });
@@ -90,6 +99,7 @@ async function readContext(
   const args: Record<string, unknown> = { taskId };
   if (params.mode !== undefined) args.mode = params.mode;
   if (params.includeOmitted !== undefined) args.includeOmitted = params.includeOmitted;
+  if (params.runId !== undefined) args.runId = params.runId;
   const response = await desk.app.request("http://localhost/api/agent/v1/mcp", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
@@ -142,8 +152,12 @@ describe("stage prompt and context deduplication", () => {
     expect(compact.body.currentStage).toMatchObject({
       promptTemplateInPrompt: true, promptTemplateLength: longPrompt.length,
     });
-    expect(compact.body.readMore.omitted).toMatch(/includeOmitted=true.*mode=full/i);
-    expect(desk.session.creates[0]!.options.prompt).toContain(longPrompt);
+    expect(compact.body.readMore.omitted).toContain("includeOmitted=true");
+    expect(compact.body.readMore.omitted).toContain('mode="stage"');
+    expect(compact.body.readMore.omitted).toContain(`runId="${currentRunId}"`);
+    expect(compact.body.readMore.omitted).toMatch(/mode="full".*current stage configuration.*not the prompt dispatched/i);
+    expect(desk.session.creates[0]!.options.prompt).not.toContain(longPrompt);
+    expect(desk.session.creates[0]!.options.systemPrompt).toContain(longPrompt);
 
     // Explicit includeOmitted=true returns full promptTemplate.
     const reread = await readContext(desk, bearer, taskId, transport, { mode: "stage", includeOmitted: true });
@@ -325,24 +339,45 @@ describe("stage prompt and context deduplication", () => {
       store.db.prepare("INSERT INTO task_stages(id, task_id, position, name, kind, prompt_template, created_at, updated_at) VALUES ('s1', 't1', 0, 'S', 'agent', 'P', ?, ?)").run(now, now);
       store.db.prepare("INSERT INTO stage_runs(id, task_id, task_stage_id, attempt, kind, status, started_at, updated_at) VALUES ('r1', 't1', 's1', 1, 'agent', 'starting', ?, ?)").run(now, now);
 
-      store.runs.setPendingStagePrompt("r1", "P", { bodyHash: "hash_new", reusedBodyHash: "hash_old" });
-      expect(store.runs.getStageRun("r1")).toMatchObject({ pending_stage_prompt: "P", pending_body_hash: "hash_new", reused_body_hash: "hash_old" });
+      store.runs.setPendingStagePrompt("r1", "P", { delivery: "native", bodyHash: "hash_new", reusedBodyHash: "hash_old" });
+      expect(store.runs.getStageRun("r1")).toMatchObject({
+        pending_stage_prompt: "P", pending_stage_prompt_delivery: "native",
+        pending_body_hash: "hash_new", reused_body_hash: "hash_old",
+      });
 
       // Confirm preserves reused_body_hash while clearing pending columns.
       store.runs.confirmPendingStagePrompt("r1", now, { connectionId: "con_1", endpointGeneration: 0, agentId: "agt_1" });
-      expect(store.runs.getStageRun("r1")).toMatchObject({ pending_stage_prompt: null, pending_body_hash: null, reused_body_hash: "hash_old" });
-      expect(store.runs.latestConfirmedStageState({ taskId: "t1", stageIds: ["s1"], connectionId: "con_1", endpointGeneration: 0, agentId: "agt_1" })).toEqual({
-        prompt: "P", taskBodyHash: "hash_new", sharedPromptId: null,
+      expect(store.runs.getStageRun("r1")).toMatchObject({
+        pending_stage_prompt: null, pending_stage_prompt_delivery: null,
+        pending_body_hash: null, reused_body_hash: "hash_old",
       });
+      const confirmed = { prompt: "P", taskBodyHash: "hash_new", sharedPromptId: null, stagePromptDelivery: "native" };
+      expect(store.runs.latestConfirmedStageState({ taskId: "t1", stageIds: ["s1"], connectionId: "con_1", endpointGeneration: 0, agentId: "agt_1" })).toEqual(confirmed);
+      expect(store.runs.latestConfirmedRunSessionState({ stageRunId: "r1", connectionId: "con_1", endpointGeneration: 0, agentId: "agt_1" })).toEqual(confirmed);
+      expect(store.runs.latestConfirmedRunSessionState({ stageRunId: "r1", connectionId: "con_2", endpointGeneration: 0, agentId: "agt_1" })).toBeNull();
+      expect(store.runs.latestConfirmedRunSessionState({ stageRunId: "r1", connectionId: "con_1", endpointGeneration: 1, agentId: "agt_1" })).toBeNull();
+      expect(store.runs.latestConfirmedRunSessionState({ stageRunId: "r1", connectionId: "con_1", endpointGeneration: 0, agentId: "agt_2" })).toBeNull();
 
       // Default setPendingStagePrompt (new/respawn create) clears reused_body_hash.
-      store.runs.setPendingStagePrompt("r1", "P2", { bodyHash: "hash_respawn" });
-      expect(store.runs.getStageRun("r1")).toMatchObject({ pending_stage_prompt: "P2", pending_body_hash: "hash_respawn", reused_body_hash: null });
+      store.runs.setPendingStagePrompt("r1", "P2", { delivery: "native", bodyHash: "hash_respawn" });
+      expect(store.runs.getStageRun("r1")).toMatchObject({
+        pending_stage_prompt: "P2", pending_stage_prompt_delivery: "native",
+        pending_body_hash: "hash_respawn", reused_body_hash: null,
+      });
 
       // clearPendingStagePrompt clears all three columns.
-      store.runs.setPendingStagePrompt("r1", "P3", { bodyHash: "h3", reusedBodyHash: "h2" });
+      store.runs.setPendingStagePrompt("r1", "P3", { delivery: "prompt_fallback", bodyHash: "h3", reusedBodyHash: "h2" });
       store.runs.clearPendingStagePrompt("r1");
-      expect(store.runs.getStageRun("r1")).toMatchObject({ pending_stage_prompt: null, pending_body_hash: null, reused_body_hash: null });
+      expect(store.runs.getStageRun("r1")).toMatchObject({
+        pending_stage_prompt: null, pending_stage_prompt_delivery: null,
+        pending_body_hash: null, reused_body_hash: null,
+      });
+
+      // dispatchedStagePrompt only matches the confirmation recorded for the bound session.
+      store.runs.updateStageRun("r1", { paseo_agent_id: "agt_1", connection_id: "con_1", paseo_endpoint_generation: 0, updated_at: now });
+      expect(store.runs.dispatchedStagePrompt(store.runs.getStageRun("r1")!, false)?.prompt).toBe("P");
+      store.runs.updateStageRun("r1", { connection_id: "con_2", updated_at: now });
+      expect(store.runs.dispatchedStagePrompt(store.runs.getStageRun("r1")!, false)).toBeNull();
     } finally {
       store.close();
     }
@@ -366,13 +401,15 @@ describe("stage prompt and context deduplication", () => {
     raw.exec("DROP INDEX IF EXISTS idx_stage_prompt_confirmations_run");
     raw.exec("ALTER TABLE stage_runs DROP COLUMN pending_body_hash");
     raw.exec("ALTER TABLE stage_runs DROP COLUMN reused_body_hash");
+    raw.exec("ALTER TABLE stage_runs DROP COLUMN pending_stage_prompt_delivery");
     raw.exec("ALTER TABLE stage_prompt_confirmations DROP COLUMN task_body_hash");
+    raw.exec("ALTER TABLE stage_prompt_confirmations DROP COLUMN stage_prompt_delivery");
     runMigrations(raw, { schedulingSettingKey: "scheduling_policy" });
     runMigrations(raw, { schedulingSettingKey: "scheduling_policy" });
-    const runRow = raw.prepare("SELECT pending_body_hash, reused_body_hash FROM stage_runs WHERE id = 'r1'").get();
-    const confirmRow = raw.prepare("SELECT task_body_hash FROM stage_prompt_confirmations WHERE stage_run_id = 'r1'").get();
-    expect(runRow).toEqual({ pending_body_hash: null, reused_body_hash: null });
-    expect(confirmRow).toEqual({ task_body_hash: null });
+    const runRow = raw.prepare("SELECT pending_body_hash, reused_body_hash, pending_stage_prompt_delivery FROM stage_runs WHERE id = 'r1'").get();
+    const confirmRow = raw.prepare("SELECT task_body_hash, stage_prompt_delivery FROM stage_prompt_confirmations WHERE stage_run_id = 'r1'").get();
+    expect(runRow).toEqual({ pending_body_hash: null, reused_body_hash: null, pending_stage_prompt_delivery: null });
+    expect(confirmRow).toEqual({ task_body_hash: null, stage_prompt_delivery: null });
     const index = raw.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_stage_prompt_confirmations_run'").get();
     expect(index).toEqual({ name: "idx_stage_prompt_confirmations_run" });
     raw.close();
@@ -433,5 +470,133 @@ describe("stage prompt and context deduplication", () => {
     expect(reused.status).toBe(200);
     const reusedBytes = Buffer.byteLength(JSON.stringify(reused.body), "utf8");
     expect(reusedBytes).toBeLessThan(firstBytes - 2_500);
+  });
+
+  it("returns the dispatched shared v1 snapshot by runId after migration to v2 while mode=full shows v2", async () => {
+    const desk = await setupDesk({
+      stages: [{ name: "Build", kind: "agent", provider: "omp/viate/grok-4.7", promptTemplate: "Local", bindSharedPrompt: true }],
+      sharedPrompt: { name: "Shared SOP", content: "Shared v1" },
+    });
+    const taskId = await desk.createTask("Shared migration", "desc", "ac");
+    await desk.startTask(taskId);
+    const runId = desk.store.tasks.getTask(taskId)!.current_run_id!;
+    const admin = await desk.issueAdmin();
+    const combinedV1 = "Shared procedure:\nShared v1\n\nStage-specific instructions:\nLocal";
+    const first = await readContext(desk, admin, taskId, "REST", { mode: "stage" });
+    expect(first.status).toBe(200);
+    expect(first.body.currentStage).toMatchObject({
+      sharedPromptId: desk.sharedPromptId, sharedPromptName: "Shared SOP", sharedPromptVersion: 0,
+      promptTemplateInPrompt: true, promptTemplateLength: combinedV1.length,
+    });
+    expect(first.body.currentStage).not.toHaveProperty("promptTemplate");
+    expect(first.body.readMore.omitted).toContain(`runId="${runId}"`);
+
+    expect((await desk.request(`/prompt-templates/${desk.sharedPromptId}`, "PATCH", { version: 0, content: "Shared v2" })).status).toBe(200);
+    const preview = await desk.request(`/tasks/${taskId}/template-migration/preview`, "POST", {});
+    expect(preview.status).toBe(200);
+    const plan = await preview.json() as { canMigrate: boolean; planToken: string };
+    expect(plan.canMigrate).toBe(true);
+    expect((await desk.request(`/tasks/${taskId}/template-migration`, "POST", { planToken: plan.planToken })).status).toBe(200);
+
+    const active = await readContext(desk, admin, taskId, "REST", { mode: "stage" });
+    expect(active.body.currentStage).toMatchObject({
+      sharedPromptVersion: 0, promptTemplateInPrompt: true, promptTemplateLength: combinedV1.length,
+    });
+    const historical = await readContext(desk, admin, taskId, "REST", { mode: "stage", runId, includeOmitted: true });
+    expect(historical.body.currentStage).toMatchObject({
+      promptTemplate: combinedV1, sharedPromptVersion: 0,
+    });
+    const historicalMcp = await readContext(desk, admin, taskId, "MCP", { mode: "stage", runId, includeOmitted: true });
+    expect(historicalMcp.body.currentStage).toMatchObject({
+      promptTemplate: combinedV1, sharedPromptVersion: 0,
+    });
+    const dedup = await readContext(desk, admin, taskId, "REST", { mode: "stage", runId });
+    expect(dedup.body.currentStage).toMatchObject({
+      promptTemplateInPrompt: true, promptTemplateLength: combinedV1.length,
+    });
+    expect(dedup.body.readMore.omitted).toContain(`runId="${runId}"`);
+    const full = await readContext(desk, admin, taskId, "REST", { mode: "full" });
+    expect(full.body.stages[0]).toMatchObject({ promptTemplate: "Local", sharedPromptContent: "Shared v2" });
+  });
+
+  it.each(["REST", "MCP"] as const)("returns the frozen local prompt on includeOmitted after an in-place stage prompt change while compact and full show the new prompt (transport: %s)", async (transport) => {
+    const promptA = "LOCAL_STAGE_PROMPT_ALPHA";
+    const promptB = "LOCAL_STAGE_PROMPT_BETA";
+    const desk = await setupDesk({
+      stages: [{ name: "Build", kind: "agent", provider: "omp/viate/grok-4.7", promptTemplate: promptA }],
+    });
+    const taskId = await desk.createTask("Local prompt migration", "desc", "ac");
+    await desk.startTask(taskId);
+    const runId = desk.store.tasks.getTask(taskId)!.current_run_id!;
+    const token = desk.session.creates[0]!.options.env!.FOLIO_TOKEN!;
+    expect(desk.session.creates[0]!.options.prompt).not.toContain(promptA);
+    expect(desk.session.creates[0]!.options.systemPrompt).toContain(promptA);
+
+    const first = await readContext(desk, token, taskId, transport, { mode: "stage" });
+    expect(first.status).toBe(200);
+    expect(first.body.currentStage).toMatchObject({
+      promptTemplateInPrompt: true, promptTemplateLength: promptA.length,
+    });
+    expect(first.body.currentStage).not.toHaveProperty("promptTemplate");
+    expect(first.body.readMore.omitted).toContain(`runId="${runId}"`);
+    expect(first.body.readMore.omitted).toContain("includeOmitted=true");
+
+    const stageId = desk.store.runs.getStageRun(runId)!.task_stage_id;
+    desk.store.workflow.updateActiveStagePrompt(taskId, stageId, promptB, new Date().toISOString());
+    expect(desk.store.tasks.getTask(taskId)!.current_run_id).toBe(runId);
+
+    const frozen = await readContext(desk, token, taskId, transport, { mode: "stage", runId, includeOmitted: true });
+    expect(frozen.status).toBe(200);
+    expect(frozen.body.currentStage.promptTemplate).toBe(promptA);
+    expect(frozen.body.currentStage.promptTemplateInPrompt).toBeUndefined();
+
+    const compact = await readContext(desk, token, taskId, transport, { mode: "stage" });
+    expect(compact.status).toBe(200);
+    expect(compact.body.currentStage.promptTemplate).toBe(promptB);
+    expect(compact.body.currentStage.promptTemplateInPrompt).toBeUndefined();
+
+    const full = await readContext(desk, token, taskId, transport, { mode: "full" });
+    expect(full.status).toBe(200);
+    expect(full.body.stages[0].promptTemplate).toBe(promptB);
+  });
+
+  it("keeps the confirmed reuse body hash on send-back but clears unconfirmed prompt state on close", async () => {
+    const desk = await setupDesk({
+      stages: [{ name: "Implement", kind: "agent", provider: "omp/viate/grok-4.7", promptTemplate: "PROMPT" }],
+    });
+    const human = { kind: "human" as const, name: "Owner" };
+    const taskId = await desk.createTask("Terminal prompt cleanup", "Long body", "AC");
+    await desk.startTask(taskId);
+    const firstRunId = desk.store.tasks.getTask(taskId)!.current_run_id!;
+    const firstRun = desk.store.runs.getStageRun(firstRunId)!;
+    await desk.engine.rejectStage(taskId, firstRun.task_stage_id, human, { reason: "Retry", expectedRunId: firstRunId });
+    await desk.bridge.drain();
+    const confirmed = desk.store.runs.getStageRun(desk.store.tasks.getTask(taskId)!.current_run_id!)!;
+    expect(confirmed.paseo_agent_id).toBe(firstRun.paseo_agent_id);
+    expect(confirmed.reused_body_hash).toBeTruthy();
+    const send = desk.session.send.bind(desk.session);
+    vi.spyOn(desk.session, "send").mockImplementationOnce(async (id, text, options) => {
+      await send(id, text, options);
+      throw Object.assign(new Error("ack lost"), { outcome: "unknown" });
+    });
+    await desk.engine.rejectStage(taskId, confirmed.task_stage_id, human, { reason: "Reject confirmed reuse", expectedRunId: confirmed.id });
+    await desk.bridge.drain();
+    const pendingRun = desk.store.runs.getStageRun(desk.store.tasks.getTask(taskId)!.current_run_id!)!;
+    expect(pendingRun.reuse_dispatch_json).toBeTruthy();
+    expect(pendingRun.reused_body_hash).toBeTruthy();
+    expect(pendingRun.pending_stage_prompt).toBe("PROMPT");
+    expect(pendingRun.pending_stage_prompt_delivery).toBe("native");
+
+    await desk.engine.closeTask(taskId, human, { reason: "Cancel unconfirmed reuse", expectedRunId: pendingRun.id });
+    await desk.bridge.drain();
+    const rejectedPending = desk.store.runs.getStageRun(pendingRun.id)!;
+    expect(rejectedPending).toMatchObject({
+      status: "canceled", reuse_dispatch_json: null, reused_body_hash: null,
+      pending_stage_prompt: null, pending_stage_prompt_delivery: null, pending_body_hash: null,
+    });
+
+    const rejectedConfirmed = desk.store.runs.getStageRun(confirmed.id)!;
+    expect(rejectedConfirmed).toMatchObject({ status: "rejected", paseo_agent_id: firstRun.paseo_agent_id });
+    expect(rejectedConfirmed.reused_body_hash).toBe(confirmed.reused_body_hash);
   });
 });

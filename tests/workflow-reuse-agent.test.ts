@@ -107,7 +107,7 @@ it.each([true, false])("omits an unchanged stage prompt on reuse and keeps it on
   expect(f.session.creates).toHaveLength(2);
   expect(f.session.sends).toHaveLength(1);
   const text = f.session.sends[0]!.text;
-  expect(text).toBe(expectedReusePrompt("实现 Stage", 2, resumed.id, inject, ""));
+  expect(text).toBe(expectedReusePrompt("实现 Stage", 2, resumed.id, inject));
   expect(text).not.toContain("Stage instructions:");
   expect(text).not.toContain(role);
   expect(text).not.toMatch(/unchanged/i);
@@ -146,7 +146,7 @@ it("keeps tool names out of the uninjected reuse message", async () => {
   await f.reject();
   const resumed = f.current();
   const text = f.session.sends[0]!.text;
-  expect(text).toBe(expectedReusePrompt("执行", resumed.attempt, resumed.id, false, ""));
+  expect(text).toBe(expectedReusePrompt("执行", resumed.attempt, resumed.id, false));
   expect(text).not.toMatch(/REJECT THRESHOLD|deliver_stage|reject_stage|stageRunId|FOLIO_STAGE_RUN_ID/);
   const issued = await (await f.request("/tokens", "POST", { name: "阈值" })).json() as { secret: string };
   const context = await f.call("get_task_context", { taskId: f.id, mode: "stage" }, issued.secret);
@@ -181,7 +181,7 @@ it.each([false, true])("uses the dispatch-time count for a reused Agent (reset d
   expect(f.session.creates).toHaveLength(1);
   expect(f.session.sends).toHaveLength(1);
   const resumed = f.current();
-  expect(f.session.sends[0]!.text).toBe(expectedReusePrompt("执行", resumed.attempt, resumed.id, true, ""));
+  expect(f.session.sends[0]!.text).toBe(expectedReusePrompt("执行", resumed.attempt, resumed.id, true));
   expect(f.session.sends[0]!.text).not.toContain("[IMPORTANT — REJECT THRESHOLD REACHED]");
   expect(f.store.tasks.getTask(f.id)?.auto_reject_count).toBe(reset ? 0 : 1);
 });
@@ -256,7 +256,7 @@ it.each(["idle", "closed", "error", "running", "initializing"] as const)("refres
   expect(f.session.refreshCalls).toBeGreaterThan(refreshed);
   expect(f.session.creates.map(({ agentId }) => agentId)).toEqual([f.agentId]);
   expect(f.session.sends).toEqual([expect.objectContaining({
-    id: f.agentId, behavior: "interrupt", text: expectedReusePrompt("执行", 2, second.id, true, ""),
+    id: f.agentId, behavior: "interrupt", text: expectedReusePrompt("执行", 2, second.id, true),
   })]);
   expect(f.session.sends[0]!.text).not.toContain("请补最新回归");
   expect(f.session.sends[0]!.text).not.toContain("更新后的任务");
@@ -526,7 +526,7 @@ it.each(["can still receive messages", "waiting for permission"])("reconciles an
     expect(armed.spawn_nonce).toBeTruthy();
     expect(armed.reuse_dispatch_json).toBeTruthy();
     const admitted = f.session.sends.find(({ id }) => id === agentB)!;
-    expect(admitted.text).toBe(expectedReusePrompt("执行", armed.attempt, armed.id, true, ""));
+    expect(admitted.text).toBe(expectedReusePrompt("执行", armed.attempt, armed.id, true));
     expect(admitted.text).not.toContain("请重做 B");
     expect((await f.mcp("get_task_context", {}, tokenB)).status).toBe(401);
 

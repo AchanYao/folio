@@ -219,7 +219,7 @@ describe("workspace isolation save and runtime", () => {
 
     session.releaseWait({ status: "idle", error: null, lastMessage: "需求回合" });
     session.releaseWait({ status: "idle", error: null, lastMessage: "开发回合" });
-    session.releaseWait({ status: "error", error: "429 insufficient_quota", lastMessage: "跨厂" });
+    session.releaseAgentError({ error: "429 insufficient_quota", lastMessage: "跨厂" });
     await until(() => session.creates.length === 4);
     expect(session.creates[3]?.options.workspaceId).toBe("ws_dev");
     expect(session.creates[3]?.options.worktree).toBeUndefined();
@@ -424,7 +424,7 @@ describe("workspace isolation save and runtime", () => {
     expect(session.creates[0]?.options.worktree?.mode).toBe("branch-off");
     expect(session.creates[0]?.options.workspaceId).toBeUndefined();
     session.failCreate = new Error("replacement failed");
-    session.releaseWait({ status: "error", error: "429 insufficient_quota", lastMessage: "跨厂" });
+    session.releaseAgentError({ error: "429 insufficient_quota", lastMessage: "跨厂" });
     await until(async () => (await load(desk, auth, taskId)).task.workflowState === "failed");
     const owner = desk.store.runs.listStageRuns(taskId)[0];
     expect(owner?.paseo_workspace_id).toBe("ws_anchor");

@@ -91,7 +91,7 @@ describe("late recovery receipts after hard-limit park", () => {
     const auth = await login(desk.app, desk.passphrase);
     const connectionId = await connect(desk, auth, true);
     const projectId = await makeProject(desk, auth, connectionId, 0);
-    const provider = family === "same" ? "antigravity/backup" : "gemini/pro";
+    const provider = family === "same" ? "antigravity/backup" : "codex/pro";
     const templateId = await makeTemplate(desk, auth, [{
       name: "实现", kind: "agent", position: 0, autoAdvance: true,
       modelCandidates: [{ provider: "antigravity/claude" }, { provider, fast: true }],
@@ -104,7 +104,7 @@ describe("late recovery receipts after hard-limit park", () => {
     const runId = current.current_run_id!;
     desk.store.tasks.updateTask(taskId, { auto_reject_count: 6, updated_at: ts() });
     const dispatch = vi.spyOn(desk.bridge, family === "same" ? "switchAgentModel" : "switchAgentProvider");
-    session.releaseWait({ status: "error", error: "429 rate limit", lastMessage: "quota hit" });
+    session.releaseAgentError({ error: "429 rate limit", lastMessage: "quota hit" });
     try {
       await entered.promise;
       const parked = await agentJson(desk, admin, "POST", `/api/agent/v1/tasks/${taskId}/stages/${current.current_stage_id}/reject`, {
@@ -248,7 +248,7 @@ describe("late recovery receipts after hard-limit park", () => {
         position: 0,
         modelCandidates: [
           { provider: "antigravity/claude", modeId: null, thinkingOptionId: null },
-          { provider: "gemini/pro", modeId: null, thinkingOptionId: null },
+          { provider: "codex/pro", modeId: null, thinkingOptionId: null },
         ],
         autoAdvance: true,
       }], 3, true);
@@ -262,7 +262,7 @@ describe("late recovery receipts after hard-limit park", () => {
       desk.store.tasks.updateTask(taskId, { auto_reject_count: 6, updated_at: ts() });
 
       const gate = holdNextSend(session);
-      session.releaseWait({ status: "error", error: "429 rate limit", lastMessage: "quota hit" });
+      session.releaseAgentError({ error: "429 rate limit", lastMessage: "quota hit" });
       await gate.entered;
       const pendingBefore = desk.store.runs.getStageRun(runId)?.pending_switch_json;
       expect(pendingBefore).toBeTruthy();

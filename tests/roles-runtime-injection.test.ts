@@ -84,8 +84,11 @@ describe("role runtime systemPrompt injection, fallback, 429 matrix, and agent r
     expect(desk.session.creates).toHaveLength(1);
     const firstCreate = desk.session.creates[0]!.options;
     const expectedFrame = formatStageRolePrompt("Implementer", "ROLE RULES");
-    expect(firstCreate.systemPrompt).toBe(`HOST RULES\n\n${expectedFrame}`);
+    expect(firstCreate.systemPrompt).toBe(`HOST RULES\n\n${expectedFrame}\n\n<stage-instructions>\nStage A body\n</stage-instructions>`);
     expect(firstCreate.systemPrompt).not.toContain(role.id);
+    expect(firstCreate.prompt).toContain(`Task ID: ${task.id}\nTitle: Native Composition\n\n`);
+    expect(firstCreate.prompt).not.toContain("Stage A body");
+    expect(firstCreate.prompt).not.toContain("Stage instructions:");
     expect(firstCreate.prompt).not.toContain("Role instructions:");
     expect(firstCreate.prompt).not.toContain("<stage-role");
     expect(firstCreate.prompt).not.toContain("ROLE RULES");
@@ -103,7 +106,7 @@ describe("role runtime systemPrompt injection, fallback, 429 matrix, and agent r
     await desk.engine.deliverStage(task.id, run1.id, { kind: "human", name: "Owner" }, { summary: "done 1" });
     await desk.bridge.drain();
     expect(desk.session.creates).toHaveLength(2);
-    expect(desk.session.creates[1]!.options.systemPrompt).toBe("HOST RULES");
+    expect(desk.session.creates[1]!.options.systemPrompt).toBe("HOST RULES\n\n<stage-instructions>\nStage B body\n</stage-instructions>");
     const run2 = desk.store.runs.listStageRuns(task.id).find((r) => r.id !== run1.id)!;
     expect(run2.role_id).toBeNull();
     expect(run2.role_prompt_delivery).toBeNull();
@@ -234,6 +237,10 @@ describe("role runtime systemPrompt injection, fallback, 429 matrix, and agent r
     bindTaskSnapshot(desk.store, task.id, tpl.id);
     expect((await desk.human(`/tasks/${task.id}/start`, "POST", {})).status).toBe(200);
     expect(desk.session.creates).toHaveLength(1);
+
+    const agentId = desk.session.creates[0]!.agentId;
+    desk.session.agents = desk.session.agents.map((agent) => agent.id === agentId
+      ? { ...agent, status: "error", activeTurn: null, lastError: "429 Too Many Requests: rate limit exceeded" } : agent);
 
     // Trigger 429 rate limit to switch to second provider
     desk.session.releaseWait({ status: "error", error: "429 Too Many Requests: rate limit exceeded", lastMessage: null });

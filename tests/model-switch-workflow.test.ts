@@ -93,7 +93,7 @@ it("switches in place on a 402 balance error and records the rule", async () => 
 it("respawns across providers for a third-party quota error", async () => {
   const session = new FakeSession();
   const { desk, auth, taskId } = await start(session, ["antigravity/claude", "gemini/pro"]);
-  session.releaseWait({ status: "error", error: "Third-party quota reached. Please switch to Gemini models.", lastMessage: null });
+  session.releaseAgentError({ error: "Third-party quota reached. Please switch to Gemini models.", lastMessage: null });
   await until(() => session.creates.length === 2);
   await until(async () => (await load(desk, auth, taskId)).runs[0]?.fallbackHistory.length === 1);
   expect(session.switches).toEqual([]);

@@ -91,7 +91,7 @@ it.each([false, true])("keeps the snooze until its deadline (same-run quota resp
     expect(store.collaboration.listActivity(taskId).map(({ kind }) => kind)).toContain("stage_timeout_snoozed");
     expect(session.creates).toHaveLength(1);
     if (respawn) {
-      session.releaseWait({ status: "error", error: "429 quota exceeded", lastMessage: null });
+      session.releaseAgentError({ error: "429 quota exceeded", lastMessage: null });
       await vi.waitFor(() => expect(store.runs.getStageRun(run.id)).toMatchObject({ status: "running", candidate_index: 1 }));
       expect(store.tasks.getTask(taskId)?.current_run_id).toBe(run.id);
       expect(store.runs.getStageRun(run.id)?.timeout_snoozed_until).toBe(until.toISOString());

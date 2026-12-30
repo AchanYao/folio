@@ -117,7 +117,7 @@ async function drainWaits(session: FakeSession) {
 }
 
 function releaseQuota(session: FakeSession) {
-  session.releaseWait({ status: "error", error: "429 insufficient_quota", lastMessage: "跨厂输出" });
+  session.releaseAgentError({ error: "429 insufficient_quota", lastMessage: "跨厂输出" });
 }
 
 async function deliver(f: TaskDesk, taskId = f.id, drainWait = true) {
@@ -164,14 +164,14 @@ it.each([true, false])("keeps the continued candidate and resumes the same agent
   const f = await startTask(base, {
     stages: [agentStage("执行", 0, [
       { provider: "omp/viate/deepseek-v4.1-flash" },
-      { provider: "antigravity-pro/gemini-4-hydrogen" },
+      { provider: "antigravity/gemini-4-hydrogen" },
     ])],
   });
   f.desk.session.providerSwitchSupported = true;
   const agentId = f.current().paseo_agent_id!;
   releaseQuota(f.desk.session);
   await expect.poll(() => f.desk.session.providerSwitches.length).toBe(1);
-  await expect.poll(() => f.current().provider).toBe("antigravity-pro/gemini-4-hydrogen");
+  await expect.poll(() => f.current().provider).toBe("antigravity/gemini-4-hydrogen");
   expect(f.current()).toMatchObject({ candidate_index: 1, paseo_agent_id: agentId, status: "running" });
   expect(f.desk.session.creates).toHaveLength(1);
 
@@ -180,11 +180,11 @@ it.each([true, false])("keeps the continued candidate and resumes the same agent
   await expect.poll(() => f.current().status).toBe("running");
   const resumed = f.current();
   expect(resumed).toMatchObject({
-    attempt: 2, candidate_index: 1, provider: "antigravity-pro/gemini-4-hydrogen", paseo_agent_id: agentId, status: "running",
+    attempt: 2, candidate_index: 1, provider: "antigravity/gemini-4-hydrogen", paseo_agent_id: agentId, status: "running",
   });
   expect(f.desk.session.creates).toHaveLength(1);
   expect(f.desk.session.sends.at(-1)?.id).toBe(agentId);
-  expect(f.desk.session.sends.at(-1)?.text).toBe(expectedReusePrompt("执行", 2, resumed.id, inject, ""));
+  expect(f.desk.session.sends.at(-1)?.text).toBe(expectedReusePrompt("执行", 2, resumed.id, inject));
   expect(activity(f).some((item) => item.kind === "stage_agent_reuse_skipped")).toBe(false);
   expect(activity(f).some((item) => item.kind === "stage_agent_reused" && item.body.includes(agentId))).toBe(true);
   if (inject) {
@@ -192,7 +192,7 @@ it.each([true, false])("keeps the continued candidate and resumes the same agent
     const context = JSON.parse((await f.mcp("get_task_context", { mode: "stage" }, token)).body.result!.content![0]!.text) as {
       currentRun: { id: string; provider: string; candidateIndex: number };
     };
-    expect(context.currentRun).toMatchObject({ id: resumed.id, provider: "antigravity-pro/gemini-4-hydrogen", candidateIndex: 1 });
+    expect(context.currentRun).toMatchObject({ id: resumed.id, provider: "antigravity/gemini-4-hydrogen", candidateIndex: 1 });
   }
 });
 

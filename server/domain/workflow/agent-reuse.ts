@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { AgentUsageDto, ModelCandidate, NormalizedAgent } from "@shared/dto/connection.js";
-import { parseResourceResumeJson } from "@shared/resource-pools.js";
+import { supportsNativeSystemPrompt } from "@shared/system-prompt-support.js";
 import type { FolioStore } from "../../store/index.js";
 import type { TaskStageRow } from "../../store/workflow.js";
 import { taskBodyHash, type ModelRespawnHandoff, type StageRunRow } from "../../store/stage-runs.js";
@@ -16,12 +16,14 @@ import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import { evaluateHostRebindInTx, type AdmissionEligibility } from "../resource-pools/admission.js";
 import { isTaskClosed } from "../task-closure.js";
 import { waitResumeText } from "../stage-waits.js";
-import { appendStageInstructions, OPEN_RUN_STATUS, STAGE_FIRST_READ, stagePromptRecord } from "./rules.js";
-import { parseHistory, parsePendingSwitch, respawnHistory, reuseMessageId, type PendingSwitch, type ReuseBaseline, type SwitchMeta } from "./model-switch-state.js";
+import { OPEN_RUN_STATUS, STAGE_FIRST_READ, stagePromptRecord } from "./rules.js";
+import { matchesReplacementSource, parseHistory, parsePendingSwitch, respawnHistory, reuseMessageId, type PendingSwitch, type ReuseBaseline, type SwitchMeta } from "./model-switch-state.js";
 import { buildReusedRoleSnapshot, roleReuseMismatch, stageRunRolePatch, type ReusedRoleSnapshot } from "./role-prompt.js";
 import type { WorkspacePlacement } from "./workspace-placement.js";
-import { MISSING_STAGE_PROMPT_SNAPSHOT, resolveTaskStageEffectivePrompt, stageRunPromptSnapshot } from "./stage-prompt.js";
+import { MISSING_STAGE_PROMPT_SNAPSHOT, resolveTaskStageEffectivePrompt, stagePromptCompatible, stageRunPromptSnapshot } from "./stage-prompt.js";
 import type { LateUsageSettlement } from "./late-usage-settlement.js";
+
+const MISSING_SNAPSHOT = Symbol("missing-stage-prompt-snapshot");
 
 // Continuation of the previous stage's Paseo agent: the static reuse check, the
 // dispatch, the fallback reuse that follows a cross-provider respawn, and the
@@ -112,11 +114,17 @@ export class AgentReuseFlow {
     const connection = store.connections.getConnection(connectionId);
     const family = selected.provider.split("/")[0];
     const workspaceId = placement.mode === "reuse" ? placement.workspaceId : candidate.paseo_workspace_id;
-    if (!connection) return skip("宿主机或端点已变更");
-    const staticReason = this.reuseStaticMismatch(task, stage, candidate, selected, placement, connectionId, endpointGeneration);
+    const inject = connection?.inject_folio_mcp === 1;
+    const staticReason = this.reuseStaticMismatch(
+      task, stage, candidate, selected, placement, connectionId, endpointGeneration, history.stageIds, agentId, inject,
+    );
+    if (staticReason === MISSING_SNAPSHOT) {
+      host.failRun(store.runs.getStageRun(run.id) ?? run, MISSING_STAGE_PROMPT_SNAPSHOT);
+      return null;
+    }
     if (staticReason) return skip(staticReason);
+    if (!connection) return skip("宿主机或端点已变更");
 
-    const inject = connection.inject_folio_mcp === 1;
     const generation = observations.connectionGeneration(connectionId);
     const stillCurrent = () => !host.stopped() && host.runIsCurrent(run.id, "starting", run.candidate_index);
     const sameDispatchSettings = () => {
@@ -164,13 +172,8 @@ export class AgentReuseFlow {
 
     let originalTokenId: string | null = null;
     if (inject) {
-      // Older Folio runs did not record the credential identity. Only adopt an unambiguous original.
-      const legacy = candidate.agent_token_id ? [] : store.auth.listRunTokens(candidate.id);
-      originalTokenId = candidate.agent_token_id ?? (legacy.length === 1 ? legacy[0]!.id : null);
-      const original = originalTokenId ? store.auth.getRunToken(originalTokenId) : null;
-      const tokenRun = original && store.runs.getStageRun(original.stage_run_id);
-      if (!original || original.revoked_at === null || original.task_id !== task.id || !tokenRun
-        || !history.stageIds.includes(tokenRun.task_stage_id)) return skip("没有可转绑的原阶段令牌");
+      originalTokenId = this.reusableOriginalTokenId(store, candidate, task.id, history.stageIds);
+      if (!originalTokenId) return skip("没有可转绑的原阶段令牌");
     }
     if (candidate.task_stage_id !== stage.id) {
       const previousStage = store.workflow.getTaskStage(candidate.task_stage_id);
@@ -229,44 +232,62 @@ export class AgentReuseFlow {
     let prompt = "";
     let dispatch: ReuseDispatch = baseDispatch;
     let payload = "";
+    let replacementPlanJson: string | null = null;
     const prepared = store.transaction((): { kind: "ok" | "abort" | "invalid" } | { kind: "skip"; reason: string } => {
       if (!stillCurrent() || !sameDispatchSettings()) return { kind: "abort" };
       const latestStage = store.workflow.getTaskStage(run.task_stage_id) ?? stage;
-      const roleMismatch = roleReuseMismatch(store, latestStage, candidate, selected.provider);
-      if (roleMismatch) return { kind: "skip", reason: roleMismatch };
       const currentPrompt = resolveTaskStageEffectivePrompt(latestStage);
       if (currentPrompt === null) return { kind: "invalid" };
-      const latestTask = store.tasks.getTask(task.id) ?? task;
-      const bound = store.runs.latestStageAgent(store.runs.getStageRun(run.id) ?? run);
+      const latestTask = store.tasks.getTask(task.id);
+      if (latestTask?.reuse_stage_agent !== 1) return { kind: "skip", reason: "同阶段代理复用已关闭" };
+      const currentRun = store.runs.getStageRun(run.id) ?? run;
+      const bound = store.runs.latestStageAgent(currentRun);
+      if (!bound || bound.candidate.id !== candidate.id || bound.candidate.paseo_agent_id !== agentId) {
+        return { kind: "skip", reason: "原阶段代理已变化" };
+      }
+      const txCandidate = bound.candidate;
+      const candidatePlan = parsePendingSwitch(txCandidate.pending_switch_json ?? null);
+      if (candidatePlan && candidatePlan.transport !== "continue") {
+        return { kind: "skip", reason: "原阶段代理仍有未结的模型切换" };
+      }
+      const roleMismatch = roleReuseMismatch(store, latestStage, txCandidate, selected.provider);
+      if (roleMismatch) return { kind: "skip", reason: roleMismatch };
+      const txTokenId = inject ? this.reusableOriginalTokenId(store, txCandidate, task.id, bound.stageIds) : null;
+      if (inject && (!txTokenId || txTokenId !== originalTokenId)) {
+        return { kind: "skip", reason: "没有可转绑的原阶段令牌" };
+      }
       const lastConfirmed = store.runs.latestConfirmedStageState({
         taskId: task.id,
-        stageIds: bound?.stageIds ?? history.stageIds,
+        stageIds: bound.stageIds,
         connectionId,
         endpointGeneration,
         agentId,
       });
-      if (lastConfirmed?.sharedPromptId && lastConfirmed.prompt.trim() && !currentPrompt.trim()) {
-        return { kind: "skip", reason: "阶段有效提示词已清空" };
+      const record = stagePromptRecord(currentPrompt);
+      const delivery = lastConfirmed?.stagePromptDelivery ?? null;
+      if (!lastConfirmed || delivery == null || !stagePromptCompatible(lastConfirmed, record, selected.provider)) {
+        return { kind: "skip", reason: stagePromptSkipReason(lastConfirmed, record, selected.provider) };
       }
-      const roleSnapshot = buildReusedRoleSnapshot(store, latestStage, candidate);
+      const roleSnapshot = buildReusedRoleSnapshot(store, latestStage, txCandidate);
       dispatch = { ...baseDispatch, roleSnapshot };
       payload = JSON.stringify(dispatch);
-      const decision = reuseStagePrompt(currentPrompt, lastConfirmed?.prompt ?? null);
-      prompt = reuseContinuation(stage.name, run.attempt, run.id, inject, decision.messagePrompt);
+      prompt = reuseContinuation(stage.name, run.attempt, run.id, inject);
       const waitResume = waitResumeText(store, run.id);
       if (waitResume) prompt = `${prompt}\n\n${waitResume}`;
       // The old turn has the same bearer as its successor. Reserve its token ID,
       // but grant no access until the host acknowledgement or reconciliation.
       store.auth.revokeRunTokens(run.id, now);
-      const plan = fallback ? parsePendingSwitch(store.runs.getStageRun(run.id)?.pending_switch_json ?? null) : null;
+      replacementPlanJson = fallback ? currentRun.pending_switch_json : null;
+      const plan = parsePendingSwitch(replacementPlanJson);
       store.runs.updateStageRun(run.id, { connection_id: connectionId, paseo_endpoint_generation: endpointGeneration,
-        spawn_nonce: nonce, reuse_dispatch_json: payload, agent_token_id: originalTokenId,
+        spawn_nonce: nonce, reuse_dispatch_json: payload, agent_token_id: txTokenId,
         ...stageRunPromptSnapshot(latestStage),
         ...(plan ? { pending_switch_json: JSON.stringify({ ...plan, nonce }) } : {}),
         updated_at: now });
-      store.runs.setPendingStagePrompt(run.id, decision.record, {
+      store.runs.setPendingStagePrompt(run.id, record, {
+        delivery,
         bodyHash: taskBodyHash(latestTask),
-        reusedBodyHash: lastConfirmed?.taskBodyHash ?? null,
+        reusedBodyHash: lastConfirmed.taskBodyHash ?? null,
       });
       lateUsage.invalidateAgent(connectionId, agentId);
       return { kind: "ok" };
@@ -304,7 +325,8 @@ export class AgentReuseFlow {
       const stamp = this.deps.stamp();
       store.auth.revokeRunTokens(run.id, stamp);
       if (!unsent && !fallback) token = host.issueToken(run, stage, stamp);
-      store.runs.updateStageRun(run.id, { spawn_nonce: null, reuse_dispatch_json: null, agent_token_id: null, updated_at: stamp });
+      store.runs.updateStageRun(run.id, { spawn_nonce: null, reuse_dispatch_json: null, agent_token_id: null,
+        ...(replacementPlanJson === null ? {} : { pending_switch_json: replacementPlanJson }), updated_at: stamp });
       store.runs.clearPendingStagePrompt(run.id);
     });
     if (unsent) {
@@ -318,28 +340,54 @@ export class AgentReuseFlow {
   private reuseStaticMismatch(
     task: TaskRow, stage: TaskStageRow, candidate: StageRunRow, selected: ModelCandidate,
     placement: WorkspacePlacement, connectionId: string, endpointGeneration: number,
-  ): string | null {
-    if (candidate.external_session === 1) return "外部关联会话不支持自动续用";
+    stageIds: readonly string[], agentId: string, inject: boolean,
+  ): string | typeof MISSING_SNAPSHOT | null {
     const { store } = this.deps;
+    const latestStage = store.workflow.getTaskStage(stage.id) ?? stage;
+    const currentPrompt = resolveTaskStageEffectivePrompt(latestStage);
+    if (currentPrompt === null) return MISSING_SNAPSHOT;
+    if (store.tasks.getTask(task.id)?.reuse_stage_agent !== 1) return "同阶段代理复用已关闭";
+    if (candidate.external_session === 1) return "外部关联会话不支持自动续用";
     const connection = store.connections.getConnection(connectionId);
     const family = selected.provider.split("/")[0];
     const workspaceId = placement.mode === "reuse" ? placement.workspaceId : candidate.paseo_workspace_id;
     if (!connection || !sameEndpoint(candidate, connection) || connection.endpoint_generation !== endpointGeneration) return "宿主机或端点已变更";
     if (placement.mode === "branch-off" || (candidate.paseo_workspace_id && candidate.paseo_workspace_id !== workspaceId)
-      || (placement.mode === "local" && stage.cwd && stage.cwd !== candidate.cwd)) return "工作区或目录已变更";
+      || (placement.mode === "local" && latestStage.cwd && latestStage.cwd !== candidate.cwd)) return "工作区或目录已变更";
     if (candidate.provider?.split("/")[0] !== family) return "模型提供方已变更";
-    const roleReason = roleReuseMismatch(store, stage, candidate, selected.provider);
+    const roleReason = roleReuseMismatch(store, latestStage, candidate, selected.provider);
     if (roleReason) return roleReason;
+    const candidatePlan = parsePendingSwitch(candidate.pending_switch_json ?? null);
+    if (candidatePlan && candidatePlan.transport !== "continue") return "原阶段代理仍有未结的模型切换";
+    if (inject && !this.reusableOriginalTokenId(store, candidate, task.id, stageIds)) return "没有可转绑的原阶段令牌";
+    const lastConfirmed = store.runs.latestConfirmedStageState({ taskId: task.id, stageIds, connectionId, endpointGeneration, agentId });
+    const record = stagePromptRecord(currentPrompt);
+    if (!stagePromptCompatible(lastConfirmed, record, selected.provider)) {
+      return stagePromptSkipReason(lastConfirmed, record, selected.provider);
+    }
     if (store.runs.listStageRuns(task.id).some((item) => item.paseo_agent_id === candidate.paseo_agent_id && item.connection_id === connectionId
       && OPEN_RUN_STATUS[item.status] && item.auto_reject_parked !== 1)) return "原代理仍绑定到未结束的运行";
     return null;
+  }
+
+  private reusableOriginalTokenId(
+    store: FolioStore, candidate: StageRunRow, taskId: string, stageIds: readonly string[],
+  ): string | null {
+    // Older Folio runs did not record the credential identity. Only adopt an unambiguous original.
+    const legacy = candidate.agent_token_id ? [] : store.auth.listRunTokens(candidate.id);
+    const tokenId = candidate.agent_token_id ?? (legacy.length === 1 ? legacy[0]!.id : null);
+    const original = tokenId ? store.auth.getRunToken(tokenId) : null;
+    const tokenRun = original && store.runs.getStageRun(original.stage_run_id);
+    if (!original || original.revoked_at === null || original.task_id !== taskId || !tokenRun
+      || !stageIds.includes(tokenRun.task_stage_id)) return null;
+    return original.id;
   }
 
   // Persist the switch before any host call so a restart resumes the reuse check instead of creating.
   private armFallbackReuse(
     run: StageRunRow, stage: TaskStageRow, handoff: ModelRespawnHandoff, selected: ModelCandidate, targetIndex: number, sourceAgentId: string,
     placement: WorkspacePlacement, connectionId: string, endpointGeneration: number, meta: SwitchMeta,
-    resumeMessageId?: string | null,
+    resumeMessageId?: string | null, continueIntentId?: string,
   ): "armed" | "queued" | "stale" {
     const { store, host } = this.deps;
     const now = this.deps.stamp();
@@ -350,12 +398,9 @@ export class AgentReuseFlow {
         current!.status === "running"
         || (current!.status === "awaiting_delivery" && Boolean(resumeMessageId))
       );
-      if (!current || !freshTask || isTaskClosed(freshTask) || !statusOk || current.candidate_index !== run.candidate_index
-        || current.paseo_agent_id !== run.paseo_agent_id || !host.runIsCurrent(current.id, current.status, current.candidate_index)) return "stale";
-      const existingResume = parseResourceResumeJson(current.resource_resume_json);
-      if (existingResume.ok && existingResume.resume && existingResume.resume.messageId !== resumeMessageId) {
-        return "stale";
-      }
+      if (!current || !freshTask || isTaskClosed(freshTask) || !statusOk
+        || !host.runIsCurrent(current.id, current.status, current.candidate_index)) return "stale";
+      if (!matchesReplacementSource(current, run, resumeMessageId, continueIntentId)) return "stale";
       const sameConnection = connectionId === current.connection_id;
       let queued = false;
       if (!sameConnection) {
@@ -428,7 +473,7 @@ export class AgentReuseFlow {
     run: StageRunRow, task: TaskRow, stage: TaskStageRow, selected: ModelCandidate, targetIndex: number,
     placement: WorkspacePlacement, connectionId: string, endpointGeneration: number,
     sourceAgentId: string, handoff: ModelRespawnHandoff, meta: SwitchMeta,
-    resumeMessageId?: string | null,
+    resumeMessageId?: string | null, continueIntentId?: string,
   ): Promise<"handled" | "create"> {
     const { store, host } = this.deps;
     const history = store.runs.latestStageAgent(run);
@@ -436,15 +481,23 @@ export class AgentReuseFlow {
     if (!history || !agentId || agentId === sourceAgentId) return "create";
     const current = store.runs.getStageRun(run.id) ?? run;
     const pending = parsePendingSwitch(current.pending_switch_json);
-    const armed = current.status === "starting" && pending?.newTokenId === "";
+    const armed = current.status === "starting" && pending?.newTokenId === "" && pending.transport !== "continue";
     if (!armed) {
-      const reason = this.reuseStaticMismatch(task, stage, history.candidate, selected, placement, connectionId, endpointGeneration);
+      const connection = store.connections.getConnection(connectionId);
+      const inject = connection?.inject_folio_mcp === 1;
+      const reason = this.reuseStaticMismatch(
+        task, stage, history.candidate, selected, placement, connectionId, endpointGeneration, history.stageIds, agentId, inject,
+      );
+      if (reason === MISSING_SNAPSHOT) {
+        host.failRun(store.runs.getStageRun(run.id) ?? current, MISSING_STAGE_PROMPT_SNAPSHOT);
+        return "handled";
+      }
       if (reason) {
         host.activity(task.id, "stage_agent_reuse_skipped", `原阶段代理 ${agentId} 无法续用（${reason}），改为新建。`);
         return "create";
       }
       const prevConnectionId = current.connection_id;
-      const outcome = this.armFallbackReuse(run, stage, handoff, selected, targetIndex, sourceAgentId, placement, connectionId, endpointGeneration, meta, resumeMessageId);
+      const outcome = this.armFallbackReuse(run, stage, handoff, selected, targetIndex, sourceAgentId, placement, connectionId, endpointGeneration, meta, resumeMessageId, continueIntentId);
       if (outcome !== "stale" && connectionId !== prevConnectionId) host.scheduleSlotDrain();
       if (outcome !== "armed") return "handled";
     }
@@ -581,14 +634,19 @@ export class AgentReuseFlow {
   }
 }
 
-function reuseStagePrompt(currentPrompt: string, lastConfirmed: string | null): { messagePrompt: string; record: string } {
-  const record = stagePromptRecord(currentPrompt);
-  const unchanged = record !== "" && lastConfirmed !== null && lastConfirmed === currentPrompt;
-  return { messagePrompt: unchanged || record === "" ? "" : currentPrompt, record };
-}
-
-function reuseContinuation(stageName: string, attempt: number, runId: string, inject: boolean, promptTemplate: string): string {
+function reuseContinuation(stageName: string, attempt: number, runId: string, inject: boolean): string {
   const header = `The task has re-entered "${stageName}" (attempt ${attempt}). Continue in this session and redo the stage using the latest task details and send-back feedback. Current run ID: ${runId}.`
     + (inject ? " When calling Folio tools, omit stageRunId to use the run bound to the current token. Do not pass the old FOLIO_STAGE_RUN_ID." : "");
-  return appendStageInstructions(`${header}\n\n${STAGE_FIRST_READ}`, promptTemplate);
+  return `${header}\n\n${STAGE_FIRST_READ}`;
+}
+
+function stagePromptSkipReason(
+  confirmed: { prompt: string; stagePromptDelivery: "native" | "prompt_fallback" | null } | null,
+  record: string,
+  targetProvider: string,
+): string {
+  if (!confirmed || confirmed.stagePromptDelivery == null) return "原会话阶段指令未经确认";
+  if (record === "") return "阶段有效提示词已清空";
+  if (confirmed.stagePromptDelivery !== "native" || !supportsNativeSystemPrompt(targetProvider)) return "阶段指令投递通道不兼容";
+  return "阶段有效提示词已变更";
 }

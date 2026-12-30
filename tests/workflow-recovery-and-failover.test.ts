@@ -741,6 +741,7 @@ describe("workflow recovery and failover", () => {
       const snapTask = await startSingle(other, otherAuth, snap, ["omp/viate/grok-4.7", "codex/gpt-6.1-sol"]);
       const snapAgent = snap.agents[0];
       if (!snapAgent) throw new Error("missing agent");
+      snapAgent.status = "error";
       snapAgent.lastError = "HTTP 429 too many requests";
       snap.releaseWait({ status: "error", error: "agent stopped", lastMessage: null });
       await until(() => snap.creates.length === 2);
@@ -887,7 +888,7 @@ describe("workflow recovery and failover", () => {
         await gate;
         return created;
       };
-      session.releaseWait({ status: "error", error: "429 rate limit", lastMessage: null, turnId: "prior-turn" });
+      session.releaseAgentError({ error: "429 rate limit", lastMessage: null, turnId: "prior-turn" });
       await until(() => session.creates.length === 2);
       const replacement = session.agents.at(-1);
       const newToken = session.creates[1]?.options.env?.FOLIO_TOKEN ?? "";
@@ -1065,7 +1066,7 @@ describe("workflow recovery and failover", () => {
         }
         return originalCreate(options);
       };
-      session.releaseWait({ status: "error", error: "429 rate limit", lastMessage: null, turnId: "prior-turn" });
+      session.releaseAgentError({ error: "429 rate limit", lastMessage: null, turnId: "prior-turn" });
       await until(() => blockedReplacement && Boolean(desk.store.runs.getStageRun(runId)?.pending_switch_json));
       const seeded = [{ fromProvider: "seed/old", toProvider: "omp/first", reason: "earlier", switchedAt: "2000-01-01T00:00:00.000Z", mode: "in_place" }];
       desk.store.runs.updateStageRun(runId, { fallback_history_json: JSON.stringify(seeded), updated_at: new Date().toISOString() });
@@ -1474,7 +1475,7 @@ describe("workflow recovery and failover", () => {
         }
         return agent;
       };
-      session.releaseWait({ status: "error", error: "429 rate limit", lastMessage: null, turnId: "old-turn" });
+      session.releaseAgentError({ error: "429 rate limit", lastMessage: null, turnId: "old-turn" });
       await until(() => hiddenId !== "");
       await desk.engine.close();
       return { desk, session, taskId, runId, requests, hiddenId, releaseHidden };

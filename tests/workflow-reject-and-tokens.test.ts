@@ -72,7 +72,7 @@ describe("workflow reject and tokens", () => {
         body: rotating,
       });
       await until(() => storage.puts >= 1);
-      session.releaseWait({ status: "error", error: "429 rate limit", lastMessage: "半截" });
+      session.releaseAgentError({ error: "429 rate limit", lastMessage: "半截" });
       await until(() => session.creates.length === 2);
       const revoked = desk.store.db.prepare("SELECT revoked_at FROM run_tokens WHERE token_hash = ?").get(hashToken(token)) as { revoked_at: string | null };
       expect(revoked.revoked_at).toBeTruthy();
@@ -1146,7 +1146,7 @@ describe("workflow reject and tokens", () => {
         }
         return agent;
       };
-      session.releaseWait({ status: "error", error: "429 rate limit", lastMessage: null, turnId: "old-turn" });
+      session.releaseAgentError({ error: "429 rate limit", lastMessage: null, turnId: "old-turn" });
       await until(() => hiddenId !== "");
       await desk.engine.close();
       return { desk, session, taskId, runId, requests, hiddenId, releaseHidden };

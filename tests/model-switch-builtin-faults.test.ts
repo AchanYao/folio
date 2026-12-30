@@ -431,7 +431,7 @@ it("diagnoses the three new fault classes and rejects generic 404 in the sandbox
 it("applies the 30 minute channel cooldown for account disabled at cooldownSeconds 0 and survives later switches", async () => {
   const session = new FakeSession();
   const { desk, auth, taskId } = await start(session, ["antigravity/gemini-4-neon", "antigravity/claude", "omp/viate/gemini-4-neon"]);
-  session.releaseWait({ status: "error", error: `${accountDisabled}\nSubmit Appeal: https://example.test/appeal`, lastMessage: null });
+  session.releaseAgentError({ error: `${accountDisabled}\nSubmit Appeal: https://example.test/appeal`, lastMessage: null });
   await until(async () => (await load(desk, auth, taskId)).runs[0]?.fallbackHistory.length === 1);
   const detail = await load(desk, auth, taskId);
   expect(detail.runs[0]?.fallbackHistory[0]).toMatchObject({
@@ -491,7 +491,7 @@ it("switches in place on RESOURCE_EXHAUSTED and respawns on an upstream 404", as
 
   const missing = new FakeSession();
   const second = await start(missing, ["antigravity-pro/gemini-4-neon", "omp/viate/gemini-4-neon"]);
-  missing.releaseWait({ status: "error", error: `\n⚠ ${upstream404}\n`, lastMessage: null });
+  missing.releaseAgentError({ error: `\n⚠ ${upstream404}\n`, lastMessage: null });
   await until(() => missing.creates.length === 2);
   await until(async () => (await load(second.desk, second.auth, second.taskId)).runs[0]?.fallbackHistory.length === 1);
   expect((await load(second.desk, second.auth, second.taskId)).runs[0]?.fallbackHistory[0]).toMatchObject({

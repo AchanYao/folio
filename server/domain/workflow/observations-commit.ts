@@ -1,7 +1,6 @@
 import type { AgentUsageDto, NormalizedAgent } from "@shared/dto/connection.js";
 import type { PaseoSessionFailure, RuntimeInterruptedInfo } from "@shared/dto/workflow.js";
 import { isAgentWaitingOnWork } from "@shared/liveness.js";
-import { parseResourceResumeJson } from "@shared/resource-pools.js";
 import { redactSensitiveText } from "../../redact.js";
 import type { FolioStore } from "../../store/index.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
@@ -14,6 +13,7 @@ import type { WorkflowObservations } from "../workflow-observations.js";
 import { sameEndpoint } from "../ports/paseo-helpers.js";
 import type { ClosedTurnInspection, ObservationTarget, ObservationTicket, WaitReceipt, WorkflowObservation, WorkflowPaseoPort } from "../ports/paseo.js";
 import type { CreationFlow } from "./creation.js";
+import { observePendingContinue } from "./continue-intent.js";
 import { classifyInterruptedTurn } from "./interrupted-tools.js";
 import type { LateUsageSettlement } from "./late-usage-settlement.js";
 import type { ModelSwitchFlow } from "./model-switch-flow.js";
@@ -320,7 +320,7 @@ export class ObservationsCommit {
   }
 
   private async commitCheck({ ticket, answer, finish }: Extract<WorkflowObservation, { kind: "check" }>): Promise<void> {
-    const { store, bridge, observations, modelSwitch, directoryRetryMs, host } = this.deps;
+    const { store, bridge, observations, directoryRetryMs, host } = this.deps;
     let receipt: RunResult | null = null;
     let settlesStart = false;
     await host.exclusive(ticket.runId, async () => {
@@ -354,15 +354,11 @@ export class ObservationsCommit {
         return agent && directory && agent.updatedAt < directory.updatedAt;
       };
       if (stale()) {
-        // A current request can still return a snapshot older than one already received.
         observations.retry(run.id, directoryRetryMs);
         return;
       }
-      const pendingContinue = parsePendingSwitch(run.pending_switch_json);
-      const parsedRes = parseResourceResumeJson(run.resource_resume_json);
-      if (agent && !(parsedRes.ok && parsedRes.resume && parsedRes.resume.kind !== "switch_model")
-        && pendingContinue?.transport === "continue" && pendingContinue.phase !== "intent") {
-        await modelSwitch.settleObservedProviderContinue(run, agent, pendingContinue);
+      if (agent && observePendingContinue(run)) {
+        await host.onObservedAgentState(run, agent);
         return;
       }
       if (agent && this.needsCommentTurnProof(run, agent)) {
@@ -653,6 +649,7 @@ export class ObservationsCommit {
       if (run.auto_reject_parked === 1) continue;
       const previousNote = this.agentNotes.get(`${connectionId}:${agent.id}`);
       const noteChanged = this.noteAgent(connectionId, agent, run.candidate_index, generation);
+      if (observePendingContinue(run, noteChanged)) { this.observeResourceResume(run, agent); continue; }
       const waitingOn = agent.waitingOn ?? 0;
       const idleWaitingZero = run.status === "running"
         && agent.status === "idle"
@@ -712,9 +709,7 @@ export class ObservationsCommit {
     if (run.status !== "awaiting_delivery" && run.status !== "waiting_human") return false;
     if (agent.pendingPermissions.length > 0) {
       this.terminal.resumeRun(run, true, false, true);
-      if (run.resource_resume_json) {
-        this.deps.host.track(this.deps.host.exclusive(run.id, () => this.deps.host.onObservedAgentState(run, agent)));
-      }
+      this.observeResourceResume(run, agent);
       const title = agent.pendingPermissions[0]?.title ?? "需要人在 Paseo 里处理权限。";
       void this.terminal.onTerminal(ticket, { status: "permission", error: title, lastMessage: null }, null, true, note)
         .catch((err: unknown) => this.deps.host.reportReconcile(err))
@@ -725,16 +720,12 @@ export class ObservationsCommit {
     }
     if (agent.status === "running") {
       this.terminal.resumeRun(run);
-      if (run.resource_resume_json) {
-        this.deps.host.track(this.deps.host.exclusive(run.id, () => this.deps.host.onObservedAgentState(run, agent)));
-      }
+      this.observeResourceResume(run, agent);
       return true;
     }
     if (isAgentWaitingOnWork(agent)) {
       this.terminal.resumeRun(run, false);
-      if (run.resource_resume_json) {
-        this.deps.host.track(this.deps.host.exclusive(run.id, () => this.deps.host.onObservedAgentState(run, agent)));
-      }
+      this.observeResourceResume(run, agent);
       return true;
     }
     if (agent.status === "error") {
@@ -749,6 +740,11 @@ export class ObservationsCommit {
       return true;
     }
     return true;
+  }
+
+  private observeResourceResume(run: StageRunRow, agent: NormalizedAgent): void {
+    if (!run.resource_resume_json && parsePendingSwitch(run.pending_switch_json)?.transport !== "continue") return;
+    this.deps.host.track(this.deps.host.exclusive(run.id, () => this.deps.host.onObservedAgentState(run, agent)));
   }
 
   private observeLiveTurn(run: StageRunRow, agent: NormalizedAgent): void {

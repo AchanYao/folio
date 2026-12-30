@@ -9,6 +9,7 @@ import type { CommandOutcome, CreatedAgent, WorkflowPaseoPort } from "../ports/p
 import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import { readDispatchAutoEnv } from "../dispatch-env.js";
 import { parseResourceResumeJson } from "@shared/resource-pools.js";
+import { resolveStagePromptDelivery } from "@shared/system-prompt-support.js";
 import { isTaskClosed } from "../task-closure.js";
 import { evaluateHostRebindInTx, type AdmissionEligibility } from "../resource-pools/admission.js";
 import type { WorkflowObservations } from "../workflow-observations.js";
@@ -487,7 +488,10 @@ export class CreationFlow {
             `远端确认未受理这次创建，已自动重试（${retryCount + 1}/${MAX_CREATE_RETRIES}）。`);
           reconcileInboxNotificationTasks(store, [fresh.task_id], { now: armedAt });
         }
-        store.runs.setPendingStagePrompt(fresh.id, stagePromptRecord(promptTemplate), { bodyHash: taskBodyHash(store.tasks.getTask(fresh.task_id) ?? task) });
+        store.runs.setPendingStagePrompt(fresh.id, stagePromptRecord(promptTemplate), {
+          delivery: resolveStagePromptDelivery(selected.provider),
+          bodyHash: taskBodyHash(store.tasks.getTask(fresh.task_id) ?? task),
+        });
         return { kind: "armed", promptTemplate, role: frozenRole };
       });
       if (armed === null) return;
@@ -534,8 +538,10 @@ export class CreationFlow {
       return;
     }
     if (outcome.kind === "not_sent") {
-      store.runs.updateStageRun(run.id, { spawn_nonce: null, updated_at: host.stamp() });
-      store.runs.clearPendingStagePrompt(run.id);
+      store.transaction(() => {
+        store.runs.updateStageRun(run.id, { spawn_nonce: null, updated_at: host.stamp() });
+        store.runs.clearPendingStagePrompt(run.id);
+      });
       host.setDeferredToken(run.id, token);
     } else {
       host.clearDeferredToken(run.id);

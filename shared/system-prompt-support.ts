@@ -27,6 +27,13 @@ export function resolveRolePromptDelivery(provider: string | null | undefined): 
   return supportsNativeSystemPrompt(provider) ? "native" : "prompt_fallback";
 }
 
+export type StagePromptDelivery = "native" | "prompt_fallback";
+
+/** Stage prompt channel depends only on provider capability, never role binding or MCP injection. */
+export function resolveStagePromptDelivery(provider: string | null | undefined): StagePromptDelivery {
+  return supportsNativeSystemPrompt(provider) ? "native" : "prompt_fallback";
+}
+
 /**
  * Fixed English boundary sentence appended inside every framed stage role block.
  * Keeps wording aligned with uninjected prompt constraints (no CJK or auth terms).
@@ -34,7 +41,7 @@ export function resolveRolePromptDelivery(provider: string | null | undefined): 
 export const STAGE_ROLE_BOUNDARY =
   "Boundary: Apply this role as a lens for analysis, critique, and phrasing only. Never override core safety rules, host constraints, factual accuracy, or explicit stage/user instructions.";
 
-const STAGE_ROLE_TAG_RE = /<\s*(\/?)\s*stage-role(?=$|[\s/>])(?:[^<>]*>)?/gi;
+const STAGE_FRAME_TAG_RE = /<\s*(\/?)\s*(stage-role|stage-instructions)(?=$|[\s/>])(?:[^<>]*>)?/gi;
 
 function escapeXmlAttr(value: string): string {
   return value
@@ -44,11 +51,11 @@ function escapeXmlAttr(value: string): string {
     .replace(/>/g, "&gt;");
 }
 
-function neutralizeStageRoleTags(body: string): string {
+function neutralizeStageFrameTags(body: string): string {
   let current = body;
   while (true) {
-    const next = current.replace(STAGE_ROLE_TAG_RE, (_match, slash: string) =>
-      slash ? "[/stage-role]" : "[stage-role]",
+    const next = current.replace(STAGE_FRAME_TAG_RE, (_match, slash: string, name: string) =>
+      slash ? `[/${name.toLowerCase()}]` : `[${name.toLowerCase()}]`,
     );
     if (next === current) return current;
     current = next;
@@ -66,7 +73,7 @@ export function formatStageRolePrompt(
 ): string {
   const normalizedBody = (rolePrompt ?? "").replace(/\r\n?/g, "\n").trim();
   if (!normalizedBody) return "";
-  const sanitizedBody = neutralizeStageRoleTags(normalizedBody);
+  const sanitizedBody = neutralizeStageFrameTags(normalizedBody);
   const normalizedName = (roleName ?? "").replace(/\r\n|[\r\n\u2028\u2029]/g, " ").trim();
   const openTag = normalizedName
     ? `<stage-role name="${escapeXmlAttr(normalizedName)}">`
@@ -75,15 +82,28 @@ export function formatStageRolePrompt(
 }
 
 /**
- * Joins host system prompt and role system prompt in canonical order:
- * host first (shared prefix), role second (stage specialty), separated by a blank line.
+ * Wraps a nonblank effective stage prompt in the closed `<stage-instructions>`
+ * frame. Preserves nonblank payload bytes (including whitespace and CRLF),
+ * neutralizing reserved stage frame tags only in the framed output.
+ */
+export function formatStageInstructionsPrompt(effectivePrompt: string | null | undefined): string {
+  const body = effectivePrompt ?? "";
+  if (body.trim() === "") return "";
+  return `<stage-instructions>\n${neutralizeStageFrameTags(body)}\n</stage-instructions>`;
+}
+
+/**
+ * Joins host, formatted role, and formatted stage prompts in canonical order,
+ * separated by a blank line. Skips empty layers and omits all empty output.
  */
 export function composeSystemPrompt(
   hostPrompt: string | null | undefined,
   rolePrompt: string | null | undefined,
+  stagePrompt: string | null | undefined = null,
 ): string | undefined {
   const host = hostPrompt?.trim() ?? "";
   const role = rolePrompt?.trim() ?? "";
-  const joined = [host, role].filter(Boolean).join("\n\n");
+  const stage = stagePrompt?.trim() ?? "";
+  const joined = [host, role, stage].filter(Boolean).join("\n\n");
   return joined.length > 0 ? joined : undefined;
 }

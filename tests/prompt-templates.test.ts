@@ -71,7 +71,8 @@ it("redacts reusable prompt snapshots on agent reads without changing dispatch o
   const runId = f.store.tasks.getTask(taskId)!.current_run_id!;
   const runToken = bindRunToken(f.store, runId);
   const prompt = combined(p.content, `Local ${secret}`);
-  expect(f.session.creates[0]?.options.prompt).toContain(prompt);
+  expect(f.session.creates[0]?.options.prompt).not.toContain(prompt);
+  expect(f.session.creates[0]?.options.systemPrompt).toContain(prompt);
   f.secrets.set(f.connection, secret);
 
   const stageContext = await json(await f.rest(runToken, `/tasks/${taskId}/context?mode=stage`), 200);
@@ -206,7 +207,8 @@ it("freezes the original SOP, previews and revalidates migration, deduplicates r
     await f.bridge.drain();
   };
   const oldRunId = current().id;
-  expect(f.session.creates.at(-1)?.options.prompt).toContain(combined(p.content, local));
+  expect(f.session.creates.at(-1)?.options.prompt).not.toContain(combined(p.content, local));
+  expect(f.session.creates.at(-1)?.options.systemPrompt).toContain(combined(p.content, local));
   expect(current().shared_prompt_version).toBe(0);
   await json(await f.human(promptPath, "PATCH", { version: 0, content: "Second version" }), 200);
   const preview = async () => json(await f.human(`/tasks/${task}/template-migration/preview`, "POST", {}), 200);
@@ -223,8 +225,12 @@ it("freezes the original SOP, previews and revalidates migration, deduplicates r
   expect(alive.currentStage).toMatchObject({ promptTemplateInPrompt: true, sharedPromptVersion: 0 });
   const historical = await json(await f.rest(f.admin, `/tasks/${task}/context?mode=stage&runId=${oldRunId}&includeOmitted=true`), 200);
   expect(historical.currentStage).toMatchObject({ promptTemplate: combined(p.content, local), sharedPromptVersion: 0 });
+  const createsBeforeMigrationReentry = f.session.creates.length;
+  const sendsBeforeMigrationReentry = f.session.sends.length;
   await rerun();
-  expect(f.session.sends.at(-1)?.text).toContain(combined("Third version", local));
+  expect(f.session.creates).toHaveLength(createsBeforeMigrationReentry + 1);
+  expect(f.session.sends).toHaveLength(sendsBeforeMigrationReentry);
+  expect(f.session.creates.at(-1)?.options.systemPrompt).toContain(combined("Third version", local));
   expect(current().shared_prompt_version).toBe(2);
   const newTask = await f.start(w.id);
   expect(f.store.workflow.listTaskStages(newTask)[0]!.shared_prompt_version).toBe(2);
@@ -252,6 +258,7 @@ it("uses the task snapshot and the same version metadata when quota failure recr
   const w = await f.workflow("Fallback", [{ ...stage, sharedPromptId: p.id, promptTemplate: "Local rules", modelCandidates: [{ provider: "antigravity/claude" }, { provider: "gemini/pro" }] }], false);
   const task = await f.start(w.id);
   await json(await f.human(`/prompt-templates/${p.id}`, "PATCH", { version: 0, content: "New catalog-only checklist" }), 200);
+  f.session.agents = f.session.agents.map((agent) => ({ ...agent, status: "error", activeTurn: null }));
   f.session.releaseWait({ status: "error", error: "Third-party quota reached. Please switch to Gemini models.", lastMessage: null });
   await vi.waitFor(() => expect(f.session.creates.length).toBe(2));
   expect(f.session.creates[1]?.options.prompt).toContain(combined(p.content, "Local rules"));
@@ -265,7 +272,7 @@ it("keeps the confirmed shared snapshot after a rejected replacement and does no
   const f = await setup();
   const p = await f.prompt("Original shared name", "Previously confirmed SOP");
   const fields = { ...stage, modelCandidates: [{ provider: "codex/gpt" }, { provider: "omp/other" }] };
-  const w = await f.workflow("Shared SOP reuse then fallback", [fields]);
+  const w = await f.workflow("Shared SOP reuse then fallback", [{ ...fields, sharedPromptId: p.id }]);
   const task = await f.start(w.id);
   const current = () => f.store.runs.getStageRun(f.store.tasks.getTask(task)!.current_run_id!)!;
   const agentId = current().paseo_agent_id!;
@@ -281,14 +288,12 @@ it("keeps the confirmed shared snapshot after a rejected replacement and does no
   const bind = async (version: number, sharedPromptId: string | null) => json(await f.human(`/templates/${w.id}`, "PATCH", {
     version, stages: [{ ...fields, id: w.stages[0]!.id, sharedPromptId }],
   }), 200);
-  await bind(w.version, p.id);
-  await migrate();
   f.session.agents = f.session.agents.map((agent) => agent.id === agentId
     ? { ...agent, status: "running", activeTurn: { turnId: "previous", startedAt: "2026-01-01" } } : agent);
   await rerun();
   const reused = current();
   expect(reused.paseo_agent_id).toBe(agentId);
-  expect(f.session.sends.at(-1)?.text).toContain(p.content);
+  expect(f.session.sends.at(-1)?.text).not.toContain(p.content);
 
   await json(await f.human(`/prompt-templates/${p.id}`, "PATCH", { version: 0, name: "Replacement name", content: "Never confirmed" }), 200);
   await migrate();
@@ -306,7 +311,7 @@ it("keeps the confirmed shared snapshot after a rejected replacement and does no
   expect(detail.runs).toContainEqual(expect.objectContaining({ id: reused.id, ...snapshot }));
   expect(await f.mcp(f.admin, "get_stage_runs", { taskId: task, runId: reused.id })).toMatchObject({ run: snapshot });
 
-  await bind(w.version + 1, null);
+  await bind(w.version, null);
   await migrate();
   const sends = f.session.sends.length;
   await rerun();
@@ -344,6 +349,7 @@ it.each(["direct rejection", "ledger rejection", "unresolved ledger"] as const)(
     };
   }
   const replacement = vi.spyOn(session, "createAgent").mockRejectedValueOnce(new Error(outcome === "direct rejection" ? "daemon rejected" : "Transport closed (code 1006)"));
+  f.session.agents = f.session.agents.map((agent) => ({ ...agent, status: "error", activeTurn: null }));
   f.session.releaseWait({ status: "error", error: "429 quota", lastMessage: null });
   if (unresolved) {
     await vi.waitFor(() => expect(f.store.runs.getStageRun(run)?.unreconciled_nonce).toEqual(expect.any(String)));
@@ -351,7 +357,7 @@ it.each(["direct rejection", "ledger rejection", "unresolved ledger"] as const)(
   } else {
     await vi.waitFor(() => expect(f.store.runs.getStageRun(run)).toMatchObject({ status: "error", paseo_agent_id: null }));
   }
-  expect(replacement.mock.calls[0]?.[0].prompt).toContain(combined(p.content, fields.promptTemplate));
+  expect(replacement.mock.calls[0]?.[0].systemPrompt).toContain(combined(p.content, fields.promptTemplate));
 
   const ctx = await json(await f.rest(f.admin, `/tasks/${task}/context?mode=stage&runId=${run}&includeOmitted=true`), 200);
   if (unresolved) {

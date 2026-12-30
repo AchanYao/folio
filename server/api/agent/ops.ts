@@ -37,7 +37,8 @@ import { assertStageRunCurrent } from "../../domain/stage-run-guard.js";
 import { OPEN_RUN, workflowAvailableActions } from "./available-actions.js";
 import { resolveStageAttribution, type StageContextHeaders } from "./stage-attribution.js";
 import { resolveDefaultedStageRunForWrite } from "./stage-task-context.js";
-import { stagePromptContext } from "./stage-prompt-context.js";
+import { omittedStagePromptGuidance, stagePromptContext } from "./stage-prompt-context.js";
+import { parsePendingSwitch } from "../../domain/workflow/model-switch-state.js";
 import { createTaskComment, updateTaskComment, commentHasOpenItems } from "../../domain/comments.js";
 import { buildStageCommentContext, lowestPriorityCommentIndex, selectContextComments } from "../../domain/comment-context.js";
 import { isCommentKind, isCommentScope, isCommentStatus } from "@shared/vocab.js";
@@ -121,7 +122,8 @@ function buildStageContext(
   const canDispatch = Boolean(stage && stage.allow_agent_dispatch === 1 && hasAgentPerm("workflow:write"));
   const handoff = run?.handoff_json ? JSON.parse(run.handoff_json) as ModelRespawnHandoff : null;
   // createAgent can start executing before its ACK binds the replacement to the run.
-  const startingReplacement = run?.pending_switch_json ? handoff : null;
+  const pendingSwitch = run ? parsePendingSwitch(run.pending_switch_json) : null;
+  const startingReplacement = pendingSwitch && pendingSwitch.transport !== "continue" && !run?.paseo_agent_id ? handoff : null;
   const attachments = store.collaboration.listAttachments(task.id, 50).map(({ id, filename, mime_type, size_bytes, created_at }) => ({
     id, filename, mimeType: mime_type, sizeBytes: size_bytes, createdAt: created_at,
   }));
@@ -262,7 +264,7 @@ function buildStageContext(
       ...(reviewBrief ? { brief: "get_review_brief" } : {}),
       ...(evSummary.total > 0 ? { evidences: "Use mode=full or GET /api/agent/v1/tasks/{taskId}/evidences to read evidence." } : {}),
       ...(attachmentsReadMore ? { attachments: attachmentsReadMore } : {}),
-      ...(hasOmittedFields ? { omitted: "Re-read omitted prompt or task body fields with includeOmitted=true (mode=stage) or mode=full." } : {}),
+      ...(hasOmittedFields ? { omitted: omitPrompt && run ? omittedStagePromptGuidance(run.id) : "Re-read omitted prompt or task body fields with includeOmitted=true (mode=stage) or mode=full." } : {}),
     },
     attachments, attachmentsTotal, attachmentsOmitted,
     artifacts: store.collaboration.listArtifacts(task.id).map(({ id, label, href }) => ({ id, label: redactor.text(label), href })),

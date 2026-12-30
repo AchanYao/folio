@@ -21,6 +21,31 @@ export type SpawnBinding = Partial<Pick<
   "paseo_workspace_id" | "paseo_endpoint_generation" | "workspace_created_by_folio" | "workspace_creation_cwd" | "cwd"
 >>;
 
+/**
+ * Identity fields that must land atomically with an early-delivered binding.
+ * A replacement switch advances the target identity without touching token
+ * revocation state; legacy runs with no switch plan may adopt one unambiguous token.
+ */
+export function deliveredBindingIdentityPatch(
+  store: FolioStore,
+  run: StageRunRow,
+): Partial<Pick<StageRunRow, "agent_token_id" | "provider" | "candidate_index" | "pending_switch_json">> {
+  const switchPlan = parsePendingSwitch(run.pending_switch_json);
+  if (switchPlan && switchPlan.transport !== "continue") {
+    return {
+      agent_token_id: switchPlan.newTokenId || null,
+      provider: switchPlan.targetProvider,
+      candidate_index: switchPlan.targetCandidateIndex,
+      pending_switch_json: null,
+    };
+  }
+  if (!switchPlan && run.agent_token_id == null) {
+    const tokens = store.auth.listRunTokens(run.id);
+    if (tokens.length === 1) return { agent_token_id: tokens[0]!.id };
+  }
+  return {};
+}
+
 export type CreationBindingHost = {
   runIsCurrent(runId: string, status: StageRunRow["status"], candidateIndex: number): boolean;
   humanBlockHeld(task: TaskRow): boolean;
@@ -162,13 +187,15 @@ export class CreationBindingFlow {
     return store.transaction(() => {
       const run = store.runs.getStageRun(expected.id);
       if (!run || run.status !== "delivered") return false;
-      if (run.spawn_nonce !== nonce || run.connection_id !== connectionId
-        || run.candidate_index !== expected.candidate_index) return false;
+      if (run.spawn_nonce !== nonce || run.connection_id !== connectionId) return false;
       if (created.endpointGeneration !== (run.paseo_endpoint_generation ?? 0)) return false;
       const connection = store.connections.getConnection(connectionId);
       if (!sameEndpoint(run, connection)) return false;
       const task = store.tasks.getTask(run.task_id);
       if (!task || isTaskClosed(task)) return false;
+      // A directory/workspace backfill may already have bound this agent and
+      // advanced candidate_index before this late create receipt arrived.
+      if (run.paseo_agent_id !== created.agentId && run.candidate_index !== expected.candidate_index) return false;
       return this.writeDeliveredBinding(
         run,
         connectionId,
@@ -217,18 +244,22 @@ export class CreationBindingFlow {
     found?: NormalizedAgent,
   ): boolean {
     const { store, bridge, host } = this.deps;
+    if (run.status !== "delivered") return false;
     if (run.paseo_agent_id && run.paseo_agent_id !== agentId) return false;
+    const identityPatch = deliveredBindingIdentityPatch(store, run);
+    const needsWorkspace = !run.paseo_workspace_id && Boolean(binding.paseo_workspace_id);
+    if (run.paseo_agent_id === agentId && !needsWorkspace && Object.keys(identityPatch).length === 0) return true;
     const now = host.stamp();
     const snapshot = run.paseo_agent_id == null ? found ?? bridge.cachedAgent(connectionId, agentId) : null;
-    const nextRun = { ...run, ...binding, paseo_agent_id: agentId, paseo_endpoint_generation: endpointGeneration };
+    const nextRun = { ...run, ...binding, ...identityPatch, paseo_agent_id: agentId, paseo_endpoint_generation: endpointGeneration };
     const usageHistory = snapshot?.lastUsage
       ? updateUsageHistory(nextRun, { usage: snapshot.lastUsage, updatedAt: snapshot.updatedAt, observedAt: now, usageScopeKey: snapshot.usageScopeKey })
       : null;
-    if (run.paseo_agent_id === agentId && (run.paseo_workspace_id || !binding.paseo_workspace_id)) return true;
     store.runs.updateStageRun(run.id, {
       paseo_agent_id: agentId,
-      paseo_agent_title: title,
+      ...(run.paseo_agent_id === agentId ? {} : { paseo_agent_title: title }),
       ...binding,
+      ...identityPatch,
       paseo_endpoint_generation: binding.paseo_endpoint_generation ?? endpointGeneration,
       ...(usageHistory ? { usage_json: usageHistory } : {}),
       updated_at: now,

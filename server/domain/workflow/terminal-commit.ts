@@ -12,6 +12,7 @@ import type { ModelSwitchFlow } from "./model-switch-flow.js";
 import { parseHistory } from "./model-switch-state.js";
 import type { WorkspacePlacement } from "./workspace-placement.js";
 import { observedPermissions, OPEN_RUN_STATUS, RETARGETED_RUN, TERMINAL_RUN_STATUS } from "./rules.js";
+import { clearTerminalStagePrompt } from "./stage-prompt.js";
 import { runtimeInterruptedText } from "../runtime-interrupted.js";
 
 // Terminal receipts and the run-state transitions that answer them. A wait
@@ -31,6 +32,7 @@ const SESSION_FAILURE: Record<PaseoSessionFailure, string> = {
 };
 
 export type RunResult = WaitReceipt;
+type ObservedFailure = { error: string | null; agent: NormalizedAgent | null };
 
 type AgentNoteView = { turnId: string | null; status: string; permissions: number; waitingOn: number };
 type WatchView = { serial: number; turnId: string | null; boundAtStart: boolean; sawIdle?: boolean; wokeAfterIdle?: boolean };
@@ -286,7 +288,8 @@ export class TerminalCommit {
         const stage = store.workflow.getTaskStage(run.task_stage_id);
         const maySwitch = modelSwitch.maySwitch(stage, candidateIndex);
         const needsSnapshot = !confirmedSnapshot && (result.turnId || maySwitch);
-        const observedError = needsSnapshot ? await this.mergedRunError(run, result.error) : result.error;
+        const observed = needsSnapshot ? await this.observeRunError(run, result.error) : null;
+        const observedError = observed ? observed.error : result.error;
         if (!host.runStillOpen(run.id, run.status, candidateIndex, turnGeneration) || !host.ownsObservation(run, ticket)) return;
         if (this.receiptRejected(run, result, watchSerial)) {
           this.rewatchLiveTurn(run, watchSerial);
@@ -303,6 +306,7 @@ export class TerminalCommit {
           lastMessage: result.lastMessage || null,
           safeLastMessage: safeLast,
           turnId: result.turnId ?? null,
+          observedAgent: observed?.agent ?? null,
         });
       }
     });
@@ -419,22 +423,23 @@ export class TerminalCommit {
     host.follow(fresh.id);
   }
 
-  async mergedRunError(run: StageRunRow, reported: string | null): Promise<string | null> {
-    const { observations, modelSwitch, host } = this.deps;
+  private async observeRunError(run: StageRunRow, reported: string | null): Promise<ObservedFailure> {
+    const { observations, modelSwitch, host, bridge } = this.deps;
     const generation = host.turnGenerationOf(run.id);
     let agent: NormalizedAgent | null = null;
     if (run.connection_id && run.paseo_agent_id) {
       const answer = await observations.inspect(run.connection_id, run.paseo_agent_id);
       if (answer.ok) agent = answer.value;
     }
-    if (!host.runStillOpen(run.id, "running", run.candidate_index, generation)) return null;
+    if (!host.runStillOpen(run.id, "running", run.candidate_index, generation)) return { error: null, agent: null };
     const snapshot = agent?.lastError ?? null;
     const current = agent ? host.quotaFailureIsCurrent(run, agent) : false;
-    return current && modelSwitch.faultMatches(snapshot, run.provider)
-      ? snapshot
-      : modelSwitch.faultMatches(reported, run.provider)
-        ? reported
-        : reported ?? (current ? snapshot : null);
+    let error = reported ?? (current ? snapshot : null);
+    // The port masks live snapshot errors. When it matches the wait receipt,
+    // keep the receipt's original for the lossless handoff-specific redactor.
+    if (current && modelSwitch.faultMatches(snapshot, run.provider)
+      && (reported === null || redactSensitiveText(reported, bridge.knownSecrets()) !== snapshot)) error = snapshot;
+    return { error, agent: agent && agent.id === run.paseo_agent_id && agent.status === "error" ? agent : null };
   }
 
   failSession(run: StageRunRow, reason: PaseoSessionFailure, error = SESSION_FAILURE[reason]): void {
@@ -467,6 +472,7 @@ export class TerminalCommit {
         store.collaboration.noteHumanBlock(current.task_id, now, "看板上的受阻在运行失败后保留，直到人把状态改离受阻。");
       }
       host.captureCachedUsage(current);
+      clearTerminalStagePrompt(store, current);
       store.runs.updateStageRun(current.id, { status: "error", error: safe, workspace_restore_suggested: workspaceRestoreSuggested ? 1 : 0,
         paseo_session_failure: sessionFailure ?? null, reuse_baseline_json: null, pending_switch_json: null, resource_resume_json: null, finished_at: now, updated_at: now });
       host.advanceTurnGeneration(current.id);

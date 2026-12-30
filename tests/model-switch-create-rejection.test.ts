@@ -284,7 +284,7 @@ it("continues switching when a runtime respawn replacement create is rejected", 
   const taskId = await makeTask(ctx);
   await startTask(ctx, taskId);
   await until(() => runOf(ctx.desk, taskId).status === "running");
-  session.releaseWait({ status: "error", error: "429 rate limit", lastMessage: null });
+  session.releaseAgentError({ error: "429 rate limit", lastMessage: null });
   await until(() => runOf(ctx.desk, taskId).provider === "codex/c" && runOf(ctx.desk, taskId).status === "running");
   expect(attempts).toEqual(["antigravity/a", "omp/b", "codex/c"]);
   expect(history(ctx.desk, taskId)).toEqual([

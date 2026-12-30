@@ -1,6 +1,8 @@
+import { randomBytes } from "node:crypto";
 import type { ModelCandidate, ModelSwitchMode } from "@shared/dto/connection.js";
 import type { ModelSwitchDecision, ModelSwitchSource } from "@shared/model-switch.js";
 import { parseResourceResumeJson, type ResourceResumeRecord } from "@shared/resource-pools.js";
+import { resolveStagePromptDelivery } from "@shared/system-prompt-support.js";
 import { hashToken } from "../../crypto.js";
 import { rememberModelSwitchEvent } from "../../model-switch.js";
 import { redactSensitiveText } from "../../redact.js";
@@ -12,7 +14,9 @@ import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import { evaluateHostRebindInTx, type AdmissionEligibility } from "../resource-pools/admission.js";
 import { registerResumeIntentInTx, settleResumeSendResultInTx } from "../resource-pools/resume.js";
 import { isTaskClosed } from "../task-closure.js";
-import { faultHistory, parseHistory, skipSentence, type PendingSwitch, type ReuseBaseline, type SwitchMeta } from "./model-switch-state.js";
+import { alignContinueIntentInTx, writeContinueWaitStateInTx } from "./continue-intent.js";
+import { faultHistory, matchesReplacementSource, parseHistory, parsePendingSwitch, skipSentence, switchResumeOwnedByRun, type PendingSwitch, type ReuseBaseline, type SwitchMeta } from "./model-switch-state.js";
+import type { ModelSwitchDeps } from "./model-switch-host.js";
 import { noteRolePromptFallbackActivity, resolveStageRoleForSpawn, stageRunRolePatch, type FrozenStageRole } from "./role-prompt.js";
 import { OPEN_RUN_STATUS, stagePromptRecord } from "./rules.js";
 import { MISSING_STAGE_PROMPT_SNAPSHOT, resolveTaskStageEffectivePrompt, stageRunPromptSnapshot } from "./stage-prompt.js";
@@ -40,6 +44,12 @@ export type SwitchAdmitOutcome =
   | { kind: "conflict_running" }
   | { kind: "skip" };
 
+export function switchResumeForRun(run: StageRunRow): ResourceResumeRecord | null {
+  const parsed = parseResourceResumeJson(run.resource_resume_json);
+  const record = parsed.ok ? parsed.resume : null;
+  return record && switchResumeOwnedByRun(run, record) ? record : null;
+}
+
 export function admitModelSwitchInTx(
   deps: Pick<SwitchResumeHelpersDeps, "store" | "stamp" | "knownSecrets" | "eligibility">,
   run: StageRunRow,
@@ -51,11 +61,25 @@ export function admitModelSwitchInTx(
   const safeSwitchReason = redactSensitiveText(reasonSource, deps.knownSecrets(), "model_handoff").slice(0, 400);
   return deps.store.transaction((): SwitchAdmitOutcome => {
     const fresh = deps.store.runs.getStageRun(run.id);
-    if (!fresh) return { kind: "skip" };
+    const task = fresh ? deps.store.tasks.getTask(fresh.task_id) : null;
+    if (!fresh || !task || isTaskClosed(task) || task.current_run_id !== fresh.id || fresh.auto_reject_parked === 1
+      || fresh.connection_id !== run.connection_id || fresh.paseo_agent_id !== run.paseo_agent_id
+      || fresh.paseo_endpoint_generation !== run.paseo_endpoint_generation || fresh.candidate_index !== run.candidate_index) return { kind: "skip" };
+    const pending = parsePendingSwitch(fresh.pending_switch_json);
+    const intent = pending?.transport === "continue" ? pending : null;
+    if (intent && (intent.phase !== "intent" || intent.oldAgentId !== fresh.paseo_agent_id)) return { kind: "skip" };
     if (fresh.status === "running") {
+      if (intent && fresh.resource_resume_json) return { kind: "skip" };
       const existing = parseResourceResumeJson(fresh.resource_resume_json);
       if (existing.ok && existing.resume) return { kind: "conflict_running" };
       return { kind: "proceed", record: null };
+    }
+    if (fresh.status !== "awaiting_delivery") return { kind: "skip" };
+    if (intent && fresh.resource_resume_json) {
+      const record = switchResumeForRun(fresh);
+      // A persisted intent may be replayed after admission, but never steals a different reservation.
+      return record?.phase === "sending" && record.messageId === (intent.messageId ?? intent.nonce)
+        ? { kind: "proceed", record } : { kind: "skip" };
     }
     const reg = registerResumeIntentInTx(deps.store, {
       taskId: fresh.task_id, runId: fresh.id, kind: "switch_model", messageId,
@@ -64,8 +88,9 @@ export function admitModelSwitchInTx(
       now: deps.stamp(), meta: { switchReason: safeSwitchReason },
       throwOnConflict: false, eligibility: deps.eligibility(),
     });
-    if (reg.outcome === "queued") return { kind: "queued", messageId: reg.record.messageId };
     if (reg.outcome === "conflict" || reg.outcome === "replayed") return { kind: "skip" };
+    if (intent) alignContinueIntentInTx(deps.store, fresh, reg.record);
+    if (reg.outcome === "queued") return { kind: "queued", messageId: reg.record.messageId };
     return { kind: "proceed", record: reg.record };
   });
 }
@@ -85,9 +110,7 @@ export function applyInPlaceSwitchInTx(
   return deps.store.transaction(() => {
     if (!canCommit()) return false;
     const currentRun = deps.store.runs.getStageRun(run.id);
-    if (!currentRun) return false;
-    const currentResume = parseResourceResumeJson(currentRun.resource_resume_json);
-    if (currentResume.ok && currentResume.resume && currentResume.resume.messageId !== resumeMessageId) return false;
+    if (!currentRun || !matchesReplacementSource(currentRun, run, resumeMessageId)) return false;
     const freshTask = deps.store.tasks.getTask(run.task_id);
     const humanHeld = freshTask ? deps.humanBlockHeld(freshTask) : false;
     deps.store.runs.updateStageRun(run.id, {
@@ -137,15 +160,37 @@ export function settleSwitchResume(
 }
 
 export function clearStuckSwitchSending(
-  deps: Pick<SwitchResumeHelpersDeps, "store" | "stamp" | "stopped" | "scheduleSlotDrain" | "recheckDeferredConflict">,
+  deps: Pick<SwitchResumeHelpersDeps, "store" | "stamp" | "stopped" | "humanBlockHeld" | "scheduleSlotDrain" | "recheckDeferredConflict">,
   run: StageRunRow,
   resumeRecord: ResourceResumeRecord | null,
+  liveSource = false,
 ): void {
-  if (!resumeRecord || !deps.store.isOpen()) return;
+  if (!resumeRecord || deps.stopped() || !deps.store.isOpen()) return;
   const latest = deps.store.runs.getStageRun(run.id);
-  const parsed = latest ? parseResourceResumeJson(latest.resource_resume_json) : { ok: true as const, resume: null };
-  if (parsed.ok && parsed.resume?.messageId === resumeRecord.messageId && parsed.resume.phase === "sending") {
-    settleSwitchResume(deps, run, resumeRecord, "not_sent");
+  const resume = latest ? switchResumeForRun(latest) : null;
+  if (!latest || resume?.messageId !== resumeRecord.messageId || resume.phase !== "sending") return;
+  const pending = parsePendingSwitch(latest.pending_switch_json);
+  if (pending?.transport !== "continue") return settleSwitchResume(deps, run, resume, "not_sent");
+  if (pending.phase !== "intent" || (pending.messageId ?? pending.nonce) !== resume.messageId) {
+    return settleSwitchResume(deps, run, resume, "unknown");
+  }
+  deps.store.transaction(() => {
+    const task = deps.store.tasks.getTask(latest.task_id);
+    if (!task || task.current_run_id !== latest.id || isTaskClosed(task)) return;
+    const now = deps.stamp();
+    if (liveSource) {
+      writeContinueWaitStateInTx(deps.store, latest, task, { status: "running", humanHeld: deps.humanBlockHeld(task), now, requeue: resume });
+      return;
+    }
+    deps.store.runs.updateStageRun(latest.id, { resource_resume_json: JSON.stringify({ ...resume, phase: "queued", updatedAt: now }), updated_at: now });
+    deps.store.tasks.updateTask(task.id, { slot_wait_seq: task.slot_wait_seq ?? deps.store.resources.nextSlotWaitSeq(), slot_continuation: 0, updated_at: now });
+    reconcileInboxNotificationTasks(deps.store, [task.id], { now });
+  });
+}
+
+export function settleAcceptedSwitchResumeInTx(store: FolioStore, run: StageRunRow, messageId: string, now: string): void {
+  if (switchResumeForRun(run)?.messageId === messageId) {
+    settleResumeSendResultInTx(store, run.task_id, run.id, messageId, "accepted", now, { allowUnknownAccepted: true, allowQueuedAccepted: true });
   }
 }
 
@@ -268,30 +313,29 @@ export function rebindPendingSwitchHostInTx(
   });
 }
 
-export type ArmRespawnOutcome =
+type ArmRespawnOutcome =
   | { kind: "armed"; token: string; frozenPrompt: string; frozenRole: FrozenStageRole | null }
   | { kind: "queued" }
+  | { kind: "blocked" }
   | { kind: "stale"; configurationError?: string };
 
-export function armRespawnSwitchInTx(
+function armRespawnSwitchInTx(
   deps: Pick<SwitchResumeHelpersDeps, "store" | "eligibility" | "humanBlockHeld" | "captureCachedUsage" | "issueToken" | "activity">,
   input: {
     run: StageRunRow; task: TaskRow; stage: TaskStageRow; next: ModelCandidate; nextIndex: number;
     placement: WorkspacePlacement; connectionId: string; endpointGeneration: number;
     switchedHost: boolean; oldAgentId: string; cwd: string; nonce: string; now: string;
-    handoff: ModelRespawnHandoff; meta: SwitchMeta; stillRunning: () => boolean;
+    handoff: ModelRespawnHandoff; meta: SwitchMeta; hostReady: boolean; stillRunning: () => boolean;
     resumeMessageId?: string | null;
+    continueIntentId?: string;
   },
 ): ArmRespawnOutcome {
-  const { run, task, stage, next, nextIndex, placement, connectionId, endpointGeneration, switchedHost, oldAgentId, cwd, nonce, now, handoff, meta, stillRunning, resumeMessageId } = input;
+  const { run, task, stage, next, nextIndex, placement, connectionId, endpointGeneration, switchedHost, oldAgentId, cwd, nonce, now, handoff, meta, hostReady, stillRunning, resumeMessageId, continueIntentId } = input;
   return deps.store.transaction((): ArmRespawnOutcome => {
     const current = deps.store.runs.getStageRun(run.id);
     const freshTask = deps.store.tasks.getTask(task.id);
-    if (!current || !freshTask || isTaskClosed(freshTask) || !stillRunning()) return { kind: "stale" };
-    const existingResume = parseResourceResumeJson(current.resource_resume_json);
-    if (existingResume.ok && existingResume.resume && existingResume.resume.messageId !== resumeMessageId) {
-      return { kind: "stale" };
-    }
+    if (!current || !freshTask || freshTask.current_run_id !== current.id || isTaskClosed(freshTask) || !stillRunning()
+      || !matchesReplacementSource(current, run, resumeMessageId, continueIntentId)) return { kind: "stale" };
     const latestStage = deps.store.workflow.getTaskStage(run.task_stage_id) ?? stage;
     const frozenPrompt = resolveTaskStageEffectivePrompt(latestStage);
     if (frozenPrompt === null) return { kind: "stale", configurationError: MISSING_STAGE_PROMPT_SNAPSHOT };
@@ -304,12 +348,12 @@ export function armRespawnSwitchInTx(
       if (!rebind.ok) return { kind: "stale" };
       hostQueued = !rebind.admissible;
     }
-    const roleResolution = resolveStageRoleForSpawn(deps.store, stage, next.provider);
+    const roleResolution = resolveStageRoleForSpawn(deps.store, latestStage, next.provider);
     if (roleResolution.kind === "missing") return { kind: "stale", configurationError: roleResolution.error };
     const frozenRole = roleResolution.kind === "ok" ? roleResolution.role : null;
     deps.captureCachedUsage(run);
     deps.store.auth.revokeRunTokens(run.id, now);
-    if (!hostQueued) {
+    if (!hostQueued && hostReady) {
       const token = deps.issueToken(run, stage, now);
       const tokenRow = deps.store.auth.findRunTokenByHash(hashToken(token));
       if (!tokenRow) return { kind: "stale" };
@@ -337,6 +381,7 @@ export function armRespawnSwitchInTx(
       });
       noteRolePromptFallbackActivity((taskId, kind, body) => deps.activity(taskId, kind, body), run.task_id, frozenRole, next.provider);
       deps.store.runs.setPendingStagePrompt(run.id, stagePromptRecord(frozenPrompt), {
+        delivery: resolveStagePromptDelivery(next.provider),
         bodyHash: taskBodyHash(deps.store.tasks.getTask(run.task_id) ?? task),
       });
       reconcileInboxNotificationTasks(deps.store, [run.task_id], { now });
@@ -350,10 +395,15 @@ export function armRespawnSwitchInTx(
       pending_switch_json: JSON.stringify({
         nonce: "", targetCandidateIndex: nextIndex, targetProvider: next.provider, targetModeId: next.modeId ?? null,
         targetThinkingOptionId: next.thinkingOptionId ?? null, newTokenId: "", newTokenHash: "",
-        reason: handoff.reason, lastMessage: handoff.lastMessage, oldAgentId: null, ...meta,
+        reason: handoff.reason, lastMessage: handoff.lastMessage, oldAgentId: switchedHost ? null : oldAgentId, ...meta,
       } satisfies PendingSwitch),
       handoff_json: JSON.stringify(handoff), updated_at: now,
     });
+    deps.store.runs.clearPendingStagePrompt(run.id);
+    if (!hostQueued) {
+      deps.store.tasks.updateTask(freshTask.id, { workflow_state: "running", slot_wait_seq: null, slot_continuation: 0, updated_at: now });
+      return { kind: "blocked" };
+    }
     const waitSeq = freshTask.slot_wait_seq ?? deps.store.resources.nextSlotWaitSeq();
     deps.store.tasks.updateTask(freshTask.id, {
       workflow_state: "waiting_slot", slot_wait_seq: waitSeq,
@@ -363,6 +413,78 @@ export function armRespawnSwitchInTx(
     reconcileInboxNotificationTasks(deps.store, [run.task_id], { now });
     return { kind: "queued" };
   });
+}
+
+export type RespawnModelSwitchInput = {
+  run: StageRunRow; stage: TaskStageRow; task: TaskRow; next: ModelCandidate; nextIndex: number;
+  handoff: ModelRespawnHandoff; meta: SwitchMeta; stillOnEndpoint: () => boolean;
+  resumeRecord: ResourceResumeRecord | null; continueIntentId?: string;
+};
+
+/** Prepare and dispatch a replacement for both freshly selected and replayed switches. */
+export async function respawnModelSwitch(
+  deps: ModelSwitchDeps, resumeDeps: SwitchResumeHelpersDeps, input: RespawnModelSwitchInput,
+): Promise<StageRunRow | undefined> {
+  const { host, store, observations, bridge } = deps;
+  const { run, stage, task, next, nextIndex, handoff, meta, stillOnEndpoint, resumeRecord, continueIntentId } = input;
+  if (!run.connection_id || !run.paseo_agent_id) return;
+  const sourceConnectionId = run.connection_id;
+  const oldAgentId = run.paseo_agent_id;
+  const placement = await host.resolveSharedWorkspace(task, stage, run);
+  if (!placement || !stillOnEndpoint()) return;
+  if (placement.mode === "unverified") {
+    host.holdForRecovery(store.runs.getStageRun(run.id) ?? run, placement.error, placement.unreachable);
+    return;
+  }
+  if (placement.mode === "fail") {
+    host.failWorkspacePlacement(run, placement);
+    return;
+  }
+  const connectionId = placement.mode === "reuse" ? placement.connectionId : sourceConnectionId;
+  const endpointGeneration = placement.mode === "reuse" ? placement.endpointGeneration : run.paseo_endpoint_generation ?? 0;
+  const switchedHost = connectionId !== sourceConnectionId;
+  const cwd = run.cwd || store.tasks.getProject(task.project_id)?.default_cwd || "";
+  if (host.isLaunching(run.id) || !stillOnEndpoint()) return;
+  host.lockRun(run.id);
+  try {
+    if (task.reuse_stage_agent === 1 && handoff.fromProvider.split("/")[0] !== next.provider.split("/")[0]) {
+      const decision = await host.attemptFallbackReuse({
+        run, task, stage, selected: next, targetIndex: nextIndex, placement, connectionId, endpointGeneration,
+        sourceAgentId: oldAgentId, handoff, meta, resumeMessageId: resumeRecord?.messageId ?? null, continueIntentId,
+      });
+      if (decision === "handled") return;
+      const fresh = store.runs.getStageRun(run.id);
+      const plan = fresh ? parsePendingSwitch(fresh.pending_switch_json) : null;
+      if (fresh?.status === "starting" && plan?.transport !== "continue" && plan?.newTokenId === "") return fresh;
+    }
+    const now = deps.stamp();
+    const nonce = randomBytes(16).toString("base64url");
+    const armed = armRespawnSwitchInTx(resumeDeps, {
+      run, task, stage, next, nextIndex, placement, connectionId, endpointGeneration,
+      switchedHost, oldAgentId, cwd, nonce, now, handoff, meta, stillRunning: stillOnEndpoint,
+      hostReady: observations.ready(connectionId), resumeMessageId: resumeRecord?.messageId ?? null, continueIntentId,
+    });
+    if (switchedHost && armed.kind !== "stale") host.scheduleSlotDrain();
+    if (armed.kind === "stale" && armed.configurationError) {
+      host.failRun(store.runs.getStageRun(run.id) ?? run, armed.configurationError);
+    }
+    if (armed.kind === "blocked") {
+      host.holdForRecovery(store.runs.getStageRun(run.id) ?? run, "连接尚未就绪，创建尚未发出。");
+    }
+    if (armed.kind !== "armed") return;
+    const { token, frozenPrompt, frozenRole } = armed;
+    const generation = observations.connectionGeneration(connectionId);
+    const outcome = await observations.command(() => bridge.createAgent(connectionId, host.agentOptions({
+      stage, run, token, model: next, respawn: true, nonce, connectionId, placement, cwd, prompt: frozenPrompt, role: frozenRole,
+    }), endpointGeneration));
+    if (host.finishCreate({ expected: run, connectionId, nonce, generation, placement, token, outcome })) {
+      host.forgetAgentNote(sourceConnectionId, oldAgentId);
+      host.activity(task.id, "model_switched", `因配额或限流，从 ${handoff.fromProvider} 自动切到 ${next.provider}（重建代理）。`);
+    }
+  } finally {
+    // finishCreate may queue a same-run plain-workspace fallback in a microtask.
+    host.unlockRun(run.id);
+  }
 }
 
 export function parkSwitchSkipEvent(

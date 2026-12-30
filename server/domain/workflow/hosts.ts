@@ -10,7 +10,7 @@ import type { ClosureHost } from "./closure.js";
 import type { CreationHost } from "./creation.js";
 import type { DeliveryCommitHost } from "./delivery-commit.js";
 import type { EngineCore, WorkflowFlows } from "./engine-core.js";
-import type { ModelSwitchHost } from "./model-switch-flow.js";
+import type { ModelSwitchHost } from "./model-switch-host.js";
 import type { ObservationsCommitHost } from "./observations-commit.js";
 import type { RejectionsHost } from "./rejections.js";
 import type { ResourceResumeHost } from "./resource-resume-flow.js";
@@ -148,7 +148,7 @@ export function buildHosts(deps: HostDeps): Hosts {
       resolveSharedWorkspace: (task, stage, run) => flows().creation.resolveSharedWorkspace(task, stage, run),
       attemptFallbackReuse: (input) => flows().agentReuse.attemptFallbackReuse(
         input.run, input.task, input.stage, input.selected, input.targetIndex, input.placement,
-        input.connectionId, input.endpointGeneration, input.sourceAgentId, input.handoff, input.meta, input.resumeMessageId,
+        input.connectionId, input.endpointGeneration, input.sourceAgentId, input.handoff, input.meta, input.resumeMessageId, input.continueIntentId,
       ),
       failRun: (run, reason) => flows().observationsCommit.failRun(run, reason),
       failWorkspacePlacement: (run, placement) => flows().observationsCommit.failWorkspacePlacement(run, placement),
@@ -159,11 +159,13 @@ export function buildHosts(deps: HostDeps): Hosts {
       parkPermission: (run, message) => flows().observationsCommit.parkPermission(run, message),
       followCreated: (runId) => flows().observationsCommit.followCreated(runId),
       activity: (taskId, kind, body) => activity(taskId, SYSTEM, kind, body),
+      exclusive: (runId, fn) => core.exclusive(runId, fn),
       lockRun: (runId) => core.lockRun(runId),
       unlockRun: (runId) => core.unlockRun(runId),
       withLaunchLock: (runId, fn) => core.withLaunchLock(runId, fn),
       scheduleSlotDrain,
       recheckDeferredConflict: (runId) => flows().resourceResume.recheckDeferredConflict(runId),
+      clearDeferredConflict: (runId) => flows().resourceResume.clearDeferredConflict(runId),
     },
 
     // The reuse collaborator gets the same treatment as the model switch: narrow
@@ -280,6 +282,7 @@ export function buildHosts(deps: HostDeps): Hosts {
       isLaunching: (runId) => core.isLaunching(runId),
       hasPendingAgentArchive: (runId) => core.hasPendingAgentArchive(runId),
       exclusive: (runId, fn) => core.exclusive(runId, fn),
+      settleProviderContinue: (run, agent, pending) => flows().modelSwitch.settleObservedProviderContinue(run, agent, pending),
       turnGenerationOf: (runId) => core.turnGenerationOf(runId),
       advanceTurnGeneration: (runId) => core.advanceTurnGeneration(runId),
       runOnCurrentEndpoint: (run) => runOnCurrentEndpoint(store, run),

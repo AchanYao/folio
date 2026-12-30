@@ -1,3 +1,4 @@
+import { parseResourceResumeJson, type ResourceResumeRecord } from "@shared/resource-pools.js";
 import type { ModelSwitchDecision, ModelSwitchSource } from "@shared/model-switch.js";
 import type { ModelCandidate, ModelSwitchEvent, ModelSwitchMode, NormalizedAgent } from "@shared/dto/connection.js";
 import type { ModelRespawnHandoff, StageRunRow } from "../../store/stage-runs.js";
@@ -42,6 +43,7 @@ export type PendingSwitch = {
   messageId?: string | null;
   resumed?: boolean;
   attempts?: number;
+  preSwitchOpenerId?: string | null;
 } & SwitchMeta;
 
 export function parseHistory(raw: string): ModelSwitchEvent[] {
@@ -66,6 +68,11 @@ export function parsePendingSwitch(raw: string | null): PendingSwitch | null {
     ) {
       return null;
     }
+    const transport = value.transport === "continue" ? "continue" : "respawn";
+    // A legacy/invalid continue phase must fail closed as armed, never repost as unsent intent.
+    const phase = value.phase === "armed" || value.phase === "landed" || value.phase === "intent"
+      ? value.phase
+      : transport === "continue" ? "armed" : "intent";
     return {
       nonce: value.nonce,
       targetCandidateIndex: value.targetCandidateIndex,
@@ -77,11 +84,12 @@ export function parsePendingSwitch(raw: string | null): PendingSwitch | null {
       reason: typeof value.reason === "string" ? value.reason : "",
       lastMessage: typeof value.lastMessage === "string" ? value.lastMessage : null,
       oldAgentId: typeof value.oldAgentId === "string" ? value.oldAgentId : null,
-      transport: value.transport === "continue" ? "continue" : "respawn",
-      phase: value.phase === "armed" || value.phase === "landed" || value.phase === "intent" ? value.phase : "intent",
+      transport,
+      phase,
       messageId: typeof value.messageId === "string" ? value.messageId : null,
       resumed: value.resumed === true,
       attempts: typeof value.attempts === "number" && Number.isFinite(value.attempts) ? value.attempts : 0,
+      preSwitchOpenerId: typeof value.preSwitchOpenerId === "string" ? value.preSwitchOpenerId : null,
       source: value.source === "mapping" || value.source === "global_fallback" || value.source === "stage_candidate" ? value.source : "stage_candidate",
       ruleId: typeof value.ruleId === "string" ? value.ruleId : null,
       ruleName: typeof value.ruleName === "string" ? value.ruleName : null,
@@ -94,6 +102,63 @@ export function parsePendingSwitch(raw: string | null): PendingSwitch | null {
   } catch {
     return null;
   }
+}
+
+/** The run may still own an unsent/armed provider continuation in this exact status. */
+export function switchResumeOwnedByRun(run: StageRunRow, resume: ResourceResumeRecord): boolean {
+  return resume.kind === "switch_model" && run.paseo_agent_id != null && resume.agentId === run.paseo_agent_id
+    && run.connection_id != null && resume.connectionId === run.connection_id
+    && (resume.endpointGeneration ?? 0) === (run.paseo_endpoint_generation ?? 0);
+}
+
+export function canContinueStatus(run: StageRunRow, expectedMessageId?: string): boolean {
+  if (run.status === "running" && !run.resource_resume_json) return true;
+  if (run.status !== "awaiting_delivery") return false;
+  if (!run.resource_resume_json) return false;
+  const parsed = parseResourceResumeJson(run.resource_resume_json);
+  if (!parsed.ok || !parsed.resume) return false;
+  return switchResumeOwnedByRun(run, parsed.resume)
+    && parsed.resume.phase === "sending"
+    && (expectedMessageId === undefined || parsed.resume.messageId === expectedMessageId);
+}
+
+/**
+ * Exact identity/status/intent CAS before replacing a pending plan or resume record.
+ * Callers still guard the run's open status; this only compares source identity,
+ * matching `sending` admission, and an explicit retained continue intent.
+ */
+export function matchesReplacementSource(
+  fresh: StageRunRow,
+  expected: StageRunRow,
+  resumeMessageId?: string | null,
+  continueIntentId?: string,
+): boolean {
+  if (fresh.id !== expected.id) return false;
+  if (fresh.candidate_index !== expected.candidate_index) return false;
+  if ((fresh.paseo_agent_id ?? null) !== (expected.paseo_agent_id ?? null)) return false;
+  if ((fresh.connection_id ?? null) !== (expected.connection_id ?? null)) return false;
+  if ((fresh.paseo_endpoint_generation ?? 0) !== (expected.paseo_endpoint_generation ?? 0)) return false;
+  const parsedResume = parseResourceResumeJson(fresh.resource_resume_json);
+  if (!parsedResume.ok) return false;
+  if (resumeMessageId != null) {
+    const resume = parsedResume.resume;
+    if (
+      !resume
+      || !switchResumeOwnedByRun(fresh, resume)
+      || resume.phase !== "sending"
+      || resume.messageId !== resumeMessageId
+    ) return false;
+  } else if (parsedResume.resume) {
+    return false;
+  }
+  const pending = parsePendingSwitch(fresh.pending_switch_json);
+  if (continueIntentId !== undefined) {
+    if (pending?.transport !== "continue" || pending.phase !== "intent") return false;
+    if ((pending.messageId ?? pending.nonce) !== continueIntentId) return false;
+  } else if (pending?.transport === "continue") {
+    return false;
+  }
+  return true;
 }
 
 export function currentModel(run: StageRunRow, candidates: ModelCandidate[]): ModelCandidate {
@@ -206,15 +271,18 @@ export function handoffFromPendingSwitch(
   switchedAt: string,
   secrets: Iterable<string | null | undefined>,
 ): ModelRespawnHandoff {
+  // ProviderContinueFlow sanitizes both fields before persisting an intent, even
+  // on old builds. Re-processing that text can consume adjacent JSON or prose.
+  const fromContinue = pending.transport === "continue";
   return {
     kind: "model_switch_respawn",
     fromProvider: run.provider ?? "",
     toProvider: pending.targetProvider,
     fromCandidateIndex: run.candidate_index,
     toCandidateIndex: pending.targetCandidateIndex,
-    reason: redactSensitiveText(pending.reason, secrets, "model_handoff"),
+    reason: fromContinue ? pending.reason : redactSensitiveText(pending.reason, secrets, "model_handoff"),
     // The generic last_message may belong to a different turn, not this switch.
-    lastMessage: pending.lastMessage === null ? null : redactSensitiveText(pending.lastMessage, secrets, "model_handoff"),
+    lastMessage: fromContinue || pending.lastMessage === null ? pending.lastMessage : redactSensitiveText(pending.lastMessage, secrets, "model_handoff"),
     previousAgentId: pending.oldAgentId,
     switchedAt,
   };
