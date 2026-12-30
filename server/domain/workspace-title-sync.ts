@@ -406,7 +406,7 @@ export class WorkspaceTitleSync {
     if (this.closed || !this.store.isOpen()) return false;
     if (!this.store.tasks.getTask(target.taskId)) return false;
     const connection = this.store.connections.getConnection(target.connectionId);
-    return Boolean(connection && connection.endpoint_generation === target.endpointGeneration);
+    return connection?.driver_type === "paseo" && connection.endpoint_generation === target.endpointGeneration;
   }
 
   private passesOwnershipGuard(target: WorkspaceRef): boolean {

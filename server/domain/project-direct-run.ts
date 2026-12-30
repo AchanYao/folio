@@ -10,6 +10,10 @@ import { projectDefaultModelCandidates, resolveTaskEnv } from "./task-env.js";
 
 export { projectDefaultModelCandidates };
 
+export function projectUsesWebhook(store: FolioStore, project: ProjectRow): boolean {
+  return Boolean(project.default_connection_id && store.connections.getConnection(project.default_connection_id)?.driver_type === "webhook");
+}
+
 /** Missing pieces for a template-less single-stage run. */
 export function projectDirectRunEnvGaps(
   store: FolioStore,
@@ -17,6 +21,7 @@ export function projectDirectRunEnvGaps(
   candidates: readonly ModelCandidate[] = projectDefaultModelCandidates(project),
 ): StageEnvGap[] {
   if (!project) return ["connection", "cwd", "model"];
+  if (projectUsesWebhook(store, project)) return [];
   const gaps: StageEnvGap[] = [];
   const connectionId = project.default_connection_id?.trim();
   if (!connectionId || !store.connections.getConnection(connectionId)) gaps.push("connection");
@@ -29,7 +34,7 @@ export function projectDirectRunEnvGaps(
 export function hasProjectDirectRunEnv(store: FolioStore, project: ProjectRow | null | undefined): boolean {
   if (!project) return false;
   const connectionId = project.default_connection_id?.trim();
-  return Boolean(connectionId && store.connections.getConnection(connectionId) && project.default_cwd.trim());
+  return projectUsesWebhook(store, project) || Boolean(connectionId && store.connections.getConnection(connectionId) && project.default_cwd.trim());
 }
 
 /** Enters the direct-run branch when host+cwd are valid or explicit models exist. */
@@ -49,24 +54,26 @@ export function directRunStageEnvError(gaps: readonly StageEnvGap[]): HttpError 
 
 /** Snapshot for a template-less single-stage run. The environment is frozen into the stage. */
 export function buildDirectRunStageInput(
+  store: FolioStore,
   project: ProjectRow,
   isolateWorkspace: boolean,
   candidates: readonly ModelCandidate[] = projectDefaultModelCandidates(project),
 ): WorkflowStageInput {
+  const webhook = projectUsesWebhook(store, project);
   const first = candidates[0];
-  if (!first) throw new Error("direct run requires at least one model candidate");
+  if (!first && !webhook) throw new Error("direct run requires at least one model candidate");
   return {
     position: 0,
     name: "执行",
     kind: "agent",
     prompt_template: project.default_prompt_template ?? "",
     connection_id: project.default_connection_id,
-    cwd: project.default_cwd.trim(),
-    provider: first.provider,
-    mode_id: first.modeId ?? null,
-    thinking_option_id: first.thinkingOptionId ?? null,
-    model_candidates_json: JSON.stringify(candidates),
-    isolate_workspace: isolateWorkspace ? 1 : 0,
+    cwd: webhook ? null : project.default_cwd.trim(),
+    provider: webhook ? null : first!.provider,
+    mode_id: webhook ? null : first!.modeId ?? null,
+    thinking_option_id: webhook ? null : first!.thinkingOptionId ?? null,
+    model_candidates_json: webhook ? "[]" : JSON.stringify(candidates),
+    isolate_workspace: !webhook && isolateWorkspace ? 1 : 0,
     delay_seconds: null,
     timeout_seconds: null,
     timeout_escalation: null,
@@ -92,10 +99,12 @@ export async function resolveProjectDirectRunCandidates(
   project: ProjectRow,
   connectionIdOverride?: string | null,
 ): Promise<ModelCandidate[]> {
+  const connectionId = connectionIdOverride?.trim() || project.default_connection_id?.trim();
+  const connection = connectionId ? store.connections.getConnection(connectionId) : null;
+  if (connection?.driver_type === "webhook") return [];
   const explicit = projectDefaultModelCandidates(project);
   if (explicit.length > 0) return explicit;
-  const connectionId = connectionIdOverride?.trim() || project.default_connection_id?.trim();
-  if (!connectionId || !store.connections.getConnection(connectionId)) return [];
+  if (!connection) return [];
   const resolved = await resolveTaskEnv(store, bridge, project, { connectionId });
   return resolved.candidates;
 }
@@ -144,7 +153,7 @@ export function startDirectRunWorkflow(
   const gaps = projectDirectRunEnvGaps(store, project, candidates);
   if (gaps.length > 0) throw directRunStageEnvError(gaps);
   const freshTask = store.tasks.getTask(task.id) ?? task;
-  const stage = buildDirectRunStageInput(project, directRunIsolateWorkspace(freshTask, project), candidates);
+  const stage = buildDirectRunStageInput(store, project, directRunIsolateWorkspace(freshTask, project), candidates);
   store.workflow.insertCustomTaskStages(freshTask.id, [stage], stamp);
   store.tasks.updateTask(freshTask.id, { template_id: null, resource_template_id: null, updated_at: stamp });
 }

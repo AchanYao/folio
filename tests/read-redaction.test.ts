@@ -5,7 +5,7 @@ import type { AssociationDto, DispatchDto } from "@shared/dto/connection.js";
 import type { ReviewBriefDetailDto } from "@shared/dto/review-brief.js";
 import type { OpenedFolio } from "../server/open.js";
 import { readRedactor, type ReadSecretStore } from "../server/read-redact.js";
-import { redactSensitiveText } from "../server/redact.js";
+import { executionRedactionValues, redactSensitiveText } from "../server/redact.js";
 import { taskBodyHash } from "../server/store/stage-runs.js";
 import { authed, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, login, sampleAgent } from "./helpers.js";
 
@@ -92,6 +92,18 @@ it("preserves URL credential masking across long scheme and authority candidates
 
 it("rejects a missing dictionary source instead of presenting unmasked history", () => {
   expect(() => readRedactor({} as ReadSecretStore)).toThrow(TypeError);
+});
+
+it("protects original credential carriers even when an execution header masks their syntax", () => {
+  const value = ["synthetic", "credential", "041"].join("-");
+  const secrets = executionRedactionValues([], ["="], new Set(["="]));
+  const text = `started password=${value} and continued`;
+  expect(redactSensitiveText(text, secrets)).not.toContain(value);
+  expect(redactSensitiveText(text, secrets, "model_handoff")).not.toContain(value);
+  const json = JSON.stringify({ diagnostic: `observed password='${value}'`, Authorization: `Basic ${value}=`, untouched: "ok" });
+  const masked = redactSensitiveText(json, secrets, "model_handoff");
+  expect(masked).not.toContain(value);
+  expect(JSON.parse(masked)).toMatchObject({ untouched: "ok" });
 });
 
 it("shares one dictionary snapshot across each history response and evidence write receipt", async () => {

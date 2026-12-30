@@ -8,6 +8,7 @@ import type { StageRunRow } from "../../store/stage-runs.js";
 import type { TaskRow } from "../../store/tasks.js";
 import type { TaskStageRow } from "../../store/workflow.js";
 import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
+import type { DriverContinuationResult, ExecutionDriverRegistry } from "../ports/execution-driver.js";
 import type { WorkflowPaseoPort } from "../ports/paseo.js";
 import { commandFailureKind, sameEndpoint } from "../ports/paseo-helpers.js";
 import type { AdmissionEligibility } from "../resource-pools/admission.js";
@@ -38,7 +39,7 @@ export type ResourceResumeHost = {
   scheduleSlotDrain(): void;
   drainWaitingSlots(options?: { deferRemote?: boolean }): Promise<void>;
   eligibility(): AdmissionEligibility;
-  spawnAgent(run: StageRunRow, token: string, countRetry?: boolean): Promise<void>;
+  spawnAgent(run: StageRunRow, token: string, countRetry?: boolean): Promise<unknown>;
   continuePendingSwitch(run: StageRunRow, stage: TaskStageRow, task: TaskRow, pending: PendingSwitch, reuseChecked?: boolean, countRetry?: boolean): Promise<void>;
   executeQueuedSwitch(run: StageRunRow, record: ResourceResumeRecord): Promise<void>;
   adoptMatchedStart(run: StageRunRow, found: NormalizedAgent): boolean;
@@ -53,6 +54,7 @@ export type ResourceResumeDeps = {
   store: FolioStore;
   bridge: WorkflowPaseoPort;
   observations: WorkflowObservations;
+  drivers: ExecutionDriverRegistry;
   directoryRetryMs?: number;
   host: ResourceResumeHost;
 };
@@ -96,7 +98,46 @@ export function parkRunForQueuedResumeInTx(
   reconcileInboxNotificationTasks(deps.store, [task.id], { now });
 }
 
+function clearBriefContinueResume(
+  deps: ResourceResumeDeps,
+  taskId: string,
+  runId: string,
+  record: ResourceResumeRecord,
+  outcome: "accepted" | "not_sent" | "rejected" | "unknown",
+): void {
+  const { store, host } = deps;
+  if (!store.isOpen()) return;
+  store.transaction(() => {
+    settleResumeSendResultInTx(store, taskId, runId, record.messageId, outcome, host.stamp());
+  });
+  if (outcome !== "unknown" && !host.stopped()) {
+    host.scheduleSlotDrain();
+    if (outcome === "not_sent" || outcome === "rejected") host.recheckDeferredConflict(runId);
+  }
+}
+
 export async function sendBriefContinuePayload(
+  deps: ResourceResumeDeps,
+  taskId: string,
+  runId: string,
+  record: ResourceResumeRecord,
+  briefId: string,
+  rev: number,
+  decisionCount: number,
+): Promise<ReviewBriefDeliveryReceiptDto> {
+  const { store } = deps;
+  const run = store.runs.getStageRun(runId);
+  const connection = run?.connection_id ? store.connections.getConnection(run.connection_id) : null;
+  const hostName = connection?.name?.trim() || null;
+  const result: DriverContinuationResult<ReviewBriefDeliveryReceiptDto> = await deps.drivers
+    .require(run?.driver_type ?? "paseo")
+    .sendContinuation("brief_continue", () => sendBriefContinueWithPaseo(deps, taskId, runId, record, briefId, rev, decisionCount));
+  if (result.kind === "delegated") return result.value;
+  clearBriefContinueResume(deps, taskId, runId, record, "not_sent");
+  return { status: "skipped", reason: "driver_unsupported", hostName };
+}
+
+async function sendBriefContinueWithPaseo(
   deps: ResourceResumeDeps,
   taskId: string,
   runId: string,
@@ -107,16 +148,7 @@ export async function sendBriefContinuePayload(
 ): Promise<ReviewBriefDeliveryReceiptDto> {
   const { store, bridge, host } = deps;
   const clearAndDrain = (outcome: "accepted" | "not_sent" | "rejected" | "unknown"): void => {
-    if (!store.isOpen()) return;
-    store.transaction(() => {
-      settleResumeSendResultInTx(store, taskId, runId, record.messageId, outcome, host.stamp());
-    });
-    if (outcome !== "unknown" && !host.stopped()) {
-      host.scheduleSlotDrain();
-      if (outcome === "not_sent" || outcome === "rejected") {
-        host.recheckDeferredConflict(runId);
-      }
-    }
+    clearBriefContinueResume(deps, taskId, runId, record, outcome);
   };
 
   const run = store.runs.getStageRun(runId);

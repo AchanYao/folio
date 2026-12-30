@@ -715,13 +715,13 @@ export class WorkspaceLabelSync {
     if (this.closed || !this.store.isOpen()) return false;
     if (!this.store.tasks.getTask(target.taskId)) return false;
     const connection = this.store.connections.getConnection(target.connectionId);
-    return Boolean(connection && connection.endpoint_generation === target.endpointGeneration);
+    return connection?.driver_type === "paseo" && connection.endpoint_generation === target.endpointGeneration;
   }
 
   private passesDeletedWorkspaceGuard(target: WorkspaceRef, extraExternalAgentIds?: ReadonlySet<string>): boolean {
     if (this.isDeletedExternalWorkspace(target)) return false;
     const connection = this.store.connections.getConnection(target.connectionId);
-    if (!connection || connection.endpoint_generation !== target.endpointGeneration) return false;
+    if (connection?.driver_type !== "paseo" || connection.endpoint_generation !== target.endpointGeneration) return false;
     if (!this.bridge.isLive(target.connectionId)) return false;
     if (!this.bridge.workflowConnectionState(target.connectionId).ready) return false;
     if (this.bridge.supportsWorkspaceLabels(target.connectionId) !== true) return false;

@@ -1,7 +1,6 @@
 import { selectPendingStage } from "@shared/pending-stage.js";
-import type { ModelCandidate } from "@shared/dto/connection.js";
 import { newId } from "../../crypto.js";
-import { HttpError } from "../../errors.js";
+import { HttpError, httpError } from "../../errors.js";
 import type { FolioStore } from "../../store/index.js";
 import type { StageRejection, StageRunRow } from "../../store/stage-runs.js";
 import type { ProjectRow, TaskRow } from "../../store/tasks.js";
@@ -11,7 +10,8 @@ import { evaluateUnifiedAdmission, presentSlotWaitForTask, type AdmissionEligibi
 import { assertStagePoolsValidForTask } from "../resource-pools/guards.js";
 import type { ClaimedQueuedResume } from "../resource-pools/resume.js";
 import { isTaskClosed } from "../task-closure.js";
-import { parseHistory } from "./model-switch-state.js";
+import { connectionDriverType } from "../execution-target.js";
+import { reentryCandidateIndex } from "./scheduling-candidate.js";
 import {
   candidates,
   computeStageWakeAt,
@@ -49,7 +49,7 @@ export type SchedulingHost = {
   now(): Date;
   eligibility(): AdmissionEligibility;
   deliverDueDelay(taskId: string, runId: string, batchSeq?: number, deferRemote?: boolean): Promise<void>;
-  spawnAgent(run: StageRunRow, token: string): Promise<void>;
+  spawnAgent(run: StageRunRow, token: string): Promise<unknown>;
   claimQueuedResumeInTx(taskId: string, runId: string, eligibility: AdmissionEligibility, now: string): ClaimedQueuedResume | null;
   dispatchClaimedResume(claimed: ClaimedQueuedResume): Promise<void>;
   settleLaunchingExternalEvents(taskId: string, outcome: "started"): void;
@@ -605,6 +605,8 @@ export class Scheduling {
     const delay = stage.kind === "delay";
     const needsSlot = !human && !delay;
     const connectionId = delay ? null : (pinnedConnectionId ?? stage.connection_id ?? project.default_connection_id);
+    const driverType = needsSlot ? connectionDriverType(this.store, connectionId) : "paseo";
+    if (driverType === "webhook" && stage.isolate_workspace === 1) throw httpError(400, "bad_isolation", "connection.webhook_no_worktree");
 
     let wait = false;
     let slotBody = "资源池容量不足，任务在排队。";
@@ -689,13 +691,14 @@ export class Scheduling {
     const runId = newId("run");
     const wakeAt = delay ? computeStageWakeAt(stage, new Date(now)) : null;
     const selection = rejectionJson ? (JSON.parse(rejectionJson) as StageRejection).candidateIndex : undefined;
-    const candidateIndex = needsSlot ? selection ?? this.reentryCandidateIndex(task.id, stage) : 0;
+    const candidateIndex = needsSlot ? selection ?? reentryCandidateIndex(this.store, task.id, stage) : 0;
     const run: StageRunRow = {
       id: runId,
       task_id: task.id,
       task_stage_id: stage.id,
       attempt,
       kind: stage.kind,
+      driver_type: driverType,
       status: delay ? "waiting_timer" : human ? "waiting_human" : "starting",
       connection_id: connectionId,
       paseo_agent_id: null,
@@ -705,7 +708,7 @@ export class Scheduling {
       workspace_created_by_folio: 0,
       workspace_creation_nonce: null,
       workspace_creation_cwd: null,
-      provider: human || delay ? null : (candidates(stage)[candidateIndex]?.provider ?? stage.provider),
+      provider: human || delay || driverType === "webhook" ? null : (candidates(stage)[candidateIndex]?.provider ?? stage.provider),
       candidate_index: candidateIndex,
       fallback_history_json: "[]",
       spawn_nonce: null,
@@ -713,7 +716,7 @@ export class Scheduling {
       create_retry_count: 0,
       pending_switch_json: null,
       rejection_json: rejectionJson,
-      cwd: delay ? null : (stage.cwd || project.default_cwd || null),
+      cwd: delay || driverType === "webhook" ? null : (stage.cwd || project.default_cwd || null),
       wake_at: wakeAt,
       delivery_summary: null,
       delivered_by: null,
@@ -765,35 +768,4 @@ export class Scheduling {
     return { kind: delay ? "delay" : human ? "human" : "agent", run, token };
   }
 
-  private reentryCandidateIndex(taskId: string, stage: TaskStageRow): number {
-    const list = candidates(stage);
-    if (!list.length) return 0;
-    const previous = this.store.runs.latestBoundStageAgent(taskId, stage.id);
-    if (!previous) return 0;
-    const provider = previous.provider?.trim() ?? "";
-    if (!provider) return 0;
-    const last = parseHistory(previous.fallback_history_json).at(-1);
-    let config: { modeId: string | null; thinkingOptionId: string | null } | null = null;
-    if (last && last.toProvider === provider) {
-      config = { modeId: last.toModeId ?? null, thinkingOptionId: last.toThinkingOptionId ?? null };
-    } else {
-      const previousStage = previous.task_stage_id === stage.id ? stage : this.store.workflow.getTaskStage(previous.task_stage_id);
-      const oldCandidate = previousStage ? candidates(previousStage)[previous.candidate_index] : undefined;
-      if (oldCandidate?.provider === provider) {
-        config = { modeId: oldCandidate.modeId ?? null, thinkingOptionId: oldCandidate.thinkingOptionId ?? null };
-      }
-    }
-    const sameConfig = (item: ModelCandidate | undefined) => config !== null && item?.provider === provider
-      && (item.modeId ?? null) === config.modeId && (item.thinkingOptionId ?? null) === config.thinkingOptionId;
-    const sameIndex = Number.isInteger(previous.candidate_index) && previous.candidate_index >= 0 && previous.candidate_index < list.length
-      ? previous.candidate_index : -1;
-    if (sameIndex >= 0 && sameConfig(list[sameIndex])) return sameIndex;
-    if (config !== null) {
-      const exact = list.findIndex((item) => sameConfig(item));
-      if (exact >= 0) return exact;
-    }
-    if (sameIndex >= 0 && list[sameIndex]?.provider === provider) return sameIndex;
-    const byProvider = list.findIndex((item) => item.provider === provider);
-    return byProvider >= 0 ? byProvider : 0;
-  }
 }

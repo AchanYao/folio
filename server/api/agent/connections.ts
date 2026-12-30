@@ -1,4 +1,6 @@
 import { deriveLiveness } from "@shared/liveness.js";
+import { capabilitiesForDriver } from "@shared/dto/execution-driver.js";
+import { webhookConnectionSummary } from "../../drivers/webhook-config.js";
 import { AGENT_LANGUAGE, explainedErrorBody } from "../../i18n.js";
 import { compatWarningErrorOf } from "../../paseo/explain.js";
 import type { PaseoBridge } from "../../paseo/bridge.js";
@@ -72,11 +74,14 @@ export function presentAgentConnections(
   query: ConnectionListQuery = DEFAULT_CONNECTION_QUERY,
 ): Array<ConnectionRuntimeView | Record<string, unknown>> {
   const isDefault = !query.summary && query.includeAgents && query.includeClosedAgents;
-  return bridge.view().flatMap<ConnectionRuntimeView | Record<string, unknown>>((connection) => {
-    if (query.connectionId !== undefined && connection.id !== query.connectionId) return [];
-    const raw = store.connections.getConnection(connection.id);
-    if (!raw && connection.transport === "relay") return [];
-    const place = connection.transport === "relay" && raw ? relayPlace(raw.url, "en") : connection.place;
+  const hosts = new Map(bridge.view().map((connection) => [connection.id, connection]));
+  const driver = { driverType: "paseo" as const, capabilities: capabilitiesForDriver("paseo") };
+  return store.connections.listConnections().flatMap<ConnectionRuntimeView | Record<string, unknown>>((raw) => {
+    if (query.connectionId !== undefined && raw.id !== query.connectionId) return [];
+    if (raw.driver_type === "webhook") return [webhookConnectionSummary(raw)];
+    const connection = hosts.get(raw.id);
+    if (!connection) return [];
+    const place = connection.transport === "relay" ? relayPlace(raw.url, "en") : connection.place;
     const compatError = compatWarningErrorOf(connection);
     const compatWarning = compatError
       ? explainedErrorBody(compatError, AGENT_LANGUAGE).hint
@@ -97,6 +102,7 @@ export function presentAgentConnections(
     if (isDefault) {
       return [{
         ...connection,
+        ...driver,
         url: place,
         place,
         lastError,
@@ -113,6 +119,7 @@ export function presentAgentConnections(
       void _agents;
       return [{
         ...hostRest,
+        ...driver,
         url: place,
         place,
         lastError,
@@ -122,6 +129,7 @@ export function presentAgentConnections(
       }];
     }
     return [{
+      ...driver,
       id: connection.id,
       name: connection.name,
       transport: connection.transport,

@@ -306,7 +306,7 @@ export function formatHostScheduleFailure(
   const attached = readExplained(error);
   if (attached || isScheduleCapabilityFailure(error) || isScheduleProtocolMismatch(error)) {
     const base = attached ?? explainScheduleError(error);
-    const cleaned: ExplainedError = rewriteExplained(scrubExplained(base, [...secrets]), (text) => redactSensitiveText(text, secrets));
+    const cleaned: ExplainedError = rewriteExplained(scrubExplained(base), (text) => redactSensitiveText(text, secrets));
     const zh = cleaned.message;
     const en = explainedErrorBody(cleaned, AGENT_LANGUAGE).message;
     return {

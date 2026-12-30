@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
 import type { RolePromptDelivery } from "@shared/dto/role.js";
+import { isExecutionDriverType, type ExecutionDriverType } from "@shared/dto/execution-driver.js";
 import type { PaseoSessionFailure } from "@shared/dto/workflow.js";
 import type { TimeoutSource } from "@shared/stage-timeout.js";
 import type { StagePromptDelivery } from "@shared/system-prompt-support.js";
@@ -16,6 +17,8 @@ export type StageRunRow = {
   attempt: number;
   kind: StageKind;
   status: StageRunStatus;
+  driver_type?: ExecutionDriverType;
+  driver_dispatch_json?: string | null;
   connection_id: string | null;
   paseo_agent_id: string | null;
   paseo_agent_title: string | null;
@@ -121,6 +124,7 @@ export type ModelRespawnHandoff = {
 
 const STAGE_RUN_UPDATABLE_COLUMNS = [
   "status",
+  "driver_dispatch_json",
   "paseo_agent_id",
   "paseo_agent_title",
   "provider",
@@ -205,6 +209,15 @@ export class StageRunsStore {
     return this.db.prepare("SELECT * FROM stage_runs WHERE task_id = ? ORDER BY started_at ASC, rowid ASC").all(taskId) as StageRunRow[];
   }
 
+  listLiveWebhookDispatchBindings(): string[] {
+    return (this.db.prepare(`SELECT r.driver_dispatch_json FROM stage_runs r
+      JOIN tasks t ON t.current_run_id = r.id
+      WHERE r.driver_type = 'webhook' AND r.driver_dispatch_json IS NOT NULL
+        AND r.status IN ('starting', 'running', 'awaiting_delivery')
+        AND EXISTS (SELECT 1 FROM run_tokens k WHERE k.stage_run_id = r.id AND k.revoked_at IS NULL)`)
+      .pluck().all()) as string[];
+  }
+
   listStageRunListSummaries(runIds: readonly string[]): Map<string, StageRunListSummary> {
     return listStageRunListSummaries(this.db, runIds);
   }
@@ -219,6 +232,10 @@ export class StageRunsStore {
 
   latestBoundStageAgent(taskId: string, stageId: string): StageRunRow | null {
     return this.boundStageAgent(taskId, stageId)?.candidate ?? null;
+  }
+
+  latestStageExecution(taskId: string, stageId: string): StageRunRow | null {
+    return this.boundStageAgent(taskId, stageId, undefined, true)?.candidate ?? null;
   }
 
   setPendingStagePrompt(
@@ -326,7 +343,7 @@ export class StageRunsStore {
     return row && (run.paseo_agent_id || row.shared_prompt_id || run.pending_stage_prompt == null) ? row : null;
   }
 
-  private boundStageAgent(taskId: string, stageId: string, beforeRunId?: string): { candidate: StageRunRow; stageIds: string[] } | null {
+  private boundStageAgent(taskId: string, stageId: string, beforeRunId?: string, includeUnbound = false): { candidate: StageRunRow; stageIds: string[] } | null {
     // Follow only links recorded by migration's one-to-one mapping. Same names or reused positions are not identities.
     const stageIds: string[] = [];
     let id: string | null = stageId;
@@ -338,7 +355,7 @@ export class StageRunsStore {
     }
     if (!stageIds.length) return null;
     const candidate = this.db.prepare(`SELECT * FROM stage_runs WHERE task_id = ?
-      AND task_stage_id IN (${stageIds.map(() => "?").join(", ")}) AND kind = 'agent' AND paseo_agent_id <> ''
+      AND task_stage_id IN (${stageIds.map(() => "?").join(", ")}) AND kind = 'agent' ${includeUnbound ? "" : "AND driver_type = 'paseo' AND paseo_agent_id <> ''"}
       ${beforeRunId === undefined ? "" : "AND rowid < (SELECT rowid FROM stage_runs WHERE id = ?)"}
       ORDER BY started_at DESC, rowid DESC LIMIT 1`)
       .get(taskId, ...stageIds, ...(beforeRunId === undefined ? [] : [beforeRunId])) as StageRunRow | undefined;
@@ -462,14 +479,16 @@ export class StageRunsStore {
   }
 
   insertStageRun(row: Omit<StageRunRow, "workspace_created_by_folio" | "workspace_creation_nonce" | "workspace_creation_cwd" | "create_retry_count">): void {
+    const driverType = row.driver_type ?? "paseo";
+    if (!isExecutionDriverType(driverType)) throw new Error("Unknown execution driver");
     this.db
       .prepare(
         `INSERT INTO stage_runs(
           id, task_id, task_stage_id, attempt, kind, status, connection_id, paseo_agent_id, paseo_agent_title,
           paseo_workspace_id, paseo_endpoint_generation, provider, candidate_index, fallback_history_json, spawn_nonce, unreconciled_nonce, pending_switch_json, rejection_json, cwd, wake_at,
           delivery_summary, delivered_by, last_message, error, started_at, active_running_since, finished_at, updated_at, auto_reject_parked,
-          role_id, role_name, role_version, role_prompt_hash, role_prompt_delivery
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          role_id, role_name, role_version, role_prompt_hash, role_prompt_delivery, driver_type
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id,
@@ -506,6 +525,7 @@ export class StageRunsStore {
         row.role_version ?? null,
         row.role_prompt_hash ?? null,
         row.role_prompt_delivery ?? null,
+        driverType,
       );
     this.noteTaskChange?.(row.task_id);
   }
@@ -600,6 +620,7 @@ export class StageRunsStore {
   listDeliveredRunsPendingBackfill(connectionId: string, spawnNonces?: readonly string[]): StageRunRow[] {
     const baseSql = `SELECT * FROM stage_runs
       WHERE connection_id = ?
+        AND driver_type = 'paseo'
         AND status = 'delivered'
         AND spawn_nonce IS NOT NULL AND spawn_nonce <> ''
         AND (paseo_agent_id IS NULL OR paseo_agent_id = '' OR paseo_workspace_id IS NULL OR paseo_workspace_id = '')`;

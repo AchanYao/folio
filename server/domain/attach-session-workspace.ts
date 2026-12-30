@@ -82,6 +82,10 @@ export function resolveAttachConnection(input: {
   expectedConnectionId: string | null;
 }): AttachConnectionRef {
   const { store, liveServerId, connectionId, serverId, expectedConnectionId } = input;
+  if ((connectionId && store.connections.getConnection(connectionId)?.driver_type === "webhook")
+    || (expectedConnectionId && store.connections.getConnection(expectedConnectionId)?.driver_type === "webhook")) {
+    throw httpError(400, "unsupported_driver_capability", "connection.unsupported_driver_capability");
+  }
   if (connectionId) {
     const connection = store.connections.getConnection(connectionId);
     if (!connection) throw httpError(404, "not_found", "connection.not_found");
@@ -89,7 +93,7 @@ export function resolveAttachConnection(input: {
     return { connection, serverId: effectiveConnectionServerId(connection, liveServerId) };
   }
   if (serverId) {
-    const matched = store.connections.listConnections().filter((conn) => {
+    const matched = store.connections.listPaseoConnections().filter((conn) => {
       const stored = resolveServerId(conn);
       const live = liveServerId?.(conn.id)?.trim() || null;
       if (stored && stored !== serverId) return false;
@@ -146,7 +150,7 @@ export function aliasEndpointsForAttach(
     { connectionId: connection.id, endpointGeneration: connection.endpoint_generation, verifiedHost },
   ];
   if (!resolved) return endpoints;
-  for (const candidate of store.connections.listConnections()) {
+  for (const candidate of store.connections.listPaseoConnections()) {
     if (candidate.id === connection.id) continue;
     const stored = resolveServerId(candidate);
     const live = liveServerId?.(candidate.id)?.trim() || null;

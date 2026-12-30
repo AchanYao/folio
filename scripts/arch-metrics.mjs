@@ -621,6 +621,8 @@ function isStore(file) {
 
 export function classifyEdges(texts, edges) {
   const domainToPaseo = [];
+  const domainToDrivers = [];
+  const driversToDomain = [];
   const domainToApiPresent = [];
   const serviceToRouteModule = [];
   const paseoToDomain = [];
@@ -631,6 +633,8 @@ export function classifyEdges(texts, edges) {
     const route = isRouteModule(edge.to, targetText);
     const present = edge.to === "server/present.ts";
     if (isDomain(edge.from) && isPaseo(edge.to)) domainToPaseo.push(edge);
+    if (isDomain(edge.from) && edge.to.startsWith("server/drivers/")) domainToDrivers.push(edge);
+    if (edge.from.startsWith("server/drivers/") && isDomain(edge.to) && !isDomainPort(edge.to)) driversToDomain.push(edge);
     if (isDomain(edge.from) && (present || route)) domainToApiPresent.push(edge);
     // Adapters implement domain/ports. Any other paseo -> domain edge stays illegal.
     if (isPaseo(edge.from) && isDomain(edge.to) && !isDomainPort(edge.to)) paseoToDomain.push(edge);
@@ -640,7 +644,7 @@ export function classifyEdges(texts, edges) {
       else if (edge.to.startsWith("server/") && !isStore(edge.to) && !STORE_ALLOWED_LEAVES.has(edge.to)) storeToUpper.push(edge);
     }
   }
-  return { domainToPaseo, domainToApiPresent, serviceToRouteModule, paseoToDomain, storeToDomain, storeToUpper };
+  return { domainToPaseo, domainToDrivers, driversToDomain, domainToApiPresent, serviceToRouteModule, paseoToDomain, storeToDomain, storeToUpper };
 }
 
 function publicEdge(edge) {
@@ -797,6 +801,8 @@ function metrics(root) {
     cycles: stronglyConnected(sourceFiles, edges),
     edges: {
       domainToPaseo: layers.domainToPaseo.map(publicEdge),
+      domainToDrivers: layers.domainToDrivers.map(publicEdge),
+      driversToDomain: layers.driversToDomain.map(publicEdge),
       domainToApiPresent: layers.domainToApiPresent.map(publicEdge),
       serviceToRouteModule: layers.serviceToRouteModule.map(publicEdge),
       paseoToDomain: layers.paseoToDomain.map(publicEdge),

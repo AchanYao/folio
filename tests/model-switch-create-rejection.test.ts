@@ -2,7 +2,7 @@ import { afterEach, expect, it } from "vitest";
 import { activeRunningTaskCount, authed, bindTaskSnapshot, boot, cleanup, FakeSession, login, setProjectConcurrencyPool } from "./helpers.js";
 import type { ModelSwitchConfig } from "../shared/model-switch.js";
 import type { StageRunRow } from "../server/store/stage-runs.js";
-import { WorkflowEngine } from "../server/domain/workflow/engine.js";
+import { createPaseoTestEngine } from "./execution-engine-fixture.js";
 
 const opened: Array<{ close: () => Promise<void>; root: string }> = [];
 
@@ -529,7 +529,7 @@ it("resumes an armed pending creation switch after a restart", async () => {
     }),
     updated_at: new Date().toISOString(),
   });
-  const engine = new WorkflowEngine(ctx.desk.store, ctx.desk.bridge, "http://folio.test", 30, { timerPollMs: 0, directoryRetryMs: 5 });
+  const engine = createPaseoTestEngine(ctx.desk.store, ctx.desk.bridge, "http://folio.test", 30, { timerPollMs: 0, directoryRetryMs: 5 });
   try {
     await engine.start();
     await until(() => runOf(ctx.desk, taskId).provider === "omp/b" && runOf(ctx.desk, taskId).status === "running");

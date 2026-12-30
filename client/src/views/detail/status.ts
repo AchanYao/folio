@@ -92,7 +92,7 @@ export function detailStatus({ task, stage, run, latest, stageCount, primary, se
     ...action("connectionInterrupted", finalAgent ? "finalAgentDisconnected" : "paseoUnreachableBanner"),
     outage: true, raw: run?.paseoUnreachableReason ?? undefined,
   };
-  if (run?.unreconciled) return action("awaitingVerification", "unreconciledRunHelp", [
+  if (run?.unreconciled) return action("awaitingVerification", run.driverType === "webhook" ? "webhookDispatchUnknownHelp" : "unreconciledRunHelp", [
     sendBack ? t(finalAgent ? "detailVerifiedIntervention" : "detailVerifiedSendBack") : "",
     finalAgent?.canComplete ? t("detailVerifiedManualCompletion")
       : approveInIntervention ? t("detailVerifiedInterventionApproval", t("approveAdvance"))
@@ -185,6 +185,8 @@ export function detailStatus({ task, stage, run, latest, stageCount, primary, se
       : stage?.status === "delivered" ? "detailReviewDelivery" : "detailManualConfirmation", choose);
     case "completed": return action("completed", "reviewDeliveriesAndAttemptsFor", sendBack ? t("detailCompletedSendBack") : undefined);
     case "running":
+      if (run?.driverType === "webhook") return run.status === "starting"
+        ? action("starting", "webhookDispatchStartingHelp") : action("running", "webhookDispatchRunningHelp", intervention);
       if (finalAgent) {
         const autoClose = !finalAgent.mcpDisabled && !run?.error?.trim() && (run?.status === "running" || run?.status === "starting")
           ? t("finalAgentAutoClose") : intervention;

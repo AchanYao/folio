@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { paseoTestDrivers } from "./execution-engine-fixture.js";
 import { parseResourceResumeJson } from "@shared/resource-pools.js";
 import { evaluateUnifiedAdmission } from "../server/domain/resource-pools/admission.js";
 import { presentResourceResumeForTask } from "../server/domain/resource-pools/resume.js";
@@ -445,6 +446,7 @@ describe("Attempt 3 send-back regression suite (#C14 R2-B1..B6 + Important #1..#
     const drainSpy = vi.fn();
     await dispatchQueuedCreateRetry({
       store: desk.store,
+      drivers: paseoTestDrivers(desk.bridge),
       bridge: {
         ...desk.bridge,
         listAgentsLive: async () => [liveHit],
@@ -473,6 +475,7 @@ describe("Attempt 3 send-back regression suite (#C14 R2-B1..B6 + Important #1..#
     const reconcileSpy2 = vi.fn();
     await dispatchQueuedCreateRetry({
       store: desk.store,
+      drivers: paseoTestDrivers(desk.bridge),
       bridge: {
         ...desk.bridge,
         listAgentsLive: async () => [],
@@ -574,6 +577,7 @@ describe("Attempt 3 send-back regression suite (#C14 R2-B1..B6 + Important #1..#
     desk.store.tasks.updateTask(retryTaskId, { status: "in_progress", workflow_state: "running", current_run_id: retryRunId, updated_at: now });
     await dispatchQueuedCreateRetry({
       store: desk.store,
+      drivers: paseoTestDrivers(desk.bridge),
       bridge: {
         ...desk.bridge,
         listAgentsLive: async () => [],

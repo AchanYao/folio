@@ -18,8 +18,9 @@ import type { StartWorktree } from "../../project-fields.js";
 import { assertTaskNotClosed } from "../task-closure.js";
 import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import { parseDispatchRequest, type DispatchRequest, type SplitChildSpec } from "../task-dispatch-parse.js";
+import { protectWebhookCapabilityWrite } from "../webhook-run-write.js";
 import { buildTaskRow } from "../tasks/factory.js";
-import { buildDirectRunStageInput, directRunIsolateWorkspace, hasProjectDirectRunEnv, projectDefaultModelCandidates } from "../project-direct-run.js";
+import { buildDirectRunStageInput, directRunIsolateWorkspace, hasProjectDirectRunEnv, projectDefaultModelCandidates, projectUsesWebhook } from "../project-direct-run.js";
 import { assertExplicitConnectionsExist, assertPendingStagesEnv, projectEnvStages } from "../stage-env-validation.js";
 import { assertNewStagesResourceWriteAuthority } from "../resource-pools/guards.js";
 import { validateStagesResourceClaims } from "../resource-pools/settings.js";
@@ -50,13 +51,13 @@ export type TaskDispatchHost = {
   adoptCachedSpawn(runId: string): void;
   materializeStage(task: TaskRow, stage: TaskStageRow, project: ProjectRow, actor: WorkflowActor, now: string, queueWithoutRun: boolean): StageMaterial | null;
   deliverDueDelay(taskId: string, runId: string, responseFinished?: Promise<boolean>): Promise<void>;
-  spawnAgent(run: StageRunRow, token: string): Promise<void>;
+  spawnAgent(run: StageRunRow, token: string): Promise<unknown>;
   startWorkflow(taskId: string, actor: WorkflowActor, options?: { deferRemote?: boolean }): Promise<void>;
   evaluateBlockedDependents(taskId: string): Promise<void>;
   flushReadyWaits(): Promise<void>;
   wakeUnlockedAndDrain?(taskId: string, projectId: string, options?: { batchSeq?: number; deferRemote?: boolean }): Promise<void>;
   drainWaitingSlots(projectId: string, options?: { deferRemote?: boolean }): Promise<void>;
-  enqueueArchive(taskId: string, deliveredRunId: string | null, completionId: string | null, response?: Promise<boolean>, nextLaunch?: Promise<void>): void;
+  enqueueArchive(taskId: string, deliveredRunId: string | null, completionId: string | null, response?: Promise<boolean>, nextLaunch?: Promise<unknown>): void;
   enqueueClose(taskId: string): void;
   activity(taskId: string, actor: WorkflowActor, kind: string, body: string, at?: string): void;
   resolveProjectModels(project: ProjectRow, connectionId?: string | null): Promise<ModelCandidate[]>;
@@ -105,7 +106,7 @@ export class TaskDispatchFlow {
 
   async run(taskId: string, actor: WorkflowActor, body: Record<string, unknown>, responseFinished?: Promise<boolean>): Promise<DispatchOutcome> {
     const preTask = requireTask(this.store, taskId);
-    const request = parseDispatchRequest(body, this.host.knownSecrets(), Boolean(actor.stageRunId));
+    const request = parseDispatchRequest(protectWebhookCapabilityWrite(this.store, actor.stageRunId, body), this.host.knownSecrets(), Boolean(actor.stageRunId));
     if (actor.kind === "agent" && !actor.stageRunId && actor.tokenPermissions) {
       if (request.action === "complete") {
         requirePermissionSet(actor.tokenPermissions, "workflow:write", "tasks:accept");
@@ -449,9 +450,9 @@ export class TaskDispatchFlow {
       } else if (spec.stages) {
         store.workflow.insertCustomTaskStages(id, spec.stages.map((item) => ({ ...item, allow_agent_dispatch: 0 })), now);
       } else if (child.directRun) {
-        if (child.directCandidates.length > 0) {
+        if (child.directCandidates.length > 0 || projectUsesWebhook(store, child.project)) {
           const isolate = directRunIsolateWorkspace({ worktree_enabled: worktree.worktree_enabled }, child.project);
-          store.workflow.insertCustomTaskStages(id, [buildDirectRunStageInput(child.project, isolate, child.directCandidates)], now);
+          store.workflow.insertCustomTaskStages(id, [buildDirectRunStageInput(store, child.project, isolate, child.directCandidates)], now);
         }
       }
       store.tasks.insertTaskLink({
@@ -553,7 +554,7 @@ export class TaskDispatchFlow {
         directCandidates = projectDefaultModelCandidates(project).length > 0
           ? projectDefaultModelCandidates(project)
           : autoModels.get(`${project.id}\0${project.default_connection_id?.trim() ?? ""}`) ?? [];
-        if (spec.autoStart && directCandidates.length === 0) {
+        if (spec.autoStart && directCandidates.length === 0 && !projectUsesWebhook(store, project)) {
           throw stageEnvIssuesError([{ position: 0, name: "执行", gaps: ["model"], childTitle: spec.title }]);
         }
       }

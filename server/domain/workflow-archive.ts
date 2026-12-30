@@ -4,6 +4,8 @@ import { effectiveWorktreeEnabled } from "../project-fields.js";
 import { newId } from "../crypto.js";
 import type { FolioStore } from "../store/index.js";
 import type { StageRunRow } from "../store/stage-runs.js";
+import type { ExecutionDriverRegistry } from "./ports/execution-driver.js";
+import { driverTypeOf, isPaseoRun } from "./execution-target.js";
 import { sameEndpoint } from "./ports/paseo-helpers.js";
 import { IncompleteArchiveDirectory, type WorkflowArchivePaseoPort } from "./ports/paseo.js";
 import { redactSensitiveText } from "../redact.js";
@@ -36,87 +38,95 @@ export class WorkflowArchive {
   private readonly interruptWrites = new Set<() => void>();
 
   constructor(private store: FolioStore, private bridge: WorkflowArchivePaseoPort, private stamp: () => string,
+    private drivers: ExecutionDriverRegistry,
     private onAgentArchived?: (connectionId: string, agentId: string, endpointGeneration: number) => void) {}
 
   hasPendingAgentArchive(runId: string): boolean {
     return this.pendingAgents.has(runId);
   }
 
-  enqueue(taskId: string, deliveredRunId: string | null, completionId: string | null, response?: Promise<boolean>, nextLaunch?: Promise<void>): void {
+  enqueue(taskId: string, deliveredRunId: string | null, completionId: string | null, response?: Promise<boolean>, nextLaunch?: Promise<unknown>): void {
     const scope = { taskId };
     const task = this.taskForArchive(scope);
     if (!task) return;
-    const delivered = deliveredRunId && task.archive_agent_on_stage_deliver === 1 ? this.store.runs.getStageRun(deliveredRunId) : null;
-    const agent = delivered?.kind === "agent" && delivered.status === "delivered" && delivered.external_session !== 1 ? delivered : null;
+    const delivered = deliveredRunId ? this.store.runs.getStageRun(deliveredRunId) : null;
+    const agent = delivered?.kind === "agent" && delivered.status === "delivered" ? delivered : null;
     if (response && task.archive_workspace_on_workflow_complete === 1) this.protectDelivery(taskId, response);
 
     if (agent) {
-      const attempt = (async () => {
-        if (!await this.afterResponse(response)) {
-          this.skip(scope, "Agent", "交付响应未发送完成");
-          return false;
-        }
-        // A successor may still need this Agent to discover its Workspace.
-        if (nextLaunch) await nextLaunch.catch(() => undefined);
-        return this.archiveDeliveredAgent(agent, task.archive_workspace_on_workflow_complete === 1);
-      })().finally(() => this.pendingAgents.delete(agent.id));
-      this.pendingAgents.set(agent.id, attempt);
-      this.track(attempt);
+      this.drivers.require(driverTypeOf(agent)).onStageDelivered(agent, () => {
+        if (task.archive_agent_on_stage_deliver !== 1 || agent.external_session === 1) return;
+        const attempt = (async () => {
+          if (!await this.afterResponse(response)) {
+            this.skip(scope, "Agent", "交付响应未发送完成");
+            return false;
+          }
+          // A successor may still need this Agent to discover its Workspace.
+          if (nextLaunch) await nextLaunch.catch(() => undefined);
+          return this.archiveDeliveredAgent(agent, task.archive_workspace_on_workflow_complete === 1);
+        })().finally(() => this.pendingAgents.delete(agent.id));
+        this.pendingAgents.set(agent.id, attempt);
+        this.track(attempt);
+      });
     }
 
-    if (!completionId || task.archive_workspace_on_workflow_complete !== 1) return;
-    const sources = this.store.runs.listStageRuns(taskId).filter((run) => run.kind === "agent");
-    const lastStage = task.current_stage_id ? this.store.workflow.getTaskStage(task.current_stage_id) : null;
-    const requiresAgent = task.archive_agent_on_stage_deliver === 1 && lastStage?.kind === "agent";
-    let terminalAgentRun: StageRunRow | undefined;
-    if (requiresAgent) {
-      for (let index = sources.length - 1; index >= 0; index--) {
-        const run = sources[index];
-        if (run.task_stage_id === lastStage.id && run.status === "delivered") {
-          terminalAgentRun = run;
-          break;
-        }
-      }
-    }
-    const needsTerminalAgent = requiresAgent && terminalAgentRun?.external_session !== 1;
-    const terminalAgentRunId = needsTerminalAgent ? terminalAgentRun?.id : undefined;
-    const attempt = terminalAgentRunId ? this.pendingAgents.get(terminalAgentRunId) : undefined;
-    const deliveries = [...(this.deliveryResponses.get(taskId) ?? [])];
-    this.track((async () => {
-      if (!await this.afterResponse(response)) {
-        this.skip(scope, "Workspace", "交付响应未发送完成");
-        return;
-      }
-      await Promise.all(deliveries);
-      if (this.closed) return;
-      // Separate acceptance can arrive before or long after the terminal Agent's
-      // attempt. Reuse its active result or existing success activity; never resend.
-      if (needsTerminalAgent) {
-        const confirmed = attempt ? await attempt : terminalAgentRunId !== undefined
-          && this.store.collaboration.hasActivity(taskId, agentArchiveActivityId(terminalAgentRunId), "paseo_agent_archived");
-        if (!confirmed) {
-          this.skip(scope, "Workspace", "末段 Agent 归档未确认");
+    if (!completionId) return;
+    this.onTerminal(taskId, "completed", (runs) => {
+      if (task.archive_workspace_on_workflow_complete !== 1) return;
+      const sources = runs.filter(isPaseoRun);
+      const lastStage = task.current_stage_id ? this.store.workflow.getTaskStage(task.current_stage_id) : null;
+      let terminalAgentRun: StageRunRow | undefined;
+      for (const run of runs) if (run.task_stage_id === lastStage?.id && run.status === "delivered") terminalAgentRun = run;
+      const needsTerminalAgent = task.archive_agent_on_stage_deliver === 1 && lastStage?.kind === "agent"
+        && (terminalAgentRun ? isPaseoRun(terminalAgentRun) : true) && terminalAgentRun?.external_session !== 1;
+      const terminalAgentRunId = needsTerminalAgent ? terminalAgentRun?.id : undefined;
+      const attempt = terminalAgentRunId ? this.pendingAgents.get(terminalAgentRunId) : undefined;
+      const deliveries = [...(this.deliveryResponses.get(taskId) ?? [])];
+      this.track((async () => {
+        if (!await this.afterResponse(response)) {
+          this.skip(scope, "Workspace", "交付响应未发送完成");
           return;
         }
-      }
-      if (!this.closed) await this.archiveWorkspaces(scope, sources, completionId);
-    })());
+        await Promise.all(deliveries);
+        if (this.closed) return;
+        // Separate acceptance can arrive before or long after the terminal Agent's
+        // attempt. Reuse its active result or existing success activity; never resend.
+        if (needsTerminalAgent) {
+          const confirmed = attempt ? await attempt : terminalAgentRunId !== undefined
+            && this.store.collaboration.hasActivity(taskId, agentArchiveActivityId(terminalAgentRunId), "paseo_agent_archived");
+          if (!confirmed) {
+            this.skip(scope, "Workspace", "末段 Agent 归档未确认");
+            return;
+          }
+        }
+        if (!this.closed) await this.archiveWorkspaces(scope, sources, completionId);
+      })());
+    });
   }
 
   enqueueClose(taskId: string): void {
     const scope = { taskId, onClose: true } as const;
-    if (this.taskForArchive(scope)?.archive_workspace_on_workflow_complete !== 1) return;
-    // Snapshot known bindings now; a late create ACK is not evidence for this job.
-    const sources = this.store.runs.listStageRuns(taskId).filter((run) => run.kind === "agent" && (run.paseo_workspace_id || run.paseo_agent_id));
-    if (!sources.length) return;
-    const interrupt = () => this.skip(scope, "Workspace", "Folio 停机，尚未处理完的归档结果未确认");
-    this.interruptWrites.add(interrupt);
-    this.track((async () => {
-      await setImmediate();
-      // Also include a delivery that committed just before close but registered its response later in the same turn.
-      await Promise.allSettled(this.deliveryResponses.get(taskId) ?? []);
-      await this.archiveWorkspaces(scope, sources);
-    })().finally(() => this.interruptWrites.delete(interrupt)));
+    this.onTerminal(taskId, "closed", (runs) => {
+      if (this.taskForArchive(scope)?.archive_workspace_on_workflow_complete !== 1) return;
+      // Snapshot known bindings now; a late create ACK is not evidence for this job.
+      const sources = runs.filter((run) => isPaseoRun(run) && (run.paseo_workspace_id || run.paseo_agent_id));
+      if (!sources.length) return;
+      const interrupt = () => this.skip(scope, "Workspace", "Folio 停机，尚未处理完的归档结果未确认");
+      this.interruptWrites.add(interrupt);
+      this.track((async () => {
+        await setImmediate();
+        // Also include a delivery that committed just before close but registered its response later in the same turn.
+        await Promise.allSettled(this.deliveryResponses.get(taskId) ?? []);
+        await this.archiveWorkspaces(scope, sources);
+      })().finally(() => this.interruptWrites.delete(interrupt)));
+    });
+  }
+
+  private onTerminal(taskId: string, outcome: "completed" | "closed", archive: (runs: StageRunRow[]) => void): void {
+    const runs = this.store.runs.listStageRuns(taskId).filter((run) => run.kind === "agent");
+    for (const type of new Set(runs.map(driverTypeOf))) {
+      this.drivers.require(type).onWorkflowTerminal({ taskId, outcome }, () => { if (type === "paseo") archive(runs); });
+    }
   }
 
   close(): void {
@@ -149,6 +159,7 @@ export class WorkflowArchive {
 
   private async archiveDeliveredAgent(delivered: StageRunRow, archiveWorkspaces: boolean): Promise<boolean> {
     if (delivered.external_session === 1) return true;
+    if (!isPaseoRun(delivered)) return true;
     const { task_id: taskId, connection_id: connectionId, paseo_agent_id: agentId } = delivered;
     const scope = { taskId };
     const task = this.taskForArchive(scope);

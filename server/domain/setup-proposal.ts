@@ -15,7 +15,8 @@ import { text } from "../http/validate.js";
 import { redactSensitiveText } from "../redact.js";
 import { assertTaskNotClosed } from "./task-closure.js";
 import { assertNoBlockingReviewBrief, type WorkflowActor } from "./workflow/rules.js";
-import { maxRejectsOf, parseCatalogConnectionId, parseStages, parseWorkflowFlag, rejectLimitPromptOf, templateNeedsCatalogConnection } from "./templates/stages.js";
+import { maxRejectsOf, parseCatalogConnectionId, parseStages, parseWorkflowFlag, rejectLimitPromptOf, setupProposalProtocolKey, templateNeedsCatalogConnection } from "./templates/stages.js";
+import { protectWebhookCapabilityWrite } from "./webhook-run-write.js";
 import { assertRoleIdsExist } from "../roles.js";
 import { completeSetupConfirmation, type SetupProposalAdvanceEngine as AdvanceEngine } from "./setup-proposal-complete.js";
 
@@ -178,10 +179,9 @@ export function submitSetupProposal(
   const task = store.tasks.getTask(taskId);
   if (!task) throw httpError(404, "not_found", "task.not_found");
   assertTaskNotClosed(task);
-  if (task.status === "done" || task.workflow_state === "completed") {
-    throw httpError(409, "already_done", "setup.proposal_task_done");
-  }
-  const payload = normalizePayload(store, body, actor, knownSecrets);
+  if (task.status === "done" || task.workflow_state === "completed") throw httpError(409, "already_done", "setup.proposal_task_done");
+  const safeBody = protectWebhookCapabilityWrite(store, actor.stageRunId, body, setupProposalProtocolKey);
+  const payload = normalizePayload(store, safeBody, actor, knownSecrets);
   if (payload.projects.length > 0 && task.project_id === DEFAULT_PROJECT_ID && task.template_id === null
     && store.workflow.listTaskStages(task.id).some((stage) => stage.position === 0 && stage.allow_agent_submit_setup_proposal === 1)) {
     throw httpError(400, "bad_field", "setup.preset_projects_forbidden");
@@ -207,7 +207,7 @@ export function submitSetupProposal(
       revision,
       stage_run_id: actor.stageRunId,
       status: "pending_confirmation",
-      summary: redact(text(body.summary ?? "", "方案说明", 0, 2000, { english: true }), knownSecrets),
+      summary: redact(text(safeBody.summary ?? "", "方案说明", 0, 2000, { english: true }), knownSecrets),
       payload_json: JSON.stringify(payload),
       selection_json: null,
       results_json: null,
@@ -403,10 +403,9 @@ function runBindings(store: FolioStore, proposalId: string, payload: StoredSetup
 function createTemplate(store: FolioStore, item: StoredSetupTemplate, now: string): string {
   const stages = parseStages(item.stages, { store, forbidSetupSubmitKey: "setup.workflow_self_submit_forbidden" });
   assertStageConnections(store, stages);
-  if (item.catalogConnectionId && !store.connections.getConnection(item.catalogConnectionId)) {
-    throw httpError(400, "connection_missing", "setup.catalog_host_missing");
-  }
-  if (templateNeedsCatalogConnection(stages) && !item.catalogConnectionId) {
+  if (item.catalogConnectionId && !store.connections.getConnection(item.catalogConnectionId)) throw httpError(400, "connection_missing", "setup.catalog_host_missing");
+  if (item.catalogConnectionId) parseCatalogConnectionId(store, item.catalogConnectionId);
+  if (templateNeedsCatalogConnection(store, stages) && !item.catalogConnectionId) {
     throw httpError(400, "catalog_connection_required", "template.catalog_connection_required");
   }
   const id = newId("tpl");
@@ -567,7 +566,7 @@ function normalizeTemplate(store: FolioStore, value: unknown, actor: SubmitActor
   const catalog = record.catalogConnectionId === undefined || record.catalogConnectionId === null
     ? null
     : parseCatalogConnectionId(store, record.catalogConnectionId);
-  if (templateNeedsCatalogConnection(parsed) && !catalog) {
+  if (templateNeedsCatalogConnection(store, parsed) && !catalog) {
     throw httpError(400, "catalog_connection_required", "template.catalog_connection_required");
   }
   return {

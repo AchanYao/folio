@@ -291,7 +291,10 @@ export function parseCommentEntityRefs(
   return result;
 }
 
-export function redactCommentInputRecord(record: Record<string, unknown>, knownSecrets: readonly string[]): void {
+export function redactCommentInputRecord(
+  record: Record<string, unknown>,
+  knownSecrets: readonly string[],
+): void {
   if (typeof record.body === "string") record.body = redactSensitiveText(record.body, knownSecrets);
   if (typeof record.summary === "string") record.summary = redactSensitiveText(record.summary, knownSecrets);
   if (Array.isArray(record.items)) {

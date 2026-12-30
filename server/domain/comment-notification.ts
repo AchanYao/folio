@@ -1,5 +1,6 @@
 import { truncateText } from "@shared/comment-semantics.js";
 import type { CommentNotification, CommentNotificationResult } from "@shared/dto/collaboration.js";
+import { capabilitiesForDriver } from "@shared/dto/execution-driver.js";
 import type { FolioStore } from "../store/index.js";
 import type { TaskStageRow } from "../store/workflow.js";
 import type { StageRunRow } from "../store/stage-runs.js";
@@ -54,6 +55,12 @@ export function pendingCommentReceipt(stage: TaskStageRow): CommentNotification 
   return { stageId: stage.id, stageName: stage.name, stagePosition: stage.position, status: "pending", phase: "checking" };
 }
 
+export function commentStageTarget(store: FolioStore, taskId: string, stageId: string): StageRunRow | "unsupported" | null {
+  const execution = store.runs.latestStageExecution(taskId, stageId);
+  if (execution && !capabilitiesForDriver(execution.driver_type ?? "paseo").interactiveChat) return "unsupported";
+  return store.runs.latestBoundStageAgent(taskId, stageId);
+}
+
 /** Pure local SQLite and in-memory precheck (zero network I/O). */
 export function planCommentNotifications(
   ctx: Pick<DeliveryContext, "store" | "engine"> & { bridge: Pick<CommentNotificationPaseoPort, "isLive"> },
@@ -63,7 +70,11 @@ export function planCommentNotifications(
   const receipts = stages.map(pendingCommentReceipt);
   const groups = new Map<string, BoundStage[]>();
   for (const [index, stage] of stages.entries()) {
-    const run = ctx.store.runs.latestBoundStageAgent(task.id, stage.id);
+    const run = commentStageTarget(ctx.store, task.id, stage.id);
+    if (run === "unsupported") {
+      applyReceiptStatus(receipts, index, skipped("driver_unsupported"));
+      continue;
+    }
     if (!run?.paseo_agent_id) {
       applyReceiptStatus(receipts, index, skipped("no_agent"));
       continue;
@@ -189,6 +200,9 @@ async function deliverCommentGroup(
   const stopped = () => engine.isStopped();
   if (stopped()) return null;
   const { run } = group[0]!;
+  const unsupported = group.filter((entry) => commentStageTarget(store, task.id, entry.stage.id) === "unsupported");
+  if (unsupported.length) publish(unsupported, skipped("driver_unsupported"));
+  if (unsupported.length === group.length) return null;
   const connection = run.connection_id ? store.connections.getConnection(run.connection_id) : null;
   if (!sameEndpoint(run, connection)) return skipped("endpoint_changed");
   const preCurrent = task.current_run_id ? store.runs.getStageRun(task.current_run_id) : null;
@@ -228,14 +242,17 @@ async function deliverCommentGroup(
   const eligible: BoundStage[] = [];
   const unbound: BoundStage[] = [];
   const changed: BoundStage[] = [];
+  const unsupportedAfterCheck: BoundStage[] = [];
   for (const entry of group) {
     const stage = store.workflow.getTaskStage(entry.stage.id);
-    const latest = stage?.archived_at === null && store.runs.latestBoundStageAgent(task.id, stage.id);
-    if (latest === null) unbound.push(entry);
+    const latest = stage?.archived_at === null && commentStageTarget(store, task.id, stage.id);
+    if (latest === "unsupported") unsupportedAfterCheck.push(entry);
+    else if (latest === null) unbound.push(entry);
     else if (latest && latest.id === entry.run.id && latest.paseo_agent_id === run.paseo_agent_id && sameEndpoint(latest, connection)) eligible.push(entry);
     else changed.push(entry);
   }
   if (unbound.length) publish(unbound, skipped("no_agent"));
+  if (unsupportedAfterCheck.length) publish(unsupportedAfterCheck, skipped("driver_unsupported"));
   if (changed.length) publish(changed, skipped("target_changed"));
   if (!eligible.length) return skipped("target_changed");
   const current = currentTask.current_run_id ? store.runs.getStageRun(currentTask.current_run_id) : null;
@@ -328,7 +345,9 @@ async function deliverCommentGroup(
   if (blockedByResume) return skipped("resume_pending");
   if (stopped()) return null;
   try {
-    await bridge.send(connection.id, run.paseo_agent_id, text, { messageId, activeTurnBehavior: "steer" }, connection.endpoint_generation);
+    const receipt = await engine.driver(run.driver_type ?? "paseo").sendContinuation("mention", () =>
+      bridge.send(connection.id, run.paseo_agent_id, text, { messageId, activeTurnBehavior: "steer" }, connection.endpoint_generation));
+    if (receipt.kind === "unsupported") return skipped("driver_unsupported");
     if (stopped()) return null;
     return { status: "sent" };
   } catch (error) {

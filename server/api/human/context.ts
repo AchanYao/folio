@@ -6,6 +6,7 @@ import { newId } from "../../crypto.js";
 import type { WorkflowEngine } from "../../domain/workflow/engine.js";
 import type { OutboundWebhookDispatcher } from "../../domain/outbound-webhooks.js";
 import type { SessionWatchService } from "../../domain/session-watches.js";
+import type { WebhookDriverConfigs } from "../../drivers/webhook-config.js";
 import { httpError } from "../../errors.js";
 import { readJsonObject } from "../../http-body.js";
 import { humanName } from "../../human-name.js";
@@ -24,6 +25,7 @@ export type FolioAppOptions = {
   store: FolioStore;
   bridge: PaseoBridge;
   secrets: ConnectionSecrets;
+  webhookDrivers: WebhookDriverConfigs;
   demo: boolean;
   dataDirName: string;
   appVersion?: string;

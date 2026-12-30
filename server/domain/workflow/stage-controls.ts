@@ -13,6 +13,7 @@ import { assertPendingStagesEnv } from "../stage-env-validation.js";
 import { buildWaitRows, parseStageWaitBody } from "../stage-waits.js";
 import { assertTaskNotClosed } from "../task-closure.js";
 import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
+import { redactWebhookRunWrite } from "../webhook-run-write.js";
 import {
   assertExpectedRun,
   assertNoBlockingReviewBrief,
@@ -47,12 +48,53 @@ export type StageControlsHost = {
   runAdmissionTx<T>(fn: () => T): T;
   prepareStageInTx(taskId: string, stageId: string, actor: WorkflowActor): StageMaterial | null;
   settleStageEntry(taskId: string, prepared: StageMaterial, deferRemote: boolean, options: { fromQueue: boolean }): Promise<void>;
-  spawnAgent(run: StageRunRow, token: string): Promise<void>;
+  spawnAgent(run: StageRunRow, token: string): Promise<unknown>;
   deliverDueDelay(taskId: string, runId: string): Promise<void>;
   resolveProjectModels(project: ProjectRow, connectionId?: string | null): Promise<ModelCandidate[]>;
 };
 
 export type StageControlsDeps = { store: FolioStore; host: StageControlsHost };
+
+function redactWaitInput(
+  store: FolioStore,
+  taskId: string,
+  actor: WorkflowActor,
+  body: Record<string, unknown>,
+): { body: Record<string, unknown>; webhook: boolean } {
+  const task = actor.stageRunId ? null : store.tasks.getTask(taskId);
+  const run = actor.stageRunId
+    ? store.runs.getStageRun(actor.stageRunId)
+    : task?.current_run_id ? store.runs.getStageRun(task.current_run_id) : null;
+  if (run?.driver_type !== "webhook") return { body, webhook: false };
+  if (typeof body.reason !== "string") return { body, webhook: true };
+  return { body: { ...body, reason: redactWebhookRunWrite(store, run, body.reason) }, webhook: true };
+}
+
+function redactChildInput(store: FolioStore, run: StageRunRow, body: Record<string, unknown>): Record<string, unknown> {
+  if (run.driver_type !== "webhook" || !Array.isArray(body.tasks)) return body;
+  const selected = body.tasks.map((raw) => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const record = raw as Record<string, unknown>;
+    const picked: Record<string, unknown> = {};
+    if (typeof record.title === "string") picked.title = record.title;
+    if (typeof record.description === "string") picked.description = record.description;
+    return picked;
+  });
+  if (selected.every((item) => item === null || Object.keys(item).length === 0)) return body;
+  const redacted = redactWebhookRunWrite(store, run, selected);
+  return {
+    ...body,
+    tasks: body.tasks.map((raw, index) => {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+      const target = redacted[index];
+      if (!target || typeof target !== "object" || Array.isArray(target)) return raw;
+      const next = { ...(raw as Record<string, unknown>) };
+      if (typeof next.title === "string" && typeof target.title === "string") next.title = target.title;
+      if (typeof next.description === "string" && typeof target.description === "string") next.description = target.description;
+      return next;
+    }),
+  };
+}
 
 function logChildFollowUp(scope: string, error: unknown): void {
   console.error(`[folio] child tasks ${scope}`, error instanceof HttpError ? `${error.status} ${error.code}` : error instanceof Error ? error.name : "error");
@@ -67,7 +109,8 @@ export class StageControls {
 
   async declareStageWait(taskId: string, actor: WorkflowActor, body: Record<string, unknown>): Promise<Record<string, unknown>> {
     const store = this.store;
-    const parsed = parseStageWaitBody(body, this.deps.host.knownSecrets());
+    const waitInput = redactWaitInput(store, taskId, actor, body);
+    const parsed = parseStageWaitBody(waitInput.body, waitInput.webhook ? [] : this.deps.host.knownSecrets());
     const now = this.deps.host.stamp();
     let canceledRunId: string | null = null;
     const outcome = store.transaction(() => {
@@ -182,7 +225,9 @@ export class StageControls {
     const store = this.store;
     const { host } = this.deps;
     const parent = requireTask(store, taskId);
-    const parsed = parseChildTaskBody(body, parent.project_id);
+    const spawningRun = actor.stageRunId ? store.runs.getStageRun(actor.stageRunId) : null;
+    const childInput = spawningRun ? redactChildInput(store, spawningRun, body) : body;
+    const parsed = parseChildTaskBody(childInput, parent.project_id);
     if (actor.kind === "agent" && !actor.stageRunId && actor.tokenPermissions) {
       if (parsed.autoStart || parsed.tasks.some((item) => item.waitForCompletion)) {
         requirePermissionSet(actor.tokenPermissions, "tasks:write", "workflow:write");
@@ -223,7 +268,10 @@ export class StageControls {
       if (last && stage.id === last.id && parsed.tasks.some((item) => item.waitForCompletion)) {
         throw httpError(400, "last_stage", "workflow.child_last_stage");
       }
-      const spawned = insertSpawnedChildren(store, task, stage, run.id, actor.name, parsed.tasks, host.knownSecrets(), now, autoModels, { autoStart: parsed.autoStart });
+      const spawned = insertSpawnedChildren(store, task, stage, run.id, actor.name, parsed.tasks, host.knownSecrets(), now, autoModels, {
+        autoStart: parsed.autoStart,
+        descriptionRedacted: spawningRun?.driver_type === "webhook",
+      });
       recordActivity(store, task.id, actor, "child_tasks_spawned", `创建了 ${spawned.ids.length} 个子任务。`, now);
       if (!parsed.autoStart) return { ...spawned, prepared: [], projectId: task.project_id };
       const startActor: WorkflowActor = { kind: "system", name: actor.name };

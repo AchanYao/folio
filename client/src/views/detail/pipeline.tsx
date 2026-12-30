@@ -155,7 +155,11 @@ export function Pipeline({
           </p>
           <h3>{open.name}</h3>
           {(!current || featured) && <div className="run-result" data-kind={featured?.status} data-stage-run-id={featured?.id} data-highlight={featured && focusedRunId === featured.id ? "true" : undefined}>
-            <div className="chips"><strong>{featured ? `${current ? t("currentAttempt") : t("latestRun")} · ${runStatusLabel(featured.status, language)}` : t("notRunYet")}</strong>{featured && <span className="tiny">{t("attemptAndTime", featured.attempt, formatWhen(featured.finishedAt ?? featured.startedAt, language))}</span>}{featured?.paseoAgentUrl ? <a className="linkish run-agent-link" href={featured.paseoAgentUrl} target="_blank" rel="noopener noreferrer" title={t("openPaseoSession")}><ExternalLink size={12} aria-hidden="true" />{t("openPaseoSession")}</a> : null}</div>
+            <div className="chips">
+              <strong>{featured ? `${current ? t("currentAttempt") : t("latestRun")} · ${runStatusLabel(featured.status, language)}` : t("notRunYet")}</strong>
+              {featured && <span className="tiny">{t("attemptAndTime", featured.attempt, formatWhen(featured.finishedAt ?? featured.startedAt, language))}</span>}
+              {featured?.driverType === "webhook" ? <WebhookRunReceipt run={featured} /> : featured?.paseoAgentUrl ? <a className="linkish run-agent-link" href={featured.paseoAgentUrl} target="_blank" rel="noopener noreferrer" title={t("openPaseoSession")}><ExternalLink size={12} aria-hidden="true" />{t("openPaseoSession")}</a> : null}
+            </div>
             {featured && <>
               {featuredText && <p className="break">{featuredText}</p>}
               <Disclosure summary={t("runInformation")}><RunInfo run={featured} omit={featuredText} errorShownAbove={featured.id === featuredErrorRunId} agentLinkShownAbove={Boolean(featured.paseoAgentUrl)} /></Disclosure>
@@ -197,7 +201,7 @@ export function Pipeline({
                 meta={<StageConfigurationMeta stage={open} roleLabel={openRoleLabel} />}
               >
                 <PolicySection stage={open} roleLabel={openRoleLabel} target={target?.name} onSave={onSavePolicy} readOnly={readOnly} />
-                <ConfiguredModels stage={open} />
+                {featured?.driverType !== "webhook" && <ConfiguredModels stage={open} />}
               </Disclosure>
             </>
           )}
@@ -207,7 +211,7 @@ export function Pipeline({
             <pre className="role-prompt-preview">{open.sharedPromptContent}</pre>
             <p className="tiny">{t("stagePromptFrozenHint")}</p>
           </Disclosure> : null}
-          {onAttachStage && attachStageId === open.id ? (
+          {onAttachStage && attachStageId === open.id && featured?.driverType !== "webhook" ? (
             <div className="detail-actions"><Button type="button" variant="outline" size="sm" onClick={() => onAttachStage(open)}>{t("linkFreeSession")}</Button></div>
           ) : null}
         </article>
@@ -265,6 +269,18 @@ export function Pipeline({
 
 function number(value: number) { return String(value).padStart(2, "0"); }
 
+function WebhookRunReceipt({ run }: { run: StageRunDto }) {
+  const t = useTranslator();
+  const receipt = run.driverDispatch;
+  const state = receipt?.state;
+  const key = state === "unknown" || run.unreconciled ? "webhookDispatchUnknown"
+    : state === "rejected" || state === "not_sent" || run.status === "error" ? "webhookDispatchFailed"
+      : state === "accepted" ? "webhookDispatchAccepted"
+        : run.finishedAt ? "webhookDispatchNotConfirmed" : "webhookDispatchPending";
+  return <><Badge tone="neutral">Webhook</Badge><span className="tiny tabular-nums">{t(key)}
+    {receipt?.durationMs != null ? <> · {receipt.durationMs} ms</> : null}</span></>;
+}
+
 function RunInfo({ run, omit, errorShownAbove, agentLinkShownAbove }: { run: StageRunDto; omit?: string | null; errorShownAbove?: boolean; agentLinkShownAbove?: boolean }) {
   const language = useLanguage();
   const t = useTranslator();
@@ -274,8 +290,10 @@ function RunInfo({ run, omit, errorShownAbove, agentLinkShownAbove }: { run: Sta
     ? usage.contextWindowUsedTokens / usage.contextWindowMaxTokens : null;
   return <div className="run-info">
     <div className="kv">
+      {run.driverType === "webhook" ? <><span>{t("executionDriver")}</span><span className="chips"><WebhookRunReceipt run={run} /></span></> : <>
       <span>{t("provider")}</span><span className="mono break">{run.provider || "—"}</span>
       <span>Agent</span><span className="break">{run.paseoAgentTitle} {run.paseoAgentId || "—"}{run.paseoAgentId && <>{" "}<button type="button" className="linkish" onClick={() => void copyText(run.paseoAgentId!)}>{t("copy")}</button></>}{run.paseoAgentUrl && !agentLinkShownAbove && <>{" "}<a className="linkish run-agent-link" href={run.paseoAgentUrl} target="_blank" rel="noopener noreferrer" title={t("openPaseoSession")}><ExternalLink size={12} aria-hidden="true" />{t("openPaseoSession")}</a></>}</span>
+      </>}
       {(run.roleId || run.roleName) ? (
         <>
           <span>{t("roleLabel")}</span>

@@ -118,7 +118,7 @@ export function needsRemoteTaskStartEnv(store: FolioStore, taskId: string): bool
   if (!task || task.workflow_state !== "idle" || store.workflow.taskHasStages(taskId) || task.template_id) return false;
   const project = store.tasks.getProject(task.project_id);
   if (!project || project.default_template_id) return false;
-  const connections = store.connections.listConnections();
+  const connections = store.connections.listPaseoConnections();
   if (connections.length === 0) return false;
 
   if (task.project_id === DEFAULT_PROJECT_ID) {
@@ -207,7 +207,7 @@ export async function resolveTaskEnv(
   project: ProjectRow | null,
   explicit: { connectionId?: string; cwd?: string; modelCandidates?: ModelCandidate[]; preferredConnectionId?: string | null },
 ): Promise<ResolvedTaskEnv> {
-  const connections = store.connections.listConnections();
+  const connections = store.connections.listPaseoConnections();
   const explicitId = explicit.connectionId?.trim() || "";
   const fallbackId = project?.default_connection_id?.trim() || "";
   const fallbackExists = Boolean(fallbackId && connections.some((item) => item.id === fallbackId));

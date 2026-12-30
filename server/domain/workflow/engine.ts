@@ -2,6 +2,7 @@ import { selectPendingStage } from "@shared/pending-stage.js";
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
 import type { CloseTaskResult } from "@shared/dto/task.js";
 import type { ModelCandidate } from "@shared/dto/connection.js";
+import type { ExecutionDriverType } from "@shared/dto/execution-driver.js";
 import { newId } from "../../crypto.js";
 import { HttpError, httpError } from "../../errors.js";
 import type { FolioStore } from "../../store/index.js";
@@ -14,6 +15,8 @@ import { stageEnvError } from "../../stage-env.js";
 import { performAttachExternalSession, performCreateAndAttachExternalSession, type AttachContext, type AttachSessionInput, type AttachSessionResult } from "../attach-session.js";
 import { attachAgentLockKey, freezeWorktree } from "../attach-session-workspace.js";
 import type { WorkflowPaseoPort } from "../ports/paseo.js";
+import type { ExecutionDriver } from "../ports/execution-driver.js";
+import type { WebhookBoundConfig } from "../ports/webhook-execution.js";
 import { performArchiveUnmanagedAgent, type ArchiveUnmanagedAgentResult } from "../unmanaged-archive.js";
 import { ensureSetupTaskEnvironment } from "../setup-task.js";
 import { readDispatchConfig } from "../../dispatch-settings.js";
@@ -32,17 +35,18 @@ import { AgentReuseFlow } from "./agent-reuse.js";
 import { Closure } from "./closure.js";
 import { CreationFlow } from "./creation.js";
 import { DeliveryCommit } from "./delivery-commit.js";
-import type { EngineCore, WorkflowFlows } from "./engine-core.js";
+import { WebhookDispatchFlow } from "./driver-dispatch.js";
+import { EngineDrivers, reconcileEnginePaseo } from "./driver-runtime.js";
+import type { EngineCore, WorkflowEngineOptions, WorkflowFlows } from "./engine-core.js";
 import { buildHosts, type Hosts } from "./hosts.js";
 import { ModelSwitchFlow } from "./model-switch-flow.js";
-import { canContinueStatus, parsePendingSwitch } from "./model-switch-state.js";
 import { ObservationsCommit } from "./observations-commit.js";
 import { Rejections } from "./rejections.js";
 import { ResourceResumeFlow } from "./resource-resume-flow.js";
 import {
   assertCanDeliver, assertExpectedRun, assertPaseoAction, assertStageDecisionGates, assertStageRunAligned,
   humanBlockHeld, markWaiting, OPEN_RUN_STATUS, observedPermissions, recordActivity, requireTask,
-  RETARGETED_RUN, runOnCurrentEndpoint, unmetBlocks, workflowAlreadyDone, workflowCloseBlocked,
+  runOnCurrentEndpoint, unmetBlocks, workflowAlreadyDone, workflowCloseBlocked,
   type WorkflowActor,
 } from "./rules.js";
 import { Scheduling } from "./scheduling.js";
@@ -73,6 +77,9 @@ export class WorkflowEngine {
   private readonly readyTaskIds: string[] = [];
   private unsubServerId: (() => void) | null = null;
   private readonly flows = {} as WorkflowFlows;
+  private readonly drivers: EngineDrivers;
+  private readonly webhook: WebhookDispatchFlow;
+  private readonly readWebhookConfig: (connectionId: string) => WebhookBoundConfig | null;
   private readonly hosts: Hosts;
 
   constructor(
@@ -80,10 +87,13 @@ export class WorkflowEngine {
     private bridge: WorkflowPaseoPort,
     agentBaseUrl: string,
     private waitTimeoutMs = 10 * 60 * 1000,
-    options?: { now?: () => Date; timerPollMs?: number; connectionGraceMs?: number; directoryRetryMs?: number; missingStartRetries?: number; createConfirmDelaysMs?: number[]; demo?: boolean; onPaseoReconnect?: () => void },
+    options?: WorkflowEngineOptions,
   ) {
-    this.clock = options?.now ?? (() => new Date());
-    this.archive = new WorkflowArchive(store, bridge, () => this.stamp(), (cid, aid, gen) => this.hosts.lateUsage.invalidateAgent(cid, aid, gen));
+    if (!options || !options.drivers) throw new Error("WorkflowEngine requires execution drivers");
+    this.readWebhookConfig = options.readWebhookConfig;
+    this.drivers = new EngineDrivers(options.drivers, (input) => this.flows.creation.spawnAgent(input.run, input.token, input.countRetry ?? false));
+    this.clock = options.now ?? (() => new Date());
+    this.archive = new WorkflowArchive(store, bridge, () => this.stamp(), this.drivers.registry, (cid, aid, gen) => this.hosts.lateUsage.invalidateAgent(cid, aid, gen));
     const directoryRetryMs = options?.directoryRetryMs ?? 25;
     this.directoryRetryMs = directoryRetryMs;
     this.observations = new WorkflowObservations(
@@ -99,6 +109,8 @@ export class WorkflowEngine {
       flows: () => this.flows,
       knownSecrets: () => bridge.knownSecrets(),
       archive: this.archive,
+      spawnAgent: (run, token, countRetry) => this.drivers.spawnAgent(run, token, countRetry),
+      isConnectionReady: (connectionId) => this.drivers.connectionReady(store, this.observations, connectionId),
       resolveProjectModels: (project, connectionId) => resolveProjectDirectRunCandidates(this.store, this.bridge, project, connectionId),
     });
 
@@ -139,7 +151,7 @@ export class WorkflowEngine {
       directoryRetryMs,
       host: this.hosts.observations,
     });
-    this.flows.resourceResume = new ResourceResumeFlow({ store, bridge, observations: this.observations, directoryRetryMs, host: this.hosts.resourceResume });
+    this.flows.resourceResume = new ResourceResumeFlow({ store, bridge, observations: this.observations, directoryRetryMs, drivers: this.drivers.registry, host: this.hosts.resourceResume });
     this.flows.delivery = new DeliveryCommit({
       store,
       archive: this.archive,
@@ -159,6 +171,18 @@ export class WorkflowEngine {
     this.flows.content = new TaskContent({ store, host: this.hosts.content });
     this.flows.closure = new Closure({ store, host: this.hosts.closure });
     this.flows.taskDispatch = new TaskDispatchFlow({ store, host: this.hosts.taskDispatch });
+
+    this.webhook = new WebhookDispatchFlow(store, agentBaseUrl, {
+      stamp: () => this.stamp(),
+      withLaunchLock: (runId, work) => this.withLaunchLock(runId, work),
+      failRun: (run, reason) => this.flows.observationsCommit.failRun(run, reason),
+      readConfig: (connectionId) => this.readWebhookConfig(connectionId),
+      settleLaunchingEvents: () => this.flows.timers.settleLaunchingEvents(),
+      drain: () => { if (!this.stopped) this.track(this.flows.scheduling.drainWaitingSlots(undefined, { deferRemote: true })); },
+      stopped: () => this.stopped,
+      demo: options.demo,
+    });
+    this.drivers.attachWebhook(this.webhook);
 
     this.store.setKnownSecrets(() => this.bridge.knownSecrets());
     attachInboxReconciler(this.store);
@@ -227,6 +251,7 @@ export class WorkflowEngine {
   isStopped(): boolean { return this.stopped; }
   trackBackground(work: Promise<void>): void { this.track(work); }
   knownSecrets(): readonly string[] { return this.bridge.knownSecrets(); }
+  driver(type: ExecutionDriverType): ExecutionDriver { return this.drivers.require(type); }
 
   async start(): Promise<void> {
     if (this.started || this.closed) return;
@@ -238,6 +263,7 @@ export class WorkflowEngine {
     if (this.closed) return;
     this.closed = true;
     this.stopped = true;
+    this.webhook.close();
     this.unsubServerId?.();
     this.unsubServerId = null;
     this.observations.close();
@@ -748,44 +774,15 @@ export class WorkflowEngine {
   private async reconcileRun(runId: string): Promise<void> {
     if (this.stopped || this.launching.has(runId)) return;
     // Startup scans await other runs; a retry may have dispatched this run meanwhile.
+    // Only runs admitted to the current task slot are reconciled; each driver owns its checks.
     const run = this.flows.observationsCommit.observedRun(runId);
     if (!run) return;
-    const connectionId = run.connection_id;
-    if (!connectionId || !this.observations.ready(connectionId)) {
-      this.flows.observationsCommit.markUnreachable(run, "连接尚未就绪。");
-      if (run.status === "starting" || run.status === "running") this.observations.retry(run.id, this.directoryRetryMs);
-      return;
-    }
-    if ((run.paseo_agent_id || run.paseo_workspace_id || run.spawn_nonce) && !runOnCurrentEndpoint(this.store, run)) {
-      this.flows.observationsCommit.markUnreachable(run, RETARGETED_RUN);
-      return;
-    }
-    const pendingContinue = parsePendingSwitch(run.pending_switch_json);
-    if (pendingContinue?.transport === "continue" && pendingContinue.phase === "intent" && run.paseo_agent_id
-      && canContinueStatus(run, pendingContinue.messageId ?? pendingContinue.nonce)) {
-      // Hold the run lock across the host call. A directory check from this same
-      // reconnect must not settle the armed switch before that call returns.
-      await this.exclusive(run.id, async () => {
-        const fresh = this.store.runs.getStageRun(run.id);
-        const pending = fresh ? parsePendingSwitch(fresh.pending_switch_json) : null;
-        const messageId = pending?.messageId ?? pending?.nonce ?? "";
-        if (!fresh || !fresh.paseo_agent_id || !fresh.connection_id
-          || pending?.transport !== "continue" || pending.phase !== "intent"
-          || !canContinueStatus(fresh, messageId) || !runOnCurrentEndpoint(this.store, fresh)) return;
-        await this.flows.modelSwitch.resumeProviderContinue(fresh, pending, () => {
-          const current = this.store.runs.getStageRun(fresh.id) ?? fresh;
-          if (!canContinueStatus(current, messageId) || !runOnCurrentEndpoint(this.store, current)) {
-            if (current.status === "running" && !runOnCurrentEndpoint(this.store, current)) this.flows.observationsCommit.markUnreachable(current, RETARGETED_RUN);
-            return false;
-          }
-          return Boolean(current.connection_id && this.observations.ready(current.connection_id));
-        });
-      });
-      return;
-    }
-    const target = this.flows.observationsCommit.observationTarget(run);
-    if (target) await this.flows.observationsCommit.requestLiveCheck(target);
-    else if (run.status === "starting") await this.flows.creation.recoverStarting(run, connectionId);
-    else this.flows.observationsCommit.markUnreachable(run, "当前运行缺少可用于查证的代理标识。");
+    await this.drivers.reconcileRun(run, () => reconcileEnginePaseo(run, {
+      store: this.store,
+      observations: this.observations,
+      flows: this.flows,
+      exclusive: (id, fn) => this.exclusive(id, fn),
+      directoryRetryMs: this.directoryRetryMs,
+    }));
   }
 }

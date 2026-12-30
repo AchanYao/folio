@@ -165,9 +165,11 @@ export async function queryAgentSchedules(
   mode: QueryInputMode,
 ) {
   const query = parseScheduleListQuery(raw, mode);
-  if (mode === "rest" && query.connectionId && !store.connections.getConnection(query.connectionId)) {
+  const row = query.connectionId ? store.connections.getConnection(query.connectionId) : null;
+  if (mode === "rest" && query.connectionId && !row) {
     throw httpError(404, "not_found", "connection.not_found");
   }
+  if (row && row.driver_type !== "paseo") throw httpError(400, "unsupported_driver_capability", "connection.unsupported_driver_capability");
   const hosts = await bridge.listAllSchedules(query.connectionId, "en");
   if (!query.summary && query.includePrompts) return { hosts };
   return {

@@ -142,7 +142,7 @@ export class PaseoBridge implements PaseoPort {
   }
 
   async restoreWatches(): Promise<void> {
-    const jobs = this.store.connections.listConnections()
+    const jobs = this.store.connections.listPaseoConnections()
       .filter((connection) => connection.watch_enabled)
       .map(async (connection) => {
         try {
@@ -160,12 +160,12 @@ export class PaseoBridge implements PaseoPort {
   }
 
   view(): ConnectionRuntimeView[] {
-    return this.store.connections.listConnections().map((connection) => this.viewOne(connection.id));
+    return this.store.connections.listPaseoConnections().map((connection) => this.viewOne(connection.id));
   }
 
   viewOne(id: string): ConnectionRuntimeView {
     const connection = this.store.connections.getConnection(id);
-    if (!connection) {
+    if (connection?.driver_type !== "paseo") {
       throw new Error("missing connection");
     }
     const runtime = this.runtimes.get(id);
@@ -317,7 +317,7 @@ export class PaseoBridge implements PaseoPort {
   async unwatch(id: string, persist = true): Promise<void> {
     const runtime = this.runtimes.get(id);
     if (!runtime) {
-      if (persist && this.store.connections.getConnection(id)) {
+      if (persist && this.store.connections.getConnection(id)?.driver_type === "paseo") {
         this.store.connections.updateConnection(id, { watch_enabled: 0, updated_at: new Date().toISOString() });
       }
       return;
@@ -346,7 +346,7 @@ export class PaseoBridge implements PaseoPort {
     this.emitWorkflowState(id);
     if (release) await release().catch(() => undefined);
     if (session) await session.close().catch(() => undefined);
-    if (persist && this.store.connections.getConnection(id)) {
+    if (persist && this.store.connections.getConnection(id)?.driver_type === "paseo") {
       this.store.connections.updateConnection(id, { watch_enabled: 0, updated_at: new Date().toISOString() });
     }
   }
@@ -676,7 +676,7 @@ export class PaseoBridge implements PaseoPort {
   }
 
   async listAllSchedules(connectionId?: string, language: "zh" | "en" = "zh", includeTranslations = false): Promise<HostSchedulesDto[]> {
-    const connections = this.store.connections.listConnections().filter((item) => !connectionId || item.id === connectionId);
+    const connections = this.store.connections.listPaseoConnections().filter((item) => !connectionId || item.id === connectionId);
     return Promise.all(connections.map(async (connection) => {
       if (!this.isLive(connection.id)) {
         return { connectionId: connection.id, connectionName: connection.name, online: false, ...hostScheduleCatalogError("connection.not_live", language, includeTranslations), schedules: [] };
@@ -794,7 +794,7 @@ export class PaseoBridge implements PaseoPort {
     return {
       phase: runtime.connection,
       ready,
-      reason: ready ? null : this.safeReason(connectionId, runtime),
+      reason: ready ? null : this.safeReason(runtime),
       retryAttempt: Math.max(runtime.retryAttempt, runtime.sdkAttempt ?? 0),
     };
   }
@@ -1025,7 +1025,7 @@ export class PaseoBridge implements PaseoPort {
 
   private cleanScheduleError(error: ExplainedError): ExplainedError {
     const secrets = this.knownSecrets();
-    return rewriteExplained(scrubExplained(error, secrets), (text) => redactSensitiveText(text, secrets));
+    return rewriteExplained(scrubExplained(error), (text) => redactSensitiveText(text, secrets));
   }
 
   private readCode(error: unknown): string {
@@ -1073,6 +1073,7 @@ export class PaseoBridge implements PaseoPort {
 
   private requireConnection(id: string) {
     const connection = this.store.connections.getConnection(id);
+    if (connection && connection.driver_type !== "paseo") throw httpError(400, "unsupported_driver_capability", "connection.unsupported_driver_capability");
     if (!connection) {
       const error = new Error("连接不存在。");
       (error as { status?: number }).status = 404;
@@ -1385,11 +1386,11 @@ export class PaseoBridge implements PaseoPort {
     }
   }
 
-  private safeReason(id: string, runtime: Runtime): string | null {
+  private safeReason(runtime: Runtime): string | null {
     if (runtime.connection === "disconnected" && !runtime.session) return null;
     const raw = runtime.disconnectReason ?? runtime.lastError?.message ?? null;
     if (!raw) return null;
-    const known = [this.secrets.get(id), this.secrets.getDaemonKey(id), ...this.secrets.allValues()];
+    const known = this.secrets.allValues();
     return redactSensitiveText(raw, known).replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi, "[redacted-url]");
   }
 

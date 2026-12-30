@@ -13,6 +13,7 @@ import {
   presentTaskEvent,
   redactEventPayload,
   refreshStageWaitStates,
+  TASK_EVENT_PROTOCOL,
   type TaskEventDto,
   type TaskEventFilter,
   type TaskEventRow,
@@ -511,7 +512,7 @@ export class WorkflowStore {
     at: string;
     payload?: Record<string, unknown>;
   }): TaskEventDto {
-    const payload = redactEventPayload(input.payload ?? {}, this.hooks.knownSecrets());
+    const payload = redactEventPayload(input.payload ?? {}, this.hooks.knownSecrets(), Object.hasOwn(TASK_EVENT_PROTOCOL, input.type) ? TASK_EVENT_PROTOCOL[input.type] : undefined);
     const id = newId("evt");
     const row = this.db.prepare(
       `INSERT INTO task_events(id, type, task_id, project_id, stage_id, stage_run_id, at, payload_json)

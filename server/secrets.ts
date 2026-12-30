@@ -1,18 +1,51 @@
 import { randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { executionRedactionValues } from "./redact.js";
 
 type Entry = { password?: string; daemonPublicKeyB64?: string };
 type EventEntry = { webhookSecret?: string };
 type OutboundWebhookEntry = { url?: string; signingSecret?: string };
+export type WebhookDriverSecret = Readonly<{ url: string; signingSecret: string; customHeaders: Readonly<Record<string, string>> }>;
+type WebhookDriverEntries = Record<string, { generations: Record<string, WebhookDriverSecret> }>;
 type Shape = {
   connections: Record<string, Entry>;
   eventSources: Record<string, EventEntry>;
   outboundWebhooks: Record<string, OutboundWebhookEntry>;
+  webhookDrivers: WebhookDriverEntries;
 };
 
+function empty(): Shape {
+  return { connections: {}, eventSources: {}, outboundWebhooks: {}, webhookDrivers: {} };
+}
+
+function loadWebhookDrivers(raw: unknown): WebhookDriverEntries {
+  const drivers: WebhookDriverEntries = Object.create(null);
+  if (!raw || typeof raw !== "object") return drivers;
+  for (const [id, entry] of Object.entries(raw)) {
+    if (!entry || typeof entry !== "object" || !entry.generations || typeof entry.generations !== "object") continue;
+    const generations: Record<string, WebhookDriverSecret> = Object.create(null);
+    for (const [generation, snapshot] of Object.entries(entry.generations)) {
+      if (!/^[1-9]\d*$/.test(generation) || !validWebhookDriverSecret(snapshot)) continue;
+      generations[generation] = snapshot;
+    }
+    if (Object.keys(generations).length) drivers[id] = { generations };
+  }
+  return drivers;
+}
+
+function validWebhookDriverSecret(value: unknown): value is WebhookDriverSecret {
+  if (!value || typeof value !== "object") return false;
+  const snapshot = value as Partial<WebhookDriverSecret>;
+  const headers = snapshot.customHeaders;
+  return typeof snapshot.url === "string" && Boolean(snapshot.url)
+    && typeof snapshot.signingSecret === "string" && Boolean(snapshot.signingSecret)
+    && Boolean(headers && typeof headers === "object" && !Array.isArray(headers)
+      && Object.values(headers).every((entry) => typeof entry === "string" && entry.length > 0));
+}
+
 export class ConnectionSecrets {
-  private data: Shape = { connections: {}, eventSources: {}, outboundWebhooks: {} };
+  private data: Shape;
 
   constructor(private file: string) {
     this.data = this.load();
@@ -106,6 +139,28 @@ export class ConnectionSecrets {
     this.commit({ ...this.data, outboundWebhooks });
   }
 
+  getWebhookDriverGeneration(id: string, generation: number): WebhookDriverSecret | undefined {
+    return this.data.webhookDrivers[id]?.generations[String(generation)];
+  }
+
+  stageWebhookDriverGeneration(id: string, generation: number, snapshot: WebhookDriverSecret): void {
+    const generations = { ...this.data.webhookDrivers[id]?.generations, [generation]: snapshot };
+    this.commit({ ...this.data, webhookDrivers: { ...this.data.webhookDrivers, [id]: { generations } } });
+  }
+
+  reconcileWebhookDrivers(retained: ReadonlyMap<string, ReadonlySet<number>>): void {
+    let changed = false;
+    const webhookDrivers: WebhookDriverEntries = Object.create(null);
+    for (const [id, entry] of Object.entries(this.data.webhookDrivers)) {
+      const keep = retained.get(id);
+      const generations = Object.fromEntries(Object.entries(entry.generations).filter(([generation]) => keep?.has(Number(generation))));
+      const count = Object.keys(generations).length;
+      if (count !== Object.keys(entry.generations).length) changed = true;
+      if (count > 0) webhookDrivers[id] = { generations };
+    }
+    if (changed) this.commit({ ...this.data, webhookDrivers });
+  }
+
   allValues(): string[] {
     const values: string[] = [];
     for (const entry of Object.values(this.data.connections)) {
@@ -119,7 +174,18 @@ export class ConnectionSecrets {
       if (entry.url) values.push(entry.url);
       if (entry.signingSecret) values.push(entry.signingSecret);
     }
-    return values;
+    const execution: string[] = [];
+    const shortHeaders = new Set<string>();
+    for (const entry of Object.values(this.data.webhookDrivers)) {
+      for (const { url, signingSecret, customHeaders } of Object.values(entry.generations)) {
+        execution.push(url, signingSecret);
+        for (const value of Object.values(customHeaders)) {
+          execution.push(value);
+          if (value.length < 8 && !values.includes(value)) shortHeaders.add(value);
+        }
+      }
+    }
+    return executionRedactionValues(values, execution, shortHeaders);
   }
 
   private write(id: string, entry: Entry): void {
@@ -135,7 +201,6 @@ export class ConnectionSecrets {
   }
 
   private load(): Shape {
-    const empty = (): Shape => ({ connections: {}, eventSources: {}, outboundWebhooks: {} });
     try {
       const parsed = JSON.parse(readFileSync(this.file, "utf8")) as Partial<Shape>;
       if (!parsed || typeof parsed !== "object" || !parsed.connections) return empty();
@@ -170,7 +235,7 @@ export class ConnectionSecrets {
           if (next.url || next.signingSecret) outboundWebhooks[id] = next;
         }
       }
-      return { connections, eventSources, outboundWebhooks };
+      return { connections, eventSources, outboundWebhooks, webhookDrivers: loadWebhookDrivers(parsed.webhookDrivers) };
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code === "ENOENT") return empty();

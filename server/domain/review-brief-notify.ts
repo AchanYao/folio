@@ -32,6 +32,8 @@ export async function notifyReviewBriefRun(
   const runId = brief.active_run_id;
   if (!runId) return { status: "skipped", reason: "no_agent" };
   const run = store.runs.getStageRun(runId);
+  const driver = run && engine.driver(run.driver_type ?? "paseo");
+  if (driver && !driver.capabilities.interactiveChat) return { status: "skipped", reason: "driver_unsupported" };
   if (!run || run.task_id !== task.id || !run.paseo_agent_id) {
     return { status: "skipped", reason: "no_agent" };
   }
@@ -130,13 +132,14 @@ export async function notifyReviewBriefRun(
     if (blockedByResume) return { status: "skipped", reason: "resume_pending", hostName };
   }
   try {
-    await bridge.send(
+    const envoy = await engine.driver(freshRun.driver_type ?? "paseo").sendContinuation(payload.kind === "ask" ? "brief_ask" : "brief_continue", () => bridge.send(
       freshConnection.id,
-      freshRun.paseo_agent_id,
+      freshRun.paseo_agent_id!,
       prompt,
       { messageId, activeTurnBehavior: "steer" },
       freshConnection.endpoint_generation,
-    );
+    ));
+    if (envoy.kind === "unsupported") return { status: "skipped", reason: "driver_unsupported", hostName };
     return { status: "dispatched", hostName };
   } catch (error) {
     const outcome = error instanceof Error && error.name === "DaemonProtocolError" ? "unknown" : commandFailureKind(error);

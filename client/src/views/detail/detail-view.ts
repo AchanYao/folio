@@ -104,8 +104,9 @@ export function buildDetailView({
   const prior = current ? stages.filter((stage) => stage.position <= current.position) : [];
   const showReject = !closed && Boolean(current && REJECT_STATES[task.workflowState]);
   const paseoUnreachable = Boolean(run?.paseoUnreachableAt && (run.status === "starting" || run.status === "running"));
-  const workspace = workspaceHold || closed ? null : data.currentWorkspace;
-  const historicalAgent = workspaceHold || closed || workspace ? null : data.latestHistoricalAgent ?? null;
+  const webhookRun = run?.driverType === "webhook";
+  const workspace = workspaceHold || closed || webhookRun ? null : data.currentWorkspace;
+  const historicalAgent = workspaceHold || closed || workspace || webhookRun ? null : data.latestHistoricalAgent ?? null;
   // A timeout reminder must never outrank an outage or a permission block.
   const timeoutActive = Boolean(run?.timeoutEscalatedAt && run.status === "running" && current && !closed
     && task.workflowState === "running" && !run.autoRejectParked && !paseoUnreachable && !data.paseoPermissionPending);
@@ -119,7 +120,7 @@ export function buildDetailView({
     && last?.kind === "agent" && last.autoAdvance ? last.id : undefined;
   const connectionId = run?.connectionId ?? current?.connectionId ?? projects.find((item) => item.id === task.projectId)?.defaultConnectionId;
   const matchedConnection = connections.find((connection) => connection.id === connectionId);
-  const mcpInjected = matchedConnection ? matchedConnection.injectFolioMcp : null;
+  const mcpInjected = !webhookRun && matchedConnection ? matchedConnection.injectFolioMcp : null;
   const mcpDisabled = autoClosing && mcpInjected === false;
   const rejectPlain = stages.length === 0 && task.status === "awaiting_review";
   const stageId = approval?.stageId ?? task.currentStageId;
@@ -162,7 +163,7 @@ export function buildDetailView({
     && !paseoUnreachable
     && humanDecisionPending;
   const checklistRevision = data.acceptanceChecklistRevision;
-  const attachStageId = linkableAgentStage(task, stages)?.id ?? null;
+  const attachStageId = webhookRun ? null : linkableAgentStage(task, stages)?.id ?? null;
   return {
     task, closed, canClose, closedUpstreams, blockedWaitDetail, stages, unbound, canAttach, projectDefaultTemplateId, project,
     current, run, prior, showReject, paseoUnreachable, workspace, historicalAgent, timeoutActive, autoClosing, agentStage, closeInIntervention,

@@ -9,8 +9,10 @@ import { OnboardingHostBanner } from "@/components/onboarding-banner";
 import { Dialog } from "@/components/ui/dialog";
 import { Disclosure } from "@/components/ui/disclosure";
 import { Field } from "@/components/ui/field";
+import { Select } from "@/components/ui/select";
 import { SessionFleetBoard } from "@/features/hosts/fleet-tree";
 import { HostList } from "@/features/hosts/host-list";
+import { WebhookConnectionDetail, WebhookConnectionForm, WebhookTargetSecret, type WrittenTarget } from "@/features/hosts/webhook-connection";
 import { effectiveTokenStatus, TokenSecretDialog, TokensPanel, type IssuedTokenResult } from "@/features/hosts/tokens-panel";
 import { api } from "@/lib/api";
 import { catalogProjects, type CatalogProject } from "@/lib/catalog-projects";
@@ -64,6 +66,8 @@ export function Agents({
   const id = useId();
   const [tab, setTab] = useState<"hosts" | "tokens">("hosts");
   const [adding, setAdding] = useState(false);
+  const [addingDriver, setAddingDriver] = useState<"paseo" | "webhook">("paseo");
+  const [webhookSecret, setWebhookSecret] = useState<string | null>(null);
   const [selected, setSelected] = useState(connections[0]?.id ?? "");
   const [orderDraft, setOrderDraft] = useState<string[] | null>(null);
   const [error, setError] = useState<DisplayText | null>(null);
@@ -137,6 +141,7 @@ export function Agents({
   function changeAdding(next: boolean) {
     setError(null);
     onClearHostOrderError?.();
+    if (next) setAddingDriver("paseo");
     setAdding(next);
   }
 
@@ -193,7 +198,9 @@ export function Agents({
             onReorder={(ids) => { void handleReorder(ids); }}
           />
           <section className="panel">
-            <ConnectionDetail key={current.id} connection={current} projects={projects} busy={busy} onRun={run} onDelete={() => setSelected("")} onRefresh={onChange} onOpenTask={onOpenTask} />
+            {current.driverType === "webhook" ? <WebhookConnectionDetail key={current.id} connection={current} busy={busy}
+              onRun={run} onDelete={() => setSelected("")} onSecret={setWebhookSecret} error={error} />
+              : <ConnectionDetail key={current.id} connection={current} projects={projects} busy={busy} onRun={run} onDelete={() => setSelected("")} onRefresh={onChange} onOpenTask={onOpenTask} />}
           </section>
           </>}
         </div>
@@ -219,7 +226,18 @@ export function Agents({
         mainAction.current?.focus();
       }}>
         {error && <p className="note bad" role="alert">{display(error, language)}</p>}
-        <ConnectionForm fieldsDisabled={op.pending} submitDisabled={busy} onCancel={() => changeAdding(false)} onCreate={(body) => {
+        <Field label={t("executionDriver")}><Select value={addingDriver} disabled={busy} onChange={(event) => setAddingDriver(event.target.value === "webhook" ? "webhook" : "paseo")}>
+          <option value="paseo">Paseo</option><option value="webhook">Webhook</option>
+        </Select></Field>
+        {addingDriver === "webhook" ? <WebhookConnectionForm disabled={busy} onCancel={() => changeAdding(false)} onSave={(payload) => {
+          void run(async () => {
+            const created = await api.request<WrittenTarget>("/api/connections", { method: "POST", body: JSON.stringify(payload) });
+            setSelected(created.connection.id);
+            setAdding(false);
+            notify(message("hostAdded"));
+            if (created.signingSecret) setWebhookSecret(created.signingSecret);
+          });
+        }} /> : <ConnectionForm fieldsDisabled={op.pending} submitDisabled={busy} onCancel={() => changeAdding(false)} onCreate={(body) => {
           if (busy) return;
           void run(async () => {
             const { autoConnect, ...payload } = body;
@@ -231,8 +249,9 @@ export function Agents({
               await api.request(`/api/connections/${created.connection.id}/watch`, { method: "POST", body: "{}" });
             }
           });
-        }} />
+        }} />}
       </Dialog>
+      <WebhookTargetSecret secret={webhookSecret} onClose={() => setWebhookSecret(null)} />
       <TokenSecretDialog issued={issuedToken} onClose={() => setIssuedToken(null)} returnFocusRef={mainAction} />
     </div>
   );

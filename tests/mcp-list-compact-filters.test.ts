@@ -244,10 +244,12 @@ describe("MCP and Admin REST compact list modes and filters", () => {
     ]) {
       const host = payload.connections.find((c) => c.id === liveId)!;
       expect(Object.keys(host).sort()).toEqual([
-        "agentCounts", "agents", "compatWarning", "connection", "freshness",
+        "agentCounts", "agents", "capabilities", "compatWarning", "connection", "driverType", "freshness",
         "id", "injectFolioMcp", "lastError", "name", "observedAt", "place",
         "retrying", "subscription", "systemPromptLength", "transport", "watchEnabled",
       ].sort());
+      expect(host.driverType).toBe("paseo");
+      expect(host.capabilities).toMatchObject({ interactiveChat: true, worktree: true });
       expect(host.systemPromptLength).toBe(systemPrompt.length);
       expect(host.agentCounts).toEqual(expectedCounts);
       const agents = host.agents as Array<Record<string, unknown>>;

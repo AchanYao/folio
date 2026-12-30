@@ -193,12 +193,22 @@ describe("architecture final-state gate", () => {
     expect(ringRun.stderr).toContain("server/a.ts, server/b.ts, server/c.ts");
   });
 
-  it("blocks all four cross-layer edges with file:line and no baseline exemption", () => {
+  it("blocks cross-layer edges with file:line and no baseline exemption", () => {
     const cases: Array<{
-      key: "domainToPaseo" | "domainToApiPresent" | "serviceToRouteModule" | "paseoToDomain";
+      key: "domainToPaseo" | "domainToDrivers" | "driversToDomain" | "domainToApiPresent" | "serviceToRouteModule" | "paseoToDomain";
       edge: string;
       files: Record<string, string>;
     }> = [
+      {
+        key: "domainToDrivers",
+        edge: "server/domain/core.ts -> server/drivers/webhook.ts",
+        files: { "server/domain/core.ts": "import '../drivers/webhook.js';", "server/drivers/webhook.ts": "export {}" },
+      },
+      {
+        key: "driversToDomain",
+        edge: "server/drivers/webhook.ts -> server/domain/core.ts",
+        files: { "server/drivers/webhook.ts": "import '../domain/core.js';", "server/domain/core.ts": "export {}" },
+      },
       {
         key: "domainToPaseo" as const,
         edge: "server/domain/core.ts -> server/paseo/bridge.ts",

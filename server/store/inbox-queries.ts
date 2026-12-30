@@ -68,6 +68,7 @@ export type InboxStageRow = {
 };
 
 export type InboxRunRow = {
+  driver_type?: "paseo" | "webhook";
   id: string;
   task_id: string;
   task_stage_id: string;
@@ -182,7 +183,7 @@ export class InboxQueriesStore {
       const marks = batch.map(() => "?").join(", ");
       const rows = this.db
         .prepare(
-          `SELECT id, task_id, task_stage_id, kind, status, connection_id,
+          `SELECT id, task_id, task_stage_id, kind, status, connection_id, driver_type,
                   paseo_agent_id, paseo_agent_title, paseo_endpoint_generation,
                   spawn_nonce, unreconciled_nonce, error, paseo_session_failure,
                   paseo_unreachable_at, paseo_unreachable_reason,

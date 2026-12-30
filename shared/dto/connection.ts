@@ -1,4 +1,5 @@
 import type { ExplainedError, FolioLanguage } from "./common.js";
+import type { ExecutionDriverCapabilities, ExecutionDriverType, WebhookDriverConfigViewDto } from "./execution-driver.js";
 
 export type ModelCandidate = {
   provider: string;
@@ -275,7 +276,10 @@ export type ConnectionDto = {
   id: string;
   name: string;
   url: string;
-  transport: "direct" | "relay";
+  transport: "direct" | "relay" | "webhook";
+  driverType?: ExecutionDriverType;
+  capabilities?: ExecutionDriverCapabilities;
+  webhookConfig?: WebhookDriverConfigViewDto;
   place: string;
   hasPassword: boolean;
   hasRelayKey: boolean;

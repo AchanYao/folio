@@ -23,7 +23,7 @@ import type { TaskStageRow } from "../../store/workflow.js";
 import type { FolioAppOptions } from "../human/context.js";
 import { readRedactor, type ReadRedactor } from "../../read-redact.js";
 import { presentTask } from "../present.js";
-import { requireTaskAccess } from "./ops.js";
+import { requireTaskAccess } from "./task-access.js";
 
 type AgentRouteEnv = { Variables: { folioActor: FolioActor } };
 

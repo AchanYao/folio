@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { buildInbox } from "../server/domain/inbox.js";
-import { WorkflowEngine } from "../server/domain/workflow/engine.js";
+import { createPaseoTestEngine } from "./execution-engine-fixture.js";
 import { onFolioEvent } from "../server/events/bus.js";
 import { authed, boot, catalogConnectionFor, cleanup, login, setProjectConcurrencyPool } from "./helpers.js";
 
@@ -49,7 +49,7 @@ it("raises once at the deadline, survives a new engine, and leaves the original 
     expect(store.tasks.getTask(taskId)).toMatchObject({ workflow_state: "running", current_run_id: run.id });
     expect(buildInbox(store)).toMatchObject([{ taskId, reason: "stage_timeout",
       waitingSince: deadline.toISOString(), waitingActor: { kind: "stage_agent", label: run.paseo_agent_title ?? "Execution" } }]);
-    const restarted = new WorkflowEngine(store, bridge, "http://localhost");
+    const restarted = createPaseoTestEngine(store, bridge, "http://localhost");
     try { await restarted.processDueTimers(deadline); } finally { await restarted.close(); }
     expect(events).toHaveLength(1);
     expect(store.collaboration.listActivity(taskId).filter(({ kind }) => kind === "stage_timeout_escalated")).toHaveLength(1);
@@ -83,7 +83,7 @@ it.each([false, true])("keeps the snooze until its deadline (same-run quota resp
   const { taskId, run, deadline, store, bridge, engine, session, human } = await setup();
   await engine.processDueTimers(deadline);
   const snoozedAt = new Date(deadline.getTime() + 10_000);
-  const clocked = new WorkflowEngine(store, bridge, "http://localhost", undefined, { now: () => snoozedAt });
+  const clocked = createPaseoTestEngine(store, bridge, "http://localhost", undefined, { now: () => snoozedAt });
   try {
     await clocked.snoozeTimeout(taskId, run.task_stage_id, human, { expectedRunId: run.id });
     const until = new Date(snoozedAt.getTime() + 60_000);

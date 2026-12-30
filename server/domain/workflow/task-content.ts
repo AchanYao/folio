@@ -7,6 +7,7 @@ import type { TaskRow } from "../../store/tasks.js";
 import type { TaskStageRow } from "../../store/workflow.js";
 import { OPEN_RUN_STATUS } from "./rules.js";
 import { rejectRetiredResourceFields } from "../resource-pools/settings.js";
+import { redactWebhookRunWrite } from "../webhook-run-write.js";
 
 // A stage token editing the task body. The permission gate, the diff, the audit
 // comment and the activity row are all one transaction; the comment is published
@@ -32,10 +33,9 @@ export class TaskContent {
     if (Object.hasOwn(body, "taskTypeId")) {
       throw httpError(403, "forbidden_field", "workflow.content_forbidden_fields", { fields: "taskTypeId" });
     }
-    this.assertRunCanEditContent(actor);
-    const parsed = parseRunContentEdit(body);
-    const current = store.tasks.getTask(actor.taskId);
-    if (!current) throw httpError(404, "not_found", "task.not_found");
+    const access = this.assertRunCanEditContent(actor);
+    const parsed = parseRunContentEdit(redactTaskContentInput(store, access.run, body));
+    const current = access.task;
     if (changedContent(current, parsed).length === 0) {
       throw httpError(400, "no_change", "workflow.content_no_change");
     }
@@ -44,6 +44,10 @@ export class TaskContent {
       const changed = changedContent(fresh.task, parsed);
       if (changed.length === 0) throw httpError(400, "no_change", "workflow.content_no_change");
       const now = this.deps.host.stamp();
+      const webhookRun = fresh.run.driver_type === "webhook" ? fresh.run : null;
+      const trailChanges = webhookRun
+        ? changed.map((item) => ({ ...item, before: redactWebhookRunWrite(store, webhookRun, item.before) }))
+        : changed;
       const patch: { title?: string; description?: string; acceptance_criteria?: string; updated_at: string } = { updated_at: now };
       for (const item of changed) patch[item.column] = item.after;
       store.tasks.updateTask(fresh.task.id, patch);
@@ -53,7 +57,7 @@ export class TaskContent {
         stage_run_id: fresh.run.id,
         actor_type: "agent" as const,
         actor_name: actor.name,
-        body: contentTrail(parsed.reason, actor.name, fresh.stage.name, fresh.run.attempt, now, changed),
+        body: contentTrail(parsed.reason, actor.name, fresh.stage.name, fresh.run.attempt, now, trailChanges),
         created_at: now,
       };
       store.collaboration.insertComment(comment);
@@ -103,6 +107,16 @@ export class TaskContent {
     }
     return { task, run, stage };
   }
+}
+
+function redactTaskContentInput(store: FolioStore, run: StageRunRow, body: Record<string, unknown>): Record<string, unknown> {
+  if (run.driver_type !== "webhook") return body;
+  const selected: Record<string, unknown> = {};
+  for (const key of ["title", "description", "acceptanceCriteria", "reason"]) {
+    if (typeof body[key] === "string") selected[key] = body[key];
+  }
+  if (Object.keys(selected).length === 0) return body;
+  return { ...body, ...redactWebhookRunWrite(store, run, selected) };
 }
 
 const CONTENT_FIELDS = [

@@ -15,7 +15,7 @@ import {
 import { redactSensitiveText } from "../redact.js";
 import type { FolioStore } from "../store/index.js";
 import type { OutboundWebhookDeliveryRow, OutboundWebhookRow } from "../store/outbound-webhooks.js";
-import { redactEventPayload, type TaskEventDto } from "../store/task-events.js";
+import { redactEventPayload, TASK_EVENT_PROTOCOL, type TaskEventDto } from "../store/task-events.js";
 
 export const VALID_OUTBOUND_EVENT_SET = new Set<string>(OUTBOUND_WEBHOOK_EVENT_TYPES);
 const MAX_SUMMARY_LENGTH = 300;
@@ -207,7 +207,15 @@ export function buildOutboundEventEnvelope(
     data,
     summary,
   };
-  return redactEventPayload(envelope as unknown as Record<string, unknown>, secrets) as unknown as OutboundWebhookEnvelopeV1;
+  return redactOutboundWebhookEnvelope(envelope, secrets);
+}
+
+export function redactOutboundWebhookEnvelope(envelope: OutboundWebhookEnvelopeV1, secrets: readonly string[]): OutboundWebhookEnvelopeV1 {
+  return redactEventPayload(envelope, secrets, {
+    deliveryId: true, eventId: true, eventType: true, occurredAt: true, subscription: { id: true },
+    task: { id: true, projectId: true, status: true, workflowState: true, priority: true, stage: { id: true, kind: true }, stageRunId: true, external: { sourceId: true } },
+    data: TASK_EVENT_PROTOCOL[envelope.eventType] ?? {},
+  });
 }
 
 function clipSingleLine(value: string, secrets: readonly string[]): string {

@@ -38,6 +38,8 @@ function connection(id: string, createdAt: string, sortOrder = 0): ConnectionRow
     name: id,
     url: `ws://127.0.0.1/${id}`,
     transport: "direct",
+    driver_type: "paseo",
+    driver_config_json: "{}",
     relay_security: "protected",
     watch_enabled: 0,
     inject_folio_mcp: 1,

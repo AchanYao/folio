@@ -7,7 +7,7 @@ import { type OpenedFolio, openFolio } from "../server/open.js";
 import { PaseoBridge } from "../server/paseo/bridge.js";
 import type { CreateAgentOptions } from "../server/paseo/official.js";
 import { createAttachmentStorage, type AttachmentStorage } from "../server/storage/attachments.js";
-import { WorkflowEngine } from "../server/domain/workflow/engine.js";
+import { createPaseoTestEngine } from "./execution-engine-fixture.js";
 import { buildInbox } from "../server/domain/inbox.js";
 import { fixturePassphrase, authed, catalogConnectionFor, cleanup, FakeSession, login, setProjectConcurrencyPool } from "./helpers.js";
 
@@ -192,7 +192,7 @@ describe("workflow reject and tokens", () => {
       session2.holdWaits = true;
       const bridge2 = new PaseoBridge(desk.store, desk.secrets, () => session2);
       await bridge2.watch(connectionId);
-      const engine2 = new WorkflowEngine(desk.store, bridge2, "http://folio.test", 30, { timerPollMs: 0 });
+      const engine2 = createPaseoTestEngine(desk.store, bridge2, "http://folio.test", 30, { timerPollMs: 0 });
       try {
         await engine2.start();
         await until(() => buildInbox(desk.store).some((item) => item.taskId === taskId && item.reason === "needs_check"));
@@ -837,7 +837,7 @@ describe("workflow reject and tokens", () => {
         const visible = await list();
         return visible.filter((agent) => agent.id !== hidden.hiddenId);
       };
-      const engine = new WorkflowEngine(hidden.desk.store, hidden.desk.bridge, "http://folio.test", 30, {
+      const engine = createPaseoTestEngine(hidden.desk.store, hidden.desk.bridge, "http://folio.test", 30, {
         timerPollMs: 0,
         directoryRetryMs: 5,
         missingStartRetries: 3,
@@ -904,7 +904,7 @@ describe("workflow reject and tokens", () => {
         reads += 1;
         return reads <= 3 ? visible.filter((agent) => agent.id !== hidden.hiddenId) : visible;
       };
-      const engine = new WorkflowEngine(hidden.desk.store, hidden.desk.bridge, "http://folio.test", 30, {
+      const engine = createPaseoTestEngine(hidden.desk.store, hidden.desk.bridge, "http://folio.test", 30, {
         timerPollMs: 0,
         directoryRetryMs: 5,
         missingStartRetries: 3,

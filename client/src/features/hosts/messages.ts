@@ -1,6 +1,20 @@
 import { messageCatalog } from "@/lib/message-entry";
 
 export const hostMessages = messageCatalog({
+  executionDriver: ["执行驱动", "Execution driver"],
+  webhookTargetUrl: ["Webhook URL", "Webhook URL"],
+  webhookTargetAdvanced: ["请求头与载荷模板", "Headers and payload template"],
+  webhookTargetHeaders: ["自定义请求头（JSON）", "Custom headers (JSON)"],
+  webhookTargetHeadersHint: ["留空保留现有值，输入 {} 清空。", "Leave blank to keep the current values, or enter {} to clear them."],
+  webhookTargetTemplate: ["载荷模板（可选 JSON）", "Payload template (optional JSON)"],
+  webhookTargetTemplateHint: ["使用 JSON 对象；只替换字符串中的允许变量。", "Use a JSON object. Only supported variables in strings are replaced."],
+  webhookTargetInvalidJson: ["请求头和载荷模板必须是 JSON 对象。", "Headers and the payload template must be JSON objects."],
+  webhookTargetCapabilities: ["签名派发，等待回调。不支持交互对话、工作区或宿主机调度。", "Signs and sends requests, then waits for callbacks. No interactive chat, workspace, or host schedules."],
+  webhookTargetEdit: ["编辑 Webhook 目标", "Edit Webhook target"],
+  webhookTargetDelete: ["删除「{0}」？", "Delete {0}?"],
+  webhookTargetRotate: ["轮换签名密钥", "Rotate signing secret"],
+  webhookTargetTestOk: ["测试请求已受理", "Test request accepted"],
+  webhookTargetTestFailed: ["测试请求未获确认", "Test request was not confirmed"],
   hosts: ["宿主机", "Hosts"],
   hostConnections: ["宿主机连接", "Host connections"],
   tokens: ["令牌", "Tokens"],

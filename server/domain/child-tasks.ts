@@ -8,7 +8,7 @@ import { httpError } from "../errors.js";
 import { redactSensitiveText } from "../redact.js";
 import { stageEnvIssuesError } from "../stage-env.js";
 import { buildTaskRow } from "./tasks/factory.js";
-import { buildDirectRunStageInput, directRunStageEnvError, hasProjectDirectRunEnv, projectDefaultModelCandidates } from "./project-direct-run.js";
+import { buildDirectRunStageInput, directRunStageEnvError, hasProjectDirectRunEnv, projectDefaultModelCandidates, projectUsesWebhook } from "./project-direct-run.js";
 import { rejectRetiredResourceFields } from "./resource-pools/settings.js";
 import { assertPendingStagesEnv, projectEnvStages } from "./stage-env-validation.js";
 
@@ -50,7 +50,7 @@ export function insertSpawnedChildren(
   secrets: readonly string[],
   at: string,
   autoModels: readonly ModelCandidate[] = [],
-  options?: { autoStart?: boolean },
+  options?: { autoStart?: boolean; descriptionRedacted?: boolean },
 ): { ids: string[]; commentId: string } {
   const project = store.tasks.getProject(parent.project_id);
   if (!project) throw httpError(404, "not_found", "project.not_found");
@@ -65,7 +65,7 @@ export function insertSpawnedChildren(
     const directCandidates = directRun
       ? (projectDefaultModelCandidates(project).length > 0 ? projectDefaultModelCandidates(project) : autoModels)
       : [];
-    if (directRun && directCandidates.length === 0) {
+    if (directRun && directCandidates.length === 0 && !projectUsesWebhook(store, project)) {
       throw autoStart
         ? stageEnvIssuesError([{ position: 0, name: "执行", gaps: ["model"], childTitle: spec.title }])
         : directRunStageEnvError(["model"]);
@@ -83,7 +83,7 @@ export function insertSpawnedChildren(
       id,
       project_id: parent.project_id,
       title: spec.title,
-      description: redactSensitiveText(spec.description, secrets),
+      description: options?.descriptionRedacted ? spec.description : redactSensitiveText(spec.description, secrets),
       owner_type: parent.owner_type,
       owner_name: parent.owner_name,
       owner_agent_key: parent.owner_agent_key,
@@ -95,7 +95,7 @@ export function insertSpawnedChildren(
     if (templateId) {
       store.workflow.bindTaskTemplate(id, templateId, at);
     } else {
-      store.workflow.insertCustomTaskStages(id, [buildDirectRunStageInput(project, project.worktree_enabled === 1, directCandidates)], at);
+      store.workflow.insertCustomTaskStages(id, [buildDirectRunStageInput(store, project, project.worktree_enabled === 1, directCandidates)], at);
     }
     store.tasks.insertTaskLink({
       id: newId("lnk"),

@@ -12,6 +12,8 @@ import { buildStageContextReviewBrief } from "../../domain/review-brief-validati
 import { setupProposalSummary } from "../../domain/setup-proposal.js";
 import { pageAscending, previewText, PROMPT_HISTORY_LIMIT } from "../../domain/task-history.js";
 import type { WorkflowEngine } from "../../domain/workflow/engine.js";
+import { protectWebhookCapabilityWrite, redactWebhookRunWrite } from "../../domain/webhook-run-write.js";
+import { redactSensitiveText } from "../../redact.js";
 import { HttpError, httpError } from "../../errors.js";
 import { optionalNextAction, optionalRequiredText, text } from "../../http/validate.js";
 import { assertTaskNotClosed } from "../../domain/task-closure.js";
@@ -41,35 +43,12 @@ import { createTaskComment, updateTaskComment, commentHasOpenItems } from "../..
 import { buildStageCommentContext, lowestPriorityCommentIndex, selectContextComments } from "../../domain/comment-context.js";
 import { isCommentKind, isCommentScope, isCommentStatus } from "@shared/vocab.js";
 import { commentView, countLinkedAttachments, fieldPreview, isLinkedCommentVisible, linkedAttachments, linkedHistoryPrivacy, namedRun } from "./history-view.js";
-import { assertClientTokenStillActive, requireTokenPermissions } from "../../token-auth.js";
+import { requireLinkedTaskAccess, requireTaskAccess } from "./task-access.js";
 
 const DEFAULT_CONTEXT_BYTES = 48 * 1024;
 const DEFAULT_CONTEXT_ATTACHMENTS = 50;
 const STAGE_CANDIDATES_BYTES = 1024;
 const LINKED_TASK_GUIDANCE = "get_linked_task: pass the source taskId and the peer ID as linkedTaskId. The default is capped at 48 KiB; mode=full removes that cap, not the comment or run previews. Follow readMore.comments in the linked response to read one comment or find older comments.";
-
-export function requireTaskAccess(store: FolioStore, id: string, actor: FolioActor): TaskRow {
-  const task = store.tasks.getTask(id);
-  if (!task) throw httpError(404, "not_found", "task.not_found");
-  if (actor.kind === "run" && actor.taskId !== task.id) throw httpError(403, "forbidden", "agent.stage_token_access_own_task");
-  return task;
-}
-
-export function requireLinkedTaskAccess(store: FolioStore, actor: FolioActor, taskId: string, linkedTaskId: string): TaskRow {
-  if (actor.kind === "run") {
-    if (actor.taskId !== taskId) throw httpError(403, "forbidden", "agent.stage_token_access_own_task");
-    assertStageRunCurrent(store, taskId, actor.stageRunId, actor.tokenId);
-  } else {
-    requireTokenPermissions(assertClientTokenStillActive(store, actor.tokenId), "tasks:read");
-    requireTaskAccess(store, taskId, actor);
-  }
-  if (linkedTaskId === taskId || !store.tasks.listTaskLinks(taskId).some((link) => link.source_task_id === linkedTaskId || link.target_task_id === linkedTaskId)) {
-    throw httpError(403, "not_linked", "agent.task_not_linked");
-  }
-  const task = store.tasks.getTask(linkedTaskId);
-  if (!task) throw httpError(404, "not_found", "task.not_found");
-  return task;
-}
 
 export function listVisibleTasks(
   store: FolioStore,
@@ -624,7 +603,10 @@ export function addTaskComment(
       headers: contextHeaders,
     });
     const stage = attribution.run ? store.workflow.getTaskStage(attribution.run.task_stage_id) : null;
-    if (stage?.allow_agent_submit_setup_proposal === 1 || stage?.allow_agent_dispatch === 1) {
+    if (attribution.run?.driver_type === "webhook") {
+      return createTaskComment(store, task.id, { kind: "agent", name: actor.name, stageRunId: attribution.stageRunId,
+        defaultStageId: attribution.defaultStageId }, protectWebhookCapabilityWrite(store, attribution.run.id, record), { idempotencyKey: record.idempotencyKey });
+    } else if (stage?.allow_agent_submit_setup_proposal === 1 || stage?.allow_agent_dispatch === 1) {
       redactCommentInputRecord(record, knownSecrets);
     }
     return createTaskComment(store, task.id, {
@@ -679,8 +661,39 @@ export function addEvidenceForActor(
       headers: contextHeaders,
     });
     const redactor = readRedactor(store);
-    return { evidence: redactEvidence(insertEvidence(store, task, actor.name, attribution.stageRunId, body, [...redactor.secrets]), redactor) };
+    return { evidence: redactEvidence(insertEvidence(store, task, actor.name, attribution.stageRunId, body, redactor.secrets), redactor) };
   });
+}
+
+function deliveryTextInput(
+  store: FolioStore,
+  run: StageRunRow | null,
+  body: Record<string, unknown>,
+): { summary: unknown; nextAction: unknown } {
+  if (run?.driver_type !== "webhook") {
+    const secrets = store.knownSecrets();
+    return {
+      summary: typeof body.summary === "string" ? redactSensitiveText(body.summary, secrets) : body.summary,
+      nextAction: typeof body.nextAction === "string" ? redactSensitiveText(body.nextAction, secrets) : body.nextAction,
+    };
+  }
+  const selected: { summary?: string; nextAction?: string } = {};
+  if (typeof body.summary === "string") selected.summary = body.summary;
+  if (typeof body.nextAction === "string") selected.nextAction = body.nextAction;
+  if (Object.keys(selected).length === 0) return { summary: body.summary, nextAction: body.nextAction };
+  const redacted = redactWebhookRunWrite(store, run, selected);
+  return {
+    summary: typeof body.summary === "string" && typeof redacted.summary === "string" ? redacted.summary : body.summary,
+    nextAction: typeof body.nextAction === "string" && typeof redacted.nextAction === "string" ? redacted.nextAction : body.nextAction,
+  };
+}
+
+function parseDeliveryText(store: FolioStore, run: StageRunRow | null, body: Record<string, unknown>) {
+  const input = deliveryTextInput(store, run, body);
+  return {
+    summary: input.summary === undefined ? "" : text(input.summary, "交付摘要", 0, 20000),
+    nextAction: optionalNextAction(input.nextAction),
+  };
 }
 
 export async function deliverForActor(
@@ -694,8 +707,6 @@ export async function deliverForActor(
   defaultedStageRun?: StageRunRow | null,
 ): Promise<TaskRow> {
   const task = requireTaskAccess(store, taskId, actor);
-  const summary = body.summary === undefined ? "" : text(body.summary, "交付摘要", 0, 20000);
-  const nextAction = optionalNextAction(body.nextAction);
   if (actor.kind === "run") assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
   assertTaskNotClosed(task);
   if (actor.kind === "run") {
@@ -703,7 +714,8 @@ export async function deliverForActor(
     if (requested && requested !== actor.stageRunId) throw httpError(403, "forbidden", "agent.stage_token_deliver");
     const run = store.runs.getStageRun(actor.stageRunId);
     const stage = run ? store.workflow.getTaskStage(run.task_stage_id) : null;
-    const parsedBrief = body.brief === undefined ? null : parseInformationalDeliveryBrief(body.brief, task, stage, knownSecrets);
+    const { summary, nextAction } = parseDeliveryText(store, run, body);
+    const parsedBrief = body.brief === undefined ? null : parseInformationalDeliveryBrief(store, run, body.brief, task, stage, knownSecrets);
     await engine.deliverStage(task.id, actor.stageRunId, { kind: "agent", name: actor.name, stageRunId: actor.stageRunId, tokenId: actor.tokenId }, {
       summary, nextAction, responseFinished,
       ...(parsedBrief ? { onDeliveredInTx: (ctx) => { recordInformationalDeliveryBriefInTx(store, ctx, { type: "agent", name: actor.name }, parsedBrief); } } : {}),
@@ -714,7 +726,8 @@ export async function deliverForActor(
   const run = requested ? store.runs.getStageRun(requested) : activeRun(store, task.id);
   if (!run || run.task_id !== task.id) throw httpError(404, "not_found", "stage_run.not_found");
   const stage = store.workflow.getTaskStage(run.task_stage_id);
-  const parsedBrief = body.brief === undefined ? null : parseInformationalDeliveryBrief(body.brief, task, stage, knownSecrets);
+  const { summary, nextAction } = parseDeliveryText(store, run, body);
+  const parsedBrief = body.brief === undefined ? null : parseInformationalDeliveryBrief(store, run, body.brief, task, stage, knownSecrets);
   try {
     await engine.deliverStage(task.id, run.id, {
       kind: "agent",

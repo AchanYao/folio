@@ -3,6 +3,7 @@ import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { types as utilTypes } from "node:util";
 import Database from "better-sqlite3";
+import { validateExecutionEnvironment } from "@shared/dto/execution-driver.js";
 import { createObservability, type Observability } from "../observability/index.js";
 import type { SqlMeta } from "../observability/logging.js";
 import { AdminAuditStore } from "./audit.js";
@@ -77,6 +78,8 @@ export class FolioStore {
   readonly workspaceLabelState: WorkspaceLabelStateStore;
   readonly workspaceTitleState: WorkspaceTitleStateStore;
   private knownSecretSource: () => readonly string[] = () => [];
+  validateExecutionEnvironment = validateExecutionEnvironment;
+  private webhookRunSecretSource: (dispatchJson: string | null | undefined) => readonly string[] | null = () => null;
   private inboxReconciler: ((taskIds: readonly string[], options?: { includeDependents?: boolean; now?: string }) => void) | null = null;
   private commitLayers: Array<{
     events: TaskEventRow[];
@@ -324,6 +327,14 @@ export class FolioStore {
 
   knownSecrets(): readonly string[] {
     return this.knownSecretSource();
+  }
+
+  setWebhookRunSecrets(source: (dispatchJson: string | null | undefined) => readonly string[] | null): void {
+    this.webhookRunSecretSource = source;
+  }
+
+  webhookRunSecrets(run: { driver_dispatch_json?: string | null }): readonly string[] | null {
+    return this.webhookRunSecretSource(run.driver_dispatch_json);
   }
 
   setInboxReconciler(

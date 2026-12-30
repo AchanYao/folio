@@ -20,6 +20,15 @@ const FIELD_KEYS = [
   "delaySeconds", "waitUntil", "waitUntilTime", "waitTimezone", "hostWeight", "resourceClaims",
 ] as const;
 
+export function workflowPatchProtocolKey(container: string, key: string): boolean | undefined {
+  if (container === "fields" || container === "stage") return knownStageField(key);
+  return undefined;
+}
+
+function knownStageField(key: string): boolean {
+  return key === "kind" || FIELD_KEYS.includes(key as typeof FIELD_KEYS[number]);
+}
+
 export function parseStartCustomization(
   body: Record<string, unknown>,
   store?: FolioStore,
@@ -168,9 +177,7 @@ function fieldsOf(value: unknown, skipIdentity = false): StageFieldPatch {
   const record = value as Record<string, unknown>;
   rejectRetiredResourceFields(record);
   for (const key of Object.keys(record)) {
-    if (skipIdentity && (key === "name" || key === "kind")) continue;
-    if (key === "kind" && !skipIdentity) continue;
-    if (!FIELD_KEYS.includes(key as typeof FIELD_KEYS[number])) {
+    if (!knownStageField(key)) {
       throw httpError(400, "bad_field", "patch.field_immutable", { field: key });
     }
   }

@@ -13,6 +13,7 @@ import type { ReviewBriefAnnotationRow, ReviewBriefRow } from "../store/review-b
 import type { StageRunRow } from "../store/stage-runs.js";
 import type { TaskRow } from "../store/tasks.js";
 import type { TaskStageRow } from "../store/workflow.js";
+import { protectWebhookCapabilityWrite, redactWebhookRunWrite } from "./webhook-run-write.js";
 import { reconcileInboxNotificationTasks } from "./inbox-reconcile.js";
 import {
   assertReviewBriefAttachmentsBelongToTask,
@@ -33,6 +34,7 @@ import {
 } from "./review-brief-validation.js";
 import { assertStageRunCurrent } from "./stage-run-guard.js";
 import { assertTaskNotClosed } from "./task-closure.js";
+import { acceptWebhookRunInTx } from "./workflow/webhook-run-state.js";
 import {
   assertSetupProposalSettled,
   assertStageDecisionGates,
@@ -158,19 +160,29 @@ export function submitReviewBrief(
   if (!initialRun || initialRun.task_id !== taskId) throw httpError(404, "not_found", "stage_run.not_found");
   if (task.current_run_id !== initialRun.id) throw httpError(409, "not_current", "workflow.run_not_current");
   if (initialRun.paseo_unreachable_at) throw httpError(409, "paseo_unreachable", "paseo.unreachable");
-  if (initialRun.status !== "running" && initialRun.status !== "awaiting_delivery") {
+  const webhookRun = initialRun.driver_type === "webhook" ? initialRun : null;
+  if (webhookRun && body.approvalEffect === "continue_stage") {
+    throw httpError(400, "unsupported_driver_capability", "connection.unsupported_driver_capability");
+  }
+  const webhookStartingAllowed = actor.kind === "run" && webhookRun !== null
+    && initialRun.status === "starting" && initialRun.spawn_nonce != null
+    && body.approvalEffect === "complete_stage";
+  if (initialRun.status !== "running" && initialRun.status !== "awaiting_delivery" && !webhookStartingAllowed) {
     throw httpError(409, "not_active", "review_brief.no_open_run");
   }
   const initialStage = store.workflow.getTaskStage(initialRun.task_stage_id);
   if (!initialStage || initialStage.task_id !== taskId) throw httpError(404, "not_found", "stage.not_found");
   if (initialStage.kind !== "agent") throw httpError(409, "bad_stage", "review_brief.stage_must_be_agent");
 
-  const payload = normalizeBriefPayload(body, {
+  const payload = normalizeBriefPayload(protectWebhookCapabilityWrite(store, webhookRun?.id, body), {
     mode: "review",
-    defaultTitle: task.title,
-    redact: isSensitiveStage(initialStage),
+    defaultTitle: webhookRun ? redactWebhookRunWrite(store, webhookRun, task.title) : task.title,
+    redact: webhookRun ? false : isSensitiveStage(initialStage),
     knownSecrets: store.knownSecrets(),
   });
+  if (webhookRun && payload.approvalEffect === "continue_stage") {
+    throw httpError(400, "unsupported_driver_capability", "connection.unsupported_driver_capability");
+  }
   if (initialStage.allow_agent_dispatch === 1 && payload.approvalEffect === "complete_stage") {
     throw httpError(400, "bad_field", "review_brief.dispatch_stage_continue_only");
   }
@@ -186,7 +198,13 @@ export function submitReviewBrief(
     if (!freshRun || freshRun.task_id !== taskId) throw httpError(404, "not_found", "stage_run.not_found");
     if (freshTask.current_run_id !== freshRun.id) throw httpError(409, "not_current", "workflow.run_not_current");
     if (freshRun.paseo_unreachable_at) throw httpError(409, "paseo_unreachable", "paseo.unreachable");
-    if (freshRun.status !== "running" && freshRun.status !== "awaiting_delivery") {
+    if (freshRun.driver_type === "webhook" && payload.approvalEffect === "continue_stage") {
+      throw httpError(400, "unsupported_driver_capability", "connection.unsupported_driver_capability");
+    }
+    const webhookStarting = actor.kind === "run" && freshRun.driver_type === "webhook"
+      && freshRun.status === "starting" && freshRun.spawn_nonce != null
+      && payload.approvalEffect === "complete_stage";
+    if (freshRun.status !== "running" && freshRun.status !== "awaiting_delivery" && !webhookStarting) {
       throw httpError(409, "not_active", "review_brief.no_open_run");
     }
     const freshStage = store.workflow.getTaskStage(freshRun.task_stage_id);
@@ -204,6 +222,7 @@ export function submitReviewBrief(
     const addressedShortIds = toResolve.map((item) => item.short_id);
     const briefId = existing ? existing.id : newId("brf");
 
+    if (webhookStarting) acceptWebhookRunInTx(store, freshRun, now);
     if (existing) {
       if (existing.status === "pending_review") {
         store.reviewBriefs.updateRevisionOutcome(existing.id, existing.latest_rev, {
@@ -288,6 +307,8 @@ export function submitReviewBrief(
 }
 
 export function parseInformationalDeliveryBrief(
+  store: FolioStore,
+  run: StageRunRow | null,
   raw: unknown,
   task: TaskRow,
   stage: TaskStageRow | null,
@@ -296,10 +317,11 @@ export function parseInformationalDeliveryBrief(
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw httpError(400, "bad_field", "review_brief.bad_section");
   }
-  return normalizeBriefPayload(raw as Record<string, unknown>, {
+  const webhookRun = run?.driver_type === "webhook" ? run : null;
+  return normalizeBriefPayload(protectWebhookCapabilityWrite(store, webhookRun?.id, raw as Record<string, unknown>), {
     mode: "informational",
-    defaultTitle: task.title,
-    redact: isSensitiveStage(stage),
+    defaultTitle: webhookRun ? redactWebhookRunWrite(store, webhookRun, task.title) : task.title,
+    redact: webhookRun ? false : isSensitiveStage(stage),
     knownSecrets,
   });
 }

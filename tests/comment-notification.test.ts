@@ -5,6 +5,7 @@ import type { NormalizedAgent } from "../shared/dto/connection.js";
 import { FolioStore } from "../server/store/index.js";
 import { openFolio, type OpenedFolio } from "../server/open.js";
 import { presentComment } from "../server/api/present.js";
+import { newId } from "../server/crypto.js";
 import { readRedactor } from "../server/read-redact.js";
 import { authed, bindRunToken, bindTaskSnapshot, boot, catalogConnectionFor, cleanup, login } from "./helpers.js";
 
@@ -197,6 +198,50 @@ it.each([false, true])("delivers to the latest selected bindings, coalescing sha
   expect({ ...afterTask, next_comment_seq: 0 }).toEqual({ ...beforeTask, next_comment_seq: 0 });
   expect(afterTask.next_comment_seq).toBe((beforeTask.next_comment_seq ?? 0) + 1);
   expect([f.store.workflow.listTaskStages(f.id), f.store.runs.listStageRuns(f.id)]).toEqual(before);
+});
+
+it.each([false, true])("does not fall back to Paseo when a mixed mention's latest run is Webhook (switch during inspection: %s)", async (duringInspection) => {
+  const f = await setup();
+  const first = f.run();
+  await f.engine.deliverStage(f.id, first.id, owner, { summary: "Done" });
+  await f.bridge.drain();
+  const current = f.run();
+  f.store.runs.updateStageRun(current.id, { paseo_agent_id: first.paseo_agent_id, updated_at: current.updated_at });
+  const target = await f.request("POST", "/api/connections", { driverType: "webhook", name: "Worker", url: "https://worker.example.com/receiver" });
+  expect(target.status).toBe(201);
+  const { connection } = await target.json() as { connection: { id: string } };
+  const addWebhookAttempt = () => f.store.runs.insertStageRun({ ...first, id: newId("run"), attempt: first.attempt + 1,
+    driver_type: "webhook", connection_id: connection.id, paseo_agent_id: null, paseo_workspace_id: null,
+    paseo_agent_title: null, paseo_endpoint_generation: null, spawn_nonce: null,
+  });
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const inspect = f.session.refreshAgent.bind(f.session);
+  if (duringInspection) f.session.refreshAgent = async (...args) => { entered.resolve(); await release.promise; return inspect(...args); };
+  else addWebhookAttempt();
+  const stages = [first.task_stage_id, current.task_stage_id];
+  const payload = { body: "@#1 Review @#2 Verify", notifyStageIds: stages, submissionId: "mixed-drivers" };
+  let comment: CommentDto;
+  try {
+    comment = await saved(await f.request("POST", f.commentPath, payload));
+    expect(comment.notifications).toMatchObject(duringInspection
+      ? [{ status: "pending" }, { status: "pending" }]
+      : [{ status: "skipped", reason: "driver_unsupported" }, { status: "pending" }]);
+    if (duringInspection) {
+      await entered.promise;
+      addWebhookAttempt();
+    }
+  } finally {
+    release.resolve();
+  }
+  await f.bridge.drain();
+  expect((await f.comments()).find((item) => item.id === comment.id)?.notifications).toMatchObject([
+    { stageId: stages[0], status: "skipped", reason: "driver_unsupported" }, { stageId: stages[1], status: "sent" },
+  ]);
+  expect(f.session.sends).toEqual([expect.objectContaining({ id: first.paseo_agent_id, behavior: "steer", messageId: `comment:${comment.id}:${stages[1]}` })]);
+  expect(f.session.sends[0]!.text.split("\n").find((line) => line.startsWith("Stages: "))).toBe("Stages: #2 Verify");
+  expect((await f.request("POST", f.commentPath, payload)).status).toBe(200);
+  expect(f.session.sends).toHaveLength(1);
 });
 
 it("keeps independent receipts when another selected stage has pending permissions; rejects an invalid whole submission", async () => {

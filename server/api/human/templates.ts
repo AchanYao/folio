@@ -97,7 +97,7 @@ export function mountHumanTemplatesApi(app: Hono<AppEnv>, opts: { store: FolioSt
     const id = newId("tpl");
     const stages = parseStages(body.stages, { store: opts.store });
     const catalogConnectionId = body.catalogConnectionId === undefined ? null : parseCatalogConnectionId(opts.store, body.catalogConnectionId);
-    if (catalogConnectionId === null && templateNeedsCatalogConnection(stages)) {
+    if (catalogConnectionId === null && templateNeedsCatalogConnection(opts.store, stages)) {
       throw httpError(400, "catalog_connection_required", "template.catalog_connection_required");
     }
     const created = {

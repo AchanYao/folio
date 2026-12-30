@@ -5,6 +5,7 @@ import type { FolioLanguage } from "./common.js";
 import type { AgentUsageDto, ModelCandidate, ModelSwitchEvent } from "./connection.js";
 import type { RolePromptDelivery } from "./role.js";
 import type { SharedPromptMetadata } from "./prompt-template.js";
+import type { DriverDispatchMetaDto, ExecutionDriverCapabilities, ExecutionDriverType } from "./execution-driver.js";
 
 export type StageRunUsageDto = AgentUsageDto & { observedAt: string | null };
 
@@ -141,6 +142,9 @@ export type StageStopReasonDto = {
 };
 
 export type StageRunDto = SharedPromptMetadata & {
+  driverType?: ExecutionDriverType;
+  capabilities?: ExecutionDriverCapabilities;
+  driverDispatch?: DriverDispatchMetaDto | null;
   id: string;
   taskId: string;
   taskStageId: string;

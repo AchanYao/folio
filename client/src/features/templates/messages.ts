@@ -1,6 +1,8 @@
 import { messageCatalog } from "@/lib/message-entry";
 
 export const templateMessages = messageCatalog({
+  webhookTemplateModelHint: ["Webhook 无需配置模型、工作目录或 Worktree。", "Webhook does not require a model, working directory, or worktree."],
+  templateExecutionTarget: ["覆写执行目标", "Override the execution target"],
   migrateTemplateVersion: ["迁移模板版本", "Migrate template version"],
   migrationDescription: ["只调整同一模板下的阶段。未提交前不会写入任何数据。", "Update stages from the same template. Nothing changes until you confirm."],
   migrationSuccess: ["已迁移到新版流程模板", "Migrated to the updated workflow template"],

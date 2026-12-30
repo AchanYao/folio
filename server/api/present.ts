@@ -1,5 +1,6 @@
 import type { ActivityDto, ArtifactDto, AttachmentDto, CommentDto, CommentMention, CommentNotification } from "@shared/dto/collaboration.js";
 import type { AssociationDto, DispatchDto, ModelCandidate, ModelSwitchEvent } from "@shared/dto/connection.js";
+import { capabilitiesForDriver } from "@shared/dto/execution-driver.js";
 import type { DefaultTemplateStageSummaryDto, ProjectDto, TaskDto, TaskLinkDto, TaskSummaryDto, TaskTypeDto, TaskTypeRefDto, CloseTaskResult } from "@shared/dto/task.js";
 import type { StageRunDto, TaskStageDto, WorkflowStageDto, WorkflowTemplateDto } from "@shared/dto/workflow.js";
 import type { TaskStatus } from "@shared/vocab.js";
@@ -19,6 +20,7 @@ import type { FolioStore } from "../store/index.js";
 import type { EventSourceRow, ExternalEventRow } from "../store/events.js";
 import type { TaskStageRow } from "../store/workflow.js";
 import { isUnreconciledRun, type StageRunRow } from "../store/stage-runs.js";
+import { parseWebhookDispatch } from "../store/webhook-execution.js";
 import type { WorkflowStageRow, WorkflowStageSummaryRow, WorkflowTemplateRow } from "../store/templates.js";
 import type { AssociationRow, DispatchRow, ProjectRow, TaskLinkRow, TaskRow } from "../store/tasks.js";
 import type { TaskTypeRow } from "../store/task-types.js";
@@ -392,8 +394,16 @@ export function presentTaskStage(
 }
 
 export function presentStageRun(row: StageRunRow, redactor: ReadRedactor): Omit<StageRunDto, "paseoWorkspaceId" | "paseoAgentUrl"> {
+  const driverType = row.driver_type ?? "paseo";
+  const dispatch = driverType === "webhook" ? parseWebhookDispatch(row.driver_dispatch_json) : null;
+  const receipt = dispatch?.observation ?? dispatch?.verdict;
   return {
     id: row.id,
+    driverType,
+    capabilities: capabilitiesForDriver(driverType),
+    ...(dispatch ? { driverDispatch: receipt ? { deliveryId: receipt.deliveryId, state: dispatch.verdict?.state ?? receipt.state,
+      httpStatus: receipt.httpStatus, durationMs: receipt.durationMs, externalRunId: redactor.nullable(receipt.externalRunId),
+      dispatchedAt: receipt.dispatchedAt, errorSummary: redactor.nullable(receipt.errorSummary) } : null } : {}),
     taskId: row.task_id,
     taskStageId: row.task_stage_id,
     attempt: row.attempt,

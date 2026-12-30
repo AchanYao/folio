@@ -32,10 +32,10 @@ import {
   parseWebhookUrl,
   presentDelivery,
   presentOutboundWebhook,
+  redactOutboundWebhookEnvelope,
   sanitizeErrorSummary,
   VALID_OUTBOUND_EVENT_SET,
 } from "./outbound-webhooks-payload.js";
-import { redactEventPayload } from "../store/task-events.js";
 
 export const OUTBOUND_WEBHOOK_CURSOR_SETTING = "outbound_webhook_last_enqueued_seq";
 
@@ -401,7 +401,7 @@ export class OutboundWebhookDispatcher {
       data: { test: true },
       summary: "Test webhook delivery from Folio",
     };
-    const payloadJson = JSON.stringify(redactEventPayload(envelope as unknown as Record<string, unknown>, this.knownSecrets()));
+    const payloadJson = JSON.stringify(redactOutboundWebhookEnvelope(envelope, this.knownSecrets()));
 
     const url = this.secrets.getOutboundWebhookUrl(sub.id);
     if (!url) {

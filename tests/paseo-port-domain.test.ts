@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FolioStore } from "../server/store/index.js";
 import { WorkflowObservations } from "../server/domain/workflow-observations.js";
-import { WorkflowEngine } from "../server/domain/workflow/engine.js";
+import { createPaseoTestEngine } from "./execution-engine-fixture.js";
 import { isTempWorktreePath } from "../server/domain/ports/paseo-helpers.js";
 import type {
   CommentNotificationPaseoPort,
@@ -104,7 +104,7 @@ describe("domain Paseo port", () => {
     expect(covers).toBe(true);
     const store = new FolioStore(":memory:");
     try {
-      const engine = new WorkflowEngine(store, workflowPort(), "http://127.0.0.1:9");
+      const engine = createPaseoTestEngine(store, workflowPort(), "http://127.0.0.1:9");
       await engine.start();
       await engine.close();
     } finally {

@@ -41,7 +41,7 @@ export type CreationRecoveryHost = {
   deliverDueDelay(taskId: string, runId: string): Promise<void>;
   drainIfYielded(taskId: string): Promise<void>;
   scheduleSlotDrain(projectId: string): void;
-  spawnAgent(run: StageRunRow, token: string): Promise<void>;
+  spawnAgent(run: StageRunRow, token: string): Promise<unknown>;
   bindStartedAgent(run: StageRunRow, agentId: string, title: string | null, binding: SpawnBinding, found?: NormalizedAgent): boolean;
   backfillDeliveredSpawn(expected: StageRunRow, found: NormalizedAgent): boolean;
   failRun(run: StageRunRow, error: string, workspaceRestoreSuggested?: boolean): void;
@@ -204,7 +204,7 @@ export class CreationRecoveryFlow {
   adoptCachedSpawn(runId: string): void {
     const { store } = this.deps;
     const run = store.runs.getStageRun(runId);
-    if (!run || run.status !== "starting" || run.paseo_agent_id || run.reuse_dispatch_json
+    if (!run || run.driver_type === "webhook" || run.status !== "starting" || run.paseo_agent_id || run.reuse_dispatch_json
       || !run.connection_id || !run.spawn_nonce) return;
     const connection = store.connections.getConnection(run.connection_id);
     if (!sameEndpoint(run, connection)) return;

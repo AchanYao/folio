@@ -25,8 +25,9 @@ import {
   readStageRuns,
   readTaskComments,
   readTaskContext,
-  requireTaskAccess,
 } from "./ops.js";
+import { requireTaskAccess } from "./task-access.js";
+import { addArtifactForActor } from "./artifact-writes.js";
 import { assertToolArgs } from "./mcp-schemas.js";
 import type { DispatchSourceHeaders } from "../../domain/dispatch-env.js";
 import type { StageContextHeaders } from "./stage-attribution.js";
@@ -39,7 +40,6 @@ import { assertSetupHistoryScenario, requireTokenPermissions } from "./permissio
 import { workflowActorFromAgent } from "../../task-event-http.js";
 import { buildInbox } from "../../domain/inbox.js";
 import { computeProjectInsights, parseIncludeArchivedFlag, parseInsightsParams } from "../../domain/insights.js";
-import { assertTaskNotClosed } from "../../domain/task-closure.js";
 import { rejectRetiredResourceFields } from "../../domain/resource-pools/settings.js";
 import { migrateTaskTemplate, previewTaskTemplateMigration } from "../../domain/template-migration.js";
 import { migrateTemplateTasks } from "../../domain/template-batch-migration.js";
@@ -53,7 +53,7 @@ import { dispatchContext } from "../../domain/task-dispatch-context.js";
 import { readDispatchConfig, saveDispatchConfig } from "../../dispatch-settings.js";
 import { assertDispatchAdminActor, assertDispatchRunActor, dispatchConnectionStatus } from "./dispatch-access.js";
 import { httpError } from "../../errors.js";
-import { artifactHref, requiredText, text } from "../../http/validate.js";
+import { requiredText } from "../../http/validate.js";
 import {
   presentArtifact,
   presentAttachSession,
@@ -76,11 +76,8 @@ import { callPromptTemplateTool } from "./mcp-prompt-templates.js";
 import { PROMPT_TEMPLATE_TOOL_SCHEMAS } from "./mcp-prompt-template-schemas.js";
 import { parseAttachSessionBody } from "../shared/attach-session.js";
 import { createTaskType, updateTaskType } from "../../task-types.js";
-import { newId } from "../../crypto.js";
-import type { FolioStore } from "../../store/index.js";
 import { presentSchedulingSettings, saveSchedulingSettings } from "../../scheduling-settings.js";
 import { readTimeoutPolicy, saveTimeoutPolicy } from "../../timeout-settings.js";
-import { assertStageRunCurrent } from "../../domain/stage-run-guard.js";
 import { readRedactor, redactLabelSync } from "../../read-redact.js";
 import {
   diagnoseModelSwitch,
@@ -142,7 +139,9 @@ export async function callTool(
       ), redactor),
     };
   }
-  if (name === "add_artifact") return addArtifact(opts.store, actor, taskIdOf(actor, args), args);
+  if (name === "add_artifact") {
+    return { artifact: presentArtifact(addArtifactForActor(opts.store, actor, taskIdOf(actor, args), args)) };
+  }
   if (name === "add_evidence") return addEvidenceForActor(opts.store, actor, taskIdOf(actor, args), args, contextHeaders);
   if (name === "submit_review_brief") {
     const taskId = taskIdOf(actor, args);
@@ -451,24 +450,6 @@ export async function callTool(
 
 function workflowActor(actor: FolioActor) {
   return workflowActorFromAgent(actor);
-}
-
-function addArtifact(store: FolioStore, actor: FolioActor, taskId: string, body: Record<string, unknown>) {
-  return store.transaction(() => {
-    const task = requireTaskAccess(store, taskId, actor);
-    if (actor.kind === "run") assertStageRunCurrent(store, task.id, actor.stageRunId, actor.tokenId);
-    assertTaskNotClosed(task);
-    const row = {
-      id: newId("art"),
-      task_id: task.id,
-      label: text(body.label, "产物名称", 1, 120),
-      href: artifactHref(body.href),
-      created_by: actor.name,
-      created_at: new Date().toISOString(),
-    };
-    store.collaboration.insertArtifact(row);
-    return { artifact: presentArtifact(row) };
-  });
 }
 
 function taskIdOf(actor: FolioActor, args: Record<string, unknown>): string {

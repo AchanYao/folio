@@ -6,6 +6,7 @@ import { taskBodyHash, type StageRunRow } from "../../store/stage-runs.js";
 import type { ProjectRow, TaskRow } from "../../store/tasks.js";
 import type { TaskStageRow } from "../../store/workflow.js";
 import type { CommandOutcome, CreatedAgent, WorkflowPaseoPort } from "../ports/paseo.js";
+import type { DriverDispatchResult } from "../ports/execution-driver.js";
 import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import { readDispatchAutoEnv } from "../dispatch-env.js";
 import { parseResourceResumeJson } from "@shared/resource-pools.js";
@@ -334,33 +335,33 @@ export class CreationFlow {
     }
   }
 
-  async spawnAgent(run: StageRunRow, suppliedToken: string, countRetry = false): Promise<void> {
+  async spawnAgent(run: StageRunRow, suppliedToken: string, countRetry = false): Promise<DriverDispatchResult> {
     const { store, bridge, observations, host } = this.deps;
     let token = suppliedToken;
     const fresh = host.observedRun(run.id);
     // The durable reservation survives the in-memory launch lock. Only recovery
     // may settle an outstanding dispatch; starting alone doesn't permit a new one.
     if (host.stopped() || fresh?.status !== "starting" || host.isLaunching(fresh.id)
-      || fresh.paseo_agent_id || (!countRetry && fresh.spawn_nonce) || fresh.reuse_dispatch_json) return;
+      || fresh.paseo_agent_id || (!countRetry && fresh.spawn_nonce) || fresh.reuse_dispatch_json) return { kind: "delegated" };
     const task = store.tasks.getTask(fresh.task_id);
     const stage = store.workflow.getTaskStage(fresh.task_stage_id);
-    if (!task || !stage) return;
+    if (!task || !stage) return { kind: "delegated" };
     const pendingSwitch = parsePendingSwitch(fresh.pending_switch_json);
     if (pendingSwitch && pendingSwitch.transport !== "continue") {
       await host.continuePendingSwitch(fresh, stage, task, pendingSwitch, false, countRetry);
-      return;
+      return { kind: "delegated" };
     }
     const expectedStatus = "starting" as const;
     const expectedIndex = fresh.candidate_index;
     const currentGen = fresh.connection_id ? store.connections.getConnection(fresh.connection_id)?.endpoint_generation : undefined;
     if (!countRetry && dispatchAutoEnvMismatch(store, task, stage, fresh, fresh.connection_id, currentGen, fresh.cwd ?? "")) {
       if (host.runIsCurrent(fresh.id, expectedStatus, expectedIndex)) host.failRun(fresh, STALE_DISPATCH_AUTO_ENV_REASON);
-      return;
+      return { kind: "delegated" };
     }
     if (fresh.connection_id && !observations.ready(fresh.connection_id) && !host.reusesExistingWorkspace(task, stage)) {
       if (!countRetry) host.setDeferredToken(fresh.id, token);
       host.markUnreachable(fresh, "连接尚未就绪，创建尚未发出。");
-      return;
+      return { kind: "delegated" };
     }
     host.lockRun(fresh.id);
     try {
@@ -377,20 +378,20 @@ export class CreationFlow {
           }
           host.failRun(fresh, stageEnvMissingText(gaps).zh);
         }
-        return;
+        return { kind: "delegated" };
       }
       const placement = await this.workspace.resolveSharedWorkspace(task, stage, fresh);
-      if (host.stopped()) return;
-      if (!placement) return;
+      if (host.stopped()) return { kind: "delegated" };
+      if (!placement) return { kind: "delegated" };
       if (placement.mode === "unverified") {
-        if (!host.runIsCurrent(fresh.id, expectedStatus, expectedIndex)) return;
+        if (!host.runIsCurrent(fresh.id, expectedStatus, expectedIndex)) return { kind: "delegated" };
         if (!countRetry) host.setDeferredToken(fresh.id, token);
         host.holdForRecovery(store.runs.getStageRun(fresh.id) ?? fresh, placement.error, placement.unreachable);
-        return;
+        return { kind: "delegated" };
       }
       if (placement.mode === "fail") {
         if (host.runIsCurrent(fresh.id, expectedStatus, expectedIndex)) host.failWorkspacePlacement(store.runs.getStageRun(fresh.id) ?? fresh, placement);
-        return;
+        return { kind: "delegated" };
       }
       const connectionId = placement.mode === "reuse" ? placement.connectionId : fresh.connection_id;
       const cwd = fresh.cwd ?? "";
@@ -402,30 +403,30 @@ export class CreationFlow {
           if (placement.mode !== "reuse" && !cwd) gaps.push("cwd");
           host.failRun(fresh, stageEnvMissingText(gaps).zh);
         }
-        return;
+        return { kind: "delegated" };
       }
       const endpointGeneration = placement.mode === "reuse" ? placement.endpointGeneration : store.connections.getConnection(connectionId)?.endpoint_generation;
       if (endpointGeneration === undefined) {
         if (host.runIsCurrent(fresh.id, expectedStatus, expectedIndex)) host.failRun(fresh, stageEnvMissingText(["connection"]).zh);
-        return;
+        return { kind: "delegated" };
       }
       let activeRun = fresh;
       if (connectionId !== fresh.connection_id) {
         const rebind = this.rebindHostAdmissionInTx(fresh, task, stage, connectionId, endpointGeneration, countRetry);
-        if (rebind === "stale") return;
+        if (rebind === "stale") return { kind: "delegated" };
         host.scheduleSlotDrain();
-        if (rebind === "queued") return;
+        if (rebind === "queued") return { kind: "delegated" };
         activeRun = store.runs.getStageRun(fresh.id) ?? fresh;
       }
       if (!observations.ready(connectionId)) {
         if (!countRetry) host.setDeferredToken(activeRun.id, token);
         host.markUnreachable(activeRun, "连接尚未就绪，创建尚未发出。");
-        return;
+        return { kind: "delegated" };
       }
       if (task.reuse_stage_agent === 1) {
         const reused = await host.tryStageAgentReuse(task, stage, activeRun, selected, placement, connectionId, endpointGeneration, token);
-        if (host.stopped()) return;
-        if (!reused) return;
+        if (host.stopped()) return { kind: "delegated" };
+        if (!reused) return { kind: "delegated" };
         token = reused.token;
       }
       const nonce = randomBytes(16).toString("base64url");
@@ -494,10 +495,10 @@ export class CreationFlow {
         });
         return { kind: "armed", promptTemplate, role: frozenRole };
       });
-      if (armed === null) return;
+      if (armed === null) return { kind: "delegated" };
       if (armed.kind === "invalid") {
         host.failRun(store.runs.getStageRun(fresh.id) ?? fresh, armed.error);
-        return;
+        return { kind: "delegated" };
       }
       if (countRetry) observations.clearRetry(fresh.id);
       const generation = observations.connectionGeneration(connectionId);
@@ -506,7 +507,7 @@ export class CreationFlow {
           this.workspace.agentOptions(stage, fresh, token, selected, false, nonce, connectionId, placement, cwd, armed.promptTemplate, armed.role),
           endpointGeneration,
       ));
-      if (host.stopped()) return;
+      if (host.stopped()) return { kind: "delegated" };
       if (!this.finishCreate(fresh, connectionId, nonce, generation, placement, token, outcome)
         && outcome.kind === "accepted" && !host.runIsCurrent(fresh.id, expectedStatus, expectedIndex)) {
         host.settleLaunchingExternalEvents(task.id, "started");
@@ -514,6 +515,7 @@ export class CreationFlow {
     } finally {
       host.unlockRun(fresh.id);
     }
+    return { kind: "delegated" };
   }
 
   private handleCreateFailure(run: StageRunRow, outcome: { kind: "rejected" | "not_sent" | "unknown"; reason: string }, token: string, placement: WorkspacePlacement): void {

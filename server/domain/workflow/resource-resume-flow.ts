@@ -152,11 +152,11 @@ export class ResourceResumeFlow {
     const runId = brief.active_run_id;
     if (!runId) return { kind: "skip", reason: "no_agent", hostName: null };
     const run = this.store.runs.getStageRun(runId);
-    if (!run || run.task_id !== task.id || !run.paseo_agent_id) {
-      return { kind: "skip", reason: "no_agent", hostName: null };
-    }
+    if (!run || run.task_id !== task.id) return { kind: "skip", reason: "no_agent", hostName: null };
     const connection = run.connection_id ? this.store.connections.getConnection(run.connection_id) : null;
     const hostName = connection?.name?.trim() || null;
+    if (!this.deps.drivers.require(run.driver_type ?? "paseo").capabilities.interactiveChat) return { kind: "skip", reason: "driver_unsupported", hostName };
+    if (!run.paseo_agent_id) return { kind: "skip", reason: "no_agent", hostName: null };
     if (!sameEndpoint(run, connection)) return { kind: "skip", reason: "endpoint_changed", hostName };
     if (task.current_run_id !== run.id || (run.status !== "running" && run.status !== "awaiting_delivery")) {
       return { kind: "skip", reason: "target_changed", hostName };

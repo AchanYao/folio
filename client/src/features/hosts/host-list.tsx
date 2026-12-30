@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, GripVertical } from "lucide-react";
 import type { ConnectionDto } from "@shared/dto/connection";
 import { isActiveFleetAgent } from "@shared/fleet-tree";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { display, type MessageKey } from "@/lib/messages";
 import { dropEdge, reorderList, useListReorder } from "@/lib/reorder";
@@ -101,16 +102,18 @@ export function HostList({
         onClick={() => onSelect(connection.id)}
       >
         <div className="chips">
-          <span className="status-dot" data-kind={fresh} aria-hidden="true" />
+          {connection.driverType === "webhook" ? null : <span className="status-dot" data-kind={fresh} aria-hidden="true" />}
           <strong>{connection.name}</strong>
-          <span className="chip">{t(connection.transport === "relay" ? "relay" : "local")}</span>
-          {connection.injectFolioMcp ? null : <span className="chip" data-kind="stale">{t("hostNotInjecting")}</span>}
-          <span className="chip" data-kind={fresh}>
-            {connection.retrying ? t("hostRetryAttempt", connection.retryAttempt) : t(connectionLabels[connection.connection])}
-          </span>
+          {connection.driverType === "webhook" ? <Badge tone="neutral">Webhook</Badge> : <>
+            <span className="chip">{t(connection.transport === "relay" ? "relay" : "local")}</span>
+            {connection.injectFolioMcp ? null : <span className="chip" data-kind="stale">{t("hostNotInjecting")}</span>}
+            <span className="chip" data-kind={fresh}>
+              {connection.retrying ? t("hostRetryAttempt", connection.retryAttempt) : t(connectionLabels[connection.connection])}
+            </span>
+          </>}
         </div>
         <div className="tiny">{display(connection.placeText ?? connection.place, language)}</div>
-        <div className="tiny">{t("hostSessionCounts", active, connection.agents.length)}</div>
+        {connection.driverType === "webhook" ? null : <div className="tiny">{t("hostSessionCounts", active, connection.agents.length)}</div>}
       </button>
     );
   }

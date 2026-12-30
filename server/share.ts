@@ -113,7 +113,7 @@ function latestRun(runs: StageRunRow[], stageId: string): StageRunRow | null {
   return best;
 }
 
-export function presentShareView(task: TaskRow, stages: TaskStageRow[], runs: StageRunRow[], comments: CommentRow[], link: TaskShareLinkRow): ShareView {
+export function presentShareView(task: TaskRow, stages: TaskStageRow[], runs: StageRunRow[], comments: CommentRow[], link: TaskShareLinkRow, redact: ShareTextRedactor): ShareView {
   const includeWorkflow = link.include_workflow === 1;
   const includeComments = link.include_comments === 1;
   const current = stages.find((stage) => stage.id === task.current_stage_id) ?? null;
@@ -121,7 +121,7 @@ export function presentShareView(task: TaskRow, stages: TaskStageRow[], runs: St
     const run = latestRun(runs, stage.id);
     const view: ShareStageView = {
       position: stage.position,
-      name: stage.name,
+      name: redact.text(stage.name),
       status: stage.status,
       isCurrent: stage.id === task.current_stage_id,
       latestRun: run ? {
@@ -131,13 +131,13 @@ export function presentShareView(task: TaskRow, stages: TaskStageRow[], runs: St
         finishedAt: run.finished_at,
         updatedAt: run.updated_at,
         wakeAt: run.wake_at,
-        deliverySummary: run.delivery_summary,
+        deliverySummary: redact.nullable(run.delivery_summary),
       } : null,
     };
     if (includeWorkflow) {
       view.kind = stage.kind;
       view.autoAdvance = stage.auto_advance === 1;
-      view.promptTemplate = stage.prompt_template;
+      view.promptTemplate = redact.text(stage.prompt_template);
     }
     return view;
   });
@@ -146,13 +146,13 @@ export function presentShareView(task: TaskRow, stages: TaskStageRow[], runs: St
     includeComments,
     includeWorkflow,
     task: {
-      title: task.title,
+      title: redact.text(task.title),
       status: task.status,
       workflowState: task.workflow_state,
       updatedAt: task.updated_at,
       completedAt: task.completed_at,
       closedAt: task.closed_at,
-      currentStage: current ? { position: current.position, total: stages.length, name: current.name } : null,
+      currentStage: current ? { position: current.position, total: stages.length, name: redact.text(current.name) } : null,
     },
     stages: stageViews,
   };
@@ -161,8 +161,8 @@ export function presentShareView(task: TaskRow, stages: TaskStageRow[], runs: St
       .filter((comment) => !comment.internal_brief_id)
       .map((comment): ShareCommentView => ({
         actorType: comment.actor_type,
-        actorName: comment.actor_name,
-        body: comment.body,
+        actorName: redact.text(comment.actor_name),
+        body: redact.text(comment.body),
         createdAt: comment.created_at,
       }));
   }
@@ -172,3 +172,5 @@ export function presentShareView(task: TaskRow, stages: TaskStageRow[], runs: St
 export function hashShareToken(token: string): string {
   return hashToken(token);
 }
+
+type ShareTextRedactor = { text(value: string): string; nullable(value: string | null): string | null };

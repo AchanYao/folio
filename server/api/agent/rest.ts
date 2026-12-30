@@ -55,14 +55,15 @@ import {
   linkedTaskContext,
   readStageRuns,
   readTaskContext,
-  requireLinkedTaskAccess,
-  requireTaskAccess,
 } from "./ops.js";
+import { requireLinkedTaskAccess, requireTaskAccess } from "./task-access.js";
+import { addArtifactForActor } from "./artifact-writes.js";
 import { hashToken, newId } from "../../crypto.js";
 import type { FolioStore } from "../../store/index.js";
 import { HttpError, httpError } from "../../errors.js";
 import { AGENT_LANGUAGE } from "../../i18n.js";
-import { artifactHref, text } from "../../http/validate.js";
+import { text } from "../../http/validate.js";
+import { redactWebhookRunWrite } from "../../domain/webhook-run-write.js";
 import { explainedToHttpError, readExplained } from "../../paseo/explain.js";
 import { readJsonObject } from "../../http-body.js";
 import { mountEventRoutes, type EventApiOptions } from "../shared/events.js";
@@ -281,12 +282,13 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     }
     try {
       if (parsed.size === 0) throw httpError(400, "bad_file", "attachment.empty_file");
+      const run = actor.kind === "run" ? opts.store.runs.getStageRun(actor.stageRunId) : null;
       const row = await persistTaskAttachment(opts, {
         taskId: task.id,
         stageRunId: actor.kind === "run" ? actor.stageRunId : null,
         uploadedByType: "agent",
         uploadedByName: actor.name,
-        filename: parsed.filename,
+        filename: redactWebhookRunWrite(opts.store, run, parsed.filename),
         mime: parsed.mime,
         filePath: parsed.filePath,
         size: parsed.size,
@@ -366,9 +368,15 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const body = await readLoose(c);
     recheckRun(opts.store, actor);
     if ("status" in body || body.done === true) throw httpError(403, "human_accept_required", "agent.status_forbidden");
-    const note = text(body.note, "进度", 1, 4000);
-    const now = new Date().toISOString();
     const taskId = c.req.param("id");
+    const input = redactLegacyInput(opts.store, actor, taskId, {
+      ...(typeof body.note === "string" ? { note: body.note } : {}),
+      ...(typeof body.nextAction === "string" ? { nextAction: body.nextAction } : {}),
+    });
+    const noteValue = typeof body.note === "string" ? input.note : body.note;
+    const nextActionValue = typeof body.nextAction === "string" ? input.nextAction : body.nextAction;
+    const note = text(noteValue, "进度", 1, 4000);
+    const now = new Date().toISOString();
     opts.store.transaction(() => {
       const task = requireTaskAccess(opts.store, taskId, actor);
       assertTaskNotClosed(task);
@@ -376,7 +384,7 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
       const nextStatus: TaskStatus = task.status === "backlog" ? "in_progress" : task.status;
       opts.store.tasks.updateTask(task.id, {
         status: nextStatus,
-        ...(body.nextAction === undefined ? {} : { next_action: text(body.nextAction, "下一步", 0, 500) }),
+        ...(body.nextAction === undefined ? {} : { next_action: text(nextActionValue, "下一步", 0, 500) }),
         updated_at: now,
       });
       record(opts.store, task.id, actor, "progress", note);
@@ -391,22 +399,8 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const taskId = c.req.param("id");
     requireTaskAccess(opts.store, taskId, actor);
     const body = await readLoose(c);
-    const row = opts.store.transaction(() => {
-      recheckRun(opts.store, actor);
-      const task = requireTaskAccess(opts.store, taskId, actor);
-      assertTaskNotClosed(task);
-      const row = {
-        id: newId("art"),
-        task_id: task.id,
-        label: text(body.label, "产物名称", 1, 120),
-        href: artifactHref(body.href),
-        created_by: actor.name,
-        created_at: new Date().toISOString(),
-      };
-      opts.store.collaboration.insertArtifact(row);
-      record(opts.store, task.id, actor, "artifact", `提交产物：${row.label}`);
-      return row;
-    });
+    recheckRun(opts.store, actor);
+    const row = addArtifactForActor(opts.store, actor, taskId, body, { recordActivity: true });
     return c.json({ artifact: presentArtifact(row) }, 201);
   });
 
@@ -414,9 +408,11 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
     const actor = actorOf(c);
     const body = await readLoose(c);
     recheckRun(opts.store, actor);
-    const note = text(body.note ?? "提交验收。", "说明", 0, 2000);
-    const now = new Date().toISOString();
     const taskId = c.req.param("id");
+    const input = redactLegacyInput(opts.store, actor, taskId, typeof body.note === "string" ? { note: body.note } : {});
+    const noteValue = typeof body.note === "string" ? input.note : body.note;
+    const note = text(noteValue ?? "提交验收。", "说明", 0, 2000);
+    const now = new Date().toISOString();
     opts.store.transaction(() => {
       const task = requireTaskAccess(opts.store, taskId, actor);
       assertTaskNotClosed(task);
@@ -652,7 +648,9 @@ export function mountAgentApi<E extends { Variables: FolioVariables }>(app: Hono
 
   app.get("/api/agent/v1/connections/:id/catalog", async (c) => {
     const id = c.req.param("id");
-    if (!opts.store.connections.getConnection(id)) throw httpError(404, "not_found", "connection.not_found");
+    const connection = opts.store.connections.getConnection(id);
+    if (!connection) throw httpError(404, "not_found", "connection.not_found");
+    if (connection.driver_type !== "paseo") throw httpError(400, "unsupported_driver_capability", "connection.unsupported_driver_capability");
     try {
       return c.json(await opts.bridge.listCatalog(id));
     } catch (error) {
@@ -744,6 +742,21 @@ function taskDetail(opts: AgentApiOptions, id: string, actor: FolioActor) {
 
 function record(store: FolioStore, taskId: string, actor: FolioActor, kind: string, body: string): void {
   store.collaboration.insertActivity({ id: newId("act"), task_id: taskId, actor_type: "agent", actor_name: actor.name, kind, body, created_at: new Date().toISOString() });
+}
+function redactLegacyInput(
+  store: FolioStore,
+  actor: FolioActor,
+  taskId: string,
+  input: Record<string, unknown>,
+): Record<string, unknown> {
+  if (Object.keys(input).length === 0) return input;
+  const run = actor.kind === "run"
+    ? store.runs.getStageRun(actor.stageRunId)
+    : (() => {
+        const task = store.tasks.getTask(taskId);
+        return task?.current_run_id ? store.runs.getStageRun(task.current_run_id) : null;
+      })();
+  return redactWebhookRunWrite(store, run, input);
 }
 function readJson(c: { req: { raw: Request } }): Promise<Record<string, unknown>> { return readJsonObject(c.req.raw, MAX_JSON_BYTES); }
 function recheckRun(store: FolioStore, actor: FolioActor): void { if (actor.kind === "run") assertStageRunCurrent(store, actor.taskId, actor.stageRunId, actor.tokenId); }

@@ -104,7 +104,7 @@ export async function verifyAndResolveLiveTarget(
   selector: ResolvedTargetSelector,
   nowIso: string,
 ): Promise<VerifiedLiveTarget> {
-  const allConnections = store.connections.listConnections();
+  const allConnections = store.connections.listPaseoConnections();
   let candidates = allConnections;
   if (selector.connectionId) {
     const conn = allConnections.find((item) => item.id === selector.connectionId);

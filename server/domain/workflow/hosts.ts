@@ -1,4 +1,5 @@
 import type { FolioStore } from "../../store/index.js";
+import type { StageRunRow } from "../../store/stage-runs.js";
 import type { ProjectRow } from "../../store/tasks.js";
 import type { ModelCandidate } from "@shared/dto/connection.js";
 import type { WorkflowPaseoPort } from "../ports/paseo.js";
@@ -70,11 +71,13 @@ export type HostDeps = {
   flows: () => WorkflowFlows;
   knownSecrets: () => string[];
   archive: WorkflowArchive;
+  spawnAgent(run: StageRunRow, token: string, countRetry?: boolean): Promise<unknown>;
+  isConnectionReady(connectionId: string): boolean;
   resolveProjectModels: (project: ProjectRow, connectionId?: string | null) => Promise<ModelCandidate[]>;
 };
 
 export function buildHosts(deps: HostDeps): Hosts {
-  const { store, bridge, observations, core, flows, knownSecrets, archive, resolveProjectModels } = deps;
+  const { store, bridge, observations, core, flows, knownSecrets, archive, spawnAgent, isConnectionReady, resolveProjectModels } = deps;
   const lateUsage = new LateUsageSettlement({ store, bridge, observations, clock: () => core.now(),
     stopped: () => core.stopped(), exclusive: (key, fn) => core.exclusive(key, fn) });
   const prepareLateUsage: DeliveryCommitHost["prepareLateUsage"] = (run, status) => flows().observationsCommit.prepareLateUsage(run, status);
@@ -94,7 +97,7 @@ export function buildHosts(deps: HostDeps): Hosts {
   };
 
   const eligibility = (): AdmissionEligibility => ({
-    isConnectionReady: (connectionId) => observations.ready(connectionId),
+    isConnectionReady: (connectionId) => isConnectionReady(connectionId),
     isHumanBlocked: (taskId) => {
       const task = store.tasks.getTask(taskId);
       return task ? humanBlockHeld(store, task) : false;
@@ -296,7 +299,7 @@ export function buildHosts(deps: HostDeps): Hosts {
       scheduleSlotDrain,
       drainWaitingSlots: (options) => flows().scheduling.drainWaitingSlots(undefined, options),
       eligibility,
-      spawnAgent: (run, token, countRetry) => flows().creation.spawnAgent(run, token, countRetry),
+      spawnAgent: (run, token, countRetry) => spawnAgent(run, token, countRetry),
       continuePendingSwitch: (run, stage, task, pending, reuseChecked, countRetry) =>
         flows().modelSwitch.continuePendingSwitch(run, stage, task, pending, reuseChecked, countRetry),
       executeQueuedSwitch: (run, record) => flows().modelSwitch.executeQueuedSwitch(run, record),
@@ -311,6 +314,7 @@ export function buildHosts(deps: HostDeps): Hosts {
     delivery: {
       stopped: () => core.stopped(),
       track: (work) => core.track(work),
+      spawnAgent: (run, token) => spawnAgent(run, token),
       assertCanDeliver: (run, actor) => assertCanDeliver(run, actor),
       unmetBlocks: (taskId) => unmetBlocks(store, taskId),
       markWaiting: (task, links, stageId) => markWaiting(store, task, links, core.stamp(), stageId),
@@ -339,7 +343,7 @@ export function buildHosts(deps: HostDeps): Hosts {
       now: () => core.now(),
       eligibility,
       deliverDueDelay: (taskId, runId, batchSeq, deferRemote) => core.deliverDueDelay(taskId, runId, undefined, batchSeq, deferRemote),
-      spawnAgent: (run, token) => flows().creation.spawnAgent(run, token),
+      spawnAgent: (run, token) => spawnAgent(run, token),
       claimQueuedResumeInTx: (taskId, runId, elig, now) => flows().resourceResume.claimQueuedInTx(taskId, runId, elig, now),
       dispatchClaimedResume: (claimed) => flows().resourceResume.dispatchClaimedResume(claimed),
       settleLaunchingExternalEvents: (taskId, outcome) => flows().timers.settleLaunchingExternalEvents(taskId, outcome),
@@ -361,7 +365,7 @@ export function buildHosts(deps: HostDeps): Hosts {
       advanceTurnGeneration: (runId) => core.advanceTurnGeneration(runId),
       forgetRun: (runId) => core.forgetRun(runId),
       prepareStageInTx: (taskId, stageId, actor, options) => flows().scheduling.prepareStageInTx(taskId, stageId, actor, options),
-      spawnAgent: (run, token) => flows().creation.spawnAgent(run, token),
+      spawnAgent: (run, token) => spawnAgent(run, token),
       deliverDueDelay: (taskId, runId) => core.deliverDueDelay(taskId, runId),
       flushReadyWaits: () => core.flushReadyWaits(),
       drainWaitingSlots: (projectId) => flows().scheduling.drainWaitingSlots(projectId),
@@ -381,7 +385,7 @@ export function buildHosts(deps: HostDeps): Hosts {
       runAdmissionTx: (fn) => flows().scheduling.runTransaction(fn),
       prepareStageInTx: (taskId, stageId, actor) => flows().scheduling.prepareStageInTx(taskId, stageId, actor),
       settleStageEntry: (taskId, prepared, deferRemote, options) => flows().scheduling.settleStageEntry(taskId, prepared, deferRemote, options),
-      spawnAgent: (run, token) => flows().creation.spawnAgent(run, token),
+      spawnAgent: (run, token) => spawnAgent(run, token),
       deliverDueDelay: (taskId, runId) => core.deliverDueDelay(taskId, runId),
       resolveProjectModels: (project, connectionId) => resolveProjectModels(project, connectionId),
     },
@@ -401,7 +405,7 @@ export function buildHosts(deps: HostDeps): Hosts {
       materializeStage: (task, stage, project, actor, now, queueWithoutRun) =>
         flows().scheduling.materializeStage(task, stage, project, actor, now, queueWithoutRun, undefined, null, { isContinuation: false }),
       deliverDueDelay: (taskId, runId, responseFinished) => core.deliverDueDelay(taskId, runId, responseFinished),
-      spawnAgent: (run, token) => flows().creation.spawnAgent(run, token),
+      spawnAgent: (run, token) => spawnAgent(run, token),
       startWorkflow: (taskId, actor, options) => core.startWorkflow(taskId, actor, options),
       evaluateBlockedDependents: (taskId) => flows().scheduling.evaluateBlockedDependents(taskId),
       flushReadyWaits: () => core.flushReadyWaits(),

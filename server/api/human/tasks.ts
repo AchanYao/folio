@@ -3,6 +3,7 @@ import { isTaskStatus, isWorkflowState } from "@shared/vocab.js";
 import type { TaskCurrentAgentDto, TaskListSort } from "@shared/dto/task.js";
 import { newId } from "../../crypto.js";
 import { buildChecklist, buildEvidencePack, setAcceptanceCheck } from "../../domain/acceptance.js";
+import { commentStageTarget } from "../../domain/comment-notification.js";
 import { dispatchTask } from "../../domain/dispatch.js";
 import { summarizeTaskCost } from "../../domain/task-cost.js";
 import { summarizeTaskHierarchy } from "../../domain/task-links.js";
@@ -358,7 +359,7 @@ function taskDetail(opts: FolioAppOptions, id: string) {
     associations: store.tasks.listAssociations(id).map((row) => presentAssociation(row, redactor)),
     dispatches: store.tasks.listDispatches(id).map((row) => presentDispatch(row, redactor)),
     stages: stages.map((stage) => presentTaskStage(stage, stageRoleNames)),
-    commentStageIds: isTaskClosed(task) ? [] : stages.filter((stage) => stage.kind === "agent" && store.runs.latestBoundStageAgent(id, stage.id)).map((stage) => stage.id),
+    commentStageIds: isTaskClosed(task) ? [] : stages.filter((stage) => stage.kind === "agent" && commentStageTarget(store, id, stage.id) !== null).map((stage) => stage.id),
     archivedStages: archivedStages.map((stage) => presentTaskStage(stage, stageRoleNames)),
     runs: runs.map((row) => ({
       ...presentStageRun(row, redactor),

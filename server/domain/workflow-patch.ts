@@ -18,7 +18,7 @@ import { sameEndpoint } from "./ports/paseo-helpers.js";
 import { isCurrentStageResourcesFrozen } from "./resource-pools/guards.js";
 import { validateResourceClaimsList } from "./resource-pools/settings.js";
 import { workspaceOriginCwd } from "./workflow-archive.js";
-import { assertPatchNoNewStageEnvGaps, type StageEnvLike } from "./stage-env-validation.js";
+import { assertPatchNoNewStageEnvGaps, stageSupportsWorktree, type StageEnvLike } from "./stage-env-validation.js";
 import { isTaskClosed } from "./task-closure.js";
 
 const OPEN_RUNS: Record<string, true> = { starting: true, running: true, waiting_human: true, waiting_timer: true, awaiting_delivery: true };
@@ -154,6 +154,16 @@ export function tryCompileWorkflowPatch(
   const project = store.tasks.getProject(task.project_id);
   const built = applyOps(task, stages, runs, ops);
   if (!built.ok) return built;
+  // Driver capability is independent of whether this task currently creates worktrees.
+  for (const stage of built.stages) {
+    if (stage.zone === "delivered" || stage.config.kind !== "agent" || stage.config.isolate_workspace !== 1) continue;
+    // A paused, delivered stage is still editable. Preserve its historical
+    // placement only until a patch changes the isolation declaration or target.
+    if (stage.status === "delivered" && stage.origin?.isolate_workspace === 1 && stage.origin.connection_id === stage.config.connection_id) continue;
+    if (!stageSupportsWorktree(store, resolvedConnection(stage, project))) {
+      throw httpError(400, "bad_isolation", "connection.webhook_no_worktree");
+    }
+  }
   const patchedRoleIds: Array<string | null | undefined> = [];
   for (const op of ops) {
     if (op.op === "update_stage" && op.fields.role_id) patchedRoleIds.push(op.fields.role_id);
@@ -408,7 +418,8 @@ function workspaceViolations(store: FolioStore, project: ProjectRow | null, stag
     }
   }
   const roles = isolationRoles(stages.map((stage, position) => ({
-    position, kind: stage.config.kind as StageKind, isolateWorkspace: stage.config.isolate_workspace === 1,
+    position, kind: connectionOf(store, resolvedConnection(stage, project))?.driver_type === "webhook" ? "human_only" : stage.config.kind as StageKind,
+    isolateWorkspace: stage.config.isolate_workspace === 1,
     groupKey: isolationGroupKey(resolvedConnection(stage, project), resolvedDirectory(stage, project)),
   })));
   for (const [position, role] of roles) {

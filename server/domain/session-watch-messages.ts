@@ -6,7 +6,7 @@ import type {
   SessionWatchPendingKind,
   SessionWatchTaskProgressDto,
 } from "@shared/dto/session-watches.js";
-import { redactSensitiveText } from "../redact.js";
+import { protocolRedactionValues, redactSensitiveText } from "../redact.js";
 import type { FolioStore } from "../store/index.js";
 import type { TaskRow } from "../store/tasks.js";
 import { evaluateTaskInboxForRow, type EvaluatedTaskInbox } from "./inbox.js";
@@ -383,18 +383,20 @@ export function buildWatchNotificationMessage(input: {
       : `[Folio 任务提醒] 需要处理（${progress.attention ? (ATTENTION_LABELS_ZH[progress.attention.reason] ?? progress.attention.reason) : "待处理"}）`;
 
   const stageLabel = progress.stageName ?? progress.attention?.stageName ?? null;
+  const protocol = protocolRedactionValues(knownSecrets);
+  const text = (value: string) => redactSensitiveText(value, knownSecrets);
   const lines = [
     heading,
-    `任务编号：${progress.taskId}`,
-    `标题：${progress.title}`,
-    `项目：${progress.projectName}`,
-    stageLabel ? `当前阶段：${stageLabel}` : "",
-    `状态摘要：${progress.summary}`,
-    `直达入口：${progress.taskUrl}`,
+    `任务编号：${redactSensitiveText(progress.taskId, protocol)}`,
+    `标题：${text(progress.title)}`,
+    `项目：${text(progress.projectName)}`,
+    stageLabel ? `当前阶段：${text(stageLabel)}` : "",
+    `状态摘要：${text(progress.summary)}`,
+    `直达入口：${redactSensitiveText(progress.taskUrl, protocol)}`,
     "说明：此消息仅同步任务进展，不修改任务或授予审批、发布、执行权限。",
   ].filter(Boolean);
 
-  const joined = redactSensitiveText(lines.join("\n"), knownSecrets);
+  const joined = lines.join("\n");
   if (joined.length <= MAX_MESSAGE_CHARS) return joined;
   return `${joined.slice(0, MAX_MESSAGE_CHARS - 1)}…`;
 }

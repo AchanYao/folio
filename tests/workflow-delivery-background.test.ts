@@ -6,7 +6,7 @@ import { HttpError } from "../server/errors.js";
 import type { OpenedFolio } from "../server/open.js";
 import { openFolio } from "../server/open.js";
 import { PaseoBridge } from "../server/paseo/bridge.js";
-import { WorkflowEngine } from "../server/domain/workflow/engine.js";
+import { createPaseoTestEngine } from "./execution-engine-fixture.js";
 import { DeliveryCommit, type DeliveryCommitDeps, type DeliveryFollowUp } from "../server/domain/workflow/delivery-commit.js";
 import { fixturePassphrase, authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, login, setProjectConcurrencyPool } from "./helpers.js";
 
@@ -453,7 +453,7 @@ describe("background stage delivery", () => {
     session2.holdWaits = true;
     const bridge2 = new PaseoBridge(desk.store, desk.secrets, () => session2);
     await bridge2.watch(connectionId);
-    const engine2 = new WorkflowEngine(desk.store, bridge2, "http://folio.test", 30, { timerPollMs: 0 });
+    const engine2 = createPaseoTestEngine(desk.store, bridge2, "http://folio.test", 30, { timerPollMs: 0 });
     try {
       await engine2.start();
       expect(session2.creates).toHaveLength(1);
@@ -532,13 +532,11 @@ describe("DeliveryCommit background settlement", () => {
     const deps = {
       store: { runs: { getStageRun: () => ({ id: "run_delay", task_id: "task_1", status: "waiting_timer" }) } },
       archive: { enqueue: () => calls.push("archive") },
-      creation: {
+      host: {
         spawnAgent: async () => {
           calls.push("launch");
           if (options.launchError) throw options.launchError;
         },
-      },
-      host: {
         stopped: () => false,
         track: (work: Promise<void>) => {
           tracked = work.then(

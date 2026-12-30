@@ -198,23 +198,14 @@ export function mountHumanWorkflowApi(app: Hono<AppEnv>, opts: AdminOptions & Pi
     ) {
       throw httpError(409, "timeout_not_active", "workflow.timeout_not_active");
     }
-    if (opts.demo) {
-      return c.json<StageTimeoutDiagnosticResponseDto>({ available: false, reason: "demo_mode", diagnostic: null });
-    }
-    if (!run.connection_id || !run.paseo_agent_id || run.paseo_endpoint_generation == null) {
-      return c.json<StageTimeoutDiagnosticResponseDto>({ available: false, reason: "unavailable", diagnostic: null });
-    }
-    const timeoutMs = opts.timeoutDiagnosticTimeoutMs ?? DEFAULT_TIMEOUT_DIAGNOSTIC_TIMEOUT_MS;
-    const response = await readDiagnosticWithTimeout(
-      opts.bridge.readTimeoutDiagnosticSnapshot({
-        connectionId: run.connection_id,
-        agentId: run.paseo_agent_id,
-        activeRunningSince: run.active_running_since ?? run.started_at,
-        now: new Date(),
-        expectedEndpointGeneration: run.paseo_endpoint_generation,
-      }),
-      timeoutMs,
-    );
+    const response = await opts.engine.driver(run.driver_type ?? "paseo").readTimeoutDiagnostic(async () => {
+      if (opts.demo) return { available: false, reason: "demo_mode", diagnostic: null };
+      if (!run.connection_id || !run.paseo_agent_id || run.paseo_endpoint_generation == null) return { available: false, reason: "unavailable", diagnostic: null };
+      return readDiagnosticWithTimeout(opts.bridge.readTimeoutDiagnosticSnapshot({
+        connectionId: run.connection_id, agentId: run.paseo_agent_id, activeRunningSince: run.active_running_since ?? run.started_at,
+        now: new Date(), expectedEndpointGeneration: run.paseo_endpoint_generation,
+      }), opts.timeoutDiagnosticTimeoutMs ?? DEFAULT_TIMEOUT_DIAGNOSTIC_TIMEOUT_MS);
+    });
     return c.json<StageTimeoutDiagnosticResponseDto>(response);
   });
 

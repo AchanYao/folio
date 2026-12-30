@@ -1,4 +1,5 @@
 import { DEFAULT_PROJECT_ID } from "@shared/default-project.js";
+import { capabilitiesForDriver } from "@shared/dto/execution-driver.js";
 import type { FolioStore } from "../store/index.js";
 import { hasProjectDirectRunEnv, projectDefaultModelCandidates } from "./project-direct-run.js";
 
@@ -13,6 +14,9 @@ export function mapConnectionPhase(phase: string | null | undefined): DispatchCo
 /** Sanitized read-only snapshot for the dispatch stage: no URLs, passwords, relay keys, or tokens. */
 export function dispatchContext(store: FolioStore, connectionStatus: (connectionId: string) => DispatchConnectionStatus) {
   const templates = store.templates.listWorkflowTemplates();
+  const connections = store.connections.listConnections();
+  const webhookIds = new Set(connections.filter((row) => row.driver_type === "webhook").map((row) => row.id));
+  const status = (id: string) => webhookIds.has(id) ? "online" as const : connectionStatus(id);
   const templateNames = new Map(templates.map((template) => [template.id, template.name]));
   return {
     projects: store.tasks.listProjects({ includeArchived: false }).map((project) => ({
@@ -21,7 +25,7 @@ export function dispatchContext(store: FolioStore, connectionStatus: (connection
       summary: project.summary,
       isDefault: project.id === DEFAULT_PROJECT_ID,
       defaultConnectionId: project.default_connection_id,
-      defaultConnectionStatus: project.default_connection_id ? connectionStatus(project.default_connection_id) : "unknown" as const,
+      defaultConnectionStatus: project.default_connection_id ? status(project.default_connection_id) : "unknown" as const,
       defaultCwd: project.default_cwd,
       defaultTemplateId: project.default_template_id,
       defaultTemplateName: project.default_template_id ? templateNames.get(project.default_template_id) ?? null : null,
@@ -31,12 +35,15 @@ export function dispatchContext(store: FolioStore, connectionStatus: (connection
       worktreeEnabled: project.worktree_enabled === 1,
       worktreeBase: project.worktree_base,
     })),
-    connections: store.connections.listConnections().map((connection) => {
-      const catalog = store.connections.getModelCatalog(connection.id);
+    connections: connections.map((connection) => {
+      const catalog = connection.driver_type === "paseo" ? store.connections.getModelCatalog(connection.id) : null;
       return {
         id: connection.id,
         label: connection.name,
-        status: connectionStatus(connection.id),
+        driverType: connection.driver_type,
+        capabilities: capabilitiesForDriver(connection.driver_type),
+        ...(connection.driver_type === "webhook" ? { place: connection.url } : {}),
+        status: status(connection.id),
         availableProviders: catalog
           ? catalog.providers.filter((provider) => provider.enabled).map((provider) => ({
               id: provider.id,

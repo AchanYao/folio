@@ -7,11 +7,13 @@ import { publishComment } from "../../events/bus.js";
 import type { CommentRow } from "../../store/collaboration.js";
 import type { FolioStore } from "../../store/index.js";
 import { isUnreconciledRun, type StageRejection, type StageRunRow } from "../../store/stage-runs.js";
+import { webhookAcceptancePatch } from "./webhook-run-state.js";
 import type { TaskRow } from "../../store/tasks.js";
 import type { TaskStageRow } from "../../store/workflow.js";
 import { assertTaskNotClosed } from "../task-closure.js";
 import { reconcileInboxNotificationTasks } from "../inbox-reconcile.js";
 import { assertStagePoolsValidForTask } from "../resource-pools/guards.js";
+import { redactWebhookRunWrite } from "../webhook-run-write.js";
 import { optionalNextAction } from "../../http/validate.js";
 import { clearTerminalStagePrompt } from "./stage-prompt.js";
 import {
@@ -44,7 +46,7 @@ export type RejectionsHost = {
   advanceTurnGeneration(runId: string): void;
   forgetRun(runId: string): void;
   prepareStageInTx(taskId: string, stageId: string, actor: WorkflowActor, options?: { rejectionJson?: string; isContinuation?: boolean }): StageMaterial | null;
-  spawnAgent(run: StageRunRow, token: string): Promise<void>;
+  spawnAgent(run: StageRunRow, token: string): Promise<unknown>;
   deliverDueDelay(taskId: string, runId: string): Promise<void>;
   flushReadyWaits(): Promise<void>;
   drainWaitingSlots(projectId: string): Promise<void>;
@@ -302,10 +304,14 @@ export class Rejections {
       throw httpError(401, "agent_auth", "agent.token_invalid");
     }
     if (OPEN_RUN_STATUS[run.status] !== true) throw httpError(409, "not_active", "workflow.run_ended");
-    const reason = typeof input.reason === "string" ? input.reason.trim() : "";
+    const selected: { reason?: string; nextAction?: string } = {};
+    if (typeof input.reason === "string") selected.reason = input.reason;
+    if (typeof input.nextAction === "string") selected.nextAction = input.nextAction;
+    const redacted = run.driver_type === "webhook" ? redactWebhookRunWrite(store, run, selected) : selected;
+    const reason = typeof redacted.reason === "string" ? redacted.reason.trim() : "";
     if (!reason) throw httpError(400, "bad_field", "workflow.reject_reason_required");
     if (reason.length > 4000) throw httpError(400, "bad_field", "workflow.reject_reason_too_long");
-    const nextAction = optionalNextAction(input.nextAction) ?? "";
+    const nextAction = optionalNextAction(typeof input.nextAction === "string" ? redacted.nextAction : input.nextAction) ?? "";
     const now = this.host.stamp();
     const outcome = store.transaction(() => {
       const freshTask = store.tasks.getTask(task.id);
@@ -361,6 +367,7 @@ export class Rejections {
       store.auth.revokeRunTokens(freshRun.id, now);
       clearTerminalStagePrompt(store, freshRun);
       store.runs.updateStageRun(freshRun.id, {
+        ...(freshRun.driver_type === "webhook" && freshRun.status === "starting" && freshRun.spawn_nonce ? webhookAcceptancePatch(freshRun) : {}),
         status: "rejected",
         delivery_summary: reason,
         finished_at: now,

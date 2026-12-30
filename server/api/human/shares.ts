@@ -4,6 +4,7 @@ import { newId } from "../../crypto.js";
 import type { FolioStore } from "../../store/index.js";
 import { httpError } from "../../errors.js";
 import { ownerHashKey } from "../../site-passphrase.js";
+import { readRedactor } from "../../read-redact.js";
 import { readBody, requireHuman, type AppEnv, type Human } from "./context.js";
 import {
   booleanFlag,
@@ -42,7 +43,7 @@ export function mountHumanSharesApi(app: Hono<AppEnv>, opts: ShareApiOptions): v
     const stages = opts.store.workflow.listTaskStages(task.id);
     const runs = opts.store.runs.listStageRuns(task.id);
     const comments = link.include_comments === 1 ? opts.store.collaboration.listComments(task.id) : [];
-    return c.json(presentShareView(task, stages, runs, comments, link));
+    return c.json(presentShareView(task, stages, runs, comments, link, readRedactor(opts.store)));
   });
 
   app.get("/api/tasks/:id/shares", (c) => {

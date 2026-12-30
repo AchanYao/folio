@@ -35,11 +35,12 @@ import { assertCanDeleteProjectInTx, assertCanDeleteTemplateInTx, onProjectDelet
 import { deletedTemplateOrThrow, finalizeTemplateDeletion } from "../../template-deletion.js";
 import { parsePriorityFilter } from "../../priority.js";
 import { parseTaskTypeFilter } from "../../task-types.js";
-import { parseStartCustomization, parseWorkflowPatchBody } from "../../workflow-patch-parse.js";
+import { parseStartCustomization, parseWorkflowPatchBody, workflowPatchProtocolKey } from "../../workflow-patch-parse.js";
 import { patchTaskWorkflow } from "../../domain/task-workflow.js";
 import { assertProjectActive, assertProjectArchivable, assertProjectDeletable, resolveTaskProject } from "../../default-project.js";
 import { assertTaskCreatePermissions } from "./permissions.js";
 import { workflowActorFromAgent } from "../../task-event-http.js";
+import { protectWebhookCapabilityWrite } from "../../domain/webhook-run-write.js";
 
 export { agentTemplateAudit, auditOriginOf } from "../../template-change.js";
 
@@ -488,7 +489,8 @@ export function patchTaskForActor(store: FolioStore, actor: FolioActor, taskId: 
   if (actor.kind === "run" && actor.taskId !== taskId) {
     throw httpError(403, "forbidden", "agent.stage_token_modify_own_task");
   }
-  return patchTaskWorkflow(store, taskId, parseWorkflowPatchBody(body, actor.kind === "run"), actor.kind === "run"
+  const input = protectWebhookCapabilityWrite(store, actor.kind === "run" ? actor.stageRunId : null, body, workflowPatchProtocolKey);
+  return patchTaskWorkflow(store, taskId, parseWorkflowPatchBody(input, actor.kind === "run"), actor.kind === "run"
     ? { kind: "run", name: actor.name, taskId: actor.taskId, stageRunId: actor.stageRunId, tokenId: actor.tokenId }
     : { kind: "admin", name: actor.name, permissions: actor.permissionSet });
 }

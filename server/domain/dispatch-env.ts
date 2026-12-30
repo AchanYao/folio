@@ -51,7 +51,7 @@ export function resolveDispatchSourceConnectionId(
   const serverId = normalizeSourceHeader(source.serverId);
   const agentId = normalizeSourceHeader(source.agentId);
   if (!serverId && !agentId) return null;
-  const connections = store.connections.listConnections();
+  const connections = store.connections.listPaseoConnections();
   if (serverId) {
     const matched = connections.filter((conn) => {
       const stored = resolveServerId(conn);
@@ -83,7 +83,7 @@ export async function resolveDispatchEnv(
 ): Promise<ResolvedDispatch> {
   const config = readDispatchConfig(store);
   const project = store.tasks.getDefaultProject();
-  const connections = store.connections.listConnections();
+  const connections = store.connections.listPaseoConnections();
   let requestedConnectionId: string | undefined = config.connectionId ?? undefined;
   let selected: DispatchModelCandidate[] = config.modelCandidates;
   if (config.connectionId) {

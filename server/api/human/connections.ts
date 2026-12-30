@@ -1,6 +1,7 @@
 import type { Hono } from "hono";
 import { SUGGESTED_DAEMON_URL } from "@shared/dto/common.js";
-import type { AgentLinkedTaskDto, AgentViewDto, ConnectionFleetSummaryDto } from "@shared/dto/connection.js";
+import type { AgentLinkedTaskDto, AgentViewDto, ConnectionDto, ConnectionFleetSummaryDto } from "@shared/dto/connection.js";
+import { capabilitiesForDriver, isExecutionDriverType } from "@shared/dto/execution-driver.js";
 import { buildFleetForest, flattenFleetForest, isCriticalFleetAttention } from "@shared/fleet-tree.js";
 import { newId } from "../../crypto.js";
 import { ExternalHttpError, HttpError, httpError } from "../../errors.js";
@@ -11,12 +12,24 @@ import { explainedToHttpError, readExplained } from "../../paseo/explain.js";
 import { resolveServerId } from "../../paseo/current-workspace.js";
 import { buildRelayPairingLink, relayPlace, resolveConnectionTarget, type ResolvedConnection } from "../../paseo/target.js";
 import { buildPaseoAgentUrl } from "../../paseo/web-url.js";
-import type { ConnectionSecrets } from "../../secrets.js";
 import type { FolioStore } from "../../store/index.js";
-import type { WorkflowEngine } from "../../domain/workflow/engine.js";
 import { reconcileInboxNotificationTasks } from "../../domain/inbox-reconcile.js";
 import { handleConnectionDeletedInTx } from "../../domain/resource-pools/settings.js";
-import { booleanOrUndefined, parseBooleanQuery, readBody, requireHuman, type AppEnv } from "./context.js";
+import { booleanOrUndefined, parseBooleanQuery, readBody, requireHuman, type AppEnv, type FolioAppOptions } from "./context.js";
+
+type ConnectionOptions = Pick<FolioAppOptions, "bridge" | "store" | "engine" | "paseoWebBaseUrl" | "secrets" | "webhookDrivers">;
+
+function requireConnection(store: FolioStore, id: string) {
+  const row = store.connections.getConnection(id);
+  if (!row) throw httpError(404, "not_found", "connection.not_found");
+  return row;
+}
+
+function requirePaseoConnection(store: FolioStore, id: string) {
+  const row = requireConnection(store, id);
+  if (row.driver_type !== "paseo") throw httpError(400, "unsupported_driver_capability", "connection.unsupported_driver_capability");
+  return row;
+}
 
 function buildConnectionFleetSummary(agents: readonly AgentViewDto[]): ConnectionFleetSummaryDto {
   const forest = buildFleetForest(agents, { scope: "active" });
@@ -37,6 +50,8 @@ function presentConnection(opts: { bridge: PaseoBridge; store: FolioStore; paseo
   const connection = opts.bridge.viewOne(id);
   return {
     ...connection,
+    driverType: "paseo" as const,
+    capabilities: capabilitiesForDriver("paseo"),
     agents: withStageBindings(opts.store, opts.paseoWebBaseUrl, id, connection.agents),
     fleetSummary: buildConnectionFleetSummary(connection.agents),
     modelCatalog: opts.store.connections.getModelCatalog(id),
@@ -118,13 +133,18 @@ function chosenPassword(
 }
 
 function listConnectionViews(
-  opts: { bridge: PaseoBridge; store: FolioStore; paseoWebBaseUrl: string },
+  opts: ConnectionOptions,
   request: RequestLanguage | undefined,
   options: { includeAgents: boolean; includeClosedAgents: boolean; includeModelCatalog: boolean },
 ) {
   // Snapshots ride the connection list so both pages share one read and never
   // hit the host until someone explicitly fetches. Liveness stays on the view.
-  const connections = opts.bridge.view().map((connection) => {
+  const hosts = new Map(opts.bridge.view().map((connection) => [connection.id, connection]));
+  const rows = opts.store.connections.listConnections();
+  const connections = rows.flatMap<ConnectionDto>((row) => {
+    if (row.driver_type === "webhook") return [opts.webhookDrivers.view(row)];
+    const connection = hosts.get(row.id);
+    if (!connection) return [];
     const fleetSummary = buildConnectionFleetSummary(connection.agents);
     const agents = options.includeAgents
       ? withStageBindings(
@@ -134,15 +154,17 @@ function listConnectionViews(
           options.includeClosedAgents ? connection.agents : connection.agents.filter((agent) => agent.status !== "closed"),
         )
       : [];
-    return {
+    return [{
       ...connection,
+      driverType: "paseo",
+      capabilities: capabilitiesForDriver("paseo"),
       agents,
       fleetSummary,
       modelCatalog: options.includeModelCatalog ? opts.store.connections.getModelCatalog(connection.id) : null,
-    };
+    }];
   });
   if (!request?.explicit) return connections;
-  const relayUrls = new Map(opts.store.connections.listConnections().filter((row) => row.transport === "relay").map((row) => [row.id, row.url]));
+  const relayUrls = new Map(rows.filter((row) => row.transport === "relay").map((row) => [row.id, row.url]));
   return connections.map((connection) => {
     const relayUrl = relayUrls.get(connection.id);
     const localizedError = connection.lastError ? explainedErrorBody(connection.lastError, request) : null;
@@ -160,7 +182,7 @@ function listConnectionViews(
 
 export function mountHumanConnectionsApi(
   app: Hono<AppEnv>,
-  opts: { store: FolioStore; bridge: PaseoBridge; engine: WorkflowEngine; secrets: ConnectionSecrets; paseoWebBaseUrl: string },
+  opts: ConnectionOptions,
 ): void {
   app.get("/api/connections", (c) => {
     requireHuman(c, opts.store);
@@ -193,6 +215,13 @@ export function mountHumanConnectionsApi(
   app.post("/api/connections", async (c) => {
     requireHuman(c, opts.store);
     const body = await readBody(c);
+    if (body.driverType !== undefined && !isExecutionDriverType(body.driverType)) {
+      throw httpError(400, "bad_field", "connection.invalid_webhook_field", { field: "driverType" });
+    }
+    if (body.driverType === "webhook") {
+      c.header("Cache-Control", "no-store");
+      return c.json(opts.webhookDrivers.write(body), 201);
+    }
     const injectFolioMcp = booleanOrUndefined(body.injectFolioMcp, "injectFolioMcp");
     const systemPrompt = optionalSystemPrompt(body.systemPrompt);
     const target = resolveConnectionTarget(text(body.url, "端点", 1, 8000));
@@ -222,8 +251,17 @@ export function mountHumanConnectionsApi(
   app.patch("/api/connections/:id", async (c) => {
     requireHuman(c, opts.store);
     const id = c.req.param("id");
-    if (!opts.store.connections.getConnection(id)) throw httpError(404, "not_found", "connection.not_found");
     const body = await readBody(c);
+    const stored = requireConnection(opts.store, id);
+    if (body.driverType !== undefined && body.driverType !== stored.driver_type) {
+      throw httpError(400, "bad_field", "connection.invalid_webhook_field", { field: "driverType" });
+    }
+    if (stored.driver_type === "webhook") {
+      c.header("Cache-Control", "no-store");
+      const updated = opts.webhookDrivers.write(body, stored);
+      await opts.engine.noteSchedulingChanged();
+      return c.json(updated);
+    }
     const injectFolioMcp = booleanOrUndefined(body.injectFolioMcp, "injectFolioMcp");
     const systemPrompt = optionalSystemPrompt(body.systemPrompt);
     const name = body.name === undefined ? undefined : text(body.name, "连接名", 1, 40);
@@ -299,29 +337,30 @@ export function mountHumanConnectionsApi(
     requireHuman(c, opts.store);
     const id = c.req.param("id");
     const now = new Date().toISOString();
-    opts.store.transaction(() => {
-      const current = opts.store.connections.getConnection(id);
-      if (!current) throw httpError(404, "not_found", "connection.not_found");
+    const driverType = opts.store.transaction(() => {
+      const current = requireConnection(opts.store, id);
       handleConnectionDeletedInTx(opts.store, current.id, now);
       opts.store.connections.deleteConnection(current.id);
+      return current.driver_type;
     });
-    await opts.bridge.unwatch(id, false);
     opts.secrets.delete(id);
+    if (driverType === "paseo") await opts.bridge.unwatch(id, false);
+    else opts.webhookDrivers.collect();
     await opts.engine.noteSchedulingChanged();
     return c.json({ ok: true });
   });
 
   app.post("/api/connections/:id/test", async (c) => {
     requireHuman(c, opts.store);
-    if (!opts.store.connections.getConnection(c.req.param("id"))) throw httpError(404, "not_found", "connection.not_found");
-    const result = await opts.bridge.test(c.req.param("id"));
-    if (result.ok) return c.json(result);
+    const row = requireConnection(opts.store, c.req.param("id"));
+    const result = await opts.engine.driver(row.driver_type).testConnection(row.id);
+    if (result.ok || "httpStatus" in result) return c.json(result);
     return c.json({ ok: false, error: explainedErrorBody(result.error, c.get("requestLanguage") ?? LEGACY_LANGUAGE) });
   });
 
   app.post("/api/connections/:id/watch", async (c) => {
     requireHuman(c, opts.store);
-    if (!opts.store.connections.getConnection(c.req.param("id"))) throw httpError(404, "not_found", "connection.not_found");
+    requirePaseoConnection(opts.store, c.req.param("id"));
     try {
       await opts.bridge.watch(c.req.param("id"));
     } catch (error) {
@@ -337,7 +376,7 @@ export function mountHumanConnectionsApi(
     c.header("Cache-Control", "no-store");
     const id = c.req.param("id");
     const agentId = c.req.param("agentId");
-    if (!opts.store.connections.getConnection(id)) throw httpError(404, "not_found", "connection.not_found");
+    requirePaseoConnection(opts.store, id);
     const rawLimit = c.req.query("limit")?.trim();
     const parsedLimit = rawLimit ? Number(rawLimit) : 8;
     const limit = Number.isFinite(parsedLimit) ? Math.min(20, Math.max(1, Math.floor(parsedLimit))) : 8;
@@ -354,13 +393,14 @@ export function mountHumanConnectionsApi(
 
   app.post("/api/connections/:id/agents/:agentId/archive", async (c) => {
     const actor = requireHuman(c, opts.store);
+    requirePaseoConnection(opts.store, c.req.param("id"));
     const result = await opts.engine.archiveUnmanagedAgent(c.req.param("id"), c.req.param("agentId"), actor);
     return c.json(result);
   });
 
   app.post("/api/connections/:id/unwatch", async (c) => {
     requireHuman(c, opts.store);
-    if (!opts.store.connections.getConnection(c.req.param("id"))) throw httpError(404, "not_found", "connection.not_found");
+    requirePaseoConnection(opts.store, c.req.param("id"));
     await opts.bridge.unwatch(c.req.param("id"));
     return c.json({ connection: presentConnection(opts, c.req.param("id")) });
   });
@@ -369,8 +409,7 @@ export function mountHumanConnectionsApi(
     requireHuman(c, opts.store);
     c.header("Cache-Control", "no-store");
     const id = c.req.param("id");
-    const row = opts.store.connections.getConnection(id);
-    if (!row) throw httpError(404, "not_found", "connection.not_found");
+    const row = requirePaseoConnection(opts.store, id);
     if (row.transport !== "relay") {
       throw httpError(409, "relay_only", "connection.pairing_link_relay_only");
     }
@@ -394,7 +433,7 @@ export function mountHumanConnectionsApi(
   app.get("/api/connections/:id/branches", async (c) => {
     requireHuman(c, opts.store);
     const id = c.req.param("id");
-    if (!opts.store.connections.getConnection(id)) throw httpError(404, "not_found", "connection.not_found");
+    requirePaseoConnection(opts.store, id);
     const cwd = c.req.query("cwd") ?? "";
     if (!cwd.trim()) throw httpError(400, "bad_field", "connection.cwd_empty");
     if (!opts.bridge.isLive(id)) throw httpError(409, "not_live", "connection.not_live");
@@ -417,7 +456,7 @@ export function mountHumanConnectionsApi(
   app.get("/api/connections/:id/catalog", async (c) => {
     requireHuman(c, opts.store);
     const id = c.req.param("id");
-    if (!opts.store.connections.getConnection(id)) throw httpError(404, "not_found", "connection.not_found");
+    requirePaseoConnection(opts.store, id);
     try {
       return c.json(await opts.bridge.listCatalog(id));
     } catch (error) {
@@ -430,7 +469,7 @@ export function mountHumanConnectionsApi(
   app.get("/api/connections/:id/catalog/fast", async (c) => {
     requireHuman(c, opts.store);
     const id = c.req.param("id");
-    if (!opts.store.connections.getConnection(id)) throw httpError(404, "not_found", "connection.not_found");
+    requirePaseoConnection(opts.store, id);
     const provider = c.req.query("provider")?.trim() ?? "";
     const slash = provider.indexOf("/");
     if (provider.length > 200 || slash <= 0 || !provider.slice(slash + 1).trim()) throw httpError(400, "bad_models", "patch.model_format");

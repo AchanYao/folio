@@ -6,7 +6,7 @@ import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { hashToken } from "../server/crypto.js";
 import { FolioStore } from "../server/store/index.js";
-import { WorkflowEngine } from "../server/domain/workflow/engine.js";
+import { createPaseoTestEngine } from "./execution-engine-fixture.js";
 import { computeStageWakeAt } from "../server/domain/workflow/rules.js";
 import type { OpenedFolio } from "../server/open.js";
 import { openFolio } from "../server/open.js";
@@ -384,7 +384,7 @@ describe("delay stage engine", () => {
     await desk.engine.close();
 
     clock = new Date("2026-06-01T02:00:00.000Z");
-    const restarted = new WorkflowEngine(desk.store, desk.bridge, "http://folio.test", 30, { now: () => clock, timerPollMs: 0 });
+    const restarted = createPaseoTestEngine(desk.store, desk.bridge, "http://folio.test", 30, { now: () => clock, timerPollMs: 0 });
     try {
       await restarted.processDueTimers();
       const detail = await load(desk, auth, taskId);

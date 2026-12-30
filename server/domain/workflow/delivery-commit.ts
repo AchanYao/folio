@@ -1,6 +1,7 @@
 import { HttpError, httpError } from "../../errors.js";
 import { emitFolioEvent } from "../../events/bus.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
+import { webhookAcceptancePatch } from "./webhook-run-state.js";
 import type { FolioStore } from "../../store/index.js";
 import type { ProjectRow, TaskLinkRow, TaskRow } from "../../store/tasks.js";
 import type { TaskStageRow } from "../../store/workflow.js";
@@ -51,6 +52,7 @@ export type DeliverySettlement =
 export type DeliveryCommitHost = {
   stopped(): boolean;
   track(work: Promise<void>): void;
+  spawnAgent(run: StageRunRow, token: string): Promise<unknown>;
   assertCanDeliver(run: StageRunRow, actor: WorkflowActor): void;
   unmetBlocks(taskId: string): TaskLinkRow[];
   markWaiting(task: TaskRow, links: TaskLinkRow[], stageId?: string): void;
@@ -152,6 +154,8 @@ export class DeliveryCommit {
       host.captureCachedUsage(freshRun);
       const lateUsage = host.prepareLateUsage(freshRun, "delivered");
       store.runs.updateStageRun(freshRun.id, {
+        ...(freshRun.driver_type === "webhook" && freshRun.status === "starting" && freshRun.spawn_nonce && actor.stageRunId === freshRun.id && actor.tokenId && !actor.allowWorkflowAdmin
+          ? webhookAcceptancePatch(freshRun) : {}),
         status: "delivered",
         error: null,
         delivery_summary: summary,
@@ -423,6 +427,8 @@ export class DeliveryCommit {
         host.captureCachedUsage(candidate);
         emitted.lateUsage = host.prepareLateUsage(candidate, "delivered");
         store.runs.updateStageRun(candidate.id, {
+          ...(candidate.driver_type === "webhook" && candidate.status === "starting" && candidate.spawn_nonce && actor.stageRunId === candidate.id && actor.tokenId && !actor.allowWorkflowAdmin
+            ? webhookAcceptancePatch(candidate) : {}),
           status: "delivered",
           error: null,
           delivery_summary: summary,
@@ -509,7 +515,7 @@ export class DeliveryCommit {
   }
 
   settle(follow: DeliveryFollowUp, responseFinished?: Promise<boolean>, deferRemote?: boolean): void {
-    const { store, archive, creation, host } = this.deps;
+    const { store, archive, host } = this.deps;
     follow.lateUsage?.();
     if (follow.stageEvent) {
       host.forgetRun(follow.stageEvent.stageRunId);
@@ -521,7 +527,7 @@ export class DeliveryCommit {
         payload: { summary: follow.stageEvent.summary },
       });
     }
-    const launch = follow.launch ? creation.spawnAgent(follow.launch.run, follow.launch.token) : undefined;
+    const launch = follow.launch ? host.spawnAgent(follow.launch.run, follow.launch.token) : undefined;
     archive.enqueue(follow.taskId, follow.stageEvent?.stageRunId ?? null, null, responseFinished, launch);
     const remote = (async () => {
       if (launch) {

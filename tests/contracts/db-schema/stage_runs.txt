@@ -11,6 +11,8 @@ create_retry_count INTEGER NOT NULL DEFAULT 0
 cwd TEXT
 delivered_by TEXT
 delivery_summary TEXT
+driver_dispatch_json TEXT
+driver_type TEXT NOT NULL DEFAULT 'paseo'
 error TEXT
 external_session INTEGER NOT NULL DEFAULT 0
 fallback_history_json TEXT NOT NULL DEFAULT '[]'

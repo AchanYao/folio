@@ -8,7 +8,7 @@ import { type StageRunRow } from "../server/store/stage-runs.js";
 import { type OpenedFolio, openFolio } from "../server/open.js";
 import { PaseoBridge } from "../server/paseo/bridge.js";
 import { finishFromWait, type CreateAgentOptions } from "../server/paseo/official.js";
-import { WorkflowEngine } from "../server/domain/workflow/engine.js";
+import { createPaseoTestEngine } from "./execution-engine-fixture.js";
 import { buildInbox } from "../server/domain/inbox.js";
 import { fixturePassphrase, authed, catalogConnectionFor, cleanup, FakeSession, login, sampleAgent, setProjectConcurrencyPool } from "./helpers.js";
 
@@ -44,7 +44,7 @@ describe("workflow recovery and failover", () => {
       });
       const restoringBridge = new PaseoBridge(desk.store, desk.secrets, () => session);
       const restore = restoringBridge.restoreWatches();
-      const engine2 = new WorkflowEngine(desk.store, restoringBridge, "http://folio.test", 30, { timerPollMs: 0 });
+      const engine2 = createPaseoTestEngine(desk.store, restoringBridge, "http://folio.test", 30, { timerPollMs: 0 });
       try {
         await engine2.start();
         expect((await load(desk, auth, taskId)).runs[0]).toMatchObject({ status: "running", paseoUnreachableAt: expect.any(String) });
@@ -78,7 +78,7 @@ describe("workflow recovery and failover", () => {
       blank.holdWaits = true;
       const blankBridge = new PaseoBridge(missingDesk.store, missingDesk.secrets, () => blank);
       await blankBridge.watch(missingConnection);
-      const blankEngine = new WorkflowEngine(missingDesk.store, blankBridge, "http://folio.test", 30, { timerPollMs: 0 });
+      const blankEngine = createPaseoTestEngine(missingDesk.store, blankBridge, "http://folio.test", 30, { timerPollMs: 0 });
       try {
         await blankEngine.start();
         await until(() => buildInbox(missingDesk.store).some((item) => item.taskId === missingTask && item.reason === "needs_check"));
@@ -127,7 +127,7 @@ describe("workflow recovery and failover", () => {
       adoptSession.agents = [sampleAgent({ ...remote, labels: { "folio.run_id": adoptRun.id, "folio.spawn_nonce": adoptNonce }, status: "running" })];
       const adoptBridge = new PaseoBridge(adoptDesk.store, adoptDesk.secrets, () => adoptSession);
       await adoptBridge.watch(adoptConnection);
-      const adoptEngine = new WorkflowEngine(adoptDesk.store, adoptBridge, "http://folio.test", 30, { timerPollMs: 0 });
+      const adoptEngine = createPaseoTestEngine(adoptDesk.store, adoptBridge, "http://folio.test", 30, { timerPollMs: 0 });
       try {
         await adoptEngine.start();
         const detail = await load(adoptDesk, adoptAuth, adoptTask);
@@ -365,7 +365,7 @@ describe("workflow recovery and failover", () => {
       expect(exact?.labels?.["folio.run_id"]).toBe(runId);
       await desk.engine.close();
       desk.store.db.prepare("UPDATE stage_runs SET status = 'starting', paseo_agent_id = NULL WHERE id = ?").run(runId);
-      const engine = new WorkflowEngine(desk.store, desk.bridge, "http://folio.test", 30, { timerPollMs: 0 });
+      const engine = createPaseoTestEngine(desk.store, desk.bridge, "http://folio.test", 30, { timerPollMs: 0 });
       try {
         await engine.start();
         expect(desk.store.runs.getStageRun(runId)?.paseo_agent_id).toBe(exact?.id);
@@ -395,7 +395,7 @@ describe("workflow recovery and failover", () => {
       await brokenDesk.engine.close();
       brokenDesk.store.db.prepare("UPDATE stage_runs SET status = 'starting', paseo_agent_id = NULL WHERE id = ?").run(brokenRun?.id);
       broken.agents = [sampleAgent({ ...(broken.agents[0] ?? sampleAgent()), labels: { "folio.run_id": brokenRun?.id ?? "" } })];
-      const brokenEngine = new WorkflowEngine(brokenDesk.store, brokenDesk.bridge, "http://folio.test", 30, { timerPollMs: 0 });
+      const brokenEngine = createPaseoTestEngine(brokenDesk.store, brokenDesk.bridge, "http://folio.test", 30, { timerPollMs: 0 });
       try {
         await brokenEngine.start();
         await new Promise((resolve) => setTimeout(resolve, 40));
@@ -424,7 +424,7 @@ describe("workflow recovery and failover", () => {
       const bridge = new PaseoBridge(desk.store, desk.secrets, () => timingOut);
       await bridge.restoreWatches();
       expect(desk.store.connections.getConnection(connectionId)?.watch_enabled).toBe(1);
-      const engine = new WorkflowEngine(desk.store, bridge, "http://folio.test", 30, { timerPollMs: 0, connectionGraceMs: 60_000 });
+      const engine = createPaseoTestEngine(desk.store, bridge, "http://folio.test", 30, { timerPollMs: 0, connectionGraceMs: 60_000 });
       try {
         await engine.start();
         expect(desk.store.runs.getStageRun(runId)?.status).toBe("running");
@@ -512,7 +512,7 @@ describe("workflow recovery and failover", () => {
       session.createGate = new Promise<void>((resolve) => {
         releaseCreate = resolve;
       });
-      const engine = new WorkflowEngine(desk.store, desk.bridge, "http://folio.test", 30, { timerPollMs: 20 });
+      const engine = createPaseoTestEngine(desk.store, desk.bridge, "http://folio.test", 30, { timerPollMs: 20 });
       try {
         await engine.start();
         expect(desk.store.events.getExternalEvent("evt_cold_a")?.start_status).not.toBe("pending");
@@ -906,7 +906,7 @@ describe("workflow recovery and failover", () => {
         if (failReads) throw new Error("directory down");
         return originalList();
       };
-      const engine = new WorkflowEngine(desk.store, desk.bridge, "http://folio.test", 30, { timerPollMs: 0 });
+      const engine = createPaseoTestEngine(desk.store, desk.bridge, "http://folio.test", 30, { timerPollMs: 0 });
       try {
         await engine.start();
         expect(desk.store.runs.getStageRun(runId)?.status).toBe("starting");
@@ -1025,7 +1025,7 @@ describe("workflow recovery and failover", () => {
         await gate;
         throw new Error("remote rejected fixture-secret");
       };
-      const engine = new WorkflowEngine(desk.store, desk.bridge, "http://folio.test", 30, { timerPollMs: 0 });
+      const engine = createPaseoTestEngine(desk.store, desk.bridge, "http://folio.test", 30, { timerPollMs: 0 });
       try {
         await engine.start();
         expect(desk.store.runs.listStageRuns(taskId)[0]?.status).toBe("starting");
@@ -1073,7 +1073,7 @@ describe("workflow recovery and failover", () => {
       expect(JSON.parse(desk.store.runs.getStageRun(runId)?.pending_switch_json ?? "{}").targetCandidateIndex).toBe(1);
       expect(session.agents).toHaveLength(1);
       await desk.engine.close();
-      const engine = new WorkflowEngine(desk.store, desk.bridge, "http://folio.test", 30, { timerPollMs: 0, directoryRetryMs: 5, missingStartRetries: 2 });
+      const engine = createPaseoTestEngine(desk.store, desk.bridge, "http://folio.test", 30, { timerPollMs: 0, directoryRetryMs: 5, missingStartRetries: 2 });
       try {
         await engine.start();
         await until(() => buildInbox(desk.store).some((item) => item.taskId === taskId && item.reason === "needs_check"));
@@ -1187,7 +1187,7 @@ describe("workflow recovery and failover", () => {
         await gate;
         return created;
       };
-      const engine = new WorkflowEngine(desk.store, desk.bridge, "http://folio.test", 30, { timerPollMs: 0 });
+      const engine = createPaseoTestEngine(desk.store, desk.bridge, "http://folio.test", 30, { timerPollMs: 0 });
       try {
         await engine.start();
         await until(() => session.creates.length === 1);
@@ -1229,7 +1229,7 @@ describe("workflow recovery and failover", () => {
         reads += 1;
         return reads === 1 ? visible.filter((agent) => agent.id !== hidden.hiddenId) : visible;
       };
-      const engine = new WorkflowEngine(hidden.desk.store, hidden.desk.bridge, "http://folio.test", 30, { timerPollMs: 0, directoryRetryMs: 5 });
+      const engine = createPaseoTestEngine(hidden.desk.store, hidden.desk.bridge, "http://folio.test", 30, { timerPollMs: 0, directoryRetryMs: 5 });
       try {
         await engine.start();
         await until(() => hidden.desk.store.runs.getStageRun(hidden.runId)?.candidate_index === 1 && hidden.desk.store.runs.getStageRun(hidden.runId)?.status === "running");
@@ -1265,7 +1265,7 @@ describe("workflow recovery and failover", () => {
         reads += 1;
         return reads <= 3 ? visible.filter((agent) => agent.id !== hidden.hiddenId) : visible;
       };
-      const engine = new WorkflowEngine(hidden.desk.store, hidden.desk.bridge, "http://folio.test", 30, {
+      const engine = createPaseoTestEngine(hidden.desk.store, hidden.desk.bridge, "http://folio.test", 30, {
         timerPollMs: 0,
         directoryRetryMs: 5,
         missingStartRetries: 3,

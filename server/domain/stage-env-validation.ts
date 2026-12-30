@@ -1,4 +1,5 @@
 import type { StageKind } from "@shared/vocab.js";
+import { capabilitiesForDriver } from "@shared/dto/execution-driver.js";
 import { isolationGroupKey, isolationRoles } from "@shared/workspace-isolation.js";
 import { httpError } from "../errors.js";
 import { effectiveWorktreeEnabled } from "../project-fields.js";
@@ -29,6 +30,11 @@ type StageEnvFinding = {
   stageId: string | null;
   issue: StageEnvIssue;
 };
+
+export function stageSupportsWorktree(store: FolioStore, connectionId: string | null | undefined): boolean {
+  const type = connectionId ? store.connections.getConnection(connectionId)?.driver_type : undefined;
+  return capabilitiesForDriver(type ?? "paseo").worktree;
+}
 
 /** Converts template or custom stage definitions to positioned env-validation records. */
 export function projectEnvStages(
@@ -78,7 +84,7 @@ export function reusesExistingWorkspaceInStages(
   if (!project || !effectiveWorktreeEnabled(task, project)) return false;
   const roles = isolationRoles(stages.map((item) => ({
     position: item.position,
-    kind: item.kind as StageKind,
+    kind: stageSupportsWorktree(store, item.connection_id ?? project.default_connection_id) ? item.kind as StageKind : "human_only",
     isolateWorkspace: item.isolate_workspace === 1,
     groupKey: isolationGroupKey(
       item.connection_id ?? project.default_connection_id ?? null,
@@ -105,15 +111,12 @@ export function stageEnvGapsForStage(
   reusesWorkspace = false,
 ): StageEnvGap[] {
   if (stage.kind !== "agent") return [];
-  const gaps: StageEnvGap[] = [];
-  if (!reusesWorkspace) {
-    const connectionId = (stage.connection_id ?? project?.default_connection_id ?? "").trim();
-    if (!connectionId || !store.connections.getConnection(connectionId)) gaps.push("connection");
-    const cwd = (stage.cwd || project?.default_cwd || "").trim();
-    if (!cwd) gaps.push("cwd");
-  }
-  if (candidates(stage as TaskStageRow).length === 0) gaps.push("model");
-  return gaps;
+  const connectionId = (stage.connection_id ?? project?.default_connection_id ?? "").trim();
+  const connection = connectionId ? store.connections.getConnection(connectionId) : null;
+  return store.validateExecutionEnvironment(connection?.driver_type ?? "paseo", {
+    hasConnection: Boolean(connection), hasCwd: Boolean((stage.cwd || project?.default_cwd || "").trim()),
+    hasModel: connection?.driver_type === "webhook" || candidates(stage as TaskStageRow).length > 0, reusesWorkspace,
+  });
 }
 
 function collectPendingStageEnvFindings(
@@ -156,6 +159,12 @@ export function assertPendingStagesEnv(
   runs: readonly StageRunRow[],
   options?: { childTitle?: string },
 ): void {
+  for (const stage of stages) {
+    if (stage.kind === "agent" && stage.status !== "delivered" && stage.status !== "skipped" && stage.isolate_workspace === 1
+      && !stageSupportsWorktree(store, stage.connection_id ?? project?.default_connection_id)) {
+      throw httpError(400, "bad_isolation", "connection.webhook_no_worktree");
+    }
+  }
   const findings = collectPendingStageEnvFindings(store, task, project, stages, runs, options);
   if (findings.length > 0) {
     throw stageEnvIssuesError(findings.map((item) => item.issue));

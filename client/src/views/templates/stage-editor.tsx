@@ -78,6 +78,7 @@ export function StageEditor({
 }) {
   const language = useLanguage(), t = useTranslator();
   const agent = stage.kind === "agent";
+  const webhook = connections.some((item) => item.id === (stage.connectionId || previewProject?.defaultConnectionId) && item.driverType === "webhook");
   const promptCharCount = stage.promptTemplate.trim().length;
   const promptLengthHint = promptCharCount > MAX_STAGE_PROMPT_CHARS
     ? t("promptCheckStageHint", promptCharCount, MAX_STAGE_PROMPT_CHARS)
@@ -85,9 +86,9 @@ export function StageEditor({
   const candidateReorder = useListReorder<HTMLDivElement>((from, to) => {
     onChange({ candidates: reorderList(stage.candidates, from, to) });
   });
-  const activeConnectionId = stageCatalogConnectionId(stage.connectionId, catalogConnectionId, connections.map((item) => item.id));
+  const activeConnectionId = webhook ? "" : stageCatalogConnectionId(stage.connectionId, catalogConnectionId, connections.filter((item) => item.driverType !== "webhook").map((item) => item.id));
   const selectedRole = stage.roleId ? roles.find((item) => item.id === stage.roleId) ?? null : null;
-  const fallbackProviders = stage.roleId
+  const fallbackProviders = stage.roleId && !webhook
     ? [...new Set(stage.candidates.map((item) => item.provider.trim()).filter((provider) => provider && !supportsNativeSystemPrompt(provider)))]
     : [];
   const catalog = activeConnectionId ? catalogFor(activeConnectionId) : null;
@@ -129,7 +130,7 @@ export function StageEditor({
       {!agent && stage.promptTemplate.length > STAGE_PROMPT_MAX_LENGTH ? <p className="note bad" role="alert">{t("templateStagePromptLength")}</p> : null}
       {agent ? (
         <>
-          <div className="section template-candidate-pool">
+          {webhook ? <p className="tiny">{t("webhookTemplateModelHint")}</p> : <div className="section template-candidate-pool">
             <div className="pool-head">
               <h3>{t("templateCandidatePool")} <abbr className="req" title={t("required")}>*</abbr></h3>
               <div className="pool-tools">
@@ -181,7 +182,7 @@ export function StageEditor({
               })}
             </div>
             <Button type="button" size="sm" variant="outline" onClick={() => onChange({ candidates: [...stage.candidates, { key: nextKey(), provider: "", modeId: "", thinkingOptionId: "" }] })}>{t("templateAddModel")}</Button>
-          </div>
+          </div>}
           <div className="stage-role-picker">
             <Field label={t("stageBoundRole")}>
               <Select
@@ -215,13 +216,17 @@ export function StageEditor({
             onBinding={(sharedPromptId) => onChange({ sharedPromptId })} onText={(promptTemplate) => onChange({ promptTemplate })} />
           <Disclosure className="stage-advanced" summary={advancedSummary(stage, followerName, connections, projects, earlier, language)}>
             <div className="stack">
-              <Field label={t("templateOverrideConnection")}>
-                <Select value={stage.connectionId} onChange={(event) => onChange({ connectionId: event.target.value })}>
+              <Field label={t(connections.some((item) => item.driverType === "webhook") ? "templateExecutionTarget" : "templateOverrideConnection")}>
+                <Select value={stage.connectionId} onChange={(event) => {
+                  const connectionId = event.target.value;
+                  const target = connections.find((item) => item.id === connectionId);
+                  onChange({ connectionId, ...(target?.driverType === "webhook" ? { isolateWorkspace: false, cwd: "", candidates: [] } : {}) });
+                }}>
                   <option value="">{t("templateUseProjectConnection")}</option>
-                  {connections.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                  {connections.map((item) => <option key={item.id} value={item.id}>{item.name}{item.driverType === "webhook" ? " · Webhook" : ""}</option>)}
                 </Select>
               </Field>
-              {catalog && catalog.source !== "live" ? <p className="tiny">{t("templateProjectsNotInSnapshot")}</p> : null}
+              {!webhook && <>{catalog && catalog.source !== "live" ? <p className="tiny">{t("templateProjectsNotInSnapshot")}</p> : null}
               <Field label={t("templateChooseProject")}>
                 <Select aria-label={t("templateChooseProject")} value={projects.find((item) => item.rootPath === stage.cwd)?.id ?? ""} onChange={(event) => {
                   const id = event.target.value;
@@ -240,7 +245,7 @@ export function StageEditor({
                 <input value={stage.cwd} placeholder={t("templateProjectDefaultDirectory")} onChange={(event) => onChange({ cwd: event.target.value })} />
               </Field>
               <label className="tiny"><input type="checkbox" checked={followerName ? true : stage.isolateWorkspace} disabled={Boolean(followerName)} onChange={(event) => onChange({ isolateWorkspace: event.target.checked })} /> {t("templateWorktreeStart")}</label>
-              {followerName ? <p className="tiny">{t("templateWorktreeInherited", followerName)} <TemplateDocsLink language={language} section="workspace-isolation" /></p> : null}
+              {followerName ? <p className="tiny">{t("templateWorktreeInherited", followerName)} <TemplateDocsLink language={language} section="workspace-isolation" /></p> : null}</>}
               <label className="tiny"><input type="checkbox" checked={stage.autoAdvance} onChange={(event) => onChange({ autoAdvance: event.target.checked })} /> {t("templateAutoAdvance")}</label>
               <label className="tiny"><input type="checkbox" checked={stage.allowAgentEditTask} onChange={(event) => onChange({ allowAgentEditTask: event.target.checked })} /> {t("templateAllowEditTask")}</label>
               <label className="tiny"><input type="checkbox" checked={stage.allowAgentSpawnTasks} onChange={(event) => onChange({ allowAgentSpawnTasks: event.target.checked })} /> {t("allowAgentSpawnTasks")}</label>

@@ -27,7 +27,10 @@ const TEXT_CARRIERS = [
   String.raw`(?<![\w-])(${CREDENTIAL_NAME_PATTERN}[ \t]*[:=][ \t]*(?:(?:Bearer|Basic)[ \t]+)?)(?:${QUOTED_VALUE}|\[REDACTED\]|[^\s,;"')\]}]+)`,
 ].join("|");
 const TEXT_CREDENTIALS = new RegExp(TEXT_CARRIERS, "gi");
-const HANDOFF_CARRIERS = new RegExp(`(${JSON_STRING})(\\s*:\\s*)(${JSON_STRING})|(${JSON_STRING})|${TEXT_CARRIERS}`, "gi");
+const HANDOFF_CARRIERS = new RegExp(`(${JSON_STRING})(\\s*:\\s*)(${JSON_STRING})|(${JSON_STRING})|${TEXT_CARRIERS}`, "dgi");
+const LEGACY_BEARER = /(Bearer\s+)\S+/gi;
+const LEGACY_URL_CREDENTIAL = /:\/\/(?<=[a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+:[^\s/@]+@/gi;
+const LEGACY_FIELD = /((?:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|\S+)/gi;
 
 const TOKEN_PATTERNS: Array<[RegExp, string]> = [
   [/folio_run_[A-Za-z0-9_-]+/g, "[REDACTED]"],
@@ -51,11 +54,45 @@ function redactCarrierText(text: string): string {
 
 type TextSpan = { start: number; end: number };
 
-function literalSpans(text: string, secrets: string[]): TextSpan[] {
+type ExecutionRedaction = { legacy: readonly string[]; standalone: ReadonlySet<string> };
+const executionDictionaries = new WeakMap<readonly string[], ExecutionRedaction>();
+
+/** Preserve the origin of short execution headers without changing the existing string-list API. */
+export function executionRedactionValues(legacy: string[], execution: string[], shortHeaders: ReadonlySet<string>): string[] {
+  if (!execution.length) return legacy;
+  const values = legacy.concat(execution);
+  executionDictionaries.set(values, { legacy, standalone: shortHeaders });
+  return values;
+}
+
+/** A runtime-generated field is not user text; keep its legacy redaction policy. */
+export function protocolRedactionValues(values: readonly string[]): readonly string[] {
+  return executionDictionaries.get(values)?.legacy ?? values;
+}
+
+/** The receiving run's frozen values always match literally, even inside a larger word. */
+export function withLiteralRedactionValues(values: readonly string[], literals: readonly string[]): string[] {
+  const result = values.concat(literals);
+  const execution = executionDictionaries.get(values);
+  if (execution) {
+    const standalone = new Set(execution.standalone);
+    for (const value of literals) standalone.delete(value);
+    executionDictionaries.set(result, { legacy: execution.legacy.concat(literals), standalone });
+  }
+  return result;
+}
+
+const WORD_CHARACTER = /[\p{L}\p{N}_]/u;
+
+function literalSpans(text: string, secrets: string[], standalone?: ReadonlySet<string>): TextSpan[] {
   const spans: TextSpan[] = [];
   for (const secret of secrets) {
+    const wordOnly = standalone?.has(secret);
     for (let start = text.indexOf(secret); start !== -1; start = text.indexOf(secret, start + 1)) {
-      spans.push({ start, end: start + secret.length });
+      const end = start + secret.length;
+      if (wordOnly && ((start > 0 && WORD_CHARACTER.test(secret[0]!) && WORD_CHARACTER.test(text[start - 1]!))
+        || (end < text.length && WORD_CHARACTER.test(secret.at(-1)!) && WORD_CHARACTER.test(text[end]!)))) continue;
+      spans.push({ start, end });
     }
   }
   return spans;
@@ -75,13 +112,13 @@ function jsonContainers(text: string, candidates: TextSpan[]): TextSpan[] {
   return containers;
 }
 
-function redactKnownHandoffSecrets(text: string, secrets: string[]): string {
-  if (!secrets.length) return text;
+function redactKnownHandoffSecrets(text: string, secrets: string[], standalone?: ReadonlySet<string>, callback = false): string {
+  if (!secrets.length && !callback) return text;
   // Both scans use the original text. A JSON token cannot consume the prefix
   // of a raw match, and replacing one known value cannot split another match.
-  const raw = literalSpans(text, secrets).sort((a, b) => a.start - b.start);
+  const raw = literalSpans(text, secrets, standalone).sort((a, b) => a.start - b.start);
   if (!raw.length && !text.includes("\\")) return text;
-  const spans: TextSpan[] = [];
+  const spans = standalone || callback ? originalHandoffCarriers(text) : [];
   const open: Array<{ start: number; close: string }> = [];
   const candidates: TextSpan[] = [];
   const unescapedStrings: TextSpan[] = [];
@@ -90,7 +127,7 @@ function redactKnownHandoffSecrets(text: string, secrets: string[]): string {
     const start = match.index;
     const end = start + encoded.length;
     if (encoded[0] !== '"') {
-      if (!raw.length) continue;
+      if (callback || !raw.length) continue;
       if (encoded === "{" || encoded === "[") {
         open.push({ start, close: encoded === "{" ? "}" : "]" });
       } else {
@@ -101,21 +138,15 @@ function redactKnownHandoffSecrets(text: string, secrets: string[]): string {
       continue;
     }
     if (!encoded.includes("\\")) {
-      if (raw.length) unescapedStrings.push({ start: start + 1, end: end - 1 });
+      if (!callback && raw.length) unescapedStrings.push({ start: start + 1, end: end - 1 });
       continue;
     }
 
     // Each JSON escape encodes exactly one UTF-16 code unit. Project decoded
     // matches back into the token so unrelated escapes and quotes stay intact.
-    const decoded = literalSpans(JSON.parse(encoded) as string, secrets);
+    const decoded = literalSpans(JSON.parse(encoded) as string, secrets, standalone);
     if (!decoded.length) continue;
-    const offsets: number[] = [];
-    for (let i = 1; i < encoded.length - 1;) {
-      offsets.push(start + i);
-      i += encoded[i] === "\\" ? (encoded[i + 1] === "u" ? 6 : 2) : 1;
-    }
-    offsets.push(end - 1);
-    for (const span of decoded) spans.push({ start: offsets[span.start]!, end: offsets[span.end]! });
+    appendDecodedSpans(spans, decoded, encoded, start);
   }
 
   // A raw match across JSON syntax (e.g. two array entries and their comma)
@@ -127,15 +158,77 @@ function redactKnownHandoffSecrets(text: string, secrets: string[]): string {
   for (const span of raw) {
     while (containers[containerIndex] && containers[containerIndex]!.end <= span.start) containerIndex++;
     const container = containers[containerIndex];
-    if (container && span.start > container.start && span.end < container.end) {
+    if (!callback && container && span.start > container.start && span.end < container.end) {
       while (unescapedStrings[stringIndex] && unescapedStrings[stringIndex]!.end <= span.start) stringIndex++;
       const string = unescapedStrings[stringIndex];
       if (!string || span.start < string.start || span.end > string.end) continue;
     }
     spans.push(span);
   }
-  if (!spans.length) return text;
+  return maskSpans(text, spans);
+}
 
+function tokenSpans(text: string, spans: TextSpan[]): void {
+  for (const [pattern] of TOKEN_PATTERNS) {
+    for (const match of text.matchAll(pattern)) spans.push({ start: match.index, end: match.index + match[0].length });
+  }
+}
+
+function originalLegacyCarriers(text: string, spans: TextSpan[]): void {
+  tokenSpans(text, spans);
+  for (const pattern of [LEGACY_BEARER, LEGACY_FIELD]) {
+    for (const match of text.matchAll(pattern)) spans.push({ start: match.index + match[1]!.length, end: match.index + match[0].length });
+  }
+  for (const match of text.matchAll(LEGACY_URL_CREDENTIAL)) spans.push({ start: match.index + 3, end: match.index + match[0].length - 1 });
+}
+
+// Classify carriers before any literal can modify their delimiter, credential
+// name, or scheme. JSON offsets refer to the original encoded string.
+function originalHandoffCarriers(text: string): TextSpan[] {
+  const spans: TextSpan[] = [];
+  tokenSpans(text, spans);
+  for (const match of text.matchAll(PRIVATE_KEY_ENVELOPE)) spans.push({ start: match.index, end: match.index + match[0].length });
+  for (const match of text.matchAll(HANDOFF_CARRIERS)) {
+    const [, key, , value, literal, auth, url, field] = match;
+    if (!key && !literal) {
+      spans.push({ start: match.index + (auth ?? url ?? field)!.length, end: match.index + match[0].length - (url ? 1 : 0) });
+      continue;
+    }
+    const encoded = value ?? literal!;
+    const start = match.indices![key ? 3 : 4]![0];
+    const name = key ? JSON.parse(key) as string : "";
+    if (CREDENTIAL_NAME.test(name)) {
+      spans.push({ start: start + 1, end: start + encoded.length - 1 });
+      continue;
+    }
+    const decoded = JSON.parse(encoded) as string;
+    const decodedSpans: TextSpan[] = [];
+    tokenSpans(decoded, decodedSpans);
+    for (const carrier of decoded.matchAll(TEXT_CREDENTIALS)) {
+      decodedSpans.push({ start: carrier.index + (carrier[1] ?? carrier[2] ?? carrier[3])!.length,
+        end: carrier.index + carrier[0].length - (carrier[2] ? 1 : 0) });
+    }
+    for (const carrier of decoded.matchAll(PRIVATE_KEY_ENVELOPE)) decodedSpans.push({ start: carrier.index, end: carrier.index + carrier[0].length });
+    const authValue = AUTHORIZATION_NAME.test(name) && AUTH_VALUE.exec(decoded);
+    if (authValue) decodedSpans.push({ start: authValue[1]!.length, end: authValue[0].length });
+    appendDecodedSpans(spans, decodedSpans, encoded, start);
+  }
+  return spans;
+}
+
+function appendDecodedSpans(spans: TextSpan[], decoded: TextSpan[], encoded: string, start: number): void {
+  if (!decoded.length) return;
+  const offsets: number[] = [];
+  for (let i = 1; i < encoded.length - 1;) {
+    offsets.push(start + i);
+    i += encoded[i] === "\\" ? (encoded[i + 1] === "u" ? 6 : 2) : 1;
+  }
+  offsets.push(start + encoded.length - 1);
+  for (const span of decoded) spans.push({ start: offsets[span.start]!, end: offsets[span.end]! });
+}
+
+function maskSpans(text: string, spans: TextSpan[]): string {
+  if (!spans.length) return text;
   let out = "";
   let end = 0;
   for (const span of spans.sort((a, b) => a.start - b.start)) {
@@ -145,8 +238,8 @@ function redactKnownHandoffSecrets(text: string, secrets: string[]): string {
   return out + text.slice(end);
 }
 
-function redactHandoff(text: string, secrets: string[]): string {
-  const exact = redactKnownHandoffSecrets(text, secrets);
+function redactHandoff(text: string, secrets: string[], standalone?: ReadonlySet<string>, callback = false): string {
+  const exact = redactKnownHandoffSecrets(text, secrets, standalone, callback);
 
   // Match a whole JSON value or a plaintext carrier, not both. Scan decoded
   // string content for carriers too, without reserializing surrounding JSON.
@@ -176,21 +269,26 @@ function redactTokens(text: string): string {
 export function redactSensitiveText(
   text: string,
   knownSecrets?: Iterable<string | null | undefined>,
-  purpose: "existing" | "model_handoff" = "existing",
+  purpose: "existing" | "model_handoff" | "callback" = "existing",
 ): string {
   const secrets = [...(knownSecrets ?? [])]
     .filter((item): item is string => typeof item === "string" && item.length > 0)
     .sort((left, right) => right.length - left.length);
-  if (purpose === "model_handoff") return redactHandoff(text, secrets);
+  const execution = Array.isArray(knownSecrets) ? executionDictionaries.get(knownSecrets) : undefined;
+  if (purpose !== "existing") return redactHandoff(text, secrets, execution?.standalone, purpose === "callback");
 
   // Keep the legacy order and patterns, including in-place continuation.
   let out = text;
-  for (const secret of secrets) out = out.split(secret).join(REDACTED);
-  out = out.replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]");
+  if (execution) {
+    const spans = literalSpans(text, secrets, execution.standalone);
+    originalLegacyCarriers(text, spans);
+    out = maskSpans(text, spans);
+  } else for (const secret of secrets) out = out.split(secret).join(REDACTED);
+  out = out.replace(LEGACY_BEARER, "$1[REDACTED]");
   for (const [pattern, replacement] of TOKEN_PATTERNS) out = out.replace(pattern, replacement);
   // Match :// before checking the scheme. The backward scheme scan cannot
   // cross another ://, so failed candidates do not rescan the same long run.
   return out
-    .replace(/:\/\/(?<=[a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+:[^\s/@]+@/gi, "://[REDACTED]@")
-    .replace(/((?:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|\S+)/gi, "$1[REDACTED]");
+    .replace(LEGACY_URL_CREDENTIAL, "://[REDACTED]@")
+    .replace(LEGACY_FIELD, "$1[REDACTED]");
 }

@@ -71,7 +71,7 @@ export function updateWorkflowTemplateFromBody(
     if (options.requireCatalogConnection) {
       const effectiveStages = stages ?? currentStages;
       const effectiveCatalog = catalogConnectionId === undefined ? current.catalog_connection_id : catalogConnectionId;
-      if (templateNeedsCatalogConnection(effectiveStages) && !effectiveCatalog) {
+      if (templateNeedsCatalogConnection(store, effectiveStages) && !effectiveCatalog) {
         throw httpError(400, "catalog_connection_required", "template.catalog_connection_required");
       }
     }

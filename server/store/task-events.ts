@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import { redactSensitiveText } from "../redact.js";
+import { protocolRedactionValues, redactSensitiveText } from "../redact.js";
 
 export type TaskEventRow = {
   seq: number;
@@ -50,8 +50,23 @@ export function presentTaskEvent(row: TaskEventRow): TaskEventDto {
   };
 }
 
-export function redactEventPayload(payload: Record<string, unknown>, secrets: readonly string[]): Record<string, unknown> {
-  return redactValue(payload, secrets) as Record<string, unknown>;
+type EventProtocolLayout = { readonly [field: string]: true | EventProtocolLayout };
+
+export const TASK_EVENT_PROTOCOL: Readonly<Record<string, EventProtocolLayout>> = {
+  "task.status_changed": { from: true, to: true },
+  "workflow.state_changed": { from: true, to: true },
+  "task.closed": { childTaskIds: true },
+  "stage.entered": { kind: true },
+  "stage.rejected": { targetStageId: true },
+  "stage.wait_started": { waitId: true },
+  "stage.wait_satisfied": { waitId: true },
+  "stage.wait_canceled": { waitId: true },
+  "stage.timeout_escalated": { mode: true, timeoutSource: true },
+  "inbox.entered": { reason: true, previousReason: true, stageKind: true, waitingActor: { kind: true } },
+};
+
+export function redactEventPayload<T extends object>(payload: T, secrets: readonly string[], protocol?: EventProtocolLayout): T {
+  return redactValue(payload, secrets, protocolRedactionValues(secrets), protocol) as T;
 }
 
 export function listTaskEventRows(db: Database.Database, filter: TaskEventFilter): { rows: TaskEventRow[]; hasMore: boolean } {
@@ -255,12 +270,15 @@ function parsePayload(raw: string): Record<string, unknown> | null {
   }
 }
 
-function redactValue(value: unknown, secrets: readonly string[]): unknown {
+function redactValue(value: unknown, secrets: readonly string[], protocolSecrets: readonly string[], protocol?: EventProtocolLayout): unknown {
   if (typeof value === "string") return redactSensitiveText(value, secrets);
-  if (Array.isArray(value)) return value.map((item) => redactValue(item, secrets));
+  if (Array.isArray(value)) return value.map((item) => redactValue(item, secrets, protocolSecrets, protocol));
   if (value && typeof value === "object") {
     const out: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(value)) out[key] = redactValue(item, secrets);
+    for (const [key, item] of Object.entries(value)) {
+      const rule = protocol && Object.hasOwn(protocol, key) ? protocol[key] : undefined;
+      out[key] = redactValue(item, rule === true ? protocolSecrets : secrets, protocolSecrets, rule === true ? undefined : rule);
+    }
     return out;
   }
   return value;

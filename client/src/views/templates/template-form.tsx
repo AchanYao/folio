@@ -134,9 +134,10 @@ export function TemplateForm({
     ),
     [editor.id, editor.name, editor.stages, otherLintTemplates, promptLengths],
   );
-  const connectionIds = connections.map((item) => item.id);
+  const paseoConnections = connections.filter((item) => item.driverType !== "webhook");
+  const connectionIds = paseoConnections.map((item) => item.id);
   const catalogSelectedId = knownCatalogConnectionId(editor.catalogConnectionId, connectionIds);
-  const needsCatalog = editor.stages.some((stage) => stage.kind === "agent");
+  const needsCatalog = editor.stages.some((stage) => stage.kind === "agent" && !connections.some((item) => item.id === stage.connectionId && item.driverType === "webhook"));
   const catalogBlocked = needsCatalog && !catalogSelectedId;
   const showCatalogControl = needsCatalog || (editor.catalogConnectionId !== "" && catalogSelectedId === "");
   const importing = Boolean(editor.importReview);
@@ -254,7 +255,7 @@ export function TemplateForm({
             const catalogId = stageCatalogConnectionId(item.connectionId, editor.catalogConnectionId, connectionIds);
             const catalog = catalogId ? catalogFor(catalogId) : null;
             const title = `${position + 1}. ${item.name || t("templateStageUnnamed")}`;
-            const emptyPool = item.kind === "agent" && !item.candidates.some((candidate) => candidate.provider.trim());
+            const emptyPool = item.kind === "agent" && !connections.some((target) => target.id === item.connectionId && target.driverType === "webhook") && !item.candidates.some((candidate) => candidate.provider.trim());
             const unmatched = item.kind === "agent" && catalog && item.candidates.some((candidate) => catalogMismatches(catalog, candidate, language).length);
             const expired = item.kind === "delay" && item.delayMode === "absolute" && Date.parse(item.waitUntil) < Date.now();
             const reduced = review?.isolationReduced && roles.get(position)?.role === "follower";
@@ -310,7 +311,7 @@ export function TemplateForm({
           <span>{t("templateCatalogHost")}</span>
           <Select aria-label={t("templateCatalogHost")} value={catalogSelectedId} onChange={(event) => chooseCatalog(event.target.value)}>
             {catalogSelectedId === "" ? <option value="">{t("templateCatalogPlaceholder")}</option> : null}
-            {connections.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            {paseoConnections.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </Select>
         </label>
       ) : null}

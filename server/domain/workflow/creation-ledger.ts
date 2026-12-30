@@ -70,7 +70,7 @@ export type CreationLedgerHost = {
   resolveSharedWorkspace(task: TaskRow, stage: TaskStageRow, run: StageRunRow): Promise<WorkspacePlacement | null>;
   schedulePlainFallback(run: StageRunRow, workspaceId: string, reason: string): void;
   continuePendingSwitch(run: StageRunRow, stage: TaskStageRow, task: TaskRow, pending: PendingSwitch, respawn?: boolean, countRetry?: boolean): Promise<void>;
-  respawnSpawn(run: StageRunRow): Promise<void>;
+  respawnSpawn(run: StageRunRow): Promise<unknown>;
   requestCreateRetry(run: StageRunRow): Promise<void>;
   reportReconcile(error: unknown): void;
 };

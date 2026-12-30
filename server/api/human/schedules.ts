@@ -25,7 +25,7 @@ export function mountHumanSchedulesApi(
   app.get("/api/schedules", async (c) => {
     requireHuman(c, opts.store);
     const connectionId = empty(c.req.query("connectionId"));
-    if (connectionId && !opts.store.connections.getConnection(connectionId)) throw httpError(404, "not_found", "connection.not_found");
+    if (connectionId) requireConnection(opts.store, connectionId);
     const reqLang = c.get("requestLanguage") ?? LEGACY_LANGUAGE;
     const lang = reqLang.language === "en" ? "en" : "zh";
     return c.json({ hosts: await opts.bridge.listAllSchedules(connectionId, lang, reqLang.explicit) });
@@ -165,7 +165,9 @@ export function mountHumanSchedulesApi(
 }
 
 function requireConnection(store: FolioStore, id: string): void {
-  if (!store.connections.getConnection(id)) throw httpError(404, "not_found", "connection.not_found");
+  const row = store.connections.getConnection(id);
+  if (!row) throw httpError(404, "not_found", "connection.not_found");
+  if (row.driver_type !== "paseo") throw httpError(400, "unsupported_driver_capability", "connection.unsupported_driver_capability");
 }
 
 function rejectMcp(value: unknown): void {

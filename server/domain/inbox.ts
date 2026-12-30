@@ -22,7 +22,8 @@ import {
   type InboxReadLookup,
   type InboxTaskLike,
 } from "./inbox-batch.js";
-import { closedUpstreamTasks, CREATE_RETRY_EXHAUSTED, humanAcceptanceAction, isBlockSatisfied, observedPermissions, UNRECONCILED_SPAWN_KIND, UNRECONCILED_UNKNOWN_OUTCOME_BODY, UNRECONCILED_UNSUPPORTED_BODY } from "./workflow/rules.js";
+import { closedUpstreamTasks, CREATE_RETRY_EXHAUSTED, humanAcceptanceAction, isBlockSatisfied, observedPermissions, UNRECONCILED_SPAWN_KIND } from "./workflow/rules.js";
+import { unreconciledExecutionDetail } from "./inbox-driver-copy.js";
 import { blockedStageWait } from "./stage-waits.js";
 import { isTaskClosed } from "./task-closure.js";
 import { parseRuntimeInterrupted, runtimeInterruptedText } from "./runtime-interrupted.js";
@@ -413,21 +414,8 @@ function evaluateTaskInboxWithLookup(
     && currentRun.unreconciled_nonce != null
     && currentRun.unreconciled_nonce === currentRun.spawn_nonce
   ) {
-    const reasonBody = lookup.getUnreconciledBody(task.id);
-    const unreconciledDetail = reasonBody === UNRECONCILED_UNKNOWN_OUTCOME_BODY
-      ? {
-        "zh-CN": UNRECONCILED_UNKNOWN_OUTCOME_BODY,
-        en: "The remote create outcome is unknown, so Folio did not retry automatically. The original token is kept. Check Paseo first; if you confirm it never started, send the stage back.",
-      }
-      : reasonBody === UNRECONCILED_UNSUPPORTED_BODY
-        ? {
-          "zh-CN": UNRECONCILED_UNSUPPORTED_BODY,
-          en: "This host has no creation ledger, so Folio did not retry automatically. The original token is kept. Check Paseo first; if you confirm it never started, send the stage back.",
-        }
-        : {
-          "zh-CN": "暂未在 Paseo 目录找到原代理，已保留原令牌等待自动对账；如确认远端未启动，可打回重做。",
-          en: "The original Agent is not in the Paseo directory yet. Its token is kept for automatic reconciliation. If you confirm it did not start remotely, you can send it back.",
-        };
+    const unreconciledDetail = unreconciledExecutionDetail(currentRun.driver_type, currentRun.unreconciled_nonce,
+      currentRun.driver_type === "webhook" ? null : lookup.getUnreconciledBody(task.id));
     candidates.push(item(task, "needs_check", unreconciledDetail, `needs_check|${currentRun.id}`));
   }
   // waiting_timer 的 status 也是 awaiting_review，但它到期自动推进，不进收件箱。

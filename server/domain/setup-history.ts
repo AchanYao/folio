@@ -6,7 +6,7 @@ import type { ConnectionRow } from "../store/connections.js";
 import { HttpError, httpError } from "../errors.js";
 import { requiredText } from "../http/validate.js";
 import type { HistoryAgentRecord, SetupHistoryPaseoPort } from "./ports/paseo.js";
-import { redactSensitiveText } from "../redact.js";
+import { redactSensitiveText, withLiteralRedactionValues } from "../redact.js";
 import { hostAllowed, parseSetupScope, type SetupHistoryScope } from "./setup-scope.js";
 
 const SESSION_LIMIT = 200;
@@ -42,7 +42,7 @@ export async function listSetupHistory(
   const scope = parseSetupScope(task.description);
   if (!scope.allowHistory) throw historyDisabled();
   const secrets = secretList(bridge, knownSecrets);
-  const hosts = await Promise.all(store.connections.listConnections().map((connection) => readHost(bridge, connection, scope, task.id, secrets, now)));
+  const hosts = await Promise.all(store.connections.listPaseoConnections().map((connection) => readHost(bridge, connection, scope, task.id, secrets, now)));
   const kept = hosts.flatMap((host) => host.sessions);
   kept.sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
   const sessions = kept.slice(0, SESSION_LIMIT).map(publicSession);
@@ -75,6 +75,7 @@ export async function readSetupHistorySession(
   const agentId = requiredText(body.agentId, "会话", { english: true });
   const connection = store.connections.getConnection(connectionId);
   if (!connection) throw httpError(404, "not_found", "connection.not_found");
+  if (connection.driver_type !== "paseo") throw httpError(400, "unsupported_driver_capability", "connection.unsupported_driver_capability");
   if (!hostAllowed(scope, connection)) {
     throw httpError(403, "setup_history_out_of_scope", "setup.history_host_out_of_scope");
   }
@@ -291,6 +292,6 @@ function requireTask(store: FolioStore, taskId: string): TaskRow {
 }
 
 function secretList(bridge: SetupHistoryPaseoPort, extra: readonly string[]): string[] {
-  return [...extra, ...bridge.knownSecrets()];
+  return withLiteralRedactionValues(bridge.knownSecrets(), extra);
 }
 

@@ -6,7 +6,7 @@ import { HttpError } from "../server/errors.js";
 import type { OpenedFolio } from "../server/open.js";
 import { openFolio } from "../server/open.js";
 import { PaseoBridge } from "../server/paseo/bridge.js";
-import { WorkflowEngine } from "../server/domain/workflow/engine.js";
+import { createPaseoTestEngine } from "./execution-engine-fixture.js";
 import { TaskDispatchFlow, type TaskDispatchDeps } from "../server/domain/workflow/task-dispatch.js";
 import { buildInbox } from "../server/domain/inbox.js";
 import { fixturePassphrase, authed, bindTaskSnapshot, catalogConnectionFor, cleanup, FakeSession, login, setProjectConcurrencyPool } from "./helpers.js";
@@ -676,7 +676,7 @@ describe("background dispatch_task settlement", () => {
     session3.holdWaits = true;
     const bridge3 = new PaseoBridge(desk2.store, desk2.secrets, () => session3);
     await bridge3.watch(conn2);
-    const engine3 = new WorkflowEngine(desk2.store, bridge3, "http://folio.test", 30, { timerPollMs: 0 });
+    const engine3 = createPaseoTestEngine(desk2.store, bridge3, "http://folio.test", 30, { timerPollMs: 0 });
     try {
       await engine3.start();
       expect(session3.creates).toHaveLength(1);

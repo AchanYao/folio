@@ -4,7 +4,8 @@ import type { NormalizedAgent } from "@shared/dto/connection.js";
 import type { FolioStore } from "../server/store/index.js";
 import type { StageRunRow } from "../server/store/stage-runs.js";
 import { hashToken } from "../server/crypto.js";
-import { WorkflowEngine } from "../server/domain/workflow/engine.js";
+import { createPaseoTestEngine } from "./execution-engine-fixture.js";
+import type { WorkflowEngine } from "../server/domain/workflow/engine.js";
 import type { OpenedFolio } from "../server/open.js";
 import { authed, boot, catalogConnectionFor, cleanup, FakeSession, login, withStoredMcpVersion, withStoredVersion } from "./helpers.js";
 
@@ -381,7 +382,7 @@ it("creates a replacement after a recovered fallback reuse send is rejected onli
   await setImmediate();
 
   f.session.failSend = new Error("host refused the resume");
-  const engine = new WorkflowEngine(f.store, f.bridge, "http://folio.test", 30, { timerPollMs: 0 });
+  const engine = createPaseoTestEngine(f.store, f.bridge, "http://folio.test", 30, { timerPollMs: 0 });
   try {
     await engine.start();
     await settleSwitch(f, 4);
@@ -559,7 +560,7 @@ it("rechecks reuse after an unconfirmed model switch and after a process restart
   await restarted.engine.close();
   gate.resolve();
   await setImmediate();
-  const engine = new WorkflowEngine(restarted.store, restarted.bridge, "http://folio.test", 30, { timerPollMs: 0 });
+  const engine = createPaseoTestEngine(restarted.store, restarted.bridge, "http://folio.test", 30, { timerPollMs: 0 });
   try {
     await engine.start();
     await expect.poll(() => restarted.store.runs.getStageRun(restarted.store.tasks.getTask(restarted.id)!.current_run_id!)?.paseo_agent_id).toBe(kept);

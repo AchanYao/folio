@@ -7,6 +7,8 @@ import type { TaskRow } from "../store/tasks.js";
 import { httpError } from "../errors.js";
 import { redactSensitiveText } from "../redact.js";
 import { assertTaskNotClosed } from "./task-closure.js";
+import type { StageRunRow } from "../store/stage-runs.js";
+import { redactWebhookRunWrite } from "./webhook-run-write.js";
 
 type SubmittedCriteriaRef = Omit<EvidenceCriteriaRefDto, "currentItemKey">;
 type Payload = Pick<TaskEvidenceDto, "title" | "summary" | "command" | "commitSha" | "filesChanged" | "artifactIds" | "attachmentIds"> & {
@@ -123,10 +125,62 @@ function array(value: unknown, field: string, max: number): unknown[] {
   return value;
 }
 
-export function insertEvidence(store: FolioStore, task: TaskRow, actorName: string, stageRunId: string | null, body: Record<string, unknown>, knownSecrets: string[]): TaskEvidenceDto {
+function redactEvidenceInput(
+  store: FolioStore,
+  run: StageRunRow | null,
+  body: Record<string, unknown>,
+): Record<string, unknown> {
+  if (run?.driver_type !== "webhook") return body;
+  const selected: Record<string, unknown> = {};
+  for (const key of ["title", "summary", "command", "commitSha"]) {
+    if (typeof body[key] === "string") selected[key] = body[key];
+  }
+  if (Array.isArray(body.filesChanged)) {
+    selected.filesChanged = body.filesChanged.map((item) => typeof item === "string" ? item : undefined);
+  }
+  if (Array.isArray(body.criteriaRefs)) {
+    selected.criteriaRefs = body.criteriaRefs.map((raw) => {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+      const ref = raw as Record<string, unknown>;
+      return typeof ref.note === "string" ? { note: ref.note } : {};
+    });
+  }
+  if (Object.keys(selected).length === 0) return body;
+  const redacted = redactWebhookRunWrite(store, run, selected);
+  const next: Record<string, unknown> = { ...body };
+  for (const key of ["title", "summary", "command", "commitSha"]) {
+    if (typeof body[key] === "string" && typeof redacted[key] === "string") next[key] = redacted[key];
+  }
+  const bodyFiles = body.filesChanged;
+  const redactedFiles = redacted.filesChanged;
+  if (Array.isArray(bodyFiles) && Array.isArray(redactedFiles)) {
+    next.filesChanged = bodyFiles.map((item, index) => (
+      typeof item === "string" && typeof redactedFiles[index] === "string" ? redactedFiles[index] : item
+    ));
+  }
+  const bodyRefs = body.criteriaRefs;
+  const redactedRefs = redacted.criteriaRefs;
+  if (Array.isArray(bodyRefs) && Array.isArray(redactedRefs)) {
+    next.criteriaRefs = bodyRefs.map((raw, index) => {
+      const red = redactedRefs[index];
+      if (!raw || typeof raw !== "object" || Array.isArray(raw) || !red || typeof red !== "object" || Array.isArray(red)) return raw;
+      const ref = raw as Record<string, unknown>;
+      const redactedRef = red as Record<string, unknown>;
+      return typeof ref.note === "string" && typeof redactedRef.note === "string"
+        ? { ...ref, note: redactedRef.note }
+        : raw;
+    });
+  }
+  return next;
+}
+
+export function insertEvidence(store: FolioStore, task: TaskRow, actorName: string, stageRunId: string | null, rawBody: Record<string, unknown>, knownSecrets: readonly string[]): TaskEvidenceDto {
   const run = stageRunId ? store.runs.getStageRun(stageRunId) : null;
   if (stageRunId && (!run || run.task_id !== task.id)) bad("stageRunId");
-  const safe = (value: string, max: number) => redactSensitiveText(value, knownSecrets).slice(0, max);
+  const body = redactEvidenceInput(store, run, rawBody);
+  const safeSecrets = run?.driver_type === "webhook" ? [] : knownSecrets;
+  const safe = (value: string, max: number) => redactSensitiveText(value, safeSecrets).slice(0, max);
+  const safeActorName = run?.driver_type === "webhook" ? redactWebhookRunWrite(store, run, actorName) : safe(actorName, 160);
   const kind = enumValue(body.kind, "kind", EVIDENCE_KINDS);
   const status = enumValue(body.status === undefined ? "info" : body.status, "status", EVIDENCE_STATUSES);
   const criteria = parseAcceptanceChecklist(task.acceptance_criteria);
@@ -160,7 +214,7 @@ export function insertEvidence(store: FolioStore, task: TaskRow, actorName: stri
   const row: EvidenceRow = {
     id: newId("evd"), task_id: task.id, task_stage_id: run?.task_stage_id ?? null, stage_run_id: stageRunId,
     stage_name: run ? store.workflow.getTaskStage(run.task_stage_id)?.name ?? null : null, run_attempt: run?.attempt ?? null,
-    actor_type: "agent", actor_name: safe(actorName, 160), kind, status, payload_json: JSON.stringify(payload), created_at: new Date().toISOString(),
+    actor_type: "agent", actor_name: safeActorName.slice(0, 160), kind, status, payload_json: JSON.stringify(payload), created_at: new Date().toISOString(),
   };
   const links = criteriaRefs.map((ref) => ref.itemKey);
   store.collaboration.insertEvidenceRow(row, links);

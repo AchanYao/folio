@@ -1,4 +1,6 @@
 import type { StageRunRow } from "../../store/stage-runs.js";
+import type { ExecutionDriverRegistry } from "../ports/execution-driver.js";
+import type { WebhookBoundConfig } from "../ports/webhook-execution.js";
 import type { WorkflowActor } from "./rules.js";
 import type { AgentReuseFlow } from "./agent-reuse.js";
 import type { Closure } from "./closure.js";
@@ -64,4 +66,17 @@ export type WorkflowFlows = {
   closure: Closure;
   taskDispatch: TaskDispatchFlow;
   timers: Timers;
+};
+
+export type WorkflowEngineOptions = {
+  now?: () => Date;
+  timerPollMs?: number;
+  connectionGraceMs?: number;
+  directoryRetryMs?: number;
+  missingStartRetries?: number;
+  createConfirmDelaysMs?: number[];
+  demo?: boolean;
+  onPaseoReconnect?: () => void;
+  drivers: ExecutionDriverRegistry;
+  readWebhookConfig: (connectionId: string) => WebhookBoundConfig | null;
 };

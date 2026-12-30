@@ -228,7 +228,7 @@ export class SessionWatchService {
 
     // Pre-capture cancel slots across all candidate connections for this agent/task.
     const preCancelByTarget = new Map<string, CancelSlotSnapshot>();
-    const knownConns = this.store.connections.listConnections();
+    const knownConns = this.store.connections.listPaseoConnections();
     for (const c of knownConns) {
       const sid = this.bridge.liveServerId(c.id)?.trim() || c.server_id?.trim() || "";
       if (!sid) continue;
@@ -567,7 +567,7 @@ export class SessionWatchService {
             });
           }
         } else {
-          const allConns = this.store.connections.listConnections()
+          const allConns = this.store.connections.listPaseoConnections()
             .map((c) => ({ conn: c, sid: this.bridge.liveServerId(c.id)?.trim() || c.server_id?.trim() || "" }));
           const hasUnknownServerId = allConns.some((item) => !item.sid);
           const knownConns = allConns.filter((item) => Boolean(item.sid));

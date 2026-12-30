@@ -1,6 +1,14 @@
 import { messageCatalog } from "@/lib/message-entry";
 
 export const detailMessages = messageCatalog({
+  webhookDispatchAccepted: ["已派发", "Dispatched"],
+  webhookDispatchFailed: ["派发失败", "Dispatch failed"],
+  webhookDispatchNotConfirmed: ["未确认派发", "Dispatch unconfirmed"],
+  webhookDispatchPending: ["等待派发", "Waiting to dispatch"],
+  webhookDispatchUnknown: ["待核查", "Needs verification"],
+  webhookDispatchStartingHelp: ["正在向 Webhook 目标派发。", "Sending the execution request to the Webhook target."],
+  webhookDispatchRunningHelp: ["等待外部执行体回调；回调后即可继续流程。", "Waiting for the external worker to call back before the workflow can advance."],
+  webhookDispatchUnknownHelp: ["派发结果未知。Folio 不会自动重发，原轮次仍可接收回调。", "Receipt is uncertain. Folio will not resend; this attempt can still receive a callback."],
   acceptanceChecklist: ["逐条验收核对清单", "Acceptance checklist"],
   acceptanceProgress: ["{0} / {1} 已核对", "{0} / {1} checked"],
   acceptanceUnchecked: ["还有 {0} 条验收标准未核对。", "{0} acceptance items remain unchecked.", "{0} acceptance item remains unchecked."],
@@ -181,6 +189,7 @@ export const detailMessages = messageCatalog({
   commentNotifyMismatch: ["「{0}」· 未发送：Agent 归属不一致。", "{0} · Not sent: the Agent doesn’t match this task."],
   commentNotifyClosedTask: ["「{0}」· 未发送：任务已关闭。", "{0} · Not sent: the task was closed."],
   commentNotifyTargetChanged: ["「{0}」· 未发送：查证期间目标已变化。", "{0} · Not sent: the target changed during verification."],
+  commentNotifyDriverUnsupported: ["「{0}」· 未发送：执行驱动不支持对话。", "{0} · Not sent: this execution driver does not support chat."],
   commentNotifyResumePending: ["「{0}」· 未发送：当前阶段正在等待或核查恢复指令。", "{0} · Not sent: the stage has a pending or unverified resume."],
   commentSaved: ["评论已保存", "Comment saved"],
   comment: ["评论", "Comment"],

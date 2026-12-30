@@ -12,6 +12,10 @@ import { attachInboxReconciler, seedInboxNotificationLedgerIfNeeded } from "./do
 import { OutboundWebhookDispatcher } from "./domain/outbound-webhooks.js";
 import { SessionWatchService } from "./domain/session-watches.js";
 import type { OutboundWebhookLookup, OutboundWebhookSender } from "./outbound-webhook-sender.js";
+import { WebhookDriverConfigs } from "./drivers/webhook-config.js";
+import { InMemoryExecutionDriverRegistry } from "./drivers/registry.js";
+import { paseoDriver } from "./drivers/paseo-driver.js";
+import { webhookDriver } from "./drivers/webhook-driver.js";
 import { PaseoBridge } from "./paseo/bridge.js";
 import type { DeskSession, OpenConfig } from "./paseo/official.js";
 import { openLiveSession } from "./paseo/official.js";
@@ -36,6 +40,7 @@ export type OpenedFolio = {
   outboundWebhooks: OutboundWebhookDispatcher;
   sessionWatches: SessionWatchService;
   secrets: ConnectionSecrets;
+  webhookDrivers: WebhookDriverConfigs;
   observability: Observability;
   dataDir: string;
   demo: boolean;
@@ -137,13 +142,6 @@ export function openFolio(
     observability.setStageRuns(counts);
   });
   const agentBaseUrl = config.agentBaseUrl;
-  const engine = new WorkflowEngine(store, bridge, agentBaseUrl, extras?.waitTimeoutMs, {
-    now: extras?.now,
-    timerPollMs: extras?.timerPollMs,
-    createConfirmDelaysMs: extras?.createConfirmDelaysMs,
-    demo,
-    onPaseoReconnect: () => observability.paseoReconnected(),
-  });
   if (demo) seedDemoIfEmpty(store);
   store.tasks.ensureDefaultProject();
   const workspaceLabelSync = new WorkspaceLabelSync(store, bridge, {
@@ -161,16 +159,28 @@ export function openFolio(
     selfPorts.push(extras.listenPort);
   }
   if (metricsConfig.enabled && metricsConfig.ok && !selfPorts.includes(metricsConfig.port)) selfPorts.push(metricsConfig.port);
+  const webhookPolicy = { allowedOrigins: config.webhookAllowedOrigins, selfPorts, selfAgentBaseUrl: agentBaseUrl,
+    selfAllowedHosts: Object.keys(config.allowedHosts) };
+  const webhookDrivers = new WebhookDriverConfigs(store, secrets, webhookPolicy);
+  webhookDrivers.collect();
+  store.setWebhookRunSecrets((dispatchJson) => webhookDrivers.runSecrets(dispatchJson));
+  const stopWebhookCollection = store.onTaskChange(() => { if (webhookDrivers.needsCollectionOnRunChange) webhookDrivers.collect(); });
+  const drivers = new InMemoryExecutionDriverRegistry([
+    paseoDriver({ isTargetReady: (id) => bridge.sampleWorkflowConnection(id).ready, testConnection: (id) => bridge.test(id) }),
+    webhookDriver(store, webhookDrivers, demo, { policy: webhookPolicy, lookup: extras?.outboundWebhookLookup, timeoutMs: extras?.outboundWebhookTimeoutMs }),
+  ]);
+  store.validateExecutionEnvironment = (type, env) => drivers.require(type).validateStageEnvironment(env);
+  const engine = new WorkflowEngine(store, bridge, agentBaseUrl, extras?.waitTimeoutMs, {
+    drivers,
+    readWebhookConfig: (id) => webhookDrivers.read(id),
+    now: extras?.now, timerPollMs: extras?.timerPollMs, createConfirmDelaysMs: extras?.createConfirmDelaysMs, demo,
+    onPaseoReconnect: () => observability.paseoReconnected(),
+  });
   const outboundWebhooks = new OutboundWebhookDispatcher({
     store,
     secrets,
     demo,
-    policy: {
-      allowedOrigins: config.webhookAllowedOrigins,
-      selfPorts,
-      selfAgentBaseUrl: agentBaseUrl,
-      selfAllowedHosts: Object.keys(config.allowedHosts),
-    },
+    policy: webhookPolicy,
     knownSecrets: () => bridge.knownSecrets(),
     sender: extras?.outboundWebhookSender,
     lookup: extras?.outboundWebhookLookup,
@@ -199,6 +209,7 @@ export function openFolio(
     store,
     bridge,
     secrets,
+    webhookDrivers,
     demo,
     dataDirName: path.basename(dataDir),
     appVersion,
@@ -238,6 +249,7 @@ export function openFolio(
     outboundWebhooks,
     sessionWatches,
     secrets,
+    webhookDrivers,
     observability,
     dataDir,
     demo,
@@ -252,6 +264,7 @@ export function openFolio(
       await workspaceLabelSync.close();
       stopPendingAttachmentDeleteDrain(storage);
       await bridge.shutdown();
+      stopWebhookCollection();
       store.optimizeStatistics("shutdown");
       observability.close();
       store.close();

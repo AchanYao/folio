@@ -8,7 +8,7 @@ import { hashToken } from "../server/crypto.js";
 import { FolioStore } from "../server/store/index.js";
 import type { OpenedFolio } from "../server/open.js";
 import { openFolio } from "../server/open.js";
-import { WorkflowEngine } from "../server/domain/workflow/engine.js";
+import { createPaseoTestEngine } from "./execution-engine-fixture.js";
 import { PaseoBridge } from "../server/paseo/bridge.js";
 import type { OpenConfig } from "../server/paseo/official.js";
 import { tools as cliTools } from "../cli/mcp-tools.js";
@@ -440,7 +440,7 @@ describe("inject folio mcp", () => {
     await desk.engine.close();
 
     session.failCreate = null;
-    const engine = new WorkflowEngine(desk.store, desk.bridge, "http://folio.test", 30, { timerPollMs: 0 });
+    const engine = createPaseoTestEngine(desk.store, desk.bridge, "http://folio.test", 30, { timerPollMs: 0 });
     try {
       await engine.start();
       await until(() => desk.store.runs.getStageRun(runId)?.status === "running" && desk.store.runs.getStageRun(runId)?.candidate_index === 1);
@@ -1113,7 +1113,7 @@ describe("inject folio mcp", () => {
     rebuildA.holdWaits = true;
     rebuildB.holdWaits = true;
     const bridge = new PaseoBridge(desk.store, desk.secrets, (config) => (config.url.includes("6768") ? rebuildB : rebuildA));
-    const engine = new WorkflowEngine(desk.store, bridge, "http://folio.test", 30, { timerPollMs: 0 });
+    const engine = createPaseoTestEngine(desk.store, bridge, "http://folio.test", 30, { timerPollMs: 0 });
     try {
       await bridge.watch(connectionA);
       await bridge.watch(connectionB);

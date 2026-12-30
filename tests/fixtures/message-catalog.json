@@ -898,6 +898,10 @@
     "「{0}」· 未发送：Agent 归属不一致。",
     "{0} · Not sent: the Agent doesn’t match this task."
   ],
+  "commentNotifyDriverUnsupported": [
+    "「{0}」· 未发送：执行驱动不支持对话。",
+    "{0} · Not sent: this execution driver does not support chat."
+  ],
   "commentNotifyMissing": [
     "「{0}」· 未发送：Agent 不存在。",
     "{0} · Not sent: the Agent no longer exists."
@@ -2333,6 +2337,10 @@
   "evidenceWarn": [
     "有风险",
     "Warning"
+  ],
+  "executionDriver": [
+    "执行驱动",
+    "Execution driver"
   ],
   "executionMode": [
     "执行方式",
@@ -9944,6 +9952,10 @@
     "还没有模板。可以生成标准研发流程，或从空白新建。",
     "No templates yet. Generate the standard development workflow, or start from a blank template."
   ],
+  "templateExecutionTarget": [
+    "覆写执行目标",
+    "Override the execution target"
+  ],
   "templateExport": [
     "导出模板",
     "Export template"
@@ -11337,6 +11349,94 @@
   "waitingOnTotal": [
     "等 {0} 项",
     "{0} dependencies"
+  ],
+  "webhookDispatchAccepted": [
+    "已派发",
+    "Dispatched"
+  ],
+  "webhookDispatchFailed": [
+    "派发失败",
+    "Dispatch failed"
+  ],
+  "webhookDispatchNotConfirmed": [
+    "未确认派发",
+    "Dispatch unconfirmed"
+  ],
+  "webhookDispatchPending": [
+    "等待派发",
+    "Waiting to dispatch"
+  ],
+  "webhookDispatchRunningHelp": [
+    "等待外部执行体回调；回调后即可继续流程。",
+    "Waiting for the external worker to call back before the workflow can advance."
+  ],
+  "webhookDispatchStartingHelp": [
+    "正在向 Webhook 目标派发。",
+    "Sending the execution request to the Webhook target."
+  ],
+  "webhookDispatchUnknown": [
+    "待核查",
+    "Needs verification"
+  ],
+  "webhookDispatchUnknownHelp": [
+    "派发结果未知。Folio 不会自动重发，原轮次仍可接收回调。",
+    "Receipt is uncertain. Folio will not resend; this attempt can still receive a callback."
+  ],
+  "webhookTargetAdvanced": [
+    "请求头与载荷模板",
+    "Headers and payload template"
+  ],
+  "webhookTargetCapabilities": [
+    "签名派发，等待回调。不支持交互对话、工作区或宿主机调度。",
+    "Signs and sends requests, then waits for callbacks. No interactive chat, workspace, or host schedules."
+  ],
+  "webhookTargetDelete": [
+    "删除「{0}」？",
+    "Delete {0}?"
+  ],
+  "webhookTargetEdit": [
+    "编辑 Webhook 目标",
+    "Edit Webhook target"
+  ],
+  "webhookTargetHeaders": [
+    "自定义请求头（JSON）",
+    "Custom headers (JSON)"
+  ],
+  "webhookTargetHeadersHint": [
+    "留空保留现有值，输入 {} 清空。",
+    "Leave blank to keep the current values, or enter {} to clear them."
+  ],
+  "webhookTargetInvalidJson": [
+    "请求头和载荷模板必须是 JSON 对象。",
+    "Headers and the payload template must be JSON objects."
+  ],
+  "webhookTargetRotate": [
+    "轮换签名密钥",
+    "Rotate signing secret"
+  ],
+  "webhookTargetTemplate": [
+    "载荷模板（可选 JSON）",
+    "Payload template (optional JSON)"
+  ],
+  "webhookTargetTemplateHint": [
+    "使用 JSON 对象；只替换字符串中的允许变量。",
+    "Use a JSON object. Only supported variables in strings are replaced."
+  ],
+  "webhookTargetTestFailed": [
+    "测试请求未获确认",
+    "Test request was not confirmed"
+  ],
+  "webhookTargetTestOk": [
+    "测试请求已受理",
+    "Test request accepted"
+  ],
+  "webhookTargetUrl": [
+    "Webhook URL",
+    "Webhook URL"
+  ],
+  "webhookTemplateModelHint": [
+    "Webhook 无需配置模型、工作目录或 Worktree。",
+    "Webhook does not require a model, working directory, or worktree."
   ],
   "wholeNumberInRange": [
     "请输入 {0} 到 {1} 之间的整数。",

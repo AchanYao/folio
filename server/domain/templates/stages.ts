@@ -17,6 +17,26 @@ import { parseStageResourceFields, rejectRetiredResourceFields } from "../resour
 
 const MAX_MODEL_CANDIDATES = 16;
 
+// Setup retains the submitted stage projection. A key from another input
+// shape (for example a review brief's "options") is not a stage field.
+const SETUP_STAGE_KEYS: Record<string, true> = {
+  position: true, name: true, kind: true, promptTemplate: true, connectionId: true, cwd: true,
+  provider: true, modeId: true, thinkingOptionId: true, modelCandidates: true, isolateWorkspace: true,
+  delaySeconds: true, waitUntil: true, waitUntilTime: true, waitTimezone: true, autoAdvance: true, defaultRejectPosition: true,
+  allowAgentEditTask: true, allowAgentSpawnTasks: true, allowAgentEditFutureStages: true, allowAgentSubmitSetupProposal: true,
+  allowAgentDispatch: true, hostWeight: true, resourceClaims: true, roleId: true, sharedPromptId: true,
+  timeoutSeconds: true, timeoutEscalation: true,
+};
+
+export function setupProposalProtocolKey(container: string, key: string): boolean | undefined {
+  switch (container) {
+    case "stages": return Object.hasOwn(SETUP_STAGE_KEYS, key);
+    case "modelCandidates": return key === "provider" || key === "modeId" || key === "thinkingOptionId";
+    case "resourceClaims": return key === "poolId" || key === "cost";
+    default: return Object.hasOwn(SETUP_STAGE_KEYS, container) ? false : undefined;
+  }
+}
+
 export function shareParseDeps(): ShareParseDeps {
   return {
     acceptStages: (stages) => { parseStages(stages); },
@@ -109,7 +129,7 @@ export function parseStages(
       throw httpError(400, "bad_field", "stage_config.reject_target_earlier");
     }
   }
-  assertWorkspaceIsolation(stages);
+  assertWorkspaceIsolation(stages, opts.store);
   if (opts.forbidSetupSubmitKey) {
     if (stages.some((stage) => stage.shared_prompt_id)) throw httpError(400, "bad_field", "stage_config.setup_shared_prompt_forbidden");
     if (stages.some((stage) => stage.allow_agent_submit_setup_proposal === 1)) throw httpError(400, "bad_field", opts.forbidSetupSubmitKey);
@@ -118,10 +138,13 @@ export function parseStages(
   return stages.sort((left, right) => left.position - right.position);
 }
 
-function assertWorkspaceIsolation(stages: WorkflowStageInput[]): void {
+function assertWorkspaceIsolation(stages: WorkflowStageInput[], store?: FolioStore | null): void {
   for (const stage of stages) {
     if (stage.kind === "human_only" && stage.isolate_workspace === 1) {
       throw httpError(400, "bad_isolation", "stage_config.human_isolation");
+    }
+    if (stage.isolate_workspace === 1 && stage.connection_id && store?.connections.getConnection(stage.connection_id)?.driver_type === "webhook") {
+      throw httpError(400, "bad_isolation", "connection.webhook_no_worktree");
     }
   }
   const roles = isolationRoles(stages.map((stage) => ({
@@ -140,14 +163,16 @@ function assertWorkspaceIsolation(stages: WorkflowStageInput[]): void {
 }
 
 export function parseCatalogConnectionId(store: FolioStore, value: unknown): string {
-  if (typeof value !== "string" || value.length === 0 || !store.connections.getConnection(value)) {
+  const connection = typeof value === "string" && value ? store.connections.getConnection(value) : null;
+  if (!connection) {
     throw httpError(400, "bad_catalog_connection", "stage_config.catalog_connection");
   }
-  return value;
+  if (connection.driver_type !== "paseo") throw httpError(400, "unsupported_driver_capability", "connection.unsupported_driver_capability");
+  return connection.id;
 }
 
-export function templateNeedsCatalogConnection(stages: ReadonlyArray<{ kind: string }>): boolean {
-  return stages.some((stage) => stage.kind === "agent");
+export function templateNeedsCatalogConnection(store: FolioStore, stages: ReadonlyArray<{ kind: string; connection_id: string | null }>): boolean {
+  return stages.some((stage) => stage.kind === "agent" && (!stage.connection_id || store.connections.getConnection(stage.connection_id)?.driver_type !== "webhook"));
 }
 
 function parseCandidates(value: unknown): ModelCandidate[] {

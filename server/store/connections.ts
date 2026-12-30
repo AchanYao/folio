@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import type { ModelCatalogProvider, ModelCatalogSnapshot, PaseoAgentProfileSummary } from "@shared/dto/connection.js";
+import { isExecutionDriverType, type ExecutionDriverType } from "@shared/dto/execution-driver.js";
 import { httpError } from "../errors.js";
 
 export type ConnectionRow = {
@@ -7,6 +8,8 @@ export type ConnectionRow = {
   name: string;
   url: string;
   transport: string;
+  driver_type: ExecutionDriverType;
+  driver_config_json: string;
   relay_security: string | null;
   watch_enabled: number;
   inject_folio_mcp: number;
@@ -42,17 +45,23 @@ export class ConnectionsStore {
     return this.db.prepare("SELECT * FROM connections ORDER BY sort_order ASC, created_at ASC, id ASC").all() as ConnectionRow[];
   }
 
+  listPaseoConnections(): ConnectionRow[] {
+    return this.db.prepare("SELECT * FROM connections WHERE driver_type = 'paseo' ORDER BY sort_order ASC, created_at ASC, id ASC").all() as ConnectionRow[];
+  }
+
   getConnection(id: string): ConnectionRow | null {
     return (this.db.prepare("SELECT * FROM connections WHERE id = ?").get(id) as ConnectionRow | undefined) ?? null;
   }
 
-  insertConnection(row: Omit<ConnectionRow, "sort_order"> & { sort_order?: number }): void {
+  insertConnection(row: Omit<ConnectionRow, "sort_order" | "driver_type" | "driver_config_json"> & Partial<Pick<ConnectionRow, "sort_order" | "driver_type" | "driver_config_json">>): void {
+    const driverType = row.driver_type ?? "paseo";
+    if (!isExecutionDriverType(driverType)) throw new Error("Unknown execution driver");
     const insert = () => {
       const sortOrder = row.sort_order
         ?? (this.db.prepare("SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order FROM connections").get() as { next_order: number }).next_order;
       this.db
         .prepare(
-          "INSERT INTO connections(id, name, url, transport, relay_security, watch_enabled, inject_folio_mcp, system_prompt, server_id, endpoint_generation, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          "INSERT INTO connections(id, name, url, transport, relay_security, watch_enabled, inject_folio_mcp, system_prompt, server_id, endpoint_generation, sort_order, created_at, updated_at, driver_type, driver_config_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .run(
           row.id,
@@ -68,6 +77,8 @@ export class ConnectionsStore {
           sortOrder,
           row.created_at,
           row.updated_at,
+          driverType,
+          row.driver_config_json ?? "{}",
         );
     };
     if (row.sort_order === undefined) this.db.transaction(insert).immediate();
@@ -110,6 +121,7 @@ export class ConnectionsStore {
       relay_security?: string | null;
       watch_enabled?: number;
       inject_folio_mcp?: number;
+      driver_config_json?: string;
       system_prompt?: string;
       server_id?: string | null;
       endpoint_generation?: number;
@@ -122,7 +134,7 @@ export class ConnectionsStore {
     const runUpdate = () => {
       this.db
         .prepare(
-          "UPDATE connections SET name = ?, url = ?, transport = ?, relay_security = ?, watch_enabled = ?, inject_folio_mcp = ?, system_prompt = ?, server_id = ?, endpoint_generation = ?, updated_at = ? WHERE id = ?",
+          "UPDATE connections SET name = ?, url = ?, transport = ?, relay_security = ?, watch_enabled = ?, inject_folio_mcp = ?, system_prompt = ?, server_id = ?, endpoint_generation = ?, updated_at = ?, driver_config_json = ? WHERE id = ?",
         )
         .run(
           patch.name ?? current.name,
@@ -135,6 +147,7 @@ export class ConnectionsStore {
           patch.server_id === undefined ? current.server_id : patch.server_id,
           nextGeneration,
           patch.updated_at,
+          patch.driver_config_json ?? current.driver_config_json,
           id,
         );
     };

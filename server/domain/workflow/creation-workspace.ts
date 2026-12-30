@@ -224,7 +224,7 @@ export class CreationWorkspace {
   private isolationRolesFor(task: TaskRow, project: ProjectRow | null) {
     return isolationRoles(this.deps.store.workflow.listTaskStages(task.id).map((item) => ({
       position: item.position,
-      kind: item.kind,
+      kind: this.deps.store.connections.getConnection(item.connection_id ?? project?.default_connection_id ?? "")?.driver_type === "webhook" ? "human_only" : item.kind,
       isolateWorkspace: item.isolate_workspace === 1,
       groupKey: isolationGroupKey(item.connection_id ?? project?.default_connection_id ?? null, item.cwd || project?.default_cwd || null),
     })));
