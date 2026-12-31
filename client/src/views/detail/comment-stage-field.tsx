@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
-import type { ClipboardEvent, CSSProperties, ReactNode, Ref } from "react";
+import type { ClipboardEvent, CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode, Ref, RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { CommentMention } from "@shared/dto/collaboration";
 import type { TaskStageDto } from "@shared/dto/workflow";
@@ -42,7 +42,7 @@ function MentionOverlay({ body, mentions, viewportRef }: { body: string; mention
   return <div ref={viewportRef} className="comment-mention-overlay" aria-hidden="true">{parts}</div>;
 }
 
-export function CommentStageField({ body, mentions, options, onChange, focusTick, label, placeholder, onPaste, docked = false, preventScroll = false, onMentionMenuOpen }: {
+export function CommentStageField({ body, mentions, options, onChange, focusTick, label, placeholder, onPaste, docked = false, preventScroll = false, onMentionMenuOpen, externalTextareaRef, onCaretChange, onExtraKeyDown }: {
   body: string;
   mentions: CommentMention[];
   options: Stage[];
@@ -54,6 +54,9 @@ export function CommentStageField({ body, mentions, options, onChange, focusTick
   docked?: boolean;
   preventScroll?: boolean;
   onMentionMenuOpen?: () => void;
+  externalTextareaRef?: RefObject<HTMLTextAreaElement | null>;
+  onCaretChange?: (value: string, caret: number) => void;
+  onExtraKeyDown?: (event: ReactKeyboardEvent<HTMLTextAreaElement>) => boolean;
 }) {
   const t = useTranslator();
   const menuId = useId();
@@ -345,7 +348,7 @@ export function CommentStageField({ body, mentions, options, onChange, focusTick
       <Field label={label ?? t("comment")} hint={docked ? undefined : (options.length ? t("commentStageHint") : t("commentShortcutHint"))}>
         <div className="comment-editor">
           <MentionOverlay body={body} mentions={mentions} viewportRef={overlay} />
-          <textarea ref={input} value={body} placeholder={placeholder ?? t("writeToPeopleInLater")}
+          <textarea ref={(el) => { input.current = el; if (externalTextareaRef) externalTextareaRef.current = el; }} value={body} placeholder={placeholder ?? t("writeToPeopleInLater")}
             aria-controls={active ? menuId : undefined} aria-activedescendant={activeId} aria-autocomplete={options.length ? "list" : undefined}
             onScroll={syncOverlay}
             onPaste={onPaste}
@@ -372,18 +375,25 @@ export function CommentStageField({ body, mentions, options, onChange, focusTick
                 : nativeEdit(body, value, selectionStart);
               const { nextBody, caret } = replaceRange(start, end, text);
               if (!(event.nativeEvent as InputEvent).isComposing) {
-                if (nextBody === value) updateToken(value, selectionStart, selectionEnd);
-                else updateToken(nextBody, caret, caret);
+                if (nextBody === value) {
+                  updateToken(value, selectionStart, selectionEnd);
+                  onCaretChange?.(value, selectionStart);
+                } else {
+                  updateToken(nextBody, caret, caret);
+                  onCaretChange?.(nextBody, caret);
+                }
               }
             }}
             onCompositionEnd={(event) => {
               const { value, selectionStart, selectionEnd } = event.currentTarget;
               updateToken(value, selectionStart, selectionEnd);
+              onCaretChange?.(value, selectionStart);
             }}
             onClick={() => setToken(null)}
             onKeyDown={(event) => {
               // Safari can report a composing Enter as keyCode 229 without isComposing.
               if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+              if (onExtraKeyDown?.(event)) return;
               const textarea = event.currentTarget;
               const { selectionStart, selectionEnd } = textarea;
               const isSubmitShortcut = event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;

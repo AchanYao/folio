@@ -29,6 +29,7 @@ import {
   ScheduleRunOnceRequestSchema,
   ScheduleUpdateRequestSchema,
 } from "@getpaseo/protocol/schedule/rpc-schemas";
+import { getDaemonAccess, type DaemonControlAccess } from "../server/paseo/daemon-registry.js";
 import { finishFromWait, openLiveSession, type DeskSession } from "../server/paseo/official.js";
 import { readHumanPermissionResponder } from "../server/paseo/human-permission-transport.js";
 import { mergePreservedAgentMetadata, normalizeAgent } from "../server/paseo/normalize.js";
@@ -933,6 +934,62 @@ describe("locked Paseo SDK wire contract", () => {
       expect(request).toMatchObject({ workspaceId: "ws_contract", title: "Synced Task Title" });
 
       await expect(session.setWorkspaceTitle("ws_missing", "Ghost Title")).resolves.toEqual({ found: false, title: null });
+    } finally {
+      await session.close();
+      await daemon.close();
+    }
+  });
+
+  it("registers a complete DaemonControlAccess implementation on OfficialSession (A7)", async () => {
+    const daemon = await host(true);
+    const session = open(daemon.url);
+    try {
+      const access = getDaemonAccess(session);
+      expect(access).not.toBeNull();
+      const expectedMethods: Array<keyof DaemonControlAccess> = [
+        "getServerInfoFeatures",
+        "fetchWorkspaces",
+        "findWorkspace",
+        "createWorkspace",
+        "setWorkspaceTitle",
+        "inspectWorkspaceArchive",
+        "archiveWorkspace",
+        "undoWorkspaceArchive",
+        "inspectWorkspaceRecovery",
+        "restoreWorkspace",
+        "getDirectorySuggestions",
+        "getBranchSuggestions",
+        "fetchAgent",
+        "createAgent",
+        "unarchiveAgent",
+        "refreshAgent",
+        "sendMessage",
+        "cancelAgent",
+        "listAgentQueue",
+        "withdrawAgentQueueItem",
+        "promoteAgentQueueItem",
+        "applyAgentConfig",
+        "setAgentModel",
+        "setAgentMode",
+        "setAgentThinkingOption",
+        "switchAgentProvider",
+        "listCommands",
+        "uploadFile",
+        "buildAgentForkContext",
+        "rewindAgent",
+        "listProviderSubagents",
+        "fetchProviderSubagentTimeline",
+        "fetchAgentTimeline",
+      ];
+      for (const method of expectedMethods) {
+        expect(typeof access?.[method], `DaemonControlAccess.${method}`).toBe("function");
+      }
+      await session.connect();
+      const features = access!.getServerInfoFeatures();
+      expect(features).toMatchObject({
+        agentConfigApply: true,
+        providerSwitching: false,
+      });
     } finally {
       await session.close();
       await daemon.close();

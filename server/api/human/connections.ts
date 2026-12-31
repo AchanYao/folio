@@ -18,22 +18,11 @@ import { reconcileInboxNotificationTasks } from "../../domain/inbox-reconcile.js
 import { handleConnectionDeletedInTx } from "../../domain/resource-pools/settings.js";
 import { ownerHashKey } from "../../site-passphrase.js";
 import { booleanOrUndefined, parseBooleanQuery, readBody, requireHuman, requireStrictHumanSession, type AppEnv, type FolioAppOptions } from "./context.js";
+import { requireConnection, requirePaseoConnection } from "./connection-guards.js";
 
 type ConnectionOptions = Pick<FolioAppOptions, "bridge" | "store" | "engine" | "paseoWebBaseUrl" | "secrets" | "webhookDrivers" | "demo"> & {
   onConnectionInvalidated?: (connectionId: string) => void;
 };
-
-function requireConnection(store: FolioStore, id: string) {
-  const row = store.connections.getConnection(id);
-  if (!row) throw httpError(404, "not_found", "connection.not_found");
-  return row;
-}
-
-function requirePaseoConnection(store: FolioStore, id: string) {
-  const row = requireConnection(store, id);
-  if (row.driver_type !== "paseo") throw httpError(400, "unsupported_driver_capability", "connection.unsupported_driver_capability");
-  return row;
-}
 
 function buildConnectionFleetSummary(agents: readonly AgentViewDto[]): ConnectionFleetSummaryDto {
   const forest = buildFleetForest(agents, { scope: "active" });

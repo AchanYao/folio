@@ -1,9 +1,12 @@
-import type { ChatBinding, ChatCursor, ChatEntry, ChatFrame, ChatPage, ChatRetirement } from "@shared/dto/stage-chat.js";
+import type { ChatBinding, ChatCursor, ChatEntry, ChatEntryImageDto, ChatFrame, ChatPage, ChatRetirement } from "@shared/dto/stage-chat.js";
 
 export type TimelineItem = {
   type?: unknown;
   text?: unknown;
   clientMessageId?: unknown;
+  messageId?: unknown;
+  attachments?: unknown;
+  images?: unknown;
   message?: unknown;
   name?: unknown;
   detail?: unknown;
@@ -154,17 +157,50 @@ function toolSummary(item: TimelineItem): { name: string; summary: string } {
   return { name, summary };
 }
 
-function projectItem(item: TimelineItem, redact: (value: string) => string): { kind: ChatEntry["kind"]; text: string; clientMessageId?: string } {
+function projectSafeImages(item: TimelineItem, redact: (value: string) => string): ChatEntryImageDto[] | undefined {
+  const out: ChatEntryImageDto[] = [];
+  const attachments = Array.isArray(item.attachments) ? item.attachments : [];
+  for (const att of attachments) {
+    if (!att || typeof att !== "object" || Array.isArray(att)) continue;
+    const rec = att as Record<string, unknown>;
+    if (rec.type !== "uploaded_file") continue;
+    const id = nonEmptyString(rec.id);
+    const fileName = nonEmptyString(rec.fileName);
+    const mimeType = nonEmptyString(rec.mimeType);
+    const size = nonNegativeInt(rec.size);
+    if (!id || !fileName || !mimeType || size === null) continue;
+    const isImage = rec.role === "image" || mimeType.toLowerCase().startsWith("image/");
+    if (!isImage) continue;
+    out.push({ id, fileName: redact(fileName), mimeType, size });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function projectItem(
+  item: TimelineItem,
+  redact: (value: string) => string,
+): { kind: ChatEntry["kind"]; text: string; clientMessageId?: string; messageId?: string; images?: ChatEntryImageDto[] } {
   const type = nonEmptyString(item.type) ?? "";
   if (type === "user_message") {
     const clientMessageId = nonEmptyString(item.clientMessageId);
+    const messageId = nonEmptyString(item.messageId);
+    const images = projectSafeImages(item, redact);
     return {
       kind: "user",
       text: redact(typeof item.text === "string" ? item.text : ""),
       ...(clientMessageId ? { clientMessageId } : {}),
+      ...(messageId ? { messageId } : {}),
+      ...(images ? { images } : {}),
     };
   }
-  if (type === "assistant_message") return { kind: "assistant", text: redact(typeof item.text === "string" ? item.text : "") };
+  if (type === "assistant_message") {
+    const messageId = nonEmptyString(item.messageId);
+    return {
+      kind: "assistant",
+      text: redact(typeof item.text === "string" ? item.text : ""),
+      ...(messageId ? { messageId } : {}),
+    };
+  }
   if (type === "reasoning") return { kind: "reasoning", text: redact(typeof item.text === "string" ? item.text : "") };
   if (type === "tool_call") {
     const { name, summary } = toolSummary(item);
@@ -224,6 +260,8 @@ export function projectChatEntry(entry: RawTimelineEntry, redact: (value: string
     text: projected.text,
     timestamp,
     ...(projected.clientMessageId ? { clientMessageId: projected.clientMessageId } : {}),
+    ...(projected.messageId ? { messageId: projected.messageId } : {}),
+    ...(projected.images ? { images: projected.images } : {}),
   };
 }
 
@@ -289,6 +327,8 @@ export function projectLiveEntry(raw: RawTimelineEvent, seq: number, redact: (va
     text: projected.text,
     timestamp,
     ...(projected.clientMessageId ? { clientMessageId: projected.clientMessageId } : {}),
+    ...(projected.messageId ? { messageId: projected.messageId } : {}),
+    ...(projected.images ? { images: projected.images } : {}),
   };
 }
 

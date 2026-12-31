@@ -25,7 +25,7 @@ import { isFreeSessionSettings } from "@/lib/free-session-settings";
 import { errorText } from "@/lib/labels";
 import { message, type DisplayText } from "@/lib/messages";
 import { LanguageProvider, useTranslator } from "@/lib/language";
-import { isSharePath, templatesTabFromSearch, type View } from "@/lib/page-route";
+import { isSharePath, templatesTabFromSearch, workspaceAgentFromSearch, type View } from "@/lib/page-route";
 import { PromptTemplates } from "@/features/prompt-templates/prompt-templates";
 import { notifyStageTimeouts } from "@/lib/notifications";
 import { useFirstRunGuide } from "@/lib/onboarding";
@@ -45,6 +45,7 @@ import { Roles } from "./views/roles";
 import { Schedules } from "./views/schedules";
 import { Settings } from "./views/settings";
 import { Templates } from "./views/templates";
+import { WorkspaceSheetView } from "./views/workspace/workspace-sheet";
 
 export function App() {
   return <LanguageProvider><ThemeProvider><AppRoot /></ThemeProvider></LanguageProvider>;
@@ -85,7 +86,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
   const closeSearchRef = useRef<() => void>(() => {});
   const finishOpenTaskRef = useRef<(id: string, trigger?: HTMLElement | null, options?: { keepReview?: boolean; pushState?: "board-review" }) => void>(() => {});
   const route = usePageRoute(contentRef);
-  const { view, taskId, locationSearch, shareLanding, navigate, writeInboxUrl, writeBoardTaskUrl, writeEventsTabUrl, writeTemplatesTabUrl } = route;
+  const { view, taskId, workspace, locationSearch, shareLanding, navigate, navigateWorkspace, writeInboxUrl, writeBoardTaskUrl, writeEventsTabUrl, writeTemplatesTabUrl } = route;
   const [revision, setRevision] = useState(0);
   const [showFreeSessions, setShowFreeSessions] = useState(false);
   const [dispatchEnabled, setDispatchEnabled] = useState(true);
@@ -513,6 +514,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           onOpenDispatchSettings={() => go("settings", "#settings-dispatch")}
           onOpenTasks={board.showOnBoard}
           onOpenCreateTask={(projectId) => { setCreateProjectId(projectId ?? ""); setCreating("task"); }}
+          onOpenWorkspace={(cid, wid, aid) => navigateWorkspace(cid, wid, aid ?? null, "push")}
           onNewProject={() => setCreating("project")}
           onProjectDeleted={(id) => { if (board.projectId === id) board.setProjectId(""); }}
           onChanged={() => setRevision((value) => value + 1)}
@@ -554,6 +556,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           onClose={boardReview.active ? boardReview.closeQueue : board.closeTask}
           onOpenTask={board.openTask}
           onOpenAgents={() => go("agents")}
+          onOpenWorkspace={(cid, wid, aid) => navigateWorkspace(cid, wid, aid ?? null, "push")}
           authRequired={authRequired}
           reviewQueue={boardReview.bridge}
           onBindLeaveGuard={bindLeaveGuard}
@@ -605,6 +608,19 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           onRetryConnections={() => connectionResource.retry()}
           onStartTask={board.startTaskFromBoard}
           onArchiveFreeSession={archiveFreeSession}
+        />
+      ) : null}
+      {view === "workspace" && workspace ? (
+        <WorkspaceSheetView
+          key={`${workspace.connectionId}:${workspace.workspaceId}`}
+          connectionId={workspace.connectionId}
+          workspaceId={workspace.workspaceId}
+          requestedAgentId={workspaceAgentFromSearch(locationSearch)}
+          connections={connections}
+          visible={visible}
+          onBackToDeck={() => go("overview")}
+          onOpenWorkspace={navigateWorkspace}
+          onOpenTask={board.openTask}
         />
       ) : null}
       {view === "insights" ? <Insights projects={projects} revision={revision} onOpenProject={board.openProjectOnBoard} onExpired={onExpired} /> : null}

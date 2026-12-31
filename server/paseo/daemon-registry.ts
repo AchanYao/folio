@@ -1,0 +1,160 @@
+import type { AgentProvider } from "@getpaseo/protocol/agent-types";
+import type {
+  ActiveTurnBehavior,
+  AgentConfigApply,
+  AgentForkContextResponseMessage,
+  AgentProviderSwitchRequest,
+  AgentRewindResponseMessage,
+  ArchiveWorkspaceResponseMessage,
+  DirectorySuggestionsResponse,
+  FileUploadResponse,
+  ListCommandsResponse,
+  QueuedAgentMessagePayload,
+  SendAgentMessageRequest,
+  SessionOutboundMessage,
+  WorkspaceCreateRequest,
+  WorkspaceRecoveryState,
+} from "@getpaseo/protocol/messages";
+import type { HostControlFeaturesDto } from "@shared/dto/workspace-controls.js";
+import type { RawTimelinePage } from "./chat-projection.js";
+import type { RawAgentProject, RawAgentSnapshot } from "./normalize.js";
+
+export type DaemonWorkspaceEntry = Extract<SessionOutboundMessage, { type: "fetch_workspaces_response" }>["payload"]["entries"][number];
+export type DaemonWorkspaceArchiveInspectPayload = Extract<SessionOutboundMessage, { type: "workspace.archive.inspect.response" }>["payload"];
+export type DaemonWorkspaceCreatePayload = Extract<SessionOutboundMessage, { type: "workspace.create.response" }>["payload"];
+export type DaemonProviderSubagentListPayload = Extract<SessionOutboundMessage, { type: "agent.provider_subagents.list.response" }>["payload"];
+export type DaemonProviderSubagentTimelinePayload = Extract<SessionOutboundMessage, { type: "agent.provider_subagents.timeline.get.response" }>["payload"];
+
+export type DaemonUploadedFile = NonNullable<FileUploadResponse["payload"]["file"]>;
+
+export type DaemonControlAccess = {
+  getServerInfoFeatures(): HostControlFeaturesDto;
+  fetchWorkspaces(options?: {
+    filter?: { query?: string; includeBackground?: boolean };
+    page?: { limit: number; cursor?: string };
+  }): Promise<{ entries: DaemonWorkspaceEntry[]; pageInfo: { hasMore: boolean; nextCursor: string | null } }>;
+  findWorkspace(workspaceId: string): Promise<DaemonWorkspaceEntry | null>;
+  createWorkspace(input: {
+    source: WorkspaceCreateRequest["source"];
+    title?: string;
+    idempotencyKey?: string;
+    agent?: {
+      provider?: AgentProvider;
+      model?: string;
+      modeId?: string;
+      thinkingOptionId?: string;
+      title?: string;
+      initialPrompt?: string;
+      attachments?: SendAgentMessageRequest["attachments"];
+    };
+  }): Promise<DaemonWorkspaceCreatePayload>;
+  setWorkspaceTitle(workspaceId: string, title: string | null): Promise<{ title: string | null }>;
+  inspectWorkspaceArchive(workspaceIds: readonly string[]): Promise<DaemonWorkspaceArchiveInspectPayload>;
+  archiveWorkspace(workspaceId: string): Promise<ArchiveWorkspaceResponseMessage["payload"]>;
+  undoWorkspaceArchive(workspaceId: string): Promise<void>;
+  inspectWorkspaceRecovery(workspaceId: string): Promise<WorkspaceRecoveryState>;
+  restoreWorkspace(workspaceId: string): Promise<void>;
+  getDirectorySuggestions(options: {
+    query: string;
+    limit?: number;
+    cwd?: string;
+    includeFiles?: boolean;
+    includeDirectories?: boolean;
+  }): Promise<DirectorySuggestionsResponse["payload"]>;
+  getBranchSuggestions(options: { cwd: string; query?: string; limit?: number }): Promise<{
+    branches: string[];
+    error: string | null;
+  }>;
+  fetchAgent(agentId: string): Promise<{ agent: RawAgentSnapshot; project: RawAgentProject | null } | null>;
+  createAgent(options: {
+    provider: AgentProvider;
+    cwd: string;
+    workspaceId?: string;
+    title?: string;
+    model?: string;
+    modeId?: string;
+    thinkingOptionId?: string;
+    initialPrompt?: string;
+    idempotencyKey?: string;
+    attachments?: SendAgentMessageRequest["attachments"];
+  }): Promise<RawAgentSnapshot>;
+  unarchiveAgent?: (agentId: string) => Promise<void>;
+  refreshAgent(agentId: string): Promise<unknown>;
+  sendMessage(
+    agentId: string,
+    text: string,
+    options: {
+      messageId: string;
+      activeTurnBehavior: "queue" | "steer";
+      attachments?: SendAgentMessageRequest["attachments"];
+    },
+  ): Promise<{ deliveryStatus?: "queued"; activeTurnBehavior?: string; messageId?: string }>;
+  cancelAgent(agentId: string): Promise<void>;
+  listAgentQueue(agentId: string): Promise<{ held: boolean; items: QueuedAgentMessagePayload[] }>;
+  withdrawAgentQueueItem(agentId: string, messageId: string): Promise<
+    | { withdrawn: true; item: QueuedAgentMessagePayload }
+    | { withdrawn: false; reason: "not_found" | "already_dispatching" }
+  >;
+  promoteAgentQueueItem(agentId: string, messageId: string, activeTurnBehavior: ActiveTurnBehavior): Promise<
+    | { promoted: true; dispatchedIds?: string[] }
+    | { promoted: false; reason: "not_found" | "already_dispatching" }
+  >;
+  applyAgentConfig(agentId: string, config: AgentConfigApply, options?: { expectedProvider?: AgentProvider }): Promise<unknown>;
+  setAgentModel(agentId: string, modelId: string | null, options?: { expectedProvider?: AgentProvider }): Promise<void>;
+  setAgentMode(agentId: string, modeId: string, options?: { expectedProvider?: AgentProvider }): Promise<unknown>;
+  setAgentThinkingOption(agentId: string, thinkingOptionId: string | null, options?: { expectedProvider?: AgentProvider }): Promise<unknown>;
+  switchAgentProvider(agentId: string, options: {
+    provider: AgentProvider;
+    model?: string | null;
+    modeId?: string | null;
+    thinkingOptionId?: string | null;
+    text: string;
+    messageId: string;
+    attachments?: AgentProviderSwitchRequest["attachments"];
+    activeTurnBehavior: "queue";
+  }): Promise<{ agent?: RawAgentSnapshot; deliveryStatus?: "queued" }>;
+  listCommands(agentId: string): Promise<ListCommandsResponse["payload"]>;
+  uploadFile(input: { fileName: string; mimeType: string; bytes: Uint8Array }): Promise<FileUploadResponse["payload"]>;
+  buildAgentForkContext(agentId: string, options?: {
+    boundaryCursor?: { epoch: string; seq: number };
+    boundaryMessageId?: string;
+  }): Promise<AgentForkContextResponseMessage["payload"]>;
+  rewindAgent(agentId: string, messageId: string, mode: "conversation" | "files" | "both"): Promise<AgentRewindResponseMessage["payload"]>;
+  listProviderSubagents(parentAgentId: string, options?: { includeArchived?: boolean }): Promise<DaemonProviderSubagentListPayload>;
+  fetchProviderSubagentTimeline(parentAgentId: string, subagentId: string, options?: {
+    direction?: "tail" | "before" | "after";
+    cursor?: { epoch: string; seq: number };
+    limit?: number;
+  }): Promise<DaemonProviderSubagentTimelinePayload>;
+  fetchAgentTimeline(agentId: string, options?: {
+    direction?: "tail" | "before" | "after";
+    cursor?: { epoch: string; seq: number };
+    limit?: number;
+    projection?: "projected" | "canonical";
+    wholeTurns?: boolean;
+  }): Promise<RawTimelinePage>;
+};
+
+const registry = new WeakMap<object, DaemonControlAccess>();
+
+export function registerDaemonAccess(session: object, access: DaemonControlAccess): void {
+  registry.set(session, access);
+}
+
+export function getDaemonAccess(session: object | null | undefined): DaemonControlAccess | null {
+  return session ? (registry.get(session) ?? null) : null;
+}
+
+export const EMPTY_HOST_CONTROL_FEATURES: HostControlFeaturesDto = {
+  unarchiveAgent: false,
+  uploadedImageAttachments: false,
+  agentConfigApply: false,
+  providerSwitching: false,
+  nonAgentMessageQueue: false,
+  timelineRewindOperations: false,
+  providerSubagents: false,
+  workspaceArchiveWarnings: false,
+  workspaceArchiveUndo: false,
+  workspaceRecovery: false,
+  agentForkContext: false,
+};

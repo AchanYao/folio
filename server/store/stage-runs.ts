@@ -9,6 +9,13 @@ import type { StageKind, StageRunStatus } from "@shared/vocab.js";
 import type * as vocab from "@shared/vocab.js";
 import type { WorkflowStore } from "./workflow.js";
 import { listStageRunListSummaries, type StageRunListSummary } from "./task-list-queries.js";
+import {
+  findActiveTaskForAgentQuery,
+  findActiveTaskForWorkspaceQuery,
+  listActiveTasksForConnectionWorkspacesQuery,
+  listOpenUnboundRunsWithCwdQuery,
+  type ActiveTaskBindingRow,
+} from "./workspace-guard-queries.js";
 
 export type StageRunRow = {
   id: string;
@@ -737,5 +744,21 @@ export class StageRunsStore {
     return this.db.prepare(`SELECT
       (SELECT COUNT(*) FROM comments WHERE task_id = ?) AS commentsTotal,
       (SELECT COUNT(*) FROM stage_runs WHERE task_id = ?) AS runsTotal`).get(taskId, taskId) as { commentsTotal: number; runsTotal: number };
+  }
+
+  findActiveTaskForWorkspace(connectionId: string, endpointGeneration: number, workspaceId: string): ActiveTaskBindingRow | null {
+    return findActiveTaskForWorkspaceQuery(this.db, connectionId, endpointGeneration, workspaceId);
+  }
+
+  listOpenUnboundRunsWithCwd(connectionId: string, endpointGeneration: number): ActiveTaskBindingRow[] {
+    return listOpenUnboundRunsWithCwdQuery(this.db, connectionId, endpointGeneration);
+  }
+
+  findActiveTaskForAgent(connectionId: string, endpointGeneration: number, agentId: string): ActiveTaskBindingRow | null {
+    return findActiveTaskForAgentQuery(this.db, connectionId, endpointGeneration, agentId);
+  }
+
+  listActiveTasksForConnectionWorkspaces(connectionId: string, endpointGeneration: number): ActiveTaskBindingRow[] {
+    return listActiveTasksForConnectionWorkspacesQuery(this.db, connectionId, endpointGeneration);
   }
 }

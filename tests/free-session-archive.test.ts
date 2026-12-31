@@ -203,7 +203,12 @@ it("reports remote failures without fabricating success and keeps Paseo listing 
   expect((await empty.json()).error.code).toBe("paseo_error");
 
   const routes = f.app.routes.filter((route) => route.path.includes("archive"));
-  expect(routes.map((route) => `${route.method} ${route.path}`)).toEqual(["POST /api/connections/:id/agents/:agentId/archive"]);
+  expect(routes.map((route) => `${route.method} ${route.path}`)).toEqual([
+    "POST /api/connections/:id/agents/:agentId/archive",
+    "POST /api/connections/:id/workspaces/:workspaceId/archive",
+    "POST /api/connections/:id/workspaces/:workspaceId/undo-archive",
+  ]);
+  expect(routes.some((route) => route.path.startsWith("/api/agent/"))).toBe(false);
 });
 
 it("requires a same-origin human session with CSRF for the archive route", async () => {

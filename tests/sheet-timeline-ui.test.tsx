@@ -497,7 +497,8 @@ describe("layer 2 sheet timeline UI", () => {
     await vi.waitFor(() => expect(container.textContent ?? "").toContain("Live opening line"), { timeout: 2000, interval: 10 });
     expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("统一时间轴");
     expect(container.querySelector('input[type="checkbox"]')).not.toBeNull();
-    expect([...container.querySelectorAll("button")].find((node) => node.textContent?.trim() === "发送")).toBeTruthy();
+    expect([...container.querySelectorAll("button")].find((node) => node.textContent?.trim() === "排队")).toBeTruthy();
+    expect(container.querySelector('button[aria-label="停止运行"]')).not.toBeNull();
     expect(requests.some((url) => url === "/api/tasks/tsk_1/runs/run_1/timeline?direction=tail&limit=32&wholeTurns=true")).toBe(true);
     // True 3-row paper structure: fixed header, single .sheet-scroll, in-flow full-width .sheet-composer-dock.
     const paperRoot = container.querySelector(".detail.sheet-paper")!;

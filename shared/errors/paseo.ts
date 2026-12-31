@@ -121,4 +121,142 @@ export const paseoErrors = {
       en: "A timeout does not mean the host did not execute. Refresh and confirm before acting again; do not retry immediately.",
     },
   },
+  "workspace.not_found": { zh: "找不到这个工作区。", en: "That workspace was not found." },
+  "workspace.host_offline": { zh: "宿主机当前离线，无法操作工作区。", en: "The host is offline and cannot operate on workspaces right now." },
+  "workspace.owned_by_active_task": {
+    zh: "该工作区正由进行中的任务「{taskTitle}」占用，请走任务关闭或完成归档流程。",
+    en: "This workspace is owned by active task \"{taskTitle}\". Close or complete the task instead of archiving directly.",
+  },
+  "workspace.archive_unsupported": {
+    zh: "当前宿主机不支持归档前安全检查，已阻止直接归档。",
+    en: "This host does not support pre-archive safety inspection, so direct archiving is blocked.",
+  },
+  "workspace.archive_inspect_failed": {
+    zh: "归档前安全检查失败，未执行归档。",
+    en: "Pre-archive safety inspection failed; the workspace was not archived.",
+  },
+  "workspace.archive_blocked": {
+    zh: "工作区存在运行中 Agent 或未提交改动，已阻止归档。",
+    en: "Archiving was blocked because the workspace has active agents or uncommitted changes.",
+  },
+  "workspace.archive_canceled": {
+    zh: "宿主机取消了本次工作区归档。",
+    en: "The host canceled archiving this workspace.",
+  },
+  "workspace.archive_failed": {
+    zh: "工作区归档失败。",
+    en: "Failed to archive the workspace.",
+  },
+  "workspace.undo_archive_unsupported": {
+    zh: "当前宿主机不支持撤销工作区归档。",
+    en: "This host does not support undoing workspace archive.",
+  },
+  "workspace.undo_archive_failed": {
+    zh: "撤销工作区归档失败。",
+    en: "Failed to undo workspace archive.",
+  },
+  "workspace.recovery_unsupported": {
+    zh: "当前宿主机不支持工作区恢复。",
+    en: "This host does not support workspace recovery.",
+  },
+  "workspace.recovery_inspect_failed": {
+    zh: "检查工作区恢复状态失败。",
+    en: "Workspace recovery inspection failed.",
+  },
+  "workspace.restore_failed": {
+    zh: "工作区恢复失败或该工作区当前不可恢复。",
+    en: "Failed to restore the workspace or recovery is unavailable.",
+  },
+  "workspace.rename_failed": {
+    zh: "重命名工作区失败。",
+    en: "Failed to rename the workspace.",
+  },
+  "workspace.create_failed": {
+    zh: "创建工作区失败。",
+    en: "Failed to create the workspace.",
+  },
+  "workspace.directory_outside": {
+    zh: "目录查询超出当前工作区范围。",
+    en: "Directory lookup escaped the workspace root.",
+  },
+  "agent_control.owned_by_task": {
+    zh: "该 Agent 正由受管任务「{taskTitle}」持有，请前往任务纸面操作。",
+    en: "This agent is managed by task \"{taskTitle}\". Open the task sheet to control it.",
+  },
+  "agent_control.archived": {
+    zh: "该 Agent 已归档，请先恢复后再操作。",
+    en: "This agent is archived. Restore it before sending or modifying it.",
+  },
+  "agent_control.restore_unsupported": {
+    zh: "宿主机未能恢复该已归档 Agent。",
+    en: "The host could not restore this archived agent.",
+  },
+  "agent_control.cross_provider_requires_message": {
+    zh: "跨 Provider 切换必须随下一条消息一同生效。",
+    en: "Switching providers requires sending a continuation message.",
+  },
+  "agent_control.provider_switch_queue_only": {
+    zh: "跨 Provider 切换仅支持排队（queue），不能中途纠偏（steer）。",
+    en: "Cross-provider switching only supports queue mode, not steer.",
+  },
+  "agent_control.provider_switch_unsupported": {
+    zh: "当前宿主机不支持跨 Provider 切换。",
+    en: "This host does not support cross-provider switching.",
+  },
+  "agent_control.config_apply_failed": {
+    zh: "应用模型配置失败。",
+    en: "Failed to apply agent configuration.",
+  },
+  "agent_control.rewind_unsupported": {
+    zh: "当前 Agent 或 Provider 不支持所选回退模式。",
+    en: "The current agent or provider does not support the requested rewind mode.",
+  },
+  "agent_control.rewind_busy": {
+    zh: "Agent 正在运行中，请先停止后再回退。",
+    en: "Stop the running agent before rewinding.",
+  },
+  "agent_control.rewind_confirm_required": {
+    zh: "涉及工作区文件回退时必须完成二次确认。",
+    en: "Rewinding workspace files requires explicit confirmation.",
+  },
+  "agent_control.rewind_failed": {
+    zh: "回退对话失败。",
+    en: "Failed to rewind the agent.",
+  },
+  "agent_control.fork_unsupported": {
+    zh: "当前宿主机不支持对话分叉。",
+    en: "This host does not support conversation forking.",
+  },
+  "agent_control.fork_failed": {
+    zh: "创建分叉会话失败。",
+    en: "Failed to fork the agent session.",
+  },
+  "agent_control.upload_unsupported": {
+    zh: "当前宿主机不支持附件上传。",
+    en: "This host does not support file attachment uploads.",
+  },
+  "agent_control.upload_busy": {
+    zh: "当前上传通道繁忙，请稍候再试。",
+    en: "Upload capacity is busy. Please try again in a moment.",
+  },
+  "agent_control.upload_receipt_invalid": {
+    zh: "附件上传凭证已过期或与当前宿主机连接不匹配，请重新上传。",
+    en: "The attachment upload receipt has expired or does not match the current host connection. Please upload again.",
+  },
+  "agent_control.upload_too_many": {
+    zh: "单条消息最多附带 10 个附件。",
+    en: "A single message can include at most 10 attachments.",
+  },
+  "agent_control.upload_failed": {
+    zh: "附件上传到宿主机失败。",
+    en: "Failed to upload the attachment to the host.",
+  },
+  "agent_control.queue_action_failed": {
+    zh: "排队消息操作失败或该消息已开始执行。",
+    en: "Queue action failed or the message is already dispatching.",
+  },
+  "agent_control.cancel_failed": {
+    zh: "停止 Agent 失败。",
+    en: "Failed to stop the agent.",
+  },
 } as const satisfies ErrorCatalog;

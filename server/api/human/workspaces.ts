@@ -1,0 +1,332 @@
+import type { Hono } from "hono";
+import type { ManagedTaskSummaryDto, WorkspaceAgentItemDto, WorkspaceDetailResponseDto } from "@shared/dto/workspace-controls.js";
+import { buildConnectionManagedIndex, canonicalDirKey, findManagedOwnerForAgent, findManagedOwnerForWorkspace } from "../../domain/workspace-guard.js";
+import { httpError } from "../../errors.js";
+import { optionalText, text } from "../../http/validate.js";
+import {
+  archiveHostWorkspaceSafely,
+  captureDaemonControl,
+  createHostWorkspace,
+  inspectHostWorkspaceRecovery,
+  listHostWorkspaces,
+  listRecentWorkspacesAcrossHosts,
+  presentWorkspaceEntry,
+  queryHostDirectories,
+  renameHostWorkspace,
+  restoreHostWorkspace,
+  undoHostWorkspaceArchive,
+} from "../../paseo/workspace-ops.js";
+import { requirePaseoConnection } from "./connection-guards.js";
+import { parseBooleanQuery, readStrictBody, requireHuman, type AppEnv, type FolioAppOptions } from "./context.js";
+
+type WorkspaceApiOptions = Pick<FolioAppOptions, "store" | "bridge" | "engine">;
+
+function parsePositiveInt(raw: string | undefined, fallback: number, min: number, max: number, label: string): number {
+  if (raw === undefined || raw.trim() === "") return fallback;
+  if (!/^\d+$/.test(raw.trim())) throw httpError(400, "bad_field", "field.wrong_type", { label });
+  const parsed = Number(raw);
+  if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) {
+    throw httpError(400, "bad_field", "field.wrong_type", { label });
+  }
+  return parsed;
+}
+
+function parseUploadIds(value: unknown): string[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value)) throw httpError(400, "bad_field", "field.wrong_type", { label: "uploadIds" });
+  return value.map((item) => text(item, "uploadId", 1, 120));
+}
+
+function parseClientRequestId(value: unknown): string {
+  const id = text(value, "clientRequestId", 1, 120);
+  if (!/^[a-zA-Z0-9._:-]+$/.test(id)) throw httpError(400, "bad_field", "field.wrong_type", { label: "clientRequestId" });
+  return id;
+}
+
+function mergeManagedTasks(
+  index: ReturnType<typeof buildConnectionManagedIndex>,
+  workspaceId: string,
+  rootPath: string | null,
+): ManagedTaskSummaryDto[] {
+  const out: ManagedTaskSummaryDto[] = [];
+  const seen = new Set<string>();
+  const add = (items: ManagedTaskSummaryDto[] | undefined) => {
+    for (const item of items ?? []) {
+      if (seen.has(item.taskId)) continue;
+      seen.add(item.taskId);
+      out.push(item);
+    }
+  };
+  add(index.byWorkspaceId.get(workspaceId));
+  const rootKey = canonicalDirKey(rootPath);
+  if (rootKey) add(index.byNormalizedCwd.get(rootKey));
+  return out;
+}
+
+export function mountHumanWorkspacesApi(app: Hono<AppEnv>, opts: WorkspaceApiOptions): void {
+  app.get("/api/workspaces/recent", async (c) => {
+    requireHuman(c, opts.store);
+    c.header("Cache-Control", "no-store");
+    const limit = parsePositiveInt(c.req.query("limit"), 4, 1, 20, "limit");
+    const paseoConns = opts.store.connections
+      .listConnections()
+      .filter((conn) => conn.driver_type === "paseo")
+      .map((conn) => ({ id: conn.id, name: conn.name, endpointGeneration: conn.endpoint_generation }));
+    const indices = new Map(
+      paseoConns.map((conn) => [
+        `${conn.id}:${conn.endpointGeneration}`,
+        buildConnectionManagedIndex(opts.store, conn.id, conn.endpointGeneration),
+      ]),
+    );
+    const result = await listRecentWorkspacesAcrossHosts({
+      bridge: opts.bridge,
+      connections: paseoConns,
+      limit,
+      managedTasksForWorkspace: (connectionId, endpointGeneration, workspaceId, rootPath) => {
+        const idx = indices.get(`${connectionId}:${endpointGeneration}`);
+        return idx ? mergeManagedTasks(idx, workspaceId, rootPath) : [];
+      },
+    });
+    return c.json(result, 200);
+  });
+
+  app.get("/api/connections/:id/workspaces", async (c) => {
+    requireHuman(c, opts.store);
+    c.header("Cache-Control", "no-store");
+    const conn = requirePaseoConnection(opts.store, c.req.param("id"));
+    const query = c.req.query("query")?.trim() || undefined;
+    const limit = parsePositiveInt(c.req.query("limit"), 40, 1, 100, "limit");
+    const includeBackground = parseBooleanQuery(c.req.query("includeBackground"), "includeBackground");
+    const index = buildConnectionManagedIndex(opts.store, conn.id, conn.endpoint_generation);
+    const result = await listHostWorkspaces({
+      bridge: opts.bridge,
+      connectionId: conn.id,
+      connectionName: conn.name,
+      endpointGeneration: conn.endpoint_generation,
+      query,
+      limit,
+      includeBackground,
+      managedTasksForWorkspace: (workspaceId, rootPath) => mergeManagedTasks(index, workspaceId, rootPath),
+    });
+    return c.json({
+      connectionId: conn.id,
+      connectionName: conn.name,
+      ...result,
+    }, 200);
+  });
+
+  app.get("/api/connections/:id/workspaces/:workspaceId", async (c) => {
+    requireHuman(c, opts.store);
+    c.header("Cache-Control", "no-store");
+    const conn = requirePaseoConnection(opts.store, c.req.param("id"));
+    const workspaceId = text(c.req.param("workspaceId"), "工作区", 1, 200);
+    const session = captureDaemonControl(opts.bridge, conn.id, conn.endpoint_generation);
+    const entry = await session.access.findWorkspace(workspaceId);
+    if (!entry) throw httpError(404, "not_found", "workspace.not_found");
+
+    // Include archived agents in workspace detail so users can view & restore archived sessions (AC2)
+    const liveAgents = opts.bridge.cachedAgents(conn.id);
+    let allAgents = liveAgents;
+    try {
+      const archived = await opts.bridge.listArchivedAgents(conn.id, conn.endpoint_generation);
+      const merged = new Map(liveAgents.map((agent) => [agent.id, agent]));
+      for (const agent of archived) {
+        if (!merged.has(agent.id)) merged.set(agent.id, agent);
+      }
+      allAgents = [...merged.values()];
+    } catch {
+      /* Older hosts without archived directory filter fall back to cached active agents. */
+    }
+    const wsAgents: WorkspaceAgentItemDto[] = allAgents
+      .filter((agent) => agent.workspaceId === workspaceId)
+      .sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0))
+      .map((agent) => ({
+        ...agent,
+        managedTask: findManagedOwnerForAgent(opts.store, conn.id, conn.endpoint_generation, agent.id, agent.labels),
+      }));
+
+    const rootPath = entry.workspaceDirectory ?? entry.projectRootPath ?? null;
+    const managedTaskOwner = findManagedOwnerForWorkspace(
+      opts.store,
+      conn.id,
+      conn.endpoint_generation,
+      workspaceId,
+      rootPath,
+      wsAgents,
+    );
+    const index = buildConnectionManagedIndex(opts.store, conn.id, conn.endpoint_generation);
+    const workspace = presentWorkspaceEntry({
+      entry,
+      connectionId: conn.id,
+      connectionName: conn.name,
+      agents: wsAgents,
+      managedTasks: mergeManagedTasks(index, workspaceId, rootPath),
+      redact: session.redact,
+    });
+    const payload: WorkspaceDetailResponseDto = {
+      connectionId: conn.id,
+      connectionName: conn.name,
+      endpointGeneration: conn.endpoint_generation,
+      workspace,
+      agents: wsAgents,
+      managedTaskOwner,
+      hostFeatures: session.access.getServerInfoFeatures(),
+    };
+    return c.json(payload, 200);
+  });
+
+  app.post("/api/connections/:id/workspaces", async (c) => {
+    requireHuman(c, opts.store);
+    const conn = requirePaseoConnection(opts.store, c.req.param("id"));
+    const body = await readStrictBody(c);
+    const clientRequestId = parseClientRequestId(body.clientRequestId);
+    const rawMode = body.mode === undefined || body.mode === null || body.mode === "" ? "directory" : body.mode;
+    if (rawMode !== "directory" && rawMode !== "worktree") {
+      throw httpError(400, "bad_field", "field.wrong_type", { label: "mode" });
+    }
+    const mode = rawMode;
+    const title = optionalText(body.title, "工作区标题", 180);
+    const cwd = text(body.cwd, "工作区目录", 1, 1000);
+    const baseBranch = optionalText(body.baseBranch, "基础分支", 200);
+    const branchName = optionalText(body.branchName, "分支名", 200);
+    const projectId = optionalText(body.projectId, "项目 ID", 200);
+
+    let agentInput:
+      | {
+          provider?: string;
+          model?: string | null;
+          modeId?: string | null;
+          thinkingOptionId?: string | null;
+          title?: string | null;
+          initialPrompt?: string;
+          uploadIds?: string[];
+        }
+      | undefined;
+    if (body.agent !== undefined && body.agent !== null) {
+      if (typeof body.agent !== "object" || Array.isArray(body.agent)) {
+        throw httpError(400, "bad_field", "field.wrong_type", { label: "agent" });
+      }
+      const rawAgent = body.agent as Record<string, unknown>;
+      agentInput = {
+        provider: optionalText(rawAgent.provider, "provider", 160),
+        ...(Object.hasOwn(rawAgent, "model") ? { model: rawAgent.model === null ? null : optionalText(rawAgent.model, "model", 160) ?? null } : {}),
+        ...(Object.hasOwn(rawAgent, "modeId") ? { modeId: rawAgent.modeId === null ? null : optionalText(rawAgent.modeId, "modeId", 120) ?? null } : {}),
+        ...(Object.hasOwn(rawAgent, "thinkingOptionId") ? { thinkingOptionId: rawAgent.thinkingOptionId === null ? null : optionalText(rawAgent.thinkingOptionId, "thinkingOptionId", 120) ?? null } : {}),
+        ...(Object.hasOwn(rawAgent, "title") ? { title: rawAgent.title === null ? null : optionalText(rawAgent.title, "title", 180) ?? null } : {}),
+        initialPrompt: optionalText(rawAgent.initialPrompt, "首条指令", 20_000),
+        uploadIds: parseUploadIds(rawAgent.uploadIds),
+      };
+    }
+
+    const result = await createHostWorkspace({
+      bridge: opts.bridge,
+      connectionId: conn.id,
+      endpointGeneration: conn.endpoint_generation,
+      clientRequestId,
+      source: mode === "worktree"
+        ? { kind: "worktree", cwd, ...(baseBranch ? { baseBranch } : {}), ...(branchName ? { branchName } : {}) }
+        : { kind: "directory", path: cwd, ...(projectId ? { projectId } : {}) },
+      title,
+      agent: agentInput,
+    });
+    return c.json(result.body, result.status);
+  });
+
+  app.patch("/api/connections/:id/workspaces/:workspaceId", async (c) => {
+    requireHuman(c, opts.store);
+    const conn = requirePaseoConnection(opts.store, c.req.param("id"));
+    const workspaceId = text(c.req.param("workspaceId"), "工作区", 1, 200);
+    const body = await readStrictBody(c);
+    const title = body.title === null ? null : text(body.title, "工作区标题", 1, 180);
+    const result = await renameHostWorkspace({
+      bridge: opts.bridge,
+      connectionId: conn.id,
+      endpointGeneration: conn.endpoint_generation,
+      workspaceId,
+      title,
+    });
+    return c.json(result, 200);
+  });
+
+  app.post("/api/connections/:id/workspaces/:workspaceId/archive", async (c) => {
+    requireHuman(c, opts.store);
+    const conn = requirePaseoConnection(opts.store, c.req.param("id"));
+    const workspaceId = text(c.req.param("workspaceId"), "工作区", 1, 200);
+    const generation = conn.endpoint_generation;
+    const result = await archiveHostWorkspaceSafely({
+      bridge: opts.bridge,
+      connectionId: conn.id,
+      endpointGeneration: generation,
+      workspaceId,
+      findManagedOwner: (rootPath, liveWorkspaceAgents) =>
+        findManagedOwnerForWorkspace(opts.store, conn.id, generation, workspaceId, rootPath, liveWorkspaceAgents),
+      checkEndpointStillCurrent: () => opts.store.connections.getConnection(conn.id)?.endpoint_generation === generation,
+      runUnderLocks: (agentIds, fn) => opts.engine.runUnderAgentLocks(conn.id, agentIds, fn),
+    });
+    return c.json(result.body, result.status);
+  });
+
+  app.post("/api/connections/:id/workspaces/:workspaceId/undo-archive", async (c) => {
+    requireHuman(c, opts.store);
+    const conn = requirePaseoConnection(opts.store, c.req.param("id"));
+    const workspaceId = text(c.req.param("workspaceId"), "工作区", 1, 200);
+    const result = await undoHostWorkspaceArchive({
+      bridge: opts.bridge,
+      connectionId: conn.id,
+      endpointGeneration: conn.endpoint_generation,
+      workspaceId,
+    });
+    return c.json(result, 200);
+  });
+
+  app.get("/api/connections/:id/workspaces/:workspaceId/recovery", async (c) => {
+    requireHuman(c, opts.store);
+    c.header("Cache-Control", "no-store");
+    const conn = requirePaseoConnection(opts.store, c.req.param("id"));
+    const workspaceId = text(c.req.param("workspaceId"), "工作区", 1, 200);
+    const result = await inspectHostWorkspaceRecovery({
+      bridge: opts.bridge,
+      connectionId: conn.id,
+      endpointGeneration: conn.endpoint_generation,
+      workspaceId,
+    });
+    return c.json(result, 200);
+  });
+
+  app.post("/api/connections/:id/workspaces/:workspaceId/restore", async (c) => {
+    requireHuman(c, opts.store);
+    const conn = requirePaseoConnection(opts.store, c.req.param("id"));
+    const workspaceId = text(c.req.param("workspaceId"), "工作区", 1, 200);
+    const result = await restoreHostWorkspace({
+      bridge: opts.bridge,
+      connectionId: conn.id,
+      endpointGeneration: conn.endpoint_generation,
+      workspaceId,
+    });
+    return c.json(result, 200);
+  });
+
+  app.get("/api/connections/:id/directories", async (c) => {
+    requireHuman(c, opts.store);
+    c.header("Cache-Control", "no-store");
+    const conn = requirePaseoConnection(opts.store, c.req.param("id"));
+    const query = (c.req.query("query") ?? "").slice(0, 500);
+    const cwd = c.req.query("cwd")?.trim() || undefined;
+    const workspaceId = c.req.query("workspaceId")?.trim() || undefined;
+    const includeFiles = parseBooleanQuery(c.req.query("includeFiles"), "includeFiles");
+    const includeDirectories = parseBooleanQuery(c.req.query("includeDirectories"), "includeDirectories");
+    const limit = parsePositiveInt(c.req.query("limit"), 20, 1, 50, "limit");
+    const result = await queryHostDirectories({
+      bridge: opts.bridge,
+      connectionId: conn.id,
+      endpointGeneration: conn.endpoint_generation,
+      query,
+      cwd,
+      workspaceId,
+      includeFiles,
+      includeDirectories,
+      limit,
+    });
+    return c.json(result, 200);
+  });
+}

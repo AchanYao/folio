@@ -765,3 +765,45 @@
   color: hsl(var(--muted-foreground));
   border: 1px solid hsl(var(--border));
 }
+
+.ws-rewind-options { display: grid; gap: 8px; }
+.ws-rewind-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius);
+  background: hsl(var(--background));
+  cursor: pointer;
+}
+.ws-rewind-card input { margin-top: 3px; accent-color: hsl(var(--primary)); }
+.ws-rewind-card[data-selected="true"] { border-color: hsl(var(--primary)); background: hsl(var(--primary) / 0.06); }
+.ws-rewind-card[data-selected="true"][data-danger="true"] { border-color: hsl(var(--destructive)); background: hsl(var(--destructive-soft)); }
+.ws-rewind-card[data-danger="true"] input { accent-color: hsl(var(--destructive)); }
+.ws-rewind-copy { display: grid; gap: 2px; min-width: 0; font-size: 13px; }
+.ws-rewind-confirm {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid hsl(var(--destructive) / 0.35);
+  border-radius: var(--radius);
+  background: hsl(var(--destructive-soft));
+  color: hsl(var(--destructive));
+  font-size: 12px;
+  cursor: pointer;
+}
+.ws-rewind-confirm input { margin-top: 2px; accent-color: hsl(var(--destructive)); }
+.ws-archive-warnings {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid hsl(var(--warning) / 0.45);
+  border-radius: var(--radius);
+  background: hsl(var(--warning-soft));
+  color: hsl(var(--warning));
+  font-size: 12px;
+}
+.ws-archive-warnings ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.ws-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }

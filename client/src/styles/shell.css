@@ -535,6 +535,35 @@
 .pop-row:hover { background: hsl(var(--muted)); }
 .pop-row[aria-selected="true"] { background: hsl(var(--primary) / 0.12); color: hsl(var(--primary)); }
 .entry-project-copy { display: grid; gap: 2px; min-width: 0; }
+.entry-pop-divider { margin-top: 6px; padding-top: 8px; border-top: 1px solid hsl(var(--border)); }
+.entry-existing-pop { left: auto; right: 0; }
+.entry-dir-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid hsl(var(--border));
+  border-radius: max(4px, calc(var(--card-radius) - 2px));
+  background: hsl(var(--muted));
+  color: hsl(var(--muted-foreground));
+  min-width: 0;
+  max-width: 240px;
+}
+.entry-dir-input {
+  border: 0;
+  background: transparent;
+  color: hsl(var(--foreground));
+  font-size: 12px;
+  height: 24px;
+  padding: 0;
+  min-width: 110px;
+  max-width: 200px;
+  box-shadow: none;
+}
+.entry-dir-input:focus { outline: none; }
+.entry-branch-select { height: 26px; min-height: 26px; font-size: 12px; max-width: 140px; }
+.ws-recent-row .stream-right { display: inline-flex; align-items: center; gap: 6px; }
 
 .inbox-workspace[data-open="true"][data-wide="true"] .entry-dock { display: none; }
 

@@ -4,6 +4,7 @@ import { Hono, type Context } from "hono";
 import { routePath } from "hono/route";
 import { FOLIO_LANGUAGE_HEADER, SUGGESTED_DAEMON_URL } from "@shared/dto/common.js";
 import { mountAgentApi } from "./api/agent/rest.js";
+import { mountHumanAgentControlsApi } from "./api/human/agent-controls.js";
 import { mountHumanAttachmentsApi } from "./api/human/attachments.js";
 import { mountHumanAuthApi } from "./api/human/auth.js";
 import { mountHumanCommentsApi } from "./api/human/comments.js";
@@ -29,6 +30,7 @@ import { mountHumanTaskTypesApi } from "./api/human/task-types.js";
 import { mountHumanTemplatesApi } from "./api/human/templates.js";
 import { mountHumanTokensApi } from "./api/human/tokens.js";
 import { mountHumanWorkflowApi } from "./api/human/workflow.js";
+import { mountHumanWorkspacesApi } from "./api/human/workspaces.js";
 import { reconcileDispatchAfterPermission } from "./domain/dispatch.js";
 import { ExternalHttpError, HttpError, httpError } from "./errors.js";
 import { AGENT_LANGUAGE, browserLanguage, errorBody, LEGACY_LANGUAGE, requestLanguage } from "./i18n.js";
@@ -171,6 +173,8 @@ export function createApp(opts: FolioAppOptions): Hono<AppEnv> {
     ...opts,
     onConnectionInvalidated: (connectionId) => permissionProxy.invalidateConnection(connectionId),
   });
+  mountHumanWorkspacesApi(app, opts);
+  mountHumanAgentControlsApi(app, opts);
   mountHumanTokensApi(app, opts);
   mountHumanSessionWatchesApi(app, opts);
   mountHumanSchedulesApi(app, opts);

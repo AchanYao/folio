@@ -92,6 +92,6 @@ export type SheetTimelineController = {
   loadingEarlier: boolean;
   loadEarlier: () => void;
   reconcile: (item: SheetLocalItem) => void;
-  sendChat: (text: string) => Promise<SheetSendOutcome>;
+  sendChat: (text: string, options?: { activeTurnBehavior?: "queue" | "steer"; uploadIds?: string[] }) => Promise<SheetSendOutcome>;
   folds: SheetStageFold[];
 };

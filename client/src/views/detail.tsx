@@ -7,7 +7,7 @@ import type { WorkflowTemplateDto } from "@shared/dto/workflow";
 import type { CommentEntityRefKind } from "@shared/vocab";
 import { PriorityMark } from "@/components/priority-mark";
 import { Button } from "@/components/ui/button";
-import { ResourceError, notify } from "@/components/ui/feedback";
+import { ResourceError } from "@/components/ui/feedback";
 import { api } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
 import { taskStatusLabel, taskTypeOptionLabel } from "@/lib/labels";
@@ -16,15 +16,13 @@ import { display, message, type DisplayText } from "@/lib/messages";
 import { useMinWidth } from "@/lib/use-min-width";
 import { AcceptanceChecklist, EvidencePack } from "./detail/acceptance";
 import { ActivityPanel } from "./detail/activity";
-import { AttachmentLightbox, type LightboxOpenRequest } from "./detail/attachment-lightbox";
-import { AttachSessionDialog } from "./detail/attach-session";
+import { DetailModals } from "./detail/detail-modals";
+import type { LightboxOpenRequest } from "./detail/attachment-lightbox";
 import { buildAnnotationStatsByAttachment } from "./detail/comment-attachments-view";
-import { CloseTaskDialog } from "./detail/close-task";
 import { CostCard } from "./detail/cost-card";
 import { DecisionPanel } from "./detail/decision-panel";
 import { buildDetailView } from "./detail/detail-view";
 import { FilesPanel } from "./detail/files";
-import { HtmlPreviewDialog } from "./detail/html-preview-dialog";
 import { boardReviewRoundKey } from "@/features/board/review-queue";
 import type { BoardReviewBridge } from "@/features/board/use-board-review";
 import { inboxItemFingerprint } from "@/lib/inbox-session";
@@ -36,7 +34,8 @@ import { PropertiesPanel } from "./detail/properties";
 import { ReviewBriefHistory } from "./detail/review-brief-history";
 import { ReviewBriefPanel, ReviewBriefReceiptBanner, type BriefReceiptBanner } from "./detail/review-brief-panel";
 import { SetupProposalPanel } from "./detail/setup-proposal";
-import { ShareLinksDialog, ShareLinksTrigger, useShareLinks } from "./detail/share-links";
+import { ShareLinksTrigger, useShareLinks } from "./detail/share-links";
+import { TaskWorkspaceHeader } from "@/features/workspace-controls/task-workspace-header";
 import type { InboxDetailBridge } from "./detail/types";
 import { useTaskDetail } from "./detail/use-task-detail";
 import { useStageChat } from "./detail/sheet/use-stage-chat";
@@ -55,6 +54,7 @@ export function TaskDetail({
   onClose,
   onOpenTask,
   onOpenAgents,
+  onOpenWorkspace,
   authRequired = false,
   inbox = null,
   reviewQueue = null,
@@ -77,6 +77,7 @@ export function TaskDetail({
   onClose: () => void;
   onOpenTask: (id: string) => void;
   onOpenAgents?: () => void;
+  onOpenWorkspace?: (connectionId: string, workspaceId: string, agentId?: string | null) => void;
   authRequired?: boolean;
   inbox?: InboxDetailBridge | null;
   reviewQueue?: BoardReviewBridge | null;
@@ -456,6 +457,8 @@ export function TaskDetail({
             onNavigateEntity={navigateEntity}
             onDirtyChange={setActivityDirty}
             onChanged={onChanged}
+            connections={connections}
+            onOpenWorkspace={onOpenWorkspace}
             unified={sheetChat}
             composerPortal={paper}
             composerContainer={paper ? composerHost : null}
@@ -542,6 +545,7 @@ export function TaskDetail({
           </div>
         ) : null}
         {paper ? <>
+          <TaskWorkspaceHeader activeRun={view.run ?? null} connections={connections} onOpenWorkspace={onOpenWorkspace} />
           {tabsNode}
           <div className="sheet-stage-strip" aria-label={t("workflowRun")}>
             {stages.map((stage) => <span key={stage.id} className="stage-pill" aria-current={stage.id === task.currentStageId ? "step" : undefined}>
@@ -720,63 +724,32 @@ export function TaskDetail({
       {inbox && (!replaceDecisionWithBrief || inbox.handled || inbox.departed) ? <InboxContext inbox={inbox} /> : activeReview ? <ReviewContext review={activeReview} /> : null}
       {headerNodeEl}
       {paper ? <><div className="sheet-scroll">{bodyContent}</div><div ref={setComposerHost} className="sheet-composer-dock" /></> : bodyContent}
-      {closeDraft && <CloseTaskDialog task={closeDraft.task} preview={closeDraft.preview} pending={closeOperation.pending}
-        onCancel={() => setCloseDraft(null)} onConfirm={(reason) => void submitClose(reason)}
-        onFocusReturn={() => (closeRef.current ?? backRef.current)?.focus()} />}
-      {attachTarget ? <AttachSessionDialog open connections={connections} onOpenChange={(next) => { if (!next) setAttachTarget(null); }}
-        preset={"templateId" in attachTarget
-          ? { mode: "idle", task, templates, projectDefaultTemplateId, selectedTemplateId: attachTarget.templateId, worktree: { worktreeEnabled: attachTarget.worktreeEnabled, worktreeBase: attachTarget.worktreeBase } }
-          : { mode: "stage", task, stage: attachTarget, stages }}
-        onDone={() => {
-          notify(message("attachDone"));
-          setAttachTarget(null);
-          void refreshDetail(false);
-          onChanged();
-        }} /> : null}
-      {lightbox ? (
-        <AttachmentLightbox
-          request={lightbox}
-          taskId={task.id}
-          attachment={data.attachments.find((item) => item.id === lightbox.attachmentId) ?? null}
-          attachments={data.attachments}
-          comments={data.comments}
-          stages={data.stages}
-          runs={data.runs}
-          currentStageId={task.currentStageId}
-          commentStageIds={data.commentStageIds}
-          readOnly={closed}
-          onClose={() => setLightbox(null)}
-          onSelectAttachment={(attachmentId) => setLightbox((current) => (
-            current
-              ? {
-                  ...current,
-                  attachmentId,
-                  focusCommentId: null,
-                  focusAnnotationId: null,
-                }
-              : current
-          ))}
-          onJumpToComment={jumpToComment}
-          onCreated={(created) => {
-            onChanged();
-            void refreshDetail(false);
-            if (created?.id) jumpToComment(created.id);
-          }}
-        />
-      ) : null}
-      {htmlPreviewId ? (() => {
-        const htmlAttachment = data.attachments.find((item) => item.id === htmlPreviewId) ?? null;
-        return htmlAttachment ? (
-          <HtmlPreviewDialog
-            taskId={task.id}
-            attachment={htmlAttachment}
-            onClose={() => setHtmlPreviewId(null)}
-            onStorageSwitched={markAttachmentGone}
-          />
-        ) : null;
-      })() : null}
-      {authRequired ? <ShareLinksDialog share={share} /> : null}
-      {leaveDialog}
+      <DetailModals
+        data={data}
+        closed={closed}
+        connections={connections}
+        templates={templates}
+        projectDefaultTemplateId={projectDefaultTemplateId}
+        closeDraft={closeDraft}
+        closePending={closeOperation.pending}
+        closeRef={closeRef}
+        backRef={backRef}
+        attachTarget={attachTarget}
+        lightbox={lightbox}
+        htmlPreviewId={htmlPreviewId}
+        authRequired={authRequired}
+        share={share}
+        leaveDialog={leaveDialog}
+        onCloseCancel={() => setCloseDraft(null)}
+        onCloseConfirm={(reason) => void submitClose(reason)}
+        onAttachTargetChange={setAttachTarget}
+        onLightboxChange={setLightbox}
+        onHtmlPreviewClose={() => setHtmlPreviewId(null)}
+        onStorageSwitched={markAttachmentGone}
+        onJumpToComment={jumpToComment}
+        onRefresh={() => { void refreshDetail(false); }}
+        onChanged={onChanged}
+      />
     </div>
   );
 }

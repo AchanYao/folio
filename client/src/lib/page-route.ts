@@ -1,6 +1,7 @@
 const paths = {
   overview: "/",
   board: "/tasks",
+  workspace: "/workspaces",
   insights: "/insights",
   templates: "/templates",
   roles: "/roles",
@@ -12,17 +13,42 @@ const paths = {
 } as const;
 
 export type View = keyof typeof paths;
-type PageRoute = { view: View; taskId: string | null; pathname: string };
+export type WorkspaceRoute = { connectionId: string; workspaceId: string };
+type PageRoute = { view: View; taskId: string | null; workspace?: WorkspaceRoute; pathname: string };
 const views = Object.keys(paths) as View[];
 
 export function pagePath(view: View, taskId: string | null = null): string {
   return view === "board" && taskId !== null ? `${paths.board}/${encodeURIComponent(taskId)}` : paths[view];
 }
 
+export function workspacePath(connectionId: string, workspaceId: string, agentId?: string | null): string {
+  const base = `${paths.workspace}/${encodeURIComponent(connectionId)}/${encodeURIComponent(workspaceId)}`;
+  return agentId?.trim() ? `${base}?agent=${encodeURIComponent(agentId.trim())}` : base;
+}
+
+export function workspaceAgentFromSearch(search: string): string | null {
+  const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
+  const value = params.get("agent")?.trim();
+  return value ? value : null;
+}
+
 export function parsePagePath(input: string): PageRoute {
   const pathname = input.length > 1 && input.endsWith("/") ? input.slice(0, -1) : input;
-  const view = views.find((candidate) => paths[candidate] === pathname);
+  const view = views.find((candidate) => candidate !== "workspace" && paths[candidate] === pathname);
   if (view) return { view, taskId: null, pathname };
+
+  const wsMatch = /^\/workspaces\/([^/]+)\/([^/]+)$/.exec(pathname);
+  if (wsMatch) {
+    try {
+      const connectionId = decodeURIComponent(wsMatch[1]!);
+      const workspaceId = decodeURIComponent(wsMatch[2]!);
+      if (connectionId && workspaceId && !connectionId.includes("/") && !workspaceId.includes("/")) {
+        return { view: "workspace", taskId: null, workspace: { connectionId, workspaceId }, pathname };
+      }
+    } catch {
+      // Malformed percent encoding falls back to overview.
+    }
+  }
 
   const segment = /^\/tasks\/([^/]+)$/.exec(pathname)?.[1];
   if (segment) {

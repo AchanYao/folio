@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { AgentUsageDto, NormalizedAgent } from "@shared/dto/connection.js";
+import type { AgentCapabilitiesDto, AgentUsageDto, NormalizedAgent } from "@shared/dto/connection.js";
 import { AGENT_LIFECYCLES } from "@shared/dto/connection.js";
 import { catalogRootKey } from "@shared/catalog-root.js";
 import { normalizePendingPermissions, type RawPermissionRecord } from "./permission-fingerprint.js";
@@ -48,9 +48,20 @@ export type RawAgentSnapshot = {
   branch?: string | null;
   isWorktree?: boolean | null;
   runtimeInfo?: { model?: string | null } | null;
+  capabilities?: Partial<AgentCapabilitiesDto> | null;
   lastUsage?: Partial<AgentUsageDto> | null;
   usageScopeKey?: string | null;
 };
+
+function normalizedCapabilities(raw: RawAgentSnapshot["capabilities"]): AgentCapabilitiesDto | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const out: AgentCapabilitiesDto = {};
+  if (typeof raw.supportsRewindConversation === "boolean") out.supportsRewindConversation = raw.supportsRewindConversation;
+  if (typeof raw.supportsRewindFiles === "boolean") out.supportsRewindFiles = raw.supportsRewindFiles;
+  if (typeof raw.supportsRewindBoth === "boolean") out.supportsRewindBoth = raw.supportsRewindBoth;
+  if (typeof raw.supportsDynamicModes === "boolean") out.supportsDynamicModes = raw.supportsDynamicModes;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
 
 function nonNegativeInt(value: unknown): number | null {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null;
@@ -114,6 +125,7 @@ export function normalizeAgent(raw: RawAgentSnapshot, project?: RawAgentProject 
   const resumable = raw.providerUnavailable === true || raw.persistence === null ? false
     : raw.persistence === undefined ? undefined : Boolean(raw.persistence.sessionId?.trim());
   const lastUsage = normalizedUsage(raw.lastUsage);
+  const capabilities = normalizedCapabilities(raw.capabilities);
   const usageScopeKey = typeof raw.usageScopeKey === "string" && raw.usageScopeKey.trim() ? raw.usageScopeKey.trim() : null;
   const labels = raw.labels && typeof raw.labels === "object" ? { ...raw.labels } : undefined;
   const parentAgentId = readTrimmedLabel(labels, PARENT_AGENT_ID_LABEL);
@@ -144,6 +156,7 @@ export function normalizeAgent(raw: RawAgentSnapshot, project?: RawAgentProject 
     model: raw.model ?? raw.runtimeInfo?.model ?? null,
     ...(raw.currentModeId === undefined ? {} : { modeId: raw.currentModeId }),
     ...(raw.thinkingOptionId === undefined ? {} : { thinkingOptionId: raw.thinkingOptionId }),
+    ...(capabilities ? { capabilities } : {}),
     cwd,
     status,
     activeTurn: raw.activeTurn?.turnId
@@ -179,12 +192,19 @@ export function mergePreservedAgentMetadata(previous: NormalizedAgent | undefine
   const branch = next.branch ?? previous.branch;
   const isWorktree = next.isWorktree || previous.isWorktree;
   const mainRepoRoot = next.mainRepoRoot ?? previous.mainRepoRoot;
-  if (branch === next.branch && Boolean(isWorktree) === Boolean(next.isWorktree) && mainRepoRoot === next.mainRepoRoot) return next;
+  const capabilities = next.capabilities ?? (previous.provider === next.provider ? previous.capabilities : undefined);
+  if (
+    branch === next.branch
+    && Boolean(isWorktree) === Boolean(next.isWorktree)
+    && mainRepoRoot === next.mainRepoRoot
+    && capabilities === next.capabilities
+  ) return next;
   return {
     ...next,
     ...(branch ? { branch } : {}),
     ...(isWorktree ? { isWorktree: true } : {}),
     ...(mainRepoRoot ? { mainRepoRoot } : {}),
+    ...(capabilities ? { capabilities } : {}),
   };
 }
 

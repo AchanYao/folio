@@ -22,6 +22,7 @@ import { enableNotifications, notificationPermission, notificationsEnabled, type
 import { sortInbox, type InboxSort } from "@/lib/inbox-session";
 import { ProjectEditor } from "@/features/overview/project-editor";
 import { DeckEntry } from "@/features/overview/deck-entry";
+import { RecentWorkspacesBand } from "@/features/overview/recent-workspaces-band";
 import { ScheduleDigest } from "@/features/overview/schedule-digest";
 import { projectDriverState } from "@/features/overview/deck-capabilities";
 import { PermissionRequestCard } from "@/features/permissions/permission-request-card";
@@ -62,10 +63,12 @@ export function Overview({
   onOpenDispatchSettings,
   onOpenTasks,
   onOpenCreateTask,
+  onOpenWorkspace,
   onNewProject,
   onProjectDeleted,
   onChanged,
   revision = 0,
+  visible = true,
   inboxView = null,
   onOpenInbox,
 }: {
@@ -87,10 +90,12 @@ export function Overview({
   onOpenDispatchSettings?: () => void;
   onOpenTasks?: () => void;
   onOpenCreateTask?: (projectId?: string) => void;
+  onOpenWorkspace?: (connectionId: string, workspaceId: string, agentId?: string | null) => void;
   onNewProject: () => void;
   onProjectDeleted?: (id: string) => void;
   onChanged: () => void;
   revision?: number;
+  visible?: boolean;
   inboxView?: InboxListView | null;
   onOpenInbox?: (taskId: string, ordered: InboxItemDto[]) => void;
 }) {
@@ -284,6 +289,12 @@ export function Overview({
             </div>
           )}
         </section>
+        <RecentWorkspacesBand
+          connections={connections}
+          revision={revision}
+          visible={visible}
+          onOpenWorkspace={onOpenWorkspace}
+        />
         <section className="band" aria-labelledby="band-active-h">
           <div className="band-head">
             <div className="band-title-group">
@@ -443,6 +454,7 @@ export function Overview({
         onChanged={onChanged}
         onOpenTask={onOpenTask}
         onOpenCreateTask={(projectId) => onOpenCreateTask?.(projectId)}
+        onOpenWorkspace={onOpenWorkspace}
       />
       <ProjectEditor
         project={editing}

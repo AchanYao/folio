@@ -2,7 +2,6 @@ import { createPaseoApi, type ConnectionState, type PaseoAgentTimelineHandle, ty
 import { AgentProviderSwitchError, DaemonClient, type DaemonClientConfig } from "@getpaseo/client/internal/daemon-client";
 import { CreationSubscribeResponseSchema } from "@getpaseo/protocol/messages";
 import type { ModelCandidate, NormalizedAgent, RunStatus } from "@shared/dto/connection.js";
-import { catalogRootKey } from "@shared/catalog-root.js";
 import { httpError } from "../errors.js";
 import {
   IncompleteArchiveDirectory,
@@ -16,9 +15,16 @@ import {
   type TimelineExcerpt, type TimelineMessage, type WaitReceipt,
   type WorkspaceLabelsInspection, type WorkspaceLabelSpec, type WorkspaceTitleInspection,
 } from "../domain/ports/paseo.js";
-import { commandFailureKind, isTempWorktreePath } from "../domain/ports/paseo-helpers.js";
+import { commandFailureKind } from "../domain/ports/paseo-helpers.js";
 import { explainConnectError, isCapabilityError, redactingLogger, type ExplainedError } from "./explain.js";
 import { buildCatalogProviders } from "./catalog-profiles.js";
+import {
+  completeCatalogProjects,
+  dedupeCatalogProjects,
+  projectsFromWorkspaceEntries,
+  workspacesFromProjects,
+} from "./catalog-projects.js";
+import { registerDaemonAccess, type DaemonControlAccess } from "./daemon-registry.js";
 import { readFastCapability, type FastOptions, type FastSession } from "./fast-option.js";
 import { ensureDefaultTaskDirectory } from "./default-task-dir.js";
 import { daemonSupportsWorkspaceLabels, inspectDaemonWorkspaceLabels, setDaemonWorkspaceLabel } from "./workspace-labels.js";
@@ -34,6 +40,7 @@ import { createDaemonSchedule, daemonScheduleLogs, deleteDaemonSchedule, inspect
 import { registerHumanPermissionClient } from "./human-permission-transport.js";
 
 export type { CatalogProject, CreateAgentOptions, CreatedAgent, CreationLedgerSnapshot, HistoryAgentRecord, ProviderSwitchCall, WaitReceipt };
+export { completeCatalogProjects, dedupeCatalogProjects, projectsFromWorkspaceEntries };
 
 /**
  * Official-client adapter. Agent, catalog, and turn calls go through the public
@@ -212,6 +219,7 @@ export class OfficialSession implements DeskSession {
     private connectTimeoutMs = 8_000,
   ) {
     registerHumanPermissionClient(this, client);
+    if (daemon) registerDaemonAccess(this, createOfficialDaemonAccess(daemon));
   }
 
   async connect(): Promise<void> {
@@ -843,120 +851,66 @@ function modelIdOf(provider: string): string | null {
   return provider.slice(separator + 1);
 }
 
-type RankedProject = CatalogProject & { custom?: boolean };
-
-type WorkspaceCatalogEntry = {
-  id: string;
-  projectId?: string | null;
-  projectRootPath?: string | null;
-  workspaceDirectory?: string | null;
-  projectKind?: string | null;
-  workspaceKind?: string | null;
-  parentWorkspaceId?: string | null;
-  gitRuntime?: { isPaseoOwnedWorktree?: boolean } | null;
-};
-
-/** projects.list wins. An empty or unsupported call falls back to workspace roots, never chat titles or worktree paths. */
-function workspacesFromProjects(projects: CatalogProject[]): PaseoCatalog["workspaces"] {
-  return projects.map((project) => ({ id: project.id, cwd: project.rootPath, title: project.name }));
-}
-
-export function completeCatalogProjects(catalog: PaseoCatalog): CatalogProject[] {
-  if (catalog.projects && catalog.projects.length > 0) return dedupeCatalogProjects(catalog.projects);
-  return projectsFromLegacyWorkspaces(catalog.workspaces);
-}
-
-export function dedupeCatalogProjects(projects: RankedProject[]): CatalogProject[] {
-  const best = new Map<string, { project: CatalogProject; score: number; index: number }>();
-  projects.forEach((project, index) => {
-    const rootPath = project.rootPath.trim();
-    if (!rootPath) return;
-    const name = project.name.trim() || baseName(rootPath);
-    const score = nameClarity(name, rootPath, project.custom === true);
-    const key = catalogRootKey(rootPath);
-    const current = best.get(key);
-    if (current && (score < current.score || (score === current.score && index > current.index))) return;
-    best.set(key, {
-      project: {
-        id: project.id,
-        name,
-        rootPath,
-        ...(project.kind ? { kind: project.kind } : {}),
-      },
-      score,
-      index,
-    });
-  });
-  return [...best.values()].sort((left, right) => left.index - right.index).map((item) => item.project);
-}
-
-export function projectsFromWorkspaceEntries(entries: WorkspaceCatalogEntry[]): CatalogProject[] {
-  const projects: CatalogProject[] = [];
-  for (const entry of entries) {
-    const root = (entry.projectRootPath ?? "").trim();
-    const dir = (entry.workspaceDirectory ?? "").trim();
-    const kind = entry.projectKind ?? (entry.workspaceKind === "directory"
-      ? "directory"
-      : entry.workspaceKind === "local_checkout" || entry.workspaceKind === "checkout" || entry.workspaceKind === "worktree"
-        ? "git"
-        : undefined);
-    if (!root) {
-      if (!dir || isTempWorktree(entry, dir)) continue;
-      projects.push({
-        id: entry.id,
-        name: baseName(dir),
-        rootPath: dir,
-        ...(kind ? { kind } : {}),
-      });
-      continue;
-    }
-    projects.push({
-      id: (entry.projectId ?? "").trim() || entry.id,
-      name: baseName(root),
-      rootPath: root,
-      ...(kind ? { kind } : {}),
-    });
-  }
-  return dedupeCatalogProjects(projects);
-}
-
-function projectsFromLegacyWorkspaces(workspaces: PaseoCatalog["workspaces"]): CatalogProject[] {
-  const projects: RankedProject[] = [];
-  for (const workspace of workspaces) {
-    const rootPath = workspace.cwd.trim();
-    if (!rootPath || isTempWorktreePath(rootPath)) continue;
-    const title = workspace.title?.trim() ?? "";
-    projects.push({
-      id: workspace.id,
-      name: title && !/[\\/]/.test(title) ? title : baseName(rootPath),
-      rootPath,
-    });
-  }
-  return dedupeCatalogProjects(projects);
-}
-
-function isTempWorktree(entry: WorkspaceCatalogEntry, dir: string): boolean {
-  return entry.workspaceKind === "worktree"
-    || Boolean(entry.parentWorkspaceId)
-    || entry.gitRuntime?.isPaseoOwnedWorktree === true
-    || isTempWorktreePath(dir);
-}
-
-function baseName(value: string): string {
-  const normalized = value.replace(/\\/g, "/").replace(/\/+$/, "");
-  const slash = normalized.lastIndexOf("/");
-  const name = slash >= 0 ? normalized.slice(slash + 1) : normalized;
-  return name || value;
-}
-
-function nameClarity(name: string, rootPath: string, custom: boolean): number {
-  let score = custom ? 100 : 0;
-  if (name === baseName(rootPath)) score += 40;
-  if (!/[\\/]/.test(name)) score += 20;
-  if (!/\s/.test(name)) score += 8;
-  if (name.length <= 40) score += 6;
-  if (name.length > 60) score -= 25;
-  return score;
+function createOfficialDaemonAccess(daemon: DaemonClient): DaemonControlAccess {
+  return {
+    getServerInfoFeatures: () => {
+      const f = daemon.getLastServerInfoMessage()?.features;
+      return {
+        unarchiveAgent: f?.unarchiveAgent === true,
+        uploadedImageAttachments: f?.uploadedImageAttachments === true,
+        agentConfigApply: f?.agentConfigApply === true,
+        providerSwitching: f?.providerSwitching === true,
+        nonAgentMessageQueue: f?.nonAgentMessageQueue === true,
+        timelineRewindOperations: f?.timelineRewindOperations === true,
+        providerSubagents: f?.providerSubagents === true,
+        workspaceArchiveWarnings: f?.workspaceArchiveWarnings === true,
+        workspaceArchiveUndo: f?.workspaceArchiveUndo === true,
+        workspaceRecovery: f?.workspaceRecovery === true,
+        agentForkContext: f?.agentForkContext === true,
+      };
+    },
+    fetchWorkspaces: (options) => daemon.fetchWorkspaces(options),
+    findWorkspace: (workspaceId) => daemon.findWorkspace(workspaceId),
+    createWorkspace: (input) => daemon.createWorkspace(input),
+    setWorkspaceTitle: (workspaceId, title) => daemon.setWorkspaceTitle(workspaceId, title),
+    inspectWorkspaceArchive: (workspaceIds) => daemon.inspectWorkspaceArchive(workspaceIds),
+    archiveWorkspace: (workspaceId) => daemon.archiveWorkspace(workspaceId),
+    undoWorkspaceArchive: (workspaceId) => daemon.undoWorkspaceArchive(workspaceId),
+    inspectWorkspaceRecovery: (workspaceId) => daemon.inspectWorkspaceRecovery(workspaceId),
+    restoreWorkspace: (workspaceId) => daemon.restoreWorkspace(workspaceId),
+    getDirectorySuggestions: (options) => daemon.getDirectorySuggestions(options),
+    getBranchSuggestions: (options) => daemon.getBranchSuggestions(options),
+    fetchAgent: async (agentId) => {
+      const res = await daemon.fetchAgent(agentId);
+      return res ? { agent: res.agent as unknown as RawAgentSnapshot, project: res.project as unknown as RawAgentProject | null } : null;
+    },
+    createAgent: async (options) => (await daemon.createAgent(options)) as unknown as RawAgentSnapshot,
+    unarchiveAgent: (agentId) => daemon.unarchiveAgent(agentId),
+    refreshAgent: (agentId) => daemon.refreshAgent(agentId),
+    sendMessage: (agentId, text, options) => daemon.sendMessage(agentId, text, options),
+    cancelAgent: (agentId) => daemon.cancelAgent(agentId),
+    listAgentQueue: (agentId) => daemon.listAgentQueue(agentId),
+    withdrawAgentQueueItem: (agentId, messageId) => daemon.withdrawAgentQueueItem(agentId, messageId),
+    promoteAgentQueueItem: (agentId, messageId, activeTurnBehavior) => daemon.promoteAgentQueueItem(agentId, messageId, activeTurnBehavior),
+    applyAgentConfig: (agentId, config, options) => daemon.applyAgentConfig(agentId, config, options),
+    setAgentModel: (agentId, modelId, options) => daemon.setAgentModel(agentId, modelId, options),
+    setAgentMode: (agentId, modeId, options) => daemon.setAgentMode(agentId, modeId, options),
+    setAgentThinkingOption: (agentId, thinkingOptionId, options) => daemon.setAgentThinkingOption(agentId, thinkingOptionId, options),
+    switchAgentProvider: async (agentId, options) => {
+      const res = await daemon.switchAgentProvider(agentId, options);
+      return {
+        ...(res.agent ? { agent: res.agent as unknown as RawAgentSnapshot } : {}),
+        ...(res.deliveryStatus ? { deliveryStatus: res.deliveryStatus } : {}),
+      };
+    },
+    listCommands: (agentId) => daemon.listCommands(agentId),
+    uploadFile: (input) => daemon.uploadFile(input),
+    buildAgentForkContext: (agentId, options) => daemon.buildAgentForkContext(agentId, options),
+    rewindAgent: (agentId, messageId, mode) => daemon.rewindAgent(agentId, messageId, mode),
+    listProviderSubagents: (parentAgentId, options) => daemon.listProviderSubagents(parentAgentId, options),
+    fetchProviderSubagentTimeline: (parentAgentId, subagentId, options) => daemon.fetchProviderSubagentTimeline(parentAgentId, subagentId, options),
+    fetchAgentTimeline: (agentId, options) => daemon.fetchAgentTimeline(agentId, options) as unknown as Promise<import("./chat-projection.js").RawTimelinePage>,
+  } satisfies DaemonControlAccess;
 }
 
 export function runtimeAgentConfig(

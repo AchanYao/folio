@@ -600,7 +600,7 @@ export function useStageChat({
       : [...current, receipt]));
   }, [taskId, activeRunId, activeBinding]);
 
-  const sendChat = useCallback(async (text: string) => {
+  const sendChat = useCallback(async (text: string, options?: { activeTurnBehavior?: "queue" | "steer"; uploadIds?: string[] }) => {
     if (!canSend || !activeRun || !activeBinding) return { kind: "rejected" as const, displayText: "" };
     const requestTask = taskId;
     const clientMessageId = createClientMessageId();
@@ -610,7 +610,7 @@ export function useStageChat({
       runId: activeRun.id, binding: activeBinding, state: "pending", source: "chat", reason: null, reconcile: null,
     };
     setLocalItems((current) => [...current, item]);
-    const outcome = await sendStageChatMessage(taskId, activeRun.id, text, clientMessageId, activeBinding);
+    const outcome = await sendStageChatMessage(taskId, activeRun.id, text, clientMessageId, activeBinding, options);
     if (taskRef.current !== requestTask) {
       return outcome.kind === "accepted" ? { kind: "accepted" as const }
         : outcome.kind === "unknown" ? { kind: "unknown" as const }

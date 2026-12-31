@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState } from "react";
-import type { ClipboardEvent, CSSProperties, DragEvent, FormEvent, ReactNode, RefObject } from "react";
+import type { ClipboardEvent, CSSProperties, DragEvent, FormEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode, RefObject } from "react";
 import { createPortal } from "react-dom";
 import { CornerDownLeft, Link2, Paperclip } from "lucide-react";
 import type {
@@ -77,6 +77,11 @@ export function CommentComposer({
   hideTools = false,
   routingSlot,
   noticeSlot,
+  topSlot,
+  controlBarSlot,
+  textareaRef,
+  onCaretChange,
+  onExtraKeyDown,
 }: {
   formRef: RefObject<HTMLFormElement | null>;
   compact?: boolean;
@@ -125,6 +130,11 @@ export function CommentComposer({
   hideTools?: boolean;
   routingSlot?: ReactNode;
   noticeSlot?: ReactNode;
+  topSlot?: ReactNode;
+  controlBarSlot?: ReactNode;
+  textareaRef?: RefObject<HTMLTextAreaElement | null>;
+  onCaretChange?: (value: string, caret: number) => void;
+  onExtraKeyDown?: (event: ReactKeyboardEvent<HTMLTextAreaElement>) => boolean;
 }) {
   const t = useTranslator();
   const [floatingTray, setFloatingTray] = useState<{ style: CSSProperties; host: HTMLElement } | null>(null);
@@ -310,6 +320,7 @@ export function CommentComposer({
       onDrop={onDrop}
     >
       {noticeSlot}
+      {topSlot ? <div className="ws-composer-top-anchor">{topSlot}</div> : null}
       {followTarget ? (
         <div className="comment-follow-banner" data-follow-ref={followRefLabel ?? undefined}>
           {followRefLabel ? (
@@ -345,6 +356,9 @@ export function CommentComposer({
         onPaste={onPaste}
         onChange={onBodyChange}
         onMentionMenuOpen={() => onSetTray(null)}
+        externalTextareaRef={textareaRef}
+        onCaretChange={onCaretChange}
+        onExtraKeyDown={onExtraKeyDown}
       />
       {dragging ? <p className="tiny comment-drop-hint">{t("commentDropActive")}</p> : null}
       <ComposerDraftBar
@@ -360,7 +374,12 @@ export function CommentComposer({
         onRemoveRef={(kind, id) => onToggleRef({ kind, id, label: "" })}
       />
       {renderedTray}
-      {compact ? (
+      {controlBarSlot ? (
+        <>
+          {routingSlot ? <div className="sheet-composer-routing">{routingSlot}</div> : null}
+          {controlBarSlot}
+        </>
+      ) : compact ? (
         <div className="sheet-composer-footer">
           <div className="sheet-composer-footer-main">
             {followTarget || hideIntent ? null : intentControl}

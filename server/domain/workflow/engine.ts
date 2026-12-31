@@ -488,6 +488,11 @@ export class WorkflowEngine {
       onArchived: (cid, aid, gen) => this.hosts.lateUsage.invalidateAgent(cid, aid, gen) }));
   }
 
+  runUnderAgentLocks<T>(connectionId: string, agentIds: readonly string[], fn: () => Promise<T>): Promise<T> {
+    const keys = [...new Set(agentIds.map((id) => attachAgentLockKey(this.store, (cid) => this.bridge.liveServerId(cid), connectionId, id)))].sort();
+    return this.exclusiveKeys(keys, fn);
+  }
+
   private exclusiveKeys<T>(keys: readonly string[], fn: () => Promise<T>, index = 0): Promise<T> {
     return index >= keys.length ? fn() : this.exclusive(keys[index]!, () => this.exclusiveKeys(keys, fn, index + 1));
   }

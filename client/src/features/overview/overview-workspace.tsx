@@ -30,6 +30,7 @@ export function OverviewWorkspace({
   onOpenDispatchSettings,
   onOpenTasks,
   onOpenCreateTask,
+  onOpenWorkspace,
   dispatchEnabled = true,
   onNewProject,
   onProjectDeleted,
@@ -63,6 +64,7 @@ export function OverviewWorkspace({
   onOpenDispatchSettings?: () => void;
   onOpenTasks?: () => void;
   onOpenCreateTask?: (projectId?: string) => void;
+  onOpenWorkspace?: (connectionId: string, workspaceId: string, agentId?: string | null) => void;
   dispatchEnabled?: boolean;
   onNewProject: () => void;
   onProjectDeleted: (id: string) => void;
@@ -109,10 +111,12 @@ export function OverviewWorkspace({
           onOpenDispatchSettings={onOpenDispatchSettings}
           onOpenTasks={onOpenTasks}
           onOpenCreateTask={onOpenCreateTask}
+          onOpenWorkspace={onOpenWorkspace}
           onNewProject={onNewProject}
           onProjectDeleted={onProjectDeleted}
           onChanged={onChanged}
           revision={revision}
+          visible={visible}
         />
       </div>
       {model.inboxPanelOpen ? (

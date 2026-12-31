@@ -1,9 +1,10 @@
 import { display, message, wrapMessage, type DisplayText } from "@/lib/messages";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { notify, usePending } from "@/components/ui/feedback";
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { FormEvent } from "react";
+import type { ConnectionDto } from "@shared/dto/connection";
 import type {
   AcceptanceChecklistItemDto,
   ArtifactDto,
@@ -16,6 +17,14 @@ import type { StageRunDto, TaskStageDto } from "@shared/dto/workflow";
 import type { CommentKind } from "@shared/vocab";
 import { Badge } from "@/components/ui/badge";
 import { Disclosure } from "@/components/ui/disclosure";
+import { AttachmentTray } from "@/features/workspace-controls/attachment-tray";
+import { DailyControlBar } from "@/features/workspace-controls/daily-control-bar";
+import { QueueTray } from "@/features/workspace-controls/queue-tray";
+import { RewindDialog } from "@/features/workspace-controls/rewind-dialog";
+import { SlashMentionPopover } from "@/features/workspace-controls/slash-mention-popover";
+import { SubagentsStrip } from "@/features/workspace-controls/subagents-strip";
+import { useSlashMention } from "@/features/workspace-controls/use-slash-mention";
+import { useTaskRunControls } from "@/features/workspace-controls/use-task-run-controls";
 import { api } from "@/lib/api";
 import { MAX_ATTACHMENT_BYTES, errorText } from "@/lib/labels";
 import type { LightboxOpenRequest } from "./attachment-media";
@@ -23,16 +32,8 @@ import { buildAnnotationStatsByAttachment } from "./comment-attachments-view";
 import { CommentCard, kindLabel } from "./comment-card";
 import { CommentComposer } from "./comment-composer";
 import type { ComposerTray, PendingUploadDraft } from "./comment-composer-extras";
-import {
-  findCommentScrollport,
-  getReadingBounds,
-  getVisualViewportHeight,
-  measureFollowAnchorRect,
-  scrollTargetIntoSafeBand,
-  scrollToRevealInDockBand,
-  syncDockedComposerLayout,
-  type Rect,
-} from "./comment-dock-geometry";
+import { findCommentScrollport, type Rect } from "./comment-dock-geometry";
+import { useCommentScrollDock, type AvoidedState, type RevealTarget } from "./use-comment-scroll-dock";
 import { buildFollowDraft, resolveFollowStage } from "./comment-outline";
 import { CommentSelectionBar } from "./comment-selection-bar";
 import {
@@ -56,10 +57,14 @@ import type { SheetTimelineController } from "./sheet/sheet-types";
 type CommentStage = Pick<TaskStageDto, "id" | "kind" | "name" | "position"> & { status?: TaskStageDto["status"] };
 type CommentRun = Pick<StageRunDto, "id" | "taskStageId"> & {
   attempt?: number; kind?: StageRunDto["kind"]; driverType?: StageRunDto["driverType"];
+  status?: string;
+  connectionId?: string | null;
+  paseoWorkspaceId?: string | null;
+  paseoAgentId?: string | null;
   capabilities?: Pick<NonNullable<StageRunDto["capabilities"]>, "interactiveChat">;
   paseoAgentTitle?: string | null; provider?: string | null;
+  usage?: StageRunDto["usage"];
 };
-type RevealTarget = { id: string | null; itemId: string | null; section?: number | null; block: "nearest" | "center"; highlight: boolean; inSafeBand?: boolean };
 
 export function ActivityPanel({
   taskId,
@@ -79,7 +84,7 @@ export function ActivityPanel({
   onOpenHtmlPreview,
   onNavigateEntity,
   onDirtyChange,
-  onChanged, unified = null, composerPortal = false, composerContainer = null,
+  onChanged, connections = [], onOpenWorkspace, unified = null, composerPortal = false, composerContainer = null,
 }: {
   taskId: string;
   comments: CommentDto[];
@@ -99,6 +104,8 @@ export function ActivityPanel({
   onNavigateEntity?: (ref: CommentEntityRefDto) => void;
   onDirtyChange?: (dirty: boolean) => void;
   onChanged: () => void;
+  connections?: ConnectionDto[];
+  onOpenWorkspace?: (connectionId: string, workspaceId: string, agentId?: string | null) => void;
   unified?: SheetTimelineController | null;
   composerPortal?: boolean; composerContainer?: HTMLElement | null;
 }) {
@@ -155,13 +162,7 @@ export function ActivityPanel({
   const revealTarget = useRef<RevealTarget | null>(null);
   const earlierAnchor = useRef<{ height: number; top: number } | null>(null);
   const pendingFollowAvoidance = useRef<{ commentId: string; itemId: string | null; sourceRect: Rect | null } | null>(null);
-  const lastAvoidedRef = useRef<{
-    commentId: string;
-    itemId: string | null;
-    scrollTop: number;
-    vvHeight: number;
-    anchorOffset: { top: number; height: number } | null;
-  } | null>(null);
+  const lastAvoidedRef = useRef<AvoidedState | null>(null);
   const userScrolledAwayRef = useRef(false);
   const [followAvoidTick, setFollowAvoidTick] = useState(0);
   const [pinnedStartCommentId, setPinnedStartCommentId] = useState<string | null>(null);
@@ -251,160 +252,24 @@ export function ActivityPanel({
     runExternalJump(externalJumpComment.commentId);
   }, [externalJumpComment]);
 
-  useLayoutEffect(() => {
-    const box = feed.current;
-    if (!box) return;
-    const anchor = earlierAnchor.current;
-    if (anchor) {
-      earlierAnchor.current = null;
-      const port = box.closest<HTMLElement>(".sheet-scroll, .inbox-detail, .content");
-      if (port) port.scrollTop = anchor.top + (port.scrollHeight - anchor.height);
-    }
-    const reveal = revealTarget.current;
-    if (!reveal) return;
-    const target = reveal.id
-      ? reveal.section != null
-        ? box.querySelector<HTMLElement>(`[data-comment-id="${CSS.escape(reveal.id)}"] [data-comment-section="${reveal.section}"]`)
-        : reveal.itemId
-          ? box.querySelector<HTMLElement>(`[data-comment-item="${CSS.escape(`${reveal.id}:${reveal.itemId}`)}"]`)
-          : box.querySelector<HTMLElement>(`[data-comment-id="${CSS.escape(reveal.id)}"]`)
-      : [...box.querySelectorAll<HTMLElement>("[data-comment-id]")].at(-1);
-    if (!target) {
-      if (reveal.section != null) revealTarget.current = null;
-      return;
-    }
-    revealTarget.current = null;
-    const scrollport = findCommentScrollport(box);
-    if (reveal.inSafeBand && scrollport) {
-      scrollTargetIntoSafeBand(scrollport, target, getReadingBounds(box));
-      lastAvoidedRef.current = {
-        commentId: reveal.id ?? "",
-        itemId: reveal.itemId,
-        scrollTop: scrollport.scrollTop,
-        vvHeight: getVisualViewportHeight(),
-        anchorOffset: null,
-      };
-      userScrolledAwayRef.current = false;
-    } else {
-      target.scrollIntoView({ block: reveal.block, inline: "nearest" });
-    }
-    if (reveal.highlight && reveal.id) {
-      setHighlight({ commentId: reveal.id, itemId: reveal.itemId, section: reveal.section ?? null });
-      if (highlightTimer.current !== null) window.clearTimeout(highlightTimer.current);
-      highlightTimer.current = window.setTimeout(() => setHighlight(null), 2400);
-    }
-  }, [rows, windowSize, expanded, revealTick]);
-
-  useLayoutEffect(() => {
-    const dock = composerFormRef.current;
-    if (!dock) return;
-    return syncDockedComposerLayout(dock, docked);
-  }, [docked]);
-
-  useLayoutEffect(() => {
-    if (!docked || !followTarget) {
-      lastAvoidedRef.current = null;
-      userScrolledAwayRef.current = false;
-      return;
-    }
-    const box = feed.current;
-    const dock = composerFormRef.current;
-    const scrollport = findCommentScrollport(box);
-    if (!box || !dock || !scrollport) return;
-
-    const onScroll = () => {
-      const last = lastAvoidedRef.current;
-      if (!last) return;
-      if (Math.abs(scrollport.scrollTop - last.scrollTop) > 24) {
-        userScrolledAwayRef.current = true;
-      }
-    };
-    const onVvResize = () => {
-      const nextHeight = getVisualViewportHeight();
-      const last = lastAvoidedRef.current;
-      if (!last || userScrolledAwayRef.current) return;
-      if (nextHeight > last.vvHeight) {
-        last.vvHeight = nextHeight;
-        return;
-      }
-      if (nextHeight === last.vvHeight) return;
-      requestAnimationFrame(() => {
-        const latestLast = lastAvoidedRef.current;
-        if (!latestLast || dock.dataset.docked !== "true" || userScrolledAwayRef.current) return;
-        const latestHeight = getVisualViewportHeight();
-        if (latestHeight >= latestLast.vvHeight) return;
-        const safeBounds = getReadingBounds(box, { includeDock: false });
-        const dockRect = dock.getBoundingClientRect();
-        if (dockRect.height <= 0) return;
-        const card = latestLast.itemId
-          ? null
-          : box.querySelector<HTMLElement>(`[data-comment-id="${CSS.escape(followTarget.commentId)}"]`);
-        const anchorRect = latestLast.anchorOffset && card
-          ? (() => {
-              const cardRect = card.getBoundingClientRect();
-              const top = cardRect.top + latestLast.anchorOffset.top;
-              return { top, bottom: top + latestLast.anchorOffset.height };
-            })()
-          : measureFollowAnchorRect(box, followTarget.commentId, followTarget.itemId, Math.max(0, safeBounds.bottom - dockRect.height - safeBounds.top - 16));
-        if (!anchorRect) return;
-        const effectiveDockTop = Math.min(dockRect.top, safeBounds.bottom - dockRect.height);
-        const safeBottom = effectiveDockTop - 8;
-        if (anchorRect.bottom <= safeBottom && latestHeight > latestLast.vvHeight - 20) return;
-        scrollToRevealInDockBand(scrollport, anchorRect, safeBounds.top, effectiveDockTop, 8);
-        lastAvoidedRef.current = {
-          commentId: followTarget.commentId,
-          itemId: followTarget.itemId,
-          scrollTop: scrollport.scrollTop,
-          vvHeight: latestHeight,
-          anchorOffset: latestLast.anchorOffset,
-        };
-      });
-    };
-    scrollport.addEventListener("scroll", onScroll, { passive: true });
-    const vv = window.visualViewport;
-    vv?.addEventListener("resize", onVvResize);
-    return () => {
-      scrollport.removeEventListener("scroll", onScroll);
-      vv?.removeEventListener("resize", onVvResize);
-    };
-  }, [docked, followTarget]);
-
-  useLayoutEffect(() => {
-    const pending = pendingFollowAvoidance.current;
-    if (!pending) return;
-    pendingFollowAvoidance.current = null;
-    const box = feed.current;
-    const dock = composerFormRef.current;
-    if (!box || !dock || dock.dataset.docked !== "true") return;
-    const scrollport = findCommentScrollport(box);
-    if (!scrollport) return;
-    const dockRect = dock.getBoundingClientRect();
-    if (dockRect.height <= 0) return;
-    const safeBounds = getReadingBounds(box, { includeDock: false });
-    const safeTop = safeBounds.top;
-    const effectiveDockTop = Math.min(dockRect.top, safeBounds.bottom - dockRect.height);
-    const safeBandHeight = Math.max(0, effectiveDockTop - safeTop - 12);
-    const anchorRect = pending.sourceRect && pending.sourceRect.height > 0
-      ? { top: pending.sourceRect.top, bottom: pending.sourceRect.bottom }
-      : measureFollowAnchorRect(box, pending.commentId, pending.itemId, safeBandHeight);
-    let anchorOffset: { top: number; height: number } | null = null;
-    if (pending.sourceRect && pending.sourceRect.height > 0 && !pending.itemId) {
-      const card = box.querySelector<HTMLElement>(`[data-comment-id="${CSS.escape(pending.commentId)}"]`);
-      if (card) {
-        const cardRect = card.getBoundingClientRect();
-        anchorOffset = { top: pending.sourceRect.top - cardRect.top, height: pending.sourceRect.height };
-      }
-    }
-    if (anchorRect) scrollToRevealInDockBand(scrollport, anchorRect, safeTop, effectiveDockTop);
-    lastAvoidedRef.current = {
-      commentId: pending.commentId,
-      itemId: pending.itemId,
-      scrollTop: scrollport.scrollTop,
-      vvHeight: getVisualViewportHeight(),
-      anchorOffset,
-    };
-    userScrolledAwayRef.current = false;
-  }, [followAvoidTick]);
+  useCommentScrollDock({
+    feed,
+    composerFormRef,
+    docked,
+    followTarget,
+    earlierAnchor,
+    revealTarget,
+    pendingFollowAvoidance,
+    lastAvoidedRef,
+    userScrolledAwayRef,
+    highlightTimer,
+    setHighlight,
+    rowsLength: rows.length,
+    windowSize,
+    expanded,
+    revealTick,
+    followAvoidTick,
+  });
 
   function loadEarlier() {
     const box = feed.current;
@@ -565,16 +430,28 @@ export function ActivityPanel({
       if (!op.begin()) return;
       setError(null);
       try {
-        const outcome = await unified.sendChat(text);
+        const behavior = runControls.isRunning ? runControls.turnBehavior : "queue";
+        const uploadIds = runControls.attachments.map((a) => a.uploadId);
+        const outcome = behavior === "steer" || uploadIds.length > 0
+          ? await unified.sendChat(text, {
+              activeTurnBehavior: behavior,
+              ...(uploadIds.length > 0 ? { uploadIds } : {}),
+            })
+          : await unified.sendChat(text);
         if (outcome.kind === "rejected") {
           setError(outcome.displayText || errorText(new Error("rejected")));
           return;
         }
         setBody("");
         setMentions([]);
+        runControls.clearAttachments();
         autoDraft.current = null;
-        if (outcome.kind === "accepted") notify(message("sheetChatAccepted"));
-        else notify(message("sheetLocalUnknown"));
+        if (outcome.kind === "accepted") {
+          notify(message("sheetChatAccepted"));
+          runControls.refresh();
+        } else {
+          notify(message("sheetLocalUnknown"));
+        }
       } finally { op.end(); }
       return;
     }
@@ -670,11 +547,71 @@ export function ActivityPanel({
 
   const activeRun = unified?.activeRunId ? runs.find((run) => run.id === unified.activeRunId) ?? null : null;
   const activeStageKind = (activeRun ? stages.find((stage) => stage.id === activeRun.taskStageId) : currentStageId ? stages.find((stage) => stage.id === currentStageId) : null)?.kind ?? null;
+  const runControls = useTaskRunControls({
+    taskId,
+    activeRun: activeRun ? {
+      runId: activeRun.id,
+      connectionId: activeRun.connectionId ?? null,
+      workspaceId: activeRun.paseoWorkspaceId ?? null,
+      agentId: activeRun.paseoAgentId ?? null,
+      driverType: activeRun.driverType ?? null,
+      status: activeRun.status ?? "running",
+      provider: activeRun.provider ?? null,
+      usage: activeRun.usage ?? null,
+    } : null,
+    connections,
+    enabled: Boolean(unified && composerPortal && !readOnly),
+    timelineVersion: unified ? `${unified.activeItems.length}:${unified.streamStatus}` : "",
+    onOpenWorkspace,
+    onChanged,
+  });
+  const taskTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const slashMention = useSlashMention({
+    enabled: Boolean(chatOnly && runControls.active && !readOnly),
+    connectionId: runControls.connectionId,
+    workspaceId: runControls.workspaceId,
+    commands: runControls.commands,
+    text: body,
+    onReplaceText: useCallback((nextText: string, nextCaret: number) => {
+      setBody(nextText);
+      window.requestAnimationFrame(() => {
+        taskTextareaRef.current?.focus();
+        taskTextareaRef.current?.setSelectionRange(nextCaret, nextCaret);
+      });
+    }, []),
+  });
   const reading = useSheetReading({
     enabled: Boolean(unified), readOnly, attachments, artifacts, contentVersion: unified ? `${unified.activeItems.length}:${unified.activeItems.at(-1)?.entry.text.length ?? 0}:${rows.length}:${unified.folds.filter((f) => f.expanded).length}` : rows.length,
     onOpenLightbox, onOpenHtmlPreview, onNavigateEntity,
     onAppendQuote: (quoted) => { setBody((prev) => (prev.trim() ? `${prev.replace(/\s+$/, "")}\n\n${quoted}\n` : `${quoted}\n`)); setFocusTick((n) => n + 1); },
   });
+  const { fork: runFork, setRewindTarget: runSetRewindTarget, active: runControlsActive, isRunning: runControlsRunning, rewindModes: runRewindModes, hostFeatures: runHostFeatures } = runControls;
+  const entryActions = useMemo(() => ({
+    ...reading.entryActions,
+    ...(runControlsActive ? {
+      onFork: !runControlsRunning && runHostFeatures?.agentForkContext === true
+        ? (entry: Parameters<typeof runFork>[0]) => { void runFork(entry); }
+        : undefined,
+      onRewind: !runControlsRunning && runRewindModes.length > 0
+        ? (entry: Parameters<typeof runSetRewindTarget>[0]) => { runSetRewindTarget(entry); }
+        : undefined,
+    } : {}),
+  }), [reading.entryActions, runControlsActive, runControlsRunning, runRewindModes.length, runHostFeatures?.agentForkContext, runFork, runSetRewindTarget]);
+  const handleChatOrCommentDrop: typeof handleComposerDrop = (event) => {
+    if (!(chatOnly && runControls.active)) { handleComposerDrop(event); return; }
+    setComposerDragging(false);
+    const files = Array.from(event.dataTransfer?.files ?? []);
+    if (files.length === 0) return;
+    event.preventDefault();
+    if (runControls.hostFeatures?.uploadedImageAttachments === true) void runControls.uploadFiles(files);
+  };
+  const handleChatOrCommentPaste: typeof handleComposerPaste = (event) => {
+    if (!(chatOnly && runControls.active)) { handleComposerPaste(event); return; }
+    const files = Array.from(event.clipboardData?.files ?? []);
+    if (files.length === 0) return;
+    event.preventDefault();
+    if (runControls.hostFeatures?.uploadedImageAttachments === true) void runControls.uploadFiles(files);
+  };
   const composerNode = !readOnly ? (
         <CommentComposer
           formRef={composerFormRef}
@@ -705,6 +642,51 @@ export function ActivityPanel({
             />
           ) : undefined}
           noticeSlot={unified ? <SheetUnknownNotice controller={unified} /> : undefined}
+          topSlot={chatOnly && runControls.active ? (
+            <>
+              <QueueTray
+                items={runControls.queueItems}
+                onPromote={(mid) => void runControls.promote(mid)}
+                onWithdraw={(mid) => void runControls.withdraw(mid)}
+              />
+              <AttachmentTray
+                items={runControls.attachments}
+                uploadingCount={runControls.uploadingCount}
+                onRemove={runControls.removeAttachment}
+              />
+              {slashMention.trigger ? (
+                <SlashMentionPopover
+                  trigger={slashMention.trigger}
+                  items={slashMention.items}
+                  selectedIndex={slashMention.selectedIndex}
+                  loading={slashMention.trigger.kind === "mention" && slashMention.mentionLoading}
+                  onSelect={slashMention.applyItem}
+                  onClose={slashMention.closeTrigger}
+                />
+              ) : null}
+            </>
+          ) : undefined}
+          textareaRef={taskTextareaRef}
+          onCaretChange={slashMention.onTextCaretChange}
+          onExtraKeyDown={slashMention.handleKeyDown}
+          controlBarSlot={chatOnly && runControls.active && composerPortal ? (
+            <DailyControlBar
+              connectionId={runControls.connectionId}
+              running={runControls.isRunning}
+              disabled={op.pending}
+              submitDisabled={unknownLocked}
+              readOnlyConfig
+              uploadSupported={runControls.hostFeatures?.uploadedImageAttachments === true}
+              attachmentCount={runControls.attachments.length}
+              onPickFiles={(files) => void runControls.uploadFiles(files)}
+              modelConfig={runControls.modelConfig}
+              usage={runControls.usage}
+              turnBehavior={runControls.turnBehavior}
+              onTurnBehaviorChange={runControls.setTurnBehavior}
+              onStop={() => void runControls.stop()}
+              stopping={runControls.stopping}
+            />
+          ) : undefined}
           pendingUploads={pendingUploads}
           selectedAttachmentIds={selectedAttachmentIds}
           selectedArtifactIds={selectedArtifactIds}
@@ -721,8 +703,8 @@ export function ActivityPanel({
           onSubmit={send}
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
-          onDrop={handleComposerDrop}
-          onPaste={handleComposerPaste}
+          onDrop={handleChatOrCommentDrop}
+          onPaste={handleChatOrCommentPaste}
           onBodyChange={(nextBody, nextMentions) => { setBody(nextBody); setMentions(nextMentions); }}
           onIntentChange={setIntent}
           onJumpToFollow={() => {
@@ -743,6 +725,9 @@ export function ActivityPanel({
     <fieldset ref={reading.rootRef} className="section activity-panel" disabled={op.pending} aria-busy={op.pending}
       data-read-only={readOnly ? "true" : undefined} data-docked={docked ? "true" : undefined}>
       {reading.findBar}
+      {runControls.active ? (
+        <SubagentsStrip subagents={runControls.subagents} onLoadTimeline={runControls.loadSubagentTimeline} />
+      ) : null}
       {unified ? <SheetStageFolds controller={unified} resolveRun={resolveRun} activeRun={activeRun} activeStageKind={activeStageKind} entryActions={reading.entryActions} renderComment={(id, lateTarget) => {
         const row = rows.find((entry) => entry.commentId === id);
         return row ? renderCommentCard(row, true, lateTarget) : null;
@@ -772,7 +757,7 @@ export function ActivityPanel({
             let lastAgentKey: string | null = null;
             return sheetBlocks.map((block) => {
               if (block.kind === "processGroup" || block.kind === "chat") {
-                const rendered = renderChatBlocks([block], resolveRun, lastAgentKey, reading.entryActions);
+                const rendered = renderChatBlocks([block], resolveRun, lastAgentKey, entryActions);
                 lastAgentKey = rendered.lastAgentKey;
                 return rendered.nodes[0];
               }
@@ -790,6 +775,13 @@ export function ActivityPanel({
       <CommentSelectionBar enabled={!readOnly && !op.pending} resetKey={taskId}
         onFollow={(commentId, kind, quote, sourceRect) => startFollow(commentId, null, kind, quote, sourceRect)} />
       {reading.overlays}
+      <RewindDialog
+        open={runControls.rewindTarget !== null}
+        modes={runControls.rewindModes}
+        busy={runControls.rewinding}
+        onOpenChange={(open) => { if (!open) runControls.setRewindTarget(null); }}
+        onConfirm={runControls.confirmRewind}
+      />
     </fieldset>
   );
 }

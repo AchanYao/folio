@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { RefObject } from "react";
-import { eventsTabPath, inboxSelectionPath, isSharePath, pagePath, parsePagePath, templatesTabPath, type EventsTab, type TemplatesTab, type View } from "@/lib/page-route";
+import { eventsTabPath, inboxSelectionPath, isSharePath, pagePath, parsePagePath, templatesTabPath, workspacePath, type EventsTab, type TemplatesTab, type View } from "@/lib/page-route";
 
 export const inboxHeadingHash = "#overview-inbox-heading";
 
@@ -9,6 +9,7 @@ export function usePageRoute(contentRef: RefObject<HTMLDivElement | null>) {
   const [locationSearch, setLocationSearch] = useState(() => window.location.search);
   const [shareLanding, setShareLanding] = useState(() => isSharePath(window.location.pathname));
   const { view, taskId } = route;
+  const workspace = route.workspace ?? null;
 
   useEffect(() => {
     // Desk only mounts after authentication; leave the login URL untouched.
@@ -97,5 +98,15 @@ export function usePageRoute(contentRef: RefObject<HTMLDivElement | null>) {
     setRoute(parsePagePath(window.location.pathname));
   }, []);
 
-  return { view, taskId, locationSearch, shareLanding, navigate, writeInboxUrl, writeBoardTaskUrl, writeEventsTabUrl, writeTemplatesTabUrl };
+  const navigateWorkspace = useCallback((connectionId: string, workspaceId: string, agentId?: string | null, mode: "push" | "replace" = "push") => {
+    const url = workspacePath(connectionId, workspaceId, agentId);
+    if (`${window.location.pathname}${window.location.search}` === url) return;
+    if (mode === "push") window.history.pushState(null, "", url);
+    else window.history.replaceState(window.history.state, "", url);
+    setLocationSearch(window.location.search);
+    setShareLanding(false);
+    setRoute(parsePagePath(window.location.pathname));
+  }, []);
+
+  return { view, taskId, workspace, locationSearch, shareLanding, navigate, navigateWorkspace, writeInboxUrl, writeBoardTaskUrl, writeEventsTabUrl, writeTemplatesTabUrl };
 }

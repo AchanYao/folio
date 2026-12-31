@@ -21,6 +21,8 @@ export type SheetResolveRun = (runId: string | null) => RunDisplay | null;
 export type SheetEntryActions = {
   readOnly?: boolean;
   onQuote?: (rawText: string) => void;
+  onFork?: (entry: ChatEntry) => void;
+  onRewind?: (entry: ChatEntry) => void;
   onOpenFileLink?: (info: FileLinkInfo) => void;
   onOpenInlineImage?: (target: InlineImageOpenTarget) => void;
 };
@@ -191,7 +193,13 @@ export function SheetChatEntryRow({
         <header className="tl-head">
           <span className="tl-author">{t("sheetChatActorHuman")}</span>
           <span className="sheet-chat-chips">
-            <SheetTurnActions markdown={entry.text} onQuote={actions?.onQuote} readOnly={actions?.readOnly} />
+            <SheetTurnActions
+              markdown={entry.text}
+              onQuote={actions?.onQuote}
+              onFork={actions?.onFork && entry.messageId ? () => actions.onFork!(entry) : undefined}
+              onRewind={actions?.onRewind && entry.messageId ? () => actions.onRewind!(entry) : undefined}
+              readOnly={actions?.readOnly}
+            />
             {routeBadge}
             <Badge tone={tone}>{routeLabel}</Badge>
             <span className="tiny">{time}</span>
@@ -218,7 +226,12 @@ export function SheetChatEntryRow({
             {run?.model ? <span className="tiny"> · {run.model}</span> : null}
           </span>
           <span className="sheet-chat-chips">
-            <SheetTurnActions markdown={entry.text} onQuote={actions?.onQuote} readOnly={actions?.readOnly} />
+            <SheetTurnActions
+              markdown={entry.text}
+              onQuote={actions?.onQuote}
+              onFork={actions?.onFork && entry.messageId ? () => actions.onFork!(entry) : undefined}
+              readOnly={actions?.readOnly}
+            />
             {routeBadge}
             <span className="tiny">{time}</span>
           </span>
@@ -272,7 +285,7 @@ export function SheetLocalRow({
       {item.reconcile ? <p className="tiny sheet-chat-note">{t(RECONCILE_KEYS[item.reconcile])}</p> : null}
       {item.state === "unknown" ? (
         <div className="sheet-chat-local-actions">
-          <Button type="button" size="sm" variant="outline" disabled={fieldsetDisabled || reconciling || !item.runId} onClick={() => onReconcile(item)}>
+          <Button type="button" size="sm" variant="outline" disabled={fieldsetDisabled || reconciling} onClick={() => onReconcile(item)}>
             {reconciling ? t("sheetReconciling") : t("sheetReconcileNow")}
           </Button>
         </div>

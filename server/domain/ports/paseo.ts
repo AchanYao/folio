@@ -271,11 +271,30 @@ export type ParkedTurnHumanMessages = {
   humanMessageIds: string[];
 };
 
+export type ChatUploadedFileRef = {
+  type: "uploaded_file";
+  id: string;
+  fileName: string;
+  mimeType: string;
+  size: number;
+  path: string;
+  role?: "image";
+};
+
 export type ChatSessionHandle = {
   isValid(): boolean;
   supportsQueue(): boolean | null;
   inspectLive(agentId: string): Promise<NormalizedAgent | null>;
   sendQueued(agentId: string, text: string, messageId: string): Promise<void>;
+  sendTurn?(
+    agentId: string,
+    text: string,
+    options: {
+      messageId: string;
+      activeTurnBehavior: "queue" | "steer";
+      attachments?: ChatUploadedFileRef[];
+    },
+  ): Promise<void>;
   inspectMessageDelivery(agentId: string, options: MessageDeliveryCheckOptions): Promise<MessageDeliveryCheck>;
 };
 

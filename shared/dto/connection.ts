@@ -95,6 +95,13 @@ export type AgentUsageDto = {
   contextWindowMaxTokens: number | null;
 };
 
+export type AgentCapabilitiesDto = {
+  supportsRewindConversation?: boolean;
+  supportsRewindFiles?: boolean;
+  supportsRewindBoth?: boolean;
+  supportsDynamicModes?: boolean;
+};
+
 export type NormalizedAgent = {
   id: string;
   title: string | null;
@@ -103,6 +110,7 @@ export type NormalizedAgent = {
   cwd: string;
   modeId?: string | null;
   thinkingOptionId?: string | null;
+  capabilities?: AgentCapabilitiesDto;
   status: AgentLifecycle | "unknown";
   activeTurn: { turnId: string; startedAt: string | null } | null;
   pendingPermissions: NormalizedPendingPermission[];

@@ -220,7 +220,7 @@ export function AppShell({
   const hostsCapsule = connections.length === 0
     ? t("hostsCapsuleEmpty")
     : t("hostsCapsule", liveHosts, connections.length, drivers.join(" + "));
-  const managementView = view !== "overview" && view !== "board";
+  const managementView = view !== "overview" && view !== "board" && view !== "workspace";
   const pendingLabel = t("pendingCount", inboxCount);
   const pending = inboxCount > 0 ? pendingParts(pendingLabel, inboxCount) : null;
 

@@ -1,5 +1,6 @@
 import type { NormalizedAgent } from "@shared/dto/connection.js";
-import { ChatNotSent, type ChatSessionHandle, type MessageDeliveryCheck, type MessageDeliveryCheckOptions } from "../domain/ports/paseo.js";
+import { ChatNotSent, type ChatSessionHandle, type ChatUploadedFileRef, type MessageDeliveryCheck, type MessageDeliveryCheckOptions } from "../domain/ports/paseo.js";
+import { getDaemonAccess } from "./daemon-registry.js";
 import type { DeskConnectionState, DeskSession } from "./official.js";
 import { redactAgentSnapshot } from "./observation-sync.js";
 
@@ -77,6 +78,32 @@ export function captureBridgeChatSession(
       if (!isValid()) throw new ChatNotSent("not_live");
       if (supportsQueue() !== true) throw new ChatNotSent("queue_unsupported");
       await session.send(agentId, text, { messageId, activeTurnBehavior: "queue" });
+    },
+    async sendTurn(
+      agentId: string,
+      text: string,
+      options: { messageId: string; activeTurnBehavior: "queue" | "steer"; attachments?: ChatUploadedFileRef[] },
+    ): Promise<void> {
+      if (!isValid()) throw new ChatNotSent("not_live");
+      if (options.activeTurnBehavior === "queue" && supportsQueue() !== true) throw new ChatNotSent("queue_unsupported");
+      const access = getDaemonAccess(session);
+      if ((options.attachments?.length ?? 0) > 0) {
+        if (!access) throw new ChatNotSent("not_live");
+        await access.sendMessage(agentId, text, {
+          messageId: options.messageId,
+          activeTurnBehavior: options.activeTurnBehavior,
+          attachments: options.attachments,
+        });
+        return;
+      }
+      if (access && options.activeTurnBehavior === "steer") {
+        await access.sendMessage(agentId, text, {
+          messageId: options.messageId,
+          activeTurnBehavior: "steer",
+        });
+        return;
+      }
+      await session.send(agentId, text, { messageId: options.messageId, activeTurnBehavior: options.activeTurnBehavior });
     },
     async inspectMessageDelivery(agentId: string, options: MessageDeliveryCheckOptions): Promise<MessageDeliveryCheck> {
       if (!isValid()) return { status: "unknown" };

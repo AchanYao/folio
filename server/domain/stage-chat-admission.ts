@@ -12,7 +12,7 @@ import type { FolioStore } from "../store/index.js";
 import type { StageRunRow } from "../store/stage-runs.js";
 import type { TaskRow } from "../store/tasks.js";
 import type { TaskStageRow } from "../store/workflow.js";
-import { ChatNotSent, type ChatSessionHandle, type StageChatPaseoPort } from "./ports/paseo.js";
+import { ChatNotSent, type ChatSessionHandle, type ChatUploadedFileRef, type StageChatPaseoPort } from "./ports/paseo.js";
 import { sameEndpoint } from "./ports/paseo-helpers.js";
 import { isTaskClosed } from "./task-closure.js";
 import type { WorkflowEngine } from "./workflow/engine.js";
@@ -89,7 +89,12 @@ export function skippedForAdmissionFailure(reason: AdmissionFailureReason): Extr
   }
 }
 
-export function admitStageChatRun(deps: StageChatDeps, task: TaskRow, expectedRunId: string): AdmissionCheck<AdmittedStageChat> {
+export function admitStageChatRun(
+  deps: StageChatDeps,
+  task: TaskRow,
+  expectedRunId: string,
+  options?: { requireQueue?: boolean },
+): AdmissionCheck<AdmittedStageChat> {
   if (isTaskClosed(task)) return { ok: false, reason: "task_closed" };
   if (task.current_run_id !== expectedRunId) return { ok: false, reason: "run_changed" };
   const run = deps.store.runs.getStageRun(expectedRunId);
@@ -113,7 +118,7 @@ export function admitStageChatRun(deps: StageChatDeps, task: TaskRow, expectedRu
   }
   const chatSession = deps.bridge.captureChatSession(connection.id, connection.endpoint_generation);
   if (!chatSession || !chatSession.isValid()) return { ok: false, reason: "offline" };
-  if (chatSession.supportsQueue() !== true) return { ok: false, reason: "queue_unsupported" };
+  if (options?.requireQueue !== false && chatSession.supportsQueue() !== true) return { ok: false, reason: "queue_unsupported" };
   const binding: ChatBinding = {
     connectionId: connection.id,
     endpointGeneration: connection.endpoint_generation,
@@ -137,6 +142,7 @@ export function recheckStageChatTarget(
   taskId: string,
   target: StageChatTarget,
   chatSession: ChatSessionHandle,
+  options?: { requireQueue?: boolean },
 ): AdmissionCheck<{ task: TaskRow; run: StageRunRow }> {
   const task = deps.store.tasks.getTask(taskId);
   if (!task || isTaskClosed(task)) return { ok: false, reason: "task_closed" };
@@ -166,7 +172,7 @@ export function recheckStageChatTarget(
     return { ok: false, reason: "resume_pending" };
   }
   if (!chatSession.isValid()) return { ok: false, reason: "offline" };
-  if (chatSession.supportsQueue() !== true) return { ok: false, reason: "queue_unsupported" };
+  if (options?.requireQueue !== false && chatSession.supportsQueue() !== true) return { ok: false, reason: "queue_unsupported" };
   return { ok: true, value: { task, run } };
 }
 
@@ -174,7 +180,13 @@ type InspectResult =
   | { ok: true }
   | { ok: false; skipped: Extract<CommentNotificationResult, { status: "skipped" }>; httpStatus: HttpError };
 
-export async function inspectAdmittedAgent(deps: Pick<StageChatDeps, "store">, taskId: string, target: StageChatTarget, chatSession: ChatSessionHandle): Promise<InspectResult> {
+export async function inspectAdmittedAgent(
+  deps: Pick<StageChatDeps, "store">,
+  taskId: string,
+  target: StageChatTarget,
+  chatSession: ChatSessionHandle,
+  options?: { allowPendingPermissions?: boolean },
+): Promise<InspectResult> {
   let agent;
   try {
     agent = await chatSession.inspectLive(target.agentId);
@@ -190,7 +202,9 @@ export async function inspectAdmittedAgent(deps: Pick<StageChatDeps, "store">, t
   }
   if (!agent) return { ok: false, skipped: { status: "skipped", reason: "agent_missing" }, httpStatus: httpError(409, "stage_chat.agent_unavailable", "stage_chat.agent_unavailable") };
   if (agent.archivedAt != null) return { ok: false, skipped: { status: "skipped", reason: "archived" }, httpStatus: httpError(409, "stage_chat.agent_unavailable", "stage_chat.agent_unavailable") };
-  if (agent.pendingPermissions.length > 0) return { ok: false, skipped: { status: "skipped", reason: "permissions" }, httpStatus: httpError(409, "stage_chat.permission_pending", "stage_chat.permission_pending") };
+  if (!options?.allowPendingPermissions && agent.pendingPermissions.length > 0) {
+    return { ok: false, skipped: { status: "skipped", reason: "permissions" }, httpStatus: httpError(409, "stage_chat.permission_pending", "stage_chat.permission_pending") };
+  }
   if (agent.status === "closed" && agent.resumable === false) return { ok: false, skipped: { status: "skipped", reason: "agent_closed" }, httpStatus: httpError(409, "stage_chat.agent_unavailable", "stage_chat.agent_unavailable") };
   if (agent.status === "unknown") return { ok: false, skipped: { status: "skipped", reason: "agent_unknown" }, httpStatus: httpError(409, "stage_chat.agent_unavailable", "stage_chat.agent_unavailable") };
   const taskLabel = agent.labels?.["folio.task_id"]?.trim();
@@ -206,21 +220,39 @@ export async function sendDirectStageChat(
   expectedRunId: string,
   messageText: string,
   clientMessageId: string,
+  options?: {
+    activeTurnBehavior?: "queue" | "steer";
+    attachments?: ChatUploadedFileRef[];
+    resolveAttachments?: (connectionId: string, endpointGeneration: number) => ChatUploadedFileRef[];
+  },
 ): Promise<{ status: 200 | 202; body: StageChatSendResponse }> {
-  const admitted = admitStageChatRun(deps, task, expectedRunId);
+  const behavior: "queue" | "steer" = options?.activeTurnBehavior === "steer" ? "steer" : "queue";
+  const admitted = admitStageChatRun(deps, task, expectedRunId, { requireQueue: behavior === "queue" });
   if (!admitted.ok) throw httpErrorForAdmissionFailure(admitted.reason);
   const { target, binding, chatSession } = admitted.value;
+  // B2: Resolve upload receipts strictly AFTER admitStageChatRun succeeds, scoped to admitted (connectionId, endpointGeneration).
+  const resolvedAttachments = options?.resolveAttachments
+    ? options.resolveAttachments(binding.connectionId, binding.endpointGeneration)
+    : options?.attachments;
   const messageId = stageChatMessageId(target.runId, clientMessageId);
   const delivery: ChatDelivery = { ...binding, messageId };
 
   const inspected = await inspectAdmittedAgent(deps, task.id, target, chatSession);
-  const rechecked = recheckStageChatTarget(deps, task.id, target, chatSession);
+  const rechecked = recheckStageChatTarget(deps, task.id, target, chatSession, { requireQueue: behavior === "queue" });
   if (!rechecked.ok) throw httpErrorForAdmissionFailure(rechecked.reason);
   if (!inspected.ok) throw inspected.httpStatus;
 
   const redacted = redactSensitiveText(messageText, deps.bridge.knownSecrets());
   try {
-    await chatSession.sendQueued(binding.agentId, redacted, messageId);
+    if (chatSession.sendTurn && (behavior === "steer" || (resolvedAttachments?.length ?? 0) > 0)) {
+      await chatSession.sendTurn(binding.agentId, redacted, {
+        messageId,
+        activeTurnBehavior: behavior,
+        ...(resolvedAttachments?.length ? { attachments: resolvedAttachments } : {}),
+      });
+    } else {
+      await chatSession.sendQueued(binding.agentId, redacted, messageId);
+    }
     return { status: 200, body: { status: "accepted_queued", ...delivery } };
   } catch (error) {
     const preSend = error instanceof ChatNotSent ? error.code : null;

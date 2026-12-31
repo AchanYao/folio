@@ -3,6 +3,13 @@ export type ChatDelivery = ChatBinding & { messageId: string };
 export type ChatCursor = { epoch: string; seq: number };
 export type ChatRetirement = { retireFromSeq: number; seq: number };
 
+export type ChatEntryImageDto = {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  size: number;
+};
+
 export type ChatEntry = {
   seq: number;
   startSeq?: number;
@@ -12,6 +19,8 @@ export type ChatEntry = {
   text: string;
   timestamp: string;
   clientMessageId?: string;
+  messageId?: string;
+  images?: ChatEntryImageDto[];
 };
 
 export type ChatPage = {
@@ -40,9 +49,14 @@ export type ChatFrame = ChatBinding & { recoveryVersion: number } & (
 );
 
 const CHAT_MESSAGE_PREFIX = "folio-chat:";
+const FREE_CHAT_MESSAGE_PREFIX = "folio-free:";
 
 export function stageChatMessageId(runId: string, clientMessageId: string): string {
   return `${CHAT_MESSAGE_PREFIX}${runId}:${clientMessageId.toLowerCase()}`;
+}
+
+export function freeChatMessageId(agentId: string, clientMessageId: string): string {
+  return `${FREE_CHAT_MESSAGE_PREFIX}${agentId}:${clientMessageId.toLowerCase()}`;
 }
 
 export function stageChatCommentMessageId(runId: string, commentId: string): string {

@@ -9,6 +9,7 @@ import { inspectStageChatDeliveryStatus } from "../../domain/stage-chat-status.j
 import type { WorkflowEngine } from "../../domain/workflow/engine.js";
 import { httpError } from "../../errors.js";
 import { text } from "../../http/validate.js";
+import { resolveUploadReceipts } from "../../paseo/agent-attachments.js";
 import type { PaseoBridge } from "../../paseo/bridge.js";
 import type { FolioStore } from "../../store/index.js";
 import { readStrictBody, requireHuman, requireTask, type AppEnv } from "./context.js";
@@ -39,7 +40,31 @@ export function mountStageChatSend(
     const runId = text(c.req.param("runId"), "运行", 1, 120);
     const messageText = text(body.text, "消息", 1, COMMENT_BODY_MAX);
     const clientMessageId = normalizeStageChatClientMessageId(body.clientMessageId);
-    const result = await sendDirectStageChat(opts, task, runId, messageText, clientMessageId);
+    let activeTurnBehavior: "queue" | "steer" = "queue";
+    if (body.activeTurnBehavior !== undefined && body.activeTurnBehavior !== null && body.activeTurnBehavior !== "") {
+      if (body.activeTurnBehavior === "queue" || body.activeTurnBehavior === "steer") {
+        activeTurnBehavior = body.activeTurnBehavior;
+      } else {
+        throw httpError(400, "bad_field", "field.wrong_type", { label: "activeTurnBehavior" });
+      }
+    }
+    if (body.providerSwitch !== undefined && body.providerSwitch !== null) {
+      throw httpError(400, "bad_field", "field.wrong_type", { label: "providerSwitch" });
+    }
+    let uploadIds: string[] | undefined;
+    if (body.uploadIds !== undefined && body.uploadIds !== null) {
+      if (!Array.isArray(body.uploadIds)) throw httpError(400, "bad_field", "field.wrong_type", { label: "uploadIds" });
+      uploadIds = body.uploadIds.map((item) => text(item, "uploadId", 1, 120));
+    }
+    const result = await sendDirectStageChat(opts, task, runId, messageText, clientMessageId, {
+      activeTurnBehavior,
+      ...(uploadIds?.length
+        ? {
+            resolveAttachments: (connectionId, endpointGeneration) =>
+              resolveUploadReceipts(connectionId, endpointGeneration, uploadIds),
+          }
+        : {}),
+    });
     return c.json(result.body, result.status);
   });
 

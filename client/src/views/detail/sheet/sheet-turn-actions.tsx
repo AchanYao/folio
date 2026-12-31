@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, Copy, Quote } from "lucide-react";
+import { Check, Copy, GitFork, Quote, RotateCcw } from "lucide-react";
 import { useTranslator } from "@/lib/language";
 import { copyPlainText } from "./renderers/code-block";
 
@@ -15,10 +15,14 @@ export function formatMarkdownQuote(text: string): string {
 export function SheetTurnActions({
   markdown,
   onQuote,
+  onFork,
+  onRewind,
   readOnly = false,
 }: {
   markdown: string;
   onQuote?: (rawText: string) => void;
+  onFork?: () => void;
+  onRewind?: () => void;
   readOnly?: boolean;
 }) {
   const t = useTranslator();
@@ -61,6 +65,30 @@ export function SheetTurnActions({
         {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
         <span>{copied ? t("sheetCodeCopied") : t("sheetTurnCopy")}</span>
       </button>
+      {onFork ? (
+        <button
+          type="button"
+          className="sheet-turn-action-btn"
+          onClick={onFork}
+          aria-label={t("ctrlForkAction")}
+          title={t("ctrlForkAction")}
+        >
+          <GitFork size={12} aria-hidden="true" />
+          <span>{t("ctrlForkAction")}</span>
+        </button>
+      ) : null}
+      {!readOnly && onRewind ? (
+        <button
+          type="button"
+          className="sheet-turn-action-btn"
+          onClick={onRewind}
+          aria-label={t("ctrlRewindAction")}
+          title={t("ctrlRewindAction")}
+        >
+          <RotateCcw size={12} aria-hidden="true" />
+          <span>{t("ctrlRewindAction")}</span>
+        </button>
+      ) : null}
     </div>
   );
 }

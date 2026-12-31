@@ -167,13 +167,19 @@ export async function sendStageChatMessage(
   text: string,
   clientMessageId: string,
   binding: ChatBinding,
+  options?: { activeTurnBehavior?: "queue" | "steer"; uploadIds?: string[] },
 ): Promise<StageChatSendOutcome> {
   const messageId = stageChatMessageId(runId, clientMessageId);
   const fallback: ChatDelivery = { ...binding, messageId };
   try {
     const payload = await api.request<unknown>(messagePath(taskId, runId), {
       method: "POST",
-      body: JSON.stringify({ text, clientMessageId }),
+      body: JSON.stringify({
+        text,
+        clientMessageId,
+        ...(options?.activeTurnBehavior ? { activeTurnBehavior: options.activeTurnBehavior } : {}),
+        ...(options?.uploadIds?.length ? { uploadIds: options.uploadIds } : {}),
+      }),
     });
     const normalized = normalizeSendResponse(payload, binding, messageId);
     if (normalized.status === "accepted_queued") {

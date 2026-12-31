@@ -320,4 +320,53 @@
   .html-preview-toolbar .seg,
   .html-preview-width { display: none; }
   .html-preview-mobile-fit { display: inline; }
+  .ws-sheet-head { padding: 8px 12px; }
+  .ws-sheet-body { padding: 10px 12px 14px; }
+  .ws-sheet-composer { padding: 6px 8px max(6px, env(safe-area-inset-bottom)); }
+  .ws-composer-box { padding: 8px 8px 6px; }
+  .ws-attach-text, .ws-model-full, .ws-ctx-full { display: none; }
+  .ws-model-short, .ws-ctx-short { display: inline; }
+  .ws-daily-bar { gap: 4px; }
+  .ws-daily-left, .ws-daily-right { gap: 4px; }
+  .ws-daily-left > .ws-ctrl-anchor:has(.ws-model-capsule),
+  .ws-daily-left > .ws-model-readonly { flex: 1 1 0; min-width: 0; max-width: 100%; }
+  .ws-model-capsule { width: 100%; max-width: 100%; padding: 0 6px; overflow: hidden; }
+  .ws-ctx-pill { padding: 0 6px; flex: 0 0 auto; }
+  .ws-split-main { padding-inline: 8px; }
+  .ws-header-strip { flex-wrap: wrap; }
+  .ws-header-left { flex: 1 1 100%; gap: 6px; }
+  .ws-header-left > .ws-ctrl-anchor { flex: 1 1 0; min-width: 0; }
+  .ws-pill-select { width: 100%; max-width: none; }
+  .ws-pill-select > .meta { display: none; }
+  .entry-dir-chip { max-width: 100%; flex: 1 1 140px; }
+  .entry-dir-input { min-width: 0; max-width: none; width: 100%; }
+}
+@media (max-width: 960px), (any-pointer: coarse) {
+  .ws-attach-btn,
+  .ws-model-capsule,
+  .ws-ctx-pill,
+  .ws-stop-btn,
+  .ws-split-caret,
+  .ws-pill-select,
+  .ws-more-btn,
+  .ws-header-right > .ui-button,
+  .ws-queue-btn,
+  .ws-menu-item,
+  .ws-completion-row,
+  .ws-subagents-head,
+  .ws-icon-close,
+  .ws-att-remove,
+  .ws-rewind-card,
+  .ws-rewind-confirm,
+  .entry-dir-chip,
+  .entry-dir-input,
+  .entry-branch-select { min-height: 44px; }
+  .ws-attach-btn,
+  .ws-daily-right .ws-stop-btn,
+  .ws-more-btn,
+  .ws-header-right > .ui-button,
+  .ws-icon-close,
+  .ws-att-remove,
+  .ws-split-send .ws-split-caret { min-width: 44px; width: auto; justify-content: center; }
+  .ws-split-main { min-height: 44px; }
 }
