@@ -1,0 +1,66 @@
+import { useEffect, useState } from "react";
+import { Check, Copy, Quote } from "lucide-react";
+import { useTranslator } from "@/lib/language";
+import { copyPlainText } from "./renderers/code-block";
+
+export function formatMarkdownQuote(text: string): string {
+  const normalized = text.replace(/\r\n/g, "\n").trim();
+  if (!normalized) return "";
+  return normalized
+    .split("\n")
+    .map((line) => (line.length > 0 ? `> ${line}` : ">"))
+    .join("\n");
+}
+
+export function SheetTurnActions({
+  markdown,
+  onQuote,
+  readOnly = false,
+}: {
+  markdown: string;
+  onQuote?: (rawText: string) => void;
+  readOnly?: boolean;
+}) {
+  const t = useTranslator();
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
+  if (!markdown.trim()) return null;
+
+  return (
+    <div className="sheet-turn-actions" role="group" aria-label={t("sheetTurnActionsLabel")}>
+      {!readOnly && onQuote ? (
+        <button
+          type="button"
+          className="sheet-turn-action-btn"
+          onClick={() => onQuote(markdown)}
+          aria-label={t("sheetTurnQuote")}
+          title={t("sheetTurnQuote")}
+        >
+          <Quote size={12} aria-hidden="true" />
+          <span>{t("sheetTurnQuote")}</span>
+        </button>
+      ) : null}
+      <button
+        type="button"
+        className="sheet-turn-action-btn"
+        onClick={() => {
+          void copyPlainText(markdown).then((ok) => {
+            if (ok) setCopied(true);
+          });
+        }}
+        aria-label={copied ? t("sheetCodeCopied") : t("sheetTurnCopy")}
+        title={copied ? t("sheetCodeCopied") : t("sheetTurnCopy")}
+        aria-live="polite"
+      >
+        {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+        <span>{copied ? t("sheetCodeCopied") : t("sheetTurnCopy")}</span>
+      </button>
+    </div>
+  );
+}

@@ -73,6 +73,19 @@ export function ShortcutsDialog({
     </>
   );
 
+  const modFindKeys = apple ? (
+    <>
+      <KeyCap>⌘</KeyCap>
+      <KeyCap>F</KeyCap>
+    </>
+  ) : (
+    <>
+      <KeyCap>Ctrl</KeyCap>
+      <span className="shortcuts-sep" aria-hidden="true">+</span>
+      <KeyCap>F</KeyCap>
+    </>
+  );
+
   return (
     <Dialog
       open={open}
@@ -186,6 +199,7 @@ export function ShortcutsDialog({
                   )}
                 />
                 <ShortcutRow label={t("shortcutsFocusComment")} dim={singleOff} keys={<KeyCap dim={singleOff}>R</KeyCap>} />
+                <ShortcutRow label={t("shortcutsFindInSheet")} keys={modFindKeys} />
               </div>
             </section>
 

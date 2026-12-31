@@ -50,6 +50,7 @@ import { formatProviderModelLabel, formatSheetAgentTitle } from "./sheet/sheet-f
 import { sheetReceiptLabel } from "./sheet/sheet-comment-receipt";
 import { SheetLocalRow, type RunDisplay, type SheetResolveRun } from "./sheet/sheet-chat-entry";
 import { renderChatBlocks, SheetRoutingControls, SheetStageFolds, SheetUnknownNotice } from "./sheet/sheet-timeline";
+import { useSheetReading } from "./sheet/use-sheet-reading";
 import type { SheetTimelineController } from "./sheet/sheet-types";
 
 type CommentStage = Pick<TaskStageDto, "id" | "kind" | "name" | "position"> & { status?: TaskStageDto["status"] };
@@ -649,6 +650,7 @@ export function ActivityPanel({
         highlightedSection={highlight?.commentId === comment.id ? highlight.section : null}
         parentComment={parent} stageName={stage?.name ?? null}
         routeBadge={routeBadge}
+        richRender={Boolean(unified)}
         receiptLabel={unified ? (receipt) => sheetReceiptLabel(unified, comment.id, receipt) : undefined}
         onToggleExpand={(open) => setExpanded((current) => {
           const next = new Set(current);
@@ -668,6 +670,11 @@ export function ActivityPanel({
 
   const activeRun = unified?.activeRunId ? runs.find((run) => run.id === unified.activeRunId) ?? null : null;
   const activeStageKind = (activeRun ? stages.find((stage) => stage.id === activeRun.taskStageId) : currentStageId ? stages.find((stage) => stage.id === currentStageId) : null)?.kind ?? null;
+  const reading = useSheetReading({
+    enabled: Boolean(unified), readOnly, attachments, artifacts, contentVersion: unified ? `${unified.activeItems.length}:${unified.activeItems.at(-1)?.entry.text.length ?? 0}:${rows.length}:${unified.folds.filter((f) => f.expanded).length}` : rows.length,
+    onOpenLightbox, onOpenHtmlPreview, onNavigateEntity,
+    onAppendQuote: (quoted) => { setBody((prev) => (prev.trim() ? `${prev.replace(/\s+$/, "")}\n\n${quoted}\n` : `${quoted}\n`)); setFocusTick((n) => n + 1); },
+  });
   const composerNode = !readOnly ? (
         <CommentComposer
           formRef={composerFormRef}
@@ -733,9 +740,10 @@ export function ActivityPanel({
         />
   ) : null;
   return (
-    <fieldset className="section activity-panel" disabled={op.pending} aria-busy={op.pending}
+    <fieldset ref={reading.rootRef} className="section activity-panel" disabled={op.pending} aria-busy={op.pending}
       data-read-only={readOnly ? "true" : undefined} data-docked={docked ? "true" : undefined}>
-      {unified ? <SheetStageFolds controller={unified} resolveRun={resolveRun} activeRun={activeRun} activeStageKind={activeStageKind} renderComment={(id, lateTarget) => {
+      {reading.findBar}
+      {unified ? <SheetStageFolds controller={unified} resolveRun={resolveRun} activeRun={activeRun} activeStageKind={activeStageKind} entryActions={reading.entryActions} renderComment={(id, lateTarget) => {
         const row = rows.find((entry) => entry.commentId === id);
         return row ? renderCommentCard(row, true, lateTarget) : null;
       }} /> : null}
@@ -764,7 +772,7 @@ export function ActivityPanel({
             let lastAgentKey: string | null = null;
             return sheetBlocks.map((block) => {
               if (block.kind === "processGroup" || block.kind === "chat") {
-                const rendered = renderChatBlocks([block], resolveRun, lastAgentKey);
+                const rendered = renderChatBlocks([block], resolveRun, lastAgentKey, reading.entryActions);
                 lastAgentKey = rendered.lastAgentKey;
                 return rendered.nodes[0];
               }
@@ -781,6 +789,7 @@ export function ActivityPanel({
       {composerPortal ? (composerNode && composerContainer ? createPortal(<fieldset className="sheet-composer-fieldset" disabled={op.pending} aria-busy={op.pending}>{composerNode}</fieldset>, composerContainer) : null) : composerNode}
       <CommentSelectionBar enabled={!readOnly && !op.pending} resetKey={taskId}
         onFollow={(commentId, kind, quote, sourceRect) => startFollow(commentId, null, kind, quote, sourceRect)} />
+      {reading.overlays}
     </fieldset>
   );
 }

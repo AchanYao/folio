@@ -245,6 +245,7 @@ export const commonMessages = messageCatalog({
   shortcutsToggleBoardView: ["切换看板 / 列表（任务页）", "Switch Board / List view (Tasks)"],
   shortcutsQueueStep: ["下一条 / 上一条（收件箱 / 待验收）", "Next / previous item (queues)"],
   shortcutsFocusComment: ["聚焦评论输入框（详情页）", "Focus comment input (Detail)"],
+  shortcutsFindInSheet: ["在结晶纸面内查找（详情页）", "Find in sheet (Detail)"],
   shortcutsCloseLayer: ["逐层关闭浮层、搜索或收件箱面板", "Close top overlay, search, or inbox"],
   shortcutsPostComment: ["发送评论（Enter 换行）", "Post comment (Enter = newline)"],
   shortcutsSubmitNewTask: ["提交新建任务（新建弹窗内）", "Submit new task (in dialog)"],

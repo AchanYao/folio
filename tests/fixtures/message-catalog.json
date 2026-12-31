@@ -8872,6 +8872,14 @@
     "直发当前运行中代理（默认仅写入实时对话，不重复生成评论）…",
     "Message the running agent directly (live chat only, no duplicate comment)…"
   ],
+  "sheetCodeCopied": [
+    "已复制",
+    "Copied"
+  ],
+  "sheetCodeCopy": [
+    "复制",
+    "Copy"
+  ],
   "sheetCollapseStage": [
     "收起",
     "Collapse"
@@ -8888,6 +8896,66 @@
     "展开",
     "Expand"
   ],
+  "sheetFileContextSnippet": [
+    "当前消息中的相关片段",
+    "Related snippet from this message"
+  ],
+  "sheetFileCopyName": [
+    "复制文件名",
+    "Copy filename"
+  ],
+  "sheetFileCopyPath": [
+    "复制路径",
+    "Copy path"
+  ],
+  "sheetFileCopyPathLine": [
+    "复制路径:行号",
+    "Copy path:line"
+  ],
+  "sheetFileLineRange": [
+    "行范围：{0}",
+    "Lines: {0}"
+  ],
+  "sheetFileLocalOnlyNote": [
+    "当前仅提供前端轻量元信息与路径复制，不会读取宿主机远程文件。",
+    "Lightweight metadata and path copy only; remote host files are not read."
+  ],
+  "sheetFileLocateMatch": [
+    "定位产物",
+    "Locate artifact"
+  ],
+  "sheetFileMatchedArtifact": [
+    "匹配到本任务产物：{0}",
+    "Matched task artifact: {0}"
+  ],
+  "sheetFileMatchedAttachment": [
+    "匹配到本任务附件：{0}",
+    "Matched task attachment: {0}"
+  ],
+  "sheetFileOpenMatch": [
+    "预览附件",
+    "Preview attachment"
+  ],
+  "sheetFindClose": [
+    "关闭查找",
+    "Close find"
+  ],
+  "sheetFindLabel": [
+    "在结晶纸面内查找",
+    "Find in sheet"
+  ],
+  "sheetFindNext": [
+    "下一处",
+    "Next match"
+  ],
+  "sheetFindPlaceholder": [
+    "在纸面中查找…",
+    "Find in sheet…"
+  ],
+  "sheetFindPrev": [
+    "上一处",
+    "Previous match"
+  ],
   "sheetFoldEmpty": [
     "该阶段暂无已证实的对话记录。",
     "No confirmed conversation records for this stage yet."
@@ -8903,6 +8971,50 @@
   "sheetGapReconnecting": [
     "检测到流断档或序号缺口，正在追平…",
     "Stream break or sequence gap detected; catching up…"
+  ],
+  "sheetHtmlExpandPreview": [
+    "展开",
+    "Expand"
+  ],
+  "sheetHtmlFrameTitle": [
+    "隔离 HTML 沙箱预览",
+    "Isolated HTML sandbox preview"
+  ],
+  "sheetHtmlPreviewAction": [
+    "沙箱预览",
+    "Preview"
+  ],
+  "sheetHtmlTooLarge": [
+    "HTML 内容超过 2 MiB 预览上限，已仅保留源码。",
+    "HTML exceeds the 2 MiB preview limit; showing source only."
+  ],
+  "sheetHtmlViewSource": [
+    "源码",
+    "Source"
+  ],
+  "sheetImageBlocked": [
+    "已拦截不安全的图片地址",
+    "Unsafe image URL blocked"
+  ],
+  "sheetImageFailed": [
+    "图片加载失败",
+    "Image failed to load"
+  ],
+  "sheetImageLightboxTitle": [
+    "图片预览",
+    "Image preview"
+  ],
+  "sheetImageLoading": [
+    "正在加载图片…",
+    "Loading image…"
+  ],
+  "sheetImageOpen": [
+    "放大查看图片",
+    "Open image preview"
+  ],
+  "sheetImageOpenLabel": [
+    "放大查看：{0}",
+    "Open image: {0}"
   ],
   "sheetLateTarget": [
     "原目标：{0}",
@@ -8935,6 +9047,26 @@
   "sheetLocalUnknown": [
     "回执待核对 · 未确认送达",
     "Receipt unconfirmed · delivery unknown"
+  ],
+  "sheetMathErrorHint": [
+    "公式无法解析，已保留原文",
+    "Formula could not be parsed; showing raw text"
+  ],
+  "sheetMermaidLoading": [
+    "正在渲染图表…",
+    "Rendering diagram…"
+  ],
+  "sheetMermaidRenderFailed": [
+    "图表语法有误或无法渲染，已回退至源码。",
+    "Diagram syntax error or render failure; showing source."
+  ],
+  "sheetMermaidViewDiagram": [
+    "图表",
+    "Diagram"
+  ],
+  "sheetMermaidViewSource": [
+    "源码",
+    "Source"
   ],
   "sheetProcessGroup": [
     "执行过程",
@@ -9102,6 +9234,18 @@
     "Webhook 回调驱动（不支持实时对话）· 事件与回执视图",
     "Webhook callback driver (no live chat) · events and receipts"
   ],
+  "sheetTurnActionsLabel": [
+    "本轮快捷操作",
+    "Turn actions"
+  ],
+  "sheetTurnCopy": [
+    "复制",
+    "Copy"
+  ],
+  "sheetTurnQuote": [
+    "引用",
+    "Quote"
+  ],
   "sheetUnavailableArchived": [
     "原会话已归档",
     "The session has been archived"
@@ -9169,6 +9313,10 @@
   "shortcutsDialogTitle": [
     "键盘快捷键",
     "Keyboard shortcuts"
+  ],
+  "shortcutsFindInSheet": [
+    "在结晶纸面内查找（详情页）",
+    "Find in sheet (Detail)"
   ],
   "shortcutsFocusComment": [
     "聚焦评论输入框（详情页）",

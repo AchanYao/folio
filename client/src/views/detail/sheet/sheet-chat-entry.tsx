@@ -6,7 +6,10 @@ import { Button } from "@/components/ui/button";
 import { formatWhen } from "@/lib/format";
 import { useLanguage, useTranslator } from "@/lib/language";
 import type { MessageKey } from "@/lib/messages";
-import { ActivityMarkdown } from "../activity-markdown";
+import { SheetMarkdown } from "./renderers/sheet-markdown";
+import type { FileLinkInfo } from "./renderers/file-link";
+import type { InlineImageOpenTarget } from "./renderers/inline-image";
+import { SheetTurnActions } from "./sheet-turn-actions";
 import { parseFolioChatClientId } from "./stage-chat-attribution";
 import { parseProcessStepText } from "./sheet-format";
 import type { SheetChatItem, SheetLocalItem } from "./sheet-types";
@@ -14,6 +17,13 @@ import type { SheetChatItem, SheetLocalItem } from "./sheet-types";
 export type RunDisplay = { stageLabel: string; agentTitle: string; model: string | null };
 
 export type SheetResolveRun = (runId: string | null) => RunDisplay | null;
+
+export type SheetEntryActions = {
+  readOnly?: boolean;
+  onQuote?: (rawText: string) => void;
+  onOpenFileLink?: (info: FileLinkInfo) => void;
+  onOpenInlineImage?: (target: InlineImageOpenTarget) => void;
+};
 
 const RECONCILE_KEYS: Record<NonNullable<SheetLocalItem["reconcile"]>, MessageKey> = {
   confirmed_queued: "sheetReconcileQueued",
@@ -131,10 +141,12 @@ export function SheetChatEntryRow({
   item,
   resolveRun,
   hideHeader = false,
+  actions,
 }: {
   item: SheetChatItem;
   resolveRun: SheetResolveRun;
   hideHeader?: boolean;
+  actions?: SheetEntryActions;
 }) {
   const t = useTranslator();
   const language = useLanguage();
@@ -179,6 +191,7 @@ export function SheetChatEntryRow({
         <header className="tl-head">
           <span className="tl-author">{t("sheetChatActorHuman")}</span>
           <span className="sheet-chat-chips">
+            <SheetTurnActions markdown={entry.text} onQuote={actions?.onQuote} readOnly={actions?.readOnly} />
             {routeBadge}
             <Badge tone={tone}>{routeLabel}</Badge>
             <span className="tiny">{time}</span>
@@ -205,12 +218,23 @@ export function SheetChatEntryRow({
             {run?.model ? <span className="tiny"> · {run.model}</span> : null}
           </span>
           <span className="sheet-chat-chips">
+            <SheetTurnActions markdown={entry.text} onQuote={actions?.onQuote} readOnly={actions?.readOnly} />
             {routeBadge}
             <span className="tiny">{time}</span>
           </span>
         </header>
       )}
-      <ActivityMarkdown body={entry.text} />
+      <SheetMarkdown
+        body={entry.text}
+        enableMediaAndFiles
+        onOpenFileLink={actions?.onOpenFileLink}
+        onOpenInlineImage={actions?.onOpenInlineImage}
+      />
+      {hideHeader ? (
+        <div className="sheet-turn-actions-row">
+          <SheetTurnActions markdown={entry.text} onQuote={actions?.onQuote} readOnly={actions?.readOnly} />
+        </div>
+      ) : null}
       {unprovenNote}
     </article>
   );

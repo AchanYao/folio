@@ -10,6 +10,7 @@ import { notificationText } from "./comment-notifications";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { formatWhen } from "@/lib/format";
 import { ActivityMarkdown } from "./activity-markdown";
+import { SheetMarkdown } from "./sheet/renderers/sheet-markdown";
 import type { LightboxOpenRequest } from "./attachment-media";
 import { CommentMediaAndRefs, type AttachmentAnnotationStats } from "./comment-attachments-view";
 import { extractCommentOutline, isLongComment, shouldShowCommentOutline, type CommentOutlineHeading } from "./comment-outline";
@@ -60,6 +61,7 @@ export type CommentCardProps = {
   onNavigateEntity?: (ref: CommentEntityRefDto) => void;
   routeBadge?: ReactNode;
   receiptLabel?: (receipt: CommentNotification) => DisplayText | null;
+  richRender?: boolean;
 };
 
 export function kindLabel(t: ReturnType<typeof useTranslator>, kind: CommentKind): string {
@@ -106,6 +108,7 @@ export function CommentCard({
   onNavigateEntity,
   routeBadge,
   receiptLabel,
+  richRender = false,
 }: CommentCardProps) {
   const language = useLanguage();
   const t = useTranslator();
@@ -201,7 +204,9 @@ export function CommentCard({
             <CommentOutline headings={outline} showAll={outlineShowAll} onShowAll={() => setOutlineShowAll(true)}
               onJump={(section) => onSectionJump(comment.id, section)} />
           ) : null}
-          <ActivityMarkdown body={row.body} mentions={row.mentions} highlightedSection={highlightedSection} />
+          {richRender
+            ? <SheetMarkdown body={row.body} mentions={row.mentions} highlightedSection={highlightedSection} enableMediaAndFiles={false} />
+            : <ActivityMarkdown body={row.body} mentions={row.mentions} highlightedSection={highlightedSection} />}
         </Disclosure>
       ) : (
         <>
@@ -209,7 +214,9 @@ export function CommentCard({
             <CommentOutline headings={outline} showAll={outlineShowAll} onShowAll={() => setOutlineShowAll(true)}
               onJump={(section) => onSectionJump(comment.id, section)} />
           ) : null}
-          <ActivityMarkdown body={row.body} mentions={row.mentions} highlightedSection={highlightedSection} />
+          {richRender
+            ? <SheetMarkdown body={row.body} mentions={row.mentions} highlightedSection={highlightedSection} enableMediaAndFiles={false} />
+            : <ActivityMarkdown body={row.body} mentions={row.mentions} highlightedSection={highlightedSection} />}
         </>
       )}
       {hasMediaExtras && !compactFooter ? (

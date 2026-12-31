@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { formatWhen } from "@/lib/format";
 import { useLanguage, useTranslator } from "@/lib/language";
 import type { MessageKey } from "@/lib/messages";
-import { SheetChatEntryRow, SheetProcessGroupRow, type SheetResolveRun } from "./sheet-chat-entry";
+import { SheetChatEntryRow, SheetProcessGroupRow, type SheetEntryActions, type SheetResolveRun } from "./sheet-chat-entry";
 import { chatScopeKey, groupChatBlocks, type SheetChatBlock } from "./sheet-feed";
 import type { SheetChatItem, SheetFoldEntry, SheetLocalItem, SheetStageFold, SheetTimelineController } from "./sheet-types";
 import type { ChatStreamStatus, SheetRun } from "./stage-chat-types";
@@ -125,6 +125,7 @@ export function renderChatBlocks(
   blocks: readonly SheetChatBlock[],
   resolveRun: SheetResolveRun,
   initialAgentKey: string | null = null,
+  actions?: SheetEntryActions,
 ): { nodes: ReactNode[]; lastAgentKey: string | null } {
   const nodes: ReactNode[] = [];
   let lastAgentKey = initialAgentKey;
@@ -149,16 +150,16 @@ export function renderChatBlocks(
       const scope = chatScopeKey(item);
       const hideHeader = lastAgentKey === scope;
       lastAgentKey = scope;
-      nodes.push(<SheetChatEntryRow key={block.key} item={item} resolveRun={resolveRun} hideHeader={hideHeader} />);
+      nodes.push(<SheetChatEntryRow key={block.key} item={item} resolveRun={resolveRun} hideHeader={hideHeader} actions={actions} />);
     } else {
       lastAgentKey = null;
-      nodes.push(<SheetChatEntryRow key={block.key} item={item} resolveRun={resolveRun} />);
+      nodes.push(<SheetChatEntryRow key={block.key} item={item} resolveRun={resolveRun} actions={actions} />);
     }
   }
   return { nodes, lastAgentKey };
 }
 
-function FoldBody({ fold, resolveRun, renderComment }: { fold: SheetStageFold; resolveRun: SheetResolveRun; renderComment?: RenderFoldComment }) {
+function FoldBody({ fold, resolveRun, renderComment, entryActions }: { fold: SheetStageFold; resolveRun: SheetResolveRun; renderComment?: RenderFoldComment; entryActions?: SheetEntryActions }) {
   const t = useTranslator();
   return (
     <div className="sheet-fold-body">
@@ -188,7 +189,7 @@ function FoldBody({ fold, resolveRun, renderComment }: { fold: SheetStageFold; r
             let lastAgentKey: string | null = null;
             const flushPending = () => {
               if (pending.length === 0) return;
-              const rendered = renderChatBlocks(groupChatBlocks(pending), resolveRun, lastAgentKey);
+              const rendered = renderChatBlocks(groupChatBlocks(pending), resolveRun, lastAgentKey, entryActions);
               nodes.push(...rendered.nodes);
               lastAgentKey = rendered.lastAgentKey;
               pending = [];
@@ -217,7 +218,7 @@ function FoldBody({ fold, resolveRun, renderComment }: { fold: SheetStageFold; r
             {groupChatBlocks(fold.unproven.map((item) => toChatItem(fold, item))).map((block) => (
               block.kind === "processGroup"
                 ? <SheetProcessGroupRow key={block.key} items={block.items} role={block.role} targetRunId={block.targetRunId} unprovenReason={block.unprovenReason} resolveRun={resolveRun} />
-                : <SheetChatEntryRow key={block.key} item={block.item} resolveRun={resolveRun} />
+                : <SheetChatEntryRow key={block.key} item={block.item} resolveRun={resolveRun} actions={entryActions} />
             ))}
           </div>
         </div>
@@ -246,12 +247,14 @@ export function SheetStageFolds({
   renderComment,
   activeRun,
   activeStageKind,
+  entryActions,
 }: {
   controller: SheetTimelineController;
   resolveRun: SheetResolveRun;
   renderComment?: RenderFoldComment;
   activeRun?: BannerRun | null;
   activeStageKind?: string | null;
+  entryActions?: SheetEntryActions;
 }) {
   const t = useTranslator();
   const language = useLanguage();
@@ -273,7 +276,7 @@ export function SheetStageFolds({
               <span className="stage-fold-action">{fold.expanded ? t("sheetCollapseStage") : t("sheetExpandStage")}</span>
             </span>
           </button>
-          {fold.expanded ? <FoldBody fold={fold} resolveRun={resolveRun} renderComment={renderComment} /> : null}
+          {fold.expanded ? <FoldBody fold={fold} resolveRun={resolveRun} renderComment={renderComment} entryActions={entryActions} /> : null}
         </div>
       ))}
       <ActiveStageBanner controller={controller} fold={active} activeRun={activeRun} activeStageKind={activeStageKind} />

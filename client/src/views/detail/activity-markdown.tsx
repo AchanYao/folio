@@ -113,7 +113,7 @@ function protectedTokenRanges(body: string): Array<{ start: number; end: number 
   return ranges;
 }
 
-function prepareMentions(body: string, mentions: CommentMention[] | undefined): MentionPlan {
+export function prepareMentions(body: string, mentions: CommentMention[] | undefined): MentionPlan {
   if (!mentions?.length) return { source: body, placed: [], pattern: null };
   const candidates = mentions
     .filter((mention) => Number.isInteger(mention.start) && Number.isInteger(mention.end)
@@ -256,7 +256,7 @@ function walk(parent: Parents, labels: Map<string, string>, placed: Map<string, 
   }
 }
 
-function remarkMentionMarkers(plan: MentionPlan) {
+export function remarkMentionMarkers(plan: MentionPlan) {
   return (tree: Root) => {
     if (!plan.pattern) return;
     walk(
@@ -274,7 +274,7 @@ function headingText(node: Nodes): string {
   return "";
 }
 
-function remarkCommentSections(outline: CommentOutlineHeading[], highlightedSection: number | null) {
+export function remarkCommentSections(outline: CommentOutlineHeading[], highlightedSection: number | null) {
   return (tree: Root) => {
     if (outline.length === 0) return;
     const byLine = new Map(outline.map((section) => [section.line, section]));
