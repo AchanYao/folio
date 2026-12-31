@@ -2,6 +2,7 @@ import type { NormalizedAgent } from "@shared/dto/connection.js";
 import { redactSensitiveText } from "../redact.js";
 import type { FolioStore } from "../store/index.js";
 import type { ObservationRow } from "../store/connections.js";
+import { redactPendingPermission } from "./permission-fingerprint.js";
 
 export const DEFAULT_OBSERVATION_FLUSH_MS = 1500;
 
@@ -36,12 +37,7 @@ export function redactAgentSnapshot(agent: NormalizedAgent, known: readonly stri
   return {
     ...agent,
     lastError: clean(agent.lastError),
-    pendingPermissions: agent.pendingPermissions.map((item) => ({
-      ...item,
-      name: redactSensitiveText(item.name, known),
-      title: clean(item.title),
-      description: clean(item.description),
-    })),
+    pendingPermissions: agent.pendingPermissions.map((item) => redactPendingPermission(item, known)),
   };
 }
 
@@ -59,7 +55,7 @@ function criticalSignature(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
   if (Array.isArray(value)) return `[${value.map(criticalSignature).join(",")}]`;
   const entries = Object.entries(value as Record<string, unknown>)
-    .filter(([key, item]) => key !== "lastUsage" && key !== "updatedAt" && item !== undefined)
+    .filter(([key, item]) => key !== "lastUsage" && key !== "updatedAt" && key !== "fingerprint" && item !== undefined)
     .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
     .map(([key, item]) => `${JSON.stringify(key)}:${criticalSignature(item)}`);
   return `{${entries.join(",")}}`;

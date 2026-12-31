@@ -14,6 +14,7 @@ import { mountHumanInsightsApi } from "./api/human/insights.js";
 import { mountHumanOutboundWebhooksApi } from "./api/human/outbound-webhooks.js";
 import { mountHumanLinksApi } from "./api/human/links.js";
 import { mountHumanModelSwitchApi } from "./api/human/model-switch.js";
+import { mountHumanPermissionsApi } from "./api/human/permissions.js";
 import { mountHumanProjectsApi } from "./api/human/projects.js";
 import { mountHumanReviewBriefsApi } from "./api/human/review-briefs.js";
 import { mountHumanRolesApi } from "./api/human/roles.js";
@@ -28,8 +29,10 @@ import { mountHumanTaskTypesApi } from "./api/human/task-types.js";
 import { mountHumanTemplatesApi } from "./api/human/templates.js";
 import { mountHumanTokensApi } from "./api/human/tokens.js";
 import { mountHumanWorkflowApi } from "./api/human/workflow.js";
+import { reconcileDispatchAfterPermission } from "./domain/dispatch.js";
 import { ExternalHttpError, HttpError, httpError } from "./errors.js";
 import { AGENT_LANGUAGE, browserLanguage, errorBody, LEGACY_LANGUAGE, requestLanguage } from "./i18n.js";
+import { HumanPermissionProxy } from "./paseo/permission-proxy.js";
 import { ownerHashKey } from "./site-passphrase.js";
 import { isAcceptedRequestHost } from "./url.js";
 import { readAppVersion } from "./version.js";
@@ -126,11 +129,34 @@ export function createApp(opts: FolioAppOptions): Hono<AppEnv> {
     }),
   );
 
-  mountHumanAuthApi(app, opts);
+  const permissionProxy = new HumanPermissionProxy({
+    store: opts.store,
+    bridge: opts.bridge,
+    demo: opts.demo,
+    verifyDelaysMs: opts.permissionVerifyDelaysMs,
+    onDispatchResolved: (resolved) => {
+      reconcileDispatchAfterPermission({
+        store: opts.store,
+        bridge: opts.bridge,
+        taskId: resolved.taskId,
+        dispatchId: resolved.dispatchId,
+        connectionId: resolved.connectionId,
+        agentId: resolved.agentId,
+        observedAgent: resolved.observedAgent,
+        waitTimeoutMs,
+      });
+    },
+  });
+
+  mountHumanAuthApi(app, {
+    ...opts,
+    onSessionDeleted: (sessionId) => permissionProxy.invalidateSession(sessionId),
+  });
   mountHumanSettingsApi(app, opts);
   mountHumanProjectsApi(app, opts);
   mountHumanInsightsApi(app, opts);
   mountHumanTasksApi(app, opts, waitTimeoutMs);
+  mountHumanPermissionsApi(app, opts, permissionProxy);
   mountHumanReviewBriefsApi(app, opts);
   mountHumanTaskTypesApi(app, opts);
   mountHumanWorkflowApi(app, opts);
@@ -141,7 +167,10 @@ export function createApp(opts: FolioAppOptions): Hono<AppEnv> {
   mountHumanStageChatApi(app, opts);
   mountHumanLinksApi(app, opts);
   mountHumanAttachmentsApi(app, opts);
-  mountHumanConnectionsApi(app, opts);
+  mountHumanConnectionsApi(app, {
+    ...opts,
+    onConnectionInvalidated: (connectionId) => permissionProxy.invalidateConnection(connectionId),
+  });
   mountHumanTokensApi(app, opts);
   mountHumanSessionWatchesApi(app, opts);
   mountHumanSchedulesApi(app, opts);

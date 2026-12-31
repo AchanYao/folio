@@ -16,6 +16,7 @@ import { roleMessages } from "@/features/roles/messages";
 import { scheduleMessages } from "@/features/schedules/messages";
 import { insightsMessages } from "@/features/insights/messages";
 import { appearanceMessages } from "@/features/shell/messages";
+import { permissionMessages } from "@/features/permissions/messages";
 import type { MessageEntry } from "@/lib/message-entry";
 
 export type { FolioLanguage as Language } from "@shared/dto/common";
@@ -44,6 +45,7 @@ export const MESSAGE_CATALOGS = [
   scheduleMessages,
   insightsMessages,
   appearanceMessages,
+  permissionMessages,
 ] as const;
 
 const messages = {
@@ -64,6 +66,7 @@ const messages = {
   ...scheduleMessages,
   ...insightsMessages,
   ...appearanceMessages,
+  ...permissionMessages,
 } as const satisfies Record<string, MessageEntry>;
 
 export type MessageKey = keyof typeof messages;

@@ -24,6 +24,7 @@ import { ProjectEditor } from "@/features/overview/project-editor";
 import { DeckEntry } from "@/features/overview/deck-entry";
 import { ScheduleDigest } from "@/features/overview/schedule-digest";
 import { projectDriverState } from "@/features/overview/deck-capabilities";
+import { PermissionRequestCard } from "@/features/permissions/permission-request-card";
 
 const inboxSorts = { priority: "inboxPriority", waiting: "inboxLongestWait", impact: "inboxMostBlocked" } as const;
 type InboxListEntry = { item: InboxItemDto; handled: boolean; departed: boolean };
@@ -55,6 +56,7 @@ export function Overview({
   onboarding,
   onOpenTask,
   onOpenProject,
+  onOpenAgents,
   onOpenScheduling,
   onOpenSchedules,
   onOpenDispatchSettings,
@@ -247,21 +249,35 @@ export function Overview({
               {entries.map((entry) => {
                 const danger = entry.item.reason === "permission";
                 const selected = inboxView?.selectedId === entry.item.taskId;
+                const permCtx = danger ? entry.item.permissionContext ?? null : null;
                 return (
                   <article
                     key={entry.item.taskId}
-                    className={`attention-card ${danger ? "danger" : ""}`}
+                    className={`attention-card ${danger ? "danger" : ""} ${permCtx ? "attention-card-permission" : ""}`}
                     data-tone={danger ? "danger" : "warning"}
                     data-active={selected ? "true" : undefined}
                   >
-                    <InboxRow
-                      item={entry.item}
-                      now={now}
-                      handled={entry.handled}
-                      departed={entry.departed}
-                      selected={selected}
-                      onOpenTask={openEntryItem}
-                    />
+                    {permCtx ? (
+                      <InboxPermissionCard
+                        item={entry.item}
+                        now={now}
+                        handled={entry.handled}
+                        departed={entry.departed}
+                        selected={selected}
+                        onOpenTask={openEntryItem}
+                        onOpenHosts={onOpenAgents}
+                        onResolved={onChanged}
+                      />
+                    ) : (
+                      <InboxRow
+                        item={entry.item}
+                        now={now}
+                        handled={entry.handled}
+                        departed={entry.departed}
+                        selected={selected}
+                        onOpenTask={openEntryItem}
+                      />
+                    )}
                   </article>
                 );
               })}
@@ -463,6 +479,61 @@ export function Overview({
           onProjectDeleted?.(id);
           onChanged();
         }}
+      />
+    </div>
+  );
+}
+
+function InboxPermissionCard({
+  item,
+  now,
+  onOpenTask,
+  onOpenHosts,
+  onResolved,
+  handled = false,
+  departed = false,
+  selected = false,
+}: {
+  item: InboxItemDto;
+  now: number;
+  onOpenTask: (id: string) => void;
+  onOpenHosts?: () => void;
+  onResolved: () => void;
+  handled?: boolean;
+  departed?: boolean;
+  selected?: boolean;
+}) {
+  const language = useLanguage();
+  const t = useTranslator();
+  const since = item.waitingSince || item.updatedAt;
+  const wait = formatWaitDuration(since, language, now);
+  const permCtx = item.permissionContext!;
+  const metaParts = [
+    item.projectName,
+    item.stageName?.trim() || null,
+    permCtx.hostName,
+  ].filter((value): value is string => Boolean(value));
+
+  return (
+    <div className="inbox-perm-shell" data-task-id={item.taskId} data-active={selected ? "true" : undefined}>
+      <div className="inbox-row-head inbox-perm-head">
+        <button type="button" className="inbox-perm-title-btn" onClick={() => onOpenTask(item.taskId)}>
+          <span className="row-title" title={item.title}>{item.title}</span>
+        </button>
+        <span className="inbox-row-status">
+          <span className="chip" data-kind={item.reason}>{inboxBadge(item, language)}</span>
+          {handled ? <span className="chip" data-kind="handled">{t("inboxHandled")}</span> : null}
+          {!handled && departed ? <span className="chip" data-kind="handled">{t("inboxNoLongerPending")}</span> : null}
+          {wait ? <time className="tiny inbox-wait" dateTime={since} title={formatWhen(since, language, "absolute")}>{wait}</time> : null}
+        </span>
+      </div>
+      <PermissionRequestCard
+        taskId={item.taskId}
+        context={permCtx}
+        variant="deck"
+        metaParts={metaParts}
+        onOpenHosts={onOpenHosts}
+        onResolved={onResolved}
       />
     </div>
   );

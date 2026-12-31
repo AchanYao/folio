@@ -9,9 +9,8 @@ import { readPaseoWorkspaceLabelSettings, savePaseoWorkspaceLabelSettings } from
 import { presentSchedulingSettings, saveSchedulingSettings } from "../../scheduling-settings.js";
 import { readTimeoutPolicy, saveTimeoutPolicy } from "../../timeout-settings.js";
 import { readDispatchConfig, saveDispatchConfig } from "../../dispatch-settings.js";
-import type { FolioStore } from "../../store/index.js";
-import type { WorkflowEngine } from "../../domain/workflow/engine.js";
-import { readBody, requireHuman, type AppEnv } from "./context.js";
+import { readBody, requireHuman, type AppEnv, type FolioAppOptions } from "./context.js";
+import { buildTaskPermissionContext } from "./permission-context.js";
 
 function profileName(value: unknown): string {
   if (typeof value !== "string") {
@@ -28,7 +27,7 @@ function profileName(value: unknown): string {
 
 export function mountHumanSettingsApi(
   app: Hono<AppEnv>,
-  opts: { store: FolioStore; engine: WorkflowEngine; onPaseoWorkspaceLabelsSaved?: () => void },
+  opts: Pick<FolioAppOptions, "store" | "engine" | "bridge" | "demo" | "paseoWebBaseUrl" | "onPaseoWorkspaceLabelsSaved">,
 ): void {
   app.get("/api/profile", (c) => {
     requireHuman(c, opts.store);
@@ -105,6 +104,11 @@ export function mountHumanSettingsApi(
   app.get("/api/inbox", (c) => {
     requireHuman(c, opts.store);
     const language = c.get("requestLanguage") ?? LEGACY_LANGUAGE;
-    return c.json({ items: buildInbox(opts.store, language.explicit ? language.language : undefined) });
+    const items = buildInbox(opts.store, language.explicit ? language.language : undefined).map((item) =>
+      item.reason === "permission"
+        ? { ...item, permissionContext: buildTaskPermissionContext(opts, item.taskId) }
+        : item,
+    );
+    return c.json({ items });
   });
 }

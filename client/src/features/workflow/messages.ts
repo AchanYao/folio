@@ -95,7 +95,7 @@ export const workflowMessages = messageCatalog({
   stageResourcesSourceAuto: ["自动", "Auto"],
   stagePolicyShortWeight: ["本机 {0} 点", "Host {0}"],
   stagePolicyShortClaims: ["{0} 个池", "{0} pools", "{0} pool"],
-  checkTheCurrentTurnAnd: ["当前阶段受阻，需要人工检查 Paseo 的当前回合；如有权限请求，请在 Paseo 处理，Folio 不会代批。", "This stage is blocked and needs someone to check the current turn in Paseo. Handle any permission requests there; Folio won't approve them for you."],
+  checkTheCurrentTurnAnd: ["当前阶段受阻，需要人工确认 Paseo 权限或检查当前回合；自动化流程不会代批。", "This stage is blocked and needs human confirmation for a Paseo permission or turn check; automation will not approve on your behalf."],
   reviewDeliveriesAndAttemptsFor: ["流程已结束，无需处理。各阶段的交付和运行记录可在下方查看。", "The workflow is complete. No action is needed. Stage deliveries and run history are below."],
   stageWaitBlockedBadge: ["等待不会完成", "Wait will not finish"],
   theCurrentAttemptIsStill: ["Agent 正在执行当前阶段，尚未交付，无需人工介入。", "The Agent is working on this stage and has not delivered yet. No action is needed."],

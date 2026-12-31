@@ -83,6 +83,7 @@ export function openFolio(
     outboundWebhookActiveQueueLimit?: number;
     sessionWatchRetryDelaysMs?: readonly number[];
     timeoutDiagnosticTimeoutMs?: number;
+    permissionVerifyDelaysMs?: readonly number[];
   },
 ): OpenedFolio {
   const config = loadOpenConfig(env);
@@ -228,6 +229,7 @@ export function openFolio(
     beforeShareWrite: extras?.beforeShareWrite,
     onPaseoWorkspaceLabelsSaved: () => workspaceLabelSync.reconcileAll(),
     timeoutDiagnosticTimeoutMs: extras?.timeoutDiagnosticTimeoutMs,
+    permissionVerifyDelaysMs: extras?.permissionVerifyDelaysMs,
   };
   const app = createApp(options);
   store.collaboration.settleInterruptedCommentNotifications();

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
 import {
   AgentConfigApplyRequestMessageSchema,
+  AgentPermissionResponseMessageSchema,
   ArchiveAgentRequestMessageSchema,
   ArchiveWorkspaceRequestSchema,
   CreateAgentRequestMessageSchema,
@@ -29,6 +30,7 @@ import {
   ScheduleUpdateRequestSchema,
 } from "@getpaseo/protocol/schedule/rpc-schemas";
 import { finishFromWait, openLiveSession, type DeskSession } from "../server/paseo/official.js";
+import { readHumanPermissionResponder } from "../server/paseo/human-permission-transport.js";
 import { mergePreservedAgentMetadata, normalizeAgent } from "../server/paseo/normalize.js";
 import { SDK_PIN } from "@shared/dto/common.js";
 import { truncateUtf16 } from "@shared/text.js";
@@ -876,6 +878,44 @@ describe("locked Paseo SDK wire contract", () => {
     await invalid.close();
     await waiting.close();
   }, 20_000);
+
+  it("emits schema-valid agent_permission_response over the isolated WeakMap human transport", async () => {
+    const daemon = await host(true);
+    const session = open(daemon.url);
+    try {
+      await session.connect();
+      const responder = readHumanPermissionResponder(session);
+      expect(responder).toBeTypeOf("function");
+      await responder!("agt_contract", { requestId: "req_wire_1", response: { behavior: "allow" } });
+      await responder!("agt_contract", {
+        requestId: "req_wire_2",
+        response: { behavior: "deny", selectedActionId: "reject", message: "Not approved", interrupt: false },
+      });
+      const deadline = Date.now() + 2000;
+      while (daemon.inbound.filter((item) => item.type === "agent_permission_response").length < 2) {
+        if (Date.now() > deadline) throw new Error("agent_permission_response messages not observed");
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      const frames = daemon.inbound
+        .filter((item) => item.type === "agent_permission_response")
+        .map((item) => AgentPermissionResponseMessageSchema.parse(item));
+      expect(frames[0]).toMatchObject({
+        type: "agent_permission_response",
+        agentId: "agt_contract",
+        requestId: "req_wire_1",
+        response: { behavior: "allow" },
+      });
+      expect(frames[1]).toMatchObject({
+        type: "agent_permission_response",
+        agentId: "agt_contract",
+        requestId: "req_wire_2",
+        response: { behavior: "deny", selectedActionId: "reject", message: "Not approved", interrupt: false },
+      });
+    } finally {
+      await session.close();
+      await daemon.close();
+    }
+  });
 
   it("inspects and sets workspace titles over the wire using WorkspaceTitleSetRequestSchema", async () => {
     const daemon = await host(true);

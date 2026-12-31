@@ -19,6 +19,7 @@ const REJECTED: ReadonlySet<DispatchState> = new Set([
 ]);
 
 const locks = new Set<string>();
+const activeFollows = new Set<string>();
 
 export async function dispatchTask(input: {
   store: FolioStore;
@@ -197,7 +198,7 @@ async function runDispatch(input: {
     return input.store.tasks.getDispatch(row.id);
   });
   if (!running) throw httpError(500, "internal", "dispatch.record_missing");
-  input.bridge.track(followTurn(input, running.id, agent));
+  input.bridge.track(followTurnOnce(input, running.id, agent));
   return running;
 }
 
@@ -245,6 +246,77 @@ function rememberRejection(
     reconcileInboxNotificationTasks(input.store, [input.taskId], { now });
     return row;
   });
+}
+
+async function followTurnOnce(
+  input: {
+    store: FolioStore;
+    bridge: DispatchPaseoPort;
+    connectionId: string;
+    agentId: string;
+    waitTimeoutMs: number;
+  },
+  dispatchId: string,
+  agent: NormalizedAgent,
+): Promise<void> {
+  if (activeFollows.has(dispatchId)) return;
+  activeFollows.add(dispatchId);
+  try {
+    await followTurn(input, dispatchId, agent);
+  } finally {
+    activeFollows.delete(dispatchId);
+  }
+}
+
+/**
+ * Observation-driven recovery for an unstaged dispatch previously parked in `permission`.
+ * Only advances when live observation proves no pending permissions remain and the agent
+ * is still active (`running` or `initializing`).
+ */
+export function reconcileDispatchAfterPermission(input: {
+  store: FolioStore;
+  bridge: DispatchPaseoPort;
+  taskId: string;
+  dispatchId: string;
+  connectionId: string;
+  agentId: string;
+  observedAgent: NormalizedAgent | null;
+  waitTimeoutMs: number;
+}): boolean {
+  const agent = input.observedAgent;
+  if (!agent) return false;
+  if (agent.pendingPermissions.length > 0) return false;
+  if (agent.status !== "running" && agent.status !== "initializing") return false;
+  const now = new Date().toISOString();
+  const advanced = input.store.transaction(() => {
+    const row = input.store.tasks.getDispatch(input.dispatchId);
+    if (!row || row.task_id !== input.taskId || row.connection_id !== input.connectionId || row.agent_id !== input.agentId) {
+      return false;
+    }
+    const ok = input.store.tasks.resumeLatestPermissionDispatchCas(input.taskId, input.dispatchId, now);
+    if (!ok) return false;
+    const task = input.store.tasks.getTask(input.taskId);
+    if (
+      task
+      && !isTaskClosed(task)
+      && task.status === "blocked"
+      && !input.store.workflow.taskHasStages(task.id)
+      && !input.store.collaboration.humanBlockMarked(task.id)
+    ) {
+      input.store.tasks.updateTask(task.id, { status: "in_progress", updated_at: now });
+    }
+    reconcileInboxNotificationTasks(input.store, [input.taskId], { now });
+    return true;
+  });
+  if (!advanced) return false;
+  input.bridge.track(followTurnOnce({
+    store: input.store,
+    bridge: input.bridge,
+    connectionId: input.connectionId,
+    agentId: input.agentId,
+    waitTimeoutMs: input.waitTimeoutMs,
+  }, input.dispatchId, agent));
+  return true;
 }
 
 async function followTurn(
@@ -311,6 +383,9 @@ function applyResult(
       addActivity(store, task.id, "回合结果晚到。任务已由人验收，状态没有被改回去。");
       reconcileInboxNotificationTasks(store, [task.id], { now });
       return;
+    }
+    if (mapped.dispatchState === "permission" && task.status === "blocked") {
+      store.collaboration.noteHumanBlock(task.id, now);
     }
     if (mapped.taskStatus) {
       store.tasks.updateTask(task.id, { status: mapped.taskStatus, updated_at: now });

@@ -43,9 +43,11 @@ export type FolioAppOptions = {
   beforeShareWrite?: () => void | Promise<void>;
   onPaseoWorkspaceLabelsSaved?: () => void;
   timeoutDiagnosticTimeoutMs?: number;
+  permissionVerifyDelaysMs?: readonly number[];
 };
 
 export type Human = { kind: "human"; name: string };
+export type StrictHumanSession = Human & { sessionId: string };
 
 export type AppEnv = { Variables: { folioActor: FolioActor; allowedHosts: Record<string, true>; requestLanguage: RequestLanguage } };
 
@@ -56,6 +58,17 @@ export function requireHuman<E extends { Variables: object }>(c: Context<E>, sto
     assertCsrf(c, session.csrf);
   }
   return { kind: "human", name: humanName(store) };
+}
+
+/**
+ * Enforces G3: valid human cookie session + non-empty same-origin Origin header + matching CSRF token.
+ */
+export function requireStrictHumanSession<E extends { Variables: object }>(c: Context<E>, store: FolioStore): StrictHumanSession {
+  const session = requireSession(c, store);
+  if (!c.req.header("origin")?.trim()) throw httpError(403, "origin", "auth.origin_rejected");
+  assertOrigin(c);
+  assertCsrf(c, session.csrf);
+  return { kind: "human", name: humanName(store), sessionId: session.id };
 }
 
 function requireSession(c: Context, store: FolioStore) {

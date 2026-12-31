@@ -23,7 +23,7 @@ Repo constraints and pointers for **Folio（案牍）** (global rules: agent's g
 
 2. **Paseo SDK**
    - `@getpaseo/client` + `@getpaseo/protocol` pinned to `0.22.4` (`SDK_PIN`, `tests/paseo-sdk-contract.test.ts`); only `server/paseo/official.ts` imports `@getpaseo/client/internal/daemon-client`.
-   - **Never approve Paseo tool permissions** from Folio.
+   - **Never auto-approve Paseo tool permissions** from automation, workflows, drivers, MCP, or any agent/client token (`folio_run_`/`desk_`). Human-only in-app forwarding is permitted strictly when all five gates hold: (G1) real non-demo site passphrase enabled; (G2) host `connections.allow_human_permission_proxy = 1` (default `0`, reset to `0` on retarget); (G3) human `folio_session` + `x-desk-csrf` + non-empty same-origin `Origin`; (G4) single-use in-memory WYSIWYS challenge bound to HMAC raw-request fingerprint, provider whitelist single-shot mapping (no `updatedPermissions`/`updatedInput`/persistent actions), 500ms hold on high-risk allow, and redacted audit; (G5) `respondToPermission(` isolated exclusively inside `server/paseo/human-permission-transport.ts` (enforced by `check:arch`). Threat-model honesty: G3/G5 defend browser cross-origin and network/API/MCP boundaries, not same-user local processes with shell or Folio data-directory read access (which already can read Paseo secrets directly); isolate Folio data and Paseo credentials from agent execution environments.
    - Never fabricate live status on disconnect, auto-resend unconfirmed dispatches, or treat timeout as cancel/completion.
 
 3. **Workflow & Acceptance**

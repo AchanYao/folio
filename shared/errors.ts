@@ -6,6 +6,7 @@ import { eventErrors } from "./errors/event.js";
 import { hostErrors } from "./errors/host.js";
 import { fieldTooLongWithLengths, httpErrors } from "./errors/http.js";
 import { paseoErrors } from "./errors/paseo.js";
+import { permissionProxyErrors } from "./errors/permission-proxy.js";
 import { projectErrors } from "./errors/project.js";
 import { promptTemplateErrors } from "./errors/prompt-template.js";
 import { reviewBriefErrors } from "./errors/review-brief.js";
@@ -48,6 +49,7 @@ export const ERROR_CATALOG = {
   ...setupErrors,
   ...storageErrors,
   ...paseoErrors,
+  ...permissionProxyErrors,
   ...hostErrors,
   ...serviceErrors,
   ...resourceErrors,

@@ -80,7 +80,7 @@ describe("stage stop reason panel", () => {
     body.stageStopReason = { kind: "permission", text: html, message: null, collected: false };
     await render(body);
     const panel = document.querySelector(".decision-panel")!;
-    expect(panel.textContent).toContain("Folio 不会代批");
+    expect(panel.textContent).toContain("自动化流程不会代批");
     expect(panel.textContent).toContain("等待权限");
     expect(panel.querySelector(".stop-reason img")).toBeNull();
     expect(panel.querySelector(".stop-reason pre")?.textContent).toBe(html);
@@ -138,13 +138,13 @@ describe("stage stop reason panel", () => {
     const panel = () => document.querySelector(".decision-panel")?.textContent ?? "";
     expect(heading()).toBe("受阻");
     expect(panel()).toContain("等待权限");
-    expect(panel()).toContain("Folio 不会代批");
+    expect(panel()).toContain("自动化流程不会代批");
     expect(panel()).toContain("未注入 Folio MCP");
     expect(panel()).not.toContain("正在执行");
     await choose("en");
     expect(heading()).toBe("Blocked");
     expect(panel()).toContain("Waiting for permission");
-    expect(panel()).toContain("won't approve");
+    expect(panel()).toContain("will not approve");
     expect(panel()).toContain("does not inject Folio MCP");
     expect(panel()).not.toContain("is working");
   });

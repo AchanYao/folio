@@ -2,6 +2,7 @@ import path from "node:path";
 import type { AgentUsageDto, NormalizedAgent } from "@shared/dto/connection.js";
 import { AGENT_LIFECYCLES } from "@shared/dto/connection.js";
 import { catalogRootKey } from "@shared/catalog-root.js";
+import { normalizePendingPermissions, type RawPermissionRecord } from "./permission-fingerprint.js";
 
 export const PARENT_AGENT_ID_LABEL = "paseo.parent-agent-id";
 export const PARENT_SERVER_ID_LABEL = "paseo.parent-server-id";
@@ -17,13 +18,7 @@ export type RawAgentProject = {
   } | null;
 };
 
-type RawPermission = {
-  id?: string;
-  name?: string;
-  kind?: string;
-  title?: string;
-  description?: string;
-};
+type RawPermission = RawPermissionRecord;
 
 export type RawAgentSnapshot = {
   id: string;
@@ -154,15 +149,7 @@ export function normalizeAgent(raw: RawAgentSnapshot, project?: RawAgentProject 
     activeTurn: raw.activeTurn?.turnId
       ? { turnId: raw.activeTurn.turnId, startedAt: raw.activeTurn.startedAt ?? null }
       : null,
-    pendingPermissions: permissions
-      .filter((item) => item && item.id)
-      .map((item) => ({
-        id: item.id as string,
-        name: item.name ?? "permission",
-        kind: item.kind ?? "other",
-        title: item.title ?? null,
-        description: item.description ?? null,
-      })),
+    pendingPermissions: normalizePendingPermissions(permissions, raw.provider ?? "unknown"),
     attentionReason: raw.attentionReason ?? null,
     requiresAttention: Boolean(raw.requiresAttention),
     lastError: raw.lastError ?? null,

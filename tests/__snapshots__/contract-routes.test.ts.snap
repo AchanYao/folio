@@ -255,6 +255,8 @@ exports[`route contract > snapshots every human and agent method and path 1`] = 
     "POST /api/tasks/:id/comments",
     "POST /api/tasks/:id/dispatch",
     "POST /api/tasks/:id/links",
+    "POST /api/tasks/:id/permissions/:requestId/challenge",
+    "POST /api/tasks/:id/permissions/:requestId/respond",
     "POST /api/tasks/:id/reject",
     "POST /api/tasks/:id/reject-count/reset",
     "POST /api/tasks/:id/resource-resume/reconcile",

@@ -43,6 +43,7 @@ function connection(id: string, createdAt: string, sortOrder = 0): ConnectionRow
     relay_security: "protected",
     watch_enabled: 0,
     inject_folio_mcp: 1,
+    allow_human_permission_proxy: 0,
     system_prompt: "",
     server_id: "srv_old",
     endpoint_generation: 0,

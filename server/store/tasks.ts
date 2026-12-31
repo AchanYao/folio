@@ -675,6 +675,21 @@ export class TasksStore {
       );
   }
 
+  /**
+   * Atomically advances a task's latest dispatch from `permission` to `running`.
+   * Returns true only when this row is the latest dispatch for `taskId` and was in `permission`.
+   */
+  resumeLatestPermissionDispatchCas(taskId: string, dispatchId: string, updatedAt: string): boolean {
+    const latest = this.db
+      .prepare("SELECT id FROM dispatches WHERE task_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1")
+      .get(taskId) as { id: string } | undefined;
+    if (!latest || latest.id !== dispatchId) return false;
+    const info = this.db
+      .prepare("UPDATE dispatches SET state = 'running', error = NULL, updated_at = ? WHERE id = ? AND task_id = ? AND state = 'permission'")
+      .run(updatedAt, dispatchId, taskId);
+    return info.changes === 1;
+  }
+
   listTaskLinks(taskId: string): TaskLinkRow[] {
     return this.db
       .prepare("SELECT * FROM task_links WHERE source_task_id = ? OR target_task_id = ? ORDER BY created_at ASC")

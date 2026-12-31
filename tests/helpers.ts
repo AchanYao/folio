@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import type { NormalizedAgent } from "@shared/dto/connection.js";
+import type { ResolvedPermissionResponse } from "@shared/permission-proxy.js";
+import { registerHumanPermissionResponder } from "../server/paseo/human-permission-transport.js";
 import type { ResourcePoolDto, ResourcePoolRelease, ResourcePoolScope } from "@shared/resource-pools.js";
 import { normalizeWorkspaceLabelName, workspaceLabelKey, type PaseoWorkspaceLabelColor } from "@shared/paseo-workspace-labels.js";
 import type { OpenedFolio } from "../server/open.js";
@@ -27,6 +29,7 @@ export class FakeSession implements DeskSession {
   waits: WaitReceipt[] = [];
   listCalls = 0;
   permissionCalls = 0;
+  humanPermissionResponses: Array<{ agentId: string; requestId: string; response: ResolvedPermissionResponse }> = [];
   compatWarning: string | null = null;
   failSend: unknown = null;
   sendGate: Promise<void> | null = null;
@@ -671,6 +674,23 @@ export class FakeSession implements DeskSession {
   respondToPermission(): void {
     this.permissionCalls += 1;
     throw new Error("permission was auto-approved");
+  }
+
+  enableHumanPermissionTransport(
+    handler?: (agentId: string, options: { requestId: string; response: ResolvedPermissionResponse }) => Promise<void> | void,
+  ): void {
+    registerHumanPermissionResponder(this, async (agentId, options) => {
+      this.humanPermissionResponses.push({ agentId, requestId: options.requestId, response: options.response });
+      if (handler) {
+        await handler(agentId, options);
+        return;
+      }
+      const agent = this.agents.find((item) => item.id === agentId);
+      if (agent) {
+        agent.pendingPermissions = agent.pendingPermissions.filter((item) => item.id !== options.requestId);
+        this.emitAgents();
+      }
+    });
   }
 
   private requireSchedule(scheduleId: string): ScheduleRecordRaw {

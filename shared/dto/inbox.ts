@@ -1,4 +1,5 @@
 import type { StageKind, TaskPriority, TaskStatus, TimeoutEscalationMode, WorkflowState } from "../vocab.js";
+import type { HumanPermissionContextDto } from "../permission-proxy.js";
 import type { ReviewBriefSummaryDto } from "./review-brief.js";
 
 type InboxBlockedDependentDto = {
@@ -43,4 +44,6 @@ export type InboxItemDto = {
   blockedDependents: InboxBlockedDependentDto[];
   rejectRisk: InboxRejectRiskDto;
   waitingActor: InboxWaitingActorDto;
+  /** Human-only permission proxy context; absent on Agent/MCP projections. */
+  permissionContext?: HumanPermissionContextDto | null;
 };

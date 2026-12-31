@@ -54,6 +54,7 @@ export function TaskDetail({
   onChanged,
   onClose,
   onOpenTask,
+  onOpenAgents,
   authRequired = false,
   inbox = null,
   reviewQueue = null,
@@ -75,6 +76,7 @@ export function TaskDetail({
   onChanged: () => void;
   onClose: () => void;
   onOpenTask: (id: string) => void;
+  onOpenAgents?: () => void;
   authRequired?: boolean;
   inbox?: InboxDetailBridge | null;
   reviewQueue?: BoardReviewBridge | null;
@@ -333,6 +335,7 @@ export function TaskDetail({
   const activeBrief = !closed && data.activeBrief ? data.activeBrief : null;
   const hasFaultNeedingDecisionPanel = view.paseoUnreachable
     || view.permissionPending
+    || Boolean(data.permissionContext)
     || timeoutActive
     || Boolean(view.run?.unreconciled)
     || Boolean(data.stageWait)
@@ -587,6 +590,7 @@ export function TaskDetail({
                 onOpenTask={onOpenTask}
                 onCloseDraft={() => setCloseDraft({ task, preview: data.closePreview })}
                 onIdleAttach={canAttach && view.unbound ? (templateId, worktree) => setAttachTarget({ templateId, ...worktree }) : undefined}
+                onOpenHosts={onOpenAgents}
                 onRefresh={async () => { const refreshed = await refreshDetail(false); if (refreshed) onChanged(); }}
               />
               {briefPanelElement}

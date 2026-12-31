@@ -1025,3 +1025,36 @@
     gap: 6px;
   }
 }
+
+.host-perm-proxy {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.host-perm-proxy-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.host-perm-proxy-hint {
+  margin: 0;
+  color: hsl(var(--muted-foreground));
+}
+.host-perm-risk-box {
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--muted));
+  font-size: 13px;
+  line-height: 1.5;
+}
+.host-perm-risk-box ul {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+}
+.host-perm-dialog-actions {
+  justify-content: flex-end;
+}

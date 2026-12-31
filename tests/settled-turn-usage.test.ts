@@ -140,9 +140,16 @@ describe("settled turn usage proof", () => {
     });
     const settled = normalizeAgent(raw);
     expect(settled.usageScopeKey).toBe("scope-a");
-    expect(settled.pendingPermissions).toEqual([
-      { id: "perm_1", name: "shell", kind: "other", title: null, description: null },
-    ]);
+    expect(settled.pendingPermissions).toHaveLength(1);
+    expect(settled.pendingPermissions[0]).toMatchObject({
+      id: "perm_1",
+      name: "shell",
+      kind: "other",
+      title: null,
+      description: null,
+      provider: "omp",
+    });
+    expect(settled.pendingPermissions[0]?.fingerprint).toMatch(/^[0-9a-f]{64}$/);
     expect(settled.lastUsage).toMatchObject({ inputTokens: 100, cachedInputTokens: null });
     const entries = [
       user(1, "turn-0", "msg-0"),

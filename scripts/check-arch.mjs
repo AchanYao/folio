@@ -62,6 +62,7 @@ export function checkArchitecture(root, baselinePath) {
   checkThinCli(references, loaderAccesses, texts, root, violations);
   checkCliMcpBoundary(untrustedEntries, references, loaderAccesses, texts, root, violations);
   checkPaseoInternalSdk(sdkReferences, violations);
+  checkPermissionProxyBoundary(texts, sourceFiles, references, violations);
   checkLayers(edges, violations);
   checkCycles(stronglyConnected(sourceFiles, edges), violations);
   checkCross(classifyEdges(texts, edges), violations);
@@ -374,6 +375,43 @@ function checkPaseoInternalSdk(references, violations) {
     if (from === "server/paseo/official.ts" || !cleanSpecifier) continue;
     if (cleanSpecifier === prefix || cleanSpecifier.startsWith(`${prefix}/`)) {
       violations.push(`paseo-sdk: ${from}:${line} 引用 ${specifier}，内部 SDK 仅允许在 server/paseo/official.ts 使用`);
+    }
+  }
+}
+
+const PERMISSION_TRANSPORT_FILE = "server/paseo/human-permission-transport.ts";
+const PERMISSION_TRANSPORT_IMPORTERS = new Set([
+  "server/paseo/official.ts",
+  "server/paseo/permission-proxy.ts",
+]);
+const PERMISSION_PROXY_FILE = "server/paseo/permission-proxy.ts";
+const PERMISSION_PROXY_IMPORTERS = new Set([
+  "server/api/human/permissions.ts",
+  "server/app.ts",
+]);
+
+function checkPermissionProxyBoundary(texts, sourceFiles, references, violations) {
+  for (const file of sourceFiles) {
+    if (file === PERMISSION_TRANSPORT_FILE) continue;
+    const stripped = stripForIdentifiers(texts.get(file));
+    for (const match of stripped.matchAll(/\brespondToPermission\s*\(/g)) {
+      const line = lineNumber(stripped, match.index);
+      violations.push(
+        `permission-proxy: ${file}:${line} 禁止调用 respondToPermission()，仅允许在 ${PERMISSION_TRANSPORT_FILE} 中调用`,
+      );
+    }
+  }
+  for (const ref of references) {
+    if (!ref.isLocal || !ref.target) continue;
+    if (ref.target === PERMISSION_TRANSPORT_FILE && !PERMISSION_TRANSPORT_IMPORTERS.has(ref.from)) {
+      violations.push(
+        `permission-proxy: ${ref.from}:${ref.line} 禁止导入 ${PERMISSION_TRANSPORT_FILE}（仅允许 official.ts 与 permission-proxy.ts）`,
+      );
+    }
+    if (ref.target === PERMISSION_PROXY_FILE && !PERMISSION_PROXY_IMPORTERS.has(ref.from)) {
+      violations.push(
+        `permission-proxy: ${ref.from}:${ref.line} 禁止导入 ${PERMISSION_PROXY_FILE}（仅允许 server/api/human/permissions.ts 与组合根 server/app.ts）`,
+      );
     }
   }
 }

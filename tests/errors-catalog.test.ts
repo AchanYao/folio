@@ -8,6 +8,7 @@ import { eventErrors } from "../shared/errors/event.js";
 import { hostErrors } from "../shared/errors/host.js";
 import { httpErrors } from "../shared/errors/http.js";
 import { paseoErrors } from "../shared/errors/paseo.js";
+import { permissionProxyErrors } from "../shared/errors/permission-proxy.js";
 import { projectErrors } from "../shared/errors/project.js";
 import { promptTemplateErrors } from "../shared/errors/prompt-template.js";
 import { resourceErrors } from "../shared/errors/resource.js";
@@ -42,6 +43,7 @@ const shards: Record<string, Record<string, ErrorEntry>> = {
   setup: setupErrors,
   storage: storageErrors,
   paseo: paseoErrors,
+  permissionProxy: permissionProxyErrors,
   host: hostErrors,
   service: serviceErrors,
 };

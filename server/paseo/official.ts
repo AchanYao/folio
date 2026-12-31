@@ -31,6 +31,7 @@ import { conversationMessages, inspectClosedTurnTail, takeConversationExcerpt, t
 import { verifySettledTurnUsage } from "./settled-turn-usage.js";
 import { readTimelineForTimeoutDiagnostic, type TimeoutDiagnosticTimelineProjection } from "./timeout-diagnostics.js";
 import { createDaemonSchedule, daemonScheduleLogs, deleteDaemonSchedule, inspectDaemonSchedule, listDaemonSchedules, pauseDaemonSchedule, resumeDaemonSchedule, runDaemonScheduleOnce, updateDaemonSchedule, type ScheduleCreateInput, type ScheduleRecordRaw, type ScheduleRunOnceResult, type ScheduleRunRaw, type ScheduleUpdateInput } from "./schedule-session.js";
+import { registerHumanPermissionClient } from "./human-permission-transport.js";
 
 export type { CatalogProject, CreateAgentOptions, CreatedAgent, CreationLedgerSnapshot, HistoryAgentRecord, ProviderSwitchCall, WaitReceipt };
 
@@ -40,8 +41,8 @@ export type { CatalogProject, CreateAgentOptions, CreatedAgent, CreationLedgerSn
  * continuation use `DaemonClient` from `@getpaseo/client/internal/daemon-client`
  * because `applyAgentConfig` and `switchAgentProvider` are not on the public
  * client. Creation-ledger reads use the same client: the public
- * API has no one-shot `creation.subscribe` query. Permission answers stay with
- * the human inside Paseo. This adapter never sends one.
+ * API has no one-shot `creation.subscribe` query. Automation never approves
+ * permissions; human-gated responses go through the isolated WeakMap channel.
  */
 export type DeskConnectionState = { status: string; reason?: string; attempt?: number; epoch?: number };
 
@@ -209,7 +210,9 @@ export class OfficialSession implements DeskSession {
     private client: PaseoClient,
     private daemon: DaemonClient | null = null,
     private connectTimeoutMs = 8_000,
-  ) {}
+  ) {
+    registerHumanPermissionClient(this, client);
+  }
 
   async connect(): Promise<void> {
     const pending = this.client.connect();

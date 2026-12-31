@@ -18,7 +18,10 @@ import {
   type AppEnv,
 } from "./context.js";
 
-export function mountHumanAuthApi(app: Hono<AppEnv>, opts: { store: FolioStore; demo: boolean }): void {
+export function mountHumanAuthApi(
+  app: Hono<AppEnv>,
+  opts: { store: FolioStore; demo: boolean; onSessionDeleted?: (sessionId: string) => void },
+): void {
   app.post("/api/auth/login", async (c) => {
     assertOrigin(c);
     const body = await readBody(c);
@@ -45,6 +48,7 @@ export function mountHumanAuthApi(app: Hono<AppEnv>, opts: { store: FolioStore; 
       assertOrigin(c);
       assertCsrf(c, session.csrf);
       opts.store.auth.deleteSession(session.id);
+      opts.onSessionDeleted?.(session.id);
     }
     deleteCookie(c, COOKIE, { path: "/" });
     return c.json({ ok: true });

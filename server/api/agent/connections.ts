@@ -97,7 +97,17 @@ export function presentAgentConnections(
         agent,
         language: "en",
       });
-      return { ...agent, label: liveness.label };
+      return {
+        ...agent,
+        pendingPermissions: agent.pendingPermissions.map((item) => ({
+          id: item.id,
+          name: item.name,
+          kind: item.kind,
+          title: item.title,
+          description: item.description,
+        })),
+        label: liveness.label,
+      };
     };
     if (isDefault) {
       return [{

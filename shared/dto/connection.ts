@@ -1,5 +1,6 @@
 import type { ExplainedError, FolioLanguage } from "./common.js";
 import type { ExecutionDriverCapabilities, ExecutionDriverType, WebhookDriverConfigViewDto } from "./execution-driver.js";
+import type { NormalizedPendingPermission } from "../permission-proxy.js";
 
 export type ModelCandidate = {
   provider: string;
@@ -104,13 +105,7 @@ export type NormalizedAgent = {
   thinkingOptionId?: string | null;
   status: AgentLifecycle | "unknown";
   activeTurn: { turnId: string; startedAt: string | null } | null;
-  pendingPermissions: Array<{
-    id: string;
-    name: string;
-    kind: string;
-    title: string | null;
-    description: string | null;
-  }>;
+  pendingPermissions: NormalizedPendingPermission[];
   attentionReason: AttentionReason | null;
   requiresAttention: boolean;
   lastError: string | null;
@@ -285,6 +280,7 @@ export type ConnectionDto = {
   hasRelayKey: boolean;
   watchEnabled: boolean;
   injectFolioMcp: boolean;
+  allowHumanPermissionProxy?: boolean;
   systemPrompt: string;
   connection: "idle" | "connecting" | "connected" | "disconnected" | "disposed" | "error";
   subscription: "none" | "healthy" | "restoring" | "error";

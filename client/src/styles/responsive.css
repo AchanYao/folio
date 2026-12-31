@@ -29,6 +29,29 @@
   .deck-root .proj-table tbody td:first-child { min-width: 0; }
   .deck-root .proj-table .row-actions { text-align: left; }
   .deck-root .proj-table .row-actions .detail-actions { justify-content: flex-start; }
+  .perm-hold-btn,
+  .perm-action-buttons .ui-button,
+  .perm-degraded-actions .ui-button,
+  .host-perm-proxy-row .choice {
+    min-height: 44px;
+  }
+  .perm-action-buttons {
+    width: 100%;
+  }
+  .perm-hold-btn {
+    flex: 1 1 160px;
+  }
+  .perm-action-hint {
+    margin-left: 0;
+    width: 100%;
+  }
+  .perm-degraded-actions {
+    width: 100%;
+  }
+  .perm-degraded-actions .ui-button {
+    flex: 1 1 140px;
+    justify-content: center;
+  }
 }
 
 @media (max-width: 960px) {

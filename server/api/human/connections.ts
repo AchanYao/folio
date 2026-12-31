@@ -16,9 +16,12 @@ import { buildPaseoAgentUrl } from "../../paseo/web-url.js";
 import type { FolioStore } from "../../store/index.js";
 import { reconcileInboxNotificationTasks } from "../../domain/inbox-reconcile.js";
 import { handleConnectionDeletedInTx } from "../../domain/resource-pools/settings.js";
-import { booleanOrUndefined, parseBooleanQuery, readBody, requireHuman, type AppEnv, type FolioAppOptions } from "./context.js";
+import { ownerHashKey } from "../../site-passphrase.js";
+import { booleanOrUndefined, parseBooleanQuery, readBody, requireHuman, requireStrictHumanSession, type AppEnv, type FolioAppOptions } from "./context.js";
 
-type ConnectionOptions = Pick<FolioAppOptions, "bridge" | "store" | "engine" | "paseoWebBaseUrl" | "secrets" | "webhookDrivers">;
+type ConnectionOptions = Pick<FolioAppOptions, "bridge" | "store" | "engine" | "paseoWebBaseUrl" | "secrets" | "webhookDrivers" | "demo"> & {
+  onConnectionInvalidated?: (connectionId: string) => void;
+};
 
 function requireConnection(store: FolioStore, id: string) {
   const row = store.connections.getConnection(id);
@@ -49,8 +52,10 @@ function buildConnectionFleetSummary(agents: readonly AgentViewDto[]): Connectio
 
 function presentConnection(opts: { bridge: PaseoBridge; store: FolioStore; paseoWebBaseUrl: string }, id: string) {
   const connection = opts.bridge.viewOne(id);
+  const row = opts.store.connections.getConnection(id);
   return {
     ...connection,
+    allowHumanPermissionProxy: row?.allow_human_permission_proxy === 1,
     driverType: "paseo" as const,
     capabilities: capabilitiesForDriver("paseo"),
     agents: withStageBindings(opts.store, opts.paseoWebBaseUrl, id, connection.agents),
@@ -157,6 +162,7 @@ function listConnectionViews(
       : [];
     return [{
       ...connection,
+      allowHumanPermissionProxy: row.allow_human_permission_proxy === 1,
       driverType: "paseo",
       capabilities: capabilitiesForDriver("paseo"),
       agents,
@@ -220,8 +226,15 @@ export function mountHumanConnectionsApi(
       throw httpError(400, "bad_field", "connection.invalid_webhook_field", { field: "driverType" });
     }
     if (body.driverType === "webhook") {
+      if (body.allowHumanPermissionProxy !== undefined) {
+        throw httpError(400, "unsupported_driver_capability", "connection.unsupported_driver_capability");
+      }
       c.header("Cache-Control", "no-store");
       return c.json(opts.webhookDrivers.write(body), 201);
+    }
+    const allowHumanPermissionProxy = booleanOrUndefined(body.allowHumanPermissionProxy, "allowHumanPermissionProxy");
+    if (allowHumanPermissionProxy === true) {
+      throw httpError(400, "bad_field", "permission.create_host_optin_forbidden");
     }
     const injectFolioMcp = booleanOrUndefined(body.injectFolioMcp, "injectFolioMcp");
     const systemPrompt = optionalSystemPrompt(body.systemPrompt);
@@ -250,18 +263,28 @@ export function mountHumanConnectionsApi(
   });
 
   app.patch("/api/connections/:id", async (c) => {
-    requireHuman(c, opts.store);
+    const actor = requireHuman(c, opts.store);
     const id = c.req.param("id");
     const body = await readBody(c);
     const stored = requireConnection(opts.store, id);
     if (body.driverType !== undefined && body.driverType !== stored.driver_type) {
       throw httpError(400, "bad_field", "connection.invalid_webhook_field", { field: "driverType" });
     }
+    if (body.allowHumanPermissionProxy !== undefined && stored.driver_type === "webhook") {
+      throw httpError(400, "unsupported_driver_capability", "connection.unsupported_driver_capability");
+    }
     if (stored.driver_type === "webhook") {
       c.header("Cache-Control", "no-store");
       const updated = opts.webhookDrivers.write(body, stored);
       await opts.engine.noteSchedulingChanged();
       return c.json(updated);
+    }
+    const allowHumanPermissionProxy = booleanOrUndefined(body.allowHumanPermissionProxy, "allowHumanPermissionProxy");
+    if (allowHumanPermissionProxy !== undefined) {
+      requireStrictHumanSession(c, opts.store);
+      if (allowHumanPermissionProxy === true && (opts.demo || !opts.store.settings.getSetting(ownerHashKey))) {
+        throw httpError(403, "permission_proxy_passphrase_required", "permission.passphrase_required");
+      }
     }
     const injectFolioMcp = booleanOrUndefined(body.injectFolioMcp, "injectFolioMcp");
     const systemPrompt = optionalSystemPrompt(body.systemPrompt);
@@ -280,11 +303,15 @@ export function mountHumanConnectionsApi(
     const urlChanged = target !== null && target.url !== current.url;
     const transportChanged = target !== null && target.transport !== (current.transport === "relay" ? "relay" : "direct");
     const resetServerId = urlChanged || transportChanged || keyChanged;
+    if (resetServerId && allowHumanPermissionProxy === true) {
+      throw httpError(400, "bad_field", "permission.retarget_optin_forbidden");
+    }
     if (resetServerId) {
       await opts.bridge.unwatch(id);
       opts.store.connections.clearObservations(id);
     }
     let retargeted = false;
+    let invalidateProxy = false;
     // Re-read at commit. Two overlapping retargets must not both add 1 to the same generation.
     opts.store.transaction(() => {
       const latest = opts.store.connections.getConnection(id);
@@ -294,12 +321,19 @@ export function mountHumanConnectionsApi(
       const urlChangedNow = target !== null && target.url !== latest.url;
       const transportChangedNow = target !== null && target.transport !== (latest.transport === "relay" ? "relay" : "direct");
       const resetNow = urlChangedNow || transportChangedNow || keyChangedNow;
+      if (resetNow && allowHumanPermissionProxy === true) {
+        throw httpError(400, "bad_field", "permission.retarget_optin_forbidden");
+      }
+      if (!resetNow && allowHumanPermissionProxy === true && (opts.demo || !opts.store.settings.getSetting(ownerHashKey))) {
+        throw httpError(403, "permission_proxy_passphrase_required", "permission.passphrase_required");
+      }
       const patch: {
         name?: string;
         url?: string;
         transport?: string;
         relay_security?: string | null;
         inject_folio_mcp?: number;
+        allow_human_permission_proxy?: number;
         system_prompt?: string;
         server_id?: string | null;
         endpoint_generation?: number;
@@ -313,19 +347,46 @@ export function mountHumanConnectionsApi(
         if (resetNow) {
           patch.server_id = target.transport === "relay" ? target.serverId : null;
           patch.endpoint_generation = latest.endpoint_generation + 1;
+          patch.allow_human_permission_proxy = 0;
           retargeted = true;
+          invalidateProxy = true;
           opts.store.connections.clearModelCatalog(id);
         }
       }
       if (injectFolioMcp !== undefined) patch.inject_folio_mcp = injectFolioMcp ? 1 : 0;
       if (systemPrompt !== undefined) patch.system_prompt = systemPrompt;
+      if (!resetNow && allowHumanPermissionProxy !== undefined) {
+        patch.allow_human_permission_proxy = allowHumanPermissionProxy ? 1 : 0;
+      }
       opts.store.connections.updateConnection(id, patch);
+      if (resetNow && latest.allow_human_permission_proxy === 1) {
+        opts.store.audit.insert(
+          "connection.permission_proxy_reset_on_retarget",
+          { id: latest.id, name: patch.name ?? latest.name },
+          { actorType: "human", actorName: actor.name, actorTokenId: null, entry: "human_rest" },
+          { before: true, after: false, endpointGeneration: latest.endpoint_generation + 1 },
+          patch.updated_at,
+        );
+      } else if (!resetNow && allowHumanPermissionProxy !== undefined) {
+        const nextFlag = allowHumanPermissionProxy ? 1 : 0;
+        if (nextFlag !== latest.allow_human_permission_proxy) {
+          opts.store.audit.insert(
+            "connection.permission_proxy_updated",
+            { id: latest.id, name: patch.name ?? latest.name },
+            { actorType: "human", actorName: actor.name, actorTokenId: null, entry: "human_rest" },
+            { before: latest.allow_human_permission_proxy === 1, after: nextFlag === 1, endpointGeneration: latest.endpoint_generation },
+            patch.updated_at,
+          );
+          if (nextFlag === 0) invalidateProxy = true;
+        }
+      }
       if (resetNow) {
         const affected = opts.store.outboundWebhooks.listOpenRunTaskIdsForConnection(id);
         if (affected.length > 0) reconcileInboxNotificationTasks(opts.store, affected, { now: patch.updated_at });
       }
     });
     if (retargeted) notifyConnectionRetarget(id);
+    if (invalidateProxy) opts.onConnectionInvalidated?.(id);
     const password = target ? chosenPassword(body, target) : explicitPassword(body);
     if (password !== undefined) opts.secrets.set(id, password);
     if (nextKey !== undefined) opts.secrets.setDaemonKey(id, nextKey);
@@ -348,6 +409,7 @@ export function mountHumanConnectionsApi(
       return current.driver_type;
     });
     notifyConnectionRetarget(id);
+    opts.onConnectionInvalidated?.(id);
     opts.secrets.delete(id);
     if (driverType === "paseo") await opts.bridge.unwatch(id, false);
     else opts.webhookDrivers.collect();

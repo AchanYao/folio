@@ -80,3 +80,17 @@
     from { opacity: 0.84; }
   }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .perm-hold-fill {
+    display: none;
+  }
+  .perm-hold-label-invert {
+    display: none;
+  }
+  .perm-hold-btn[data-holding="true"] {
+    background: hsl(var(--destructive));
+    color: hsl(var(--destructive-foreground));
+    border-color: hsl(var(--destructive));
+  }
+}

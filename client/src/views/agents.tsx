@@ -12,6 +12,7 @@ import { Field } from "@/components/ui/field";
 import { Select } from "@/components/ui/select";
 import { SessionFleetBoard } from "@/features/hosts/fleet-tree";
 import { HostList } from "@/features/hosts/host-list";
+import { PermissionProxyToggle } from "@/features/hosts/permission-proxy-toggle";
 import { WebhookConnectionDetail, WebhookConnectionForm, WebhookTargetSecret, type WrittenTarget } from "@/features/hosts/webhook-connection";
 import { effectiveTokenStatus, TokenSecretDialog, TokensPanel, type IssuedTokenResult } from "@/features/hosts/tokens-panel";
 import { api } from "@/lib/api";
@@ -40,6 +41,8 @@ export function Agents({
   projects = [],
   fineGrainedTokens = true,
   sessionWatchesSupported = true,
+  authRequired = false,
+  demo = false,
   hostOrderPending = false,
   hostOrderError = null,
   onClearHostOrderError,
@@ -53,6 +56,8 @@ export function Agents({
   projects?: readonly ProjectDto[];
   fineGrainedTokens?: boolean;
   sessionWatchesSupported?: boolean;
+  authRequired?: boolean;
+  demo?: boolean;
   hostOrderPending?: boolean;
   hostOrderError?: DisplayText | null;
   onClearHostOrderError?: () => void;
@@ -200,7 +205,7 @@ export function Agents({
           <section className="panel">
             {current.driverType === "webhook" ? <WebhookConnectionDetail key={current.id} connection={current} busy={busy}
               onRun={run} onDelete={() => setSelected("")} onSecret={setWebhookSecret} error={error} />
-              : <ConnectionDetail key={current.id} connection={current} projects={projects} busy={busy} onRun={run} onDelete={() => setSelected("")} onRefresh={onChange} onOpenTask={onOpenTask} />}
+              : <ConnectionDetail key={current.id} connection={current} projects={projects} authRequired={authRequired} demo={demo} busy={busy} onRun={run} onDelete={() => setSelected("")} onRefresh={onChange} onOpenTask={onOpenTask} />}
           </section>
           </>}
         </div>
@@ -307,6 +312,8 @@ function ConnectionForm({
 function ConnectionDetail({
   connection,
   projects,
+  authRequired,
+  demo,
   busy,
   onRun,
   onDelete,
@@ -315,6 +322,8 @@ function ConnectionDetail({
 }: {
   connection: ConnectionDto;
   projects: readonly ProjectDto[];
+  authRequired: boolean;
+  demo: boolean;
   busy: boolean;
   onRun: Run;
   onDelete: () => void;
@@ -483,6 +492,7 @@ function ConnectionDetail({
       </label>
       {!inject && <p className="tiny" id={injectHintId}>{t("hostInjectHint")}</p>}
       {toggleError ? <p className="note bad" role="alert">{display(toggleError, language)}</p> : null}
+      <PermissionProxyToggle connection={connection} authRequired={authRequired} demo={demo} busy={busy} onRefresh={onRefresh} />
       <HostSystemPromptEditor connection={connection} busy={busy} onRefresh={onRefresh} />
       {pairingError ? <p className="note bad" role="alert">{display(pairingError, language)}</p> : null}
       {connection.lastError ? <p className="note bad">{display(connectionErrorText(connection.lastError), language)}</p> : null}

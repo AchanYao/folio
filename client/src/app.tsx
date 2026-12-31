@@ -553,6 +553,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           onChanged={() => setRevision((value) => value + 1)}
           onClose={boardReview.active ? boardReview.closeQueue : board.closeTask}
           onOpenTask={board.openTask}
+          onOpenAgents={() => go("agents")}
           authRequired={authRequired}
           reviewQueue={boardReview.bridge}
           onBindLeaveGuard={bindLeaveGuard}
@@ -607,7 +608,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
         />
       ) : null}
       {view === "insights" ? <Insights projects={projects} revision={revision} onOpenProject={board.openProjectOnBoard} onExpired={onExpired} /> : null}
-      {view === "agents" ? <Agents connections={connections} tokens={tokens} projects={projects} fineGrainedTokens={meta.capabilities?.fineGrainedTokens === 1} sessionWatchesSupported={meta.capabilities?.sessionWatches === 1} hostOrderPending={hostOrderPending} hostOrderError={hostOrderError} onClearHostOrderError={clearHostOrderError} onReorderConnections={reorderConnections} onChange={() => setRevision((value) => value + 1)} onOpenTask={board.openTask} onboarding={guide.host} /> : null}
+      {view === "agents" ? <Agents connections={connections} tokens={tokens} projects={projects} fineGrainedTokens={meta.capabilities?.fineGrainedTokens === 1} sessionWatchesSupported={meta.capabilities?.sessionWatches === 1} authRequired={authRequired} demo={meta.demo} hostOrderPending={hostOrderPending} hostOrderError={hostOrderError} onClearHostOrderError={clearHostOrderError} onReorderConnections={reorderConnections} onChange={() => setRevision((value) => value + 1)} onOpenTask={board.openTask} onboarding={guide.host} /> : null}
       {view === "modelSwitch" ? <ModelSwitch connections={connections} /> : null}
       {view === "templates" ? (templatesTabFromSearch(locationSearch) === "prompts"
         ? <PromptTemplates onTab={writeTemplatesTabUrl} onOpenTask={board.openTask} onChanged={() => setRevision((value) => value + 1)} />

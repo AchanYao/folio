@@ -26,7 +26,7 @@
 Folio brings work from local coding agents into one reviewable task board driven by explicit workflows of `agent`, `human_only`, and `delay` stages.
 
 - **Not a chat window or model runner.** Folio orchestrates tasks, snapshots, and reviews while your Paseo daemon runs the actual agents.
-- **Never approves tool permissions.** Pending Paseo permission requests block the stage and stay strictly under your control.
+- **Never auto-approves tool permissions.** Automation, workflows, MCP, and API tokens have zero path to approve Paseo permissions. Optional human-only in-app approval is off by default and requires a real site passphrase, explicit per-host opt-in, strict same-origin browser session, one-time confirmation (500ms hold for high-risk actions), and audit logging.
 - **Never fakes status on disconnect.** Timeouts are neither cancels nor completions, and disconnected hosts show stale snapshots as unconfirmed.
 - **Never silently resends work.** Unconfirmed dispatches stay unknown until you verify them in Paseo.
 
@@ -104,7 +104,7 @@ Every task snapshots its workflow when started. Delivered stages remain immutabl
 
 - **Loopback by default:** Binds `127.0.0.1:47321`; non-loopback binds refuse to start outside container mode, and `DESK_ALLOWED_HOSTS` forbids `*`.
 - **Passphrase & share links:** Fresh daily sites start without a passphrase — enable one via `folio passphrase set` (or upstream auth) before exposing via a proxy or tunnel. Read-only `/share#<token>` links require an enabled passphrase.
-- **No permission auto-approval:** Folio never approves Paseo tool permissions or stores Paseo passwords and agent tokens in `localStorage`.
+- **Gated human-only permission proxy:** Automation, workflows, MCP, and all `folio_run_`/`desk_` tokens can never approve Paseo tool permissions, and Folio never stores Paseo passwords or tokens in `localStorage`. In-app human permission forwarding is disabled by default (blocked in passwordless and demo modes) and requires explicit per-host opt-in, strict non-empty same-origin human cookies + CSRF, single-use WYSIWYS challenges with 500ms high-risk hold, and audit logs. Note: browser Origin and API isolation do not defend against same-user local processes that already have shell or data-directory read access; isolate Folio's data directory and Paseo credentials from untrusted agent environments.
 - **Client tokens are admin:** Issue `desk_` tokens only to fully trusted clients; they can manage Folio globally and approve `human_only` stages.
 - **Single-person scope:** No organization, multi-tenant, or billing features, and Folio makes no model calls itself. See [SECURITY.md](SECURITY.md) before reporting vulnerabilities.
 

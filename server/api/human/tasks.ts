@@ -34,6 +34,7 @@ import { eventStreamResponse, listEvents, readEventFilter, readEventStreamFilter
 import { parseAttachSessionBody } from "../shared/attach-session.js";
 import { empty, parseBooleanQuery, readBody, record, requireHuman, requireTask, type AppEnv, type FolioAppOptions } from "./context.js";
 import { presentHumanTaskLink } from "./links.js";
+import { buildTaskPermissionContext } from "./permission-context.js";
 
 export function mountHumanTasksApi(app: Hono<AppEnv>, opts: FolioAppOptions, waitTimeoutMs: number): void {
   app.get("/api/tasks", (c) => {
@@ -394,6 +395,7 @@ function taskDetail(opts: FolioAppOptions, id: string) {
       loadConnection,
       webBaseUrl: opts.paseoWebBaseUrl,
     }),
+    permissionContext: buildTaskPermissionContext(opts, id),
   };
 }
 

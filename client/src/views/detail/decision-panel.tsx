@@ -4,6 +4,7 @@ import { ExternalLink } from "lucide-react";
 import type { RuntimeInterruptedCause, StageStopReasonDto, StageWaitDto, WorkflowTemplateDto } from "@shared/dto/workflow";
 import { EvidenceWarning } from "./acceptance";
 import { Button } from "@/components/ui/button";
+import { PermissionRequestCard } from "@/features/permissions/permission-request-card";
 import { elapsedMs, formatDuration, formatWhen, quoteTitle } from "@/lib/format";
 import { taskStatusLabel, workflowLabel } from "@/lib/labels";
 import { useLanguage, useTranslator, type Translator } from "@/lib/language";
@@ -147,6 +148,7 @@ export function DecisionPanel({
   onOpenTask,
   onCloseDraft,
   onIdleAttach,
+  onOpenHosts,
   onRefresh,
 }: {
   data: DetailPayload;
@@ -176,6 +178,7 @@ export function DecisionPanel({
   onOpenTask: (id: string) => void;
   onCloseDraft: () => void;
   onIdleAttach?: (templateId: string, worktree: { worktreeEnabled: boolean | null; worktreeBase: string | null }) => void;
+  onOpenHosts?: () => void;
   onRefresh?: () => Promise<void>;
 }) {
   const t = useTranslator();
@@ -213,7 +216,18 @@ export function DecisionPanel({
         </Button>
       </div>}
       {showMcpOff ? <p>{mcpOffCopy}</p> : null}
-      {stop ? <StopReasonBlock reason={stop} t={t} /> : null}
+      {!closed && data.permissionContext ? (
+        <PermissionRequestCard
+          taskId={task.id}
+          context={data.permissionContext}
+          variant="detail"
+          metaParts={[data.permissionContext.hostName].filter((value): value is string => Boolean(value))}
+          disabled={workflowPending || posting || decisionsLocked}
+          onOpenHosts={onOpenHosts}
+          onResolved={() => { void onRefresh?.(); }}
+        />
+      ) : null}
+      {stop && !(stop.kind === "permission" && !closed && data.permissionContext) ? <StopReasonBlock reason={stop} t={t} /> : null}
       {timeoutActive && run && current && (() => {
         const effectiveSeconds = run.timeoutEffectiveSeconds ?? current.timeoutSeconds;
         const timeoutSource = run.timeoutSource ?? (current.timeoutSeconds !== null ? "stage" : "site_default");

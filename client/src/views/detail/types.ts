@@ -6,6 +6,7 @@ import type { StageRunDto, StageStopReasonDto, TaskStageDto, StageWaitDto, SlotW
 import type { ResourceResumeDto, StageResourceReadoutDto } from "@shared/resource-pools";
 import type { SetupProposalDto } from "@shared/dto/setup";
 import type { ReviewBriefDetailDto, ReviewBriefSummaryDto } from "@shared/dto/review-brief";
+import type { HumanPermissionContextDto } from "@shared/permission-proxy";
 import type { ClosePreview } from "./close-task";
 
 export type DetailPayload = {
@@ -31,6 +32,7 @@ export type DetailPayload = {
   latestHistoricalAgent?: HistoricalAgentDto | null;
   costSummary: TaskCostSummaryDto | null;
   paseoPermissionPending?: boolean;
+  permissionContext?: HumanPermissionContextDto | null;
   closePreview?: ClosePreview;
   closedUpstreams?: { taskId: string; title: string }[];
   stageWait?: StageWaitDto | null;

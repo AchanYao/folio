@@ -141,6 +141,7 @@ export function OverviewWorkspace({
               onChanged={onChanged}
               onClose={model.closeInbox}
               onOpenTask={onOpenTask}
+              onOpenAgents={onOpenAgents}
               authRequired={authRequired}
               onBindFocusComment={onBindFocusComment}
               inbox={{

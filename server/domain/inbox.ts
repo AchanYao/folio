@@ -292,8 +292,8 @@ function evaluateTaskInboxWithLookup(
       ? `permission|dispatch:${permDispatch.id}`
       : `permission|${currentRun?.id ?? "none"}`;
     candidates.push(item(task, "permission", {
-      "zh-CN": "Paseo 权限或回合需要人在 Paseo 里处理，Folio 不会代批。",
-      en: "A Paseo permission or turn needs a human to handle it in Paseo; Folio will not approve on your behalf.",
+      "zh-CN": "Paseo 工具权限需要人工确认，自动化流程不会代批。",
+      en: "A Paseo tool permission needs human confirmation; automation will not approve on your behalf.",
     }, permKey));
   }
   if (!unreachable && !permission && task.workflow_state === "running" && currentRun?.kind === "agent"

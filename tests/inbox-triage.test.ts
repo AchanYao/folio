@@ -112,16 +112,16 @@ describe("attention inbox triage", () => {
     expect(mcp.status).toBe(200);
     const rpc = await mcp.json() as { result: { isError?: boolean; content: [{ text: string }] } };
     expect(rpc.result.isError).not.toBe(true);
-    expect(JSON.parse(rpc.result.content[0].text)).toEqual({
-      items: english.map(({ detailByLanguage: _detailByLanguage, ...item }) => {
-        void _detailByLanguage;
-        return item;
-      }),
-    });
-    expect(agent).toEqual(english.map(({ detailByLanguage: _detailByLanguage, ...item }) => {
+    const stripHumanOnly = ({ detailByLanguage: _detailByLanguage, permissionContext: _permissionContext, ...item }: InboxItemDto) => {
       void _detailByLanguage;
+      void _permissionContext;
       return item;
-    }));
+    };
+    expect(JSON.parse(rpc.result.content[0].text)).toEqual({
+      items: english.map(stripHumanOnly),
+    });
+    expect(agent).toEqual(english.map(stripHumanOnly));
+    expect(agent.some((item) => "permissionContext" in item)).toBe(false);
     expect(plain.map(({ taskId, reason, waitingSince }) => [taskId, reason, waitingSince])).toEqual([
       ["dependent", "upstream_closed", old], ["outage", "paseo_unreachable", start], ["permission", "permission", long],
       ["failed", "workflow_failed", start], ["blocked", "blocked", long], ["error", "execution_error", recent],
@@ -275,7 +275,10 @@ describe("attention inbox triage", () => {
     const mcpPayload = await mcpRes.json() as { result: { content: [{ text: string }] } };
     const mcpItems = (JSON.parse(mcpPayload.result.content[0].text) as { items: InboxItemDto[] }).items;
     const englishPlain = buildInbox(store, "en", { includeTranslations: false });
-    expect(plainItems).toEqual(built);
+    expect(plainItems.map(({ permissionContext: _permissionContext, ...item }) => {
+      void _permissionContext;
+      return item;
+    })).toEqual(built);
     expect(restItems).toEqual(englishPlain);
     expect(mcpItems).toEqual(englishPlain);
     expect(zhItems.map(({ taskId, priority }) => [taskId, priority])).toEqual(built.map(({ taskId, priority }) => [taskId, priority]));

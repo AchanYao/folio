@@ -458,7 +458,7 @@ describe("paseo recovery ui", () => {
     { workflow: "failed", status: "error", unreconciled: false, primary: false, help: "可打回当前或更早阶段重做" },
     { workflow: "awaiting_delivery", status: "awaiting_delivery", unreconciled: false, primary: true, help: "可在 Paseo 继续对话" },
     { workflow: "waiting_human", status: "waiting_human", unreconciled: false, primary: true, help: "可在 Paseo 继续对话" },
-    { workflow: "blocked", status: "running", unreconciled: false, primary: false, help: "Folio 不会代批" },
+    { workflow: "blocked", status: "running", unreconciled: false, primary: false, help: "自动化流程不会代批" },
   ] as const)("offers only the relevant actions for $workflow / $status", async ({ workflow, status, unreconciled, primary, help }) => {
     const body = payload();
     body.task.workflowState = workflow;
