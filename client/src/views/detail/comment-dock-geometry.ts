@@ -17,8 +17,29 @@ export type Bounds = {
 const AVOIDANCE_MARGIN = 12;
 const SHORT_VIEWPORT_MAX_PX = 520;
 
+function isNonScrollOverflow(overflowY: string): boolean {
+  return overflowY === "visible" || overflowY === "clip";
+}
+
+function resolveSheetScrollport(paper: HTMLElement): HTMLElement {
+  const sheetScroll = paper.querySelector<HTMLElement>(":scope > .sheet-scroll");
+  if (!sheetScroll) return paper;
+  const overflowY = getComputedStyle(sheetScroll).overflowY;
+  return isNonScrollOverflow(overflowY) ? paper : sheetScroll;
+}
+
 export function findCommentScrollport(element: HTMLElement | null): HTMLElement | null {
-  return element?.closest<HTMLElement>(".sheet-scroll, .inbox-detail, .content") ?? null;
+  const candidate = element?.closest<HTMLElement>(".sheet-scroll, .sheet-paper, .inbox-detail, .content") ?? null;
+  if (!candidate) return null;
+  if (candidate.classList.contains("sheet-scroll")) {
+    const paper = candidate.closest<HTMLElement>(".sheet-paper");
+    if (paper && isNonScrollOverflow(getComputedStyle(candidate).overflowY)) return paper;
+    return candidate;
+  }
+  if (candidate.classList.contains("sheet-paper")) {
+    return resolveSheetScrollport(candidate);
+  }
+  return candidate;
 }
 
 export function getOverlayPortalTarget(
@@ -174,7 +195,7 @@ export function syncDockedComposerLayout(dock: HTMLElement, docked: boolean): ()
     return () => undefined;
   }
 
-  const scrollport = inSheetDock ? paper?.querySelector<HTMLElement>(".sheet-scroll") ?? null : findCommentScrollport(dock);
+  const scrollport = inSheetDock && paper ? resolveSheetScrollport(paper) : findCommentScrollport(dock);
   const decisionDock = scrollport?.querySelector<HTMLElement>(".inbox-decision-dock") ?? null;
   const inInboxDetail = Boolean(scrollport?.classList.contains("inbox-detail"));
 

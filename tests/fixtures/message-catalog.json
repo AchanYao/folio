@@ -9955,6 +9955,14 @@
     "写入跨阶段任务评论（可 @阶段 提醒）…",
     "Add a cross-stage task comment (use @ to notify a stage)…"
   ],
+  "sheetComposerCollapse": [
+    "收起输入工具",
+    "Collapse composer tools"
+  ],
+  "sheetComposerExpand": [
+    "展开输入工具",
+    "Expand composer tools"
+  ],
   "sheetEarlierAttempt": [
     "第 {0} 次运行",
     "Attempt {0}"
@@ -10134,6 +10142,38 @@
   "sheetMermaidViewSource": [
     "源码",
     "Source"
+  ],
+  "sheetMobileChatPlaceholder": [
+    "直发当前代理…",
+    "Message running agent…"
+  ],
+  "sheetMobileChatRunningPlaceholder": [
+    "运行中，发消息将排队…",
+    "Running — message will queue…"
+  ],
+  "sheetMobileCommentPlaceholder": [
+    "写条评论（可 @阶段）…",
+    "Write a comment (@stage)…"
+  ],
+  "sheetMobileMoreActions": [
+    "更多操作",
+    "More actions"
+  ],
+  "sheetMobileStagesTrigger": [
+    "阶段进度",
+    "Stage progress"
+  ],
+  "sheetMobileToggleTitle": [
+    "展开或收起完整标题",
+    "Expand or collapse full title"
+  ],
+  "sheetMobileWorkspacePlaceholder": [
+    "发消息，/ 命令，@ 文件…",
+    "Message, / commands, @ files…"
+  ],
+  "sheetMobileWorkspaceTrigger": [
+    "工作区",
+    "Workspace"
   ],
   "sheetProcessGroup": [
     "执行过程",

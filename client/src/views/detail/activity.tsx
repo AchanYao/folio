@@ -686,6 +686,7 @@ export function ActivityPanel({
           textareaRef={taskTextareaRef}
           onCaretChange={slashMention.onTextCaretChange}
           onExtraKeyDown={slashMention.handleKeyDown}
+          mobileSheet={composerPortal ? { activeChat: Boolean(unified && chatOnly), running: Boolean(chatOnly && runControls.active && runControls.isRunning), stopping: runControls.stopping, onStop: chatOnly && runControls.active && runControls.isRunning ? () => void runControls.stop() : undefined, hasAttachments: Boolean(chatOnly && runControls.active && (runControls.attachments.length > 0 || runControls.uploadingCount > 0)), hasQueueItems: Boolean(chatOnly && runControls.active && runControls.queueItems.length > 0), hasUnknownItems: unknownLocked, hasError: Boolean(error), hasPopoverOpen: Boolean(chatOnly && runControls.active && slashMention.trigger), onCollapseExtra: slashMention.closeTrigger } : undefined}
           controlBarSlot={chatOnly && runControls.active && composerPortal ? (
             <DailyControlBar
               connectionId={runControls.connectionId}

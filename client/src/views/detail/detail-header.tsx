@@ -1,5 +1,5 @@
-import type { ReactNode, RefObject } from "react";
-import { ArrowLeft } from "lucide-react";
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { ArrowLeft, ChevronDown, MoreHorizontal, Share2, Terminal } from "lucide-react";
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { TaskDto, TaskParentRefDto } from "@shared/dto/task";
 import type { StageRunDto, TaskStageDto } from "@shared/dto/workflow";
@@ -8,7 +8,9 @@ import { Button } from "@/components/ui/button";
 import { formatWhen } from "@/lib/format";
 import { taskStatusLabel, taskTypeOptionLabel } from "@/lib/labels";
 import { useLanguage, useTranslator } from "@/lib/language";
+import { useMinWidth } from "@/lib/use-min-width";
 import { TaskWorkspaceHeader } from "@/features/workspace-controls/task-workspace-header";
+import { MOBILE_SHEET_MAX_WIDTH } from "./sheet/mobile-composer-state";
 import { ShareLinksTrigger } from "./share-links";
 
 export function DetailHeader({
@@ -58,7 +60,206 @@ export function DetailHeader({
 }) {
   const language = useLanguage();
   const t = useTranslator();
+  const isDesktop = useMinWidth(MOBILE_SHEET_MAX_WIDTH + 1);
+  const isMobilePaper = paper && !isDesktop;
+  const [titleExpanded, setTitleExpanded] = useState(false);
+  const [openDrawer, setOpenDrawer] = useState<"stages" | "workspace" | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreRef = useRef<HTMLDivElement | null>(null);
+  const moreMenuId = useId();
   const showTopRow = !hasChrome || (authRequired && !inlineShare) || Boolean(paper && paperActions);
+
+  useEffect(() => {
+    setTitleExpanded(false);
+    setOpenDrawer(null);
+    setMoreOpen(false);
+  }, [task.id]);
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onPointer = (event: PointerEvent) => {
+      if (event.target instanceof Node && moreRef.current?.contains(event.target)) return;
+      setMoreOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      setMoreOpen(false);
+    };
+    window.addEventListener("pointerdown", onPointer);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", onPointer);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [moreOpen]);
+
+  const isPaseoRun = Boolean(
+    activeRun
+    && activeRun.kind === "agent"
+    && (activeRun.driverType ?? "paseo") === "paseo"
+    && activeRun.connectionId
+    && activeRun.paseoWorkspaceId,
+  );
+  const currentStage = stages.find((stage) => stage.id === task.currentStageId) ?? stages[0] ?? null;
+  const hasOverflowItems = authRequired;
+
+  const hierarchyNode = parents.length > 0 || hasChildProgress ? (
+    <div className="task-detail-hierarchy">
+      {parents.length > 0 ? (
+        <span className="task-detail-hierarchy-group">
+          <span>{t("parentTaskPrefix")}</span>
+          {parents.map((parent) => (
+            <button key={parent.id} type="button" className="linkish break" onClick={() => onOpenTask(parent.id)}>
+              {parent.title || parent.id}
+            </button>
+          ))}
+        </span>
+      ) : null}
+      {hasChildProgress ? (
+        <button type="button" className="linkish" onClick={onOpenLinks}>
+          {childSummaryText}
+        </button>
+      ) : null}
+    </div>
+  ) : null;
+
+  const stageStripNode = (
+    <div className="sheet-stage-strip" aria-label={t("workflowRun")}>
+      {stages.map((stage) => (
+        <span key={stage.id} className="stage-pill" aria-current={stage.id === task.currentStageId ? "step" : undefined}>
+          {stage.position + 1} · {stage.name}
+        </span>
+      ))}
+      <a className="linkish sheet-workflow-jump" href="#sheet-workflow">{t("workflowRun")}</a>
+    </div>
+  );
+
+  if (isMobilePaper) {
+    return (
+      <header className="task-detail-heading">
+        <div className="sheet-mobile-top-row">
+          {hasChrome ? null : (
+            <button
+              ref={backRef}
+              type="button"
+              className="sheet-mobile-icon-btn"
+              aria-label={t("backToTasks")}
+              title={t("backToTasks")}
+              onClick={onClose}
+            >
+              <ArrowLeft size={18} aria-hidden="true" />
+            </button>
+          )}
+          <h2 className="sheet-mobile-title-heading">
+            <button
+              type="button"
+              className="sheet-mobile-title-btn"
+              data-expanded={titleExpanded ? "true" : undefined}
+              aria-expanded={titleExpanded}
+              aria-label={t("sheetMobileToggleTitle")}
+              onClick={() => setTitleExpanded((expanded) => !expanded)}
+            >
+              <span className="sheet-mobile-title-text">{task.title}</span>
+            </button>
+          </h2>
+          <div className="sheet-mobile-top-actions">
+            {paperActions ? <div className="task-detail-paper-actions">{paperActions}</div> : null}
+            {hasOverflowItems ? (
+              <div ref={moreRef} className="sheet-mobile-more-anchor">
+                <button
+                  type="button"
+                  className="sheet-mobile-icon-btn sheet-mobile-more-btn"
+                  aria-label={t("sheetMobileMoreActions")}
+                  title={t("sheetMobileMoreActions")}
+                  aria-haspopup="menu"
+                  aria-expanded={moreOpen}
+                  aria-controls={moreMenuId}
+                  onClick={() => setMoreOpen((open) => !open)}
+                >
+                  <MoreHorizontal size={18} aria-hidden="true" />
+                </button>
+                {moreOpen ? (
+                  <div id={moreMenuId} className="sheet-mobile-more-popover" role="menu">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="sheet-mobile-more-item"
+                      disabled={!shareReady}
+                      onClick={() => {
+                        setMoreOpen(false);
+                        onOpenShare();
+                      }}
+                    >
+                      <Share2 size={15} aria-hidden="true" />
+                      <span>{t("shareOpen")}</span>
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        </div>
+        <div className="sheet-mobile-meta-row">
+          <div className="sheet-mobile-meta-left">
+            <span className="sheet-mobile-meta-project">{task.projectName}</span>
+            <span className="sheet-mobile-meta-sep" aria-hidden="true">·</span>
+            <span className="chip" data-kind={task.status}>{taskStatusLabel(task.status, language)}</span>
+            {task.priority && task.priority !== "none" ? <PriorityMark priority={task.priority} /> : null}
+            <span className="sheet-mobile-meta-sep sheet-mobile-meta-time-sep" aria-hidden="true">·</span>
+            <span className="sheet-mobile-meta-time">{formatWhen(task.updatedAt, language)}</span>
+          </div>
+          {isPaseoRun || stages.length > 0 ? (
+            <div className="sheet-mobile-meta-triggers">
+              {isPaseoRun ? (
+                <button
+                  type="button"
+                  className="sheet-mobile-pill-btn"
+                  data-mobile-drawer="workspace"
+                  aria-expanded={openDrawer === "workspace"}
+                  aria-label={t("sheetMobileWorkspaceTrigger")}
+                  onClick={() => setOpenDrawer((cur) => (cur === "workspace" ? null : "workspace"))}
+                >
+                  <span className="sheet-mobile-pill-inner">
+                    <Terminal size={12} aria-hidden="true" />
+                    <span>{t("sheetMobileWorkspaceTrigger")}</span>
+                    <ChevronDown size={12} className="sheet-mobile-pill-chev" aria-hidden="true" />
+                  </span>
+                </button>
+              ) : null}
+              {stages.length > 0 ? (
+                <button
+                  type="button"
+                  className="sheet-mobile-pill-btn"
+                  data-mobile-drawer="stages"
+                  aria-expanded={openDrawer === "stages"}
+                  aria-label={t("sheetMobileStagesTrigger")}
+                  onClick={() => setOpenDrawer((cur) => (cur === "stages" ? null : "stages"))}
+                >
+                  <span className="sheet-mobile-pill-inner">
+                    <span className="sheet-mobile-stage-label">
+                      {currentStage ? `${currentStage.position + 1}/${stages.length} ${currentStage.name}` : `${stages.length}`}
+                    </span>
+                    <ChevronDown size={12} className="sheet-mobile-pill-chev" aria-hidden="true" />
+                  </span>
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+        {hierarchyNode}
+        {openDrawer === "stages" ? (
+          <div className="sheet-mobile-drawer">{stageStripNode}</div>
+        ) : openDrawer === "workspace" ? (
+          <div className="sheet-mobile-drawer">
+            <TaskWorkspaceHeader activeRun={activeRun} connections={connections} onOpenWorkspace={onOpenWorkspace} />
+          </div>
+        ) : null}
+        <div className="sheet-mobile-tabs-wrap">{tabsNode}</div>
+        {watchPinsNode}
+      </header>
+    );
+  }
 
   return (
     <header className="task-detail-heading">
@@ -87,37 +288,12 @@ export function DetailHeader({
         </div>
         {inlineShare && authRequired ? <ShareLinksTrigger disabled={!shareReady} onOpen={onOpenShare} /> : null}
       </div>
-      {parents.length > 0 || hasChildProgress ? (
-        <div className="task-detail-hierarchy">
-          {parents.length > 0 ? (
-            <span className="task-detail-hierarchy-group">
-              <span>{t("parentTaskPrefix")}</span>
-              {parents.map((parent) => (
-                <button key={parent.id} type="button" className="linkish break" onClick={() => onOpenTask(parent.id)}>
-                  {parent.title || parent.id}
-                </button>
-              ))}
-            </span>
-          ) : null}
-          {hasChildProgress ? (
-            <button type="button" className="linkish" onClick={onOpenLinks}>
-              {childSummaryText}
-            </button>
-          ) : null}
-        </div>
-      ) : null}
+      {hierarchyNode}
       {paper ? (
         <>
           <TaskWorkspaceHeader activeRun={activeRun} connections={connections} onOpenWorkspace={onOpenWorkspace} />
           {tabsNode}
-          <div className="sheet-stage-strip" aria-label={t("workflowRun")}>
-            {stages.map((stage) => (
-              <span key={stage.id} className="stage-pill" aria-current={stage.id === task.currentStageId ? "step" : undefined}>
-                {stage.position + 1} · {stage.name}
-              </span>
-            ))}
-            <a className="linkish sheet-workflow-jump" href="#sheet-workflow">{t("workflowRun")}</a>
-          </div>
+          {stageStripNode}
           {watchPinsNode}
         </>
       ) : null}

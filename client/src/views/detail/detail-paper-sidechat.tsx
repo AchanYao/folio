@@ -111,6 +111,9 @@ export function DetailPaperActions({
         type="button"
         size="sm"
         variant="outline"
+        className="paper-sidechat-btn"
+        aria-label={t(sideChatOpen ? "sideChatToggleClose" : "sideChatToggleOpen")}
+        title={t(sideChatOpen ? "sideChatToggleClose" : "sideChatToggleOpen")}
         aria-pressed={sideChatOpen}
         onClick={onToggleSideChat}
       >

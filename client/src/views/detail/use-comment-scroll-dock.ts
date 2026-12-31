@@ -68,7 +68,7 @@ export function useCommentScrollDock({
     const anchor = earlierAnchor.current;
     if (anchor) {
       earlierAnchor.current = null;
-      const port = box.closest<HTMLElement>(".sheet-scroll, .inbox-detail, .content");
+      const port = findCommentScrollport(box);
       if (port) port.scrollTop = anchor.top + (port.scrollHeight - anchor.height);
     }
     const reveal = revealTarget.current;

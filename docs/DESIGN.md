@@ -79,7 +79,7 @@ Status meaning is carried by semantic tone, never by ad-hoc color classes. The f
 
 ### 6. Detail Collaboration Flow and Scrolling
 
-- The task sheet has a fixed header, one scrolling area and one permanent composer. The left-aligned timeline combines live conversation and Folio facts with no left/right bubbles. Show active conversation by default, fold completed stages to one line, and give conclusions, briefs, decisions and evidence distinct milestones.
+- The task sheet has a fixed header, one scrolling area and one permanent composer on desktop. At narrow widths (`<= 960px`), task and free workspace sheets switch to a single vertical scroll container so the compact header scrolls away with content while the sticky bottom composer collapses to a single-row bar when unfocused and empty. The left-aligned timeline combines live conversation and Folio facts with no left/right bubbles. Show active conversation by default, fold completed stages to one line, and give conclusions, briefs, decisions and evidence distinct milestones.
 - The composer sends to an active interactive agent without writing a Folio comment; explicitly recording the message as a cross-stage conclusion uses both routes and shows one matched record. A task without interactive chat shows the regular comment composer and event/output facts, not disabled chat controls. Unconfirmed sends offer a read-only delivery check, never an automatic retry.
 - Do not create nested independent scroll containers, including when the detail is opened from the Deck. Keep narrow-screen stage labels single-line inside their own horizontal step strip, not page overflow.
 - Disclosure/collapse panels use `Disclosure` with a 1px solid border, not `.stage-advanced` dashed frames.

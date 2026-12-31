@@ -1,7 +1,7 @@
 import { useLayoutEffect, useState } from "react";
 import type { ClipboardEvent, CSSProperties, DragEvent, FormEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode, RefObject } from "react";
 import { createPortal } from "react-dom";
-import { CornerDownLeft, Link2, Paperclip } from "lucide-react";
+import { ArrowUp, ChevronDown, CornerDownLeft, Link2, Paperclip, Plus, Square } from "lucide-react";
 import type {
   AcceptanceChecklistItemDto,
   ArtifactDto,
@@ -25,6 +25,20 @@ import {
 } from "./comment-composer-extras";
 import { getOverlayPortalTarget, getReadingBounds, getVisualViewportBox, getVisualViewportHeight } from "./comment-dock-geometry";
 import { CommentStageField } from "./comment-stage-field";
+import { useMobileSheetComposer } from "./sheet/mobile-composer-state";
+
+export type MobileSheetComposerProps = {
+  activeChat: boolean;
+  running: boolean;
+  stopping: boolean;
+  onStop?: () => void;
+  hasAttachments?: boolean;
+  hasQueueItems?: boolean;
+  hasUnknownItems?: boolean;
+  hasError?: boolean;
+  hasPopoverOpen?: boolean;
+  onCollapseExtra?: () => void;
+};
 
 type CommentStage = Pick<TaskStageDto, "id" | "kind" | "name" | "position"> & { status?: TaskStageDto["status"] };
 type CommentRun = Pick<StageRunDto, "id" | "taskStageId"> & { attempt?: number };
@@ -82,6 +96,7 @@ export function CommentComposer({
   textareaRef,
   onCaretChange,
   onExtraKeyDown,
+  mobileSheet,
 }: {
   formRef: RefObject<HTMLFormElement | null>;
   compact?: boolean;
@@ -135,16 +150,46 @@ export function CommentComposer({
   textareaRef?: RefObject<HTMLTextAreaElement | null>;
   onCaretChange?: (value: string, caret: number) => void;
   onExtraKeyDown?: (event: ReactKeyboardEvent<HTMLTextAreaElement>) => boolean;
+  mobileSheet?: MobileSheetComposerProps;
 }) {
   const t = useTranslator();
   const [floatingTray, setFloatingTray] = useState<{ style: CSSProperties; host: HTMLElement } | null>(null);
   const [inlineTrayMaxHeight, setInlineTrayMaxHeight] = useState<number | null>(null);
   const mediaCount = pendingUploads.length + selectedAttachmentIds.length + selectedArtifactIds.length;
   const draftCount = mediaCount + selectedRefs.length;
+  const mobile = useMobileSheetComposer({
+    enabled: compact,
+    focusTick,
+    formRef,
+    textareaRef,
+    signals: {
+      hasDraft: body.trim().length > 0,
+      hasAttachments: mediaCount > 0 || Boolean(mobileSheet?.hasAttachments),
+      hasRefs: selectedRefs.length > 0,
+      hasFollowTarget: followTarget !== null,
+      hasQueueItems: Boolean(mobileSheet?.hasQueueItems),
+      hasUnknownItems: Boolean(mobileSheet?.hasUnknownItems),
+      hasError: Boolean(mobileSheet?.hasError),
+      hasTrayOpen: tray !== null,
+      hasPopoverOpen: Boolean(mobileSheet?.hasPopoverOpen),
+      hasStagedSwitch: false,
+      dragging,
+    },
+  });
+  function handleMobileCollapse() {
+    if (tray !== null) onSetTray(null);
+    mobileSheet?.onCollapseExtra?.();
+    mobile.collapse();
+  }
+  const collapsedPlaceholder = mobileSheet?.activeChat
+    ? (mobileSheet.running ? t("sheetMobileChatRunningPlaceholder") : t("sheetMobileChatPlaceholder"))
+    : t("sheetMobileCommentPlaceholder");
+  const effectivePlaceholder = mobile.collapsed ? collapsedPlaceholder : placeholder;
+  const mobileSendDisabled = pending || submitDisabled || (body.trim().length === 0 && draftCount === 0);
 
   useLayoutEffect(() => {
     const dock = formRef.current;
-    if (!docked || !tray || !dock) {
+    if (!docked || !tray || !dock || mobile.collapsed) {
       setFloatingTray((prev) => (prev === null ? prev : null));
       setInlineTrayMaxHeight((prev) => (prev === null ? prev : null));
       return;
@@ -214,7 +259,7 @@ export function CommentComposer({
       vv?.removeEventListener("resize", updateTrayBounds);
       vv?.removeEventListener("scroll", updateTrayBounds);
     };
-  }, [docked, tray, formRef, draftCount]);
+  }, [docked, tray, formRef, draftCount, mobile.collapsed]);
 
   const trayNode = tray === "media" ? (
     <ComposerMediaTray
@@ -241,7 +286,7 @@ export function CommentComposer({
     />
   ) : null;
 
-  const renderedTray = trayNode
+  const renderedTray = trayNode && !mobile.collapsed
     ? floatingTray
       ? createPortal(
           <fieldset className="comment-composer-tray-portal" disabled={pending} data-floating-tray="true" style={floatingTray.style}>
@@ -308,13 +353,35 @@ export function CommentComposer({
     </div>
   );
 
+  const stageFieldNode = (
+    <CommentStageField
+      body={body}
+      mentions={mentions}
+      options={eligible}
+      focusTick={focusTick}
+      docked={docked}
+      preventScroll={docked}
+      placeholder={effectivePlaceholder}
+      onPaste={onPaste}
+      onChange={onBodyChange}
+      onMentionMenuOpen={() => onSetTray(null)}
+      externalTextareaRef={textareaRef}
+      onCaretChange={onCaretChange}
+      onExtraKeyDown={onExtraKeyDown}
+    />
+  );
+
   return (
     <form
       ref={formRef}
       className={dragging ? "form-grid comment-composer dragging" : "form-grid comment-composer"}
       data-docked={docked ? "true" : undefined}
       data-sheet-compact={compact ? "true" : undefined}
+      data-mobile-collapsed={mobile.collapsed ? "true" : undefined}
+      data-mobile-expanded={mobile.active && mobile.expanded ? "true" : undefined}
       onSubmit={onSubmit}
+      onFocusCapture={mobile.onFocusCapture}
+      onBlurCapture={mobile.onBlurCapture}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
@@ -345,21 +412,66 @@ export function CommentComposer({
           </div>
         </div>
       ) : hideIntent || compact ? null : intentControl}
-      <CommentStageField
-        body={body}
-        mentions={mentions}
-        options={eligible}
-        focusTick={focusTick}
-        docked={docked}
-        preventScroll={docked}
-        placeholder={placeholder}
-        onPaste={onPaste}
-        onChange={onBodyChange}
-        onMentionMenuOpen={() => onSetTray(null)}
-        externalTextareaRef={textareaRef}
-        onCaretChange={onCaretChange}
-        onExtraKeyDown={onExtraKeyDown}
-      />
+      {mobile.active ? (
+        <div className="sheet-composer-input-row">
+          {mobile.collapsed ? (
+            <button
+              type="button"
+              className="sheet-mobile-plus-btn"
+              aria-expanded="false"
+              aria-label={t("sheetComposerExpand")}
+              title={t("sheetComposerExpand")}
+              onClick={() => mobile.expand(true)}
+            >
+              <Plus size={18} aria-hidden="true" />
+              {mobile.hasHiddenDraft ? <i className="sheet-mobile-draft-dot" aria-hidden="true" /> : null}
+            </button>
+          ) : null}
+          {stageFieldNode}
+          {mobile.collapsed ? (
+            <>
+              {mobileSheet?.running && mobileSheet.onStop ? (
+                <button
+                  type="button"
+                  className="sheet-mobile-stop-btn"
+                  data-no-composer-expand="true"
+                  disabled={mobileSheet.stopping}
+                  aria-label={t("ctrlStopAgent")}
+                  title={t("ctrlStopAgent")}
+                  onClick={mobileSheet.onStop}
+                >
+                  <span className="sheet-mobile-stop-pill">
+                    <Square size={12} fill="currentColor" aria-hidden="true" />
+                  </span>
+                </button>
+              ) : null}
+              <button
+                type="submit"
+                className="sheet-mobile-send-btn"
+                data-no-composer-expand="true"
+                disabled={mobileSendDisabled}
+                aria-label={submitLabel ?? t("postComment")}
+                title={submitLabel ?? t("postComment")}
+              >
+                <span className="sheet-mobile-send-pill">
+                  <ArrowUp size={16} aria-hidden="true" />
+                </span>
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="sheet-mobile-collapse-btn"
+              data-no-composer-expand="true"
+              aria-label={t("sheetComposerCollapse")}
+              title={t("sheetComposerCollapse")}
+              onClick={handleMobileCollapse}
+            >
+              <ChevronDown size={18} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      ) : stageFieldNode}
       {dragging ? <p className="tiny comment-drop-hint">{t("commentDropActive")}</p> : null}
       <ComposerDraftBar
         pendingUploads={pendingUploads}

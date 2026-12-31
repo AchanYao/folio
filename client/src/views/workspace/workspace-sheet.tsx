@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { ArrowLeft, MessageSquare } from "lucide-react";
+import { ArrowLeft, ArrowUp, ChevronDown, MessageSquare, Plus, Square } from "lucide-react";
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { ProjectDto, TaskDto } from "@shared/dto/task";
 import type { ChatEntry } from "@shared/dto/stage-chat";
@@ -10,6 +10,7 @@ import { notify } from "@/components/ui/feedback";
 import { ApiError, api } from "@/lib/api";
 import { errorText } from "@/lib/labels";
 import { useLanguage, useTranslator } from "@/lib/language";
+import { useMinWidth } from "@/lib/use-min-width";
 import { display, message, type DisplayText } from "@/lib/messages";
 import {
   fetchSubagentTimelineApi,
@@ -26,6 +27,7 @@ import { SubagentsStrip } from "@/features/workspace-controls/subagents-strip";
 import { WorkspaceHeader } from "@/features/workspace-controls/workspace-header";
 import { createClientMessageId } from "@/views/detail/sheet/stage-chat-receipts";
 import { SheetChatEntryRow, SheetLocalRow, type SheetResolveRun } from "@/views/detail/sheet/sheet-chat-entry";
+import { MOBILE_SHEET_MAX_WIDTH, useMobileSheetComposer } from "@/views/detail/sheet/mobile-composer-state";
 import { formatMarkdownQuote } from "@/views/detail/sheet/sheet-turn-actions";
 import { projectForDirectory } from "@/features/board/free-sessions";
 import { appendQuoteDraft, SideChatPane } from "@/features/side-chat/side-chat-pane";
@@ -82,8 +84,11 @@ export function WorkspaceSheetView({
   const [catalog, setCatalog] = useState<ConnectionDto["modelCatalog"]>(null);
   const [sideChatOpen, setSideChatOpen] = useState(false);
   const [pendingSideInsert, setPendingSideInsert] = useState<{ text: string; tick: number; scopeKey: string } | null>(null);
+  const [composerFocusTick, setComposerFocusTick] = useState(0);
   const sideInsertTickRef = useRef(0);
+  const wsFormRef = useRef<HTMLFormElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const isMobile = !useMinWidth(MOBILE_SHEET_MAX_WIDTH + 1);
 
   const onSelectAgentUrl = useCallback(
     (agentId: string) => onOpenWorkspace(connectionId, workspaceId, agentId, "replace"),
@@ -282,47 +287,117 @@ export function WorkspaceSheetView({
   const handleBringFromSideChat = useCallback((quotedText: string) => {
     if (isReadOnly) return;
     setDraft((prev) => appendQuoteDraft(prev, quotedText));
+    setComposerFocusTick((tick) => tick + 1);
     window.requestAnimationFrame(() => textareaRef.current?.focus());
   }, [isReadOnly]);
+
+  const triggerStopAgent = useCallback(() => {
+    if (stopping) return;
+    setStopping(true);
+    void chat.stopAgent()
+      .then(() => notify(message("ctrlStoppedAgent")))
+      .catch((e) => notify(e instanceof ApiError ? e.displayText : errorText(e)))
+      .finally(() => setStopping(false));
+  }, [stopping, chat]);
+
+  const mobileComposer = useMobileSheetComposer({
+    enabled: !isReadOnly,
+    focusTick: composerFocusTick,
+    formRef: wsFormRef,
+    textareaRef,
+    signals: {
+      hasDraft: draft.trim().length > 0,
+      hasAttachments: chat.attachments.length > 0 || chat.uploadingCount > 0,
+      hasRefs: false,
+      hasFollowTarget: false,
+      hasQueueItems: chat.queueItems.length > 0,
+      hasUnknownItems: unknownLocked,
+      hasError: sendError !== null,
+      hasTrayOpen: false,
+      hasPopoverOpen: slashMention.trigger !== null,
+      hasStagedSwitch: chat.stagedProviderSwitch !== null,
+      dragging,
+    },
+  });
+  const wsStatusDotTone = managedOwner || isRunning ? "primary" : chat.archived ? "warning" : "neutral";
+  const wsSendDisabled = !agent || sending || unknownLocked || draft.trim().length === 0;
+  const wsPlaceholder = mobileComposer.collapsed
+    ? (isRunning ? t("sheetMobileChatRunningPlaceholder") : t("sheetMobileWorkspacePlaceholder"))
+    : (isRunning ? t("wsRunningPlaceholder") : t("wsFreeChatPlaceholder"));
 
   return (
     <div className="sheet-shell ws-sheet-shell" data-sidechat-open={sideChatOpen ? "true" : undefined}>
       <header className="sheet-fixed-head ws-sheet-head">
-        <div className="ws-sheet-topline">
-          <Button type="button" variant="ghost" size="sm" onClick={onBackToDeck}>
-            <ArrowLeft size={14} aria-hidden="true" />
-            <span>{t("wsBackToDeck")}</span>
-          </Button>
-          <div className="ws-sheet-top-badges">
-            {managedOwner ? (
-              <Badge tone="primary">{t("workspaceBadgeManaged")}</Badge>
-            ) : chat.archived ? (
-              <Badge tone="warning">{t("workspaceStatusArchivedReadOnly")}</Badge>
-            ) : isRunning ? (
-              <Badge tone="primary">{t("workspaceStatusRunning")}</Badge>
-            ) : (
-              <Badge tone="neutral">{t("workspaceBadgeFree")}</Badge>
-            )}
-            <Button
+        {isMobile ? (
+          <div className="ws-mobile-top-row">
+            <button
               type="button"
-              size="sm"
-              variant="outline"
+              className="sheet-mobile-icon-btn"
+              aria-label={t("wsBackToDeck")}
+              title={t("wsBackToDeck")}
+              onClick={onBackToDeck}
+            >
+              <ArrowLeft size={18} aria-hidden="true" />
+            </button>
+            <div className="ws-mobile-title-wrap">
+              <i className={`dot ${wsStatusDotTone}`} aria-hidden="true" />
+              <h1 className="ws-mobile-title">{displayTitle}</h1>
+              {managedOwner ? (
+                <Badge tone="primary">{t("workspaceBadgeManaged")}</Badge>
+              ) : chat.archived ? (
+                <Badge tone="warning">{t("workspaceStatusArchivedReadOnly")}</Badge>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              className="sheet-mobile-icon-btn"
+              aria-label={t(sideChatOpen ? "sideChatToggleClose" : "sideChatToggleOpen")}
+              title={t(sideChatOpen ? "sideChatToggleClose" : "sideChatToggleOpen")}
               aria-pressed={sideChatOpen}
               onClick={() => setSideChatOpen((open) => !open)}
             >
-              <MessageSquare size={13} aria-hidden="true" />
-              <span>{t(sideChatOpen ? "sideChatToggleClose" : "sideChatToggleOpen")}</span>
-            </Button>
+              <MessageSquare size={17} aria-hidden="true" />
+            </button>
           </div>
-        </div>
-        <div className="ws-sheet-title-row">
-          <h1 className="ws-sheet-title break">{displayTitle}</h1>
-          {ws?.workspaceDirectory || ws?.branch ? (
-            <span className="meta mono ws-sheet-path">
-              {[ws.workspaceDirectory, ws.branch].filter(Boolean).join(" · ")}
-            </span>
-          ) : null}
-        </div>
+        ) : (
+          <>
+            <div className="ws-sheet-topline">
+              <Button type="button" variant="ghost" size="sm" onClick={onBackToDeck}>
+                <ArrowLeft size={14} aria-hidden="true" />
+                <span>{t("wsBackToDeck")}</span>
+              </Button>
+              <div className="ws-sheet-top-badges">
+                {managedOwner ? (
+                  <Badge tone="primary">{t("workspaceBadgeManaged")}</Badge>
+                ) : chat.archived ? (
+                  <Badge tone="warning">{t("workspaceStatusArchivedReadOnly")}</Badge>
+                ) : isRunning ? (
+                  <Badge tone="primary">{t("workspaceStatusRunning")}</Badge>
+                ) : (
+                  <Badge tone="neutral">{t("workspaceBadgeFree")}</Badge>
+                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  aria-pressed={sideChatOpen}
+                  onClick={() => setSideChatOpen((open) => !open)}
+                >
+                  <MessageSquare size={13} aria-hidden="true" />
+                  <span>{t(sideChatOpen ? "sideChatToggleClose" : "sideChatToggleOpen")}</span>
+                </Button>
+              </div>
+            </div>
+            <div className="ws-sheet-title-row">
+              <h1 className="ws-sheet-title break">{displayTitle}</h1>
+              {ws?.workspaceDirectory || ws?.branch ? (
+                <span className="meta mono ws-sheet-path">
+                  {[ws.workspaceDirectory, ws.branch].filter(Boolean).join(" · ")}
+                </span>
+              ) : null}
+            </div>
+          </>
+        )}
         {chat.detail && ws ? (
           <WorkspaceHeader
             mode="free"
@@ -405,6 +480,7 @@ export function WorkspaceSheetView({
                     const q = formatMarkdownQuote(raw);
                     if (!q) return;
                     setDraft((prev) => (prev.trim() ? `${prev.replace(/\s+$/, "")}\n\n${q}\n` : `${q}\n`));
+                    setComposerFocusTick((tick) => tick + 1);
                     textareaRef.current?.focus();
                   },
                   onSendToSideChat: handleSendToSideChat,
@@ -436,8 +512,13 @@ export function WorkspaceSheetView({
           <ArchivedReadOnlyFooter />
         ) : (
           <form
+            ref={wsFormRef}
             className={dragging ? "ws-composer-box dragging" : "ws-composer-box"}
+            data-mobile-collapsed={mobileComposer.collapsed ? "true" : undefined}
+            data-mobile-expanded={mobileComposer.active && mobileComposer.expanded ? "true" : undefined}
             onSubmit={(e) => void submitMessage(e)}
+            onFocusCapture={mobileComposer.onFocusCapture}
+            onBlurCapture={mobileComposer.onBlurCapture}
             onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
             onDragLeave={() => setDragging(false)}
             onDrop={handleDrop}
@@ -465,7 +546,7 @@ export function WorkspaceSheetView({
               uploadingCount={chat.uploadingCount}
               onRemove={chat.removeAttachment}
             />
-            {slashMention.trigger ? (
+            {slashMention.trigger && !mobileComposer.collapsed ? (
               <SlashMentionPopover
                 trigger={slashMention.trigger}
                 items={slashMention.items}
@@ -476,22 +557,96 @@ export function WorkspaceSheetView({
               />
             ) : null}
             {sendError ? <p className="note bad">{display(sendError, language)}</p> : null}
-            <textarea
-              ref={textareaRef}
-              className="ws-composer-input"
-              rows={2}
-              value={draft}
-              disabled={!agent || sending || unknownLocked}
-              placeholder={isRunning ? t("wsRunningPlaceholder") : t("wsFreeChatPlaceholder")}
-              onChange={(e) => handleDraftChange(e.target.value, e.target.selectionStart ?? e.target.value.length)}
-              onKeyDown={handleKeyDown}
-              onPaste={handlePaste}
-            />
+            {mobileComposer.active ? (
+              <div className="sheet-composer-input-row">
+                {mobileComposer.collapsed ? (
+                  <button
+                    type="button"
+                    className="sheet-mobile-plus-btn"
+                    aria-expanded="false"
+                    aria-label={t("sheetComposerExpand")}
+                    title={t("sheetComposerExpand")}
+                    onClick={() => mobileComposer.expand(true)}
+                  >
+                    <Plus size={18} aria-hidden="true" />
+                    {mobileComposer.hasHiddenDraft ? <i className="sheet-mobile-draft-dot" aria-hidden="true" /> : null}
+                  </button>
+                ) : null}
+                <textarea
+                  ref={textareaRef}
+                  className="ws-composer-input"
+                  rows={mobileComposer.collapsed ? 1 : 2}
+                  value={draft}
+                  disabled={!agent || sending || unknownLocked}
+                  placeholder={wsPlaceholder}
+                  onChange={(e) => handleDraftChange(e.target.value, e.target.selectionStart ?? e.target.value.length)}
+                  onKeyDown={handleKeyDown}
+                  onPaste={handlePaste}
+                />
+                {mobileComposer.collapsed ? (
+                  <>
+                    {isRunning ? (
+                      <button
+                        type="button"
+                        className="sheet-mobile-stop-btn"
+                        data-no-composer-expand="true"
+                        disabled={stopping}
+                        aria-label={t("ctrlStopAgent")}
+                        title={t("ctrlStopAgent")}
+                        onClick={triggerStopAgent}
+                      >
+                        <span className="sheet-mobile-stop-pill">
+                          <Square size={12} fill="currentColor" aria-hidden="true" />
+                        </span>
+                      </button>
+                    ) : null}
+                    <button
+                      type="submit"
+                      className="sheet-mobile-send-btn"
+                      data-no-composer-expand="true"
+                      disabled={wsSendDisabled}
+                      aria-label={t("sheetSendChat")}
+                      title={t("sheetSendChat")}
+                    >
+                      <span className="sheet-mobile-send-pill">
+                        <ArrowUp size={16} aria-hidden="true" />
+                      </span>
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="sheet-mobile-collapse-btn"
+                    data-no-composer-expand="true"
+                    aria-label={t("sheetComposerCollapse")}
+                    title={t("sheetComposerCollapse")}
+                    onClick={() => {
+                      slashMention.closeTrigger();
+                      mobileComposer.collapse();
+                    }}
+                  >
+                    <ChevronDown size={18} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            ) : (
+              <textarea
+                ref={textareaRef}
+                className="ws-composer-input"
+                rows={2}
+                value={draft}
+                disabled={!agent || sending || unknownLocked}
+                placeholder={wsPlaceholder}
+                onChange={(e) => handleDraftChange(e.target.value, e.target.selectionStart ?? e.target.value.length)}
+                onKeyDown={handleKeyDown}
+                onPaste={handlePaste}
+              />
+            )}
             <DailyControlBar
               connectionId={connectionId}
               running={isRunning}
               disabled={!agent || sending}
-              submitDisabled={!agent || sending || unknownLocked || draft.trim().length === 0}
+              submitDisabled={wsSendDisabled}
               uploadSupported={hostFeatures?.uploadedImageAttachments === true}
               attachmentCount={chat.attachments.length}
               onPickFiles={(files) => void handleFiles(files)}
@@ -513,14 +668,7 @@ export function WorkspaceSheetView({
               usage={agent?.lastUsage}
               turnBehavior={turnBehavior}
               onTurnBehaviorChange={setTurnBehavior}
-              onStop={() => {
-                if (stopping) return;
-                setStopping(true);
-                void chat.stopAgent()
-                  .then(() => notify(message("ctrlStoppedAgent")))
-                  .catch((e) => notify(e instanceof ApiError ? e.displayText : errorText(e)))
-                  .finally(() => setStopping(false));
-              }}
+              onStop={triggerStopAgent}
               stopping={stopping}
             />
           </form>
