@@ -1,8 +1,9 @@
-import type { ReactNode, RefObject } from "react";
+import { lazy, Suspense, type ReactNode, type RefObject } from "react";
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { TaskDto } from "@shared/dto/task";
 import type { TaskStageDto, WorkflowTemplateDto } from "@shared/dto/workflow";
 import { notify } from "@/components/ui/feedback";
+import type { useWorkspaceToolsController } from "@/features/workspace-tools/use-workspace-tools-controller";
 import { message } from "@/lib/messages";
 import { AttachmentLightbox, type LightboxOpenRequest } from "./attachment-lightbox";
 import { AttachSessionDialog } from "./attach-session";
@@ -10,6 +11,8 @@ import { CloseTaskDialog } from "./close-task";
 import { HtmlPreviewDialog } from "./html-preview-dialog";
 import { ShareLinksDialog, type useShareLinks } from "./share-links";
 import type { TaskDetailSnapshot } from "./types";
+
+const LazyWorkspaceToolsOverlay = lazy(() => import("@/features/workspace-tools/workspace-tools-overlay"));
 
 export type DetailAttachTarget =
   | TaskStageDto
@@ -30,6 +33,7 @@ export function DetailModals({
   htmlPreviewId,
   authRequired,
   share,
+  workspaceTools,
   leaveDialog,
   onCloseCancel,
   onCloseConfirm,
@@ -55,6 +59,7 @@ export function DetailModals({
   htmlPreviewId: string | null;
   authRequired: boolean;
   share: ReturnType<typeof useShareLinks>;
+  workspaceTools?: ReturnType<typeof useWorkspaceToolsController>;
   leaveDialog: ReactNode;
   onCloseCancel: () => void;
   onCloseConfirm: (reason: string) => void;
@@ -139,6 +144,20 @@ export function DetailModals({
         />
       ) : null}
       {authRequired ? <ShareLinksDialog share={share} /> : null}
+      {workspaceTools?.open && workspaceTools.stageRunId ? (
+        <Suspense fallback={null}>
+          <LazyWorkspaceToolsOverlay
+            taskId={task.id}
+            stageRunId={workspaceTools.stageRunId}
+            connectionName={workspaceTools.connectionName}
+            initialTab={workspaceTools.initialTab}
+            openRequest={workspaceTools.openRequest}
+            cachedStatus={workspaceTools.cachedStatus}
+            onStatusLoaded={workspaceTools.handleStatusLoaded}
+            onClose={workspaceTools.closeOverlay}
+          />
+        </Suspense>
+      ) : null}
       {leaveDialog}
     </>
   );

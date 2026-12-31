@@ -910,6 +910,11 @@ function createOfficialDaemonAccess(daemon: DaemonClient): DaemonControlAccess {
     listProviderSubagents: (parentAgentId, options) => daemon.listProviderSubagents(parentAgentId, options),
     fetchProviderSubagentTimeline: (parentAgentId, subagentId, options) => daemon.fetchProviderSubagentTimeline(parentAgentId, subagentId, options),
     fetchAgentTimeline: (agentId, options) => daemon.fetchAgentTimeline(agentId, options) as unknown as Promise<import("./chat-projection.js").RawTimelinePage>,
+    listDirectory: (cwd, targetPath, requestId) => daemon.listDirectory(cwd, targetPath, requestId),
+    readFile: (cwd, targetPath, requestId, maxBytes, timeout) => daemon.readFile(cwd, targetPath, requestId, maxBytes, timeout),
+    writeFile: (input) => daemon.writeFile(input),
+    getCheckoutStatus: (cwd, options) => daemon.getCheckoutStatus(cwd, options),
+    getCheckoutDiff: (cwd, compare, requestId) => daemon.getCheckoutDiff(cwd, compare, requestId),
   } satisfies DaemonControlAccess;
 }
 

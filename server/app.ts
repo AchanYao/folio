@@ -30,6 +30,7 @@ import { mountHumanTaskTypesApi } from "./api/human/task-types.js";
 import { mountHumanTemplatesApi } from "./api/human/templates.js";
 import { mountHumanTokensApi } from "./api/human/tokens.js";
 import { mountHumanWorkflowApi } from "./api/human/workflow.js";
+import { mountHumanWorkspaceToolsApi } from "./api/human/workspace-tools.js";
 import { mountHumanWorkspacesApi } from "./api/human/workspaces.js";
 import { reconcileDispatchAfterPermission } from "./domain/dispatch.js";
 import { ExternalHttpError, HttpError, httpError } from "./errors.js";
@@ -174,6 +175,7 @@ export function createApp(opts: FolioAppOptions): Hono<AppEnv> {
     onConnectionInvalidated: (connectionId) => permissionProxy.invalidateConnection(connectionId),
   });
   mountHumanWorkspacesApi(app, opts);
+  mountHumanWorkspaceToolsApi(app, opts);
   mountHumanAgentControlsApi(app, opts);
   mountHumanTokensApi(app, opts);
   mountHumanSessionWatchesApi(app, opts);

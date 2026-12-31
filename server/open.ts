@@ -16,6 +16,7 @@ import { WebhookDriverConfigs } from "./drivers/webhook-config.js";
 import { InMemoryExecutionDriverRegistry } from "./drivers/registry.js";
 import { paseoDriver } from "./drivers/paseo-driver.js";
 import { paseoStreamAdapter } from "./drivers/paseo-stream-adapter.js";
+import { paseoWorkspaceFilesAdapter } from "./drivers/paseo-workspace-files.js";
 import { webhookDriver } from "./drivers/webhook-driver.js";
 import { PaseoBridge } from "./paseo/bridge.js";
 import type { DeskSession, OpenConfig } from "./paseo/official.js";
@@ -168,7 +169,12 @@ export function openFolio(
   store.setWebhookRunSecrets((dispatchJson) => webhookDrivers.runSecrets(dispatchJson));
   const stopWebhookCollection = store.onTaskChange(() => { if (webhookDrivers.needsCollectionOnRunChange) webhookDrivers.collect(); });
   const drivers = new InMemoryExecutionDriverRegistry([
-    paseoDriver({ isTargetReady: (id) => bridge.sampleWorkflowConnection(id).ready, testConnection: (id) => bridge.test(id), streams: paseoStreamAdapter({ bridge, store }) }),
+    paseoDriver({
+      isTargetReady: (id) => bridge.sampleWorkflowConnection(id).ready,
+      testConnection: (id) => bridge.test(id),
+      streams: paseoStreamAdapter({ bridge, store }),
+      workspace: paseoWorkspaceFilesAdapter({ bridge, store }),
+    }),
     webhookDriver(store, webhookDrivers, demo, { policy: webhookPolicy, lookup: extras?.outboundWebhookLookup, timeoutMs: extras?.outboundWebhookTimeoutMs }),
   ]);
   store.validateExecutionEnvironment = (type, env) => drivers.require(type).validateStageEnvironment(env);

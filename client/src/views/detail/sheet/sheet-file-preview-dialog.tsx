@@ -4,6 +4,7 @@ import type { ArtifactDto, AttachmentDto } from "@shared/dto/collaboration";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import type { FileLinkFallbackReason } from "@/features/workspace-tools/use-workspace-tools-controller";
 import { useTranslator } from "@/lib/language";
 import { copyPlainText, CodeBlock } from "./renderers/code-block";
 import { formatFileLineRange, formatFilePathWithLine, type FileLinkInfo } from "./renderers/file-link";
@@ -27,6 +28,7 @@ function matchArtifact(info: FileLinkInfo, artifacts: readonly ArtifactDto[]): A
 
 export function SheetFilePreviewDialog({
   info,
+  fallbackReason = null,
   attachments = [],
   artifacts = [],
   onClose,
@@ -34,6 +36,7 @@ export function SheetFilePreviewDialog({
   onLocateArtifact,
 }: {
   info: FileLinkInfo | null;
+  fallbackReason?: FileLinkFallbackReason | null;
   attachments?: readonly AttachmentDto[];
   artifacts?: readonly ArtifactDto[];
   onClose: () => void;
@@ -122,6 +125,18 @@ export function SheetFilePreviewDialog({
               <span>{t("sheetFileLocateMatch")}</span>
             </Button>
           </div>
+        ) : null}
+
+        {fallbackReason ? (
+          <p className="tiny sheet-file-preview-note" role="status">
+            {fallbackReason === "outside_workspace"
+              ? t("wsToolsFallbackOutsideWorkspace")
+              : fallbackReason === "git_dir"
+                ? t("wsToolsFallbackGitDir")
+                : fallbackReason === "unsupported"
+                  ? t("wsToolsFallbackUnsupported")
+                  : t("wsToolsFallbackUnavailable")}
+          </p>
         ) : null}
 
         {info.contextSnippet ? (

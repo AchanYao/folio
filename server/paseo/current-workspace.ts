@@ -1,3 +1,4 @@
+import type { ConnectionRow } from "../store/connections.js";
 import type { FolioStore } from "../store/index.js";
 import type { StageRunRow } from "../store/stage-runs.js";
 import type { TaskRow } from "../store/tasks.js";
@@ -10,12 +11,21 @@ type WorkspaceCache = {
   cachedAgent(connectionId: string, agentId: string): NormalizedAgent | null;
 };
 
-export function resolveCurrentWorkspace(input: {
+export type EligibleWorkspaceRun = {
+  run: StageRunRow;
+  connection: ConnectionRow;
+  endpointGeneration: number;
+  workspaceId: string | null;
+};
+
+/**
+ * Single eligibility gate shared by `CurrentWorkspaceDto` and the human workspace-tools API (A2).
+ */
+export function resolveEligibleWorkspaceRun(input: {
   task: TaskRow;
   store: FolioStore;
   bridge: WorkspaceCache;
-  webBaseUrl: string;
-}): CurrentWorkspaceDto | null {
+}): EligibleWorkspaceRun | null {
   const task = input.task;
   if (task.status === "done" || task.workflow_state === "completed" || task.status === "closed" || task.workflow_state === "closed") return null;
   if (task.workflow_state === "waiting_slot" || task.workflow_state === "waiting_dependencies") return null;
@@ -28,17 +38,33 @@ export function resolveCurrentWorkspace(input: {
   if (!textId(run.paseo_agent_id)) return null;
   if (!run.connection_id) return null;
   const connection = input.store.connections.getConnection(run.connection_id);
-  if (!sameEndpoint(run, connection)) return null;
+  if (!connection || !sameEndpoint(run, connection)) return null;
   const workspaceId = resolveWorkspace(run, input.store, input.bridge);
-  const serverId = resolveServerId(connection);
-  const url = buildPaseoWorkspaceUrl({ webBaseUrl: input.webBaseUrl, serverId, workspaceId });
-  if (!url || !workspaceId) return null;
+  return {
+    run,
+    connection,
+    endpointGeneration: connection.endpoint_generation,
+    workspaceId,
+  };
+}
+
+export function resolveCurrentWorkspace(input: {
+  task: TaskRow;
+  store: FolioStore;
+  bridge: WorkspaceCache;
+  webBaseUrl: string;
+}): CurrentWorkspaceDto | null {
+  const eligible = resolveEligibleWorkspaceRun(input);
+  if (!eligible || !eligible.workspaceId) return null;
+  const serverId = resolveServerId(eligible.connection);
+  const url = buildPaseoWorkspaceUrl({ webBaseUrl: input.webBaseUrl, serverId, workspaceId: eligible.workspaceId });
+  if (!url) return null;
   return {
     url,
-    workspaceId,
-    connectionId: connection.id,
-    connectionName: connection.name,
-    stageRunId: run.id,
+    workspaceId: eligible.workspaceId,
+    connectionId: eligible.connection.id,
+    connectionName: eligible.connection.name,
+    stageRunId: eligible.run.id,
   };
 }
 

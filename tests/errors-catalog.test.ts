@@ -22,6 +22,7 @@ import { storageErrors } from "../shared/errors/storage.js";
 import { taskErrors } from "../shared/errors/task.js";
 import { templateErrors } from "../shared/errors/template.js";
 import { workflowErrors } from "../shared/errors/workflow.js";
+import { workspaceToolsErrors } from "../shared/errors/workspace-tools.js";
 
 const shards: Record<string, Record<string, ErrorEntry>> = {
   common: commonErrors,
@@ -46,6 +47,7 @@ const shards: Record<string, Record<string, ErrorEntry>> = {
   permissionProxy: permissionProxyErrors,
   host: hostErrors,
   service: serviceErrors,
+  workspaceTools: workspaceToolsErrors,
 };
 
 const PLACEHOLDER = /\{([^{}]+)\}/g;

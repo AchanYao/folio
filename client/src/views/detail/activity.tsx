@@ -23,6 +23,7 @@ import { SlashMentionPopover } from "@/features/workspace-controls/slash-mention
 import { SubagentsStrip } from "@/features/workspace-controls/subagents-strip";
 import { useSlashMention } from "@/features/workspace-controls/use-slash-mention";
 import { useTaskRunControls } from "@/features/workspace-controls/use-task-run-controls";
+import type { OpenFileLinkHandler } from "@/features/workspace-tools/use-workspace-tools-controller";
 import { api } from "@/lib/api";
 import { MAX_ATTACHMENT_BYTES, errorText } from "@/lib/labels";
 import type { LightboxOpenRequest } from "./attachment-media";
@@ -88,6 +89,7 @@ export function ActivityPanel({
   composerPortal = false,
   composerContainer = null,
   onSendToSideChat,
+  onOpenWorkspaceFile,
   externalInsertDraft = null,
   onExternalInsertConsumed,
 }: {
@@ -115,6 +117,7 @@ export function ActivityPanel({
   composerPortal?: boolean;
   composerContainer?: HTMLElement | null;
   onSendToSideChat?: (rawText: string) => void;
+  onOpenWorkspaceFile?: OpenFileLinkHandler;
   externalInsertDraft?: { text: string; tick: number } | null;
   onExternalInsertConsumed?: (tick: number) => void;
 }) {
@@ -601,6 +604,7 @@ export function ActivityPanel({
     onOpenLightbox, onOpenHtmlPreview, onNavigateEntity,
     onAppendQuote: (quoted) => { setBody((prev) => (prev.trim() ? `${prev.replace(/\s+$/, "")}\n\n${quoted}\n` : `${quoted}\n`)); setFocusTick((n) => n + 1); },
     onSendToSideChat,
+    onOpenWorkspaceFile,
   });
   const { fork: runFork, setRewindTarget: runSetRewindTarget, active: runControlsActive, isRunning: runControlsRunning, rewindModes: runRewindModes, hostFeatures: runHostFeatures } = runControls;
   const entryActions = useMemo(() => ({

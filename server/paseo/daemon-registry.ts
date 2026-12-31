@@ -6,8 +6,12 @@ import type {
   AgentProviderSwitchRequest,
   AgentRewindResponseMessage,
   ArchiveWorkspaceResponseMessage,
+  CheckoutDiffUpdate,
+  CheckoutStatusResponse,
   DirectorySuggestionsResponse,
+  FileExplorerResponse,
   FileUploadResponse,
+  FileWriteResult,
   ListCommandsResponse,
   QueuedAgentMessagePayload,
   SendAgentMessageRequest,
@@ -26,6 +30,19 @@ export type DaemonProviderSubagentListPayload = Extract<SessionOutboundMessage, 
 export type DaemonProviderSubagentTimelinePayload = Extract<SessionOutboundMessage, { type: "agent.provider_subagents.timeline.get.response" }>["payload"];
 
 export type DaemonUploadedFile = NonNullable<FileUploadResponse["payload"]["file"]>;
+export type DaemonFileExplorerDirectoryPayload = NonNullable<FileExplorerResponse["payload"]["directory"]>;
+export type DaemonFileReadResult = {
+  bytes: Uint8Array;
+  mime: string;
+  size: number;
+  path: string;
+  kind: NonNullable<FileExplorerResponse["payload"]["file"]>["kind"];
+  modifiedAt: string;
+  revision?: string;
+};
+export type DaemonFileWriteResult = FileWriteResult;
+export type DaemonCheckoutStatusPayload = CheckoutStatusResponse["payload"];
+export type DaemonCheckoutDiffPayload = Omit<CheckoutDiffUpdate["payload"], "subscriptionId">;
 
 export type DaemonControlAccess = {
   getServerInfoFeatures(): HostControlFeaturesDto;
@@ -133,6 +150,22 @@ export type DaemonControlAccess = {
     projection?: "projected" | "canonical";
     wholeTurns?: boolean;
   }): Promise<RawTimelinePage>;
+  listDirectory?(cwd: string, path: string, requestId?: string): Promise<DaemonFileExplorerDirectoryPayload>;
+  readFile?(cwd: string, path: string, requestId?: string, maxBytes?: number, timeout?: number): Promise<DaemonFileReadResult>;
+  writeFile?(input: {
+    cwd: string;
+    path: string;
+    content: string;
+    contentEncoding?: "utf-8" | "base64";
+    expectedModifiedAt: string;
+    expectedRevision?: string;
+  }): Promise<DaemonFileWriteResult>;
+  getCheckoutStatus?(cwd: string, options?: { requestId?: string }): Promise<DaemonCheckoutStatusPayload>;
+  getCheckoutDiff?(cwd: string, compare: {
+    mode: "uncommitted" | "base" | "all";
+    baseRef?: string;
+    ignoreWhitespace?: boolean;
+  }, requestId?: string): Promise<DaemonCheckoutDiffPayload>;
 };
 
 const registry = new WeakMap<object, DaemonControlAccess>();

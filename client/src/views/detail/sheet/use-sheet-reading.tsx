@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { ArtifactDto, AttachmentDto, CommentEntityRefDto } from "@shared/dto/collaboration";
 import type { LightboxOpenRequest } from "../attachment-media";
+import type { FileLinkFallbackReason, OpenFileLinkHandler } from "@/features/workspace-tools/use-workspace-tools-controller";
 import type { FileLinkInfo } from "./renderers/file-link";
 import type { InlineImageOpenTarget } from "./renderers/inline-image";
 import type { SheetEntryActions } from "./sheet-chat-entry";
@@ -20,6 +21,7 @@ export function useSheetReading({
   onNavigateEntity,
   onAppendQuote,
   onSendToSideChat,
+  onOpenWorkspaceFile,
 }: {
   enabled: boolean;
   readOnly: boolean;
@@ -31,9 +33,10 @@ export function useSheetReading({
   onNavigateEntity?: (ref: CommentEntityRefDto) => void;
   onAppendQuote: (quotedText: string) => void;
   onSendToSideChat?: (rawText: string) => void;
+  onOpenWorkspaceFile?: OpenFileLinkHandler;
 }) {
   const rootRef = useRef<HTMLFieldSetElement | null>(null);
-  const [filePreview, setFilePreview] = useState<FileLinkInfo | null>(null);
+  const [filePreview, setFilePreview] = useState<{ info: FileLinkInfo; fallbackReason: FileLinkFallbackReason | null } | null>(null);
   const [inlineImage, setInlineImage] = useState<InlineImageOpenTarget | null>(null);
 
   const find = useSheetFind({
@@ -60,13 +63,21 @@ export function useSheetReading({
     if (quoted) onAppendQuote(quoted);
   }, [onAppendQuote]);
 
+  const handleOpenFileLink = useCallback((info: FileLinkInfo) => {
+    if (onOpenWorkspaceFile) {
+      onOpenWorkspaceFile(info, (reason) => setFilePreview({ info, fallbackReason: reason }));
+      return;
+    }
+    setFilePreview({ info, fallbackReason: null });
+  }, [onOpenWorkspaceFile]);
+
   const entryActions = useMemo<SheetEntryActions>(() => ({
     readOnly,
     onQuote: readOnly ? undefined : handleQuote,
     onSendToSideChat,
-    onOpenFileLink: setFilePreview,
+    onOpenFileLink: handleOpenFileLink,
     onOpenInlineImage: handleOpenInlineImage,
-  }), [readOnly, handleQuote, onSendToSideChat, handleOpenInlineImage]);
+  }), [readOnly, handleQuote, onSendToSideChat, handleOpenFileLink, handleOpenInlineImage]);
 
   const findBar = enabled ? <SheetFindBar controller={find} /> : null;
 
@@ -74,7 +85,8 @@ export function useSheetReading({
     <>
       {filePreview ? (
         <SheetFilePreviewDialog
-          info={filePreview}
+          info={filePreview.info}
+          fallbackReason={filePreview.fallbackReason}
           attachments={attachments}
           artifacts={artifacts}
           onClose={() => setFilePreview(null)}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ExternalLink } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import type { CommentEntityRefDto } from "@shared/dto/collaboration";
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { ProjectDto, TaskDto, TaskTypeDto } from "@shared/dto/task";
@@ -39,6 +39,8 @@ import type { ResolvedWatchPin, WatchPinsModel } from "@/features/side-chat/watc
 import type { InboxDetailBridge } from "./detail/types";
 import { useTaskDetail } from "./detail/use-task-detail";
 import { useStageChat } from "./detail/sheet/use-stage-chat";
+import { useWorkspaceToolsController } from "@/features/workspace-tools/use-workspace-tools-controller";
+import { WorkspaceUtilityBar } from "@/features/workspace-tools/workspace-tools-trigger";
 
 export type { InboxDetailBridge, TaskDetailSnapshot } from "./detail/types";
 
@@ -189,6 +191,21 @@ export function TaskDetail({
     tab,
     setTab,
     onSideChatOpenChange,
+  });
+  const activeRunForTools = data?.task.currentRunId ? data.runs.find((run) => run.id === data.task.currentRunId) ?? null : null;
+  const isWebhookRun = activeRunForTools?.driverType === "webhook";
+  const activeConnForTools = activeRunForTools?.connectionId ? connections.find((c) => c.id === activeRunForTools.connectionId) ?? null : null;
+  const supportsWorkspaceFiles = !isWebhookRun
+    && (activeRunForTools?.capabilities
+      ? activeRunForTools.capabilities.workspaceFiles === true
+      : activeConnForTools
+        ? activeConnForTools.driverType !== "webhook" && activeConnForTools.capabilities?.workspaceFiles !== false
+        : true);
+  const workspaceTools = useWorkspaceToolsController({
+    taskId,
+    workspace: data?.currentWorkspace ?? null,
+    canOpen: Boolean(data?.currentWorkspace && supportsWorkspaceFiles && !isClosed),
+    isWebhook: isWebhookRun,
   });
   const markAttachmentGone = useCallback((id: string) => {
     setGoneAttachmentIds((current) => {
@@ -484,6 +501,7 @@ export function TaskDetail({
             composerPortal={paper}
             composerContainer={paper ? composerHost : null}
             onSendToSideChat={paper ? sideChat.handleSendToSideChat : undefined}
+            onOpenWorkspaceFile={workspaceTools.openFileLink}
             externalInsertDraft={sideChat.activeMainInsert}
             onExternalInsertConsumed={sideChat.handleMainInsertConsumed}
           />
@@ -599,39 +617,18 @@ export function TaskDetail({
               {briefPanelElement}
             </>
           )}
-          {(workspace && !timeoutActive) || (historicalAgent && !workspace && !timeoutActive) || (replaceDecisionWithBrief && view.canClose) ? (
-            <div className="rb-utility-bar">
-              {workspace && !timeoutActive ? (
-                <div className="chips workspace-link">
-                  <Button variant="outline" size="sm" asChild>
-                    <a href={workspace.url} target="_blank" rel="noreferrer noopener" title={t("openWorkspaceForHost", workspace.connectionName)}>
-                      <ExternalLink size={14} aria-hidden="true" />{t("openPaseoWorkspace")}</a>
-                  </Button>
-                  <span className="tiny workspace-host">{workspace.connectionName}</span>
-                </div>
-              ) : historicalAgent && !workspace && !timeoutActive ? (
-                <div className="chips workspace-link">
-                  <Button variant="outline" size="sm" asChild>
-                    <a href={historicalAgent.url} target="_blank" rel="noreferrer noopener" title={historicalCaption ? `${historicalCaption} · ${t("openPaseoSession")}` : t("openPaseoSession")}>
-                      <ExternalLink size={14} aria-hidden="true" />{t("openPaseoSession")}</a>
-                  </Button>
-                  <span className="tiny workspace-host">{historicalCaption}</span>
-                </div>
-              ) : <span />}
-              {replaceDecisionWithBrief && view.canClose ? (
-                <Button
-                  ref={closeRef}
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  disabled={decisionsLocked || workflow.pending || posting || closeOperation.pending}
-                  onClick={() => setCloseDraft({ task, preview: data.closePreview })}
-                >
-                  {t("closeTask")}
-                </Button>
-              ) : null}
-            </div>
-          ) : null}
+          <WorkspaceUtilityBar
+            workspace={workspace}
+            historicalAgent={historicalAgent}
+            historicalCaption={historicalCaption}
+            timeoutActive={timeoutActive}
+            canOpenWorkspaceTools={workspaceTools.canOpen}
+            showCloseButton={Boolean(replaceDecisionWithBrief && view.canClose)}
+            closeDisabled={decisionsLocked || workflow.pending || posting || closeOperation.pending}
+            closeRef={closeRef}
+            onOpenWorkspaceTools={() => workspaceTools.openOverlay("files")}
+            onCloseDraft={() => setCloseDraft({ task, preview: data.closePreview })}
+          />
           {data.setupProposal ? <SetupProposalPanel key={`${data.setupProposal.id}:${data.setupProposal.revision}`} taskId={task.id} expectedRunId={task.currentRunId} proposal={data.setupProposal}
             disabled={decisionsLocked || workflow.pending || posting || closeOperation.pending}
             onDone={async (advanced) => {
@@ -770,6 +767,7 @@ export function TaskDetail({
         htmlPreviewId={htmlPreviewId}
         authRequired={authRequired}
         share={share}
+        workspaceTools={workspaceTools}
         leaveDialog={leaveDialog}
         onCloseCancel={() => setCloseDraft(null)}
         onCloseConfirm={(reason) => void submitClose(reason)}

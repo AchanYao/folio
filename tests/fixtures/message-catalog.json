@@ -13701,6 +13701,298 @@
     "切换工作区",
     "Switch workspace"
   ],
+  "wsToolsBinaryGuardTitle": [
+    "无法在线预览二进制文件",
+    "Binary file cannot be previewed inline"
+  ],
+  "wsToolsCancelEdit": [
+    "放弃",
+    "Discard"
+  ],
+  "wsToolsClose": [
+    "关闭",
+    "Close"
+  ],
+  "wsToolsConflictBanner": [
+    "409 外部修改冲突：文件已被外部更新，已中止写入以防覆盖最新代码。",
+    "409 External conflict: the file changed outside this editor. Saving was aborted to prevent overwriting newer code."
+  ],
+  "wsToolsCopyDraftButton": [
+    "复制我的草稿",
+    "Copy my draft"
+  ],
+  "wsToolsDemoReadonlyNote": [
+    "示例模式下仅支持只读浏览。",
+    "Read-only in demo mode."
+  ],
+  "wsToolsDiffBinaryFile": [
+    "二进制文件变更，不展示文本 Diff。",
+    "Binary file changed; text diff is omitted."
+  ],
+  "wsToolsDiffCleanEmpty": [
+    "当前对比范围内没有变更文件。",
+    "No changed files in this comparison range."
+  ],
+  "wsToolsDiffDeletedFile": [
+    "已删除文件",
+    "Deleted file"
+  ],
+  "wsToolsDiffFileCount": [
+    "{0} 个变更文件",
+    "{0} changed files",
+    "{0} changed file",
+    0
+  ],
+  "wsToolsDiffFileTooLarge": [
+    "单文件 Diff 过大，已安全省略。",
+    "Diff for this file is too large and was omitted."
+  ],
+  "wsToolsDiffIgnoreWhitespace": [
+    "忽略空白",
+    "Ignore whitespace"
+  ],
+  "wsToolsDiffModeAll": [
+    "全部变更",
+    "All changes"
+  ],
+  "wsToolsDiffModeBase": [
+    "对比 {0}",
+    "vs {0}"
+  ],
+  "wsToolsDiffModeBaseDefault": [
+    "对比基线",
+    "vs base"
+  ],
+  "wsToolsDiffModeUncommitted": [
+    "未提交",
+    "Uncommitted"
+  ],
+  "wsToolsDiffOpenInCode": [
+    "在代码中打开",
+    "Open in code"
+  ],
+  "wsToolsDiffOutsideCwd": [
+    "位于当前子目录外",
+    "Outside current subdir"
+  ],
+  "wsToolsDiffTooLargeBanner": [
+    "工作区 Diff 体积过大，已截断或省略部分内容。",
+    "Workspace diff is too large; some changes were truncated or omitted."
+  ],
+  "wsToolsDiscardConfirm": [
+    "放弃修改",
+    "Discard changes"
+  ],
+  "wsToolsDiscardKeep": [
+    "继续编辑",
+    "Keep editing"
+  ],
+  "wsToolsDiscardPrompt": [
+    "当前文件有未保存修改，确定放弃草稿并继续吗？",
+    "You have unsaved changes in this file. Discard your draft and continue?"
+  ],
+  "wsToolsDraftCopied": [
+    "已复制草稿",
+    "Draft copied"
+  ],
+  "wsToolsEditButton": [
+    "编辑",
+    "Edit"
+  ],
+  "wsToolsFallbackGitDir": [
+    "出于安全原因禁止读取 .git 内部元数据，已回退为静态信息预览。",
+    "Reading .git metadata is blocked for safety; showing static file info instead."
+  ],
+  "wsToolsFallbackOutsideWorkspace": [
+    "该路径位于当前工作区之外，已安全回退为静态信息预览。",
+    "This path is outside the current workspace; showing static file info instead."
+  ],
+  "wsToolsFallbackUnavailable": [
+    "当前任务暂无在线的 Paseo 工作区连接，已回退为静态信息预览。",
+    "No live Paseo workspace is available for this task; showing static file info instead."
+  ],
+  "wsToolsFallbackUnsupported": [
+    "当前执行驱动不支持在线工作区文件浏览，已回退为静态信息预览。",
+    "The active execution driver does not support workspace file browsing; showing static file info instead."
+  ],
+  "wsToolsFileMissingBanner": [
+    "目标文件已不存在，已中止写入且不会自动新建文件。",
+    "The target file no longer exists. Saving was aborted without creating a new file."
+  ],
+  "wsToolsGuardDetail": [
+    "路径：{0} · 大小：{1}",
+    "Path: {0} · Size: {1}"
+  ],
+  "wsToolsHiddenIgnoredCount": [
+    "已隐藏 {0} 个构建目录",
+    "{0} build dirs hidden",
+    "{0} build dir hidden",
+    0
+  ],
+  "wsToolsHideIgnored": [
+    "隐藏忽略目录",
+    "Hide ignored directories"
+  ],
+  "wsToolsIgnoredFooter": [
+    "已过滤构建噪音 · 屏蔽 .git",
+    "Build noise filtered · .git hidden"
+  ],
+  "wsToolsIgnoredShownFooter": [
+    "已显示忽略目录 · 屏蔽 .git",
+    "Ignored dirs shown · .git hidden"
+  ],
+  "wsToolsImageGuardTitle": [
+    "图片文件暂不支持在代码视图中编辑",
+    "Image files cannot be edited in the code view"
+  ],
+  "wsToolsItemCount": [
+    "{0} 项",
+    "{0} items",
+    "{0} item",
+    0
+  ],
+  "wsToolsLineLocatorBanner": [
+    "已定位到 {0} · 来自助手消息文件链接",
+    "Located at {0} · from assistant file link"
+  ],
+  "wsToolsLineLocatorClear": [
+    "清除",
+    "Clear"
+  ],
+  "wsToolsLineLocatorDiffBanner": [
+    "已定位到 {0} · 来自变更视图",
+    "Located at {0} · from diff view"
+  ],
+  "wsToolsLinesMeta": [
+    "{0} 行",
+    "{0} lines",
+    "{0} line",
+    0
+  ],
+  "wsToolsLoading": [
+    "正在读取工作区…",
+    "Loading workspace…"
+  ],
+  "wsToolsLoadingEditor": [
+    "正在加载代码视图…",
+    "Loading code editor…"
+  ],
+  "wsToolsMissingRevisionNote": [
+    "宿主机未返回文件修订号，已切换只读以防并发覆盖。",
+    "Host did not return a file revision; read-only to prevent blind overwrites."
+  ],
+  "wsToolsMixedLineEndingNote": [
+    "检测到混合换行或孤立 CR，已切换只读以防改写换行符。",
+    "Mixed line endings or lone CR detected; read-only to avoid rewriting newlines."
+  ],
+  "wsToolsMobileCodeBtn": [
+    "代码",
+    "Code"
+  ],
+  "wsToolsMobileDiffBtn": [
+    "Diff",
+    "Diff"
+  ],
+  "wsToolsMobileListBtn": [
+    "清单",
+    "List"
+  ],
+  "wsToolsMobileTreeBtn": [
+    "目录",
+    "Files"
+  ],
+  "wsToolsNotGitEmpty": [
+    "当前工作区不是 Git 仓库，无分支或 Diff 信息。",
+    "This workspace is not a Git repository; no branch or diff is available."
+  ],
+  "wsToolsOpenButton": [
+    "工作区文件与变更",
+    "Workspace files & changes"
+  ],
+  "wsToolsOverlayTitle": [
+    "工作区工具",
+    "Workspace tools"
+  ],
+  "wsToolsReadOnlyBadge": [
+    "只读",
+    "Read-only"
+  ],
+  "wsToolsRefresh": [
+    "刷新",
+    "Refresh"
+  ],
+  "wsToolsReloadRemoteButton": [
+    "重载远端最新",
+    "Reload remote"
+  ],
+  "wsToolsRetry": [
+    "重试",
+    "Retry"
+  ],
+  "wsToolsSaveButton": [
+    "保存",
+    "Save"
+  ],
+  "wsToolsSavedNotice": [
+    "文件已保存到工作区",
+    "File saved to workspace"
+  ],
+  "wsToolsSavingButton": [
+    "保存中…",
+    "Saving…"
+  ],
+  "wsToolsSelectFilePrompt": [
+    "从左侧目录选择文件查看或编辑",
+    "Select a file from the tree to view or edit"
+  ],
+  "wsToolsShowIgnored": [
+    "显示忽略目录",
+    "Show ignored directories"
+  ],
+  "wsToolsTabDiff": [
+    "变更",
+    "Changes"
+  ],
+  "wsToolsTabFiles": [
+    "文件",
+    "Files"
+  ],
+  "wsToolsTooLargeGuardTitle": [
+    "文件超过 512 KiB 安全预览上限",
+    "File exceeds the 512 KiB safe preview limit"
+  ],
+  "wsToolsTreeEmpty": [
+    "目录为空",
+    "Empty directory"
+  ],
+  "wsToolsTreeFilterEmpty": [
+    "没有匹配的已展开文件",
+    "No loaded files match this filter"
+  ],
+  "wsToolsTreeFilterPlaceholder": [
+    "过滤已展开文件…",
+    "Filter loaded files…"
+  ],
+  "wsToolsUnknownOutcomeBanner": [
+    "保存结果未知（超时或连接中断），已保留草稿且不会自动重试。请先重新读取核对远端文件。",
+    "Save outcome is unknown (timeout or disconnect). Your draft is kept and will not auto-retry. Reload to verify the remote file."
+  ],
+  "wsToolsUnknownVerifiedSaved": [
+    "核对一致：远端文件已包含你的修改，视为保存成功。",
+    "Verified: the remote file matches your draft and is now marked saved."
+  ],
+  "wsToolsUnsavedBadge": [
+    "未保存",
+    "Unsaved"
+  ],
+  "wsToolsVerifyRemoteButton": [
+    "重新读取核对",
+    "Reload to verify"
+  ],
+  "wsToolsWorktreeBadge": [
+    "Worktree",
+    "Worktree"
+  ],
   "wsUndoArchiveAction": [
     "撤销归档",
     "Undo archive"

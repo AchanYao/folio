@@ -1,6 +1,14 @@
 import type { DriverDispatchMetaDto, ExecutionDriverCapabilities, ExecutionDriverType, ExecutionEnvironment, ExecutionEnvironmentGap } from "@shared/dto/execution-driver.js";
 import type { ExplainedError } from "@shared/dto/common.js";
 import type { ChatBinding, ChatCursor, ChatFrame, ChatTimeline } from "@shared/dto/stage-chat.js";
+import type {
+  WorkspaceFileReadResponseDto,
+  WorkspaceFileWriteResponseDto,
+  WorkspaceGitDiffResponseDto,
+  WorkspaceToolsDiffMode,
+  WorkspaceToolsStatusDto,
+  WorkspaceTreeResponseDto,
+} from "@shared/dto/workspace-tools.js";
 import type { StageTimeoutDiagnosticResponseDto } from "@shared/stage-timeout.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
 import type { CommandOutcome } from "./paseo.js";
@@ -47,7 +55,33 @@ export type DriverStreamAdapter = {
   openTimelineStream(input: DriverTimelineStreamInput): DriverTimelineStream;
 };
 export type DriverTimelineStream = AsyncIterable<ChatFrame> & { canEmit?: () => boolean };
-export type DriverWorkspaceAdapter = { open(runId: string): Promise<unknown> };
+export type DriverWorkspaceTarget = {
+  taskId: string;
+  stageRunId: string;
+  taskStageId: string;
+  connectionId: string;
+  connectionName: string;
+  endpointGeneration: number;
+  workspaceId: string | null;
+  paseoAgentId: string;
+  runCwd: string | null;
+  workspaceCreatedByFolio: number;
+};
+export type DriverWorkspaceFilesAdapter = {
+  getStatus(target: DriverWorkspaceTarget): Promise<WorkspaceToolsStatusDto>;
+  listTree(target: DriverWorkspaceTarget, options: { path: string; showIgnored: boolean }): Promise<WorkspaceTreeResponseDto>;
+  readFile(target: DriverWorkspaceTarget, options: { path: string; demo: boolean }): Promise<WorkspaceFileReadResponseDto>;
+  writeFile(target: DriverWorkspaceTarget, options: {
+    path: string;
+    content: string;
+    expectedModifiedAt: string;
+    expectedRevision: string;
+  }): Promise<WorkspaceFileWriteResponseDto>;
+  getGitDiff(target: DriverWorkspaceTarget, options: {
+    mode: WorkspaceToolsDiffMode;
+    ignoreWhitespace: boolean;
+  }): Promise<WorkspaceGitDiffResponseDto>;
+};
 
 export const UNSUPPORTED_DIAGNOSTIC = { available: false, reason: "unsupported", diagnostic: null } as const;
 
@@ -55,7 +89,7 @@ export interface ExecutionDriver {
   readonly type: ExecutionDriverType;
   readonly capabilities: ExecutionDriverCapabilities;
   readonly streams?: DriverStreamAdapter;
-  readonly workspace?: DriverWorkspaceAdapter;
+  readonly workspace?: DriverWorkspaceFilesAdapter;
   validateStageEnvironment(input: ExecutionEnvironment): ExecutionEnvironmentGap[];
   isTargetReady(connectionId: string, observedReadiness?: (id: string) => boolean): boolean;
   dispatchStage(input: DispatchStageInput, runtime: DriverDispatchRuntime): Promise<DriverDispatchResult>;
