@@ -468,23 +468,23 @@ export class PaseoBridge implements PaseoPort {
   }
 
   /**
-   * Reflect a confirmed archive in the live cache and stored snapshot so the next
-   * connection read does not resurrect the card while the subscription catches up.
+   * Reflect a confirmed archive in the live cache and stored snapshot even when
+   * the subscription has not published the agent or has already removed it.
    */
-  markAgentArchived(connectionId: string, agentId: string, archivedAt: string, expectedEndpointGeneration: number): void {
+  markAgentArchived(connectionId: string, snapshot: NormalizedAgent, archivedAt: string, expectedEndpointGeneration: number): void {
+    if (this.closed) return;
     const runtime = this.runtimes.get(connectionId);
     const connection = this.store.connections.getConnection(connectionId);
     if (!runtime?.session || !connection) return;
     if (connection.endpoint_generation !== expectedEndpointGeneration || runtime.endpointGeneration !== expectedEndpointGeneration) return;
     this.applyConnectionState(connectionId, runtime.session.getConnectionState());
     if (runtime.connection !== "connected" || !runtime.snapshotReady) return;
-    const current = runtime.agents.get(agentId);
-    if (!current) return;
+    const current = runtime.agents.get(snapshot.id) ?? snapshot;
     const clean = redactAgentSnapshot({ ...current, archivedAt }, this.secrets.allValues());
-    runtime.agents.set(agentId, clean);
+    runtime.agents.set(clean.id, clean);
     runtime.observedAt = new Date().toISOString();
     this.observations.persistAgent(connectionId, clean, runtime.observedAt);
-    this.notifyAgentArchived(connectionId, agentId, archivedAt, expectedEndpointGeneration);
+    this.notifyAgentArchived(connectionId, clean.id, archivedAt, expectedEndpointGeneration);
   }
 
   private notifyAgentArchived(cid: string, aid: string, at: string, gen: number): void {

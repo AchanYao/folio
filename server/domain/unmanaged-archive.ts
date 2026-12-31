@@ -61,7 +61,7 @@ export async function performArchiveUnmanagedAgent(input: {
     reject(409, "session_already_bound", "session.already_bound");
   }
   if (agent.archivedAt !== null) {
-    bridge.markAgentArchived(connectionId, agentId, agent.archivedAt, endpointGeneration);
+    bridge.markAgentArchived(connectionId, agent, agent.archivedAt, endpointGeneration);
     input.onArchived?.(connectionId, agentId, endpointGeneration);
     return { ok: true, connectionId, agentId, archivedAt: agent.archivedAt, alreadyArchived: true };
   }
@@ -88,7 +88,7 @@ export async function performArchiveUnmanagedAgent(input: {
   }
   const archivedAt = result?.archivedAt?.trim();
   if (!archivedAt) throw httpError(502, "paseo_error", "session.archive_failed");
-  bridge.markAgentArchived(connectionId, agentId, archivedAt, endpointGeneration);
+  bridge.markAgentArchived(connectionId, agent, archivedAt, endpointGeneration);
   input.onArchived?.(connectionId, agentId, endpointGeneration);
   return { ok: true, connectionId, agentId, archivedAt, alreadyArchived: false };
 }

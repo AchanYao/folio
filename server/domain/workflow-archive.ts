@@ -1,12 +1,14 @@
 import { setImmediate } from "node:timers/promises";
+import type { NormalizedAgent } from "@shared/dto/connection.js";
 import { isolationGroupKey } from "@shared/workspace-isolation.js";
 import { effectiveWorktreeEnabled } from "../project-fields.js";
 import { newId } from "../crypto.js";
+import type { ConnectionRow } from "../store/connections.js";
 import type { FolioStore } from "../store/index.js";
 import type { StageRunRow } from "../store/stage-runs.js";
 import type { ExecutionDriverRegistry } from "./ports/execution-driver.js";
 import { driverTypeOf, isPaseoRun } from "./execution-target.js";
-import { sameEndpoint } from "./ports/paseo-helpers.js";
+import { resolveServerId, sameEndpoint } from "./ports/paseo-helpers.js";
 import { IncompleteArchiveDirectory, type WorkflowArchivePaseoPort } from "./ports/paseo.js";
 import { redactSensitiveText } from "../redact.js";
 import { isTaskClosed } from "./task-closure.js";
@@ -168,7 +170,7 @@ export class WorkflowArchive {
     const name = `${stage?.name ?? "阶段"} Agent${agentId ? ` ${agentId}` : ""}`;
     try {
       if (!connectionId || !agentId) throw new ArchiveSkip("缺少运行关联的连接或 Agent");
-      const generation = this.onlineGeneration(delivered);
+      const { endpoint_generation: generation } = this.onlineEndpoint(delivered);
       const fresh = this.store.runs.getStageRun(delivered.id) ?? delivered;
       const project = this.store.tasks.getProject(task.project_id);
       const enabled = effectiveWorktreeEnabled(task, project);
@@ -226,7 +228,7 @@ export class WorkflowArchive {
       if (!connectionId || !workspaceId) continue;
       const name = `Workspace ${workspaceId}`;
       try {
-        const generation = this.onlineGeneration(run);
+        const { endpoint_generation: generation } = this.onlineEndpoint(run);
         if (run.workspace_created_by_folio !== 1) throw new ArchiveSkip("没有本任务创建此 Workspace 的记录");
         if (this.store.runs.workspaceUsedByOtherTask(taskId, connectionId, generation, workspaceId)) throw new ArchiveSkip("Folio 中还有其他任务关联此 Workspace");
         const agents = await archiveRead(this.bridge.listAgentsForWorkspaceArchive(connectionId, generation)).catch((error: unknown) => {
@@ -236,20 +238,13 @@ export class WorkflowArchive {
         });
         // done/completed can become true again while the directory is in flight.
         if (!checkCurrent()) return;
-        const externalAgentIds = new Set(
-          this.store.runs.listStageRuns(taskId)
-            .filter((item) => item.external_session === 1 && item.connection_id === connectionId
-              && (item.paseo_endpoint_generation ?? 0) === generation && Boolean(item.paseo_agent_id))
-            .map((item) => item.paseo_agent_id!),
-        );
-        let unknownWorkspace = false;
-        for (const agent of agents) {
-          if (agent.archivedAt) continue;
-          if (agent.labels?.["folio.task_id"] === taskId && !externalAgentIds.has(agent.id)) continue;
-          if (agent.workspaceId === workspaceId) throw new ArchiveSkip("Paseo 中还有非本任务的未归档 Agent");
-          if (!agent.workspaceId?.trim()) unknownWorkspace = true;
-        }
-        if (unknownWorkspace) throw new ArchiveSkip("Paseo Agent 目录缺少 Workspace 关联，无法确认是否共享");
+        const connection = this.onlineEndpoint(run);
+        const storedServerId = resolveServerId(connection);
+        const liveServerId = this.bridge.liveServerId(connectionId);
+        const serverId = liveServerId && storedServerId && liveServerId !== storedServerId ? null : liveServerId ?? storedServerId;
+        // External attachments may have neither a Workspace ID nor a task label.
+        const externalAgentIds = new Set(this.store.runs.listExternalAgentIdsForEndpoint(connectionId, generation));
+        checkWorkspaceDirectory(agents, workspaceId, taskId, this.store.runs.listStageRuns(taskId), connection, serverId, externalAgentIds);
         // A local reference can be added while the remote directory is being read.
         if (this.store.runs.workspaceUsedByOtherTask(taskId, connectionId, generation, workspaceId)) throw new ArchiveSkip("Folio 中还有其他任务关联此 Workspace");
         await this.archiveOnce(scope, name, async () => {
@@ -257,7 +252,12 @@ export class WorkflowArchive {
           if (result.error === `Workspace not found: ${workspaceId}`) throw new ArchiveSkip("Paseo 中找不到此 Workspace");
           if (result.error) throw new Error(result.error);
           if (!result.archivedAt?.trim() || result.workspaceId !== workspaceId) throw new ArchiveSkip("Paseo 未确认此 Workspace 已归档");
-          for (const agent of agents) if (agent.workspaceId === workspaceId) this.onAgentArchived?.(connectionId, agent.id, generation);
+          if (this.closed) return;
+          for (const agent of agents) {
+            if (agent.archivedAt || agent.workspaceId !== workspaceId) continue;
+            this.bridge.markAgentArchived(connectionId, agent, result.archivedAt, generation);
+            this.onAgentArchived?.(connectionId, agent.id, generation);
+          }
           this.activity(scope, "paseo_workspace_archived", `Paseo 已确认 ${name} 已归档。`);
         });
       } catch (error) {
@@ -284,7 +284,7 @@ export class WorkflowArchive {
   private async resolveWorkspace(run: StageRunRow, connectionId: string, canBind: () => boolean): Promise<StageRunRow> {
     if (run.paseo_workspace_id || !run.paseo_agent_id) return run;
     try {
-      this.onlineGeneration(run);
+      this.onlineEndpoint(run);
       const cached = this.bridge.cachedAgent(connectionId, run.paseo_agent_id)?.workspaceId?.trim();
       const workspaceId = cached || (await archiveRead(this.bridge.inspect(connectionId, run.paseo_agent_id)))?.workspaceId?.trim();
       if (!canBind()) return run;
@@ -302,13 +302,13 @@ export class WorkflowArchive {
     }
   }
 
-  private onlineGeneration(run: StageRunRow): number {
+  private onlineEndpoint(run: StageRunRow): ConnectionRow {
     const id = run.connection_id;
     const connection = id ? this.store.connections.getConnection(id) : null;
     if (!id || !connection) throw new ArchiveSkip("Paseo 连接不存在");
     if (!sameEndpoint(run, connection)) throw new ArchiveSkip("Paseo 连接端点已变更");
     if (!this.bridge.isLive(id)) throw new ArchiveSkip("Paseo 连接未在线");
-    return connection.endpoint_generation;
+    return connection;
   }
 
   private recordSkip(scope: ArchiveScope, target: string, error: unknown): void {
@@ -334,6 +334,80 @@ export class WorkflowArchive {
 }
 
 class ArchiveSkip extends Error {}
+
+function checkWorkspaceDirectory(agents: NormalizedAgent[], workspaceId: string, taskId: string,
+  runs: StageRunRow[], connection: ConnectionRow, serverId: string | null, externalAgentIds: ReadonlySet<string>): void {
+  const ownedStageAgentIds = new Set<string>();
+  const ownedStageRunIds = new Set<string>();
+  for (const run of runs) {
+    if (run.kind !== "agent" || run.external_session === 1 || !isPaseoRun(run) || !sameEndpoint(run, connection)) continue;
+    ownedStageRunIds.add(run.id);
+    if (run.paseo_agent_id) ownedStageAgentIds.add(run.paseo_agent_id);
+  }
+
+  const stageOwnership = (id: string, agent?: NormalizedAgent) => {
+    const labels = agent?.labels;
+    const label = labels?.["folio.task_id"]?.trim();
+    if (externalAgentIds.has(id) || (label && label !== taskId)) return "foreign";
+    if (ownedStageAgentIds.has(id)) return "stage";
+    // The directory can identify a stage not present in the agent bindings.
+    // A descendant carrying inherited labels still needs the in-flight check.
+    if (label === taskId && ownedStageRunIds.has(labels?.["folio.run_id"] ?? "")
+      && !agent?.parentAgentId?.trim() && !labels?.["paseo.parent-agent-id"]?.trim()
+      && !agent?.parentServerId?.trim() && !labels?.["paseo.parent-server-id"]?.trim()) return "stage";
+    return "unproven";
+  };
+
+  let byId: Map<string, NormalizedAgent> | undefined;
+  const lineage = new Map<string, boolean>();
+  const isDescendant = (agentId: string) => {
+    if (!byId) {
+      byId = new Map();
+      for (const agent of agents) if (!agent.archivedAt) byId.set(agent.id, agent);
+    }
+    const path = new Set<string>();
+    let id: string | undefined = agentId;
+    let owned = false;
+    while (id && !path.has(id)) {
+      const known = lineage.get(id);
+      if (known !== undefined) { owned = known; break; }
+      path.add(id);
+      const agent = byId.get(id);
+      const ownership = stageOwnership(id, agent);
+      if (ownership === "foreign") break;
+      const parentServerId = agent?.parentServerId?.trim() || agent?.labels?.["paseo.parent-server-id"]?.trim();
+      if (parentServerId && serverId !== parentServerId) break;
+      // A stage root may already have been archived and omitted by the directory.
+      if (ownership === "stage") { owned = true; break; }
+      id = agent?.parentAgentId?.trim() || agent?.labels?.["paseo.parent-agent-id"]?.trim();
+    }
+    for (const visited of path) lineage.set(visited, owned);
+    return owned;
+  };
+
+  let unknownWorkspace = false;
+  for (const agent of agents) {
+    if (agent.archivedAt) continue;
+    const inWorkspace = agent.workspaceId === workspaceId;
+    if (!inWorkspace && agent.workspaceId?.trim()) continue;
+    // Directly owned stage agents keep their existing archive policy.
+    const ownership = stageOwnership(agent.id, agent);
+    if (ownership === "stage") continue;
+    if (ownership === "unproven" && isDescendant(agent.id)) {
+      if (isSettledDescendant(agent)) continue;
+      if (inWorkspace) throw new ArchiveSkip("Paseo 中仍有在途子孙 Agent");
+    }
+    if (inWorkspace) throw new ArchiveSkip("Paseo 中还有非本任务的未归档 Agent");
+    unknownWorkspace = true;
+  }
+  if (unknownWorkspace) throw new ArchiveSkip("Paseo Agent 目录缺少 Workspace 关联，无法确认是否共享");
+}
+
+function isSettledDescendant(agent: NormalizedAgent): boolean {
+  return (agent.status === "idle" || agent.status === "closed" || agent.status === "error")
+    && agent.activeTurn === null && agent.pendingPermissions.length === 0 && agent.attentionReason !== "permission"
+    && (agent.waitingOn ?? 0) === 0 && agent.nextTurnPending !== true;
+}
 
 function agentArchiveActivityId(runId: string): string {
   return `act_archive_${runId}`;

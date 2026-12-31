@@ -346,6 +346,7 @@ export type SetupTaskPaseoPort = {
 /** Methods workflow archive actually calls. */
 export type WorkflowArchivePaseoPort = {
   isLive(connectionId: string): boolean;
+  liveServerId(connectionId: string): string | null;
   knownSecrets(): string[];
   track(work: Promise<void>): void;
   cachedAgent(connectionId: string, agentId: string): NormalizedAgent | null;
@@ -353,6 +354,7 @@ export type WorkflowArchivePaseoPort = {
   archiveAgent(connectionId: string, agentId: string, expectedEndpointGeneration: number): Promise<{ archivedAt: string }>;
   archiveWorkspace(connectionId: string, workspaceId: string, expectedEndpointGeneration: number): Promise<{ workspaceId: string; archivedAt: string | null; error: string | null }>;
   listAgentsForWorkspaceArchive(connectionId: string, expectedEndpointGeneration: number): Promise<NormalizedAgent[]>;
+  markAgentArchived(connectionId: string, snapshot: NormalizedAgent, archivedAt: string, expectedEndpointGeneration: number): void;
 };
 
 /** Methods the workflow observation collaborator actually calls. */
@@ -375,7 +377,6 @@ export type WorkflowObservationPaseoPort = {
 
 /** Methods WorkflowEngine actually calls, including the slices it passes through. */
 export type WorkflowPaseoPort = SetupTaskPaseoPort & WorkflowArchivePaseoPort & WorkflowObservationPaseoPort & {
-  markAgentArchived(connectionId: string, agentId: string, archivedAt: string, expectedEndpointGeneration: number): void;
   inspectCreation(connectionId: string, idempotencyKey: string, endpointGeneration: number): Promise<CreationInspectResult>;
   listArchivedAgents(connectionId: string, endpointGeneration: number): Promise<NormalizedAgent[]>;
   cachedAgents(connectionId: string): NormalizedAgent[];
@@ -385,7 +386,6 @@ export type WorkflowPaseoPort = SetupTaskPaseoPort & WorkflowArchivePaseoPort & 
   switchAgentModel(connectionId: string, agentId: string, options: SwitchAgentModelOptions, expectedEndpointGeneration: number, canSubmit?: () => boolean, source?: NormalizedAgent): Promise<void>;
   providerSwitching(connectionId: string): boolean | null;
   switchAgentProvider(connectionId: string, agentId: string, options: SwitchAgentProviderOptions, expectedEndpointGeneration: number, canSubmit?: () => boolean): Promise<ProviderSwitchCall>;
-  liveServerId(connectionId: string): string | null;
   onServerIdChanged?(listener: (connectionId: string, serverId: string) => void): () => void;
   updateAgentLabels(connectionId: string, agentId: string, labels: Record<string, string>, expectedEndpointGeneration: number): Promise<void>;
 };

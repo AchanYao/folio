@@ -367,6 +367,13 @@ export class StageRunsStore {
       AND COALESCE(paseo_endpoint_generation, 0) = ? AND task_id <> ? LIMIT 1`).get(connectionId, workspaceId, endpointGeneration, taskId));
   }
 
+  listExternalAgentIdsForEndpoint(connectionId: string, endpointGeneration: number): string[] {
+    return this.db.prepare(`SELECT DISTINCT paseo_agent_id FROM stage_runs
+      WHERE connection_id = ? AND COALESCE(paseo_endpoint_generation, 0) = ?
+        AND kind = 'agent' AND driver_type = 'paseo' AND external_session = 1 AND paseo_agent_id <> ''`)
+      .pluck().all(connectionId, endpointGeneration) as string[];
+  }
+
   agentBoundToOtherTask(input: {
     taskId: string | null;
     agentId: string;
