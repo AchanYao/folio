@@ -19,6 +19,7 @@ export function useSheetReading({
   onOpenHtmlPreview,
   onNavigateEntity,
   onAppendQuote,
+  onSendToSideChat,
 }: {
   enabled: boolean;
   readOnly: boolean;
@@ -29,6 +30,7 @@ export function useSheetReading({
   onOpenHtmlPreview?: (attachmentId: string) => void;
   onNavigateEntity?: (ref: CommentEntityRefDto) => void;
   onAppendQuote: (quotedText: string) => void;
+  onSendToSideChat?: (rawText: string) => void;
 }) {
   const rootRef = useRef<HTMLFieldSetElement | null>(null);
   const [filePreview, setFilePreview] = useState<FileLinkInfo | null>(null);
@@ -61,9 +63,10 @@ export function useSheetReading({
   const entryActions = useMemo<SheetEntryActions>(() => ({
     readOnly,
     onQuote: readOnly ? undefined : handleQuote,
+    onSendToSideChat,
     onOpenFileLink: setFilePreview,
     onOpenInlineImage: handleOpenInlineImage,
-  }), [readOnly, handleQuote, handleOpenInlineImage]);
+  }), [readOnly, handleQuote, onSendToSideChat, handleOpenInlineImage]);
 
   const findBar = enabled ? <SheetFindBar controller={find} /> : null;
 

@@ -71,6 +71,7 @@ export function Overview({
   visible = true,
   inboxView = null,
   onOpenInbox,
+  deckModeSlot = null,
 }: {
   projects: ProjectDto[];
   templates: WorkflowTemplateDto[];
@@ -98,6 +99,7 @@ export function Overview({
   visible?: boolean;
   inboxView?: InboxListView | null;
   onOpenInbox?: (taskId: string, ordered: InboxItemDto[]) => void;
+  deckModeSlot?: ReactNode;
 }) {
   const language = useLanguage();
   const t = useTranslator();
@@ -217,6 +219,7 @@ export function Overview({
             onSkip={onboarding.onSkip}
           />
         ) : null}
+        {deckModeSlot ? <div className="deck-mode-bar">{deckModeSlot}</div> : null}
         <section className="band" id="overview-inbox" aria-labelledby="overview-inbox-heading">
           <div className="band-head">
             <div className="band-title-group">

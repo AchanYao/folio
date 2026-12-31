@@ -7,6 +7,10 @@ import { Button } from "@/components/ui/button";
 import { useTranslator } from "@/lib/language";
 import { Overview } from "@/views/overview";
 import { TaskDetail } from "@/views/detail";
+import type { DeckMode, FactoryGroupBy } from "@/features/factory-canvas/deck-mode";
+import { DeckModeSwitch, FactoryCanvas } from "@/features/factory-canvas/factory-canvas";
+import type { TaskEventNotice } from "@/features/side-chat/use-side-chat-target";
+import type { WatchPinsModel } from "@/features/side-chat/watch-pins-store";
 import type { InboxWorkspaceModel } from "./use-inbox-workspace";
 
 export function OverviewWorkspace({
@@ -43,6 +47,13 @@ export function OverviewWorkspace({
   onNeedFullConnections,
   onBindLeaveGuard,
   onBindFocusComment,
+  deckMode = "tide",
+  factoryGroupBy = "host",
+  onDeckModeChange,
+  onFactoryGroupByChange,
+  watchPins,
+  taskEventNotice = null,
+  onExpired,
 }: {
   model: InboxWorkspaceModel;
   inbox: InboxItemDto[];
@@ -77,9 +88,40 @@ export function OverviewWorkspace({
   onNeedFullConnections?: (needed: boolean) => void;
   onBindLeaveGuard: (guard: (action: () => void) => void) => void;
   onBindFocusComment?: (fn: (() => void) | null) => void;
+  deckMode?: DeckMode;
+  factoryGroupBy?: FactoryGroupBy;
+  onDeckModeChange?: (next: DeckMode) => void;
+  onFactoryGroupByChange?: (next: FactoryGroupBy) => void;
+  watchPins?: WatchPinsModel;
+  taskEventNotice?: TaskEventNotice | null;
+  onExpired?: () => void;
 }) {
   const t = useTranslator();
   const session = model.inboxSession;
+  if (deckMode === "factory" && onDeckModeChange && onFactoryGroupByChange && watchPins) {
+    return (
+      <FactoryCanvas
+        mode={deckMode}
+        groupBy={factoryGroupBy}
+        connections={connections}
+        projects={projects}
+        templates={templates}
+        inbox={inbox}
+        activeTasks={activeTasks}
+        visible={visible}
+        watchPins={watchPins}
+        taskEventNotice={taskEventNotice}
+        onModeChange={onDeckModeChange}
+        onGroupByChange={onFactoryGroupByChange}
+        onOpenTask={onOpenTask}
+        onOpenCreateTask={onOpenCreateTask}
+        onOpenWorkspace={onOpenWorkspace}
+        onChanged={onChanged}
+        onExpired={onExpired ?? (() => {})}
+      />
+    );
+  }
+  const deckModeSlot = onDeckModeChange ? <DeckModeSwitch mode={deckMode} onChange={onDeckModeChange} /> : null;
   return (
     <div className="inbox-workspace" data-open={model.inboxPanelOpen ? "true" : undefined} data-wide={model.wideInbox ? "true" : undefined}>
       <div className="inbox-master">
@@ -117,6 +159,7 @@ export function OverviewWorkspace({
           onChanged={onChanged}
           revision={revision}
           visible={visible}
+          deckModeSlot={deckModeSlot}
         />
       </div>
       {model.inboxPanelOpen ? (

@@ -18,6 +18,8 @@ import { insightsMessages } from "@/features/insights/messages";
 import { appearanceMessages } from "@/features/shell/messages";
 import { permissionMessages } from "@/features/permissions/messages";
 import { workspaceControlMessages } from "@/features/workspace-controls/messages";
+import { factoryCanvasMessages } from "@/features/factory-canvas/messages";
+import { sideChatMessages } from "@/features/side-chat/messages";
 import type { MessageEntry } from "@/lib/message-entry";
 
 export type { FolioLanguage as Language } from "@shared/dto/common";
@@ -48,6 +50,8 @@ export const MESSAGE_CATALOGS = [
   appearanceMessages,
   permissionMessages,
   workspaceControlMessages,
+  factoryCanvasMessages,
+  sideChatMessages,
 ] as const;
 
 const messages = {
@@ -70,6 +74,8 @@ const messages = {
   ...appearanceMessages,
   ...permissionMessages,
   ...workspaceControlMessages,
+  ...factoryCanvasMessages,
+  ...sideChatMessages,
 } as const satisfies Record<string, MessageEntry>;
 
 export type MessageKey = keyof typeof messages;

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, MessageSquare } from "lucide-react";
 import type { ConnectionDto } from "@shared/dto/connection";
+import type { ProjectDto, TaskDto } from "@shared/dto/task";
 import type { ChatEntry } from "@shared/dto/stage-chat";
 import type { RewindModeDto } from "@shared/dto/workspace-controls";
 import { Badge } from "@/components/ui/badge";
@@ -26,6 +27,12 @@ import { WorkspaceHeader } from "@/features/workspace-controls/workspace-header"
 import { createClientMessageId } from "@/views/detail/sheet/stage-chat-receipts";
 import { SheetChatEntryRow, SheetLocalRow, type SheetResolveRun } from "@/views/detail/sheet/sheet-chat-entry";
 import { formatMarkdownQuote } from "@/views/detail/sheet/sheet-turn-actions";
+import { projectForDirectory } from "@/features/board/free-sessions";
+import { appendQuoteDraft, SideChatPane } from "@/features/side-chat/side-chat-pane";
+import type { SideChatMainContext } from "@/features/side-chat/side-chat-targets";
+import type { TaskEventNotice } from "@/features/side-chat/use-side-chat-target";
+import type { ResolvedWatchPin, WatchPinsModel } from "@/features/side-chat/watch-pins-store";
+import { WatchPinsStrip } from "@/features/side-chat/watch-pins-strip";
 import { ArchivedAgentBanner, ArchivedReadOnlyFooter, ManagedReadOnlyFooter } from "./archived-agent-banner";
 import { useWorkspaceChat } from "./use-workspace-chat";
 
@@ -34,7 +41,14 @@ export function WorkspaceSheetView({
   workspaceId,
   requestedAgentId,
   connections,
+  projects = [],
+  activeTasks = [],
   visible,
+  watchPins = null,
+  resolvedWatchPins = [],
+  taskEventNotice = null,
+  onSideChatOpenChange,
+  onExpired,
   onBackToDeck,
   onOpenWorkspace,
   onOpenTask,
@@ -43,7 +57,14 @@ export function WorkspaceSheetView({
   workspaceId: string;
   requestedAgentId: string | null;
   connections: ConnectionDto[];
+  projects?: ProjectDto[];
+  activeTasks?: TaskDto[];
   visible: boolean;
+  watchPins?: WatchPinsModel | null;
+  resolvedWatchPins?: ResolvedWatchPin[];
+  taskEventNotice?: TaskEventNotice | null;
+  onSideChatOpenChange?: (open: boolean) => void;
+  onExpired?: () => void;
   onBackToDeck: () => void;
   onOpenWorkspace: (connectionId: string, workspaceId: string, agentId?: string | null, mode?: "push" | "replace") => void;
   onOpenTask: (taskId: string) => void;
@@ -59,6 +80,9 @@ export function WorkspaceSheetView({
   const [rewindTarget, setRewindTarget] = useState<ChatEntry | null>(null);
   const [rewinding, setRewinding] = useState(false);
   const [catalog, setCatalog] = useState<ConnectionDto["modelCatalog"]>(null);
+  const [sideChatOpen, setSideChatOpen] = useState(false);
+  const [pendingSideInsert, setPendingSideInsert] = useState<{ text: string; tick: number; scopeKey: string } | null>(null);
+  const sideInsertTickRef = useRef(0);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const onSelectAgentUrl = useCallback(
@@ -216,9 +240,53 @@ export function WorkspaceSheetView({
 
   const ws = chat.detail?.workspace;
   const displayTitle = ws?.title || ws?.name || workspaceId;
+  const mainScopeKey = `ws:${connectionId}:${workspaceId}:${agent?.id ?? ""}`;
+  const matchedProject = useMemo(
+    () => (ws?.workspaceDirectory ? projectForDirectory(projects, connectionId, ws.workspaceDirectory) : null),
+    [projects, connectionId, ws?.workspaceDirectory],
+  );
+  const sideChatContext = useMemo<SideChatMainContext>(() => ({
+    kind: "workspace",
+    connectionId,
+    workspaceId,
+    cwd: ws?.workspaceDirectory ?? null,
+    projectId: matchedProject?.id ?? null,
+    agentId: agent?.id ?? null,
+  }), [connectionId, workspaceId, ws?.workspaceDirectory, matchedProject?.id, agent?.id]);
+
+  // INV-SC-ISOLATION: Collapse side chat & discard pending inserts on main workspace/agent change.
+  const prevMainScopeRef = useRef(mainScopeKey);
+  useEffect(() => {
+    if (prevMainScopeRef.current === mainScopeKey) return;
+    prevMainScopeRef.current = mainScopeKey;
+    setSideChatOpen(false);
+    setPendingSideInsert(null);
+  }, [mainScopeKey]);
+
+  useEffect(() => {
+    if (!onSideChatOpenChange) return;
+    onSideChatOpenChange(sideChatOpen);
+    return () => onSideChatOpenChange(false);
+  }, [onSideChatOpenChange, sideChatOpen]);
+
+  const handleSendToSideChat = useCallback((rawText: string) => {
+    const tick = ++sideInsertTickRef.current;
+    setSideChatOpen(true);
+    setPendingSideInsert({ text: rawText, tick, scopeKey: mainScopeKey });
+  }, [mainScopeKey]);
+
+  const handleSideInsertConsumed = useCallback((tick: number) => {
+    setPendingSideInsert((current) => (current && current.tick === tick ? null : current));
+  }, []);
+
+  const handleBringFromSideChat = useCallback((quotedText: string) => {
+    if (isReadOnly) return;
+    setDraft((prev) => appendQuoteDraft(prev, quotedText));
+    window.requestAnimationFrame(() => textareaRef.current?.focus());
+  }, [isReadOnly]);
 
   return (
-    <div className="sheet-shell ws-sheet-shell">
+    <div className="sheet-shell ws-sheet-shell" data-sidechat-open={sideChatOpen ? "true" : undefined}>
       <header className="sheet-fixed-head ws-sheet-head">
         <div className="ws-sheet-topline">
           <Button type="button" variant="ghost" size="sm" onClick={onBackToDeck}>
@@ -235,6 +303,16 @@ export function WorkspaceSheetView({
             ) : (
               <Badge tone="neutral">{t("workspaceBadgeFree")}</Badge>
             )}
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              aria-pressed={sideChatOpen}
+              onClick={() => setSideChatOpen((open) => !open)}
+            >
+              <MessageSquare size={13} aria-hidden="true" />
+              <span>{t(sideChatOpen ? "sideChatToggleClose" : "sideChatToggleOpen")}</span>
+            </Button>
           </div>
         </div>
         <div className="ws-sheet-title-row">
@@ -264,6 +342,9 @@ export function WorkspaceSheetView({
               onOpenWorkspace(connectionId, workspaceId, aid, "push");
             }}
           />
+        ) : null}
+        {watchPins ? (
+          <WatchPinsStrip pins={resolvedWatchPins} onOpenTask={onOpenTask} onUnpin={watchPins.unpin} />
         ) : null}
       </header>
 
@@ -326,6 +407,7 @@ export function WorkspaceSheetView({
                     setDraft((prev) => (prev.trim() ? `${prev.replace(/\s+$/, "")}\n\n${q}\n` : `${q}\n`));
                     textareaRef.current?.focus();
                   },
+                  onSendToSideChat: handleSendToSideChat,
                   onFork: hostFeatures?.agentForkContext && entry.messageId && !isRunning
                     ? () => void handleFork(entry)
                     : undefined,
@@ -444,6 +526,23 @@ export function WorkspaceSheetView({
           </form>
         )}
       </div>
+
+      <SideChatPane
+        open={sideChatOpen}
+        mainScopeKey={mainScopeKey}
+        mainContext={sideChatContext}
+        mainReadOnly={isReadOnly}
+        connections={connections}
+        activeTasks={activeTasks}
+        visible={visible}
+        taskEventNotice={taskEventNotice}
+        pendingInsert={pendingSideInsert}
+        onPendingInsertConsumed={handleSideInsertConsumed}
+        onClose={() => setSideChatOpen(false)}
+        onBringToMain={handleBringFromSideChat}
+        onOpenTask={onOpenTask}
+        onExpired={onExpired}
+      />
 
       <RewindDialog
         open={rewindTarget !== null}

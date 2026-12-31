@@ -15,8 +15,6 @@ import type {
 } from "@shared/dto/collaboration";
 import type { StageRunDto, TaskStageDto } from "@shared/dto/workflow";
 import type { CommentKind } from "@shared/vocab";
-import { Badge } from "@/components/ui/badge";
-import { Disclosure } from "@/components/ui/disclosure";
 import { AttachmentTray } from "@/features/workspace-controls/attachment-tray";
 import { DailyControlBar } from "@/features/workspace-controls/daily-control-bar";
 import { QueueTray } from "@/features/workspace-controls/queue-tray";
@@ -29,7 +27,7 @@ import { api } from "@/lib/api";
 import { MAX_ATTACHMENT_BYTES, errorText } from "@/lib/labels";
 import type { LightboxOpenRequest } from "./attachment-media";
 import { buildAnnotationStatsByAttachment } from "./comment-attachments-view";
-import { CommentCard, kindLabel } from "./comment-card";
+import { ActivityCommentRow, ActivityOpenQueue } from "./activity-comment-row";
 import { CommentComposer } from "./comment-composer";
 import type { ComposerTray, PendingUploadDraft } from "./comment-composer-extras";
 import { findCommentScrollport, type Rect } from "./comment-dock-geometry";
@@ -48,7 +46,6 @@ import { createCommentDraftHandlers } from "./comment-draft-handlers";
 import { submitCommentDraft } from "./comment-submit";
 import { buildSheetFeed } from "./sheet/sheet-feed";
 import { formatProviderModelLabel, formatSheetAgentTitle } from "./sheet/sheet-format";
-import { sheetReceiptLabel } from "./sheet/sheet-comment-receipt";
 import { SheetLocalRow, type RunDisplay, type SheetResolveRun } from "./sheet/sheet-chat-entry";
 import { renderChatBlocks, SheetRoutingControls, SheetStageFolds, SheetUnknownNotice } from "./sheet/sheet-timeline";
 import { useSheetReading } from "./sheet/use-sheet-reading";
@@ -84,7 +81,15 @@ export function ActivityPanel({
   onOpenHtmlPreview,
   onNavigateEntity,
   onDirtyChange,
-  onChanged, connections = [], onOpenWorkspace, unified = null, composerPortal = false, composerContainer = null,
+  onChanged,
+  connections = [],
+  onOpenWorkspace,
+  unified = null,
+  composerPortal = false,
+  composerContainer = null,
+  onSendToSideChat,
+  externalInsertDraft = null,
+  onExternalInsertConsumed,
 }: {
   taskId: string;
   comments: CommentDto[];
@@ -107,7 +112,11 @@ export function ActivityPanel({
   connections?: ConnectionDto[];
   onOpenWorkspace?: (connectionId: string, workspaceId: string, agentId?: string | null) => void;
   unified?: SheetTimelineController | null;
-  composerPortal?: boolean; composerContainer?: HTMLElement | null;
+  composerPortal?: boolean;
+  composerContainer?: HTMLElement | null;
+  onSendToSideChat?: (rawText: string) => void;
+  externalInsertDraft?: { text: string; tick: number } | null;
+  onExternalInsertConsumed?: (tick: number) => void;
 }) {
   const language = useLanguage();
   const t = useTranslator();
@@ -251,6 +260,19 @@ export function ActivityPanel({
     appliedExternalJump.current = externalJumpComment.tick;
     runExternalJump(externalJumpComment.commentId);
   }, [externalJumpComment]);
+
+  // A8: Consume external side-chat bring-back quote at most once and notify parent to clear it.
+  const appliedExternalInsert = useRef(0);
+  useEffect(() => {
+    if (!externalInsertDraft || externalInsertDraft.tick === appliedExternalInsert.current) return;
+    appliedExternalInsert.current = externalInsertDraft.tick;
+    if (!readOnly && externalInsertDraft.text.trim()) {
+      const quoted = externalInsertDraft.text;
+      setBody((prev) => (prev.trim() ? `${prev.replace(/\s+$/, "")}\n\n${quoted}\n` : `${quoted}\n`));
+      setFocusTick((value) => value + 1);
+    }
+    onExternalInsertConsumed?.(externalInsertDraft.tick);
+  }, [externalInsertDraft, readOnly, onExternalInsertConsumed]);
 
   useCommentScrollDock({
     feed,
@@ -503,35 +525,29 @@ export function ActivityPanel({
   }
 
   function renderCommentCard(row: (typeof rows)[number], firstInGroup: boolean, lateTarget?: string | null) {
-    const comment = row.comment;
-    const parent = comment.parentCommentId ? commentById.get(comment.parentCommentId) ?? null : null;
-    const stage = comment.scope === "stage" && comment.scopeStageId
-      ? stages.find((item) => item.id === comment.scopeStageId) ?? null : null;
-    const routeBadge = unified?.pairedCommentIds.has(comment.id) ? <>
-      <Badge tone="success">{t("sheetRouteBoth")}</Badge>
-      {lateTarget ? <Badge tone="neutral">{t("sheetLateTarget", resolveRun(lateTarget)?.stageLabel ?? lateTarget)}</Badge> : null}
-    </> : null;
     return (
-      <CommentCard key={row.rowKey} comment={comment} row={{ commentId: row.commentId, at: row.at, actorType: row.actorType, actorName: row.actorName, body: row.body, mentions: row.mentions, notifications: row.notifications }} firstInGroup={firstInGroup} readOnly={readOnly}
+      <ActivityCommentRow
+        key={row.rowKey}
+        row={row}
+        firstInGroup={firstInGroup}
+        lateTarget={lateTarget}
         taskId={taskId}
+        readOnly={readOnly}
+        stages={stages}
+        commentById={commentById}
         attachmentsById={attachmentsById}
         artifactsById={artifactsById}
         acceptanceKeySet={acceptanceKeySet}
         runIdSet={runIdSet}
         annotationStatsByAttachment={annotationStatsByAttachment}
-        expanded={expanded.has(comment.id)}
-        following={!readOnly && followTarget?.commentId === comment.id && followTarget.itemId === null}
-        followingItemId={!readOnly && followTarget?.commentId === comment.id ? followTarget.itemId : null}
-        highlight={highlight?.commentId === comment.id && highlight.itemId == null && highlight.section == null}
-        highlightedItemId={highlight?.commentId === comment.id ? highlight.itemId : null}
-        highlightedSection={highlight?.commentId === comment.id ? highlight.section : null}
-        parentComment={parent} stageName={stage?.name ?? null}
-        routeBadge={routeBadge}
-        richRender={Boolean(unified)}
-        receiptLabel={unified ? (receipt) => sheetReceiptLabel(unified, comment.id, receipt) : undefined}
-        onToggleExpand={(open) => setExpanded((current) => {
+        expanded={expanded.has(row.comment.id)}
+        followTarget={followTarget}
+        highlight={highlight}
+        unified={unified}
+        resolveRun={resolveRun}
+        onToggleExpand={(commentId, open) => setExpanded((current) => {
           const next = new Set(current);
-          if (open) next.add(comment.id); else next.delete(comment.id);
+          if (open) next.add(commentId); else next.delete(commentId);
           return next;
         })}
         onFollow={startFollow}
@@ -584,6 +600,7 @@ export function ActivityPanel({
     enabled: Boolean(unified), readOnly, attachments, artifacts, contentVersion: unified ? `${unified.activeItems.length}:${unified.activeItems.at(-1)?.entry.text.length ?? 0}:${rows.length}:${unified.folds.filter((f) => f.expanded).length}` : rows.length,
     onOpenLightbox, onOpenHtmlPreview, onNavigateEntity,
     onAppendQuote: (quoted) => { setBody((prev) => (prev.trim() ? `${prev.replace(/\s+$/, "")}\n\n${quoted}\n` : `${quoted}\n`)); setFocusTick((n) => n + 1); },
+    onSendToSideChat,
   });
   const { fork: runFork, setRewindTarget: runSetRewindTarget, active: runControlsActive, isRunning: runControlsRunning, rewindModes: runRewindModes, hostFeatures: runHostFeatures } = runControls;
   const entryActions = useMemo(() => ({
@@ -732,23 +749,12 @@ export function ActivityPanel({
         const row = rows.find((entry) => entry.commentId === id);
         return row ? renderCommentCard(row, true, lateTarget) : null;
       }} /> : null}
-      {openEntries.length > 0 ? (
-        <Disclosure className="activity-open-queue" open={queueOpen} onOpenChange={setQueueOpen}
-          summary={<span className="comment-open-title">{t("commentOpenQueue")}</span>}
-          meta={<Badge tone="warning" className="comment-open-count">{openEntries.length}</Badge>}>
-          <ul className="open-queue-list">
-            {openEntries.map((entry) => (
-              <li key={entry.key}>
-                <button type="button" className="open-queue-item" onClick={() => locateTarget(entry.commentId, entry.itemId)}>
-                  <span className="comment-ref">{entry.ref}</span>
-                  <Badge tone="neutral">{kindLabel(t, entry.kind)}</Badge>
-                  <span className="open-queue-summary">{entry.summary}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </Disclosure>
-      ) : null}
+      <ActivityOpenQueue
+        openEntries={openEntries}
+        queueOpen={queueOpen}
+        onOpenChange={setQueueOpen}
+        onLocate={locateTarget}
+      />
       {error ? <p className="note bad">{display(error, language)}</p> : null}
       <div ref={feed} className="activity" role="log" aria-live="polite" aria-relevant="additions">
         {hiddenCount > 0 ? <button type="button" className="linkish inbox-earlier" onClick={loadEarlier}>{t("inboxLoadEarlier", hiddenCount)}</button> : null}

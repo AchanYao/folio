@@ -2,20 +2,18 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { ArrowLeft, ExternalLink } from "lucide-react";
 import type { CommentEntityRefDto } from "@shared/dto/collaboration";
 import type { ConnectionDto } from "@shared/dto/connection";
-import type { ProjectDto, TaskTypeDto } from "@shared/dto/task";
+import type { ProjectDto, TaskDto, TaskTypeDto } from "@shared/dto/task";
 import type { WorkflowTemplateDto } from "@shared/dto/workflow";
 import type { CommentEntityRefKind } from "@shared/vocab";
-import { PriorityMark } from "@/components/priority-mark";
 import { Button } from "@/components/ui/button";
 import { ResourceError } from "@/components/ui/feedback";
 import { api } from "@/lib/api";
-import { formatWhen } from "@/lib/format";
-import { taskStatusLabel, taskTypeOptionLabel } from "@/lib/labels";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { display, message, type DisplayText } from "@/lib/messages";
 import { useMinWidth } from "@/lib/use-min-width";
 import { AcceptanceChecklist, EvidencePack } from "./detail/acceptance";
 import { ActivityPanel } from "./detail/activity";
+import { DetailHeader } from "./detail/detail-header";
 import { DetailModals } from "./detail/detail-modals";
 import type { LightboxOpenRequest } from "./detail/attachment-lightbox";
 import { buildAnnotationStatsByAttachment } from "./detail/comment-attachments-view";
@@ -34,8 +32,10 @@ import { PropertiesPanel } from "./detail/properties";
 import { ReviewBriefHistory } from "./detail/review-brief-history";
 import { ReviewBriefPanel, ReviewBriefReceiptBanner, type BriefReceiptBanner } from "./detail/review-brief-panel";
 import { SetupProposalPanel } from "./detail/setup-proposal";
-import { ShareLinksTrigger, useShareLinks } from "./detail/share-links";
-import { TaskWorkspaceHeader } from "@/features/workspace-controls/task-workspace-header";
+import { useShareLinks } from "./detail/share-links";
+import { DetailPaperActions, DetailPaperSideChat, DetailWatchPins, useDetailPaperSideChat } from "./detail/detail-paper-sidechat";
+import type { TaskEventNotice } from "@/features/side-chat/use-side-chat-target";
+import type { ResolvedWatchPin, WatchPinsModel } from "@/features/side-chat/watch-pins-store";
 import type { InboxDetailBridge } from "./detail/types";
 import { useTaskDetail } from "./detail/use-task-detail";
 import { useStageChat } from "./detail/sheet/use-stage-chat";
@@ -65,6 +65,12 @@ export function TaskDetail({
   onNeedFullConnections,
   onBindLeaveGuard,
   onBindFocusComment,
+  activeTasks = [],
+  watchPins = null,
+  resolvedWatchPins = [],
+  taskEventNotice = null,
+  onSideChatOpenChange,
+  onExpired,
 }: {
   taskId: string;
   projects: ProjectDto[];
@@ -88,6 +94,12 @@ export function TaskDetail({
   onNeedFullConnections?: (needed: boolean) => void;
   onBindLeaveGuard?: (guard: (action: () => void) => void) => void;
   onBindFocusComment?: (fn: (() => void) | null) => void;
+  activeTasks?: TaskDto[];
+  watchPins?: WatchPinsModel | null;
+  resolvedWatchPins?: ResolvedWatchPin[];
+  taskEventNotice?: TaskEventNotice | null;
+  onSideChatOpenChange?: (open: boolean) => void;
+  onExpired?: () => void;
 }) {
   const language = useLanguage();
   const t = useTranslator();
@@ -169,6 +181,15 @@ export function TaskDetail({
     setBriefConflict(null);
     setBriefReceipt(next);
   }, []);
+  const paperPossible = !inbox && !activeReview && Boolean(data?.runs.some((run) => run.kind === "agent"
+    && (run.driverType === "webhook" || (run.paseoAgentId && run.paseoEndpointGeneration != null))));
+  const sideChat = useDetailPaperSideChat({
+    taskId,
+    paper: paperPossible,
+    tab,
+    setTab,
+    onSideChatOpenChange,
+  });
   const markAttachmentGone = useCallback((id: string) => {
     setGoneAttachmentIds((current) => {
       if (current.has(id)) return current;
@@ -462,6 +483,9 @@ export function TaskDetail({
             unified={sheetChat}
             composerPortal={paper}
             composerContainer={paper ? composerHost : null}
+            onSendToSideChat={paper ? sideChat.handleSendToSideChat : undefined}
+            externalInsertDraft={sideChat.activeMainInsert}
+            onExternalInsertConsumed={sideChat.handleMainInsertConsumed}
           />
         ) : null}
         {tab === "files" ? (
@@ -507,54 +531,29 @@ export function TaskDetail({
       </div>
   );
   const headerNodeEl = (
-      <header className="task-detail-heading">
-        {!hasChrome || (authRequired && !inlineShare) ? (
-          <div className="chips">
-            {hasChrome ? null : <Button ref={backRef} type="button" variant="ghost" size="sm" onClick={onClose}><ArrowLeft size={14} aria-hidden="true" />{t("backToTasks")}</Button>}
-            {authRequired && !inlineShare ? <ShareLinksTrigger disabled={!shareReady} onOpen={share.openDialog} /> : null}
-          </div>
-        ) : null}
-        <h2 className="break">{task.title}</h2>
-        <div className="chips task-detail-meta">
-          <div className="chips task-detail-meta-items">
-            <span className="tiny">{task.projectName}</span>
-            {task.taskType ? <span className="tiny">{taskTypeOptionLabel(task.taskType, language)}</span> : null}
-            <span className="chip" data-kind={task.status}>{taskStatusLabel(task.status, language)}</span>
-            {task.priority && task.priority !== "none" ? <PriorityMark priority={task.priority} /> : null}
-            <span className="tiny">{formatWhen(task.updatedAt, language)}</span>
-          </div>
-          {inlineShare && authRequired ? <ShareLinksTrigger disabled={!shareReady} onOpen={share.openDialog} /> : null}
-        </div>
-        {parents.length > 0 || childProgress ? (
-          <div className="task-detail-hierarchy">
-            {parents.length > 0 ? (
-              <span className="task-detail-hierarchy-group">
-                <span>{t("parentTaskPrefix")}</span>
-                {parents.map((parent) => (
-                  <button key={parent.id} type="button" className="linkish break" onClick={() => onOpenTask(parent.id)}>
-                    {parent.title || parent.id}
-                  </button>
-                ))}
-              </span>
-            ) : null}
-            {childProgress ? (
-              <button type="button" className="linkish" onClick={() => switchTab("links")}>
-                {childSummaryText}
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-        {paper ? <>
-          <TaskWorkspaceHeader activeRun={view.run ?? null} connections={connections} onOpenWorkspace={onOpenWorkspace} />
-          {tabsNode}
-          <div className="sheet-stage-strip" aria-label={t("workflowRun")}>
-            {stages.map((stage) => <span key={stage.id} className="stage-pill" aria-current={stage.id === task.currentStageId ? "step" : undefined}>
-              {stage.position + 1} · {stage.name}
-            </span>)}
-            <a className="linkish sheet-workflow-jump" href="#sheet-workflow">{t("workflowRun")}</a>
-          </div>
-        </> : null}
-      </header>
+    <DetailHeader
+      task={task}
+      stages={stages}
+      activeRun={view.run ?? null}
+      connections={connections}
+      parents={parents}
+      hasChildProgress={Boolean(childProgress)}
+      childSummaryText={childSummaryText}
+      hasChrome={hasChrome}
+      authRequired={authRequired}
+      inlineShare={inlineShare}
+      shareReady={shareReady}
+      paper={paper}
+      backRef={backRef}
+      tabsNode={tabsNode}
+      paperActions={paper ? <DetailPaperActions task={task} closed={closed} watchPins={watchPins} sideChatOpen={sideChat.sideChatOpen} onToggleSideChat={() => sideChat.setSideChatOpen((open) => !open)} /> : null}
+      watchPinsNode={paper ? <DetailWatchPins watchPins={watchPins} resolvedWatchPins={resolvedWatchPins} onOpenTask={onOpenTask} /> : null}
+      onClose={onClose}
+      onOpenShare={share.openDialog}
+      onOpenTask={onOpenTask}
+      onOpenLinks={() => switchTab("links")}
+      onOpenWorkspace={onOpenWorkspace}
+    />
   );
   const bodyContent = (
     <>
@@ -719,11 +718,43 @@ export function TaskDetail({
     </>
   );
   return (
-    <div ref={embedRef} className={paper ? `${detailClass} sheet-paper` : detailClass} data-inbox-narrow={narrowInbox ? "true" : undefined} data-task-id={task.id}>
+    <div
+      ref={embedRef}
+      className={paper ? `${detailClass} sheet-paper` : detailClass}
+      data-inbox-narrow={narrowInbox ? "true" : undefined}
+      data-task-id={task.id}
+      data-sidechat-open={paper && sideChat.sideChatOpen ? "true" : undefined}
+    >
       {inbox ? <InboxChrome inbox={inbox} onClose={onClose} backRef={backRef} /> : activeReview ? <ReviewChrome review={activeReview} onClose={onClose} backRef={backRef} /> : null}
       {inbox && (!replaceDecisionWithBrief || inbox.handled || inbox.departed) ? <InboxContext inbox={inbox} /> : activeReview ? <ReviewContext review={activeReview} /> : null}
       {headerNodeEl}
       {paper ? <><div className="sheet-scroll">{bodyContent}</div><div ref={setComposerHost} className="sheet-composer-dock" /></> : bodyContent}
+      {paper ? (
+        <DetailPaperSideChat
+          open={sideChat.sideChatOpen}
+          mainScopeKey={sideChat.mainScopeKey}
+          mainContext={{
+            kind: "task",
+            taskId: task.id,
+            projectId: task.projectId,
+            connectionId: view.run?.connectionId ?? view.workspace?.connectionId ?? null,
+            workspaceId: view.run?.paseoWorkspaceId ?? view.workspace?.workspaceId ?? null,
+            cwd: view.project?.defaultCwd ?? null,
+            agentId: view.run?.paseoAgentId ?? null,
+          }}
+          mainReadOnly={closed}
+          connections={connections}
+          activeTasks={activeTasks}
+          visible={visible}
+          taskEventNotice={taskEventNotice}
+          pendingInsert={sideChat.pendingSideInsert}
+          onPendingInsertConsumed={sideChat.handleSideInsertConsumed}
+          onClose={() => sideChat.setSideChatOpen(false)}
+          onBringToMain={sideChat.handleBringFromSideChat}
+          onOpenTask={onOpenTask}
+          onExpired={onExpired}
+        />
+      ) : null}
       <DetailModals
         data={data}
         closed={closed}

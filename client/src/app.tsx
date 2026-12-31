@@ -16,8 +16,11 @@ import { useBoardReview } from "@/features/board/use-board-review";
 import { useBoardTasks } from "@/features/board/use-board-tasks";
 import { useFreeSessionArchive } from "@/features/board/use-free-session-archive";
 import { CreateDialog } from "@/features/create/create-dialog";
+import { useDeckMode, type DeckMode } from "@/features/factory-canvas/deck-mode";
 import { OverviewWorkspace } from "@/features/overview/overview-workspace";
 import { useInboxWorkspace } from "@/features/overview/use-inbox-workspace";
+import type { TaskEventNotice } from "@/features/side-chat/use-side-chat-target";
+import { useResolvedWatchPins, useWatchPins } from "@/features/side-chat/watch-pins-store";
 import { sortInbox } from "@/lib/inbox-session";
 import { ApiError, api } from "@/lib/api";
 import { isDispatchConfig } from "@/lib/dispatch-settings";
@@ -30,6 +33,7 @@ import { PromptTemplates } from "@/features/prompt-templates/prompt-templates";
 import { notifyStageTimeouts } from "@/lib/notifications";
 import { useFirstRunGuide } from "@/lib/onboarding";
 import { ThemeProvider } from "@/lib/theme";
+import { useMinWidth } from "@/lib/use-min-width";
 import { useResource } from "@/lib/use-resource";
 import { useTaskEvents, type TaskEventSignal } from "@/lib/use-task-events";
 import { useDocumentVisible } from "@/lib/use-visibility";
@@ -96,24 +100,55 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [editingProject, setEditingProject] = useState(false);
   const [detailNeedsFullConnections, setDetailNeedsFullConnections] = useState(false);
+  const [sideChatNeedsAgents, setSideChatNeedsAgents] = useState(false);
   const [projectsTick, setProjectsTick] = useState(0);
   const [taskTypesTick, setTaskTypesTick] = useState(0);
   const [inboxTick, setInboxTick] = useState(0);
   const [connectionsTick, setConnectionsTick] = useState(0);
   const [boardTick, setBoardTick] = useState(0);
   const [detailTick, setDetailTick] = useState(0);
+  const [taskEventNotice, setTaskEventNotice] = useState<TaskEventNotice | null>(null);
+  const deck = useDeckMode(locationSearch);
+  const watchPins = useWatchPins();
+  const isDesktopViewport = useMinWidth(1024);
   const signedIn = humanName.length > 0;
   const visible = useDocumentVisible();
   const wasVisibleRef = useRef(visible);
   const lastVisibleRefreshRef = useRef(0);
+  const lastLayer2ActiveTickRef = useRef(0);
+  const layer2ActiveTimerRef = useRef<number | null>(null);
+  const taskEventSeqRef = useRef(0);
   const viewRef = useRef(view);
   viewRef.current = view;
   const activeDetailTaskIdRef = useRef<string | null>(null);
 
+  useEffect(() => () => {
+    if (layer2ActiveTimerRef.current !== null) window.clearTimeout(layer2ActiveTimerRef.current);
+  }, []);
+
   const handleTaskEvents = useCallback((events: TaskEventSignal[]) => {
     setProjectsTick((value) => value + 1);
     setInboxTick((value) => value + 1);
-    setActiveTick((value) => value + 1);
+    // A10: On Layer 2 (not overview), throttle SSE-driven activeTasks refreshes to >=5s.
+    if (viewRef.current === "overview") {
+      setActiveTick((value) => value + 1);
+    } else {
+      const now = Date.now();
+      const elapsed = now - lastLayer2ActiveTickRef.current;
+      if (elapsed >= 5000) {
+        lastLayer2ActiveTickRef.current = now;
+        setActiveTick((value) => value + 1);
+      } else if (layer2ActiveTimerRef.current === null) {
+        layer2ActiveTimerRef.current = window.setTimeout(() => {
+          layer2ActiveTimerRef.current = null;
+          lastLayer2ActiveTickRef.current = Date.now();
+          setActiveTick((value) => value + 1);
+        }, 5000 - elapsed);
+      }
+    }
+    const seq = ++taskEventSeqRef.current;
+    const taskIds = events.map((event) => event.taskId).filter((id): id is string => Boolean(id));
+    setTaskEventNotice({ seq, taskIds, wildcard: events.some((event) => !event.taskId) });
     const activeDetailId = activeDetailTaskIdRef.current;
     if (viewRef.current === "board" && !activeDetailId) {
       setBoardTick((value) => value + 1);
@@ -144,16 +179,22 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
 
   const sharedPollMs: number | false = visible ? (sseLive ? 30_000 : 15_000) : false;
   const boardNeedsFreeSessions = view === "board" && !taskId && showFreeSessions;
+  const factoryActive = view === "overview" && deck.mode === "factory";
+  const isLayer2Paper = (view === "board" && Boolean(taskId)) || (view === "workspace" && Boolean(workspace));
+  const isLayer2Desktop = isDesktopViewport && isLayer2Paper;
   const needsFullConnections = view === "agents" || view === "schedules" || detailNeedsFullConnections;
   const needsModelCatalog = creating !== null || (view === "overview" && editingProject)
     || view === "templates" || view === "modelSwitch" || view === "settings";
+  // A10: Priority order: needsFullConnections > {boardFree | factory | sideChat} > needsModelCatalog > default.
+  const connectionsNeedAgents = boardNeedsFreeSessions || factoryActive || (isLayer2Paper && sideChatNeedsAgents);
   const connectionsPath = needsFullConnections
     ? "/api/connections"
-    : boardNeedsFreeSessions
+    : connectionsNeedAgents
       ? `/api/connections?includeClosedAgents=false${needsModelCatalog ? "" : "&includeModelCatalog=false"}`
       : needsModelCatalog
         ? "/api/connections?includeAgents=false"
         : "/api/connections?includeAgents=false&includeModelCatalog=false";
+  // A10: Factory Canvas shares Overview 30s (NO 10s); Layer 2 Side Chat fetches once without periodic polling.
   const connectionsPollMs: number | false = !visible
     ? false
     : (view === "agents" || boardNeedsFreeSessions)
@@ -161,11 +202,15 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
       : view === "overview"
         ? 30_000
         : false;
+  const activeTasksEnabled = view === "overview" || (isLayer2Paper && sideChatNeedsAgents) || (isLayer2Desktop && watchPins.pins.length > 0);
+  const activeTasksLimit = (factoryActive || (isLayer2Paper && sideChatNeedsAgents) || (isLayer2Desktop && watchPins.pins.length > 0)) ? 100 : 20;
+  const activeTasksPath = `/api/tasks?activeOnly=true&summary=true&limit=${activeTasksLimit}&sort=updated`;
+  const activeTasksPollMs: number | false = view === "overview" ? sharedPollMs : false;
 
   const projectResource = useResource<ProjectDto>("/api/projects", "projects", revision + projectsTick, onExpired, true, sharedPollMs);
   const taskTypeResource = useResource<TaskTypeDto>("/api/task-types", "taskTypes", revision + taskTypesTick, onExpired, true, false);
   const inboxResource = useResource<InboxItemDto>("/api/inbox", "items", revision + inboxTick, onExpired, true, sharedPollMs);
-  const activeTasksResource = useResource<TaskDto>("/api/tasks?activeOnly=true&summary=true&limit=20&sort=updated", "tasks", revision + activeTick, onExpired, view === "overview", sharedPollMs);
+  const activeTasksResource = useResource<TaskDto>(activeTasksPath, "tasks", revision + activeTick, onExpired, activeTasksEnabled, activeTasksPollMs);
   const connectionResource = useResource<ConnectionDto>(connectionsPath, "connections", revision + connectionsTick, onExpired, true, connectionsPollMs);
   const connectionResourceRef = useRef(connectionResource);
   connectionResourceRef.current = connectionResource;
@@ -223,6 +268,17 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
   const { data: activeTasks } = activeTasksResource;
   const { data: connections } = connectionResource;
   const { data: tokens } = tokenResource;
+  const resolvedWatchPins = useResolvedWatchPins({
+    pins: watchPins.pins,
+    inbox,
+    activeTasks,
+    activeTasksLoaded: activeTasksResource.loaded,
+    activeTasksGen: activeTasksResource.getReadSeq(),
+    currentTaskId: view === "board" && taskId ? taskId : null,
+    enabled: isLayer2Desktop,
+    onPrune: watchPins.unpin,
+    onExpired,
+  });
   useEffect(() => {
     if (!signedIn) {
       setShowFreeSessions(false);
@@ -281,6 +337,19 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
     || (view === "overview" && (editingProject || projects.some((project) => project.defaultTemplateId)));
   const templateResource = useResource<WorkflowTemplateDto>("/api/templates", "templates", revision, onExpired, needsTemplates, false);
   const { data: templates } = templateResource;
+
+  const handleDeckModeChange = useCallback((next: DeckMode) => {
+    // INV-1: Unmount background split Inbox TaskDetail SSE before entering Factory Canvas.
+    if (next === "factory" && inboxWorkspace.inboxPanelOpen) {
+      leaveGuard.current(() => {
+        inboxWorkspace.clearForTaskOpen();
+        writeInboxUrl(null, "replace");
+        deck.setDeckMode("factory");
+      });
+      return;
+    }
+    deck.setDeckMode(next);
+  }, [inboxWorkspace, writeInboxUrl, deck]);
 
   function go(next: View, hash?: string) {
     if (next === "overview" && !hash && (inboxWorkspace.sessionRef.current || inboxWorkspace.caughtUp)) {
@@ -526,6 +595,13 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           onNeedFullConnections={setDetailNeedsFullConnections}
           onBindLeaveGuard={bindLeaveGuard}
           onBindFocusComment={bindFocusComment}
+          deckMode={deck.mode}
+          factoryGroupBy={deck.groupBy}
+          onDeckModeChange={handleDeckModeChange}
+          onFactoryGroupByChange={deck.setFactoryGroup}
+          watchPins={watchPins}
+          taskEventNotice={taskEventNotice}
+          onExpired={onExpired}
         />
       ) : null}
       {view === "board" && boardReview.caughtUp ? (
@@ -561,6 +637,12 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           reviewQueue={boardReview.bridge}
           onBindLeaveGuard={bindLeaveGuard}
           onBindFocusComment={bindFocusComment}
+          activeTasks={activeTasks}
+          watchPins={watchPins}
+          resolvedWatchPins={resolvedWatchPins}
+          taskEventNotice={taskEventNotice}
+          onSideChatOpenChange={setSideChatNeedsAgents}
+          onExpired={onExpired}
         />
       ) : null}
       {view === "board" && !taskId && !boardReview.caughtUp ? (
@@ -617,7 +699,14 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           workspaceId={workspace.workspaceId}
           requestedAgentId={workspaceAgentFromSearch(locationSearch)}
           connections={connections}
+          projects={projects}
+          activeTasks={activeTasks}
           visible={visible}
+          watchPins={watchPins}
+          resolvedWatchPins={resolvedWatchPins}
+          taskEventNotice={taskEventNotice}
+          onSideChatOpenChange={setSideChatNeedsAgents}
+          onExpired={onExpired}
           onBackToDeck={() => go("overview")}
           onOpenWorkspace={navigateWorkspace}
           onOpenTask={board.openTask}

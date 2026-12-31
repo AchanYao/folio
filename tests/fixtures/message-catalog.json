@@ -1167,6 +1167,82 @@
     "已上传",
     "Uploaded"
   ],
+  "compareBackToCanvas": [
+    "返回工厂画布",
+    "Back to canvas"
+  ],
+  "compareClose": [
+    "关闭对照",
+    "Close compare"
+  ],
+  "compareEscHint": [
+    "Esc 返回",
+    "Esc to close"
+  ],
+  "compareLiveStream": [
+    "实时流",
+    "Live stream"
+  ],
+  "compareLoading": [
+    "正在加载线程输出…",
+    "Loading thread output…"
+  ],
+  "compareNoMessages": [
+    "暂无可展示的对话输出",
+    "No conversation entries yet"
+  ],
+  "compareNonInteractiveNote": [
+    "当前阶段不支持实时流，仅展示最近评论与状态快照。",
+    "This stage does not stream live; showing recent comments and status snapshot."
+  ],
+  "compareOpenFullSheet": [
+    "进入完整纸面 →",
+    "Open full sheet →"
+  ],
+  "comparePaneReadOnlyHint": [
+    "轻量化只读对照视图（点击右上角一键进入完整纸面操作）",
+    "Lightweight read-only compare view (open full sheet to act)"
+  ],
+  "compareReconnecting": [
+    "重连中",
+    "Reconnecting"
+  ],
+  "compareRefresh": [
+    "刷新快照",
+    "Refresh snapshot"
+  ],
+  "compareSnapshotMode": [
+    "快照模式",
+    "Snapshot"
+  ],
+  "compareSubtitleHost": [
+    "独立单滚动条 · 保留原分组（按设备）",
+    "Independent scroll · keeps host grouping"
+  ],
+  "compareSubtitleProject": [
+    "独立单滚动条 · 保留原分组（按项目）",
+    "Independent scroll · keeps project grouping"
+  ],
+  "compareTabA": [
+    "A · {0}",
+    "A · {0}"
+  ],
+  "compareTabB": [
+    "B · {0}",
+    "B · {0}"
+  ],
+  "compareTitle": [
+    "双线程对照",
+    "Dual-thread compare"
+  ],
+  "compareUnavailable": [
+    "连接不可用",
+    "Stream unavailable"
+  ],
+  "compareWebhookNote": [
+    "Webhook 驱动阶段不支持实时流，仅展示最近评论与交付状态。",
+    "Webhook stages do not stream live; showing recent comments and status."
+  ],
   "completed": [
     "已完成",
     "Completed"
@@ -1582,6 +1658,18 @@
   "deck": [
     "台面",
     "Deck"
+  ],
+  "deckModeFactory": [
+    "工厂画布",
+    "Factory Canvas"
+  ],
+  "deckModeSwitchLabel": [
+    "台面模式",
+    "Deck mode"
+  ],
+  "deckModeTide": [
+    "潮汐台面",
+    "Tide Deck"
   ],
   "deckOverview": [
     "潮汐台面（总览）",
@@ -2863,6 +2951,135 @@
   "externalSource": [
     "外部来源",
     "External source"
+  ],
+  "factoryCardDecisionBrief": [
+    "含待选方案",
+    "Has decisions"
+  ],
+  "factoryCardFreeSession": [
+    "自由会话",
+    "Free session"
+  ],
+  "factoryCardHumanConfirm": [
+    "纯人工确认",
+    "Human stage"
+  ],
+  "factoryCardOpenSheet": [
+    "纸面 →",
+    "Sheet →"
+  ],
+  "factoryCardPin": [
+    "盯盘",
+    "Pin"
+  ],
+  "factoryCardPinAria": [
+    "将 {0} 固定到桌面盯盘微条",
+    "Pin {0} to desktop watch strip"
+  ],
+  "factoryCardPinned": [
+    "已盯盘",
+    "Pinned"
+  ],
+  "factoryCardPureBrief": [
+    "纯确认简报",
+    "Confirm brief"
+  ],
+  "factoryCardSelectAria": [
+    "选择 {0}",
+    "Select {0}"
+  ],
+  "factoryCardUnpinAria": [
+    "取消盯盘 {0}",
+    "Unpin {0}"
+  ],
+  "factoryDockClear": [
+    "取消",
+    "Clear"
+  ],
+  "factoryDockCompare": [
+    "并排对照",
+    "Side-by-side"
+  ],
+  "factoryDockCompareNeedTwo": [
+    "并排对照 (需选2条)",
+    "Compare (pick 2)"
+  ],
+  "factoryDockSafeBatch": [
+    "安全批量 ({0}/{1})",
+    "Safe batch ({0}/{1})"
+  ],
+  "factoryDockSelected": [
+    "已选 {0} 项",
+    "{0} selected"
+  ],
+  "factoryGroupByHost": [
+    "按设备 ({0})",
+    "By host ({0})"
+  ],
+  "factoryGroupByProject": [
+    "按项目 ({0})",
+    "By project ({0})"
+  ],
+  "factoryGroupSwitchLabel": [
+    "泳道分组方式",
+    "Swimlane grouping"
+  ],
+  "factoryHostLive": [
+    "在线",
+    "Live"
+  ],
+  "factoryHostOffline": [
+    "未连接",
+    "Offline"
+  ],
+  "factoryHostStale": [
+    "离线快照",
+    "Offline snapshot"
+  ],
+  "factoryHostUnknownLane": [
+    "宿主未知",
+    "Host unknown"
+  ],
+  "factoryHostUnknownSub": [
+    "已加载数据中未匹配到宿主",
+    "Host not resolved from loaded data"
+  ],
+  "factoryLaneEmptyLive": [
+    "当前无活跃任务或自由会话",
+    "No active tasks or free sessions"
+  ],
+  "factoryLaneEmptyOffline": [
+    "主机离线 · 仅保留上次在线快照",
+    "Host offline · showing last snapshot"
+  ],
+  "factoryLaneThreadCount": [
+    "{0} 条线程",
+    "{0} threads",
+    "{0} thread"
+  ],
+  "factoryNoHostsBody": [
+    "连接一台 Paseo 主机或配置 Webhook 驱动后，泳道将自动按主机动态扩展。",
+    "Connect a Paseo host or Webhook driver and swimlanes will scale automatically."
+  ],
+  "factoryNoHostsTitle": [
+    "尚未连接任何主机",
+    "No hosts connected yet"
+  ],
+  "factoryNoProjectsTitle": [
+    "暂无活跃项目或自由会话",
+    "No active projects or free sessions"
+  ],
+  "factorySummaryCounts": [
+    "{0} 台在线 · {1} 条活跃线程",
+    "{0} live hosts · {1} active threads"
+  ],
+  "factoryUnassignedFreeLane": [
+    "未归属自由会话",
+    "Unassigned free sessions"
+  ],
+  "factoryUnassignedFreeSub": [
+    "未匹配到活跃项目目录",
+    "Directory not matched to an active project"
   ],
   "failed": [
     "失败",
@@ -8373,6 +8590,224 @@
     "核查中断原因，在 Paseo 续跑或在任务中通过或打回",
     "Check why it stopped, then continue in Paseo or approve or send back in the task"
   ],
+  "safeBatchBadgeBlocked": [
+    "不可批量",
+    "Blocked"
+  ],
+  "safeBatchBadgeBrief": [
+    "纯确认简报",
+    "Confirm brief"
+  ],
+  "safeBatchBadgeHuman": [
+    "纯人工确认",
+    "Human stage"
+  ],
+  "safeBatchBlockAlreadySettled": [
+    "任务已完成或已关闭",
+    "Task is already completed or closed"
+  ],
+  "safeBatchBlockAutoRejectParked": [
+    "已达自动打回上限挂起，需人工处理",
+    "Auto-reject limit parked; needs manual review"
+  ],
+  "safeBatchBlockAwaitingDelivery": [
+    "阶段未交付停靠，不可批量通过",
+    "Stage stopped awaiting delivery"
+  ],
+  "safeBatchBlockBlocked": [
+    "任务处于阻塞态，不可批量",
+    "Task is blocked"
+  ],
+  "safeBatchBlockBriefAnnotations": [
+    "简报存在未解决批注，不可批量通过",
+    "Brief has open annotations"
+  ],
+  "safeBatchBlockBriefDecisions": [
+    "简报含必选决策分支，须人工逐项选择",
+    "Brief has required decisions; choose manually"
+  ],
+  "safeBatchBlockBriefNotPending": [
+    "简报当前不处于待审状态",
+    "Brief is no longer pending review"
+  ],
+  "safeBatchBlockExecutionError": [
+    "阶段执行异常，不可批量",
+    "Stage execution error"
+  ],
+  "safeBatchBlockFetchFailed": [
+    "拉取最新详情失败，保守拦截",
+    "Failed to load fresh task detail"
+  ],
+  "safeBatchBlockFreeAgent": [
+    "自由工作区会话，不属于任务审批队列",
+    "Free workspace session, not in task approval queue"
+  ],
+  "safeBatchBlockNeedsCheck": [
+    "存在未确认派发或未对账启动，需人工核查",
+    "Unconfirmed dispatch or unreconciled spawn; needs manual check"
+  ],
+  "safeBatchBlockNonHumanStage": [
+    "非纯人工阶段（Agent/延时阶段需人工确认），不可批量",
+    "Non-human stage cannot be batch-approved"
+  ],
+  "safeBatchBlockNotAwaiting": [
+    "任务当前未处于待审/待确认状态",
+    "Task is not awaiting review"
+  ],
+  "safeBatchBlockPaseoUnreachable": [
+    "Paseo 宿主机失联，不可批量操作",
+    "Paseo host is unreachable"
+  ],
+  "safeBatchBlockPermission": [
+    "存在待批工具权限：严禁批量放行，请进入详情人工核验",
+    "Pending tool permission: never batch-approved; verify manually in detail"
+  ],
+  "safeBatchBlockResourceResume": [
+    "资源池恢复状态未知，需人工核查",
+    "Resource pool resume state is unknown"
+  ],
+  "safeBatchBlockRuntimeInterrupted": [
+    "运行中断，需人工核查恢复",
+    "Runtime interrupted; needs manual check"
+  ],
+  "safeBatchBlockSetupProposal": [
+    "存在待确认的建配提案，不可批量",
+    "Pending setup proposal blocks batch approval"
+  ],
+  "safeBatchBlockStageTimeout": [
+    "阶段超时提醒，不可批量通过",
+    "Stage timeout escalation"
+  ],
+  "safeBatchBlockStageWaitBlocked": [
+    "阶段等待条件阻塞，不可批量",
+    "Stage wait is blocked"
+  ],
+  "safeBatchBlockUnreconciled": [
+    "运行尚未完成对账，不可批量",
+    "Run is unreconciled"
+  ],
+  "safeBatchBlockUnstaged": [
+    "无流程待验收任务，须进入详情人工验收",
+    "Unstaged task acceptance requires manual review"
+  ],
+  "safeBatchBlockUpstreamClosed": [
+    "依赖的上游任务已关闭，需人工处理",
+    "Upstream dependency closed; needs manual review"
+  ],
+  "safeBatchBlockWorkflowFailed": [
+    "流程执行失败，不可批量",
+    "Workflow failed"
+  ],
+  "safeBatchBlockedHeading": [
+    "已硬拦截 / 跳过项 ({0})",
+    "Blocked / skipped items ({0})"
+  ],
+  "safeBatchConfirmRun": [
+    "确认串行执行 ({0})",
+    "Run serially ({0})"
+  ],
+  "safeBatchDeliveryDetail": [
+    "已通过 · 续跑未送达（{0}）",
+    "Approved · continuation not delivered ({0})"
+  ],
+  "safeBatchDescription": [
+    "仅对无风险纯人工阶段与 0 决策项简报开放；工具权限、待选方案与异常阻塞项一律硬拦截。",
+    "Only zero-risk human stages and decision-free briefs are allowed; permissions, decisions, and faults are blocked."
+  ],
+  "safeBatchDoneHeading": [
+    "批量执行回执",
+    "Batch execution results"
+  ],
+  "safeBatchEffectComplete": [
+    "通过并推进阶段",
+    "Approve & advance stage"
+  ],
+  "safeBatchEffectContinue": [
+    "通过并继续当前阶段",
+    "Approve & continue stage"
+  ],
+  "safeBatchEffectFinal": [
+    "通过并结单",
+    "Approve & complete task"
+  ],
+  "safeBatchExecutableHeading": [
+    "可执行白名单项 ({0})",
+    "Eligible whitelist items ({0})"
+  ],
+  "safeBatchHydrating": [
+    "正在逐条拉取最新状态复核安全条件…",
+    "Fetching live task details to verify safety gates…"
+  ],
+  "safeBatchNoEligible": [
+    "所选项中无符合安全白名单的条目。",
+    "None of the selected items qualify for safe batch approval."
+  ],
+  "safeBatchOpenTask": [
+    "查看任务",
+    "Open task"
+  ],
+  "safeBatchPlanBriefDesc": [
+    "通过纯确认简报 rev {0}（0 决策项 · {1} 附件）",
+    "Approve confirm brief rev {0} (0 decisions · {1} attachments)",
+    "Approve confirm brief rev {0} (0 decisions · {1} attachment)",
+    1
+  ],
+  "safeBatchPlanHumanDesc": [
+    "批准纯人工阶段「{0}」",
+    "Approve human stage \"{0}\""
+  ],
+  "safeBatchResidualRisk": [
+    "逐条串行提交，不新增绕过审批接口；通过简报绝不会代批任何 Paseo 工具权限。",
+    "Submitted serially via standard optimistic-lock endpoints; brief approval never approves Paseo tool permissions."
+  ],
+  "safeBatchRetryUnknown": [
+    "安全重放",
+    "Safe replay"
+  ],
+  "safeBatchRunningProgress": [
+    "正在串行执行 ({0}/{1})…",
+    "Running serially ({0}/{1})…"
+  ],
+  "safeBatchStatusConflict": [
+    "并发冲突 (409)",
+    "Conflict (409)"
+  ],
+  "safeBatchStatusDeliveryWarn": [
+    "已通过 · 续跑未送达",
+    "Approved · delivery issue"
+  ],
+  "safeBatchStatusFailed": [
+    "执行失败",
+    "Failed"
+  ],
+  "safeBatchStatusSkippedStale": [
+    "已跳过（状态已变化）",
+    "Skipped (stale state)"
+  ],
+  "safeBatchStatusStopped": [
+    "已中止（未发出）",
+    "Stopped (not sent)"
+  ],
+  "safeBatchStatusSucceeded": [
+    "已通过",
+    "Approved"
+  ],
+  "safeBatchStatusUnknown": [
+    "结果未知 · 请刷新核对",
+    "Outcome unknown · refresh to check"
+  ],
+  "safeBatchStopRemaining": [
+    "停止剩余项",
+    "Stop remaining"
+  ],
+  "safeBatchSummaryLine": [
+    "成功 {0} · 续跑提醒 {1} · 跳过/冲突 {2} · 未知 {3} · 失败 {4}",
+    "Succeeded {0} · Delivery warning {1} · Skipped/conflict {2} · Unknown {3} · Failed {4}"
+  ],
+  "safeBatchTitle": [
+    "安全批量通过 · 二次确认预览",
+    "Safe batch approve · confirmation preview"
+  ],
   "sameChat": [
     "原对话",
     "Same chat"
@@ -10041,6 +10476,126 @@
   "shortcutsTrigger": [
     "键盘快捷键",
     "Keyboard shortcuts"
+  ],
+  "sideChatBringHint": [
+    "仅填入输入框，不自动发送",
+    "Inserts into input only; never auto-sends"
+  ],
+  "sideChatBringToMain": [
+    "带回主输入框",
+    "Bring to main input"
+  ],
+  "sideChatBringToMainDisabled": [
+    "当前主会话为只读，无法带回主输入框",
+    "Main session is read-only"
+  ],
+  "sideChatClose": [
+    "收起",
+    "Close"
+  ],
+  "sideChatEmptyTargets": [
+    "暂无可用的并行目标会话（当前主会话已自动排除）",
+    "No parallel targets available (current session is excluded)"
+  ],
+  "sideChatGoToOwnerTask": [
+    "前往所属任务",
+    "Go to task"
+  ],
+  "sideChatGroupOtherFree": [
+    "其他在线 Paseo 自由会话",
+    "Other live Paseo free sessions"
+  ],
+  "sideChatGroupSameProject": [
+    "同项目活跃任务",
+    "Same-project active tasks"
+  ],
+  "sideChatGroupSameWorkspace": [
+    "同工作区自由会话",
+    "Same-workspace free sessions"
+  ],
+  "sideChatLoadEarlier": [
+    "加载更早消息",
+    "Load earlier"
+  ],
+  "sideChatLoading": [
+    "正在加载副聊时间线…",
+    "Loading side chat timeline…"
+  ],
+  "sideChatNoApprovalHint": [
+    "仅讨论 · 无审批入口",
+    "Discussion only · no approvals"
+  ],
+  "sideChatNoEntries": [
+    "该会话暂无对话记录",
+    "No messages in this session yet"
+  ],
+  "sideChatOwnedByTaskNotice": [
+    "该会话已归属受管任务「{0}」，副聊已切换为只读。",
+    "This session belongs to managed task \"{0}\". Side chat is now read-only."
+  ],
+  "sideChatPickTargetHint": [
+    "从上方选择一条同工作区自由会话、同项目活跃任务或在线顾问会话开始并行沟通。",
+    "Select a free session or another active task above to chat in parallel."
+  ],
+  "sideChatPlaceholder": [
+    "向副聊发送消息（⌘/Ctrl+Enter 发送）…",
+    "Message side chat (⌘/Ctrl+Enter to send)…"
+  ],
+  "sideChatReadOnlyNotice": [
+    "当前目标会话为只读或暂不支持直接对话。",
+    "This target session is read-only or not interactive."
+  ],
+  "sideChatRouteFree": [
+    "自由会话路由",
+    "Free-session route"
+  ],
+  "sideChatRouteTask": [
+    "受管任务路由",
+    "Managed-task route"
+  ],
+  "sideChatSend": [
+    "发送至副聊",
+    "Send"
+  ],
+  "sideChatSendToSideChat": [
+    "发往副聊",
+    "Send to side chat"
+  ],
+  "sideChatSending": [
+    "发送中…",
+    "Sending…"
+  ],
+  "sideChatSubtitle": [
+    "不污染主上下文",
+    "Keeps main context clean"
+  ],
+  "sideChatTargetLabel": [
+    "副聊目标会话",
+    "Side chat target session"
+  ],
+  "sideChatTargetOffline": [
+    "目标主机离线或对话流不可用，仅展示最近快照。",
+    "Target host is offline or stream unavailable; showing snapshot."
+  ],
+  "sideChatTargetPlaceholder": [
+    "选择并行沟通目标…",
+    "Choose a parallel session…"
+  ],
+  "sideChatTitle": [
+    "副聊",
+    "Side chat"
+  ],
+  "sideChatToggleClose": [
+    "收起副聊",
+    "Hide side chat"
+  ],
+  "sideChatToggleOpen": [
+    "副聊",
+    "Side chat"
+  ],
+  "sideChatUnknownNotice": [
+    "有未确认是否送达的副聊消息，请先核查状态。",
+    "A side-chat message has unknown delivery status; check before sending again."
   ],
   "signOut": [
     "退出",
@@ -12719,6 +13274,30 @@
   "waitingOnTotal": [
     "等 {0} 项",
     "{0} dependencies"
+  ],
+  "watchPinLimitReached": [
+    "最多同时固定 2 条桌面盯盘任务，请先取消 1 条。",
+    "Up to 2 desktop watch pins allowed; unpin one first."
+  ],
+  "watchPinOpenAria": [
+    "跳转查看盯盘任务 {0}",
+    "Open pinned task {0}"
+  ],
+  "watchPinRemoveAria": [
+    "移除盯盘 {0}",
+    "Unpin {0}"
+  ],
+  "watchPinStripLabel": [
+    "后台盯盘任务",
+    "Pinned background tasks"
+  ],
+  "watchPinTogglePin": [
+    "盯盘",
+    "Watch pin"
+  ],
+  "watchPinToggleUnpin": [
+    "已盯盘",
+    "Pinned"
   ],
   "webhookDispatchAccepted": [
     "已派发",

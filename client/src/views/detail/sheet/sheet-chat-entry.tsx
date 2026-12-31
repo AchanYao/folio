@@ -21,6 +21,7 @@ export type SheetResolveRun = (runId: string | null) => RunDisplay | null;
 export type SheetEntryActions = {
   readOnly?: boolean;
   onQuote?: (rawText: string) => void;
+  onSendToSideChat?: (rawText: string) => void;
   onFork?: (entry: ChatEntry) => void;
   onRewind?: (entry: ChatEntry) => void;
   onOpenFileLink?: (info: FileLinkInfo) => void;
@@ -196,6 +197,7 @@ export function SheetChatEntryRow({
             <SheetTurnActions
               markdown={entry.text}
               onQuote={actions?.onQuote}
+              onSendToSideChat={actions?.onSendToSideChat}
               onFork={actions?.onFork && entry.messageId ? () => actions.onFork!(entry) : undefined}
               onRewind={actions?.onRewind && entry.messageId ? () => actions.onRewind!(entry) : undefined}
               readOnly={actions?.readOnly}
@@ -229,6 +231,7 @@ export function SheetChatEntryRow({
             <SheetTurnActions
               markdown={entry.text}
               onQuote={actions?.onQuote}
+              onSendToSideChat={actions?.onSendToSideChat}
               onFork={actions?.onFork && entry.messageId ? () => actions.onFork!(entry) : undefined}
               readOnly={actions?.readOnly}
             />
@@ -245,7 +248,12 @@ export function SheetChatEntryRow({
       />
       {hideHeader ? (
         <div className="sheet-turn-actions-row">
-          <SheetTurnActions markdown={entry.text} onQuote={actions?.onQuote} readOnly={actions?.readOnly} />
+          <SheetTurnActions
+            markdown={entry.text}
+            onQuote={actions?.onQuote}
+            onSendToSideChat={actions?.onSendToSideChat}
+            readOnly={actions?.readOnly}
+          />
         </div>
       ) : null}
       {unprovenNote}

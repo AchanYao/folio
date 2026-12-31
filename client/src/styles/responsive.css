@@ -369,4 +369,31 @@
   .ws-att-remove,
   .ws-split-send .ws-split-caret { min-width: 44px; width: auto; justify-content: center; }
   .ws-split-main { min-height: 44px; }
+  .fc-card-open-btn,
+  .fc-card-pin-btn,
+  .fc-selection-dock .ui-button,
+  .fc-compare-bar .ui-button,
+  .fc-compare-tabs .seg button,
+  .cmp-pane-head .ui-button,
+  .sc-head .ui-button,
+  .sc-target-row .ui-select,
+  .sc-entry-bring-row .ui-button,
+  .sc-composer-actions .ui-button,
+  .task-detail-paper-actions .ui-button,
+  .ws-sheet-top-badges .ui-button { min-height: 44px; }
+  .fc-card-check { min-height: 44px; }
+  .fc-card-check input[type="checkbox"] { width: 20px; height: 20px; }
+}
+@media (max-width: 640px) {
+  .fc-root { padding: 8px 10px 0; }
+  .fc-lanes { grid-template-columns: minmax(0, 1fr); }
+  .fc-selection-dock { bottom: 132px; }
+  .fc-compare-sub,
+  .fc-compare-esc { display: none; }
+  .sc-pane {
+    inset: 0;
+    width: 100vw;
+    border-left: 0;
+    box-shadow: none;
+  }
 }

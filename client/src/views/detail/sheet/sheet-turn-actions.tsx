@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, Copy, GitFork, Quote, RotateCcw } from "lucide-react";
+import { ArrowRightToLine, Check, Copy, GitFork, Quote, RotateCcw } from "lucide-react";
 import { useTranslator } from "@/lib/language";
 import { copyPlainText } from "./renderers/code-block";
 
@@ -15,12 +15,14 @@ export function formatMarkdownQuote(text: string): string {
 export function SheetTurnActions({
   markdown,
   onQuote,
+  onSendToSideChat,
   onFork,
   onRewind,
   readOnly = false,
 }: {
   markdown: string;
   onQuote?: (rawText: string) => void;
+  onSendToSideChat?: (rawText: string) => void;
   onFork?: () => void;
   onRewind?: () => void;
   readOnly?: boolean;
@@ -65,6 +67,18 @@ export function SheetTurnActions({
         {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
         <span>{copied ? t("sheetCodeCopied") : t("sheetTurnCopy")}</span>
       </button>
+      {onSendToSideChat ? (
+        <button
+          type="button"
+          className="sheet-turn-action-btn"
+          onClick={() => onSendToSideChat(markdown)}
+          aria-label={t("sideChatSendToSideChat")}
+          title={t("sideChatSendToSideChat")}
+        >
+          <ArrowRightToLine size={12} aria-hidden="true" />
+          <span>{t("sideChatSendToSideChat")}</span>
+        </button>
+      ) : null}
       {onFork ? (
         <button
           type="button"
