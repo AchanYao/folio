@@ -76,9 +76,9 @@
     "通信中断期间不可操作",
     "Actions unavailable while disconnected"
   ],
-  "activityComments": [
-    "评论",
-    "Comments"
+  "activeStream": [
+    "进行中流",
+    "In progress"
   ],
   "activityLogCount": [
     "{0} 条",
@@ -166,6 +166,10 @@
     "全部类型",
     "All types"
   ],
+  "allTasksBoard": [
+    "全部任务看板 →",
+    "All tasks →"
+  ],
   "allowAgentEditing": [
     " 允许阶段 Agent 编辑任务需求正文（标题、说明、验收标准）",
     " Allow the stage Agent to edit the task title, description, and acceptance criteria"
@@ -185,6 +189,66 @@
   "allowed": [
     "允许",
     "Allowed"
+  ],
+  "appearance": [
+    "外观",
+    "Appearance"
+  ],
+  "appearanceAtelier": [
+    "案头暖纸",
+    "Atelier Paper"
+  ],
+  "appearanceAtelierHint": [
+    "暖纸底色与朱墨",
+    "Warm paper and cinnabar"
+  ],
+  "appearanceAuto": [
+    "自动夜间",
+    "Automatic night"
+  ],
+  "appearanceDark": [
+    "深色",
+    "Dark"
+  ],
+  "appearanceDone": [
+    "完成",
+    "Done"
+  ],
+  "appearanceForest": [
+    "青墨林影",
+    "Forest Ink"
+  ],
+  "appearanceForestHint": [
+    "低眩光青墨与林影",
+    "Low-glare ink and sage"
+  ],
+  "appearanceInstrument": [
+    "精密石铝",
+    "Instrument"
+  ],
+  "appearanceInstrumentHint": [
+    "冷石铝与紧凑几何",
+    "Chalk aluminum and precise edges"
+  ],
+  "appearanceLight": [
+    "浅色",
+    "Light"
+  ],
+  "appearanceMode": [
+    "昼夜模式",
+    "Light and dark mode"
+  ],
+  "appearanceMono": [
+    "建筑灰阶",
+    "Monochrome"
+  ],
+  "appearanceMonoHint": [
+    "灰阶界面，色相只用于状态",
+    "Gray surfaces, color reserved for status"
+  ],
+  "appearanceStyle": [
+    "视觉风格",
+    "Visual style"
   ],
   "approveAdvance": [
     "通过并推进",
@@ -635,6 +699,10 @@
     "关闭只停止 Folio 侧流程并吊销阶段令牌，不会自动停止外部 Paseo Agent。如需停止，请前往 Paseo 处理。",
     "Closing stops the workflow in Folio and revokes its run tokens. It does not stop the external Paseo Agent. To stop it, go to Paseo."
   ],
+  "closeSearch": [
+    "关闭检索",
+    "Close search"
+  ],
   "closeTask": [
     "关闭任务",
     "Close task"
@@ -886,6 +954,10 @@
     "「{0}」· 未发送：任务已关闭。",
     "{0} · Not sent: the task was closed."
   ],
+  "commentNotifyDriverUnsupported": [
+    "「{0}」· 未发送：执行驱动不支持对话。",
+    "{0} · Not sent: this execution driver does not support chat."
+  ],
   "commentNotifyEndpoint": [
     "「{0}」· 未发送：宿主机已移除或端点已更改。",
     "{0} · Not sent: the host was removed or its endpoint changed."
@@ -897,10 +969,6 @@
   "commentNotifyMismatch": [
     "「{0}」· 未发送：Agent 归属不一致。",
     "{0} · Not sent: the Agent doesn’t match this task."
-  ],
-  "commentNotifyDriverUnsupported": [
-    "「{0}」· 未发送：执行驱动不支持对话。",
-    "{0} · Not sent: this execution driver does not support chat."
   ],
   "commentNotifyMissing": [
     "「{0}」· 未发送：Agent 不存在。",
@@ -1255,6 +1323,14 @@
     "自定义流程",
     "Custom workflow"
   ],
+  "deck": [
+    "台面",
+    "Deck"
+  ],
+  "deckOverview": [
+    "潮汐台面（总览）",
+    "Tidal deck (overview)"
+  ],
   "defaultExecutionMode": [
     "默认执行方式",
     "Default execution mode"
@@ -1334,8 +1410,8 @@
     "Delivery or acceptance note"
   ],
   "demoBanner": [
-    "示例数据 · 未连接真实 Paseo · 不会写入日常数据库",
-    "Demo data · Not connected to Paseo · Your regular database is not used"
+    "示例数据 · 不会写入日常数据库",
+    "Demo data · Your regular database is not used"
   ],
   "demoPassphraseHelp": [
     "示例模式口令是 demo-owner。数据在独立的 demo 目录。",
@@ -1677,6 +1753,26 @@
     "下载原文件",
     "Download original file"
   ],
+  "driverPaseo": [
+    "Paseo",
+    "Paseo"
+  ],
+  "driverPaseoStream": [
+    "Paseo 实时流",
+    "Paseo stream"
+  ],
+  "driverUnknown": [
+    "未配置驱动",
+    "No driver"
+  ],
+  "driverWebhook": [
+    "Webhook",
+    "Webhook"
+  ],
+  "driverWebhookCallback": [
+    "Webhook 回调",
+    "Webhook callback"
+  ],
   "dropFilesHereOrChoose": [
     "把文件拖到这里，或选择文件",
     "Drop files here or choose files"
@@ -1712,6 +1808,62 @@
   "enterFolio": [
     "进入 Folio",
     "Enter Folio"
+  ],
+  "entryAutoRouteBadge": [
+    "自动路由",
+    "Auto-route"
+  ],
+  "entryCreating": [
+    "正在发起…",
+    "Starting…"
+  ],
+  "entryDriverNoWorktreeHint": [
+    "该驱动不支持 Worktree · 已隐藏开关",
+    "This driver has no worktree support · toggle hidden"
+  ],
+  "entryFullForm": [
+    "完整表单",
+    "Full form"
+  ],
+  "entryNoDriverHint": [
+    "该项目尚未绑定执行驱动 · 已隐藏 Worktree",
+    "No execution driver on this project · Worktree hidden"
+  ],
+  "entryNoWorktreeHint": [
+    "项目默认关闭 Worktree",
+    "Worktree is off for this project"
+  ],
+  "entryPlaceholder": [
+    "写下任务；@ 切换项目",
+    "Describe a task; @ switches project"
+  ],
+  "entryProjectPicker": [
+    "选择目标项目与驱动",
+    "Choose target project and driver"
+  ],
+  "entrySend": [
+    "发起",
+    "Start"
+  ],
+  "entryTemplateNoWorktreeHint": [
+    "当前流程模板没有隔离阶段 · 已隐藏 Worktree",
+    "No isolating stage in this workflow template · Worktree hidden"
+  ],
+  "entryWebhookHint": [
+    "Webhook 驱动 · 已隐藏 Worktree",
+    "Webhook driver · Worktree hidden"
+  ],
+  "entryWorktreeOff": [
+    "不隔离 Worktree",
+    "No worktree"
+  ],
+  "entryWorktreeOn": [
+    "Worktree 隔离",
+    "Worktree isolated"
+  ],
+  "entryWorktreeReady": [
+    "Worktree ✓",
+    "Worktree ✓"
   ],
   "eventAction": [
     "动作",
@@ -2781,6 +2933,14 @@
     "启动中",
     "Starting"
   ],
+  "globalHorizon": [
+    "全局地平线",
+    "Global horizon"
+  ],
+  "goToRoutes": [
+    "前往",
+    "Go to"
+  ],
   "handoffNotConfirmed": [
     "暂未确认是否已进入收尾阶段，请刷新核对当前状态。",
     "The handoff to the final stage has not been confirmed. Refresh to check the current state."
@@ -3009,6 +3169,10 @@
     "下次重连：{0}。断开连接可停止重试。",
     "Next retry: {0}. Disconnect to stop retrying."
   ],
+  "hostRunning": [
+    "{0} 运行中",
+    "{0} running"
+  ],
   "hostSearchSessions": [
     "搜索会话",
     "Search sessions"
@@ -3128,6 +3292,14 @@
     "宿主机与令牌",
     "Hosts and tokens"
   ],
+  "hostsCapsule": [
+    "{0}/{1} 设备 · {2}",
+    "{0}/{1} hosts · {2}"
+  ],
+  "hostsCapsuleEmpty": [
+    "未配置设备",
+    "No hosts"
+  ],
   "hostsOnline": [
     "在线宿主 / {0}",
     "Hosts online / {0}"
@@ -3135,6 +3307,10 @@
   "hostsOnlineLabel": [
     "在线宿主",
     "Hosts online"
+  ],
+  "hostsPopover": [
+    "设备与驱动状态",
+    "Hosts and driver status"
   ],
   "hostsSections": [
     "宿主机与令牌分区",
@@ -4073,9 +4249,25 @@
     "管理",
     "Manage"
   ],
+  "manageMenu": [
+    "管理页面与系统工具",
+    "Manage pages and system tools"
+  ],
   "managedByWorkflow": [
     "（由流程推进）",
     " (managed by workflow)"
+  ],
+  "managementGroupOrchestration": [
+    "编排与运行",
+    "Orchestration"
+  ],
+  "managementGroupSystem": [
+    "系统与工具",
+    "System and tools"
+  ],
+  "managementGroupWork": [
+    "工作与看板",
+    "Work and boards"
   ],
   "managementPages": [
     "管理页面",
@@ -4806,6 +4998,14 @@
     "当前没有活跃项目，可展开下方已归档项目恢复，或新建项目。",
     "No active projects. Restore one from archived projects below, or create a new project."
   ],
+  "noActiveStage": [
+    "尚未进入阶段",
+    "No active stage"
+  ],
+  "noActiveTasks": [
+    "当前没有进行中的任务",
+    "No tasks in progress"
+  ],
   "noConnectionsYetUseWebSocket": [
     "还没有连接。本机填 WebSocket，其他设备粘贴中继配对链接。",
     "No connections yet. Use WebSocket for this machine, or paste a relay pairing link for another device."
@@ -4966,6 +5166,10 @@
     "打开外部链接",
     "Open external link"
   ],
+  "openPaseoEntry": [
+    "查看 Paseo 入口",
+    "Open Paseo entry"
+  ],
   "openPaseoSession": [
     "在 Paseo 中打开会话",
     "Open session in Paseo"
@@ -4973,6 +5177,10 @@
   "openPaseoWorkspace": [
     "打开 Paseo Workspace",
     "Open Paseo Workspace"
+  ],
+  "openSchedules": [
+    "打开定时任务 →",
+    "Open schedules →"
   ],
   "openSchedulingSettings": [
     "前往设置页调整",
@@ -5769,6 +5977,16 @@
     "待开始",
     "Pending"
   ],
+  "pendingCount": [
+    "{0} 待拍板",
+    "{0} pending",
+    "{0} pending",
+    0
+  ],
+  "pendingDecisionsQueue": [
+    "待拍板队列",
+    "Pending decisions"
+  ],
   "permissionBlocked": [
     "权限阻塞",
     "Permission blocked"
@@ -6220,6 +6438,10 @@
   "queued": [
     "排队中",
     "Queued"
+  ],
+  "quietSchedules": [
+    "定时任务摘要",
+    "Scheduled runs"
   ],
   "rbAgentRerunning": [
     "代理重跑中",
@@ -6723,6 +6945,10 @@
     "尚未绑定流程快照。选择模板并启动时，按当时最新的模板绑定。",
     "No workflow snapshot is bound yet. Starting binds the latest template at that moment."
   ],
+  "recentProjects": [
+    "最近工作区与项目",
+    "Recent workspaces & projects"
+  ],
   "reconnecting": [
     "重连中 #{0}",
     "Reconnecting #{0}"
@@ -7217,6 +7443,10 @@
     "流程已结束，无需处理。各阶段的交付和运行记录可在下方查看。",
     "The workflow is complete. No action is needed. Stage deliveries and run history are below."
   ],
+  "reviewPaper": [
+    "进入纸面拍板",
+    "Review"
+  ],
   "reviewTheDeliveryAndDecide": [
     "查看交付并作出决定",
     "Review the delivery and decide"
@@ -7642,6 +7872,16 @@
   "scheduleDetailFailed": [
     "详情读取失败，当前仅显示列表摘要。",
     "Could not load details. Only the list summary is shown."
+  ],
+  "scheduleDigestEmpty": [
+    "没有活跃的定时任务",
+    "No active schedules"
+  ],
+  "scheduleDigestSummary": [
+    "{0} 个活跃定时任务",
+    "{0} active schedules",
+    "{0} active schedule",
+    0
   ],
   "scheduleEditDescription": [
     "修改会直接写入所在 Paseo 宿主机，不会注入 Folio MCP。",
@@ -8143,6 +8383,10 @@
     "搜索目标任务",
     "Search for target task"
   ],
+  "searchModal": [
+    "全局检索",
+    "Global search"
+  ],
   "searchPlaceholder": [
     "搜索任务、ID、项目",
     "Search tasks, ID, projects"
@@ -8150,6 +8394,10 @@
   "searchResults": [
     "搜索结果",
     "Search results"
+  ],
+  "searchShort": [
+    "检索",
+    "Search"
   ],
   "searchTasks": [
     "搜索任务、ID、说明、项目",
@@ -8472,6 +8720,18 @@
     "附带流程",
     "Include workflow"
   ],
+  "shareLandingBack": [
+    "返回台面",
+    "Back to deck"
+  ],
+  "shareLandingBody": [
+    "打开分享链接时需要带上完整的 #令牌。完整链接只在创建或复制时显示；任务负责人可在任务详情中重新创建分享链接。",
+    "A share link must include its full #token. The full link is shown only when created or copied; a task owner can create a new link from the task detail page."
+  ],
+  "shareLandingTitle": [
+    "只读分享链接",
+    "Read-only share link"
+  ],
   "shareLinksHeading": [
     "已有链接",
     "Existing links"
@@ -8503,6 +8763,10 @@
   "shareOpen": [
     "分享阶段进展",
     "Share stage progress"
+  ],
+  "sharePage": [
+    "只读分享页",
+    "Read-only share page"
   ],
   "sharePreset1d": [
     "1 天",
@@ -8568,13 +8832,335 @@
     "这条分享链接不可用。",
     "This share link is unavailable."
   ],
+  "sheetChatAccepted": [
+    "已受理入队（尚未进入对话）",
+    "Accepted into queue (not yet in conversation)"
+  ],
+  "sheetChatActorAgent": [
+    "代理",
+    "Agent"
+  ],
+  "sheetChatActorHuman": [
+    "成员",
+    "Member"
+  ],
+  "sheetChatBodyRequired": [
+    "请输入要发送给代理的消息。",
+    "Type a message for the agent first."
+  ],
+  "sheetChatExtrasRequireComment": [
+    "附件和引用需通过 Folio 评论提交。请明确选择评论或同时记为结论。",
+    "Attachments and references require a Folio comment. Choose comment only or record a conclusion before sending."
+  ],
+  "sheetChatKindReasoning": [
+    "推理",
+    "Reasoning"
+  ],
+  "sheetChatKindStatus": [
+    "状态",
+    "Status"
+  ],
+  "sheetChatKindTool": [
+    "工具过程",
+    "Tool step"
+  ],
+  "sheetChatKindUser": [
+    "成员消息",
+    "Member message"
+  ],
+  "sheetChatPlaceholder": [
+    "直发当前运行中代理（默认仅写入实时对话，不重复生成评论）…",
+    "Message the running agent directly (live chat only, no duplicate comment)…"
+  ],
+  "sheetCollapseStage": [
+    "收起",
+    "Collapse"
+  ],
+  "sheetCommentPlaceholder": [
+    "写入跨阶段任务评论（可 @阶段 提醒）…",
+    "Add a cross-stage task comment (use @ to notify a stage)…"
+  ],
+  "sheetEarlierAttempt": [
+    "第 {0} 次运行",
+    "Attempt {0}"
+  ],
+  "sheetExpandStage": [
+    "展开",
+    "Expand"
+  ],
+  "sheetFoldEmpty": [
+    "该阶段暂无已证实的对话记录。",
+    "No confirmed conversation records for this stage yet."
+  ],
+  "sheetFoldNeedsEarlier": [
+    "阶段归属锚点尚未载入。请加载更早记录以确认归属；锚点仍缺失时不会把未知记录归入旧阶段。",
+    "The stage boundary anchor is not loaded yet. Load earlier records to confirm attribution; unknown entries are never assigned to an old stage."
+  ],
+  "sheetFoldUnavailable": [
+    "无法读取该阶段会话记录（{0}）。",
+    "Could not read this stage's session records ({0})."
+  ],
+  "sheetGapReconnecting": [
+    "检测到流断档或序号缺口，正在追平…",
+    "Stream break or sequence gap detected; catching up…"
+  ],
+  "sheetLateTarget": [
+    "原目标：{0}",
+    "Original target: {0}"
+  ],
+  "sheetLoadEarlier": [
+    "加载更早记录",
+    "Load earlier records"
+  ],
+  "sheetLoadingEarlier": [
+    "正在加载更早记录…",
+    "Loading earlier records…"
+  ],
+  "sheetLocalConfirmedQueued": [
+    "宿主机已受理排队（尚未进入对话）",
+    "Accepted into host queue (not yet in conversation)"
+  ],
+  "sheetLocalConfirmedTimeline": [
+    "已在对话历史中找到",
+    "Found in conversation history"
+  ],
+  "sheetLocalPending": [
+    "发送中…",
+    "Sending…"
+  ],
+  "sheetLocalQueued": [
+    "宿主机已受理入队（尚未入对话）",
+    "Accepted into host queue (not yet in conversation)"
+  ],
+  "sheetLocalUnknown": [
+    "回执待核对 · 未确认送达",
+    "Receipt unconfirmed · delivery unknown"
+  ],
+  "sheetProcessGroup": [
+    "执行过程",
+    "Process"
+  ],
+  "sheetProcessNotes": [
+    "{0} 条过渡",
+    "{0} notes",
+    "{0} note",
+    0
+  ],
+  "sheetProcessReasoning": [
+    "{0} 段推理",
+    "{0} thoughts",
+    "{0} thought",
+    0
+  ],
+  "sheetProcessTagNote": [
+    "过渡",
+    "note"
+  ],
+  "sheetProcessTagReasoning": [
+    "推理",
+    "thought"
+  ],
+  "sheetProcessTools": [
+    "{0} 次工具调用",
+    "{0} tool calls",
+    "{0} tool call",
+    0
+  ],
+  "sheetReceiptAccepted": [
+    "宿主机已受理（不代表已显示或执行）",
+    "Accepted by the host (not proof of display or execution)"
+  ],
+  "sheetReceiptInTimeline": [
+    "已进入对话时间轴（宿主已受理，不代表已执行）",
+    "In the conversation timeline (host accepted, not proof of execution)"
+  ],
+  "sheetReconcileAbsent": [
+    "当前窗口未找到，不等同于未送达；仍不自动补发。",
+    "Not found in the bounded window — not proof of non-delivery; still not resent automatically."
+  ],
+  "sheetReconcileConflict": [
+    "投递凭据冲突，请人工核对；不会自动补发。",
+    "Delivery evidence conflicts; verify manually. Nothing is resent automatically."
+  ],
+  "sheetReconcileEndpoint": [
+    "端点已变更，无法核对原目标；不会自动补发。",
+    "Endpoint changed; the original target cannot be verified. Nothing is resent automatically."
+  ],
+  "sheetReconcileNotSent": [
+    "Folio 未投递这条对话消息。",
+    "Folio did not send this message to the conversation."
+  ],
+  "sheetReconcileNow": [
+    "核对送达",
+    "Check delivery"
+  ],
+  "sheetReconcileOffline": [
+    "宿主机离线，暂时无法核对；不会自动补发。",
+    "Host offline; cannot verify now. Nothing is resent automatically."
+  ],
+  "sheetReconcileQueued": [
+    "宿主机已受理排队（尚未入对话）",
+    "Accepted into host queue (not in conversation yet)"
+  ],
+  "sheetReconcileTargetChanged": [
+    "原目标运行已变更，无法核对原会话；不会自动补发。",
+    "The original target run changed; the original session cannot be verified. Nothing is resent automatically."
+  ],
+  "sheetReconcileTimeline": [
+    "已在对话历史中找到并合一",
+    "Found in conversation history and merged"
+  ],
+  "sheetReconcileUnavailable": [
+    "会话暂时不可用，无法完成核对；不会自动补发。",
+    "Session temporarily unavailable; verification is incomplete. Nothing is resent automatically."
+  ],
+  "sheetReconcileUnknown": [
+    "仍无法确认送达，请人工核对；不会自动补发。",
+    "Still unconfirmed; verify manually. Nothing is resent automatically."
+  ],
+  "sheetReconciling": [
+    "正在核对…",
+    "Checking…"
+  ],
+  "sheetRecordConclusion": [
+    "同时记为跨阶段结论",
+    "Record a conclusion"
+  ],
+  "sheetRecordCrossStage": [
+    "同时记为跨阶段结论（写入 Folio 交接评论）",
+    "Also record as a cross-stage conclusion (writes a Folio handoff comment)"
+  ],
+  "sheetResetNotice": [
+    "实时流已按最新快照显式重置（{0}）。",
+    "The live timeline was explicitly reset from the latest snapshot ({0})."
+  ],
+  "sheetRouteBoth": [
+    "对话 + 评论 · 已合并",
+    "Chat + comment · merged"
+  ],
+  "sheetRouteChatAndComment": [
+    "对话 + 评论（跨阶段结论）",
+    "Chat + comment (cross-stage conclusion)"
+  ],
+  "sheetRouteChatOnly": [
+    "直发对话 · 不写评论",
+    "Direct chat · no comment"
+  ],
+  "sheetRouteLabelBoth": [
+    "路由：实时对话 + Folio 评论（同一条，不重复）",
+    "Route: live chat + Folio comment (one deduplicated record)"
+  ],
+  "sheetRouteLabelChat": [
+    "路由：仅 Paseo 实时对话",
+    "Route: Paseo live chat only"
+  ],
+  "sheetRouteLabelComment": [
+    "路由：仅 Folio 任务评论",
+    "Route: Folio task comment only"
+  ],
+  "sheetRouteLabelFollow": [
+    "路由：仅 Folio 任务评论（跟帖回复不写入实时对话）",
+    "Route: Folio task comment only (thread reply is not sent to live chat)"
+  ],
+  "sheetSendChat": [
+    "发送",
+    "Send"
+  ],
+  "sheetStageDelivered": [
+    "阶段交付结语",
+    "Stage delivery"
+  ],
+  "sheetStageDeliveredBadge": [
+    "已交付",
+    "Delivered"
+  ],
+  "sheetStreamBindingPending": [
+    "等待端点绑定，暂未启用实时对话",
+    "Waiting for endpoint binding; live chat not enabled"
+  ],
+  "sheetStreamConnected": [
+    "实时流已连接",
+    "Live stream connected"
+  ],
+  "sheetStreamConnecting": [
+    "正在连接实时流…",
+    "Connecting live stream…"
+  ],
+  "sheetStreamIdle": [
+    "仅显示已加载记录",
+    "Showing loaded records only"
+  ],
+  "sheetStreamReconnecting": [
+    "实时流重连中…",
+    "Reconnecting live stream…"
+  ],
+  "sheetStreamUnavailable": [
+    "实时对话不可用，已保留评论模式",
+    "Live chat unavailable; comments remain available"
+  ],
+  "sheetStreamWebhook": [
+    "Webhook 回调驱动（不支持实时对话）· 事件与回执视图",
+    "Webhook callback driver (no live chat) · events and receipts"
+  ],
+  "sheetUnavailableArchived": [
+    "原会话已归档",
+    "The session has been archived"
+  ],
+  "sheetUnavailableEndpoint": [
+    "宿主机端点已变更",
+    "The host endpoint changed"
+  ],
+  "sheetUnavailableOffline": [
+    "宿主机离线或会话尚未就绪",
+    "Host offline or session not ready"
+  ],
+  "sheetUnavailableRequest": [
+    "暂时无法读取实时时间轴",
+    "The live timeline cannot be read right now"
+  ],
+  "sheetUnavailableRunChanged": [
+    "当前运行已切换，旧会话只读",
+    "The active run changed; the old session is read-only"
+  ],
+  "sheetUnavailableUnsupported": [
+    "该驱动不支持实时对话",
+    "This driver does not support live chat"
+  ],
+  "sheetUnknownBanner": [
+    "有 {0} 条消息回执待核对：已锁定发送，不会在重连或切换后自动重发。",
+    "{0} message receipt(s) need verification: sending is locked and nothing is resent automatically."
+  ],
+  "sheetUnprovenAnchorMissing": [
+    "原生复用锚点缺失：暂不归入任何阶段。",
+    "Native reuse anchor is missing; not assigned to any stage yet."
+  ],
+  "sheetUnprovenExternal": [
+    "附接会话缺少可证实的起点：暂不归入任何阶段。",
+    "Attached session has no provable start; not assigned to any stage yet."
+  ],
+  "sheetUnprovenNoWindow": [
+    "落在已证实分区之外：暂不归入任何阶段。",
+    "Outside every proven partition; not assigned to any stage yet."
+  ],
+  "sheetUnprovenTitle": [
+    "阶段归属未证实",
+    "Stage attribution unproven"
+  ],
+  "sheetUnprovenUnknownOrigin": [
+    "原目标不可验证：按同一会话显示一次，不归入任何阶段。",
+    "Original target cannot be verified; shown once as a session record, not assigned to any stage."
+  ],
+  "sheetUseComment": [
+    "仅写入 Folio 评论",
+    "Write only a Folio comment"
+  ],
   "shortcutsCloseLayer": [
     "逐层关闭浮层、搜索或收件箱面板",
     "Close top overlay, search, or inbox"
   ],
   "shortcutsDialogDescOff": [
-    "单键快捷键已停用；可随时点击侧栏底部键盘按钮重新打开此说明。",
-    "Single-key shortcuts are off. Reopen this dialog anytime from the sidebar keyboard button."
+    "单键快捷键已停用；可从「管理」菜单的「键盘快捷键」重新打开此说明。",
+    "Single-key shortcuts are off. Reopen this dialog from Keyboard shortcuts in Manage."
   ],
   "shortcutsDialogDescOn": [
     "按 ? 随时开关；在输入框编辑或弹窗打开时自动暂停单键触发。",
@@ -8671,10 +9257,6 @@
   "shortcutsToggleDialog": [
     "打开 / 关闭此说明",
     "Open or close this dialog"
-  ],
-  "shortcutsToggleSidebar": [
-    "收起 / 展开侧栏（桌面端）",
-    "Toggle sidebar (desktop)"
   ],
   "shortcutsTrigger": [
     "键盘快捷键",
@@ -8903,6 +9485,10 @@
   "stagePositionAndKind": [
     "阶段 {0} / {1}　·　{2}",
     "Stage {0} / {1} · {2}"
+  ],
+  "stageProgress": [
+    "{0} · {1}/{2}",
+    "{0} · {1}/{2}"
   ],
   "stagePromptCombinedTooLong": [
     "合并后的有效提示词超过 20,000 个字符，无法保存。",
@@ -9444,14 +10030,6 @@
     "简介",
     "Summary"
   ],
-  "switchToDarkMode": [
-    "切换到深色模式",
-    "Switch to dark mode"
-  ],
-  "switchToLightMode": [
-    "切换到明亮模式",
-    "Switch to light mode"
-  ],
   "targetTask": [
     "目标任务",
     "Target task"
@@ -9618,6 +10196,10 @@
     "{0} tasks",
     "{0} task"
   ],
+  "taskUpdatedAt": [
+    "更新于 {0}",
+    "Updated {0}"
+  ],
   "taskView": [
     "任务视图",
     "Task view"
@@ -9625,6 +10207,10 @@
   "tasks": [
     "任务",
     "Tasks"
+  ],
+  "tasksBoard": [
+    "任务看板与列表",
+    "Task board and list"
   ],
   "template": [
     "模板",
@@ -11177,6 +11763,10 @@
     "撤销",
     "Undo"
   ],
+  "unifiedTimelineTab": [
+    "统一时间轴",
+    "Unified timeline"
+  ],
   "unlimited": [
     "不限",
     "Unlimited"
@@ -11534,5 +12124,9 @@
   "writeToPeopleInLater": [
     "记录补充说明、结论或给后续阶段的备注",
     "Add notes, decisions, or context for later stages"
+  ],
+  "zeroPending": [
+    "没有待拍板",
+    "No pending decisions"
   ]
 }

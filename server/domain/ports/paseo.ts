@@ -256,12 +256,38 @@ export type MessageDeliveryCheckOptions = {
   hostAnchor?: MessageDeliveryHostAnchor | null;
 };
 
+export type MessageDeliverySource = "queue" | "timeline";
+
 export type MessageDeliveryCheck =
-  | { status: "confirmed"; matchedLegacy: boolean; hostAnchor?: MessageDeliveryHostAnchor | null; recipientArchived?: boolean }
+  | { status: "confirmed"; matchedLegacy: boolean; source?: MessageDeliverySource; hostAnchor?: MessageDeliveryHostAnchor | null; recipientArchived?: boolean }
   | { status: "conflict"; hostAnchor?: MessageDeliveryHostAnchor | null; recipientArchived?: boolean }
   | { status: "absent_in_window"; hostAnchor?: MessageDeliveryHostAnchor | null; recipientArchived?: boolean }
   | { status: "not_found"; hostAnchor?: MessageDeliveryHostAnchor | null; recipientArchived?: boolean }
   | { status: "unknown"; hostAnchor?: MessageDeliveryHostAnchor | null; recipientArchived?: boolean };
+
+export type ParkedTurnHumanMessages = {
+  turnId: string;
+  openerMessageId: string | null;
+  humanMessageIds: string[];
+};
+
+export type ChatSessionHandle = {
+  isValid(): boolean;
+  supportsQueue(): boolean | null;
+  inspectLive(agentId: string): Promise<NormalizedAgent | null>;
+  sendQueued(agentId: string, text: string, messageId: string): Promise<void>;
+  inspectMessageDelivery(agentId: string, options: MessageDeliveryCheckOptions): Promise<MessageDeliveryCheck>;
+};
+
+/** Raised only before invoking the SDK. An SDK rejection may follow an enqueue. */
+export class ChatNotSent extends Error {
+  constructor(readonly code: "not_live" | "queue_unsupported") { super(code); }
+}
+
+export type StageChatPaseoPort = {
+  captureChatSession(connectionId: string, endpointGeneration: number): ChatSessionHandle | null;
+  knownSecrets(): string[];
+};
 
 /** Methods session-watches actually calls. */
 export type SessionWatchPaseoPort = {
@@ -342,6 +368,7 @@ export type WorkflowObservationPaseoPort = {
   listAgentsLive(connectionId: string): Promise<NormalizedAgent[]>;
   matchPromptTurn(connectionId: string, agentId: string, messageId: string, expected: PromptTurn, endpointGeneration: number): Promise<string | null>;
   openingPrompt(connectionId: string, snapshot: NormalizedAgent, endpointGeneration: number): Promise<{ messageId: string | null } | null>;
+  parkedTurnHumanMessages?(connectionId: string, snapshot: NormalizedAgent, endpointGeneration: number): Promise<ParkedTurnHumanMessages | null>;
   inspectClosedTurn(connectionId: string, snapshot: NormalizedAgent, endpointGeneration: number): Promise<ClosedTurnInspection>;
   verifySettledTurnUsage(connectionId: string, snapshot: NormalizedAgent, identity: SettledTurnIdentity, endpointGeneration: number): Promise<SettledTurnUsageProof>;
 };

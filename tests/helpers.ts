@@ -244,6 +244,21 @@ export class FakeSession implements DeskSession {
     return null;
   }
 
+  async parkedTurnHumanMessages(agentId: string, snapshot: NormalizedAgent): Promise<{ turnId: string; openerMessageId: string | null; humanMessageIds: string[] } | null> {
+    if (this.openingPromptUnknown) return null;
+    const prompts = this.submittedPrompts.filter((prompt) => prompt.agentId === agentId);
+    const turnId = snapshot.activeTurn?.turnId
+      ?? ((snapshot.status === "error" || snapshot.status === "idle") ? prompts.at(-1)?.turnId ?? null : null);
+    if (!turnId) return null;
+    const inTurn = prompts.filter((item) => item.turnId === turnId);
+    if (inTurn.length === 0) return null;
+    return {
+      turnId,
+      openerMessageId: inTurn[0]!.clientMessageId,
+      humanMessageIds: inTurn.map((item) => item.clientMessageId),
+    };
+  }
+
   async inspectClosedTurn(_agentId: string, _snapshot: NormalizedAgent): Promise<ClosedTurnInspection> {
     const scripted = this.closedTurns.shift() ?? this.closedTurn;
     if (scripted instanceof Error) throw scripted;
@@ -296,7 +311,7 @@ export class FakeSession implements DeskSession {
     for (const item of this.queuedMessages.get(agentId) ?? []) {
       const ts = item.enqueuedAt ? Date.parse(item.enqueuedAt) : NaN;
       const matched = matchDeliveryCandidate(item.id, item.text, Number.isFinite(ts) ? ts : null, options);
-      if (matched === "exact" || matched === "legacy") return { status: "confirmed", matchedLegacy: matched === "legacy" };
+      if (matched === "exact" || matched === "legacy") return { status: "confirmed", matchedLegacy: matched === "legacy", source: "queue" };
       if (matched === "conflict") sawConflict = true;
     }
     const entries = this.timelineMessageIds.get(agentId) ?? [];
@@ -304,7 +319,7 @@ export class FakeSession implements DeskSession {
       const item = entries[index]!;
       const ts = item.timestamp ? Date.parse(item.timestamp) : NaN;
       const matched = matchDeliveryCandidate(item.clientMessageId, item.text, Number.isFinite(ts) ? ts : null, options);
-      if (matched === "exact" || matched === "legacy") return { status: "confirmed", matchedLegacy: matched === "legacy" };
+      if (matched === "exact" || matched === "legacy") return { status: "confirmed", matchedLegacy: matched === "legacy", source: "timeline" };
       if (matched === "conflict") sawConflict = true;
     }
     if (sawConflict) return { status: "conflict" };

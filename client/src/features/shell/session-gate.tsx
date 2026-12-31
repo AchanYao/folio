@@ -6,7 +6,6 @@ import type { OnboardingFinish } from "@/lib/onboarding";
 import { Login } from "@/views/login";
 
 const onboardingStorageKey = "folio.onboarding.v1";
-const sidebarStorageKey = "folio.sidebar-collapsed";
 
 export type DeskSession = {
   meta: MetaDto;
@@ -16,8 +15,6 @@ export type DeskSession = {
   onExpired: () => void;
   onboarding: OnboardingFinish | null;
   onFinishOnboarding: (result: OnboardingFinish) => void;
-  sidebarCollapsed: boolean;
-  onToggleSidebar: () => void;
 };
 
 function readOnboarding(): OnboardingFinish | null {
@@ -37,19 +34,9 @@ export function SessionGate({ Desk }: { Desk: ComponentType<DeskSession> }) {
   const [sessionProbe, setSessionProbe] = useState(0);
   // This browser preference outlives the login session, even without storage.
   const [onboarding, setOnboarding] = useState(readOnboarding);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
-    try { return localStorage.getItem(sidebarStorageKey) === "1"; }
-    catch { return false; }
-  });
   const generation = useRef(0);
   const sessionRef = useRef(session);
   sessionRef.current = session;
-
-  function toggleSidebar() {
-    const next = !sidebarCollapsed;
-    setSidebarCollapsed(next);
-    try { localStorage.setItem(sidebarStorageKey, next ? "1" : "0"); } catch { /* Keep this page usable. */ }
-  }
 
   function finishOnboarding(result: OnboardingFinish) {
     if (onboarding) return;
@@ -132,5 +119,5 @@ export function SessionGate({ Desk }: { Desk: ComponentType<DeskSession> }) {
 
   if (!meta || checkingSession || bootError) return <main className="login"><p className="muted">{bootError ? t("folioDidNotRespond") : t("readingLocalData")}</p></main>;
   if (!session) return <Login meta={meta} onIn={signIn} onPassphraseCleared={recheckSession} />;
-  return <Desk key={session.id} meta={meta} authRequired={session.authRequired} humanName={session.name} onHumanName={updateHumanName} onExpired={expire} onboarding={onboarding} onFinishOnboarding={finishOnboarding} sidebarCollapsed={sidebarCollapsed} onToggleSidebar={toggleSidebar} />;
+  return <Desk key={session.id} meta={meta} authRequired={session.authRequired} humanName={session.name} onHumanName={updateHumanName} onExpired={expire} onboarding={onboarding} onFinishOnboarding={finishOnboarding} />;
 }

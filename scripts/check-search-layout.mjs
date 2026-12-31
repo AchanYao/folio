@@ -40,7 +40,7 @@ async function measure(input, trailing) {
   }, trailing);
 }
 
-await test("the topbar search reserves space for both languages, the icon and the trailing control", async (t) => {
+await test("command search reserves space for both languages, the icon and the trailing controls", async (t) => {
   const browser = await chromium.launch();
   try {
     for (const [width, height] of [[1920, 1080], [1280, 800], [768, 844], [390, 844], [375, 844]]) {
@@ -52,7 +52,17 @@ await test("the topbar search reserves space for both languages, the icon and th
             const page = await context.newPage();
             page.setDefaultTimeout(5000);
             await page.goto(url);
-            await page.getByLabel(language).selectOption(start);
+            const manage = page.locator(".hz-manage");
+            const searchTrigger = page.locator(".hz-search");
+            const chooseLanguage = async (lang) => {
+              const close = page.locator(".cmd-close");
+              if (await close.isVisible()) await close.click();
+              await manage.click();
+              await page.locator(".manage-pop").getByLabel(language).selectOption(lang);
+              await manage.click();
+              await searchTrigger.click();
+            };
+            await chooseLanguage(start);
             const search = (lang) => page.getByRole("combobox", { name: copy[lang].label, exact: true });
             const writes = [];
             await search(start).waitFor();
@@ -63,7 +73,7 @@ await test("the topbar search reserves space for both languages, the icon and th
             for (const state of ["empty", "filled"]) {
               if (state === "filled") await search(start).fill(query);
               for (const [step, lang] of [start, other, start].entries()) {
-                if (step > 0) await page.getByLabel(language).selectOption(lang);
+                if (step > 0) await chooseLanguage(lang);
                 const input = search(lang);
                 assert.equal(await page.locator("html").getAttribute("lang"), lang);
                 assert.equal(await input.getAttribute("placeholder"), copy[lang].placeholder);
@@ -72,7 +82,7 @@ await test("the topbar search reserves space for both languages, the icon and th
                   await input.press("End");
                   await page.getByRole("listbox").getByText(copy[lang].empty, { exact: true }).waitFor();
                 }
-                measurements.push({ lang, state, ...(await measure(input, state === "empty" ? "kbd" : "button")) });
+                measurements.push({ lang, state, ...(await measure(input, state === "empty" ? ".search-kbd, .cmd-close" : ".search-clear")) });
                 if (screenshots && start === "en" && step < 2) {
                   await page.screenshot({ path: path.join(screenshots, `search-${width}-${lang}-${state}.png`) });
                 }

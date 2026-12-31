@@ -8,6 +8,7 @@ import { ExternalHttpError, HttpError, httpError } from "../../errors.js";
 import { text } from "../../http/validate.js";
 import { explainedErrorBody, LEGACY_LANGUAGE, type RequestLanguage } from "../../i18n.js";
 import type { PaseoBridge } from "../../paseo/bridge.js";
+import { notifyConnectionRetarget } from "../../paseo/live-timeline.js";
 import { explainedToHttpError, readExplained } from "../../paseo/explain.js";
 import { resolveServerId } from "../../paseo/current-workspace.js";
 import { buildRelayPairingLink, relayPlace, resolveConnectionTarget, type ResolvedConnection } from "../../paseo/target.js";
@@ -283,6 +284,7 @@ export function mountHumanConnectionsApi(
       await opts.bridge.unwatch(id);
       opts.store.connections.clearObservations(id);
     }
+    let retargeted = false;
     // Re-read at commit. Two overlapping retargets must not both add 1 to the same generation.
     opts.store.transaction(() => {
       const latest = opts.store.connections.getConnection(id);
@@ -311,6 +313,7 @@ export function mountHumanConnectionsApi(
         if (resetNow) {
           patch.server_id = target.transport === "relay" ? target.serverId : null;
           patch.endpoint_generation = latest.endpoint_generation + 1;
+          retargeted = true;
           opts.store.connections.clearModelCatalog(id);
         }
       }
@@ -322,6 +325,7 @@ export function mountHumanConnectionsApi(
         if (affected.length > 0) reconcileInboxNotificationTasks(opts.store, affected, { now: patch.updated_at });
       }
     });
+    if (retargeted) notifyConnectionRetarget(id);
     const password = target ? chosenPassword(body, target) : explicitPassword(body);
     if (password !== undefined) opts.secrets.set(id, password);
     if (nextKey !== undefined) opts.secrets.setDaemonKey(id, nextKey);
@@ -343,6 +347,7 @@ export function mountHumanConnectionsApi(
       opts.store.connections.deleteConnection(current.id);
       return current.driver_type;
     });
+    notifyConnectionRetarget(id);
     opts.secrets.delete(id);
     if (driverType === "paseo") await opts.bridge.unwatch(id, false);
     else opts.webhookDrivers.collect();

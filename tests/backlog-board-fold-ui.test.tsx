@@ -396,6 +396,7 @@ describe("backlog project folding UI", () => {
     });
     const waitingBtn = [...document.querySelectorAll<HTMLButtonElement>("button.waiting-filter")][0]!;
     act(() => { waitingBtn.click(); });
+    act(() => { document.querySelector<HTMLButtonElement>(".hz-search")!.click(); });
     const searchInput = document.querySelector<HTMLInputElement>("input.search")!;
     act(() => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
@@ -403,6 +404,7 @@ describe("backlog project folding UI", () => {
       searchInput.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await tick(350);
+    act(() => { document.querySelector<HTMLButtonElement>(".cmd-close")!.click(); });
 
     const groupCard = document.querySelector<HTMLButtonElement>('.backlog-group-card[data-project-id="prj_batch"]')!;
     expect(groupCard).not.toBeNull();
@@ -415,7 +417,7 @@ describe("backlog project folding UI", () => {
     expect(document.querySelector<HTMLSelectElement>('select[aria-label="状态"]')?.value).toBe("backlog");
     expect(document.querySelector<HTMLSelectElement>('select[aria-label="优先级"]')?.value).toBe("high");
     expect(document.querySelector<HTMLButtonElement>("button.waiting-filter")?.getAttribute("aria-pressed")).toBe("true");
-    expect(document.querySelector<HTMLInputElement>("input.search")?.value).toBe("生图");
+    expect(document.querySelector(".filter-bar")?.textContent).toContain("生图");
     expect(document.querySelectorAll(".task-list tbody tr")).toHaveLength(6);
     expect(requestedUrls.at(-1)).toContain("projectId=prj_batch");
     expect(requestedUrls.at(-1)).toContain("status=backlog");

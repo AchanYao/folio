@@ -1,7 +1,7 @@
 import { capabilitiesForDriver, validateExecutionEnvironment } from "@shared/dto/execution-driver.js";
 import type { ExecutionDriver } from "../domain/ports/execution-driver.js";
 
-export function paseoDriver(options: Pick<ExecutionDriver, "isTargetReady" | "testConnection">): ExecutionDriver {
+export function paseoDriver(options: Pick<ExecutionDriver, "isTargetReady" | "testConnection" | "streams">): ExecutionDriver {
   return {
     type: "paseo",
     capabilities: capabilitiesForDriver("paseo"),

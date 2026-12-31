@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
 import { loadClientStylesCss } from "./css-helpers.js";
+import { readAppearancePalette } from "../client/appearance-html.js";
 
 const root = process.cwd();
 const areas = [
@@ -30,6 +31,8 @@ it("keeps design tokens in one file and imports style areas in source order", ()
   expect(tokens).toMatch(/:root\s*\{/);
   expect(tokens).toContain(':root[data-theme="dark"]');
   expect(tokens).not.toContain("docs/design-tokens.css");
+  const palettes = Object.values(readAppearancePalette(tokens)).flatMap((modes) => Object.values(modes));
+  expect(new Set(palettes.map((palette) => palette["--canvas"])).size).toBe(8);
 
   const entry = readFileSync(path.join(root, "client/src/styles.css"), "utf8");
   const imports = [...entry.matchAll(/@import\s+"([^"]+)"\s*;/g)].map((match) => match[1]);

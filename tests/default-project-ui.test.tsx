@@ -60,7 +60,7 @@ it("marks the default project, keeps it undeletable, and selects it unless a boa
   expect(editor.textContent).not.toContain("删除项目");
   await pressEscape();
 
-  await click("新建任务", host.querySelector(".topbar"));
+  await openNewTask();
   const taskDialog = dialog();
   const select = taskDialog.querySelector<HTMLSelectElement>('select[aria-label="项目"]')!;
   expect(select.value).toBe(DEFAULT_PROJECT_ID);
@@ -68,12 +68,16 @@ it("marks the default project, keeps it undeletable, and selects it unless a boa
   await pressEscape();
 
   await click("folio-task", namedRow ?? null);
-  await click("新建任务", host.querySelector(".topbar"));
+  await openNewTask();
   expect(dialog().querySelector<HTMLSelectElement>('select[aria-label="项目"]')?.value).toBe("prj_named");
 });
 
 async function pressEscape() {
   await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+}
+
+async function openNewTask() {
+  await act(async () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "c", bubbles: true })));
 }
 
 function dialog(): HTMLElement {

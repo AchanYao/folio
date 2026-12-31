@@ -45,6 +45,9 @@ async function mount(languages: string[], signedIn = false, demo = true) {
 }
 
 async function choose(host: HTMLElement, language: string) {
+  if (!host.querySelector(".language-select")) {
+    await act(async () => host.querySelector<HTMLButtonElement>(".hz-manage")!.click());
+  }
   const selector = host.querySelector<HTMLSelectElement>(".language-select")!;
   expect([...selector.options].map((option) => option.text)).toEqual(["简体中文", "English"]);
   await act(async () => {
@@ -52,6 +55,9 @@ async function choose(host: HTMLElement, language: string) {
     selector.dispatchEvent(new Event("change", { bubbles: true }));
   });
   expect(document.documentElement.lang).toBe(language);
+  if (document.querySelector(".hz-popover.manage-pop")) {
+    await act(async () => host.querySelector<HTMLButtonElement>(".hz-manage")!.click());
+  }
 }
 
 afterEach(async () => {
@@ -89,22 +95,24 @@ it.each([
   expect(host.textContent).not.toContain("owner-passphrase.txt");
 });
 
-it("keeps one bilingual, accessible GitHub link in the signed-in rail footer and reaches it from the manage dialog", async () => {
+it("keeps one bilingual, accessible GitHub link in the manage popover", async () => {
   const host = await mount(["zh-CN"], true);
   const expectLink = (label: string) => {
     expect(document.querySelectorAll(githubLink)).toHaveLength(1);
-    const link = host.querySelector<HTMLAnchorElement>(`.rail-footer ${githubLink}`)!;
+    const link = host.querySelector<HTMLAnchorElement>(`.manage-utilities ${githubLink}`)!;
     expect(link.getAttribute("target")).toBe("_blank");
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
     expect(link.getAttribute("aria-label")).toBe(label);
     expect(link.getAttribute("title")).toBe(label);
     expect(link.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
   };
+  expect(document.querySelector(githubLink)).toBeNull();
+  await act(async () => host.querySelector<HTMLButtonElement>(".hz-manage")!.click());
   expectLink("在 GitHub 上给 Folio 点星");
-  const rail = host.querySelector("aside.rail")!;
-  expect([...rail.children].map((child) => child.className)).toEqual(["brand", "nav", "rail-footer"]);
   await choose(host, "en");
+  await act(async () => host.querySelector<HTMLButtonElement>(".hz-manage")!.click());
   expectLink("Star Folio on GitHub");
+  await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
 
   const newProject = [...host.querySelectorAll("button")].find((item) => item.textContent === "New project")!;
   await act(async () => newProject.click());
@@ -112,47 +120,49 @@ it("keeps one bilingual, accessible GitHub link in the signed-in rail footer and
   expect(projectDialog.textContent).toContain("New project");
   expect(host.contains(projectDialog)).toBe(false);
   expect(projectDialog.querySelector(githubLink)).toBeNull();
-  expect(document.querySelectorAll(githubLink)).toHaveLength(1);
+  expect(document.querySelectorAll(githubLink)).toHaveLength(0);
   await act(async () => projectDialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
   expect(document.querySelector('[role="dialog"]')).toBeNull();
 
-  const manage = [...host.querySelectorAll("button")].find((item) => item.textContent === "Manage")!;
-  await act(async () => manage.click());
-  const manageDialog = document.querySelector('[role="dialog"]')!;
-  expect(manageDialog.textContent).toContain("Manage");
-  expect(host.contains(manageDialog)).toBe(false);
+  await act(async () => host.querySelector<HTMLButtonElement>(".hz-manage")!.click());
+  const manageDialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  expect(manageDialog.classList.contains("manage-pop")).toBe(true);
+  expect(host.contains(manageDialog)).toBe(true);
   expect(manageDialog.querySelector(`.manage-utilities ${githubLink}`)?.getAttribute("aria-label")).toBe("Star Folio on GitHub");
   expect(manageDialog.querySelector(".manage-utilities .language-select")).not.toBeNull();
-  expect(manageDialog.querySelector(".manage-utilities .theme-toggle")).not.toBeNull();
   expect(manageDialog.querySelector(".manage-utilities .sign-out")).not.toBeNull();
+  expect(manageDialog.querySelector(".appearance-trigger")).toBeNull();
+  expect(host.querySelectorAll(".horizon .appearance-trigger")).toHaveLength(1);
   await act(async () => manageDialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
   expect(document.querySelector('[role="dialog"]')).toBeNull();
-  expect(document.querySelectorAll(githubLink)).toHaveLength(1);
+  expect(document.querySelectorAll(githubLink)).toHaveLength(0);
 });
 
-it("keeps the top-bar choice on a fresh render and after sign-out", async () => {
+it("keeps the horizon choice on a fresh render and after sign-out", async () => {
   const host = await mount(["zh-CN"], true);
   await choose(host, "en");
   await choose(host, "zh-CN");
   await choose(host, "en");
   expect(vi.mocked(fetch).mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
   const reloaded = await mount(["zh-CN"], true);
-  expect(reloaded.querySelector<HTMLSelectElement>(".rail-footer .language-select")?.value).toBe("en");
-  const signOut = [...reloaded.querySelectorAll("button")].find((button) => button.getAttribute("aria-label") === "Sign out");
-  expect(signOut).toBeDefined();
+  await act(async () => reloaded.querySelector<HTMLButtonElement>(".hz-manage")!.click());
+  expect(reloaded.querySelector<HTMLSelectElement>(".manage-utilities .language-select")?.value).toBe("en");
+  const signOut = reloaded.querySelector<HTMLButtonElement>(".manage-utilities .sign-out");
+  expect(signOut?.getAttribute("aria-label")).toBe("Sign out");
   await act(async () => signOut!.click());
   expect(reloaded.textContent).toContain("Enter Folio");
   expect(reloaded.querySelector("select, [aria-label='Language'], [aria-label='界面语言']")).toBeNull();
   expect(localStorage.getItem("folio.interface-language")).toBe("en");
 });
 
-it("can switch in the rail footer when storage throws", async () => {
+it("can switch in Manage when storage throws", async () => {
   vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("storage unavailable"); });
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("storage unavailable"); });
   const host = await mount(["de", "ja"], true);
   expect(document.documentElement.lang).toBe("en");
   await choose(host, "zh-CN");
-  expect(host.querySelector(".sign-out")?.getAttribute("aria-label")).toBe("退出");
+  await act(async () => host.querySelector<HTMLButtonElement>(".hz-manage")!.click());
+  expect(host.querySelector(".manage-utilities .sign-out")?.getAttribute("aria-label")).toBe("退出");
   expect(document.documentElement.lang).toBe("zh-CN");
 });
 
@@ -249,8 +259,8 @@ it("sorts the project filter and quotes the closed upstream title in the current
 });
 
 it.each([
-  ["zh-CN", "新建项目", "编辑", "新建任务", "没有人工门禁时，最后一段交付后直接完成。"],
-  ["en", "New project", "Edit", "New task", "Without a human gate, final delivery completes the task."],
+  ["zh-CN", "新建项目", "编辑", "完整表单", "没有人工门禁时，最后一段交付后直接完成。"],
+  ["en", "New project", "Edit", "Full form", "Without a human gate, final delivery completes the task."],
 ])("keeps project and task instructions next to the relevant controls (%s)", async (language, newProject, edit, newTask, taskHint) => {
   localStorage.setItem("folio.interface-language", language);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -290,7 +300,7 @@ it.each([
   await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
   expect(dialog()).toBeNull();
 
-  await open(newTask, ".topbar");
+  await open(newTask, ".entry-dock");
   const start = dialog().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
   const template = [...dialog().querySelectorAll<HTMLSelectElement>("form select")].find((item) => [...item.options].some((option) => option.value === "tpl_a"))!;
   for (const value of ["", "tpl_a", ""]) {

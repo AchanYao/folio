@@ -91,7 +91,11 @@ async function click(label: string, within: ParentNode = page()) {
 async function select(item: HTMLSelectElement, value: string) {
   await act(async () => { item.value = value; item.dispatchEvent(new Event("change", { bubbles: true })); });
 }
-const choose = (language: string) => select(document.querySelector<HTMLSelectElement>(".rail-footer .language-select")!, language);
+async function choose(language: string) {
+  await act(async () => document.querySelector<HTMLButtonElement>(".hz-manage")!.click());
+  await select(document.querySelector<HTMLSelectElement>(".manage-utilities .language-select")!, language);
+  await act(async () => document.querySelector<HTMLButtonElement>(".hz-manage")!.click());
+}
 function expectDialogWithoutPicker() {
   expect(dialog().querySelector(".dialog-language, .language-select, [aria-label='Language'], [aria-label='界面语言']")).toBeNull();
 }

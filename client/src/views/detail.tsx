@@ -39,6 +39,7 @@ import { SetupProposalPanel } from "./detail/setup-proposal";
 import { ShareLinksDialog, ShareLinksTrigger, useShareLinks } from "./detail/share-links";
 import type { InboxDetailBridge } from "./detail/types";
 import { useTaskDetail } from "./detail/use-task-detail";
+import { useStageChat } from "./detail/sheet/use-stage-chat";
 
 export type { InboxDetailBridge, TaskDetailSnapshot } from "./detail/types";
 
@@ -89,6 +90,7 @@ export function TaskDetail({
   const t = useTranslator();
   const activeReview = inbox ? null : reviewQueue;
   const detail = useTaskDetail({ taskId, revision, inbox, reviewQueue: activeReview, onBindLeaveGuard, onChanged, visible, sseLive, refreshTick });
+  const [composerHost, setComposerHost] = useState<HTMLDivElement | null>(null);
   const [commentFocusTick, setCommentFocusTick] = useState(0);
   const [entityFocus, setEntityFocus] = useState<{ kind: CommentEntityRefKind; id: string; tick: number } | null>(null);
   const [lightbox, setLightbox] = useState<LightboxOpenRequest | null>(null);
@@ -117,6 +119,16 @@ export function TaskDetail({
   } = detail;
   const shareReady = Boolean(data && data.task.id === taskId);
   const share = useShareLinks(taskId, shareReady);
+  const sheetChat = useStageChat({
+    taskId,
+    runs: data?.runs ?? [],
+    stages: data?.stages ?? [],
+    comments: data?.comments ?? [],
+    currentRunId: data?.task.currentRunId ?? null,
+    currentStageId: data?.task.currentStageId ?? null,
+    closed: Boolean(data && (data.task.status === "closed" || data.task.workflowState === "closed")),
+    visible,
+  });
   const isClosed = Boolean(data && (data.task.status === "closed" || data.task.workflowState === "closed"));
   const needsFullConnections = Boolean(attachTarget) || Boolean(data && tab === "props" && data.stages.length === 0);
   useEffect(() => {
@@ -408,10 +420,87 @@ export function TaskDetail({
       }}
     />
   ) : null;
-  return (
-    <div ref={embedRef} className={detailClass} data-inbox-narrow={narrowInbox ? "true" : undefined} data-task-id={task.id}>
-      {inbox ? <InboxChrome inbox={inbox} onClose={onClose} backRef={backRef} /> : activeReview ? <ReviewChrome review={activeReview} onClose={onClose} backRef={backRef} /> : null}
-      {inbox && (!replaceDecisionWithBrief || inbox.handled || inbox.departed) ? <InboxContext inbox={inbox} /> : activeReview ? <ReviewContext review={activeReview} /> : null}
+  const paper = !inbox && !activeReview && !replaceDecisionWithBrief && data.runs.some((run) => run.kind === "agent"
+    && (run.driverType === "webhook" || (run.paseoAgentId && run.paseoEndpointGeneration != null)));
+  const tabsNode = (
+      <div ref={tabsRef} className="tabs task-detail-tabs" role="tablist" aria-label={t("taskSections")}>
+        <button type="button" role="tab" aria-selected={tab === "activity"} onClick={() => switchTab("activity")}>{t("unifiedTimelineTab")}</button>
+        <button type="button" role="tab" aria-selected={tab === "files"} onClick={() => switchTab("files")}>{t("attachmentsArtifacts")}</button>
+        {!paper ? <button type="button" role="tab" aria-selected={tab === "links"} onClick={() => switchTab("links")}>{data.links.length ? t("linksWithCount", data.links.length) : t("links")}</button> : null}
+        <button type="button" role="tab" aria-selected={tab === "props" || (paper && tab === "links")} onClick={() => switchTab("props")}>{paper ? `${t("properties")} · ${t("links")}` : t("properties")}</button>
+      </div>
+  );
+  const tabPanel = (
+      <div key={tab} className={paper ? "sheet-paper-entry" : "view-entry"}>
+        {tab === "activity" ? (
+          <ActivityPanel
+            key={task.id}
+            taskId={task.id}
+            comments={data.comments}
+            stages={data.stages}
+            archivedStages={data.archivedStages}
+            runs={data.runs}
+            attachments={data.attachments}
+            artifacts={data.artifacts}
+            acceptanceItems={items}
+            currentStageId={task.currentStageId}
+            commentStageIds={data.commentStageIds}
+            readOnly={closed}
+            externalFocusTick={commentFocusTick}
+            externalJumpComment={jumpComment}
+            onOpenLightbox={setLightbox}
+            onOpenHtmlPreview={setHtmlPreviewId}
+            onNavigateEntity={navigateEntity}
+            onDirtyChange={setActivityDirty}
+            onChanged={onChanged}
+            unified={sheetChat}
+            composerPortal={paper}
+            composerContainer={paper ? composerHost : null}
+          />
+        ) : null}
+        {tab === "files" ? (
+          <FilesPanel
+            taskId={task.id}
+            attachments={data.attachments}
+            artifacts={data.artifacts}
+            readOnly={closed}
+            focusedEntity={entityFocus && (entityFocus.kind === "attachment" || entityFocus.kind === "artifact")
+              ? { kind: entityFocus.kind, id: entityFocus.id, tick: entityFocus.tick }
+              : null}
+            annotationStatsByAttachment={annotationStatsByAttachment}
+            goneIds={goneAttachmentIds}
+            onOpenLightbox={(attachmentId, galleryAttachmentIds) => setLightbox({
+              attachmentId,
+              sourceCommentId: null,
+              galleryAttachmentIds,
+            })}
+            onOpenHtmlPreview={setHtmlPreviewId}
+            onChanged={onChanged}
+          />
+        ) : null}
+        {(tab === "links" || (paper && tab === "props")) ? <LinksPanel taskId={task.id} links={data.links} stages={stages} childProgress={childProgress} closedUpstreamIds={closedUpstreams.map(({ taskId: upstreamId }) => upstreamId)} onOpen={onOpenTask}
+          onChanged={async () => { await refreshDetail(false); onChanged(); }} /> : null}
+        {(tab === "props" || (paper && tab === "links")) ? (
+          <PropertiesPanel
+            key={task.id}
+            task={task}
+            stages={stages}
+            projects={projects}
+            taskTypes={taskTypes}
+            connections={connections}
+            templates={templates}
+            templatesReady={templateResource?.loaded ?? true}
+            associations={data.associations}
+            dispatches={data.dispatches}
+            activity={data.activity}
+            idempotencyKey={idempotencyKey}
+            onDirtyChange={setPropertiesDirty}
+            onChanged={onChanged}
+          />
+        ) : null}
+      </div>
+  );
+  const headerNodeEl = (
       <header className="task-detail-heading">
         {!hasChrome || (authRequired && !inlineShare) ? (
           <div className="chips">
@@ -449,9 +538,22 @@ export function TaskDetail({
             ) : null}
           </div>
         ) : null}
+        {paper ? <>
+          {tabsNode}
+          <div className="sheet-stage-strip" aria-label={t("workflowRun")}>
+            {stages.map((stage) => <span key={stage.id} className="stage-pill" aria-current={stage.id === task.currentStageId ? "step" : undefined}>
+              {stage.position + 1} · {stage.name}
+            </span>)}
+            <a className="linkish sheet-workflow-jump" href="#sheet-workflow">{t("workflowRun")}</a>
+          </div>
+        </> : null}
       </header>
+  );
+  const bodyContent = (
+    <>
+      {paper ? tabPanel : null}
       {templateResource ? <ResourceError label={t("workflowTemplates")} resource={templateResource} /> : null}
-      <div className="task-detail-overview" data-review-brief={replaceDecisionWithBrief ? "active" : undefined}>
+      <div id={paper ? "sheet-workflow" : undefined} className="task-detail-overview" data-review-brief={replaceDecisionWithBrief ? "active" : undefined}>
         <div className="task-detail-actions">
           {scopedBriefReceipt ? <ReviewBriefReceiptBanner banner={scopedBriefReceipt} /> : null}
           {scopedBriefConflict ? <div className="rb-error" role="alert">{display(scopedBriefConflict, language)}</div> : null}
@@ -547,19 +649,6 @@ export function TaskDetail({
             onCheck={(itemKey, checked) => { if (checklistRevision !== undefined) void checkItem(itemKey, checked, checklistRevision); }} />
         </div>}
       </div>
-      {closeDraft && <CloseTaskDialog task={closeDraft.task} preview={closeDraft.preview} pending={closeOperation.pending}
-        onCancel={() => setCloseDraft(null)} onConfirm={(reason) => void submitClose(reason)}
-        onFocusReturn={() => (closeRef.current ?? backRef.current)?.focus()} />}
-      {attachTarget ? <AttachSessionDialog open connections={connections} onOpenChange={(next) => { if (!next) setAttachTarget(null); }}
-        preset={"templateId" in attachTarget
-          ? { mode: "idle", task, templates, projectDefaultTemplateId, selectedTemplateId: attachTarget.templateId, worktree: { worktreeEnabled: attachTarget.worktreeEnabled, worktreeBase: attachTarget.worktreeBase } }
-          : { mode: "stage", task, stage: attachTarget, stages }}
-        onDone={() => {
-          notify(message("attachDone"));
-          setAttachTarget(null);
-          void refreshDetail(false);
-          onChanged();
-        }} /> : null}
       {task.externalRef || task.externalUrl ? (
         <section className="panel flat">
           <h3>{t("externalSource")}</h3>
@@ -618,77 +707,28 @@ export function TaskDetail({
         resourceWaitActive={Boolean(data.slotWait || data.resourceResume?.phase === "unknown")}
         currentLabel={action.label}
       />
-      <div ref={tabsRef} className="tabs task-detail-tabs" role="tablist" aria-label={t("taskSections")}>
-        <button type="button" role="tab" aria-selected={tab === "activity"} onClick={() => switchTab("activity")}>{t("activityComments")}</button>
-        <button type="button" role="tab" aria-selected={tab === "files"} onClick={() => switchTab("files")}>{t("attachmentsArtifacts")}</button>
-        <button type="button" role="tab" aria-selected={tab === "links"} onClick={() => switchTab("links")}>{data.links.length ? t("linksWithCount", data.links.length) : t("links")}</button>
-        <button type="button" role="tab" aria-selected={tab === "props"} onClick={() => switchTab("props")}>{t("properties")}</button>
-      </div>
-      <div key={tab} className="view-entry">
-        {tab === "activity" ? (
-          <ActivityPanel
-            key={task.id}
-            taskId={task.id}
-            comments={data.comments}
-            stages={data.stages}
-            archivedStages={data.archivedStages}
-            runs={data.runs}
-            attachments={data.attachments}
-            artifacts={data.artifacts}
-            acceptanceItems={items}
-            currentStageId={task.currentStageId}
-            commentStageIds={data.commentStageIds}
-            readOnly={closed}
-            externalFocusTick={commentFocusTick}
-            externalJumpComment={jumpComment}
-            onOpenLightbox={setLightbox}
-            onOpenHtmlPreview={setHtmlPreviewId}
-            onNavigateEntity={navigateEntity}
-            onDirtyChange={setActivityDirty}
-            onChanged={onChanged}
-          />
-        ) : null}
-        {tab === "files" ? (
-          <FilesPanel
-            taskId={task.id}
-            attachments={data.attachments}
-            artifacts={data.artifacts}
-            readOnly={closed}
-            focusedEntity={entityFocus && (entityFocus.kind === "attachment" || entityFocus.kind === "artifact")
-              ? { kind: entityFocus.kind, id: entityFocus.id, tick: entityFocus.tick }
-              : null}
-            annotationStatsByAttachment={annotationStatsByAttachment}
-            goneIds={goneAttachmentIds}
-            onOpenLightbox={(attachmentId, galleryAttachmentIds) => setLightbox({
-              attachmentId,
-              sourceCommentId: null,
-              galleryAttachmentIds,
-            })}
-            onOpenHtmlPreview={setHtmlPreviewId}
-            onChanged={onChanged}
-          />
-        ) : null}
-        {tab === "links" ? <LinksPanel taskId={task.id} links={data.links} stages={stages} childProgress={childProgress} closedUpstreamIds={closedUpstreams.map(({ taskId: upstreamId }) => upstreamId)} onOpen={onOpenTask}
-          onChanged={async () => { await refreshDetail(false); onChanged(); }} /> : null}
-        {tab === "props" ? (
-          <PropertiesPanel
-            key={task.id}
-            task={task}
-            stages={stages}
-            projects={projects}
-            taskTypes={taskTypes}
-            connections={connections}
-            templates={templates}
-            templatesReady={templateResource?.loaded ?? true}
-            associations={data.associations}
-            dispatches={data.dispatches}
-            activity={data.activity}
-            idempotencyKey={idempotencyKey}
-            onDirtyChange={setPropertiesDirty}
-            onChanged={onChanged}
-          />
-        ) : null}
-      </div>
+      {!paper ? <>{tabsNode}{tabPanel}</> : null}
+    </>
+  );
+  return (
+    <div ref={embedRef} className={paper ? `${detailClass} sheet-paper` : detailClass} data-inbox-narrow={narrowInbox ? "true" : undefined} data-task-id={task.id}>
+      {inbox ? <InboxChrome inbox={inbox} onClose={onClose} backRef={backRef} /> : activeReview ? <ReviewChrome review={activeReview} onClose={onClose} backRef={backRef} /> : null}
+      {inbox && (!replaceDecisionWithBrief || inbox.handled || inbox.departed) ? <InboxContext inbox={inbox} /> : activeReview ? <ReviewContext review={activeReview} /> : null}
+      {headerNodeEl}
+      {paper ? <><div className="sheet-scroll">{bodyContent}</div><div ref={setComposerHost} className="sheet-composer-dock" /></> : bodyContent}
+      {closeDraft && <CloseTaskDialog task={closeDraft.task} preview={closeDraft.preview} pending={closeOperation.pending}
+        onCancel={() => setCloseDraft(null)} onConfirm={(reason) => void submitClose(reason)}
+        onFocusReturn={() => (closeRef.current ?? backRef.current)?.focus()} />}
+      {attachTarget ? <AttachSessionDialog open connections={connections} onOpenChange={(next) => { if (!next) setAttachTarget(null); }}
+        preset={"templateId" in attachTarget
+          ? { mode: "idle", task, templates, projectDefaultTemplateId, selectedTemplateId: attachTarget.templateId, worktree: { worktreeEnabled: attachTarget.worktreeEnabled, worktreeBase: attachTarget.worktreeBase } }
+          : { mode: "stage", task, stage: attachTarget, stages }}
+        onDone={() => {
+          notify(message("attachDone"));
+          setAttachTarget(null);
+          void refreshDetail(false);
+          onChanged();
+        }} /> : null}
       {lightbox ? (
         <AttachmentLightbox
           request={lightbox}

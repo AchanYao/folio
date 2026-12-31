@@ -1,4 +1,4 @@
-import type { ActivityDto, ArtifactDto, AttachmentDto, CommentDto, CommentMention, CommentNotification } from "@shared/dto/collaboration.js";
+import type { ActivityDto, ArtifactDto, AttachmentDto, CommentDto, CommentMention } from "@shared/dto/collaboration.js";
 import type { AssociationDto, DispatchDto, ModelCandidate, ModelSwitchEvent } from "@shared/dto/connection.js";
 import { capabilitiesForDriver } from "@shared/dto/execution-driver.js";
 import type { DefaultTemplateStageSummaryDto, ProjectDto, TaskDto, TaskLinkDto, TaskSummaryDto, TaskTypeDto, TaskTypeRefDto, CloseTaskResult } from "@shared/dto/task.js";
@@ -24,7 +24,7 @@ import { parseWebhookDispatch } from "../store/webhook-execution.js";
 import type { WorkflowStageRow, WorkflowStageSummaryRow, WorkflowTemplateRow } from "../store/templates.js";
 import type { AssociationRow, DispatchRow, ProjectRow, TaskLinkRow, TaskRow } from "../store/tasks.js";
 import type { TaskTypeRow } from "../store/task-types.js";
-import type { ActivityRow, ArtifactRow, AttachmentRow, CommentRow } from "../store/collaboration.js";
+import type { ActivityRow, ArtifactRow, AttachmentRow, CommentRow, StoredCommentNotification } from "../store/collaboration.js";
 import type { TokenRow } from "../store/auth.js";
 
 import { DISPATCH_AUTO_ENV_KIND } from "../domain/dispatch-env.js";
@@ -393,14 +393,13 @@ export function presentTaskStage(
   };
 }
 
-export function presentStageRun(row: StageRunRow, redactor: ReadRedactor): Omit<StageRunDto, "paseoWorkspaceId" | "paseoAgentUrl"> {
+export function presentStageRun(row: StageRunRow, redactor: ReadRedactor, options?: { includeEndpointGeneration?: boolean }): Omit<StageRunDto, "paseoWorkspaceId" | "paseoAgentUrl"> {
   const driverType = row.driver_type ?? "paseo";
   const dispatch = driverType === "webhook" ? parseWebhookDispatch(row.driver_dispatch_json) : null;
   const receipt = dispatch?.observation ?? dispatch?.verdict;
   return {
     id: row.id,
-    driverType,
-    capabilities: capabilitiesForDriver(driverType),
+    ...(!options?.includeEndpointGeneration || row.kind === "agent" ? { driverType, capabilities: capabilitiesForDriver(driverType) } : {}),
     ...(dispatch ? { driverDispatch: receipt ? { deliveryId: receipt.deliveryId, state: dispatch.verdict?.state ?? receipt.state,
       httpStatus: receipt.httpStatus, durationMs: receipt.durationMs, externalRunId: redactor.nullable(receipt.externalRunId),
       dispatchedAt: receipt.dispatchedAt, errorSummary: redactor.nullable(receipt.errorSummary) } : null } : {}),
@@ -411,6 +410,7 @@ export function presentStageRun(row: StageRunRow, redactor: ReadRedactor): Omit<
     status: row.status,
     connectionId: row.connection_id,
     paseoAgentId: row.paseo_agent_id,
+    ...(options?.includeEndpointGeneration ? { paseoEndpointGeneration: row.paseo_endpoint_generation ?? null } : {}),
     paseoAgentTitle: redactor.nullable(row.paseo_agent_title),
     provider: row.provider,
     candidateIndex: row.candidate_index,
@@ -457,7 +457,7 @@ export function presentSharedPromptMetadata(row: {
   };
 }
 
-export function presentComment(row: CommentRow, redactor: ReadRedactor): CommentDto {
+export function presentComment(row: CommentRow, redactor: ReadRedactor, options?: { includeChatDelivery?: boolean }): CommentDto {
   const seq = row.seq ?? 0;
   const attachmentIds = commentAttachmentIds(row);
   const artifactIds = commentArtifactIds(row);
@@ -489,8 +489,12 @@ export function presentComment(row: CommentRow, redactor: ReadRedactor): Comment
     resolvedAt: row.resolved_at ?? null,
     resolvedByCommentId: row.resolved_by_comment_id ?? null,
     supersededByCommentId: row.superseded_by_comment_id ?? null,
-    ...(row.notification_json ? { notifications: (JSON.parse(row.notification_json) as CommentNotification[])
-      .map((receipt) => ({ ...receipt, stageName: redactor.text(receipt.stageName) })) } : {}),
+    ...(row.notification_json ? { notifications: (JSON.parse(row.notification_json) as StoredCommentNotification[])
+      .map(({ delivery, submissionDigest: _submissionDigest, ...receipt }) => ({
+        ...receipt,
+        stageName: redactor.text(receipt.stageName),
+        ...(options?.includeChatDelivery && delivery ? { delivery } : {}),
+      })) } : {}),
     ...(mentions.length ? { mentions } : {}),
     ...(attachmentIds.length ? { attachmentIds } : {}),
     ...(artifactIds.length ? { artifactIds } : {}),

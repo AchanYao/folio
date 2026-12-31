@@ -40,14 +40,10 @@ for (const engine of ["chromium", "webkit"]) {
           try {
             page.setDefaultTimeout(5000);
             await page.goto(new URL("/tasks", base).href);
-            if (width <= 960) {
-              await page.locator(".manage-toggle").click();
-              const dialog = page.getByRole("dialog");
-              await dialog.getByLabel(/^(界面语言|Language)$/).selectOption(lang);
-              await dialog.getByRole("button", { name: /^(取消|Cancel)$/ }).click();
-            } else {
-              await page.locator(".rail-footer .language-select").selectOption(lang);
-            }
+            const manage = page.locator(".hz-manage");
+            await manage.click();
+            await page.locator(".manage-pop").getByLabel(/^(界面语言|Language)$/).selectOption(lang);
+            await manage.click();
             const board = page.locator(".board");
             const done = board.locator('.column[data-status="finished"]');
             const entry = done.getByRole("button", { name: history, exact: true });
@@ -188,17 +184,10 @@ for (const engine of ["chromium", "webkit"]) {
               const backlog = page.locator('[data-task-id="tsk_board_backlog"]');
               const root = page.locator("html");
               const setTheme = async (target) => {
-                const label = target === "dark"
-                  ? (english ? "Switch to dark mode" : "切换到深色模式")
-                  : (english ? "Switch to light mode" : "切换到明亮模式");
-                if (width <= 960) {
-                  await page.locator(".manage-toggle").click();
-                  const dialog = page.getByRole("dialog");
-                  await dialog.getByRole("button", { name: label, exact: true }).click();
-                  await dialog.getByRole("button", { name: english ? "Cancel" : "取消", exact: true }).click();
-                } else {
-                  await page.getByRole("button", { name: label, exact: true }).click();
-                }
+                await page.locator(".appearance-trigger").click();
+                const dialog = page.locator(".appearance-popover");
+                await dialog.getByRole("button", { name: target === "dark" ? /^(Dark|深色)$/ : /^(Light|浅色)$/ }).click();
+                await dialog.getByRole("button", { name: /^(Done|完成)$/ }).click();
               };
               for (const theme of ["light", "dark"]) {
                 if (theme === "dark") await setTheme("dark");
@@ -232,7 +221,9 @@ for (const engine of ["chromium", "webkit"]) {
               const oldDetail = page.locator(".detail").getByRole("heading", { name: oldTitle });
               await projectFilter.selectOption("prj_board_preview");
               if (width === 1280) await statusFilter.selectOption("done");
+              await page.locator(".hz-search").click();
               await search.fill("Board history");
+              await page.locator(".cmd-close").click();
               await page.locator(".chip-remove").filter({ hasText: "Board history" }).waitFor();
               const filteredEntry = done.getByRole("button", { name: filteredHistory, exact: true });
               await filteredEntry.waitFor();
@@ -267,7 +258,9 @@ for (const engine of ["chromium", "webkit"]) {
                 if (width === 1280) assert.equal(await page.locator(".chip-remove").filter({ hasText: finishedChip }).count(), 0);
                 else await page.locator(".chip-remove").filter({ hasText: finishedChip }).waitFor();
                 assert.equal(await projectFilter.inputValue(), "prj_board_preview");
+                await page.locator(".hz-search").click();
                 assert.equal(await search.inputValue(), "Board history");
+                await page.locator(".cmd-close").click();
                 assert.equal(await page.locator(".list tbody tr").count(), 44);
               }
               if (width === 1920 || width === 390) {
@@ -290,16 +283,17 @@ for (const engine of ["chromium", "webkit"]) {
                 await page.getByRole("button", { name: boardLabel, exact: true }).click();
                 await entry.waitFor();
                 assert.equal(await oldCard.count(), 0);
-                await page.getByRole("button", { name: english ? "Overview" : "总览", exact: true }).click();
+                await page.locator(".hz-nav-deck").click();
                 const row = page.locator(".project-table tbody tr").filter({ hasText: "Board Layout Preview" });
                 await row.waitFor();
-                assert.deepEqual((await row.locator("td").allTextContents()).slice(3, 5), [`${statuses[1]} 1`, `${statuses[3]} 0`]);
+                assert.deepEqual((await row.locator("td").allTextContents()).slice(2, 4), [`${statuses[1]} 1`, `${statuses[3]} 0`]);
+                await page.locator(".hz-search").click();
                 await search.fill("HistoryNeedle");
                 const hit = page.getByRole("option", { name: new RegExp(oldTitle) });
                 await hit.click();
                 await oldDetail.waitFor();
                 await oldDetail.click();
-                await search.click();
+                await page.locator(".hz-search").click();
                 await page.getByRole("button", { name: searchResults, exact: true }).click();
                 await oldCard.click();
                 await oldDetail.waitFor();

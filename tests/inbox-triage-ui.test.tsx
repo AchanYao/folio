@@ -149,21 +149,20 @@ it("omits the task toolbar link when the inbox is empty", async () => {
   expect(document.querySelector(".toolbar")?.textContent).not.toContain("需要我处理");
 });
 
-it("keeps the collapsed sidebar and inbox count while opening Needs you from the task list", async () => {
+it("keeps the horizon deck link and pending count while opening Needs you from the task list", async () => {
   await mount("/tasks", "en", items);
   await click("List");
-  const toggle = document.querySelector<HTMLButtonElement>('.rail button[aria-label="Collapse sidebar"]');
-  expect(toggle).not.toBeNull();
-  await act(async () => toggle!.click());
+  expect(document.querySelector('.hz-nav-tasks[aria-current="page"]')).not.toBeNull();
+  expect(document.querySelector('.hz-nav-deck[aria-current="page"]')).toBeNull();
 
   await click("Needs you (4)");
   expect(location.pathname + location.hash).toBe("/#overview-inbox-heading");
   expect(document.activeElement?.id).toBe("overview-inbox-heading");
-  expect(document.querySelector('.rail button[aria-label="Overview"][aria-current="page"] .count')?.textContent).toBe("4");
-  expect(document.querySelector('.rail button[aria-label="Expand sidebar"]')?.getAttribute("aria-expanded")).toBe("false");
+  expect(document.querySelector(".horizon .triage-alert")?.textContent).toContain("4 pending");
+  expect(document.querySelector('.hz-nav-deck[aria-current="page"]')).not.toBeNull();
 
   await act(async () => history.back());
   expect(location.pathname + location.hash).toBe("/tasks");
   expect(document.querySelector('.seg button[aria-pressed="true"]')?.textContent).toBe("List");
-  expect(document.querySelector('.rail button[aria-label="Expand sidebar"]')?.getAttribute("aria-expanded")).toBe("false");
+  expect(document.querySelector('.hz-nav-tasks[aria-current="page"]')).not.toBeNull();
 });

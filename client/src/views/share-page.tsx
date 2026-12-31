@@ -11,6 +11,22 @@ import { useDocumentVisible } from "@/lib/use-visibility";
 
 type Phase = "loading" | "ready" | "unavailable";
 
+export function ShareLanding({ onBack }: { onBack: () => void }) {
+  const t = useTranslator();
+  return (
+    <main className="page-wrap share-page share-landing">
+      <section className="panel flat stack">
+        <p className="tiny">{t("shareReadonly")}</p>
+        <h2>{t("shareLandingTitle")}</h2>
+        <p className="muted">{t("shareLandingBody")}</p>
+        <div className="detail-actions">
+          <Button type="button" variant="outline" size="sm" onClick={onBack}>{t("shareLandingBack")}</Button>
+        </div>
+      </section>
+    </main>
+  );
+}
+
 export function SharePage() {
   const language = useLanguage();
   const t = useTranslator();

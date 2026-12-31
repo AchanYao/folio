@@ -13,6 +13,7 @@ import { ExternalLink } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import { elapsedMs, formatDuration, formatPercent, formatTokenCount, formatUsd, formatWhen } from "@/lib/format";
 import { errorText, runStatusLabel, stageKindLabel, stageStatusLabel } from "@/lib/labels";
+import { formatProviderModelLabel } from "./sheet/sheet-format";
 import { StageResourcesPanel } from "./stage-resources";
 
 export function Pipeline({
@@ -179,7 +180,7 @@ export function Pipeline({
                   })}
                   data-stage-run-id={run.id}
                   data-highlight={focusedRunId === run.id ? "true" : undefined}
-                  summary={<><span className="mono">#{number(run.attempt)}</span>&#x3000;{runStatusLabel(run.status, language)}&#x3000;<span className="tiny">{run.provider}</span></>}
+                  summary={<><span className="mono">#{number(run.attempt)}</span>&#x3000;{runStatusLabel(run.status, language)}&#x3000;<span className="tiny">{formatProviderModelLabel(run.provider)}</span></>}
                 >
                   <RunInfo run={run} errorShownAbove={run.id === featuredErrorRunId} />
                 </Disclosure>
@@ -291,7 +292,7 @@ function RunInfo({ run, omit, errorShownAbove, agentLinkShownAbove }: { run: Sta
   return <div className="run-info">
     <div className="kv">
       {run.driverType === "webhook" ? <><span>{t("executionDriver")}</span><span className="chips"><WebhookRunReceipt run={run} /></span></> : <>
-      <span>{t("provider")}</span><span className="mono break">{run.provider || "—"}</span>
+      <span>{t("provider")}</span><span className="mono break">{formatProviderModelLabel(run.provider) || "—"}</span>
       <span>Agent</span><span className="break">{run.paseoAgentTitle} {run.paseoAgentId || "—"}{run.paseoAgentId && <>{" "}<button type="button" className="linkish" onClick={() => void copyText(run.paseoAgentId!)}>{t("copy")}</button></>}{run.paseoAgentUrl && !agentLinkShownAbove && <>{" "}<a className="linkish run-agent-link" href={run.paseoAgentUrl} target="_blank" rel="noopener noreferrer" title={t("openPaseoSession")}><ExternalLink size={12} aria-hidden="true" />{t("openPaseoSession")}</a></>}</span>
       </>}
       {(run.roleId || run.roleName) ? (
@@ -384,7 +385,7 @@ function ConfiguredModels({ stage }: { stage: TaskStageDto }) {
   const t = useTranslator();
   const models = stage.modelCandidates;
   return <section className="console-block"><header><h4>{t("configuredModels")}</h4></header>
-    {models.length === 0 ? <p className="tiny">{t("modelNotConfigured")}</p> : <dl className="read-values">{models.map((model, index) => <div key={`${model.provider}\0${model.modeId ?? ""}\0${model.thinkingOptionId ?? ""}\0${index}`}><dt>{index === 0 ? t("preferredModel") : t("fallbackModel", index)}</dt><dd className="mono break">{[model.provider, model.modeId, model.thinkingOptionId].filter(Boolean).join(" · ")}</dd></div>)}</dl>}
+    {models.length === 0 ? <p className="tiny">{t("modelNotConfigured")}</p> : <dl className="read-values">{models.map((model, index) => <div key={`${model.provider}\0${model.modeId ?? ""}\0${model.thinkingOptionId ?? ""}\0${index}`}><dt>{index === 0 ? t("preferredModel") : t("fallbackModel", index)}</dt><dd className="mono break">{[formatProviderModelLabel(model.provider), model.modeId, model.thinkingOptionId].filter(Boolean).join(" · ")}</dd></div>)}</dl>}
   </section>;
 }
 
@@ -392,7 +393,7 @@ function StageConfigurationMeta({ stage, roleLabel }: { stage: TaskStageDto; rol
   const t = useTranslator();
   const first = stage.modelCandidates[0];
   const modelText = first
-    ? [first.provider, first.modeId, first.thinkingOptionId].filter(Boolean).join(" · ")
+    ? [formatProviderModelLabel(first.provider), first.modeId, first.thinkingOptionId].filter(Boolean).join(" · ")
     : "";
   const extraModels = stage.modelCandidates.length > 1 ? ` (+${stage.modelCandidates.length - 1})` : "";
   const flags: string[] = [];

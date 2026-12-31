@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { readAppearancePalette, transformAppearanceHtml } from "../client/appearance-html.js";
+import { appearanceColor } from "../shared/appearance.js";
 
 const clientDir = path.resolve(import.meta.dirname, "../client");
 const publicDir = path.join(clientDir, "public");
@@ -79,12 +81,13 @@ describe("PWA manifest and icon assets", () => {
   });
 
   it("wires manifest, icons, safe-area viewport, theme-color, and safe status-bar metadata in client/index.html", () => {
-    const html = readFileSync(path.join(clientDir, "index.html"), "utf8");
+    const palette = readAppearancePalette();
+    const html = transformAppearanceHtml(readFileSync(path.join(clientDir, "index.html"), "utf8"), palette);
     expect(html).toContain('<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />');
     expect(html).toContain('<link rel="manifest" href="/manifest.webmanifest" />');
     expect(html).not.toMatch(/rel="manifest"[^>]*crossorigin="use-credentials"/);
     expect(html).toContain('<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />');
-    expect(html).toContain('<meta name="theme-color" content="#ffffff" />');
+    expect(html).toContain(`<meta name="theme-color" content="${appearanceColor(palette, "atelier", "light", "--canvas")}" />`);
     expect(html).toContain('<meta name="mobile-web-app-capable" content="yes" />');
     expect(html).toContain('<meta name="apple-mobile-web-app-capable" content="yes" />');
     expect(html).toContain('<meta name="apple-mobile-web-app-title" content="Folio" />');

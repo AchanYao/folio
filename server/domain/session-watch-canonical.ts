@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { canonicalJson } from "@shared/canonical-json.js";
 import {
   SESSION_WATCH_MIGRATION_STATUSES,
   type CreationWatchIntentDto,
@@ -91,24 +92,6 @@ export function normalizeIsoUtc(value: unknown, fieldName = "timestamp"): string
     throw httpError(400, "bad_field", "agent.session_watch_expires_invalid");
   }
   return new Date(ms).toISOString();
-}
-
-/** Deterministic canonical JSON (sorted object keys, no whitespace, arrays preserve order). */
-export function canonicalJson(value: unknown): string {
-  if (value === null || typeof value !== "object") {
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => canonicalJson(item)).join(",")}]`;
-  }
-  const record = value as Record<string, unknown>;
-  const keys = Object.keys(record).sort();
-  const pairs: string[] = [];
-  for (const key of keys) {
-    if (record[key] === undefined) continue;
-    pairs.push(`${JSON.stringify(key)}:${canonicalJson(record[key])}`);
-  }
-  return `{${pairs.join(",")}}`;
 }
 
 /** Normalizes a business base URL including pathname (no query/hash/credentials/trailing slash). */

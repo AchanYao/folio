@@ -37,4 +37,7 @@ export const shareMessages = messageCatalog({
   shareNoComments: ["还没有评论。", "No comments yet."],
   shareAutoAdvance: ["完成后自动进入下一步", "Advances automatically"],
   shareManualAdvance: ["需要人确认后才进入下一步", "Waits for a person"],
+  shareLandingTitle: ["只读分享链接", "Read-only share link"],
+  shareLandingBody: ["打开分享链接时需要带上完整的 #令牌。完整链接只在创建或复制时显示；任务负责人可在任务详情中重新创建分享链接。", "A share link must include its full #token. The full link is shown only when created or copied; a task owner can create a new link from the task detail page."],
+  shareLandingBack: ["返回台面", "Back to deck"],
 });

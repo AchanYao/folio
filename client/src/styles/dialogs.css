@@ -15,6 +15,50 @@
   box-shadow: 0 8px 24px hsl(var(--dialog-shadow));
 }
 .dialog-content.import-dialog { width: min(640px, calc(100vw - 24px)); }
+.appearance-trigger.ui-button { flex: none; min-height: 24px; padding: 0 8px; font-size: 12px; }
+.dialog-content.appearance-popover {
+  top: calc(var(--nav-h) + 8px);
+  right: 64px;
+  left: auto;
+  transform: none;
+  width: min(344px, calc(100vw - 16px));
+  padding: 12px;
+  border-radius: var(--tray-radius);
+}
+.horizon .dialog-content.appearance-popover { position: absolute; top: calc(100% + 8px); }
+@media (prefers-reduced-motion: no-preference) {
+  .dialog-content.appearance-popover[data-state="open"] { animation: appearance-in var(--motion-feedback) var(--motion-ease); }
+  @keyframes appearance-in { from { opacity: 0; transform: translateY(-4px); } }
+}
+.appearance-styles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.appearance-styles .ui-button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  text-align: start;
+  white-space: normal;
+  height: auto;
+  min-height: 68px;
+  gap: 4px;
+  padding: 8px;
+  background: hsl(var(--muted));
+}
+.appearance-styles .ui-button[aria-pressed="true"] { border-color: hsl(var(--primary)); background: hsl(var(--accent)); }
+.appearance-styles small { grid-column: 1 / -1; color: hsl(var(--muted-foreground)); font-size: 12px; }
+.appearance-swatch { display: flex; gap: 2px; }
+.appearance-swatch i { width: 10px; height: 10px; border: 1px solid hsl(var(--border)); border-radius: 3px; background: hsl(var(--canvas)); }
+.appearance-swatch i:nth-child(2) { background: hsl(var(--horizon)); }
+.appearance-swatch i:nth-child(3) { background: hsl(var(--primary)); }
+.appearance-modes.seg { display: flex; margin-top: 12px; }
+.appearance-modes button { flex: 1; white-space: normal; }
+.appearance-modes button[aria-pressed="true"] { color: hsl(var(--foreground)); background: hsl(var(--background)); }
+.appearance-done.ui-button { display: flex; margin: 4px 0 0 auto; }
+@media (max-width: 960px), (any-pointer: coarse) {
+  .appearance-trigger.ui-button { min-width: 44px; min-height: 44px; padding: 0; }
+  .appearance-trigger span { display: none; }
+  .dialog-content.appearance-popover { top: calc(max(44px, var(--nav-h)) + 8px); right: 8px; }
+  .appearance-modes button, .appearance-done.ui-button { min-height: 44px; }
+}
 .import-source { margin: 0; overflow-wrap: anywhere; }
 .import-dialog select,
 .import-dialog input { width: 100%; min-width: 0; }

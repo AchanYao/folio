@@ -1,4 +1,4 @@
-import { createPaseoApi, type ConnectionState, type PaseoClient } from "@getpaseo/client";
+import { createPaseoApi, type ConnectionState, type PaseoAgentTimelineHandle, type PaseoClient } from "@getpaseo/client";
 import { AgentProviderSwitchError, DaemonClient, type DaemonClientConfig } from "@getpaseo/client/internal/daemon-client";
 import { CreationSubscribeResponseSchema } from "@getpaseo/protocol/messages";
 import type { ModelCandidate, NormalizedAgent, RunStatus } from "@shared/dto/connection.js";
@@ -9,7 +9,7 @@ import {
   type CatalogProject, type ClosedTurnInspection, type CreateAgentOptions,
   type CreatedAgent, type CreationInspectResult, type CreationLedgerSnapshot, type CreationPhase,
   type FinalActivity, type FastCapability, type HistoryAgentRecord,
-  type MessageDeliveryCheck, type MessageDeliveryCheckOptions, type MessageDeliveryHostAnchor, type PaseoCatalog,
+  type MessageDeliveryCheck, type MessageDeliveryCheckOptions, type MessageDeliveryHostAnchor, type ParkedTurnHumanMessages, type PaseoCatalog,
   type PromptTurn, type ProviderSwitchCall, type SetWorkspaceLabelResult, type SetWorkspaceTitleResult,
   type SettledTurnIdentity, type SettledTurnUsageProof,
   type SwitchAgentModelOptions, type SwitchAgentProviderOptions,
@@ -25,6 +25,7 @@ import { daemonSupportsWorkspaceLabels, inspectDaemonWorkspaceLabels, setDaemonW
 import { inspectDaemonWorkspaceTitle, setDaemonWorkspaceTitle } from "./workspace-title.js";
 import { updateDaemonAgentLabels } from "./agent-labels.js";
 import { captureAgentHostAnchor, inspectAgentMessageDelivery } from "./message-delivery.js";
+import { readParkedTurnHumanMessages } from "./parked-turn-proof.js";
 import { mergePreservedAgentMetadata, normalizeAgent, type RawAgentProject, type RawAgentSnapshot } from "./normalize.js";
 import { conversationMessages, inspectClosedTurnTail, takeConversationExcerpt, type TimelineExcerptLimits } from "./history-excerpt.js";
 import { verifySettledTurnUsage } from "./settled-turn-usage.js";
@@ -52,6 +53,7 @@ export type DeskSession = FastSession & {
   listAgents(options?: { includeBackground?: true; includeArchived?: true }): Promise<NormalizedAgent[]>;
   listHistoryAgents(options: { includeArchived: boolean; includeBackground: boolean; maxPages: number }): Promise<HistoryAgentListing>;
   readAgentTimelineExcerpt(agentId: string, limits?: TimelineExcerptLimits): Promise<TimelineExcerpt>;
+  openAgentTimeline?(agentId: string): PaseoAgentTimelineHandle;
   readTimeoutDiagnosticTimeline?(agentId: string): Promise<TimeoutDiagnosticTimelineProjection | null>;
   archiveAgent(agentId: string): Promise<{ archivedAt: string }>;
   archiveWorkspace(workspaceId: string): Promise<{ workspaceId: string; archivedAt: string | null; error: string | null }>;
@@ -61,6 +63,7 @@ export type DeskSession = FastSession & {
   ): Promise<() => Promise<void>>;
   refreshAgent(agentId: string): Promise<NormalizedAgent | null>;
   openingPrompt(agentId: string, snapshot: NormalizedAgent): Promise<{ messageId: string | null } | null>;
+  parkedTurnHumanMessages?(agentId: string, snapshot: NormalizedAgent): Promise<ParkedTurnHumanMessages | null>;
   inspectClosedTurn(agentId: string, snapshot: NormalizedAgent): Promise<ClosedTurnInspection>;
   verifySettledTurnUsage(agentId: string, snapshot: NormalizedAgent, identity: SettledTurnIdentity): Promise<SettledTurnUsageProof>;
   matchPromptTurn(agentId: string, messageId: string, expected: PromptTurn): Promise<string | null>;
@@ -343,6 +346,7 @@ export class OfficialSession implements DeskSession {
   async archiveAgent(agentId: string) {
     return this.client.agents.ref(agentId).archive();
   }
+  openAgentTimeline(agentId: string): PaseoAgentTimelineHandle { return this.client.agents.ref(agentId).timeline; }
 
   async archiveWorkspace(workspaceId: string) {
     return this.client.workspaces.archive(workspaceId);
@@ -437,6 +441,7 @@ export class OfficialSession implements DeskSession {
   }
 
   inspectClosedTurn(agentId: string, snapshot: NormalizedAgent): Promise<ClosedTurnInspection> { return inspectClosedTurnTail(this.client.agents.ref(agentId).timeline, agentId, snapshot); }
+  parkedTurnHumanMessages(agentId: string, snapshot: NormalizedAgent): Promise<ParkedTurnHumanMessages | null> { return readParkedTurnHumanMessages(this.client, agentId, snapshot); }
   verifySettledTurnUsage(agentId: string, snapshot: NormalizedAgent, identity: SettledTurnIdentity): Promise<SettledTurnUsageProof> { return verifySettledTurnUsage(this.client.agents.ref(agentId).timeline, agentId, snapshot, identity); }
   readTimeoutDiagnosticTimeline(agentId: string): Promise<TimeoutDiagnosticTimelineProjection | null> { return readTimelineForTimeoutDiagnostic(this.client.agents.ref(agentId).timeline, agentId); }
 

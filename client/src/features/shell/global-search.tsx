@@ -8,6 +8,7 @@ import { useLanguage, useTranslator } from "@/lib/language";
 import { display, type DisplayText } from "@/lib/messages";
 import type { View } from "@/lib/page-route";
 import { detectPlatform, searchAriaKeyShortcuts, type ShortcutPlatform } from "@/lib/shortcuts";
+import { shellRoutes } from "./navigation";
 
 export type GlobalSearchController = {
   setSearchOpen: Dispatch<SetStateAction<boolean>>;
@@ -30,23 +31,24 @@ export type GlobalSearchController = {
   openSearchHit: (id: string, trigger?: HTMLElement | null) => void;
   showSearchOnBoard: () => void;
   handleEscape: () => boolean;
-  consumeFocusOpenSuppression: () => boolean;
   onSearchKey: (event: ReactKeyboardEvent<HTMLInputElement>) => void;
   composing: RefObject<boolean>;
+  searchModalOpen: boolean;
+  focusSeq: number;
+  selectAllOnFocus: boolean;
+  openSearch: (selectAll: boolean) => void;
+  closeSearch: () => void;
 };
 
 export function useGlobalSearch({
   signedIn,
   onExpired,
-  view,
-  taskId,
   query,
   setQuery,
   debouncedQuery,
   clearQuery,
   searchRef,
   openSearchHit,
-  showOnBoard,
   showSearchOnBoard,
 }: {
   signedIn: boolean;
@@ -69,10 +71,12 @@ export function useGlobalSearch({
   const [searchFor, setSearchFor] = useState("");
   const [searchReload, setSearchReload] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [focusSeq, setFocusSeq] = useState(0);
+  const [selectAllOnFocus, setSelectAllOnFocus] = useState(false);
   const [searchIndex, setSearchIndex] = useState(0);
   const searchSeq = useRef(0);
   const composing = useRef(false);
-  const suppressFocusOpenRef = useRef(false);
 
   useEffect(() => {
     setSearchIndex(0);
@@ -81,8 +85,7 @@ export function useGlobalSearch({
   useEffect(() => {
     if (!signedIn) return;
     const q = debouncedQuery.trim();
-    const globalSearch = view !== "board" || taskId !== null;
-    if (!q || !globalSearch) {
+    if (!q) {
       setSearchHits([]);
       setSearchTotal(0);
       setSearchFor("");
@@ -118,64 +121,56 @@ export function useGlobalSearch({
     return () => {
       stop = true;
     };
-  }, [signedIn, onExpired, debouncedQuery, view, taskId, searchReload]);
-
-  useEffect(() => {
-    if (!searchOpen) return;
-    const onPointer = (event: PointerEvent) => {
-      const wrap = searchRef.current?.closest(".search-wrap");
-      if (wrap && event.target instanceof Node && wrap.contains(event.target)) return;
-      setSearchOpen(false);
-    };
-    window.addEventListener("pointerdown", onPointer);
-    return () => window.removeEventListener("pointerdown", onPointer);
-  }, [searchOpen, searchRef]);
+  }, [signedIn, onExpired, debouncedQuery, searchReload]);
 
   const searchQuery = query.trim();
   const searchReady = searchPhase === "ready" && searchFor.length > 0 && searchFor === searchQuery && searchFor === debouncedQuery.trim();
   const searchShown = searchReady ? searchHits.slice(0, 8) : [];
-  const searchPanel = searchOpen && query.trim().length > 0 && (view !== "board" || taskId !== null);
+  const searchPanel = searchOpen && modalOpen && query.trim().length > 0;
   const searchActive = Math.min(searchIndex, Math.max(searchShown.length - 1, 0));
 
-  const searchPanelRef = useRef(searchPanel);
-  searchPanelRef.current = searchPanel;
+  const modalOpenRef = useRef(modalOpen);
+  modalOpenRef.current = modalOpen;
+  const searchOpenRef = useRef(searchOpen);
+  searchOpenRef.current = searchOpen;
   const queryRef = useRef(query);
   queryRef.current = query;
   const clearQueryRef = useRef(clearQuery);
   clearQueryRef.current = clearQuery;
 
-  const consumeFocusOpenSuppression = useCallback((): boolean => {
-    if (!suppressFocusOpenRef.current) return false;
-    suppressFocusOpenRef.current = false;
-    return true;
+  const openSearch = useCallback((selectAll: boolean) => {
+    setModalOpen(true);
+    setSearchOpen(true);
+    setSelectAllOnFocus(selectAll);
+    setFocusSeq((value) => value + 1);
+  }, []);
+
+  const closeSearch = useCallback(() => {
+    setModalOpen(false);
+    setSearchOpen(false);
   }, []);
 
   const handleEscape = useCallback((): boolean => {
-    if (composing.current) return false;
-    const input = searchRef.current;
-    const wrap = input?.closest(".search-wrap") ?? null;
-    const active = document.activeElement;
-    const focusInWrap = Boolean(wrap && active instanceof Node && wrap.contains(active));
-    if (searchPanelRef.current) {
+    if (!modalOpenRef.current || composing.current) return false;
+    if (searchOpenRef.current && queryRef.current.trim().length > 0) {
+      // Step 1: dismiss the result list while keeping the typed query.
       setSearchOpen(false);
-      if (focusInWrap && active !== input) {
-        suppressFocusOpenRef.current = true;
-        input?.focus();
-      }
+      setSelectAllOnFocus(false);
+      setFocusSeq((value) => value + 1);
       return true;
     }
-    if (!focusInWrap) return false;
-    if (queryRef.current) {
+    if (queryRef.current.trim().length > 0) {
+      // Step 2: clear the query without closing the modal.
       clearQueryRef.current();
-      if (active !== input) {
-        suppressFocusOpenRef.current = true;
-        input?.focus();
-      }
+      setSearchOpen(false);
+      setSelectAllOnFocus(false);
+      setFocusSeq((value) => value + 1);
       return true;
     }
-    if (active instanceof HTMLElement) active.blur();
+    // Step 3: close the modal.
+    closeSearch();
     return true;
-  }, [searchRef]);
+  }, [closeSearch]);
 
   function onSearchKey(event: ReactKeyboardEvent<HTMLInputElement>) {
     if (event.nativeEvent.isComposing || composing.current || event.keyCode === 229) return;
@@ -201,14 +196,16 @@ export function useGlobalSearch({
     }
     if (event.key === "Enter") {
       event.preventDefault();
-      if (!searchPanel) {
-        if (searchQuery) showOnBoard();
-        return;
-      }
+      if (!searchPanel) return;
       if (!searchReady) return;
       const task = searchShown[searchActive];
-      if (task) openSearchHit(task.id, event.currentTarget);
-      else showSearchOnBoard();
+      if (task) {
+        closeSearch();
+        openSearchHit(task.id, event.currentTarget);
+      } else {
+        closeSearch();
+        showSearchOnBoard();
+      }
     }
   }
 
@@ -233,9 +230,13 @@ export function useGlobalSearch({
     openSearchHit,
     showSearchOnBoard,
     handleEscape,
-    consumeFocusOpenSuppression,
     onSearchKey,
     composing,
+    searchModalOpen: modalOpen,
+    focusSeq,
+    selectAllOnFocus,
+    openSearch,
+    closeSearch,
   };
 }
 
@@ -243,87 +244,168 @@ export function GlobalSearch({
   search,
   platform,
   singleKeyEnabled = true,
+  onNavigate,
 }: {
   search: GlobalSearchController;
   platform?: ShortcutPlatform;
   singleKeyEnabled?: boolean;
+  onNavigate: (view: View) => void;
 }) {
   const language = useLanguage();
   const t = useTranslator();
+  const { searchModalOpen, handleEscape } = search;
   const active = search.searchShown[search.searchActive];
   const resolvedPlatform = platform ?? detectPlatform();
+  const previousFocus = useRef<HTMLElement | null>(null);
+  const opened = useRef(false);
+  const modalRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (search.searchModalOpen) {
+      if (!opened.current) {
+        opened.current = true;
+        previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      }
+      const input = search.searchRef.current;
+      input?.focus();
+      if (search.selectAllOnFocus && input && input.value.length > 0) input.select();
+      return;
+    }
+    if (!opened.current) return;
+    opened.current = false;
+    const target = previousFocus.current;
+    previousFocus.current = null;
+    if (target?.isConnected) target.focus();
+  }, [search.searchModalOpen, search.focusSeq, search.selectAllOnFocus, search.searchRef]);
+
+  useEffect(() => {
+    if (!searchModalOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        handleEscape();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const modal = modalRef.current;
+      if (!modal) return;
+      const focusable = [...modal.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      )].filter((element) => !element.hasAttribute("hidden") && element.getAttribute("aria-hidden") !== "true");
+      if (focusable.length === 0) return;
+      const first = focusable[0]!;
+      const last = focusable[focusable.length - 1]!;
+      const current = document.activeElement;
+      if (event.shiftKey) {
+        if (current === first || !(current instanceof Node) || !modal.contains(current)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (current === last || !(current instanceof Node) || !modal.contains(current)) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [searchModalOpen, handleEscape]);
+
+  if (!search.searchModalOpen) return null;
+  const needle = search.searchQuery.toLocaleLowerCase();
+  const routes = shellRoutes
+    .map((route) => ({ view: route.view, label: t(route.labelKey) }))
+    .filter((route) => !needle || route.label.toLocaleLowerCase().includes(needle));
+  const errorForQuery = search.searchPhase === "error" && search.searchQuery === search.debouncedQuery.trim();
+
   return (
-    <div
-      className="search-wrap"
-      onBlurCapture={(event) => {
-        const next = event.relatedTarget;
-        if (next instanceof Node && event.currentTarget.contains(next)) return;
-        search.setSearchOpen(false);
-      }}
-    >
-      <div className="search-field">
-        <Search className="search-icon" size={14} aria-hidden="true" />
-        <input
-          ref={search.searchRef}
-          className="search"
-          role="combobox"
-          aria-label={t("searchTasks")}
-          aria-keyshortcuts={searchAriaKeyShortcuts(resolvedPlatform)}
-          aria-expanded={search.searchPanel}
-          aria-controls="global-search-results"
-          aria-autocomplete="list"
-          aria-activedescendant={search.searchPanel && active ? `search-opt-${active.id}` : undefined}
-          placeholder={t("searchPlaceholder")}
-          autoComplete="off"
-          value={search.query}
-          onChange={(event) => { search.setQuery(event.target.value); search.setSearchOpen(true); }}
-          onFocus={() => {
-            if (search.consumeFocusOpenSuppression()) return;
-            search.setSearchOpen(true);
-          }}
-          onCompositionStart={() => { search.composing.current = true; }}
-          onCompositionEnd={() => { requestAnimationFrame(() => { search.composing.current = false; }); }}
-          onKeyDown={search.onSearchKey}
-        />
-        {search.query ? (
-          <button type="button" className="search-clear" aria-label={t("clearSearch")} onClick={() => { search.clearQuery(); search.searchRef.current?.focus(); }}>
-            <X size={14} aria-hidden="true" />
-          </button>
-        ) : singleKeyEnabled ? <kbd className="search-kbd">/</kbd> : null}
-      </div>
-      {search.searchPanel ? (
-        <div id="global-search-results" role="listbox" aria-label={t("searchResults")} className="search-panel" onMouseDown={(event) => event.preventDefault()}>
-          <p className="visually-hidden" aria-live="polite">{search.searchReady ? t("matches", search.searchTotal) : t("searching")}</p>
-          {search.searchPhase === "error" && search.searchQuery === search.debouncedQuery.trim() ? <p className="search-status">{search.searchError ? display(search.searchError, language) : t("searchFailed")} <button type="button" className="linkish" onClick={() => search.setSearchReload((value) => value + 1)}>{t("retry")}</button></p> : null}
-          {!search.searchReady && !(search.searchPhase === "error" && search.searchQuery === search.debouncedQuery.trim()) ? <p className="search-status">{t("searchingStatus")}</p> : null}
-          {search.searchReady && search.searchHits.length === 0 ? (
-            <div className="search-status">
-              <p>{t("noMatchingTasks")}</p>
-              <button type="button" className="linkish" onClick={search.clearQuery}>{t("clearSearch")}</button>
-            </div>
-          ) : null}
-          {search.searchShown.map((task, index) => (
-            <button
-              key={task.id}
-              id={`search-opt-${task.id}`}
-              type="button"
-              role="option"
-              aria-selected={index === search.searchActive}
-              className="search-option"
-              data-active={index === search.searchActive}
-              onMouseEnter={() => search.setSearchIndex(index)}
-              onClick={() => search.openSearchHit(task.id, search.searchRef.current)}
-            >
-              <span className="row-title">{task.title}</span>
-              <span className="search-option-meta tiny">
-                <span className="search-option-project">{task.projectName}</span>
-                <span className="search-option-id mono">{task.id}</span>
-              </span>
+    <div className="cmd-layer">
+      <div className="overlay-backdrop" onClick={search.closeSearch} />
+      <div ref={modalRef} className="cmd-modal" role="dialog" aria-modal="true" aria-label={t("searchModal")}>
+        <div className="cmd-head search-wrap">
+          <div className="search-field">
+            <Search className="search-icon" size={14} aria-hidden="true" />
+            <input
+              ref={search.searchRef}
+              className="search"
+              role="combobox"
+              aria-label={t("searchTasks")}
+              aria-keyshortcuts={searchAriaKeyShortcuts(resolvedPlatform)}
+              aria-expanded={search.searchPanel}
+              aria-controls="global-search-results"
+              aria-autocomplete="list"
+              aria-activedescendant={search.searchPanel && active ? `search-opt-${active.id}` : undefined}
+              placeholder={t("searchPlaceholder")}
+              autoComplete="off"
+              value={search.query}
+              onChange={(event) => { search.setQuery(event.target.value); search.setSearchOpen(true); }}
+              onCompositionStart={() => { search.composing.current = true; }}
+              onCompositionEnd={() => { requestAnimationFrame(() => { search.composing.current = false; }); }}
+              onKeyDown={search.onSearchKey}
+            />
+            {search.query ? (
+              <button type="button" className="search-clear" aria-label={t("clearSearch")} onClick={() => { search.clearQuery(); search.searchRef.current?.focus(); }}>
+                <X size={14} aria-hidden="true" />
+              </button>
+            ) : singleKeyEnabled ? <kbd className="search-kbd">/</kbd> : null}
+            <button type="button" className="cmd-close" aria-label={t("closeSearch")} onClick={search.closeSearch}>
+              <X size={14} aria-hidden="true" />
             </button>
-          ))}
-          <button type="button" className="search-foot" onClick={search.showSearchOnBoard}>{t("viewOnTaskBoard", search.searchReady ? t("boardSearchResultCount", search.searchTotal) : "")}</button>
+          </div>
         </div>
-      ) : null}
+        {search.searchPanel ? (
+          <div id="global-search-results" role="listbox" aria-label={t("searchResults")} className="search-panel" onMouseDown={(event) => event.preventDefault()}>
+            <p className="visually-hidden" aria-live="polite">{search.searchReady ? t("matches", search.searchTotal) : t("searching")}</p>
+            {errorForQuery ? <p className="search-status">{search.searchError ? display(search.searchError, language) : t("searchFailed")} <button type="button" className="linkish" onClick={() => search.setSearchReload((value) => value + 1)}>{t("retry")}</button></p> : null}
+            {!search.searchReady && !errorForQuery ? <p className="search-status">{t("searchingStatus")}</p> : null}
+            {search.searchReady && search.searchHits.length === 0 ? (
+              <div className="search-status">
+                <p>{t("noMatchingTasks")}</p>
+                <button type="button" className="linkish" onClick={search.clearQuery}>{t("clearSearch")}</button>
+              </div>
+            ) : null}
+            {search.searchShown.map((task, index) => (
+              <button
+                key={task.id}
+                id={`search-opt-${task.id}`}
+                type="button"
+                role="option"
+                aria-selected={index === search.searchActive}
+                className="search-option"
+                data-active={index === search.searchActive}
+                onMouseEnter={() => search.setSearchIndex(index)}
+                onClick={() => { search.closeSearch(); search.openSearchHit(task.id, search.searchRef.current); }}
+              >
+                <span className="row-title">{task.title}</span>
+                <span className="search-option-meta tiny">
+                  <span className="search-option-project">{task.projectName}</span>
+                  <span className="search-option-id mono">{task.id}</span>
+                </span>
+              </button>
+            ))}
+            <button type="button" className="search-foot" onClick={() => { search.closeSearch(); search.showSearchOnBoard(); }}>{t("viewOnTaskBoard", search.searchReady ? t("boardSearchResultCount", search.searchTotal) : "")}</button>
+          </div>
+        ) : null}
+        {routes.length > 0 ? (
+          <div className="cmd-routes">
+            <div className="pop-section-label">{t("goToRoutes")}</div>
+            <div className="cmd-route-grid">
+              {routes.map((route) => (
+                <button
+                  key={route.view}
+                  type="button"
+                  className="cmd-route"
+                  aria-label={route.label}
+                  onClick={() => { search.closeSearch(); onNavigate(route.view); }}
+                >
+                  <span className="truncate">{route.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+      </div>
     </div>
   );
 }

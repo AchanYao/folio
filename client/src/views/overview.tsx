@@ -3,12 +3,12 @@ import { useLanguage, useTranslator } from "@/lib/language";
 import { notify, usePending } from "@/components/ui/feedback";
 import { Fragment, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { ChevronRight } from "lucide-react";
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { InboxItemDto } from "@shared/dto/inbox";
-import type { ProjectDto } from "@shared/dto/task";
+import type { ProjectDto, TaskDto } from "@shared/dto/task";
 import type { WorkflowTemplateDto } from "@shared/dto/workflow";
 import { TASK_STATUSES } from "@shared/vocab";
-import { buildFleetForest, flattenFleetForest, isCriticalFleetAttention } from "@shared/fleet-tree";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
@@ -21,6 +21,9 @@ import { resolveProjectExecutionMode } from "@/lib/dispatch-settings";
 import { enableNotifications, notificationPermission, notificationsEnabled, type NotificationPermissionState } from "@/lib/notifications";
 import { sortInbox, type InboxSort } from "@/lib/inbox-session";
 import { ProjectEditor } from "@/features/overview/project-editor";
+import { DeckEntry } from "@/features/overview/deck-entry";
+import { ScheduleDigest } from "@/features/overview/schedule-digest";
+import { projectDriverState } from "@/features/overview/deck-capabilities";
 
 const inboxSorts = { priority: "inboxPriority", waiting: "inboxLongestWait", impact: "inboxMostBlocked" } as const;
 type InboxListEntry = { item: InboxItemDto; handled: boolean; departed: boolean };
@@ -33,6 +36,13 @@ type InboxListView = {
   onRefresh: () => void;
 };
 
+function statusDot(status: TaskDto["status"]): "primary" | "warning" | "danger" | "neutral" {
+  if (status === "in_progress") return "primary";
+  if (status === "awaiting_review") return "warning";
+  if (status === "blocked") return "danger";
+  return "neutral";
+}
+
 export function Overview({
   projects,
   templates,
@@ -40,17 +50,20 @@ export function Overview({
   dispatchEnabled = true,
   onEditingChange,
   inbox,
+  activeTasks = [],
   connections,
   onboarding,
   onOpenTask,
   onOpenProject,
-  onOpenStatus,
-  onOpenAgents,
   onOpenScheduling,
+  onOpenSchedules,
   onOpenDispatchSettings,
+  onOpenTasks,
+  onOpenCreateTask,
   onNewProject,
   onProjectDeleted,
   onChanged,
+  revision = 0,
   inboxView = null,
   onOpenInbox,
 }: {
@@ -60,17 +73,22 @@ export function Overview({
   dispatchEnabled?: boolean;
   onEditingChange?: (editing: boolean) => void;
   inbox: InboxItemDto[];
+  activeTasks?: TaskDto[];
   connections: ConnectionDto[];
   onboarding?: { connected: boolean; onConnect: () => void; onOpen: (taskId: string) => void; onSkip: () => void };
   onOpenTask: (id: string) => void;
   onOpenProject: (id: string) => void;
-  onOpenStatus: (status: string) => void;
-  onOpenAgents: () => void;
+  onOpenStatus?: (status: string) => void;
+  onOpenAgents?: () => void;
   onOpenScheduling: () => void;
+  onOpenSchedules?: () => void;
   onOpenDispatchSettings?: () => void;
+  onOpenTasks?: () => void;
+  onOpenCreateTask?: (projectId?: string) => void;
   onNewProject: () => void;
   onProjectDeleted?: (id: string) => void;
   onChanged: () => void;
+  revision?: number;
   inboxView?: InboxListView | null;
   onOpenInbox?: (taskId: string, ordered: InboxItemDto[]) => void;
 }) {
@@ -130,9 +148,6 @@ export function Overview({
   const names = new Map(templates.map((item) => [item.id, item.name]));
   const activeProjects = projects.filter((project) => !project.archivedAt);
   const archivedProjects = projects.filter((project) => Boolean(project.archivedAt));
-  const inProgress = projects.reduce((sum, project) => sum + project.counts.in_progress, 0);
-  const awaiting = projects.reduce((sum, project) => sum + project.counts.awaiting_review, 0);
-  const liveHosts = connections.filter((item) => item.freshness === "live").length;
   async function setProjectArchived(target: ProjectDto, archived: boolean) {
     if (archivingIdRef.current !== null) return;
     archivingIdRef.current = target.id;
@@ -165,6 +180,8 @@ export function Overview({
   const visibleCount = inboxView ? inboxView.entries.length : inbox.length;
   const now = Date.now();
   const notifyOffered = inbox.some((item) => item.reason === "stage_timeout" && item.timeout?.mode === "inbox_and_notify");
+  const activeList = activeTasks.filter((task) => task.status !== "done" && task.status !== "closed");
+  const projectNames = new Map(projects.map((project) => [project.id, project]));
   async function askForNotifications() {
     if (notifyBusy) return;
     setNotifyBusy(true);
@@ -175,226 +192,242 @@ export function Overview({
       setNotifyBusy(false);
     }
   }
+  function openEntryItem(taskId: string) {
+    if (inboxView) inboxView.onSelect(taskId);
+    else if (onOpenInbox) onOpenInbox(taskId, sortedInbox);
+    else onOpenTask(taskId);
+  }
   return (
-    <div className="stack page-wrap">
-      {onboarding ? (
-        <OnboardingBanner
-          connected={onboarding.connected}
-          pending={setupTask.pending}
-          starting={setupSource === "guide"}
-          onConnect={onboarding.onConnect}
-          onStart={() => void createSetupTask("guide")}
-          onSkip={onboarding.onSkip}
-        />
-      ) : null}
-      <section className="panel" id="overview-inbox" aria-labelledby="overview-inbox-heading">
-        <header className="inbox-head">
-          <div>
-            <p className="console-label">{t("workOverview")}</p>
-            <div className="chips"><h2 id="overview-inbox-heading" tabIndex={-1}>{t("needsYourAttention")}</h2><span className="chip">{t("items", visibleCount)}</span></div>
+    <div className="deck-root page-wrap">
+      <div className="deck-wrap">
+        {onboarding ? (
+          <OnboardingBanner
+            connected={onboarding.connected}
+            pending={setupTask.pending}
+            starting={setupSource === "guide"}
+            onConnect={onboarding.onConnect}
+            onStart={() => void createSetupTask("guide")}
+            onSkip={onboarding.onSkip}
+          />
+        ) : null}
+        <section className="band" id="overview-inbox" aria-labelledby="overview-inbox-heading">
+          <div className="band-head">
+            <div className="band-title-group">
+              <h2 id="overview-inbox-heading" tabIndex={-1}>{t("pendingDecisionsQueue")}</h2>
+              <span className="meta">{visibleCount}</span>
+            </div>
+            <div className="band-tools">
+              {notifyOffered && notifyEnabled && permission === "granted" ? <span className="tiny">{t("notificationsEnabled")}</span> : notifyOffered && permission !== "unsupported" ? (
+                <Button type="button" variant="outline" size="sm" disabled={notifyBusy || permission === "denied"}
+                  title={t("notificationsHelp")} onClick={() => void askForNotifications()}>
+                  {permission === "denied" ? t("notificationsBlocked") : t("notificationsEnable")}
+                </Button>
+              ) : null}
+              {(inboxView ? inboxView.entries.length > 0 : inbox.length > 0) ? (
+                <div className="seg" role="group" aria-label={t("inboxSort")}>
+                  {(Object.keys(inboxSorts) as InboxSort[]).map((value) => (
+                    <button key={value} type="button" aria-pressed={sort === value} onClick={() => { setSort(value); inboxView?.onSort(value); }}>{t(inboxSorts[value])}</button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
           </div>
-          {(inboxView ? inboxView.entries.length > 0 : inbox.length > 0) ? (
-            <div className="seg" role="group" aria-label={t("inboxSort")}>
-              {(Object.keys(inboxSorts) as InboxSort[]).map((value) => (
-                <button key={value} type="button" aria-pressed={sort === value} onClick={() => { setSort(value); inboxView?.onSort(value); }}>{t(inboxSorts[value])}</button>
-              ))}
+          {inboxView && inboxView.pendingCount > 0 ? (
+            <div className="inbox-pending" role="status">
+              <span>{t("inboxPendingNew", inboxView.pendingCount)}</span>
+              <Button type="button" size="sm" variant="outline" onClick={inboxView.onRefresh}>{t("inboxRefreshList")}</Button>
             </div>
           ) : null}
-          {notifyOffered && notifyEnabled && permission === "granted" ? <span className="tiny">{t("notificationsEnabled")}</span> : notifyOffered && permission !== "unsupported" ? (
-            <Button type="button" variant="outline" size="sm" disabled={notifyBusy || permission === "denied"}
-              title={t("notificationsHelp")} onClick={() => void askForNotifications()}>
-              {permission === "denied" ? t("notificationsBlocked") : t("notificationsEnable")}
-            </Button>
-          ) : null}
-        </header>
-        {inboxView && inboxView.pendingCount > 0 ? (
-          <div className="inbox-pending" role="status">
-            <span>{t("inboxPendingNew", inboxView.pendingCount)}</span>
-            <Button type="button" size="sm" variant="outline" onClick={inboxView.onRefresh}>{t("inboxRefreshList")}</Button>
+          {entries.length === 0 ? (
+            <div className="empty">
+              <h2>{t("nothingNeedsYourDecisionRight")}</h2>
+            </div>
+          ) : (
+            <div className="attention-tray">
+              {entries.map((entry) => {
+                const danger = entry.item.reason === "permission";
+                const selected = inboxView?.selectedId === entry.item.taskId;
+                return (
+                  <article
+                    key={entry.item.taskId}
+                    className={`attention-card ${danger ? "danger" : ""}`}
+                    data-tone={danger ? "danger" : "warning"}
+                    data-active={selected ? "true" : undefined}
+                  >
+                    <InboxRow
+                      item={entry.item}
+                      now={now}
+                      handled={entry.handled}
+                      departed={entry.departed}
+                      selected={selected}
+                      onOpenTask={openEntryItem}
+                    />
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+        <section className="band" aria-labelledby="band-active-h">
+          <div className="band-head">
+            <div className="band-title-group">
+              <h2 id="band-active-h">{t("activeStream")}</h2>
+              <span className="meta">{activeList.length}</span>
+            </div>
+            {onOpenTasks ? <Button type="button" size="sm" variant="ghost" onClick={onOpenTasks}>{t("allTasksBoard")}</Button> : null}
           </div>
-        ) : null}
-        {entries.length === 0 ? (
-          <div className="empty">
-            <h2>{t("nothingNeedsYourDecisionRight")}</h2>
+          {activeList.length === 0 ? (
+            <p className="empty deck-empty">{t("noActiveTasks")}</p>
+          ) : (
+            <div className="stream-list">
+              {activeList.map((task) => {
+                const driver = projectDriverState(projectNames.get(task.projectId), connections, templates).driver;
+                const stage = task.currentStageName?.trim();
+                const position = task.currentStagePosition;
+                const total = task.stageCount ?? 0;
+                return (
+                  <button key={task.id} type="button" className="stream-row" data-task-id={task.id} onClick={() => onOpenTask(task.id)}>
+                    <span className="stream-main">
+                      <span className="stream-title-row">
+                        <i className={`dot ${statusDot(task.status)}`} aria-hidden="true" />
+                        <span className="stream-title">{task.title}</span>
+                      </span>
+                      <span className="stage-wire">
+                        <span className="wire-node active">{stage ? (position && total ? t("stageProgress", stage, position, total) : stage) : t("noActiveStage")}</span>
+                        <span className="meta">{task.projectName}</span>
+                      </span>
+                    </span>
+                    <span className="stream-right">
+                      {driver ? <Badge tone={driver === "paseo" ? "primary" : "neutral"}>{t(driver === "paseo" ? "driverPaseoStream" : "driverWebhookCallback")}</Badge> : null}
+                      <span className="meta">{task.currentAgent?.hostName ? `${task.currentAgent.hostName} · ` : ""}{formatWhen(task.updatedAt, language)}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
+        <section className="band" id="overview-projects" aria-labelledby="overview-projects-heading">
+          <div className="band-head">
+            <div className="band-title-group">
+              <h2 id="overview-projects-heading" tabIndex={-1}>{t("recentProjects")}</h2>
+              <span className="meta">{activeProjects.length}</span>
+            </div>
+            <div className="pool-tools">
+              <Button type="button" size="sm" variant="outline" onClick={onNewProject}>{t("newProject")}</Button>
+              <Button type="button" size="sm" variant="outline" disabled={setupTask.pending} onClick={() => void createSetupTask("panel")}>
+                {setupSource === "panel" ? t("creatingSetupTask") : t("createSetupTask")}
+              </Button>
+            </div>
           </div>
-        ) : (
-          <div className="inbox-list">
-            {entries.map((entry) => (
-              <InboxRow
-                key={entry.item.taskId}
-                item={entry.item}
-                now={now}
-                handled={entry.handled}
-                departed={entry.departed}
-                selected={inboxView?.selectedId === entry.item.taskId}
-                onOpenTask={inboxView ? inboxView.onSelect : (id) => (onOpenInbox ? onOpenInbox(id, sortedInbox) : onOpenTask(id))}
-              />
-            ))}
-          </div>
-        )}
-      </section>
-      <div className="metric-row" role="group" aria-label={t("workSummary")}>
-        <button type="button" className="metric" data-hot={inbox.length > 0 ? "true" : undefined} onClick={() => document.getElementById("overview-inbox-heading")?.focus()}>
-          <span className="metric-value">{inbox.length}</span>
-          <span className="metric-label">{t("needsAttention")}</span>
-        </button>
-        <button type="button" className="metric" onClick={() => onOpenStatus("in_progress")}>
-          <span className="metric-value">{inProgress}</span>
-          <span className="metric-label">{t("inProgress")}</span>
-        </button>
-        <button type="button" className="metric" onClick={() => onOpenStatus("awaiting_review")}>
-          <span className="metric-value">{awaiting}</span>
-          <span className="metric-label">{t("awaitingAcceptance")}</span>
-        </button>
-        <button type="button" className="metric" onClick={onOpenAgents}>
-          <span className="metric-value">{liveHosts}</span>
-          <span className="metric-label">{connections.length > 0 ? t("hostsOnline", connections.length) : t("hostsOnlineLabel")}</span>
-        </button>
-      </div>
-      <section className="panel" id="overview-projects">
-        <div className="pool-head">
-          <h3 id="overview-projects-heading" tabIndex={-1}>{t("project")}</h3>
-          <div className="pool-tools">
-            <Button type="button" size="sm" variant="outline" onClick={onNewProject}>{t("newProject")}</Button>
-            <Button type="button" size="sm" variant="outline" disabled={setupTask.pending} onClick={() => void createSetupTask("panel")}>
-              {setupSource === "panel" ? t("creatingSetupTask") : t("createSetupTask")}
-            </Button>
-          </div>
-        </div>
-        {projects.length === 0 ? (
-          <div className="empty">
-            <h2>{t("noProjectsYet")}</h2>
-            <p>{t("createAProjectFirstDefine")}</p>
-          </div>
-        ) : (
-          <>
-            {activeProjects.length === 0 ? (
-              <p className="tiny">{t("noActiveProjectsHint")}</p>
-            ) : (
-              <div className="table-wrap">
-                <table className="project-table">
-                  <thead>
-                    <tr>
-                      <th>{t("project")}</th>
-                      <th>{t("defaultExecutionMode")}</th>
-                      <th>{t("inProgress")}</th>
-                      <th>{t("awaitingAcceptance")}</th>
-                      <th>{t("actions")}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {activeProjects.map((project) => {
-                      const mode = resolveProjectExecutionMode(project, dispatchEnabled);
-                      const templateName = project.defaultTemplateId
-                        ? names.get(project.defaultTemplateId) ?? (templatesLoaded ? t("templateWasDeleted") : t("templateNotLoaded"))
-                        : null;
-                      return (
-                      <tr key={project.id}>
-                        <td>
-                          <div className="chips">
-                            <button type="button" onClick={() => onOpenProject(project.id)}>{project.name}</button>
-                            {project.isDefault ? <span className="chip">{t("defaultProjectBadge")}</span> : null}
-                          </div>
-                          <div className="tiny">{project.summary || t("noSummary")}</div>
-                        </td>
-                        <td><span className="project-cell-label">{t("executionMode")} </span>{templateName ?? (mode.kind === "dispatch" ? t("executionModeAutoDispatch") : mode.kind === "direct" ? (mode.model ? t("executionModeDirectWithModel", mode.model) : t("executionModeDirect")) : t("notSet"))}</td>
-                        <td><span className="project-cell-label">{t("inProgress")} </span>{project.counts.in_progress}</td>
-                        <td><span className="project-cell-label">{t("awaitingAcceptance")} </span>{project.counts.awaiting_review}</td>
-                        <td className="row-actions">
-                          <div className="detail-actions">
-                            <Button type="button" size="sm" variant="outline" disabled={archivingId === project.id} onClick={() => setEditingId(project.id)}>{t("edit")}</Button>
-                            {project.isDefault ? null : (
-                              <Button type="button" size="sm" variant="ghost" disabled={archivingId !== null} onClick={() => { void setProjectArchived(project, true); }}>
-                                {archivingId === project.id ? t("archiving") : t("archive")}
-                              </Button>
-                            )}
-                          </div>
-                        </td>
+          {projects.length === 0 ? (
+            <div className="empty">
+              <h2>{t("noProjectsYet")}</h2>
+              <p>{t("createAProjectFirstDefine")}</p>
+            </div>
+          ) : (
+            <>
+              {activeProjects.length === 0 ? (
+                <p className="tiny">{t("noActiveProjectsHint")}</p>
+              ) : (
+                <div className="table-wrap deck-table-wrap">
+                  <table className="project-table proj-table">
+                    <thead>
+                      <tr>
+                        <th>{t("project")}</th>
+                        <th>{t("defaultExecutionMode")}</th>
+                        <th className="num">{t("inProgress")}</th>
+                        <th className="num">{t("awaitingAcceptance")}</th>
+                        <th className="num">{t("actions")}</th>
                       </tr>
+                    </thead>
+                    <tbody>
+                      {activeProjects.map((project) => {
+                        const mode = resolveProjectExecutionMode(project, dispatchEnabled);
+                        const templateName = project.defaultTemplateId
+                          ? names.get(project.defaultTemplateId) ?? (templatesLoaded ? t("templateWasDeleted") : t("templateNotLoaded"))
+                          : null;
+                        const driver = projectDriverState(project, connections, templates).driver;
+                        return (
+                          <tr key={project.id}>
+                            <td>
+                              <div className="chips">
+                                <button type="button" className="proj-link" onClick={() => onOpenProject(project.id)}>{project.name}</button>
+                                {project.isDefault ? <span className="chip">{t("defaultProjectBadge")}</span> : null}
+                                {driver ? <Badge tone={driver === "paseo" ? "primary" : "neutral"}>{t(driver === "paseo" ? "driverPaseo" : "driverWebhook")}</Badge> : null}
+                              </div>
+                              <div className="tiny">{project.summary || t("noSummary")}</div>
+                            </td>
+                            <td><span className="project-cell-label">{t("executionMode")} </span>{templateName ?? (mode.kind === "dispatch" ? t("executionModeAutoDispatch") : mode.kind === "direct" ? (mode.model ? t("executionModeDirectWithModel", mode.model) : t("executionModeDirect")) : t("notSet"))}</td>
+                            <td className="num"><span className="project-cell-label">{t("inProgress")} </span>{project.counts.in_progress}</td>
+                            <td className="num"><span className="project-cell-label">{t("awaitingAcceptance")} </span>{project.counts.awaiting_review}</td>
+                            <td className="num row-actions">
+                              <div className="detail-actions">
+                                <Button type="button" size="sm" variant="outline" disabled={archivingId === project.id} onClick={() => setEditingId(project.id)}>{t("edit")}</Button>
+                                {project.isDefault ? null : (
+                                  <Button type="button" size="sm" variant="ghost" disabled={archivingId !== null} onClick={() => { void setProjectArchived(project, true); }}>
+                                    {archivingId === project.id ? t("archiving") : t("archive")}
+                                  </Button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              {archivedProjects.length > 0 ? (
+                <Disclosure
+                  className="archived-projects-disclosure"
+                  open={archivedOpen}
+                  onOpenChange={setArchivedOpen}
+                  summary={t("archivedProjectsDisclosure", archivedProjects.length)}
+                  meta={archivedOpen ? t("archivedProjectsOpenMeta") : t("archivedProjectsFoldMeta")}
+                >
+                  <div className="archived-projects-list">
+                    {archivedProjects.map((project) => {
+                      let taskTotal = 0;
+                      for (const status of TASK_STATUSES) taskTotal += project.counts[status];
+                      const archivedDate = project.archivedAt ? project.archivedAt.slice(0, 10) : "";
+                      return (
+                        <div key={project.id} className="archived-project-row">
+                          <div className="archived-project-info">
+                            <button type="button" className="linkish" onClick={() => onOpenProject(project.id)}>{project.name}</button>
+                            {project.counts.in_progress > 0 ? <Badge tone="primary">{t("archivedProjectInProgressBadge", project.counts.in_progress)}</Badge> : null}
+                            <span className="archived-project-meta">
+                              {t("archivedProjectTaskCount", taskTotal)}
+                              {archivedDate ? ` · ${t("archivedProjectArchivedOn", archivedDate)}` : ""}
+                            </span>
+                          </div>
+                          <div className="detail-actions">
+                            <Button type="button" size="sm" variant="outline" disabled={archivingId !== null} onClick={() => { void setProjectArchived(project, false); }}>
+                              {archivingId === project.id ? t("restoring") : t("restore")}
+                            </Button>
+                            <Button type="button" size="sm" variant="ghost" disabled={archivingId === project.id} onClick={() => setEditingId(project.id)}>
+                              {t("edit")}
+                            </Button>
+                          </div>
+                        </div>
                       );
                     })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            {archivedProjects.length > 0 ? (
-              <Disclosure
-                className="archived-projects-disclosure"
-                open={archivedOpen}
-                onOpenChange={setArchivedOpen}
-                summary={t("archivedProjectsDisclosure", archivedProjects.length)}
-                meta={archivedOpen ? t("archivedProjectsOpenMeta") : t("archivedProjectsFoldMeta")}
-              >
-                <div className="archived-projects-list">
-                  {archivedProjects.map((project) => {
-                    let taskTotal = 0;
-                    for (const status of TASK_STATUSES) taskTotal += project.counts[status];
-                    const archivedDate = project.archivedAt ? project.archivedAt.slice(0, 10) : "";
-                    return (
-                      <div key={project.id} className="archived-project-row">
-                        <div className="archived-project-info">
-                          <button type="button" className="linkish" onClick={() => onOpenProject(project.id)}>{project.name}</button>
-                          {project.counts.in_progress > 0 ? <Badge tone="primary">{t("archivedProjectInProgressBadge", project.counts.in_progress)}</Badge> : null}
-                          <span className="archived-project-meta">
-                            {t("archivedProjectTaskCount", taskTotal)}
-                            {archivedDate ? ` · ${t("archivedProjectArchivedOn", archivedDate)}` : ""}
-                          </span>
-                        </div>
-                        <div className="detail-actions">
-                          <Button type="button" size="sm" variant="outline" disabled={archivingId !== null} onClick={() => { void setProjectArchived(project, false); }}>
-                            {archivingId === project.id ? t("restoring") : t("restore")}
-                          </Button>
-                          <Button type="button" size="sm" variant="ghost" disabled={archivingId === project.id} onClick={() => setEditingId(project.id)}>
-                            {t("edit")}
-                          </Button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </Disclosure>
-            ) : null}
-          </>
-        )}
-      </section>
-      <section className="panel">
-        <div className="pool-head">
-          <h3>{t("paseoHosts")}</h3>
-          <button type="button" className="linkish" onClick={onOpenAgents}>{t("viewHosts")}</button>
-        </div>
-        {connections.length === 0 ? (
-          <p className="muted">{t("noConnectionsYetUseWebSocket")}</p>
-        ) : (
-          connections.map((connection) => {
-            const summary = connection.fleetSummary;
-            const forest = summary ? null : buildFleetForest(connection.agents, { scope: "active" });
-            const totalSessions = summary ? summary.total : connection.agents.length;
-            const runningCount = summary ? summary.running : forest!.counts.runningCount;
-            const attentionCount = summary ? summary.attention : forest!.counts.attentionCount;
-            const treeCount = summary ? summary.treeCount : forest!.roots.filter((root) => root.children.length > 0).length;
-            const hasCriticalAttention = summary
-              ? summary.hasCriticalAttention
-              : (forest!.counts.attentionCount > 0
-                  && flattenFleetForest(forest!.roots).some((node) => isCriticalFleetAttention(node.agent)));
-            return (
-              <div key={connection.id} className="plain-row">
-                <div className="chips">
-                  <strong>{connection.name}</strong>
-                  <span className="chip" data-kind={connection.freshness === "live" ? "live" : connection.lastError ? "error" : "stale"}>
-                    {connection.freshness === "live" ? t("online") : connection.retrying ? t("reconnecting", connection.retryAttempt) : connection.freshness === "stale" ? t("offlineSnapshot") : t("disconnected")}
-                  </span>
-                  <span className="chip">{connection.transport === "relay" ? t("relay") : t("local")}</span>
-                  <span className="tiny">{t("sessions", totalSessions)}</span>
-                  {runningCount > 0 ? <span className="chip" data-kind="running">{t("fleetOverviewRunning", runningCount)}</span> : null}
-                  {attentionCount > 0 ? <span className="chip" data-kind={hasCriticalAttention ? "permission" : "awaiting_delivery"}>{t("fleetOverviewAttention", attentionCount)}</span> : null}
-                  {treeCount > 0 ? <span className="tiny">{t("fleetOverviewTreeSummary", treeCount)}</span> : null}
-                </div>
-                <div className="tiny">{connection.overviewText?.[language] ?? connection.lastError?.message ?? connection.place}</div>
-              </div>
-            );
-          })
-        )}
-      </section>
+                  </div>
+                </Disclosure>
+              ) : null}
+            </>
+          )}
+        </section>
+        <ScheduleDigest connections={connections} revision={revision} onOpenSchedules={onOpenSchedules ?? onOpenScheduling} />
+      </div>
+      <DeckEntry
+        projects={projects}
+        connections={connections}
+        templates={templates}
+        onChanged={onChanged}
+        onOpenTask={onOpenTask}
+        onOpenCreateTask={(projectId) => onOpenCreateTask?.(projectId)}
+      />
       <ProjectEditor
         project={editing}
         templates={templates}
@@ -470,31 +503,34 @@ function InboxRow({ item, now, onOpenTask, handled = false, departed = false, se
   if (risk && riskLabel) metaItems.push({ key: "risk", content: <span className="chip" data-kind={risk.level}>{riskLabel}</span> });
   return (
     <button type="button" className="row-link" data-task-id={item.taskId} data-active={selected ? "true" : undefined} data-handled={handled ? "true" : undefined} onClick={() => onOpenTask(item.taskId)}>
-      <span className="inbox-row-head">
-        <span className="row-title" title={item.title}>{item.title}</span>
-        <span className="inbox-row-status">
-          <span className="chip" data-kind={item.reason}>{inboxBadge(item, language)}</span>
-          {handled ? <span className="chip" data-kind="handled">{t("inboxHandled")}</span> : null}
-          {!handled && departed ? <span className="chip" data-kind="handled">{t("inboxNoLongerPending")}</span> : null}
-          {wait ? <time className="tiny inbox-wait" dateTime={since} title={formatWhen(since, language, "absolute")}>{wait}</time> : null}
+      <span className="attention-card-body">
+        <span className="inbox-row-head">
+          <span className="row-title" title={item.title}>{item.title}</span>
+          <span className="inbox-row-status">
+            <span className="chip" data-kind={item.reason}>{inboxBadge(item, language)}</span>
+            {handled ? <span className="chip" data-kind="handled">{t("inboxHandled")}</span> : null}
+            {!handled && departed ? <span className="chip" data-kind="handled">{t("inboxNoLongerPending")}</span> : null}
+            {wait ? <time className="tiny inbox-wait" dateTime={since} title={formatWhen(since, language, "absolute")}>{wait}</time> : null}
+          </span>
         </span>
+        {metaItems.length ? (
+          <span className="inbox-meta">
+            {metaItems.map((entry, index) => (
+              <Fragment key={entry.key}>
+                {index > 0 ? <span className="inbox-meta-sep" aria-hidden="true">·</span> : null}
+                {entry.content}
+              </Fragment>
+            ))}
+          </span>
+        ) : null}
+        {item.blockedDependentsCount > 0 ? (
+          <span className="inbox-impact">
+            {previews.length ? t("inboxBlockPreview", t("inboxBlocks", item.blockedDependentsCount), previews.join(t("inboxBlockSeparator"))) : t("inboxBlocks", item.blockedDependentsCount)}
+            {hidden > 0 ? <> <span className="tiny">{t("inboxBlockMore", hidden)}</span></> : null}
+          </span>
+        ) : null}
       </span>
-      {metaItems.length ? (
-        <span className="inbox-meta">
-          {metaItems.map((entry, index) => (
-            <Fragment key={entry.key}>
-              {index > 0 ? <span className="inbox-meta-sep" aria-hidden="true">·</span> : null}
-              {entry.content}
-            </Fragment>
-          ))}
-        </span>
-      ) : null}
-      {item.blockedDependentsCount > 0 ? (
-        <span className="inbox-impact">
-          {previews.length ? t("inboxBlockPreview", t("inboxBlocks", item.blockedDependentsCount), previews.join(t("inboxBlockSeparator"))) : t("inboxBlocks", item.blockedDependentsCount)}
-          {hidden > 0 ? <> <span className="tiny">{t("inboxBlockMore", hidden)}</span></> : null}
-        </span>
-      ) : null}
+      <ChevronRight className="attention-chevron" size={16} aria-hidden="true" />
     </button>
   );
 }

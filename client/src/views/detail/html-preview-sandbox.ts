@@ -1,3 +1,6 @@
+import { appearanceColor, type AppearanceStyle, type AppearanceTheme } from "@shared/appearance";
+import { appearancePalette } from "@/lib/appearance-palette";
+
 export const MAX_HTML_PREVIEW_BYTES = 2 * 1024 * 1024;
 
 export const HTML_PREVIEW_SANDBOX = "allow-scripts";
@@ -7,8 +10,6 @@ export const HTML_PREVIEW_ALLOW =
 
 export const HTML_PREVIEW_CSP =
   "default-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; connect-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:;";
-
-export type PreviewTheme = "light" | "dark";
 
 export type HtmlDecodeResult =
   | { ok: true; html: string }
@@ -24,39 +25,6 @@ const DANGEROUS_META_EQUIV = new Set(["refresh", "set-cookie"]);
 const HSL_TRIPLET_RE = /^\d+(?:\.\d+)?\s+\d+(?:\.\d+)?%\s+\d+(?:\.\d+)?%(?:\s*\/\s*\d+(?:\.\d+)?%?)?$/;
 const SAFE_COLOR_RE = /^(?:#[0-9a-fA-F]{3,8}|(?:rgb|rgba|hsl|hsla|oklch)\([0-9a-zA-Z.,%\s/+-]+\))$/;
 
-const THEME_FALLBACKS: Record<PreviewTheme, Record<string, string>> = {
-  light: {
-    "--paseo-surface-0": "hsl(0 0% 100%)",
-    "--paseo-surface-1": "hsl(220 14% 96%)",
-    "--paseo-surface-2": "hsl(220 14% 96%)",
-    "--paseo-border": "hsl(220 13% 88%)",
-    "--paseo-foreground": "hsl(222 18% 11%)",
-    "--paseo-foreground-muted": "hsl(220 8% 44%)",
-    "--paseo-accent": "hsl(238 73% 61%)",
-    "--paseo-accent-foreground": "hsl(0 0% 100%)",
-    "--paseo-status-success": "hsl(152 45% 28%)",
-    "--paseo-success-foreground": "hsl(0 0% 100%)",
-    "--paseo-status-warning": "hsl(32 70% 32%)",
-    "--paseo-warning-foreground": "hsl(0 0% 100%)",
-    "--paseo-status-danger": "hsl(0 72% 42%)",
-  },
-  dark: {
-    "--paseo-surface-0": "hsl(225 10% 10%)",
-    "--paseo-surface-1": "hsl(225 10% 14%)",
-    "--paseo-surface-2": "hsl(232 18% 21%)",
-    "--paseo-border": "hsl(225 9% 19%)",
-    "--paseo-foreground": "hsl(220 16% 90%)",
-    "--paseo-foreground-muted": "hsl(220 11% 69%)",
-    "--paseo-accent": "hsl(237 88% 79%)",
-    "--paseo-accent-foreground": "hsl(237 37% 15%)",
-    "--paseo-status-success": "hsl(152 40% 67%)",
-    "--paseo-success-foreground": "hsl(152 35% 12%)",
-    "--paseo-status-warning": "hsl(37 74% 69%)",
-    "--paseo-warning-foreground": "hsl(36 40% 12%)",
-    "--paseo-status-danger": "hsl(3 82% 73%)",
-  },
-};
-
 const PASEO_TOKEN_SOURCES: ReadonlyArray<readonly [string, string]> = [
   ["--paseo-surface-0", "--background"],
   ["--paseo-surface-1", "--muted"],
@@ -67,7 +35,9 @@ const PASEO_TOKEN_SOURCES: ReadonlyArray<readonly [string, string]> = [
   ["--paseo-accent", "--primary"],
   ["--paseo-accent-foreground", "--primary-foreground"],
   ["--paseo-status-success", "--success"],
+  ["--paseo-success-foreground", "--primary-foreground"],
   ["--paseo-status-warning", "--warning"],
+  ["--paseo-warning-foreground", "--primary-foreground"],
   ["--paseo-status-danger", "--destructive"],
 ];
 
@@ -101,26 +71,14 @@ function sanitizeCssColor(raw: string, fallback: string): string {
 }
 
 export function readThemeVariables(
-  theme: PreviewTheme,
+  theme: AppearanceTheme,
   computed?: Pick<CSSStyleDeclaration, "getPropertyValue"> | null,
+  style: AppearanceStyle = "atelier",
 ): Record<string, string> {
-  const fallbacks = THEME_FALLBACKS[theme];
-  const styles = computed !== undefined
-    ? computed
-    : typeof window !== "undefined" &&
-        typeof document !== "undefined" &&
-        document.documentElement.dataset.theme === theme &&
-        typeof window.getComputedStyle === "function"
-      ? window.getComputedStyle(document.documentElement)
-      : null;
-
-  const result: Record<string, string> = { ...fallbacks };
-  if (!styles) return result;
-
-  for (const [paseoName, folioToken] of PASEO_TOKEN_SOURCES) {
-    result[paseoName] = sanitizeCssColor(styles.getPropertyValue(folioToken), fallbacks[paseoName]!);
-  }
-  return result;
+  return Object.fromEntries(PASEO_TOKEN_SOURCES.map(([paseoName, folioToken]) => {
+    const fallback = appearanceColor(appearancePalette, style, theme, folioToken);
+    return [paseoName, computed ? sanitizeCssColor(computed.getPropertyValue(folioToken), fallback) : fallback];
+  }));
 }
 
 export function decodeHtmlBytes(bytes: Uint8Array): HtmlDecodeResult {
@@ -190,8 +148,8 @@ export async function readBoundedBytes(
   return { ok: true, bytes: buffer };
 }
 
-function buildThemeCss(theme: PreviewTheme): string {
-  const vars = readThemeVariables(theme);
+function buildThemeCss(theme: AppearanceTheme, style: AppearanceStyle): string {
+  const vars = readThemeVariables(theme, null, style);
   const declarations = Object.entries(vars)
     .map(([name, value]) => `  ${name}: ${value};`)
     .join("\n");
@@ -207,7 +165,7 @@ function buildThemeCss(theme: PreviewTheme): string {
   ].join("\n");
 }
 
-export function buildSandboxedHtml(rawHtml: string, theme: PreviewTheme): string {
+export function buildSandboxedHtml(rawHtml: string, theme: AppearanceTheme, style: AppearanceStyle = "atelier"): string {
   const doc = new DOMParser().parseFromString(rawHtml, "text/html");
 
   for (const el of doc.querySelectorAll(DANGEROUS_ELEMENTS_SELECTOR)) {
@@ -233,7 +191,7 @@ export function buildSandboxedHtml(rawHtml: string, theme: PreviewTheme): string
 
   const themeStyle = doc.createElement("style");
   themeStyle.setAttribute("data-folio-preview-theme", "1");
-  themeStyle.textContent = buildThemeCss(theme);
+  themeStyle.textContent = buildThemeCss(theme, style);
 
   const navScript = doc.createElement("script");
   navScript.setAttribute("data-folio-preview-nav", "1");

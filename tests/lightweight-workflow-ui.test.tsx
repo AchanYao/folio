@@ -256,8 +256,8 @@ function dialog(): HTMLElement {
 }
 
 async function openTaskDialog(host: HTMLElement) {
-  await until(() => expect(button("新建任务", host.querySelector(".topbar"))?.disabled).toBe(false));
-  await click("新建任务", host.querySelector(".topbar"));
+  await until(() => expect(button("完整表单", host.querySelector(".entry-dock"))?.disabled).toBe(false));
+  await click("完整表单", host.querySelector(".entry-dock"));
   await until(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
 }
 

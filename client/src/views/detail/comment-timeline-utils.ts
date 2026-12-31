@@ -1,7 +1,7 @@
 import type { CommentDto, CommentMention, CommentNotification } from "@shared/dto/collaboration";
 import type { CommentKind } from "@shared/vocab";
 
-const GROUP_WINDOW_MS = 5 * 60 * 1000;
+export const GROUP_WINDOW_MS = 5 * 60 * 1000;
 
 export type CommentRow = {
   rowKey: string;

@@ -152,7 +152,18 @@ it("notifies only the newest bound Agent at a past stage, preserves workflow and
   const delivered = (await f.comments()).find((item) => item.id === comment.id)!;
   expect(f.session.sends).toEqual([{ id: latest.paseo_agent_id, messageId: `comment:${comment.id}:${first.task_stage_id}`, behavior: "steer", text: expect.any(String) }]);
   for (const text of [f.id, "Changes", "Review", comment.actorName, comment.id, body]) expect(f.session.sends[0]!.text).toContain(text);
-  expect(delivered.notifications).toEqual([{ stageId: first.task_stage_id, stageName: "Review", stagePosition: 0, status: "sent" }]);
+  expect(delivered.notifications).toEqual([{
+    stageId: first.task_stage_id,
+    stageName: "Review",
+    stagePosition: 0,
+    status: "sent",
+    delivery: {
+      connectionId: f.connectionId,
+      endpointGeneration: latest.paseo_endpoint_generation ?? 0,
+      agentId: latest.paseo_agent_id,
+      messageId: `comment:${comment.id}:${first.task_stage_id}`,
+    },
+  }]);
   expect(await f.comments()).toContainEqual(delivered);
   const afterTask = f.store.tasks.getTask(f.id)!;
   expect({ ...afterTask, next_comment_seq: 0 }).toEqual({ ...beforeTask, next_comment_seq: 0 });
@@ -376,7 +387,7 @@ it("keeps a comment-started turn parked, and resumes the same run for a later di
   const accepted = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const send = f.session.send.bind(f.session);
-  const source = vi.spyOn(f.session, "openingPrompt");
+  const source = vi.spyOn(f.session, "parkedTurnHumanMessages");
   vi.spyOn(f.session, "send").mockImplementation(async (id, text, options) => {
     await send(id, text, options);
     f.patchAgent(agentId, { status: "running", activeTurn: null });
@@ -431,10 +442,10 @@ it("resumes the same direct turn when attribution fails once and the host repeat
   f.patchAgent(agentId, { status: "idle", activeTurn: null, updatedAt: "2026-12-05T11:00:00.000Z" });
   f.session.emitAgents();
   f.store.collaboration.recordCommentTurnDispatch(f.run(), "comment:cmt_prior");
-  const read = f.session.openingPrompt.bind(f.session);
+  const read = f.session.parkedTurnHumanMessages.bind(f.session);
   let humanReads = 0;
   let statusBeforeProvenRead = "";
-  vi.spyOn(f.session, "openingPrompt").mockImplementation(async (id, snapshot) => {
+  vi.spyOn(f.session, "parkedTurnHumanMessages").mockImplementation(async (id, snapshot) => {
     if (snapshot.activeTurn?.turnId !== "person-turn") return read(id, snapshot);
     humanReads += 1;
     if (humanReads === 1) throw Object.assign(new Error("timeline timed out"), { code: "DAEMON_REQUEST_TIMEOUT" });
@@ -466,13 +477,13 @@ it("checks a newer running snapshot that arrives while attribution is still in f
   f.store.collaboration.recordCommentTurnDispatch(f.run(), "comment:cmt_prior");
   const firstTurn = Promise.withResolvers<void>();
   const releaseFirst = Promise.withResolvers<void>();
-  const proof = vi.spyOn(f.session, "openingPrompt").mockImplementation(async (_id, snapshot) => {
+  const proof = vi.spyOn(f.session, "parkedTurnHumanMessages").mockImplementation(async (_id, snapshot) => {
     if (snapshot.activeTurn?.turnId === "comment-turn") {
       firstTurn.resolve();
       await releaseFirst.promise;
-      return { messageId: "comment:cmt_prior" };
+      return { turnId: "comment-turn", openerMessageId: "comment:cmt_prior", humanMessageIds: ["comment:cmt_prior"] };
     }
-    return { messageId: "direct-from-paseo" };
+    return { turnId: "person-turn", openerMessageId: "direct-from-paseo", humanMessageIds: ["direct-from-paseo"] };
   });
   f.patchAgent(agentId, {
     status: "running", activeTurn: { turnId: "comment-turn", startedAt: null }, updatedAt: "2026-12-05T12:00:00.000Z",
@@ -500,8 +511,9 @@ it.each(["comment opener", "missing message id"] as const)("does not resume when
   f.patchAgent(agentId, { status: "idle", activeTurn: null, updatedAt: "2026-12-05T11:00:00.000Z" });
   f.session.emitAgents();
   f.store.collaboration.recordCommentTurnDispatch(f.run(), "comment:cmt_prior");
-  const proof = vi.spyOn(f.session, "openingPrompt").mockResolvedValue(kind === "comment opener"
-    ? { messageId: "comment:cmt_prior" } : { messageId: null });
+  const proof = vi.spyOn(f.session, "parkedTurnHumanMessages").mockResolvedValue(kind === "comment opener"
+    ? { turnId: "person-turn", openerMessageId: "comment:cmt_prior", humanMessageIds: ["comment:cmt_prior"] }
+    : { turnId: "person-turn", openerMessageId: null, humanMessageIds: [] });
   f.patchAgent(agentId, {
     status: "running", activeTurn: { turnId: "person-turn", startedAt: null }, updatedAt: "2026-12-05T12:00:00.000Z",
   });
@@ -667,7 +679,18 @@ it("uses a migrated stage's one-to-one history but rejects the archived stage ID
   expect(comment.notifications).toEqual([{ stageId: f.stages[1]!.id, stageName: "Verify", stagePosition: 1, status: "pending", phase: "checking" }]);
   await f.bridge.drain();
   const delivered = (await f.comments()).find((item) => item.id === comment.id)!;
-  expect(delivered.notifications).toEqual([{ stageId: f.stages[1]!.id, stageName: "Verify", stagePosition: 1, status: "sent" }]);
+  expect(delivered.notifications).toEqual([{
+    stageId: f.stages[1]!.id,
+    stageName: "Verify",
+    stagePosition: 1,
+    status: "sent",
+    delivery: {
+      connectionId: f.connectionId,
+      endpointGeneration: prior.paseo_endpoint_generation ?? 0,
+      agentId: prior.paseo_agent_id,
+      messageId: `comment:${comment.id}:${f.stages[1]!.id}`,
+    },
+  }]);
   expect((await (await f.request("GET", f.detail)).json()).commentStageIds).toEqual([f.stages[1]!.id]);
   expect(f.session.sends).toEqual([expect.objectContaining({ id: prior.paseo_agent_id })]);
 });

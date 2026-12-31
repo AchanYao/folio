@@ -18,7 +18,7 @@ const AVOIDANCE_MARGIN = 12;
 const SHORT_VIEWPORT_MAX_PX = 520;
 
 export function findCommentScrollport(element: HTMLElement | null): HTMLElement | null {
-  return element?.closest<HTMLElement>(".inbox-detail, .content") ?? null;
+  return element?.closest<HTMLElement>(".sheet-scroll, .inbox-detail, .content") ?? null;
 }
 
 export function getOverlayPortalTarget(
@@ -69,12 +69,6 @@ export function getReadingBounds(anchorEl: HTMLElement, options: { includeDock?:
   const right = measured && port ? Math.min(vv.right, port.left + scrollport!.clientWidth) : vv.right;
   let top = measured && port ? Math.max(vv.top, port.top) : vv.top;
   let bottom = measured && port ? Math.min(vv.bottom, port.top + scrollport!.clientHeight) : vv.bottom;
-
-  const rail = scrollport?.closest(".shell")?.querySelector<HTMLElement>(".rail");
-  if (rail && getComputedStyle(rail).position === "fixed") {
-    const railTop = rail.getBoundingClientRect().top;
-    if (railTop > 0) bottom = Math.min(bottom, railTop);
-  }
 
   const chrome = scrollport?.querySelector<HTMLElement>(".inbox-chrome");
   if (chrome && getComputedStyle(chrome).position === "sticky") {
@@ -168,7 +162,10 @@ export function scrollTargetIntoSafeBand(
 }
 
 export function syncDockedComposerLayout(dock: HTMLElement, docked: boolean): () => void {
-  const panel = dock.closest<HTMLElement>("fieldset.activity-panel");
+  const paper = dock.closest<HTMLElement>(".sheet-paper");
+  const inSheetDock = Boolean(dock.closest(".sheet-composer-dock"));
+  const panel = dock.closest<HTMLElement>("fieldset.activity-panel")
+    ?? (inSheetDock ? paper?.querySelector<HTMLElement>("fieldset.activity-panel") ?? null : null);
   if (!docked) {
     dock.style.removeProperty("--comment-dock-bottom");
     dock.style.removeProperty("--comment-dock-vv-h");
@@ -177,8 +174,7 @@ export function syncDockedComposerLayout(dock: HTMLElement, docked: boolean): ()
     return () => undefined;
   }
 
-  const scrollport = findCommentScrollport(dock);
-  const rail = scrollport?.closest(".shell")?.querySelector<HTMLElement>(".rail") ?? null;
+  const scrollport = inSheetDock ? paper?.querySelector<HTMLElement>(".sheet-scroll") ?? null : findCommentScrollport(dock);
   const decisionDock = scrollport?.querySelector<HTMLElement>(".inbox-decision-dock") ?? null;
   const inInboxDetail = Boolean(scrollport?.classList.contains("inbox-detail"));
 
@@ -198,7 +194,7 @@ export function syncDockedComposerLayout(dock: HTMLElement, docked: boolean): ()
     if (isShortVv) dock.dataset.shortVv = "true";
     else dock.removeAttribute("data-short-vv");
 
-    if (!scrollport) {
+    if (inSheetDock || !scrollport) {
       dock.style.removeProperty("--comment-dock-bottom");
       return;
     }
@@ -228,13 +224,6 @@ export function syncDockedComposerLayout(dock: HTMLElement, docked: boolean): ()
       return;
     }
 
-    if (rail && getComputedStyle(rail).position === "fixed") {
-      const railTop = rail.getBoundingClientRect().top;
-      const offset = Math.round(portBottom - railTop - padBottom);
-      dock.style.setProperty("--comment-dock-bottom", `${offset}px`);
-      return;
-    }
-
     dock.style.removeProperty("--comment-dock-bottom");
   };
 
@@ -248,7 +237,6 @@ export function syncDockedComposerLayout(dock: HTMLElement, docked: boolean): ()
   if (typeof ResizeObserver !== "undefined" && scrollport) {
     observer = new ResizeObserver(apply);
     observer.observe(scrollport);
-    if (rail) observer.observe(rail);
     if (decisionDock) observer.observe(decisionDock);
   }
 

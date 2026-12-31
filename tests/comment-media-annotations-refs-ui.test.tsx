@@ -716,7 +716,7 @@ describe("cross-entity reference navigation in TaskDetail and Inbox embed", () =
     expect(host.querySelector('[data-artifact-id="art_live"]')?.getAttribute("data-highlight")).toBe("true");
 
     // Switch back to activity tab, then click attachment ref -> switches to files tab and highlights [data-attachment-id="att_live"]
-    const activityTab = [...host.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent?.includes("评论"))!;
+    const activityTab = [...host.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent?.includes("时间轴"))!;
     await click(activityTab);
     const attachmentBtn = [...host.querySelectorAll("button.comment-ref-item")].find((btn) => btn.textContent?.includes("final.png"))!;
     await click(attachmentBtn);

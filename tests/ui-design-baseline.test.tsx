@@ -9,7 +9,7 @@ import { LANGUAGE_STORAGE_KEY } from "../client/src/lib/language.js";
 const repo = "https://github.com/AchanYao/folio";
 let root: Root | undefined;
 
-async function mount(path = "/", { authRequired = true }: { authRequired?: boolean } = {}) {
+async function mount(path = "/", { authRequired = true, projects = [] as unknown[], connections = [] as unknown[], schedules = [] as unknown[] }: { authRequired?: boolean; projects?: unknown[]; connections?: unknown[]; schedules?: unknown[] } = {}) {
   localStorage.setItem(LANGUAGE_STORAGE_KEY, "zh-CN");
   window.history.replaceState(null, "", path);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -18,11 +18,12 @@ async function mount(path = "/", { authRequired = true }: { authRequired?: boole
     if (url === "/api/auth/me") return Response.json({ csrf: "csrf", humanName: "Owner", authRequired });
     if (url === "/api/settings/scheduling") return Response.json({ schedulingPolicy: "continue_current", version: 0, updatedAt: null });
     if (url === "/api/settings/free-sessions") return Response.json({ showOnBoard: false, version: 0, updatedAt: null });
-    if (url === "/api/projects") return Response.json({ projects: [] });
+    if (url === "/api/projects") return Response.json({ projects });
     if (url === "/api/inbox") return Response.json({ items: [] });
-    if (url === "/api/connections") return Response.json({ connections: [] });
+    if (url.startsWith("/api/connections")) return Response.json({ connections });
     if (url === "/api/templates") return Response.json({ templates: [] });
     if (url.startsWith("/api/tasks?")) return Response.json({ tasks: [] });
+    if (url === "/api/schedules") return Response.json({ hosts: [{ connectionId: "con_1", connectionName: "Host", online: true, error: null, schedules }] });
     return Response.json({});
   }));
   const host = document.createElement("div");
@@ -30,6 +31,12 @@ async function mount(path = "/", { authRequired = true }: { authRequired?: boole
   const view = root = createRoot(host);
   await act(async () => view.render(<App />));
   return host;
+}
+
+async function openManage() {
+  const trigger = document.querySelector<HTMLButtonElement>(".hz-manage")!;
+  await act(async () => trigger.click());
+  return document.querySelector<HTMLElement>(".hz-popover.manage-pop")!;
 }
 
 afterEach(async () => {
@@ -43,73 +50,100 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it("keeps only search and New task in the top bar and moves system controls into the rail footer", async () => {
+it("replaces the rail and top bar with a 32px horizon and keeps system controls in Manage", async () => {
   const host = await mount();
-  const topbar = host.querySelector<HTMLElement>(".topbar")!;
-  expect(topbar.querySelector("input.search")).not.toBeNull();
-  expect([...topbar.querySelectorAll("button")].map((button) => button.textContent?.trim())).toEqual(["新建任务"]);
-  expect(topbar.querySelector(".language-select, .theme-toggle, .github-link, .sign-out")).toBeNull();
+  expect(host.querySelector(".rail, .topbar, .rail-footer, .sidebar-toggle")).toBeNull();
+  const horizon = host.querySelector<HTMLElement>(".horizon")!;
+  expect(horizon).not.toBeNull();
+  expect(horizon.querySelector("input.search")).toBeNull();
+  expect(horizon.querySelector(".hz-brand")?.getAttribute("aria-label")).toBe("Folio");
+  expect(horizon.querySelector(".hz-nav-deck")?.getAttribute("aria-current")).toBe("page");
+  expect(horizon.querySelector(".hz-nav-tasks")?.getAttribute("aria-current")).toBeNull();
+  expect(horizon.querySelector(".hz-search")?.getAttribute("aria-label")).toBe("检索");
+  expect(horizon.querySelector(".triage-alert")).toBeNull();
+  expect(horizon.querySelector(".hz-zero")?.textContent).toContain("没有待拍板");
 
-  expect(host.querySelector(".brand p")).toBeNull();
-  const footer = host.querySelector<HTMLElement>(".rail-footer")!;
-  const language = footer.querySelector<HTMLSelectElement>(".rail-utilities .language-select")!;
-  expect(language.className).toContain("ui-select");
-  expect(language.getAttribute("data-size")).toBe("sm");
-  expect(footer.querySelector(".rail-utilities .theme-toggle")).not.toBeNull();
-  const link = footer.querySelector<HTMLAnchorElement>(`.rail-utilities a[href="${repo}"]`)!;
+  const toggles = host.querySelectorAll(".appearance-trigger");
+  expect(toggles).toHaveLength(1);
+  expect(horizon.contains(toggles[0]!)).toBe(true);
+
+  const manage = await openManage();
+  expect(manage).not.toBeNull();
+  expect(manage.getAttribute("role")).toBe("dialog");
+  expect(manage.querySelector(".manage-utilities .language-select")?.classList.contains("ui-select")).toBe(true);
+  expect(manage.querySelector(".manage-utilities .language-select")?.getAttribute("data-size")).toBe("sm");
+  expect(manage.querySelector(".shortcuts-trigger")?.getAttribute("aria-keyshortcuts")).toBe("?");
+  const link = manage.querySelector<HTMLAnchorElement>(`.manage-utilities a[href="${repo}"]`)!;
   expect(link.getAttribute("target")).toBe("_blank");
   expect(link.getAttribute("rel")).toBe("noopener noreferrer");
   expect(link.getAttribute("aria-label")).toBe("在 GitHub 上给 Folio 点星");
-  expect(footer.querySelector(".rail-utilities .sign-out")?.getAttribute("aria-label")).toBe("退出");
-  for (const selector of [".language-select", ".theme-toggle", ".github-link", ".sign-out"]) {
-    expect(document.querySelectorAll(selector)).toHaveLength(1);
-  }
+  expect(manage.querySelector(".manage-utilities .sign-out")?.getAttribute("aria-label")).toBe("退出");
+  expect(manage.querySelector(".appearance-trigger")).toBeNull();
+  expect(document.querySelectorAll(".appearance-trigger")).toHaveLength(1);
+  expect(document.querySelectorAll(".language-select")).toHaveLength(1);
+
+  const destinations = [...manage.querySelectorAll<HTMLButtonElement>(".manage-item[aria-label]")].map((item) => item.getAttribute("aria-label"));
+  expect(destinations).toEqual([
+    "潮汐台面（总览）", "任务看板与列表", "流程模板", "角色", "外部事件", "定时任务", "自动切模型", "宿主机", "质量度量", "设置", "只读分享页",
+  ]);
+  expect(manage.querySelector<HTMLAnchorElement>('.manage-item[href="/share"]')).not.toBeNull();
+
+  await act(async () => manage.querySelector<HTMLButtonElement>('.manage-item[aria-label="设置"]')!.click());
+  expect(document.querySelector(".hz-popover.manage-pop")).toBeNull();
+  expect(window.location.pathname).toBe("/settings");
+  expect(host.querySelector(".settings-page")).not.toBeNull();
+  expect(host.querySelector(".settings-page .language-select")).toBeNull();
+
+  const again = await openManage();
+  expect(again.querySelector('.manage-item[aria-label="设置"]')?.getAttribute("aria-current")).toBe("page");
 });
 
-it("moves New project into the overview projects header and drops the top-bar wording", async () => {
-  const host = await mount("/");
+it("moves New project into the overview projects band and opens the full task form from the deck entry", async () => {
+  const host = await mount("/", { projects: [{
+    id: "prj_1", name: "Folio", isDefault: true, summary: "", defaultTemplateId: null, defaultConnectionId: null,
+    defaultCwd: "", defaultModelCandidates: [], defaultPromptTemplate: "", worktreeBase: null, worktreeEnabled: true,
+    version: 0, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", archivedAt: null,
+    counts: { backlog: 0, in_progress: 0, blocked: 0, awaiting_review: 0, done: 0, closed: 0 },
+  }] });
   const projects = host.querySelector<HTMLElement>("#overview-projects")!;
-  const buttons = [...projects.querySelectorAll<HTMLButtonElement>(".pool-head .pool-tools button")];
+  const buttons = [...projects.querySelectorAll<HTMLButtonElement>(".pool-tools button")];
   expect(buttons.map((button) => button.textContent?.trim())).toEqual(["新建项目", "生成初始化任务"]);
-  expect(projects.querySelector(".empty p")?.textContent).not.toContain("顶部");
-  expect(projects.querySelector(".empty p")?.textContent).toContain("「项目」区块的「新建项目」");
+  expect(host.querySelector("#overview-inbox")?.getAttribute("aria-labelledby")).toBe("overview-inbox-heading");
 
   await act(async () => buttons[0]!.click());
   expect(document.querySelector('[role="dialog"] .dialog-title')?.textContent).toBe("新建项目");
+  await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+
+  const fullForm = [...host.querySelectorAll<HTMLButtonElement>(".entry-dock button")].find((button) => button.textContent?.trim() === "完整表单")!;
+  await act(async () => fullForm.click());
+  expect(document.querySelector('[role="dialog"] .dialog-title')?.textContent).toBe("新建任务");
 });
 
-it("puts the same system utilities in the Manage dialog and uses the shared Select primitives", async () => {
-  const host = await mount("/settings");
-  await vi.waitFor(() => {
-    const rule = host.querySelector<HTMLSelectElement>('select[name="schedulingPolicy"]');
-    expect(rule).not.toBeNull();
-    expect(rule!.className).toContain("ui-select");
-    expect(rule!.getAttribute("data-size")).toBe("default");
-  });
-  const railLanguage = host.querySelector<HTMLSelectElement>(".rail-footer .language-select")!;
-  expect(railLanguage.className).toContain("ui-select");
-  expect(railLanguage.getAttribute("data-size")).toBe("sm");
-
-  const manage = host.querySelector<HTMLButtonElement>(".manage-toggle")!;
-  await act(async () => manage.click());
-  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
-  expect(dialog.querySelector(".manage-menu")).not.toBeNull();
-  expect(dialog.querySelector(".manage-utilities .language-select")?.classList.contains("ui-select")).toBe(true);
-  expect(dialog.querySelector(".manage-utilities .theme-toggle")).not.toBeNull();
-  expect(dialog.querySelector(`.manage-utilities a[href="${repo}"]`)).not.toBeNull();
-  expect(dialog.querySelector(".manage-utilities .sign-out")?.getAttribute("aria-label")).toBe("退出");
-
-  const cancel = [...dialog.querySelectorAll("button")].find((button) => button.textContent?.trim() === "取消")!;
-  await act(async () => cancel.click());
-  expect(document.querySelector('[role="dialog"]')).toBeNull();
-  expect(document.querySelectorAll(".manage-utilities .language-select")).toHaveLength(0);
-  expect(document.querySelectorAll(".language-select")).toHaveLength(1);
-});
-
-it("hides the sign-out control in the rail footer when passphrase protection is off", async () => {
+it("hides the sign-out control in Manage when passphrase protection is off", async () => {
   const host = await mount("/", { authRequired: false });
-  expect(host.querySelector(".rail-footer .sign-out")).toBeNull();
-  const manage = host.querySelector<HTMLButtonElement>(".manage-toggle")!;
-  await act(async () => manage.click());
-  expect(document.querySelector(".manage-utilities .sign-out")).toBeNull();
+  expect(host.querySelector(".sign-out")).toBeNull();
+  const manage = await openManage();
+  expect(manage.querySelector(".manage-utilities .sign-out")).toBeNull();
+});
+
+it("sends the schedules digest action to /schedules instead of the settings resource pools", async () => {
+  const host = await mount("/", {
+    connections: [{
+      id: "con_1", name: "Host", url: "ws://127.0.0.1:6767/ws", transport: "direct", driverType: "paseo",
+      capabilities: { worktree: true }, place: "本机", freshness: "live", agents: [], observedAt: "2026-01-01T00:00:00.000Z",
+    }],
+    schedules: [{
+      id: "sch_1", connectionId: "con_1", connectionName: "Host", name: "Nightly", prompt: "Check",
+      promptRedacted: false, cadence: { type: "every", everyMs: 3_600_000 }, target: { type: "agent", agentId: "agent_1" },
+      status: "active", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+      nextRunAt: null, lastRunAt: null, pausedAt: null, expiresAt: null, maxRuns: null,
+    }],
+  });
+  await vi.waitFor(() => expect(host.querySelector(".schedule-digest")).not.toBeNull());
+  await act(async () => host.querySelector<HTMLElement>(".schedule-digest summary")!.click());
+  expect(host.querySelector(".schedule-digest")?.hasAttribute("open")).toBe(true);
+  const open = host.querySelector<HTMLButtonElement>(".schedule-digest .ui-disclosure-body button");
+  expect(open).toBeTruthy();
+  await act(async () => open!.click());
+  expect(window.location.pathname).toBe("/schedules");
 });

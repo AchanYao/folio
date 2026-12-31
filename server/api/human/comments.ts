@@ -2,7 +2,13 @@ import type { Hono } from "hono";
 import type { CommentMention } from "@shared/dto/collaboration.js";
 import { commentMentionLabel } from "@shared/comment-mentions.js";
 import { COMMENT_BODY_MAX } from "@shared/comment-semantics.js";
-import { planCommentNotifications, scheduleCommentNotifications } from "../../domain/comment-notification.js";
+import { planCommentNotifications, planWorkTurnNotification, scheduleCommentNotifications } from "../../domain/comment-notification.js";
+import {
+  admitStageChatRun,
+  httpErrorForAdmissionFailure,
+  type AdmittedStageChat,
+} from "../../domain/stage-chat-admission.js";
+import { assertStageChatReplay, parseStageChatCommentInput, stageChatSubmissionDigest } from "../../domain/stage-chat-submission.js";
 import { assertTaskNotClosed } from "../../domain/task-closure.js";
 import type { WorkflowEngine } from "../../domain/workflow/engine.js";
 import { httpError } from "../../errors.js";
@@ -47,14 +53,24 @@ export function mountHumanCommentsApi(app: Hono<AppEnv>, opts: { store: FolioSto
     }
     const notifyStageIds = [...new Set(rawTargets.map((id) => text(id, "通知阶段", 1, 120)))];
     const submissionId = body.submissionId == null ? undefined : text(body.submissionId, "提交 ID", 1, 120);
+    const stageChat = body.stageChat === undefined ? undefined : parseStageChatCommentInput(body.stageChat, notifyStageIds, submissionId);
+    const digest = stageChat ? stageChatSubmissionDigest({ ...body, submissionId }, commentBody, stageChat) : null;
     const { task, row, plan, replay } = opts.store.transaction(() => {
       const task = requireTask(opts.store, taskId);
       // Replaying a saved submission only reads its receipt, even if a target is no longer writable.
       if (submissionId) {
         const existing = opts.store.collaboration.getCommentBySubmission(task.id, submissionId);
-        if (existing) return { task, row: existing, plan: null, replay: true };
+        if (existing) {
+          assertStageChatReplay(existing, digest);
+          return { task, row: existing, plan: null, replay: true };
+        }
       }
-      assertTaskNotClosed(task);
+      let admittedChat: AdmittedStageChat | null = null;
+      if (stageChat) {
+        const admitted = admitStageChatRun(opts, task, stageChat.expectedRunId);
+        if (!admitted.ok) throw httpErrorForAdmissionFailure(admitted.reason);
+        admittedChat = admitted.value;
+      } else assertTaskNotClosed(task);
       const stages = notifyStageIds.map((id) => {
         const stage = opts.store.workflow.getTaskStage(id);
         if (!stage || stage.task_id !== task.id || stage.kind !== "agent" || stage.archived_at !== null) {
@@ -67,7 +83,8 @@ export function mountHumanCommentsApi(app: Hono<AppEnv>, opts: { store: FolioSto
         ...body, body: commentBody, ...(mentions === undefined ? {} : { mentions }),
       }, { notifySubmissionId: submissionId });
       const row = created.row;
-      const plan = stages.length ? planCommentNotifications(opts, task, stages) : null;
+      const plan = admittedChat ? planWorkTurnNotification(admittedChat, row, digest!)
+        : stages.length ? planCommentNotifications(opts, task, stages) : null;
       if (plan || mentions?.length) {
         opts.store.collaboration.updateCommentSemantics(task.id, row.id, {
           notification_json: plan ? JSON.stringify(plan.receipts) : null,
@@ -77,10 +94,10 @@ export function mountHumanCommentsApi(app: Hono<AppEnv>, opts: { store: FolioSto
       return { task, row: opts.store.collaboration.getComment(row.id) ?? row, plan, replay: created.replay };
     });
     const redactor = readRedactor(opts.store);
-    if (replay) return c.json({ comment: presentComment(row, redactor) }, 200);
+    if (replay) return c.json({ comment: presentComment(row, redactor, { includeChatDelivery: true }) }, 200);
     publishComment(row);
-    if (plan && plan.remoteGroups.length > 0) scheduleCommentNotifications(opts, task, row, plan);
-    return c.json({ comment: presentComment(row, redactor) }, 201);
+    if (plan) scheduleCommentNotifications(opts, task, row, plan);
+    return c.json({ comment: presentComment(row, redactor, { includeChatDelivery: true }) }, 201);
   });
 
   app.delete("/api/tasks/:id/comments/:commentId", (c) => {
@@ -98,6 +115,6 @@ export function mountHumanCommentsApi(app: Hono<AppEnv>, opts: { store: FolioSto
     const task = requireTask(opts.store, c.req.param("id"));
     assertTaskNotClosed(task);
     const updated = updateCommentService(opts.store, task.id, c.req.param("commentId"), { kind: "human", name: actor.name }, body);
-    return c.json({ comment: presentComment(updated, readRedactor(opts.store)) });
+    return c.json({ comment: presentComment(updated, readRedactor(opts.store), { includeChatDelivery: true }) });
   });
 }

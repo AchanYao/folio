@@ -71,16 +71,47 @@ it("opens /share without a session and clears the page on 404", async () => {
   expect(window.location.pathname).toBe("/share");
 });
 
-it("shows the same unavailable page when the fragment is missing and does not call the API", async () => {
+it("guards tokenless /share: login without a session, then a concise share landing when signed in", async () => {
   localStorage.setItem(LANGUAGE_STORAGE_KEY, "en");
   window.history.replaceState(null, "", "/share");
-  const fetch = vi.fn(async () => Response.json({}));
+  let signedIn = false;
+  const requested: string[] = [];
+  const fetch = vi.fn(async (url: string) => {
+    const pathname = new URL(url, window.location.origin).pathname;
+    requested.push(pathname);
+    if (pathname === "/api/meta") return Response.json({ demo: false, authRequired: true });
+    if (pathname === "/api/auth/me") {
+      return signedIn
+        ? Response.json({ csrf: "csrf", humanName: "Owner", authRequired: true })
+        : Response.json({ error: { code: "unauthorized", message: "Unauthorized" } }, { status: 401 });
+    }
+    if (pathname === "/api/share") return Response.json({ error: { code: "not_found", message: "This share link is unavailable." } }, { status: 404 });
+    return Response.json({ [pathname.slice(5)]: [] });
+  });
   vi.stubGlobal("fetch", fetch);
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () => { root!.render(<App />); });
-  expect(document.body.textContent).toContain("This share link is unavailable.");
-  expect(fetch).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(document.querySelector(".login-card")).not.toBeNull());
+  expect(document.body.textContent).not.toContain("This share link is unavailable.");
+  expect(requested).not.toContain("/api/share");
   expect(window.location.pathname).toBe("/share");
+
+  await act(async () => { root!.unmount(); });
+  document.body.replaceChildren();
+  signedIn = true;
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => { root!.render(<App />); });
+  await vi.waitFor(() => expect(document.querySelector(".share-landing")).not.toBeNull());
+  expect(document.body.textContent).toContain("Read-only share link");
+  expect(document.body.textContent).toContain("#token");
+  expect(document.body.textContent).not.toContain("This share link is unavailable.");
+  expect(requested).not.toContain("/api/share");
+  expect(window.location.pathname).toBe("/share");
+
+  const back = [...document.querySelectorAll("button")].find((button) => button.textContent === "Back to deck")!;
+  await act(async () => { back.click(); });
+  await vi.waitFor(() => expect(document.querySelector(".deck-root")).not.toBeNull());
+  expect(window.location.pathname).toBe("/");
 });
 
 it("drops an already expired payload instead of keeping it on screen", async () => {

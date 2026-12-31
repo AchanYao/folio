@@ -1,0 +1,17 @@
+export const appearanceMessages = {
+  appearance: ["外观", "Appearance"],
+  appearanceStyle: ["视觉风格", "Visual style"],
+  appearanceMode: ["昼夜模式", "Light and dark mode"],
+  appearanceAtelier: ["案头暖纸", "Atelier Paper"],
+  appearanceInstrument: ["精密石铝", "Instrument"],
+  appearanceForest: ["青墨林影", "Forest Ink"],
+  appearanceMono: ["建筑灰阶", "Monochrome"],
+  appearanceAtelierHint: ["暖纸底色与朱墨", "Warm paper and cinnabar"],
+  appearanceInstrumentHint: ["冷石铝与紧凑几何", "Chalk aluminum and precise edges"],
+  appearanceForestHint: ["低眩光青墨与林影", "Low-glare ink and sage"],
+  appearanceMonoHint: ["灰阶界面，色相只用于状态", "Gray surfaces, color reserved for status"],
+  appearanceLight: ["浅色", "Light"],
+  appearanceDark: ["深色", "Dark"],
+  appearanceAuto: ["自动夜间", "Automatic night"],
+  appearanceDone: ["完成", "Done"],
+} as const;

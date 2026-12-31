@@ -167,6 +167,8 @@ export type StageRunDto = SharedPromptMetadata & {
   workspaceRestoreSuggested?: boolean;
   /** Human task detail only. Direct Paseo session link when the run binding is still valid. */
   paseoAgentUrl?: string | null;
+  /** Human task detail only. Bound Paseo endpoint generation for stage chat identity. */
+  paseoEndpointGeneration?: number | null;
   startedAt: string;
   activeRunningSince?: string | null;
   finishedAt: string | null;

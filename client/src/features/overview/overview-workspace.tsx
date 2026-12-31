@@ -1,6 +1,6 @@
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { InboxItemDto } from "@shared/dto/inbox";
-import type { ProjectDto, TaskTypeDto } from "@shared/dto/task";
+import type { ProjectDto, TaskDto, TaskTypeDto } from "@shared/dto/task";
 import type { WorkflowTemplateDto } from "@shared/dto/workflow";
 import type { DisplayText } from "@/lib/messages";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import type { InboxWorkspaceModel } from "./use-inbox-workspace";
 export function OverviewWorkspace({
   model,
   inbox,
+  activeTasks = [],
   projects,
   taskTypes = [],
   templates,
@@ -25,7 +26,10 @@ export function OverviewWorkspace({
   onOpenStatus,
   onOpenAgents,
   onOpenScheduling,
+  onOpenSchedules,
   onOpenDispatchSettings,
+  onOpenTasks,
+  onOpenCreateTask,
   dispatchEnabled = true,
   onNewProject,
   onProjectDeleted,
@@ -41,6 +45,7 @@ export function OverviewWorkspace({
 }: {
   model: InboxWorkspaceModel;
   inbox: InboxItemDto[];
+  activeTasks?: TaskDto[];
   projects: ProjectDto[];
   taskTypes?: TaskTypeDto[];
   templates: WorkflowTemplateDto[];
@@ -54,7 +59,10 @@ export function OverviewWorkspace({
   onOpenStatus: (status: string) => void;
   onOpenAgents: () => void;
   onOpenScheduling: () => void;
+  onOpenSchedules?: () => void;
   onOpenDispatchSettings?: () => void;
+  onOpenTasks?: () => void;
+  onOpenCreateTask?: (projectId?: string) => void;
   dispatchEnabled?: boolean;
   onNewProject: () => void;
   onProjectDeleted: (id: string) => void;
@@ -80,6 +88,7 @@ export function OverviewWorkspace({
           dispatchEnabled={dispatchEnabled}
           onEditingChange={onEditingChange}
           inbox={inbox}
+          activeTasks={activeTasks}
           connections={connections}
           onboarding={onboarding}
           onOpenTask={onOpenTask}
@@ -96,10 +105,14 @@ export function OverviewWorkspace({
           onOpenStatus={onOpenStatus}
           onOpenAgents={onOpenAgents}
           onOpenScheduling={onOpenScheduling}
+          onOpenSchedules={onOpenSchedules}
           onOpenDispatchSettings={onOpenDispatchSettings}
+          onOpenTasks={onOpenTasks}
+          onOpenCreateTask={onOpenCreateTask}
           onNewProject={onNewProject}
           onProjectDeleted={onProjectDeleted}
           onChanged={onChanged}
+          revision={revision}
         />
       </div>
       {model.inboxPanelOpen ? (

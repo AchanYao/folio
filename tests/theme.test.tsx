@@ -8,9 +8,12 @@ import { afterEach, expect, it, vi } from "vitest";
 import { App } from "../client/src/app.js";
 import { api } from "../client/src/lib/api.js";
 import type { TaskDto } from "../shared/dto/task.js";
+import { transformAppearanceHtml } from "../client/appearance-html.js";
+import { appearanceColor } from "../shared/appearance.js";
+import { appearancePalette } from "../client/src/lib/appearance-palette.js";
 
 const key = "folio.theme";
-const names = /^(Switch to (dark|light) mode|切换到(深色|明亮)模式)$/;
+const names = /^(Appearance|外观)$/;
 const task: TaskDto = {
   id: "tsk_theme", projectId: "prj_theme", projectName: "Project", title: "Theme fixture", description: "",
   acceptanceCriteria: "", nextAction: "", status: "backlog", priority: "none", taskTypeId: null, taskType: null, ownerType: "human", ownerName: "Owner", ownerAgentKey: null,
@@ -73,15 +76,34 @@ function buttons(container: ParentNode = document) {
   return [...container.querySelectorAll<HTMLButtonElement>("button")].filter((button) => names.test(button.getAttribute("aria-label") ?? ""));
 }
 
-function toggle(label: string) {
+function trigger(label: string) {
   const all = buttons();
   expect(all).toHaveLength(1);
   const [button] = all;
-  expect(button.closest(".rail-footer")).not.toBeNull();
+  expect(button.closest(".horizon")).not.toBeNull();
   expect(button.getAttribute("aria-label")).toBe(label);
   expect(button.title).toBe(label);
   expect(button.tabIndex).toBe(0);
   return button;
+}
+
+function byName(label: string, container: ParentNode = document) {
+  const result = [...container.querySelectorAll<HTMLButtonElement>("button")]
+    .find((button) => (button.getAttribute("aria-label") ?? button.textContent?.trim()) === label);
+  expect(result, label).toBeDefined();
+  return result!;
+}
+
+async function selectAppearance(label: string, polarity: string, done: string, style?: string) {
+  const button = trigger(label);
+  await act(async () => button.click());
+  const dialog = document.querySelector('.appearance-popover[role="dialog"]')!;
+  expect(dialog).not.toBeNull();
+  if (style) await act(async () => byName(style, dialog).click());
+  await act(async () => byName(polarity, dialog).click());
+  expect(byName(polarity, dialog).getAttribute("aria-pressed")).toBe("true");
+  await act(async () => byName(done, dialog).click());
+  await vi.waitFor(() => expect(document.activeElement).toBe(button));
 }
 
 function enter(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
@@ -98,7 +120,7 @@ function ensureThemeColorMeta() {
   if (!meta) {
     meta = document.createElement("meta");
     meta.name = "theme-color";
-    meta.content = "#ffffff";
+    meta.content = "";
     document.head.append(meta);
   }
   return meta;
@@ -109,7 +131,9 @@ afterEach(async () => {
   root = undefined;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
   document.documentElement.removeAttribute("data-theme");
+  document.documentElement.removeAttribute("data-style");
   document.documentElement.style.removeProperty("color-scheme");
   document.querySelector('meta[name="theme-color"]')?.remove();
   document.body.replaceChildren();
@@ -123,32 +147,35 @@ it("keeps the task, query and unsent comment intact during a bilingual round tri
   localStorage.setItem("folio.interface-language", "en");
   const path = `/tasks/${task.id}`;
   const fetch = await mount(true, path);
-  const button = toggle("Switch to dark mode");
-  const language = document.querySelector<HTMLSelectElement>(".rail-footer .language-select")!;
-  expect(document.querySelectorAll(".language-select")).toHaveLength(1);
+  const button = trigger("Appearance");
+  await act(async () => byName("Search").click());
   const query = document.querySelector<HTMLInputElement>("input.search")!;
   const comment = document.querySelector<HTMLTextAreaElement>("textarea")!;
   await act(async () => {
     enter(query, task.title);
     enter(comment, "Unsent comment");
-    button.focus();
-    button.click();
   });
+  await act(async () => document.querySelector<HTMLButtonElement>(".cmd-close")!.click());
+  await selectAppearance("Appearance", "Dark", "Done", "Forest Ink");
   expect(theme()).toBe("dark");
-  expect(toggle("Switch to light mode")).toBe(button);
-  expect(document.activeElement).toBe(button);
+  expect(document.documentElement.dataset.style).toBe("forest");
+  expect(trigger("Appearance")).toBe(button);
+  await act(async () => byName("Manage").click());
+  const language = document.querySelector<HTMLSelectElement>(".manage-utilities .language-select")!;
+  expect(document.querySelectorAll(".language-select")).toHaveLength(1);
   await act(async () => {
     language.value = "zh-CN";
     language.dispatchEvent(new Event("change", { bubbles: true }));
   });
-  await act(async () => toggle("切换到明亮模式").click());
+  await act(async () => language.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  await selectAppearance("外观", "浅色", "完成");
   expect(theme()).toBe("light");
-  expect(toggle("切换到深色模式")).toBe(button);
+  expect(trigger("外观")).toBe(button);
   expect(location.pathname).toBe(path);
   expect(document.body.textContent).toContain(task.title);
-  expect(document.querySelector("input.search")).toBe(query);
   expect(document.querySelector("textarea")).toBe(comment);
-  expect(query.value).toBe(task.title);
+  await act(async () => byName("检索").click());
+  expect(document.querySelector<HTMLInputElement>("input.search")?.value).toBe(task.title);
   expect(comment.value).toBe("Unsent comment");
   expect(fetch.mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
 });
@@ -157,7 +184,7 @@ it("puts no second switch in a Radix portal", async () => {
   systemTheme(false);
   localStorage.setItem("folio.interface-language", "en");
   await mount(true);
-  await act(async () => toggle("Switch to dark mode").click());
+  await selectAppearance("Appearance", "Dark", "Done");
   const create = [...document.querySelectorAll("#overview-projects button")].find((button) => button.textContent === "New project") as HTMLButtonElement;
   await act(async () => create.click());
   const dialog = document.querySelector('[role="dialog"]')!;
@@ -185,20 +212,22 @@ it("locks an explicit theme across system changes, remount, sign-out and sign-in
   localStorage.setItem("folio.interface-language", "en");
   await mount(true);
   await changeSystem(false);
-  await act(async () => toggle("Switch to dark mode").click());
+  await selectAppearance("Appearance", "Dark", "Done", "Instrument");
   expect(localStorage.getItem(key)).toBe("dark");
+  expect(localStorage.getItem("folio.style")).toBe("instrument");
   await changeSystem(true);
   await changeSystem(false);
   expect(theme()).toBe("dark");
   await mount(true);
   expect(theme()).toBe("dark");
-  const logout = [...document.querySelectorAll("button")].find((button) => button.getAttribute("aria-label") === "Sign out")!;
-  await act(async () => logout.click());
+  expect(document.documentElement.dataset.style).toBe("instrument");
+  await act(async () => byName("Manage").click());
+  await act(async () => byName("Sign out").click());
   expect(buttons()).toEqual([]);
   expect(theme()).toBe("dark");
   const login = document.querySelector<HTMLFormElement>(".login-card")!;
   await act(async () => login.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
-  await act(async () => toggle("Switch to light mode").click());
+  await selectAppearance("Appearance", "Light", "Done");
   expect(localStorage.getItem(key)).toBe("light");
   await changeSystem(true);
   expect(theme()).toBe("light");
@@ -210,26 +239,25 @@ it("switches and locks for this page when storage reads and writes throw", async
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("Unavailable"); });
   vi.spyOn(navigator, "languages", "get").mockReturnValue(["en"]);
   await mount(true);
-  await act(async () => toggle("Switch to light mode").click());
+  await selectAppearance("Appearance", "Light", "Done");
   expect(theme()).toBe("light");
   await changeSystem(false);
   await changeSystem(true);
   expect(theme()).toBe("light");
-  await act(async () => toggle("Switch to dark mode").click());
+  await selectAppearance("Appearance", "Dark", "Done");
   expect(theme()).toBe("dark");
 });
 
 it.each([
-  ["dark", false, "dark", "#17181c"], ["light", true, "light", "#ffffff"], [null, true, "dark", "#17181c"],
-  ["sepia", true, "dark", "#17181c"], [null, undefined, "light", "#ffffff"], ["throws", true, "dark", "#17181c"],
-] as const)("sets the initial root theme before the app loads (saved %s, system dark %s)", (saved, dark, expected, expectedColor) => {
-  const html = readFileSync(new FileURL("../client/index.html", import.meta.url), "utf8");
+  ["dark", false, "dark"], ["light", true, "light"], [null, true, "dark"],
+  ["sepia", true, "dark"], [null, undefined, "light"], ["throws", true, "dark"],
+] as const)("sets the initial root theme before the app loads (saved %s, system dark %s)", (saved, dark, expected) => {
+  const html = transformAppearanceHtml(readFileSync(new FileURL("../client/index.html", import.meta.url), "utf8"));
   const page = new DOMParser().parseFromString(html, "text/html");
   const storage = {
     getItem: vi.fn((name: string) => {
-      if (name !== key) return null;
       if (saved === "throws") throw new Error("Unavailable");
-      return saved;
+      return name === key ? saved : "invalid-style";
     }),
     setItem: vi.fn(),
   };
@@ -238,10 +266,12 @@ it.each([
   for (const script of page.head.querySelectorAll("script:not([src]):not([type=module])")) {
     runInNewContext(script.textContent ?? "", { document: page, localStorage: storage, navigator, window });
   }
+  expect(page.documentElement.dataset.style).toBe("atelier");
   expect(page.documentElement.dataset.theme).toBe(expected);
   expect(page.documentElement.style.colorScheme).toBe(expected);
-  expect(page.querySelector('meta[name="theme-color"]')?.getAttribute("content")).toBe(expectedColor);
-  expect(storage.getItem).toHaveBeenCalledWith(key);
+  expect(page.querySelector('meta[name="theme-color"]')?.getAttribute("content"))
+    .toBe(appearanceColor(appearancePalette, "atelier", expected, "--canvas"));
+  if (saved !== "throws") expect(storage.getItem).toHaveBeenCalledWith(key);
   expect(storage.setItem).not.toHaveBeenCalled();
 });
 
@@ -250,11 +280,33 @@ it("keeps meta[name=theme-color] in sync when switching themes or following syst
   const changeSystem = systemTheme(false);
   localStorage.setItem("folio.interface-language", "en");
   await mount(true);
-  expect(themeColor()).toBe("#ffffff");
+  expect(themeColor()).toBe(appearanceColor(appearancePalette, "atelier", "light", "--canvas"));
   await changeSystem(true);
-  expect(themeColor()).toBe("#17181c");
-  await act(async () => toggle("Switch to light mode").click());
-  expect(themeColor()).toBe("#ffffff");
-  await act(async () => toggle("Switch to dark mode").click());
-  expect(themeColor()).toBe("#17181c");
+  expect(themeColor()).toBe(appearanceColor(appearancePalette, "atelier", "dark", "--canvas"));
+  await selectAppearance("Appearance", "Light", "Done", "Monochrome");
+  expect(themeColor()).toBe(appearanceColor(appearancePalette, "mono", "light", "--canvas"));
+  await selectAppearance("Appearance", "Dark", "Done");
+  expect(themeColor()).toBe(appearanceColor(appearancePalette, "mono", "dark", "--canvas"));
+});
+
+it("updates explicit Automatic night at the local minute boundary and receives another tab's preference", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  vi.setSystemTime(new Date(2026, 11, 31, 22, 59, 59, 900));
+  systemTheme(false);
+  localStorage.setItem("folio.interface-language", "en");
+  localStorage.setItem(key, "auto");
+  await mount(false);
+  expect(theme()).toBe("light");
+  await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+  expect(theme()).toBe("dark");
+  expect(localStorage.getItem(key)).toBe("auto");
+
+  vi.setSystemTime(new Date(2027, 0, 1, 7));
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(theme()).toBe("light");
+  await act(async () => {
+    localStorage.setItem("folio.style", "forest");
+    window.dispatchEvent(new StorageEvent("storage", { key: "folio.style", newValue: "forest" }));
+  });
+  expect(document.documentElement.dataset.style).toBe("forest");
 });

@@ -30,10 +30,39 @@ function mount(node: ReactElement) {
   });
 }
 
-function sidebarToggle(label = "收起侧栏") {
-  const toggle = document.querySelector<HTMLButtonElement>(`.rail button[aria-label="${label}"]`);
-  if (!toggle) throw new Error(`Missing sidebar control: ${label}`);
-  return toggle;
+async function openManage() {
+  if (!document.querySelector(".hz-popover.manage-pop")) {
+    await act(async () => document.querySelector<HTMLButtonElement>(".hz-manage")!.click());
+  }
+  return document.querySelector<HTMLElement>(".hz-popover.manage-pop")!;
+}
+
+async function closeManage() {
+  if (document.querySelector(".hz-popover.manage-pop")) {
+    await act(async () => document.querySelector<HTMLButtonElement>(".hz-manage")!.click());
+  }
+}
+
+async function chooseLanguage(value: "zh-CN" | "en") {
+  const had = Boolean(document.querySelector(".hz-popover.manage-pop"));
+  await openManage();
+  const select = document.querySelector<HTMLSelectElement>(".manage-utilities .language-select")!;
+  await act(async () => {
+    select.value = value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  if (!had) await closeManage();
+}
+
+async function openSearchModal() {
+  if (!document.querySelector(".hz-popover.manage-pop")) {
+    await act(async () => document.querySelector<HTMLButtonElement>(".hz-search")?.click());
+  }
+  return document.querySelector<HTMLInputElement>("input.search")!;
+}
+
+async function openNewTask() {
+  await act(async () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "c", bubbles: true })));
 }
 
 function task(partial: Partial<TaskDto> = {}): TaskDto {
@@ -143,9 +172,15 @@ function board(extra: {
 }
 
 function clickNav(label: string) {
-  const button = [...document.querySelectorAll("button")].find((item) => item.getAttribute("aria-label") === label);
+  const button = [...document.querySelectorAll<HTMLButtonElement>(".horizon .hz-nav-deck, .horizon .hz-nav-tasks")].find((item) => item.getAttribute("aria-label") === label);
+  if (button) {
+    act(() => button.click());
+    return;
+  }
+  act(() => document.querySelector<HTMLButtonElement>(".hz-manage")?.click());
   act(() => {
-    button?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    const item = [...document.querySelectorAll<HTMLButtonElement>(".hz-popover.manage-pop .manage-item")].find((node) => node.getAttribute("aria-label") === label);
+    item?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   });
 }
 
@@ -218,22 +253,21 @@ async function tick(ms = 0) {
 }
 
 describe("dashboard resources", () => {
-  it("keeps the signed-in name out of the shared sidebar", async () => {
+  it("keeps the signed-in name out of the horizon and Manage popover", async () => {
     vi.stubGlobal("fetch", async (path: string) => resourceResponse(path));
     mount(createElement(App));
     await tick();
 
-    const rail = document.querySelector("aside.rail");
-    expect(rail).not.toBeNull();
-    expect(rail?.textContent).not.toContain("阿婵");
-    expect(rail?.children).toHaveLength(3);
-    expect(rail?.firstElementChild?.matches(".brand")).toBe(true);
-    expect(rail?.children[1]?.matches("nav.nav")).toBe(true);
-    expect(rail?.lastElementChild?.matches(".rail-footer")).toBe(true);
-    expect(rail?.querySelector(".rail-footer button")?.getAttribute("aria-label")).toBe("设置");
+    const horizon = document.querySelector<HTMLElement>(".horizon")!;
+    expect(horizon).not.toBeNull();
+    expect(horizon.textContent).not.toContain("阿婵");
+    expect([...horizon.children].map((child) => child.className)).toEqual(["hz-group", "hz-group", "hz-group"]);
+    expect(horizon.querySelector(".hz-brand")?.getAttribute("aria-label")).toBe("Folio");
+    await openManage();
+    expect(document.querySelector(".hz-popover.manage-pop")?.textContent).not.toContain("阿婵");
   });
 
-  it("keeps every destination named, hinted and selectable when the sidebar is collapsed", async () => {
+  it("lists every destination in Manage and navigates without a stale popover", async () => {
     localStorage.setItem("folio.interface-language", "zh-CN");
     vi.stubGlobal("fetch", async (path: string) => {
       const { pathname } = new URL(path, window.location.origin);
@@ -258,90 +292,76 @@ describe("dashboard resources", () => {
     await tick();
 
     const destinations = [
-      ["/", "总览", "Overview"], ["/tasks", "任务", "Tasks"], ["/insights", "质量度量", "Insights"], ["/templates", "流程模板", "Workflow templates"],
-      ["/roles", "角色", "Roles"], ["/events", "外部事件", "External events"], ["/schedules", "定时任务", "Schedules"],
-      ["/model-switch", "自动切模型", "Model switch"], ["/hosts", "宿主机", "Hosts"],
+      ["/", "潮汐台面（总览）", "Tidal deck (overview)"],
+      ["/tasks", "任务看板与列表", "Task board and list"],
+      ["/templates", "流程模板", "Workflow templates"],
+      ["/roles", "角色", "Roles"],
+      ["/events", "外部事件", "External events"],
+      ["/schedules", "定时任务", "Schedules"],
+      ["/model-switch", "自动切模型", "Model switch"],
+      ["/hosts", "宿主机", "Hosts"],
+      ["/insights", "质量度量", "Insights"],
+      ["/settings", "设置", "Settings"],
     ] as const;
-    const toggle = sidebarToggle();
-    const nav = document.getElementById(toggle.getAttribute("aria-controls") ?? "");
-    expect(nav?.matches(".rail nav")).toBe(true);
-    expect(toggle.type).toBe("button");
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    const expectLinks = (language: 1 | 2) => {
-      const links = [...nav!.querySelectorAll<HTMLButtonElement>("button[aria-label]")];
-      expect(links.map((link) => link.getAttribute("aria-label"))).toEqual(destinations.map((row) => row[language]));
-      expect(links.map((link) => link.title)).toEqual(destinations.map((row) => row[language]));
+    const expectMenu = async (language: 1 | 2) => {
+      const menu = await openManage();
+      const labels = [...menu.querySelectorAll<HTMLElement>(".manage-item[aria-label]")].map((item) => item.getAttribute("aria-label"));
+      expect(labels).toEqual([...destinations.map((row) => row[language]), language === 1 ? "只读分享页" : "Read-only share page"]);
+      await closeManage();
     };
-    expectLinks(1);
-
-    toggle.focus();
-    act(() => toggle.click());
-    expect(sidebarToggle("展开侧栏")).toBe(toggle);
-    expect(document.activeElement).toBe(toggle);
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await expectMenu(1);
     for (const [path, label] of destinations) {
       clickNav(label);
       await tick();
       expect(window.location.pathname).toBe(path);
-      expect([...nav!.querySelectorAll('[aria-current="page"][aria-label]')].map((node) => node.getAttribute("aria-label"))).toEqual([label]);
-      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(document.querySelector(".hz-popover.manage-pop")).toBeNull();
+      if (path === "/") expect(document.querySelector('.hz-nav-deck[aria-current="page"]')?.getAttribute("aria-label")).toBe("台面");
+      else if (path === "/tasks") expect(document.querySelector('.hz-nav-tasks[aria-current="page"]')?.getAttribute("aria-label")).toBe("任务");
+      else {
+        const menu = await openManage();
+        expect(menu.querySelector(`.manage-item[aria-label="${label}"]`)?.getAttribute("aria-current")).toBe("page");
+        await closeManage();
+      }
     }
-
-    act(() => {
-      const select = document.querySelector<HTMLSelectElement>(".language-select")!;
-      select.value = "en";
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    expect(sidebarToggle("Expand sidebar")).toBe(toggle);
-    expectLinks(2);
-    act(() => toggle.click());
-    expect(sidebarToggle("Collapse sidebar").getAttribute("aria-expanded")).toBe("true");
-    expectLinks(2);
+    await chooseLanguage("en");
+    await expectMenu(2);
   });
 
-  it("defaults to expanded for an invalid sidebar preference and restores either explicit choice", async () => {
+  it("closes Manage on Escape and outside pointerdown without writing storage", async () => {
     localStorage.setItem("folio.interface-language", "zh-CN");
-    localStorage.setItem("folio.sidebar-collapsed", "invalid");
-    vi.stubGlobal("fetch", async (path: string) => resourceResponse(path));
-    const reload = async () => {
-      act(() => view?.unmount());
-      document.body.replaceChildren();
-      mount(<App />);
-      await tick();
-    };
-    await reload();
-    expect(sidebarToggle().getAttribute("aria-expanded")).toBe("true");
-    expect(localStorage.getItem("folio.sidebar-collapsed")).toBe("invalid");
-    act(() => sidebarToggle().click());
-    await reload();
-    expect(sidebarToggle("展开侧栏").getAttribute("aria-expanded")).toBe("false");
-    act(() => sidebarToggle("展开侧栏").click());
-    await reload();
-    expect(sidebarToggle().getAttribute("aria-expanded")).toBe("true");
-  });
-
-  it("still switches the sidebar both ways when storage reads and writes throw", async () => {
-    localStorage.setItem("folio.interface-language", "zh-CN");
-    const getItem = localStorage.getItem.bind(localStorage);
-    const setItem = localStorage.setItem.bind(localStorage);
-    const read = vi.spyOn(localStorage, "getItem").mockImplementation((key) => {
-      if (key === "folio.sidebar-collapsed") throw new DOMException("Storage disabled", "SecurityError");
-      return getItem(key);
-    });
-    const write = vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => {
-      if (key === "folio.sidebar-collapsed") throw new DOMException("Storage disabled", "SecurityError");
-      setItem(key, value);
-    });
     vi.stubGlobal("fetch", async (path: string) => resourceResponse(path));
     mount(<App />);
     await tick();
-    expect(read).toHaveBeenCalledWith("folio.sidebar-collapsed");
-    expect(sidebarToggle().getAttribute("aria-expanded")).toBe("true");
-    act(() => sidebarToggle().click());
-    expect(sidebarToggle("展开侧栏").getAttribute("aria-expanded")).toBe("false");
-    act(() => sidebarToggle("展开侧栏").click());
-    expect(sidebarToggle().getAttribute("aria-expanded")).toBe("true");
-    expect(write.mock.calls.map(([key]) => key)).toEqual(["folio.sidebar-collapsed", "folio.sidebar-collapsed"]);
+    const trigger = document.querySelector<HTMLButtonElement>(".hz-manage")!;
+    await openManage();
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(document.querySelector(".hz-popover.manage-pop")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    await openManage();
+    await act(async () => document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
+    expect(document.querySelector(".hz-popover.manage-pop")).toBeNull();
+    expect(localStorage.getItem("folio.sidebar-collapsed")).toBeNull();
+  });
+
+  it("keeps horizon navigation usable when storage reads and writes throw", async () => {
+    localStorage.setItem("folio.interface-language", "zh-CN");
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new DOMException("Storage disabled", "SecurityError"); });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("Storage disabled", "SecurityError"); });
+    vi.stubGlobal("fetch", async (path: string) => {
+      const { pathname } = new URL(path, window.location.origin);
+      if (pathname === "/api/tasks") return Response.json({ tasks: [] });
+      return resourceResponse(pathname);
+    });
+    mount(<App />);
+    await tick();
+    clickNav("任务");
+    await tick();
+    expect(window.location.pathname).toBe("/tasks");
+    await act(async () => document.querySelector<HTMLButtonElement>(".hz-manage")!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('.manage-item[aria-label="设置"]')!.click());
+    await tick();
+    expect(window.location.pathname).toBe("/settings");
   });
 
   it("keeps successful projects visible through an independent failure and ignores an older poll", async () => {
@@ -378,7 +398,7 @@ describe("dashboard resources", () => {
     expect(document.body.textContent).not.toContain("落后的项目");
     expect(document.body.textContent).not.toContain("项目暂不可用");
     await act(async () => {
-      [...document.querySelectorAll("button")].find((item) => item.textContent === "新建任务")?.click();
+      [...document.querySelectorAll<HTMLButtonElement>(".entry-dock button")].find((item) => item.textContent?.trim() === "完整表单")?.click();
     });
     expect(fetch.mock.calls.filter(([path]) => path === "/api/templates")).toHaveLength(1);
     await act(async () => {
@@ -435,21 +455,20 @@ describe("dashboard resources", () => {
     mount(createElement(App));
     await tick();
     expect(document.body.textContent).toContain("旧会话项目");
-    act(() => sidebarToggle().click());
+    await openManage();
     await act(async () => {
-      document.querySelector<HTMLButtonElement>(".sign-out")?.click();
+      document.querySelector<HTMLButtonElement>(".manage-utilities .sign-out")?.click();
     });
     expect(document.querySelector("input[type=password]")).toBeTruthy();
-    expect(document.querySelector("aside.rail")).toBeNull();
-    expect(document.querySelector('button[aria-label="展开侧栏"]')).toBeNull();
+    expect(document.querySelector(".horizon")).toBeNull();
+    expect(document.querySelector(".hz-manage")).toBeNull();
     await act(async () => {
       document.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
     expect(document.querySelector("input[type=password]")).toBeNull();
-    const rail = document.querySelector("aside.rail");
-    expect(rail).not.toBeNull();
-    expect(sidebarToggle("展开侧栏").getAttribute("aria-expanded")).toBe("false");
-    expect(rail?.textContent).not.toContain("Next Session");
+    const horizon = document.querySelector<HTMLElement>(".horizon");
+    expect(horizon).not.toBeNull();
+    expect(horizon?.textContent).not.toContain("Next Session");
     expect(document.body.textContent).not.toContain("旧会话项目");
     oldInbox.resolve();
     await tick();
@@ -458,9 +477,7 @@ describe("dashboard resources", () => {
     await tick();
     expect(document.body.textContent).toContain("新会话项目");
     expect(document.querySelector("input[type=password]")).toBeNull();
-    await act(async () => {
-      [...document.querySelectorAll("button")].find((item) => item.textContent === "新建任务")?.click();
-    });
+    await openNewTask();
     const form = document.querySelector<HTMLFormElement>('[role="dialog"] form')!;
     form.querySelector<HTMLInputElement>('input[name="title"]')!.value = "新会话任务";
     await act(async () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
@@ -496,11 +513,7 @@ it("updates the overview empty states when the interface language changes", asyn
   expect(document.querySelector("#overview-inbox .empty p")).toBeNull();
   expect(document.body.textContent).not.toContain("不表示某个代理的心跳");
   expect(document.querySelector("#overview-projects .empty p")?.textContent).toBe("当前没有项目。刷新后再查看；如果仍然是空的，再用「项目」区块的「新建项目」。");
-  act(() => {
-    const select = document.querySelector<HTMLSelectElement>(".language-select")!;
-    select.value = "en";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  await chooseLanguage("en");
   expect(document.querySelector("#overview-inbox .empty h2")?.textContent).toBe("Nothing needs your attention right now");
   expect(document.querySelector("#overview-inbox .empty p")).toBeNull();
   expect(document.body.textContent).not.toContain("not an Agent heartbeat");
@@ -542,6 +555,7 @@ describe("board search and filters", () => {
     ["zh-CN", "新建任务", "属性", "编辑属性", "列表", "负责人", "验收人", ["状态", "任务", "下一步", "更新"]],
     ["en", "New task", "Properties", "Edit properties", "List", "Owner", "Reviewer", ["Status", "Tasks", "Next step", "Updated"]],
   ] as const)("keeps legacy task names out of the task UI and edits in %s", async (language, create, properties, edit, list, owner, reviewer, columns) => {
+    void create;
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     localStorage.setItem("folio.interface-language", language);
     localStorage.setItem("folio.onboarding.v1", "skipped");
@@ -575,7 +589,7 @@ describe("board search and filters", () => {
 
     mount(<App />);
     await tick();
-    await click(create);
+    await openNewTask();
     noNames(document.querySelector('[role="dialog"] form'));
     await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     expect(document.querySelector('[role="dialog"]')).toBeNull();
@@ -589,8 +603,8 @@ describe("board search and filters", () => {
     expect(table.querySelectorAll("tbody td")).toHaveLength(columns.length);
     noNames(table);
 
-    clickNav(language === "en" ? "Overview" : "总览");
-    const search = document.querySelector<HTMLInputElement>("input.search")!;
+    clickNav(language === "en" ? "Deck" : "台面");
+    const search = await openSearchModal();
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, currentTask.title);
       search.dispatchEvent(new Event("input", { bubbles: true }));
@@ -630,7 +644,7 @@ describe("board search and filters", () => {
     };
     mount(createElement(App));
     await tick();
-    const search = document.querySelector<HTMLInputElement>("input.search")!;
+    const search = await openSearchModal();
     type(search, currentTask.title);
     await tick(300);
     expect(document.querySelector('[role="option"]')?.textContent).toContain(currentTask.title);
@@ -642,16 +656,18 @@ describe("board search and filters", () => {
     type(draft, "Keep this unsent comment");
     const calls = fetch.mock.calls.length;
 
-    const link = document.querySelector<HTMLAnchorElement>('.rail-footer a[href="https://github.com/AchanYao/folio"]');
+    await openManage();
+    const link = document.querySelector<HTMLAnchorElement>('.manage-pop a[href="https://github.com/AchanYao/folio"]');
     expect(link).not.toBeNull();
     // Let app handlers run, but leave the browser's new-tab navigation to the browser check.
     window.addEventListener("click", (event) => event.preventDefault(), { once: true });
     await act(async () => link!.click());
+    await closeManage();
 
     expect(fetch).toHaveBeenCalledTimes(calls);
     expect(window.location.href).toBe(url);
     expect(document.querySelector(".detail-page h2")?.textContent).toBe(currentTask.title);
-    expect(document.querySelector<HTMLInputElement>("input.search")?.value).toBe(currentTask.title);
+    expect((await openSearchModal()).value).toBe(currentTask.title);
     expect(document.querySelector<HTMLTextAreaElement>(".detail-page textarea")?.value).toBe("Keep this unsent comment");
   });
 
@@ -738,7 +754,7 @@ describe("board search and filters", () => {
     vi.stubGlobal("fetch", fetch);
     mount(createElement(App));
     await tick();
-    const input = document.querySelector<HTMLInputElement>("input.search")!;
+    const input = await openSearchModal();
     const projectSelect = document.querySelector<HTMLSelectElement>("select[aria-label='项目']")!;
     const statusSelect = () => document.querySelector<HTMLSelectElement>("select[aria-label='状态']")!;
     const waiting = () => document.querySelector<HTMLButtonElement>(".waiting-filter")!;
@@ -764,6 +780,7 @@ describe("board search and filters", () => {
     await setSearch("历史");
     expect(overflow()?.textContent).toBe("查看全部（还有 39 条）");
     expect(document.querySelector('[data-task-id="done-1"]')).toBeNull();
+    await act(async () => document.querySelector<HTMLButtonElement>(".cmd-close")!.click());
 
     const historyDepth = window.history.length;
     act(() => overflow()?.click());
@@ -782,9 +799,9 @@ describe("board search and filters", () => {
     expect(window.history.length).toBe(historyDepth);
     expect(document.activeElement?.textContent).toBe("列表");
     const requestsBeforeCollapse = fetch.mock.calls.length;
-    act(() => sidebarToggle().click());
+    await openManage();
     expectList();
-    act(() => sidebarToggle("展开侧栏").click());
+    await closeManage();
     expectList();
     expect(fetch.mock.calls).toHaveLength(requestsBeforeCollapse);
     for (const useBrowserBack of [false, true]) {
@@ -977,12 +994,12 @@ describe("board search and filters", () => {
       return body({});
     });
     mount(createElement(App));
-    for (let i = 0; i < 20 && !document.body.textContent?.includes("需要你处理"); i += 1) await tick();
+    for (let i = 0; i < 20 && !document.body.textContent?.includes("待拍板队列"); i += 1) await tick();
     clickNav("任务");
     for (let i = 0; i < 20 && !document.body.textContent?.includes("旧任务"); i += 1) await tick();
     expect(document.querySelector(".task-card")?.textContent).toContain("旧任务");
 
-    const input = document.querySelector<HTMLInputElement>("input[aria-label='搜索任务、ID、说明、项目']");
+    const input = await openSearchModal();
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
     await act(async () => {
       setter?.call(input, "失败");
@@ -1040,7 +1057,7 @@ describe("board search and filters", () => {
     mount(createElement(App));
     for (let i = 0; i < 20 && !paths.some((item) => item.endsWith("/api/projects")); i += 1) await tick();
     const projectsBefore = paths.filter((item) => item.endsWith("/api/projects")).length;
-    expect(document.querySelector("h2")?.textContent).toBe("需要你处理");
+    expect(document.querySelector("h2")?.textContent).toBe("待拍板队列");
 
     clickNav("任务");
     const projectSelect = document.querySelector<HTMLSelectElement>("select[aria-label='项目']");
@@ -1050,10 +1067,10 @@ describe("board search and filters", () => {
       projectSelect.value = "prj_1";
       projectSelect.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    clickNav("总览");
-    expect(document.querySelector("h2")?.textContent).toBe("需要你处理");
+    clickNav("台面");
+    expect(document.querySelector("h2")?.textContent).toBe("待拍板队列");
 
-    const input = document.querySelector<HTMLInputElement>("input[aria-label='搜索任务、ID、说明、项目']");
+    const input = await openSearchModal();
     expect(input).toBeTruthy();
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
     await act(async () => {
@@ -1099,15 +1116,16 @@ describe("board search and filters", () => {
     pressEnter(input);
     expect(paths.some((item) => item.includes("/api/tasks/tsk_new"))).toBe(true);
 
-    clickNav("总览");
+    clickNav("台面");
+    const failedInput = await openSearchModal();
     await act(async () => {
-      setter?.call(input, "坏");
-      input?.dispatchEvent(new Event("input", { bubbles: true }));
+      setter?.call(failedInput, "坏");
+      failedInput?.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await tick(320);
     for (let i = 0; i < 10 && !document.getElementById("global-search-results")?.textContent?.includes("搜索失败"); i += 1) await tick();
     const detailCalls = paths.filter((item) => item.includes("/api/tasks/tsk_")).length;
-    pressEnter(input);
+    pressEnter(failedInput);
     expect(paths.filter((item) => item.includes("/api/tasks/tsk_"))).toHaveLength(detailCalls);
     expect(document.getElementById("global-search-results")?.textContent).toContain("搜索失败");
   });

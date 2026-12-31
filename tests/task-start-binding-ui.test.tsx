@@ -303,9 +303,10 @@ describe("creating a task with a template preference", () => {
     document.body.append(host);
     root = createRoot(host);
     await act(async () => root!.render(createElement(App)));
-    await until(() => expect([...host.querySelectorAll<HTMLButtonElement>(".topbar button")]
-      .find((node) => node.textContent?.trim() === "新建任务")?.disabled).toBe(false));
-    await click(() => [...host.querySelectorAll<HTMLButtonElement>(".topbar button")].find((node) => node.textContent?.trim() === "新建任务"));
+    const fullForm = () => [...host.querySelectorAll<HTMLButtonElement>(".entry-dock button")]
+      .find((node) => node.textContent?.trim() === "完整表单");
+    await until(() => expect(fullForm()?.disabled).toBe(false));
+    await click(fullForm);
     const dialog = () => document.querySelector<HTMLElement>("[role='dialog']")!;
     await until(() => expect(dialog()).not.toBeNull());
     const select = [...dialog().querySelectorAll<HTMLSelectElement>("form select")]
@@ -444,8 +445,11 @@ describe("default immediate start when creating a task", () => {
   }
 
   async function openTaskDialog(label: string) {
-    await until(() => expect(button(label)?.disabled).toBe(false));
-    await click(() => button(label));
+    void label;
+    const fullForm = () => [...document.querySelectorAll<HTMLButtonElement>(".entry-dock button")]
+      .find((item) => item.textContent?.trim() === "完整表单" || item.textContent?.trim() === "Full form");
+    await until(() => expect(fullForm()?.disabled).toBe(false));
+    await click(fullForm);
     await until(() => expect(dialog()).not.toBeNull());
   }
 
@@ -789,7 +793,7 @@ describe("default immediate start when creating a task", () => {
     await act(async () => document.querySelector(".dialog-overlay")?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true })));
     expect(dialog()).not.toBeNull();
     expect(projectSelect().value).toBe("pro_wt");
-    await click(() => button("新建任务"));
+    await click(() => [...document.querySelectorAll<HTMLButtonElement>(".entry-dock button")].find((item) => item.textContent?.trim() === "完整表单"));
     expect(projectSelect().value).toBe("pro_wt");
     expect(dialog()!.querySelector<HTMLInputElement>("input[name='title']")!.value).toBe("旧草稿");
     releaseCreate();

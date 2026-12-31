@@ -105,7 +105,7 @@ it.each([
     expect(rule?.value).toBe("earlier_first");
   });
 
-  await act(async () => document.querySelector<HTMLButtonElement>(`.nav-btn[aria-label="${language === "zh-CN" ? "总览" : "Overview"}"]`)!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>(".hz-nav-deck")!.click());
   await open(createLabel, "#overview-projects");
   expect(dialog().querySelector('select[name="schedulingPolicy"]')).toBeNull();
   expect(dialog().querySelector('input[name="maxConcurrency"]')).toBeNull();

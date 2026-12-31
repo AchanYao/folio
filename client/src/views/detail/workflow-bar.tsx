@@ -13,6 +13,7 @@ import { useTranslator } from "@/lib/language";
 import type { MessageKey } from "@/lib/messages";
 import type { RejectDraft } from "./types";
 import { ResourceResumeIntervention } from "./resource-resume-dialog";
+import { formatProviderModelLabel } from "./sheet/sheet-format";
 import { firstTemplateStage } from "./workflow-rules";
 
 export function WorkflowBar({
@@ -407,7 +408,7 @@ export function WorkflowBar({
               <Select value={chosenCandidate ?? ""} onChange={(event) => setCandidateIndex(event.target.value === "" ? null : Number(event.target.value))}>
                 {candidateChoices.map((candidate, index) => (
                   <option key={`${candidate.provider}-${index}`} value={index === 0 ? "" : index}>
-                    {index === 0 ? t("stageTimeoutCandidateDefault", candidate.provider) : t("stageTimeoutCandidateOption", index + 1, candidate.provider)}
+                    {index === 0 ? t("stageTimeoutCandidateDefault", formatProviderModelLabel(candidate.provider) ?? candidate.provider) : t("stageTimeoutCandidateOption", index + 1, formatProviderModelLabel(candidate.provider) ?? candidate.provider)}
                   </option>
                 ))}
               </Select>

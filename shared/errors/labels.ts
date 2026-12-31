@@ -95,6 +95,8 @@ const FIELD_LABEL_EN: Record<string, string> = {
   "投递号": "Delivery ID",
   "进度": "Progress",
   "运行": "Run",
+  "消息": "Message",
+  "消息 ID": "Message ID",
   "连接": "Connection",
   "连接名": "Connection name",
   "退回说明": "Send-back note",

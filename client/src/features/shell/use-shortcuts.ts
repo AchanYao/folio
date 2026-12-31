@@ -23,7 +23,6 @@ export type ShortcutActions = {
   onHandleSearchEscape?: () => boolean;
   canCreateTask: boolean;
   onNewTask: () => void;
-  onToggleSidebar: () => void;
   onGoOverview: () => void;
   onGoTasks: () => void;
   onGoSettings: () => void;
@@ -103,7 +102,7 @@ export function useShortcuts(actions: ShortcutActions): ShortcutsController {
 
       // Platform primary search shortcut: always active outside modal dialogs, even inside inputs.
       if (isSearchModShortcut(event, platform)) {
-        if (modalOpen) return;
+        if (modalOpen && !document.querySelector(".cmd-modal")) return;
         clearChord();
         event.preventDefault();
         current.onFocusSearch(true);
@@ -188,12 +187,6 @@ export function useShortcuts(actions: ShortcutActions): ShortcutsController {
       if (event.key === "/") {
         event.preventDefault();
         current.onFocusSearch(false);
-        return;
-      }
-
-      if (event.key === "[" && window.innerWidth > 960) {
-        event.preventDefault();
-        current.onToggleSidebar();
         return;
       }
 

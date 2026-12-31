@@ -362,11 +362,11 @@ function taskDetail(opts: FolioAppOptions, id: string) {
     commentStageIds: isTaskClosed(task) ? [] : stages.filter((stage) => stage.kind === "agent" && commentStageTarget(store, id, stage.id) !== null).map((stage) => stage.id),
     archivedStages: archivedStages.map((stage) => presentTaskStage(stage, stageRoleNames)),
     runs: runs.map((row) => ({
-      ...presentStageRun(row, redactor),
+      ...presentStageRun(row, redactor, { includeEndpointGeneration: true }),
       paseoWorkspaceId: row.paseo_workspace_id,
       paseoAgentUrl: resolveStageRunAgentUrl(row, loadConnection, opts.paseoWebBaseUrl),
     })),
-    comments: store.collaboration.listComments(id).map((row) => presentComment(row, redactor)),
+    comments: store.collaboration.listComments(id).map((row) => presentComment(row, redactor, { includeChatDelivery: true })),
     attachments: attachments.map(presentAttachment),
     ...(() => {
       const linkRows = store.tasks.listTaskLinks(id);

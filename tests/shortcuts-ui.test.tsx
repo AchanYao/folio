@@ -245,19 +245,20 @@ describe("site-wide shortcuts coordinator", () => {
 
     await act(async () => root?.unmount());
     document.body.replaceChildren();
-    await mountApp({ path: "/share" });
+    await mountApp({ path: "/share#fsh_fixture" });
     dispatchKey(window, "?");
     dispatchKey(window, "c");
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
-  it("handles /, platform Cmd+K/Ctrl+K, C, [, ?, and V shortcuts", async () => {
+  it("handles /, platform Cmd+K/Ctrl+K, C, ?, and V shortcuts in the horizon shell", async () => {
     setPlatform("MacIntel");
     const host = await mountApp({ path: "/" });
-    const search = host.querySelector<HTMLInputElement>("input.search")!;
 
-    // `/` focuses search
+    // `/` opens the command modal and focuses search.
     dispatchKey(document.body, "/");
+    const search = host.querySelector<HTMLInputElement>("input.search")!;
+    expect(search).not.toBeNull();
     expect(document.activeElement).toBe(search);
 
     // Mac preserves Ctrl+K in input, while Cmd+K focuses and selects existing text
@@ -270,25 +271,19 @@ describe("site-wide shortcuts coordinator", () => {
     expect(document.activeElement).toBe(search);
     expect(search.selectionStart).toBe(0);
     expect(search.selectionEnd).toBe(5);
-    search.blur();
+    dispatchKey(search, "Escape");
+    dispatchKey(search, "Escape");
+    dispatchKey(search, "Escape");
+    expect(host.querySelector(".cmd-modal")).toBeNull();
 
-    // `[` toggles sidebar on desktop, ignored when narrow (<= 960)
-    const shell = host.querySelector(".shell")!;
-    expect(shell.getAttribute("data-sidebar-collapsed")).toBe("false");
+    // Sidebar collapse is gone; `[` no longer toggles shell state.
+    expect(host.querySelector(".rail, .shell")).toBeNull();
     dispatchKey(document.body, "[");
-    expect(shell.getAttribute("data-sidebar-collapsed")).toBe("true");
-    dispatchKey(document.body, "[");
-    expect(shell.getAttribute("data-sidebar-collapsed")).toBe("false");
-    window.innerWidth = 768;
-    dispatchKey(document.body, "[");
-    expect(shell.getAttribute("data-sidebar-collapsed")).toBe("false");
-    window.innerWidth = 1440;
+    expect(window.location.pathname).toBe("/");
 
     // `C` opens Create task dialog; background shortcuts silenced while modal open
     dispatchKey(document.body, "c");
     expect(document.querySelector('[role="dialog"] .dialog-title')?.textContent).toBe("新建任务");
-    dispatchKey(document.body, "[");
-    expect(shell.getAttribute("data-sidebar-collapsed")).toBe("false");
     dispatchKey(document.body, "?");
     expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
     await act(async () => {
@@ -344,16 +339,17 @@ describe("site-wide shortcuts coordinator", () => {
     setPlatform("Win32");
     const host = await mountApp({ path: "/", language: "en" });
 
-    const trigger = host.querySelector<HTMLButtonElement>(".rail-footer .rail-utility-actions .shortcuts-trigger")!;
+    await act(async () => host.querySelector<HTMLButtonElement>(".hz-manage")!.click());
+    const trigger = host.querySelector<HTMLButtonElement>(".hz-popover.manage-pop .shortcuts-trigger")!;
     expect(trigger).not.toBeNull();
     expect(trigger.getAttribute("aria-keyshortcuts")).toBe("?");
-    expect(host.querySelectorAll(".topbar .shortcuts-trigger")).toHaveLength(0);
+    expect(host.querySelectorAll(".horizon > .hz-group .shortcuts-trigger")).toHaveLength(0);
 
-    // Open via `?`, press `?` again to close, verify focus restores
-    trigger.focus();
-    dispatchKey(trigger, "?");
+    // Open via the manage popover button, press `?` to close, verify focus restores to Manage.
+    await act(async () => trigger.click());
     let dialog = document.querySelector<HTMLElement>(".shortcuts-dialog")!;
     expect(dialog).not.toBeNull();
+    expect(host.querySelector(".hz-popover.manage-pop")).toBeNull();
     expect(dialog.textContent).toContain("Ctrl");
     expect(dialog.textContent).toContain("Keyboard shortcuts");
     // Ensure focus is NOT on an input so pressing `?` closes immediately
@@ -361,10 +357,11 @@ describe("site-wide shortcuts coordinator", () => {
     dispatchKey(document.activeElement ?? document.body, "?");
     expect(document.querySelector(".shortcuts-dialog")).toBeNull();
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
-    expect(document.activeElement).toBe(trigger);
+    expect(document.activeElement).toBe(host.querySelector(".hz-manage"));
 
     // Open via button, disable single-key shortcuts
-    await act(async () => trigger.click());
+    await act(async () => host.querySelector<HTMLButtonElement>(".hz-manage")!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>(".hz-popover.manage-pop .shortcuts-trigger")!.click());
     dialog = document.querySelector<HTMLElement>(".shortcuts-dialog")!;
     const checkbox = dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
     expect(checkbox.checked).toBe(true);
@@ -378,16 +375,19 @@ describe("site-wide shortcuts coordinator", () => {
     await act(async () => closeBtn.click());
     expect(document.querySelector(".shortcuts-dialog")).toBeNull();
 
-    // Single-key shortcuts are now disabled (`c`, `?`, `/`), Ctrl+K still works
-    expect(host.querySelector(".search-kbd")).toBeNull();
+    // Single-key shortcuts are now disabled (`c`, `?`, `/`), Ctrl+K still opens search
     dispatchKey(document.body, "c");
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     dispatchKey(document.body, "?");
     expect(document.querySelector(".shortcuts-dialog")).toBeNull();
     dispatchKey(document.body, "/");
-    expect(document.activeElement).not.toBe(host.querySelector("input.search"));
+    expect(document.querySelector(".cmd-modal")).toBeNull();
     dispatchKey(document.body, "k", { ctrlKey: true });
+    expect(document.querySelector(".cmd-modal")).not.toBeNull();
     expect(document.activeElement).toBe(host.querySelector("input.search"));
+    const searchInput = host.querySelector<HTMLInputElement>("input.search")!;
+    dispatchKey(searchInput, "Escape");
+    expect(document.querySelector(".cmd-modal")).toBeNull();
 
     // Cross-tab storage event re-enables single-key shortcuts
     localStorage.setItem(SINGLE_KEY_STORAGE_KEY, "on");
@@ -397,33 +397,72 @@ describe("site-wide shortcuts coordinator", () => {
     dispatchKey(document.body, "?");
     expect(document.querySelector(".shortcuts-dialog")).not.toBeNull();
 
-    // Mobile manage dialog has ZERO new controls (still 3 utility buttons)
+    // Manage popover keeps the same 3 utility buttons
     await act(async () => {
       document.querySelector('[role="dialog"]')?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
-    await act(async () => host.querySelector<HTMLButtonElement>(".manage-toggle")!.click());
-    expect(document.querySelectorAll(".manage-utility-actions > *")).toHaveLength(3);
+    await act(async () => host.querySelector<HTMLButtonElement>(".hz-manage")!.click());
+    expect(document.querySelectorAll(".hz-popover.manage-pop .manage-utility-actions > *")).toHaveLength(3);
   });
 
-  it("handles three-step search Esc without clearing background board filter when unfocused", async () => {
+  it("handles search modal Esc without clearing the background board filter when unfocused", async () => {
     const host = await mountApp({ path: "/tasks" });
+    await act(async () => host.querySelector<HTMLButtonElement>(".hz-search")!.click());
     const search = host.querySelector<HTMLInputElement>("input.search")!;
     setInputValue(search, "foo");
-    search.blur();
+    await act(async () => host.querySelector<HTMLButtonElement>(".cmd-close")!.click());
 
-    // Pressing Esc outside search must NOT clear board query filter
+    // Pressing Esc outside the modal must NOT clear the board query filter.
     dispatchKey(document.body, "Escape");
-    expect(search.value).toBe("foo");
+    expect(host.querySelector(".hz-nav-tasks")?.getAttribute("aria-current")).toBe("page");
+    await act(async () => host.querySelector<HTMLButtonElement>(".hz-search")!.click());
+    const reopened = host.querySelector<HTMLInputElement>("input.search")!;
+    expect(reopened.value).toBe("foo");
+    expect(document.getElementById("global-search-results")).not.toBeNull();
 
-    // Step 1/2 when focused on /tasks (no dropdown panel): clears query, stays focused
-    search.focus();
-    dispatchKey(search, "Escape");
-    expect(search.value).toBe("");
-    expect(document.activeElement).toBe(search);
+    // Step 1: dismiss the result list while preserving the query.
+    reopened.focus();
+    dispatchKey(reopened, "Escape");
+    expect(document.getElementById("global-search-results")).toBeNull();
+    expect(reopened.value).toBe("foo");
+    expect(document.activeElement).toBe(reopened);
+    expect(host.querySelector(".cmd-modal")).not.toBeNull();
 
-    // Step 3 when focused with empty query: blurs input
-    dispatchKey(search, "Escape");
-    expect(document.activeElement).not.toBe(search);
+    // Step 2: clear the query without closing the modal.
+    dispatchKey(reopened, "Escape");
+    expect(reopened.value).toBe("");
+    expect(document.activeElement).toBe(reopened);
+    expect(host.querySelector(".cmd-modal")).not.toBeNull();
+
+    // Step 3: close the modal.
+    dispatchKey(reopened, "Escape");
+    expect(host.querySelector(".cmd-modal")).toBeNull();
+  });
+
+  it("traps Tab and Shift+Tab inside the command modal and restores focus on close", async () => {
+    const host = await mountApp({ path: "/" });
+    const trigger = host.querySelector<HTMLButtonElement>(".hz-search")!;
+    trigger.focus();
+    await act(async () => trigger.click());
+    const modal = host.querySelector<HTMLElement>(".cmd-modal")!;
+    const input = host.querySelector<HTMLInputElement>("input.search")!;
+    expect(document.activeElement).toBe(input);
+    const focusable = [...modal.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')];
+    const first = focusable[0]!;
+    const last = focusable[focusable.length - 1]!;
+    expect(first).toBe(input);
+    last.focus();
+    dispatchKey(last, "Tab");
+    expect(document.activeElement).toBe(first);
+    first.focus();
+    dispatchKey(first, "Tab", { shiftKey: true });
+    expect(document.activeElement).toBe(last);
+    (document.activeElement as HTMLElement | null)?.blur();
+    dispatchKey(document.body, "Tab");
+    expect(document.activeElement).toBe(first);
+    dispatchKey(input, "Escape");
+    expect(host.querySelector(".cmd-modal")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
   });
 
   it("supports J/K queue navigation and Esc closing inbox split panel with unified draft guard", async () => {
@@ -616,6 +655,7 @@ describe("site-wide shortcuts coordinator", () => {
     vi.useFakeTimers();
     const host = await mountApp({ path: "/?inbox=t1", language: "zh-CN", detailStatus: "awaiting_review" });
     await vi.waitFor(() => expect(document.querySelector(".inbox-detail .task-detail-heading")).not.toBeNull());
+    await act(async () => host.querySelector<HTMLButtonElement>(".hz-search")!.click());
     const search = host.querySelector<HTMLInputElement>("input.search")!;
     search.focus();
     setInputValue(search, "Task");
@@ -623,20 +663,26 @@ describe("site-wide shortcuts coordinator", () => {
     await act(async () => { await Promise.resolve(); });
     expect(document.querySelector("#global-search-results")).not.toBeNull();
 
-    // Move focus to `.search-clear` and press Esc -> closes dropdown, keeps inbox open, restores input focus
+    // Step 1: Esc on `.search-clear` dismisses results, keeps the query, modal and inbox open, restores input focus.
     const clearBtn = host.querySelector<HTMLButtonElement>(".search-clear")!;
     clearBtn.focus();
     dispatchKey(clearBtn, "Escape");
     expect(document.querySelector("#global-search-results")).toBeNull();
     expect(document.querySelector(".inbox-detail")).not.toBeNull();
+    expect(host.querySelector(".cmd-modal")).not.toBeNull();
+    expect(document.activeElement).toBe(search);
+    expect(search.value).toBe("Task");
+
+    // Step 2: clears the query without closing the modal.
+    dispatchKey(search, "Escape");
+    expect(search.value).toBe("");
+    expect(host.querySelector(".cmd-modal")).not.toBeNull();
     expect(document.activeElement).toBe(search);
 
-    // Next Esc on `.search-clear` (dropdown already closed) clears query without closing inbox
-    clearBtn.focus();
-    dispatchKey(clearBtn, "Escape");
-    expect(search.value).toBe("");
+    // Step 3: closes the modal without closing the inbox.
+    dispatchKey(search, "Escape");
+    expect(host.querySelector(".cmd-modal")).toBeNull();
     expect(document.querySelector(".inbox-detail")).not.toBeNull();
-    expect(document.activeElement).toBe(search);
   });
 
   it("[B2] guards detail tab switches, child links, and overview jumps without mutating filters on cancel", async () => {
@@ -661,18 +707,18 @@ describe("site-wide shortcuts coordinator", () => {
     await mountApp({ path: "/?inbox=t1", language: "zh-CN", detailStatus: "awaiting_review" });
     await vi.waitFor(() => expect(document.querySelector(".inbox-detail .comment-composer textarea")).not.toBeNull());
     setInputValue(document.querySelector<HTMLTextAreaElement>(".inbox-detail .comment-composer textarea")!, "草稿");
-    const statusMetric = [...document.querySelectorAll<HTMLButtonElement>(".metric-row button")].find((b) => b.textContent?.includes("进行中"))!;
-    expect(statusMetric).toBeDefined();
-    await act(async () => statusMetric.click());
+    const projectLink = document.querySelector<HTMLButtonElement>("#overview-projects tbody button")!;
+    expect(projectLink).toBeTruthy();
+    await act(async () => projectLink.click());
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain("有尚未保存的内容");
     expect(window.location.pathname).toBe("/");
     const stay2 = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent === "继续编辑")!;
     await act(async () => stay2.click());
     expect(window.location.pathname).toBe("/");
-    // Verify clicking project row also guards without jumping
-    const projBtn = document.querySelector<HTMLButtonElement>("#overview-projects tbody button.row-link, #overview-projects .project-table button.linkish");
-    if (projBtn) {
-      await act(async () => projBtn.click());
+    // Verify the all-tasks jump also guards without navigating
+    const boardLink = [...document.querySelectorAll<HTMLButtonElement>(".band-head button")].find((b) => b.textContent?.includes("全部任务看板"));
+    if (boardLink) {
+      await act(async () => boardLink.click());
       expect(document.querySelector('[role="dialog"]')?.textContent).toContain("有尚未保存的内容");
       expect(window.location.pathname).toBe("/");
     }

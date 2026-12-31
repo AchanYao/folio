@@ -163,6 +163,39 @@ async function select(selector: string, value: string) {
   expect(input.value).toBe(value);
 }
 
+async function openManage() {
+  if (!document.querySelector(".hz-popover.manage-pop")) {
+    await act(async () => document.querySelector<HTMLButtonElement>(".hz-manage")!.click());
+  }
+  return document.querySelector<HTMLElement>(".hz-popover.manage-pop")!;
+}
+
+async function closeManage() {
+  if (document.querySelector(".hz-popover.manage-pop")) {
+    await act(async () => document.querySelector<HTMLButtonElement>(".hz-manage")!.click());
+  }
+}
+
+async function clickManage(label: string) {
+  await openManage();
+  await click(label, document.querySelector(".hz-popover.manage-pop"));
+}
+
+async function signOut() {
+  await openManage();
+  await act(async () => document.querySelector<HTMLButtonElement>(".manage-utilities .sign-out")!.click());
+}
+
+async function selectLanguage(value: "zh-CN" | "en") {
+  await openManage();
+  const input = document.querySelector<HTMLSelectElement>(".manage-utilities .language-select")!;
+  await act(async () => {
+    input.value = value;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await closeManage();
+}
+
 async function save(field: string, value: string) {
   dialog().querySelector<HTMLInputElement>(`input[name="${field}"]`)!.value = value;
   await click("保存", dialog());
@@ -230,7 +263,7 @@ it("keeps the guide absent until the first successful project list, including on
 it("hides the guide after a project is created, and saving a task does not finish it", async () => {
   const desk = workspace({ onlyDefault: true });
   await mount();
-  expect(document.querySelector(".page-wrap")?.firstElementChild).toBe(guide());
+  expect(document.querySelector(".deck-wrap")?.firstElementChild).toBe(guide());
   expect(guide()?.textContent).toContain("第 1 步，共 2 步");
   await click("新建项目", document.querySelector("#overview-projects"));
   await save("name", "My first project");
@@ -238,11 +271,11 @@ it("hides the guide after a project is created, and saving a task does not finis
   expect(dialog()).toBeNull();
   expect(guide()).toBeNull();
   expect(localStorage.getItem(storageKey)).toBeNull();
-  await click("新建任务", document.querySelector(".topbar"));
+  await click("完整表单", document.querySelector(".entry-dock"));
   await save("title", title);
   expect(desk.writes()).toEqual(["/api/projects", "/api/tasks", "/api/tasks/tsk_new/start"]);
   expect(location.pathname).toBe("/tasks/tsk_new");
-  await click("总览");
+  await click("台面");
   expect(guide()).toBeNull();
   expect(localStorage.getItem(storageKey)).toBeNull();
 });
@@ -252,7 +285,7 @@ it("starts from the top bar in a multi-project demo and does not show the guide"
   await mount();
   expect(document.querySelector(".demo-banner")).not.toBeNull();
   expect(guide()).toBeNull();
-  await click("新建任务", document.querySelector(".topbar"));
+  await click("完整表单", document.querySelector(".entry-dock"));
   await select('[role="dialog"] .form-grid select', "pro_b");
   await save("title", "");
   expect(desk.writes()).toEqual([]);
@@ -265,9 +298,9 @@ it("starts from the top bar in a multi-project demo and does not show the guide"
 });
 
 it.each([
-  { language: "zh-CN", entry: "新建任务", button: "保存", removed: ["负责人", "验收人"], templateId: null, start: false },
-  { language: "en", entry: "New task", button: "Save", removed: ["Owner", "Reviewer"], templateId: "tpl_a", start: false },
-  { language: "zh-CN", entry: "新建任务", button: "保存", removed: ["负责人", "验收人"], templateId: "tpl_a", start: true },
+  { language: "zh-CN", entry: "完整表单", button: "保存", removed: ["负责人", "验收人"], templateId: null, start: false },
+  { language: "en", entry: "Full form", button: "Save", removed: ["Owner", "Reviewer"], templateId: "tpl_a", start: false },
+  { language: "zh-CN", entry: "完整表单", button: "保存", removed: ["负责人", "验收人"], templateId: "tpl_a", start: true },
 ])("creates from $entry (template $templateId, start $start) without asking for names", async ({ language, entry, button, removed, templateId, start }) => {
   localStorage.setItem("folio.interface-language", language);
   const desk = workspace({ count: 1 });
@@ -304,7 +337,7 @@ it.each([
 it.each(["打开任务", "重试启动流程"])("keeps the created task after a start failure, then handles %s without finishing the guide", async (recovery) => {
   const desk = workspace({ count: 1, startFailures: 1 });
   await mount();
-  await click("新建任务", document.querySelector(".topbar"));
+  await click("完整表单", document.querySelector(".entry-dock"));
   await select('[role="dialog"] select[name="templateId"]', "tpl_a");
   const checkbox = dialog().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
   expect(checkbox.checked).toBe(true);
@@ -336,12 +369,12 @@ it.each([
   expect(localStorage.getItem(storageKey)).toBe("skipped");
   await mount();
   expect(guide()).toBeNull();
-  await click("退出");
+  await signOut();
   await click("进入 Folio");
   expect(guide()).toBeNull();
   await click("新建项目");
   await save("name", "Manual project");
-  await click("新建任务");
+  await click("完整表单");
   await save("title", title);
   expect(desk.tasks[0]?.title).toBe(title);
 });
@@ -357,7 +390,7 @@ it.each(["skipped", "completed"])("honors %s from another tab without refreshing
     window.dispatchEvent(new StorageEvent("storage", { key: storageKey, newValue: result, storageArea: localStorage }));
   });
   expect(location.pathname).toBe("/tasks");
-  await click("总览");
+  await click("台面");
   expect(location.pathname).toBe("/");
   expect(guide()).toBeNull();
   expect(writes).not.toHaveBeenCalled();
@@ -376,7 +409,7 @@ it.each(["/tasks", "/tasks/tsk_existing", "/templates", "/events", "/schedules",
   expect(hostGuide()).toBeNull();
   expect(dialog()).toBeNull();
   expect(localStorage.getItem(storageKey)).toBeNull();
-  await click("总览");
+  await click("台面");
   expect(guide()?.textContent).toContain("去连接 Paseo");
   expect(hostGuide()).toBeNull();
   expect(desk.writes()).toEqual(["/api/auth/login"]);
@@ -390,7 +423,7 @@ it("ignores an unknown storage value and switches the guide and accessible actio
   expect(guide()?.textContent).toContain("会话概览");
   expect(guide()?.textContent).toContain("工作流模板");
   expect(guide()?.textContent).toContain("不创建或修改项目");
-  await select(".rail-footer .language-select", "en");
+  await selectLanguage("en");
   expect(guide()).toBeNull();
   expect(guide("Getting started")?.textContent).toContain("drafts workflow templates");
   expect(guide("Getting started")?.textContent).toContain("does not create or modify projects");
@@ -399,7 +432,7 @@ it("ignores an unknown storage value and switches the guide and accessible actio
   expect(guide("Getting started")?.textContent).toContain("until you confirm");
   expect(guide("Getting started")?.textContent).toContain("Connect Paseo");
   expect(guide("Getting started")?.textContent).toContain("Skip");
-  await select(".rail-footer .language-select", "zh-CN");
+  await selectLanguage("zh-CN");
   expect(guide()?.textContent).toContain("去连接 Paseo");
   expect(localStorage.getItem(storageKey)).toBe("unknown");
   expect(desk.writes()).toEqual([]);
@@ -415,17 +448,17 @@ it.each(["skip", "complete"])("can %s across navigation and relogin in the same 
   else {
     await click("开始初始化", guide());
     expect(location.pathname).toBe("/tasks/tsk_setup");
-    await click("总览");
+    await click("台面");
   }
   expect(guide()).toBeNull();
-  await click("退出");
+  await signOut();
   await click("进入 Folio");
   expect(guide()).toBeNull();
 });
 
 it.each([
-  { language: "zh-CN", entry: "新建任务", summary: "高级设置", next: "下一步", criteria: "验收标准" },
-  { language: "en", entry: "New task", summary: "Advanced settings", next: "Next step", criteria: "Acceptance criteria" },
+  { language: "zh-CN", entry: "完整表单", summary: "高级设置", next: "下一步", criteria: "验收标准" },
+  { language: "en", entry: "Full form", summary: "Advanced settings", next: "Next step", criteria: "Acceptance criteria" },
 ])("hides next step and acceptance criteria behind $summary when opening from $entry", async ({ language, entry, summary, next, criteria }) => {
   localStorage.setItem("folio.interface-language", language);
   workspace({ count: 1 });
@@ -485,7 +518,7 @@ it.each([
 it("submits advanced values after collapsing them again, and empty strings when left closed", async () => {
   const desk = workspace({ count: 1 });
   await mount();
-  await click("新建任务", document.querySelector(".topbar"));
+  await click("完整表单", document.querySelector(".entry-dock"));
   const form = taskForm();
   const advanced = advancedControl(form)!;
   await toggleAdvanced(advanced);
@@ -509,7 +542,7 @@ it("submits advanced values after collapsing them again, and empty strings when 
   expect(document.querySelector(".detail-page")?.textContent).toContain("Both stamps are visible.");
 
   await click("返回任务");
-  await click("新建任务", document.querySelector(".topbar"));
+  await act(async () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "c", bubbles: true })));
   const reopened = taskForm();
   const again = advancedControl(reopened)!;
   expect(disclosureOpen(again)).toBe(false);
@@ -525,14 +558,14 @@ it("submits advanced values after collapsing them again, and empty strings when 
 it("drops an advanced draft when the new-task dialog is closed and opened again", async () => {
   workspace({ count: 1 });
   await mount();
-  await click("新建任务", document.querySelector(".topbar"));
+  await click("完整表单", document.querySelector(".entry-dock"));
   const advanced = advancedControl()!;
   await toggleAdvanced(advanced);
   taskForm().querySelector<HTMLInputElement>('input[name="nextAction"]')!.value = "Keep this draft";
   taskForm().querySelector<HTMLTextAreaElement>('textarea[name="acceptanceCriteria"]')!.value = "Draft criteria";
   await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
   expect(dialog()).toBeNull();
-  await click("新建任务", document.querySelector(".topbar"));
+  await click("完整表单", document.querySelector(".entry-dock"));
   const reopened = advancedControl()!;
   expect(disclosureOpen(reopened)).toBe(false);
   expect(taskForm().querySelector<HTMLInputElement>('input[name="nextAction"]')!.value).toBe("");
@@ -595,11 +628,11 @@ it("returns from the host page into the start step only after a real connection"
   expect(hostGuide()?.textContent).toContain("测试连接");
   expect(hostGuide()?.textContent).toContain("返回总览");
   expect(hostGuide()?.querySelector("[aria-live='polite']")).not.toBeNull();
-  await click("流程模板");
+  await clickManage("流程模板");
   expect(hostGuide()).toBeNull();
-  await click("宿主机");
+  await clickManage("宿主机");
   expect(hostGuide()).toBeNull();
-  await click("总览");
+  await click("台面");
   expect(guide()?.textContent).toContain("去连接 Paseo");
   await click("去连接 Paseo", guide());
   await click("测试连接");
@@ -607,14 +640,14 @@ it("returns from the host page into the start step only after a real connection"
   await click("连接");
   expect(hostGuide()?.textContent).toContain("返回继续初始化");
   expect(hostGuide()?.textContent).toContain("Paseo 已连接");
-  await select(".rail-footer .language-select", "en");
+  await selectLanguage("en");
   expect(hostGuide()?.textContent).toContain("Return to start setup");
-  await select(".rail-footer .language-select", "zh-CN");
+  await selectLanguage("zh-CN");
   await click("返回继续初始化", hostGuide());
   expect(location.pathname).toBe("/");
   expect(hostGuide()).toBeNull();
   expect(guide()?.textContent).toContain("开始初始化");
-  await click("宿主机");
+  await clickManage("宿主机");
   expect(location.pathname).toBe("/hosts");
   expect(hostGuide()).toBeNull();
 });
@@ -624,7 +657,7 @@ it("follows the browser back to the start step without a host banner on a direct
   await mount("/hosts");
   expect(hostGuide()).toBeNull();
   expect(guide()).toBeNull();
-  await click("总览");
+  await click("台面");
   expect(guide()?.textContent).toContain("去连接 Paseo");
   await click("去连接 Paseo", guide());
   expect(hostGuide()?.textContent).toContain("返回总览");
@@ -650,7 +683,7 @@ it("starts one setup task and opens it, including a second click and an existing
   await act(async () => gate.resolve());
   expect(location.pathname).toBe("/tasks/tsk_setup");
   expect(localStorage.getItem(storageKey)).toBe("completed");
-  await click("总览");
+  await click("台面");
   expect(guide()).toBeNull();
 });
 

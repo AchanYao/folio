@@ -2,7 +2,7 @@
 
 ## Selected Style
 
-Style: `linear` - Linear-like Work OS
+Style: `atelier` (Atelier Paper) by default; Instrument (`instrument`), Forest Ink (`forest`), and Monochrome (`mono`) are built-in alternatives.
 
 Fit: SaaS apps, dashboards, admin tools, workflow products, CRM-like tools
 
@@ -12,7 +12,7 @@ This design direction is durable project context. Do not change it unless the pr
 
 ## Core Rules
 
-- Use dense, work-focused screens with side navigation, toolbars, tables, lists, detail panes, and command menus.
+- Use dense, work-focused screens with a compact horizon, toolbars, tables, lists, detail sheets, and command search.
 - Keep color restrained; use one clear accent for primary actions, focus, selection, and active navigation.
 - Prefer fine borders and subtle hover states over heavy shadows.
 - Use cards only for repeated items or genuinely framed tools; avoid card-in-card layouts.
@@ -28,11 +28,11 @@ This design direction is durable project context. Do not change it unless the pr
 
 ### 1. Space and Control Budget
 
-- Top bar keeps only the global search and the primary action (new task). Low-frequency system entries (language, theme, GitHub, settings) live at the sidebar bottom or in settings, never as extra top-bar controls.
+- The horizon uses 32px on desktop and 44px at narrow widths. It holds the Folio home link, Deck and Tasks, live device/driver status, the decision count, global search, appearance, and Manage. Keep the primary create action in the Deck composer or in its owning view. Manage contains the existing management pages, the one language selector, keyboard help, GitHub and sign-out.
+- The Deck leads with decisions, active work, recent workspaces and projects, and a quiet schedule summary when available. The bottom composer routes to the selected project; show worktree only when its execution driver supports it.
 - Every board card shows at most 3 layers of information and at most 2 status badges, and contains no multi-line "next action" text wall.
 - Every inbox item is readable within 2–3 lines; no stacked summaries inside one row.
-- Adding a control to a high-frequency area must state what it replaces or where the hidden entry moves. Additions without a declared removal are rejected.
-- Changes to pages, panels, or lists must not raise the control count of the top bar, board card, or inbox row.
+- Adding a control to a high-frequency area must state what it replaces or where the hidden entry moves. Keep the horizon within the budget above.
 
 ### 2. Semantic Status Color Table
 
@@ -50,17 +50,17 @@ Status meaning is carried by semantic tone, never by ad-hoc color classes. The f
 
 ### 3. Light / Dark Surfaces and Borders
 
-- Three surface steps only: `canvas` (page/column backing, `--muted`) → `surface` (panels, cards, inputs, `--background`) → `elevated` (hover, menus, popovers, dialogs, `--accent` / `--dialog-surface`). Never invent an intermediate surface.
-- Light: canvas `220 14% 96%`, surface `0 0% 100%`, elevated `220 14% 96%`, border `220 13% 88%`. Dark: canvas `225 10% 14%`, surface `225 10% 10%`, elevated `232 18% 21%` / dialog `225 10% 13%`.
-- Dark-theme borders stay low contrast: brightness 18%–20%, e.g. `225 9% 19%`, on top of `--background` at 10%. Borders use `1px solid hsl(var(--border))`; no heavy shadows for separation.
+- `--canvas` backs the page, `--horizon` separates navigation, `--muted` recesses trays, and `--background` is the paper/card surface. Use `--accent` for quiet focus or interaction, and `--dialog-surface` for overlays. Do not create ad-hoc surface steps.
+- All four styles have independent light and dark palettes with the same semantic token roles. The user may lock either polarity or choose Automatic night (23:00–07:00 local time). With no valid stored mode, follow the system; do not persist that default. Apply the saved appearance before first paint and keep the browser theme color and HTML attachment preview aligned with the CSS palettes.
+- Borders use `1px solid hsl(var(--border))` and read as hairlines in all palettes. Use 4px/8px spacing for controls and 6px tray insets with concentric card radii. No heavy shadows for separation.
 - All colors, icons, and theme assets come from `client/src/styles/tokens.css`. Business CSS must not hard-code `#hex`, `rgb(`, or `rgba(` values.
 
 ### 4. Four-Step Type Scale
 
 | Step | Size | Usage |
 |---|---|---|
-| Meta | 11–12px | metadata, badges, table headers, hints |
-| Body | 13px | body copy, controls, table primary text |
+| Meta | 12px | metadata, badges, table headers, hints |
+| Body | 13–14px | body copy, controls, table primary text |
 | Section | 15–16px | section headings, detail secondary headings |
 | Page | 20–24px | page titles |
 
@@ -79,8 +79,9 @@ Status meaning is carried by semantic tone, never by ad-hoc color classes. The f
 
 ### 6. Detail Collaboration Flow and Scrolling
 
-- Task activity and comments use one left-aligned ticket timeline. No WeChat-style left/right bubbles and no narrowed `max-width` body columns.
-- No nested independent scroll containers: a split view plus detail panel plus fixed-height comment area must not create three stacked scrollbars.
+- The task sheet has a fixed header, one scrolling area and one permanent composer. The left-aligned timeline combines live conversation and Folio facts with no left/right bubbles. Show active conversation by default, fold completed stages to one line, and give conclusions, briefs, decisions and evidence distinct milestones.
+- The composer sends to an active interactive agent without writing a Folio comment; explicitly recording the message as a cross-stage conclusion uses both routes and shows one matched record. A task without interactive chat shows the regular comment composer and event/output facts, not disabled chat controls. Unconfirmed sends offer a read-only delivery check, never an automatic retry.
+- Do not create nested independent scroll containers, including when the detail is opened from the Deck. Keep narrow-screen stage labels single-line inside their own horizontal step strip, not page overflow.
 - Disclosure/collapse panels use `Disclosure` with a 1px solid border, not `.stage-advanced` dashed frames.
 
 ## Implementation Rules

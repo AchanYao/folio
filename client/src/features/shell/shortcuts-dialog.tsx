@@ -125,7 +125,6 @@ export function ShortcutsDialog({
                   )}
                 />
                 <ShortcutRow label={t("shortcutsNewTask")} dim={singleOff} keys={<KeyCap dim={singleOff}>C</KeyCap>} />
-                <ShortcutRow label={t("shortcutsToggleSidebar")} dim={singleOff} keys={<KeyCap dim={singleOff}>[</KeyCap>} />
                 <ShortcutRow label={t("shortcutsToggleDialog")} dim={singleOff} keys={<KeyCap dim={singleOff}>?</KeyCap>} />
               </div>
             </section>

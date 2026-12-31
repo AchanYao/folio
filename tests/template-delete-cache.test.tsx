@@ -65,7 +65,7 @@ it("drops a deleted template from the new-task list before the next template fet
   await act(async () => {});
   expect(document.body.textContent).toContain("将被删除");
 
-  await click("新建任务");
+  await act(async () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "c", bubbles: true })));
   expect(optionNames()).toContain("将被删除");
   expect(optionNames()).toContain("保留模板");
   await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
@@ -77,7 +77,7 @@ it("drops a deleted template from the new-task list before the next template fet
   expect(document.body.textContent).not.toContain("将被删除");
   expect(document.querySelector("[role=dialog]")).toBeNull();
 
-  await click("新建任务");
+  await act(async () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "c", bubbles: true })));
   expect(optionNames()).toContain("保留模板");
   expect(optionNames()).not.toContain("将被删除");
   await act(async () => { gate?.resolve(Response.json({ templates })); });

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState } from "react";
-import type { ClipboardEvent, CSSProperties, DragEvent, FormEvent, RefObject } from "react";
+import type { ClipboardEvent, CSSProperties, DragEvent, FormEvent, ReactNode, RefObject } from "react";
 import { createPortal } from "react-dom";
 import { CornerDownLeft, Link2, Paperclip } from "lucide-react";
 import type {
@@ -31,6 +31,7 @@ type CommentRun = Pick<StageRunDto, "id" | "taskStageId"> & { attempt?: number }
 
 export function CommentComposer({
   formRef,
+  compact = false,
   docked,
   dragging,
   pending,
@@ -69,8 +70,16 @@ export function CommentComposer({
   onToggleArtifact,
   onToggleRef,
   onSetTray,
+  placeholder,
+  submitLabel,
+  submitDisabled = false,
+  hideIntent = false,
+  hideTools = false,
+  routingSlot,
+  noticeSlot,
 }: {
   formRef: RefObject<HTMLFormElement | null>;
+  compact?: boolean;
   docked: boolean;
   dragging: boolean;
   pending: boolean;
@@ -109,6 +118,13 @@ export function CommentComposer({
   onToggleArtifact: (id: string) => void;
   onToggleRef: (ref: CommentEntityRefDto) => void;
   onSetTray: (next: ComposerTray | ((current: ComposerTray) => ComposerTray)) => void;
+  placeholder?: string;
+  submitLabel?: string;
+  submitDisabled?: boolean;
+  hideIntent?: boolean;
+  hideTools?: boolean;
+  routingSlot?: ReactNode;
+  noticeSlot?: ReactNode;
 }) {
   const t = useTranslator();
   const [floatingTray, setFloatingTray] = useState<{ style: CSSProperties; host: HTMLElement } | null>(null);
@@ -243,16 +259,57 @@ export function CommentComposer({
     </label>
   );
 
+  const actionsNode = (
+    <div className="comment-composer-actions">
+      <div className="comment-composer-primary-group">
+        <Button type="submit" disabled={pending || submitDisabled}>{submitLabel ?? t("postComment")}</Button>
+        {hideTools ? null : <div className="comment-composer-tools">
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            aria-expanded={tray === "media"}
+            title={t("commentAttachMediaTitle")}
+            onClick={() => onSetTray((current) => (current === "media" ? null : "media"))}
+          >
+            <Paperclip size={14} aria-hidden="true" />
+            <span>{t("commentAttachMedia")}</span>
+            {mediaCount > 0 ? <Badge tone="neutral">{mediaCount}</Badge> : null}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            aria-expanded={tray === "refs"}
+            title={t("commentAddRefTitle")}
+            onClick={() => onSetTray((current) => (current === "refs" ? null : "refs"))}
+          >
+            <Link2 size={14} aria-hidden="true" />
+            <span>{t("commentAddRef")}</span>
+            {selectedRefs.length > 0 ? <Badge tone="neutral">{selectedRefs.length}</Badge> : null}
+          </Button>
+        </div>}
+      </div>
+      {docked ? (
+        <span className="tiny comment-composer-shortcut">
+          {eligible.length > 0 ? t("commentShortcutCompact") : t("commentShortcutCompactNoStage")}
+        </span>
+      ) : null}
+    </div>
+  );
+
   return (
     <form
       ref={formRef}
       className={dragging ? "form-grid comment-composer dragging" : "form-grid comment-composer"}
       data-docked={docked ? "true" : undefined}
+      data-sheet-compact={compact ? "true" : undefined}
       onSubmit={onSubmit}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
+      {noticeSlot}
       {followTarget ? (
         <div className="comment-follow-banner" data-follow-ref={followRefLabel ?? undefined}>
           {followRefLabel ? (
@@ -270,13 +327,13 @@ export function CommentComposer({
             <span className="comment-follow-deleted">{t("commentFollowDeleted")}</span>
           )}
           <div className="comment-follow-banner-controls">
-            {intentControl}
+            {hideIntent ? null : intentControl}
             <Button type="button" size="sm" variant="ghost" onClick={onCancelFollow}>
               {t("commentCancelFollow")}
             </Button>
           </div>
         </div>
-      ) : intentControl}
+      ) : hideIntent || compact ? null : intentControl}
       <CommentStageField
         body={body}
         mentions={mentions}
@@ -284,6 +341,7 @@ export function CommentComposer({
         focusTick={focusTick}
         docked={docked}
         preventScroll={docked}
+        placeholder={placeholder}
         onPaste={onPaste}
         onChange={onBodyChange}
         onMentionMenuOpen={() => onSetTray(null)}
@@ -302,42 +360,20 @@ export function CommentComposer({
         onRemoveRef={(kind, id) => onToggleRef({ kind, id, label: "" })}
       />
       {renderedTray}
-      <div className="comment-composer-actions">
-        <div className="comment-composer-primary-group">
-          <Button type="submit" disabled={pending}>{t("postComment")}</Button>
-          <div className="comment-composer-tools">
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              aria-expanded={tray === "media"}
-              title={t("commentAttachMediaTitle")}
-              onClick={() => onSetTray((current) => (current === "media" ? null : "media"))}
-            >
-              <Paperclip size={14} aria-hidden="true" />
-              <span>{t("commentAttachMedia")}</span>
-              {mediaCount > 0 ? <Badge tone="neutral">{mediaCount}</Badge> : null}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              aria-expanded={tray === "refs"}
-              title={t("commentAddRefTitle")}
-              onClick={() => onSetTray((current) => (current === "refs" ? null : "refs"))}
-            >
-              <Link2 size={14} aria-hidden="true" />
-              <span>{t("commentAddRef")}</span>
-              {selectedRefs.length > 0 ? <Badge tone="neutral">{selectedRefs.length}</Badge> : null}
-            </Button>
+      {compact ? (
+        <div className="sheet-composer-footer">
+          <div className="sheet-composer-footer-main">
+            {followTarget || hideIntent ? null : intentControl}
+            {routingSlot ? <div className="sheet-composer-routing">{routingSlot}</div> : null}
           </div>
+          {actionsNode}
         </div>
-        {docked ? (
-          <span className="tiny comment-composer-shortcut">
-            {eligible.length > 0 ? t("commentShortcutCompact") : t("commentShortcutCompactNoStage")}
-          </span>
-        ) : null}
-      </div>
+      ) : (
+        <>
+          {routingSlot ? <div className="sheet-composer-routing">{routingSlot}</div> : null}
+          {actionsNode}
+        </>
+      )}
     </form>
   );
 }

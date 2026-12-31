@@ -29,6 +29,7 @@ import {
   type AgentNote,
   type TurnBaseline,
 } from "./observation-notes.js";
+import { needsParkedChatTurnProof, verifyParkedChatTurn } from "./parked-chat-turn.js";
 import { OPEN_RUN_STATUS, observedPermissions } from "./rules.js";
 import { TerminalCommit, type RunResult, type TerminalCommitHost } from "./terminal-commit.js";
 import type { WorkspacePlacement } from "./workspace-placement.js";
@@ -361,27 +362,21 @@ export class ObservationsCommit {
         await host.onObservedAgentState(run, agent);
         return;
       }
-      if (agent && this.needsCommentTurnProof(run, agent)) {
-        const proof = await observations.openingPrompt(ticket.connectionId, agent, run.paseo_endpoint_generation ?? 0);
+      if (agent && needsParkedChatTurnProof(store, run, agent)) {
+        const proof = await verifyParkedChatTurn(store, observations, run, agent, ticket.connectionId, () => !host.stopped() && !stale() && !observations.newerCheck(ticket));
         const fresh = this.observedRun(run.id);
         if (host.stopped() || !fresh || !this.ownsObservation(fresh, ticket)) return;
-        if (stale()) {
-          if (!observations.newerCheck(ticket)) observations.retry(run.id, directoryRetryMs);
-          return;
-        }
-        // A directory status alone does not distinguish a comment turn from a human resume.
-        const messageId = proof.ok ? proof.value?.messageId : null;
-        if (!messageId) {
+        if (stale() || proof === "unconfirmed") {
           if (!observations.newerCheck(ticket)) observations.retry(run.id, directoryRetryMs);
           return;
         }
         if (observations.newerCheck(ticket)) return;
         this.unresolvedCommentProofs.delete(run.id);
         observations.clearRetry(run.id);
-        if (store.collaboration.hasCommentTurnDispatch(fresh, messageId)) {
+        if (proof === "notice") {
           observations.accept(ticket, agent);
           this.verifyingBaselines.delete(run.id);
-          this.noteAgent(ticket.connectionId, agent, run.candidate_index, ticket.generation);
+          this.noteAgent(ticket.connectionId, agent, fresh.candidate_index, ticket.generation);
           return;
         }
       }
@@ -609,7 +604,7 @@ export class ObservationsCommit {
       if (agent.archivedAt || agent.status === "closed") continue;
       const target = this.observationTarget(run);
       if (!target) continue;
-      if (this.needsCommentTurnProof(run, agent)) {
+      if (needsParkedChatTurnProof(store, run, agent)) {
         const fingerprint = `${agent.status}\0${agent.updatedAt}\0${agent.activeTurn?.turnId ?? ""}\0${agent.waitingOn ?? 0}\0${agent.pendingPermissions.map((permission) => permission.id).join(",")}`;
         const changed = this.noteAgent(connectionId, agent, run.candidate_index, generation);
         const unresolved = this.unresolvedCommentProofs.get(run.id) === fingerprint;
@@ -695,13 +690,6 @@ export class ObservationsCommit {
         void this.requestLiveCheck(target);
       }
     }
-  }
-
-  private needsCommentTurnProof(run: StageRunRow, agent: NormalizedAgent): boolean {
-    return (run.status === "awaiting_delivery" || run.status === "waiting_human")
-      && !agent.archivedAt && agent.status !== "closed"
-      && (agent.status !== "idle" || agent.pendingPermissions.length > 0 || (agent.waitingOn ?? 0) > 0)
-      && this.deps.store.collaboration.hasCommentTurnDispatch(run);
   }
 
   private trackParkedAgent(run: StageRunRow, agent: NormalizedAgent, ticket: ObservationTicket, note: AgentNote | undefined): boolean {

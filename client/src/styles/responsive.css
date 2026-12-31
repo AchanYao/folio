@@ -1,52 +1,38 @@
+@media (max-width: 960px), (any-pointer: coarse) {
+  :root { --nav-h: 44px; }
+  .horizon { padding: 0 6px; gap: 2px; }
+  .hz-group { gap: 2px; }
+  .hz-brand, .hz-btn { height: 44px; min-height: 44px; padding: 0 6px; }
+  .hz-brand { gap: 5px; min-width: 44px; justify-content: center; padding: 0 4px 0 2px; }
+  .hz-btn { min-width: 44px; justify-content: center; }
+  .hide-mob, .hide-tab { display: none !important; }
+  .hz-popover.manage-pop, .hz-popover.hosts-pop { left: 8px; right: 8px; width: auto; max-height: calc(100dvh - var(--nav-h) - 56px); }
+  .manage-item { min-height: 44px; }
+  .manage-utility-actions .ui-button { width: 44px; height: 44px; min-height: 44px; }
+  .cmd-modal { top: calc(var(--nav-h) + 12px); width: calc(100vw - 16px); max-height: calc(100dvh - var(--nav-h) - 24px); }
+  .cmd-route { min-height: 44px; }
+  .cmd-head input.search { min-height: 44px; padding-right: 86px; }
+  .cmd-head .search-clear { right: 46px; width: 44px; height: 44px; }
+  .cmd-head .search-kbd { right: 50px; }
+  .cmd-close { right: 0; width: 44px; height: 44px; }
+  .deck-root .seg button { min-height: 44px; }
+  .anchor-chip { min-height: 44px; height: auto; padding: 0 10px; }
+  .entry-row input { min-height: 44px; }
+  .entry-row .ui-button { min-height: 44px; }
+  .entry-dock { padding: 8px 10px max(10px, env(safe-area-inset-bottom)); }
+  .entry-hint { display: none; }
+  .deck-wrap { padding-bottom: 140px; gap: 22px; }
+  .attention-chevron { display: none; }
+  .stream-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .stream-right { justify-content: flex-start; }
+  .deck-root .proj-table td.num { text-align: left; }
+  .deck-root .proj-table tbody td:first-child { min-width: 0; }
+  .deck-root .proj-table .row-actions { text-align: left; }
+  .deck-root .proj-table .row-actions .detail-actions { justify-content: flex-start; }
+}
+
 @media (max-width: 960px) {
-  .shell { display: flex; flex-direction: column; }
   .main { flex: 1 1 auto; min-height: 0; }
-  .rail {
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 40;
-    flex-direction: row;
-    align-items: stretch;
-    gap: 0;
-    border-right: 0;
-    border-top: 1px solid hsl(var(--border));
-    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
-    background: hsl(var(--background));
-  }
-  .brand { display: none; }
-  .nav { flex-direction: row; width: 100%; flex-wrap: nowrap; overflow: hidden; }
-  .nav .rail-heading, .nav .manage-links { display: none; }
-  .nav .manage-toggle { display: flex; }
-  .rail-footer { display: none; }
-  .manage-menu .nav-btn { width: 100%; justify-content: space-between; padding: 6px 12px; font-size: 14px; }
-  .manage-menu .nav-label { flex-direction: row; gap: 8px; font-size: inherit; }
-  .nav-btn {
-    width: auto;
-    flex: 1;
-    justify-content: center;
-    padding: 4px 2px;
-    min-width: 0;
-    font-size: 10px;
-    min-height: 44px;
-    white-space: nowrap;
-    box-shadow: none;
-  }
-  .rail .nav-btn[aria-current="page"] { box-shadow: inset 0 -2px 0 hsl(var(--primary)); }
-  .nav-full { display: none; }
-  .nav-short { display: inline; }
-  .nav-label { flex-direction: column; gap: 2px; font-size: 10px; white-space: nowrap; }
-  .count {
-    display: block;
-    position: absolute;
-    top: 2px;
-    right: 2px;
-    min-width: 14px;
-    padding: 0 3px;
-    font-size: 9px;
-    line-height: 14px;
-  }
   .metric-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .metric { min-height: 44px; }
   .master { grid-template-columns: minmax(0, 1fr); }
@@ -87,16 +73,8 @@
   .split { grid-template-columns: 1fr; }
   .stage-pair { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); }
   .inline-add > button { min-height: 44px; }
-  .content { padding: 12px 12px calc(76px + env(safe-area-inset-bottom, 0px)); }
+  .content { padding: 12px; }
   .page-head { align-items: start; }
-  .topbar { position: relative; flex-wrap: nowrap; }
-  .topbar-actions { margin-left: auto; }
-  .search-wrap { position: static; flex: 1 1 0; max-width: none; min-width: 0; }
-  .topbar .search-panel { inset-inline: 12px; }
-  .search-wrap input.search { padding-right: 52px; }
-  .search-wrap input.search:placeholder-shown { padding-right: 10px; }
-  .search-kbd { display: none; }
-  .search-clear { width: 44px; height: 44px; }
   .toolbar select { flex: 1 1 calc(50% - 4px); width: auto; min-width: 0; }
   .board-toolbar {
     display: grid;
@@ -219,7 +197,7 @@
   .detail .chips button { min-height: 44px; }
   .column header { position: sticky; top: 0; background: hsl(var(--muted)); z-index: 1; }
   .session-search { width: 100%; }
-  .topbar button, .login-card button, .dialog-content button:not(.lightbox-box), .detail-actions button, .seg button, .quiet-action {
+  .horizon button, .login-card button, .dialog-content button:not(.lightbox-box), .detail-actions button, .seg button, .quiet-action {
     min-height: 44px;
   }
   .shortcuts-toggle-label { min-height: 44px; align-items: center; }
@@ -252,6 +230,24 @@
   }
 }
 @media (max-width: 640px) {
+  .horizon { padding: 0 4px; gap: 2px; }
+  .hz-group { flex: 0 0 auto; gap: 2px; }
+  .hz-brand, .hz-btn { padding: 0 4px; }
+  .hz-brand { padding: 0; }
+  .hz-brand-text, .hz-pending-word { display: none; }
+  .triage-alert { padding: 0 6px; gap: 4px; }
+  .hz-manage { padding: 0 6px; }
+  .sheet-paper > .task-detail-heading { gap: 4px; padding: 6px 12px 0; }
+  .sheet-paper > .sheet-scroll { padding: 12px 12px 16px; gap: 12px; }
+  .sheet-composer-dock { padding: 6px 8px max(6px, env(safe-area-inset-bottom)); }
+  .sheet-paper .sheet-composer-dock .comment-composer { padding: 6px 8px; gap: 4px; }
+  .sheet-paper .sheet-composer-dock .comment-editor textarea { max-height: 80px; }
+  .sheet-composer-footer { gap: 4px 6px; padding-top: 4px; }
+  .sheet-route-row { gap: 4px 6px; }
+  .sheet-composer-footer-main { flex: 1 1 min-content; }
+  .sheet-composer-routing { min-width: 0; }
+  .sheet-route-row .sheet-comment-only { min-width: 44px; padding-inline: 0; }
+  .sheet-route-row .sheet-comment-only span { display: none; }
   .board-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .task-list thead { display: none; }
   .task-list,

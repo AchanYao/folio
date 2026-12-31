@@ -73,10 +73,9 @@ it("keeps grid-hosted segmented controls and stop reason chips content-sized", (
   expect(rule(".stop-reason > .chip")?.style.getPropertyValue("justify-self")).toBe("start");
 });
 
-it("removes stacked page-head, section toolbar, and first rail heading spacing", () => {
+it("removes stacked page-head and section toolbar spacing", () => {
   expect(rule(".stack > .page-head")?.style.getPropertyValue("margin-bottom")).toBe("0px");
   expect(rule(".section > .toolbar")?.style.getPropertyValue("margin-bottom")).toBe("0px");
-  expect(rule(".nav > .rail-heading:first-child")?.style.getPropertyValue("margin-top")).toBe("2px");
 });
 
 it("keeps desktop checkbox labels compact while preserving 44px touch targets", () => {

@@ -6,7 +6,7 @@ import type { AgentViewDto, ConnectionDto } from "../shared/dto/connection.js";
 import type { ProjectDto } from "../shared/dto/task.js";
 import { TASK_STATUSES } from "../shared/vocab.js";
 import { Agents } from "../client/src/views/agents.js";
-import { Overview } from "../client/src/views/overview.js";
+import { AppShell } from "../client/src/features/shell/app-shell.js";
 import { api } from "../client/src/lib/api.js";
 import { LanguageProvider, LanguageSelect, LANGUAGE_STORAGE_KEY } from "../client/src/lib/language.js";
 import { sampleAgent } from "./helpers.js";
@@ -429,7 +429,7 @@ describe("Fleet Tree UI and Promote Session dialog", () => {
     expect(submittedTitle).toBe("x".repeat(160));
   });
 
-  it("uses warning tone for finished_turn-only attention and danger tone when permission or error exists on Overview host rows", async () => {
+  it("uses warning tone for finished_turn-only attention and danger tone when permission or error exists in the horizon hosts popover", async () => {
     localStorage.setItem(LANGUAGE_STORAGE_KEY, "zh-CN");
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 
@@ -461,24 +461,31 @@ describe("Fleet Tree UI and Promote Session dialog", () => {
     await act(async () => {
       root!.render(
         <LanguageProvider>
-          <Overview
-            projects={projectsFixture}
-            templates={[]}
-            inbox={[]}
+          <AppShell
+            demo={false}
+            view="overview"
+            inboxCount={0}
             connections={[finishedOnlyHost, permHost, errHost]}
-            onOpenTask={() => {}}
-            onOpenProject={() => {}}
-            onOpenStatus={() => {}}
-            onOpenAgents={() => {}}
-            onOpenScheduling={() => {}}
-            onNewProject={() => {}}
-            onChanged={() => {}}
-          />
+            onGo={() => {}}
+            onOpenShare={() => {}}
+            onShowTasks={() => {}}
+            onOpenPending={() => {}}
+            authRequired={false}
+            onExpired={() => {}}
+            onOpenSearch={() => {}}
+            platform="other"
+            search={null}
+            contentRef={{ current: null }}
+            extra={null}
+          >
+            <div>body</div>
+          </AppShell>
         </LanguageProvider>,
       );
     });
+    await act(async () => container.querySelector<HTMLButtonElement>(".host-capsule")!.click());
 
-    const rows = [...container.querySelectorAll<HTMLElement>(".plain-row")];
+    const rows = [...container.querySelectorAll<HTMLElement>(".hz-popover .plain-row")];
     const chipKindFor = (hostName: string) => {
       const row = rows.find((el) => el.textContent?.includes(hostName))!;
       const chip = [...row.querySelectorAll<HTMLElement>(".chip")].find((el) => el.textContent?.includes("待关注"))!;

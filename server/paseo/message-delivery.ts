@@ -167,7 +167,7 @@ export async function inspectAgentMessageDelivery(
     for (const item of items) {
       const matched = matchDeliveryCandidate(item.id, item.text, null, options);
       if (matched === "exact" || matched === "legacy") {
-        return { status: "confirmed", matchedLegacy: matched === "legacy", hostAnchor: options.hostAnchor ?? null };
+        return { status: "confirmed", matchedLegacy: matched === "legacy", source: "queue", hostAnchor: options.hostAnchor ?? null };
       }
       if (matched === "conflict") sawConflict = true;
     }
@@ -250,6 +250,7 @@ export async function inspectAgentMessageDelivery(
         return {
           status: "confirmed",
           matchedLegacy: matched === "legacy",
+          source: "timeline",
           hostAnchor: { timelineEpoch: firstEpoch, tailSeq: firstTailSeq },
           ...(recipientArchived ? { recipientArchived } : {}),
         };

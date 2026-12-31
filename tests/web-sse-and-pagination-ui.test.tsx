@@ -310,15 +310,19 @@ describe("web SSE, visibility pause, connection pruning, and task pagination", (
     });
 
     // Navigate to Overview -> renders fleetSummary counts even with agents: [].
-    const overviewNav = [...document.querySelectorAll<HTMLButtonElement>("nav button, aside button")].find((btn) => btn.textContent?.includes("总览"));
+    const overviewNav = document.querySelector<HTMLButtonElement>(".hz-nav-deck");
     act(() => overviewNav?.click());
+    await vi.waitFor(() => expect(document.querySelector(".host-capsule")).not.toBeNull());
+    act(() => document.querySelector<HTMLButtonElement>(".host-capsule")?.click());
     await vi.waitFor(() => {
       expect(document.body.textContent).toContain("14 个会话");
       expect(document.body.textContent).toContain("2 运行中");
       expect(document.body.textContent).toContain("1 待关注");
     });
+    act(() => document.querySelector<HTMLButtonElement>(".host-capsule")?.click());
 
     // GlobalSearch requests summary=true&limit=8&q=... and displays accurate total (23).
+    await act(async () => document.querySelector<HTMLButtonElement>(".hz-search")?.click());
     const searchInput = document.querySelector<HTMLInputElement>("input.search")!;
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
     act(() => {
@@ -376,9 +380,10 @@ describe("web SSE, visibility pause, connection pruning, and task pagination", (
       expect(fetchedUrls.includes("/api/connections?includeClosedAgents=false&includeModelCatalog=false")).toBe(true);
     });
 
-    const newTaskBtn = [...document.querySelectorAll<HTMLButtonElement>("button")].find((btn) => btn.textContent?.trim() === "新建任务");
-    expect(newTaskBtn).toBeTruthy();
-    act(() => newTaskBtn?.click());
+    await vi.waitFor(async () => {
+      await act(async () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "c", bubbles: true })));
+      expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    });
     await vi.waitFor(() => {
       expect(fetchedUrls.includes("/api/connections?includeClosedAgents=false")).toBe(true);
     });

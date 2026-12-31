@@ -6,6 +6,7 @@ import { ApiError, api } from "@/lib/api";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { display, type DisplayText } from "@/lib/messages";
 import { errorText } from "@/lib/labels";
+import { formatProviderModelLabel } from "./sheet/sheet-format";
 
 type ApplyResult = {
   proposal: SetupProposalDto;
@@ -156,7 +157,7 @@ export function SetupProposalPanel({
 function StageBlock({ stage }: { stage: SetupProposalStageView }) {
   const t = useTranslator();
   const kind = stage.kind === "human_only" ? t("setupProposalStageHuman") : stage.kind === "delay" ? t("setupProposalStageDelay") : t("setupProposalStageAgent");
-  const models = stage.modelCandidates.map((item) => item.provider).filter(Boolean);
+  const models = stage.modelCandidates.map((item) => formatProviderModelLabel(item.provider)).filter(Boolean);
   return (
     <article>
       <p><strong className="break">{stage.name}</strong> · {kind}</p>

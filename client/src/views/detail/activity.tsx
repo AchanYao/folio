@@ -1,8 +1,9 @@
 import { display, message, wrapMessage, type DisplayText } from "@/lib/messages";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { notify, usePending } from "@/components/ui/feedback";
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ClipboardEvent, DragEvent, FormEvent } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import type { FormEvent } from "react";
 import type {
   AcceptanceChecklistItemDto,
   ArtifactDto,
@@ -12,17 +13,12 @@ import type {
   CommentMention,
 } from "@shared/dto/collaboration";
 import type { StageRunDto, TaskStageDto } from "@shared/dto/workflow";
-import {
-  COMMENT_ARTIFACTS_MAX,
-  COMMENT_ATTACHMENTS_MAX,
-  COMMENT_REFS_MAX,
-} from "@shared/comment-semantics";
 import type { CommentKind } from "@shared/vocab";
 import { Badge } from "@/components/ui/badge";
 import { Disclosure } from "@/components/ui/disclosure";
 import { api } from "@/lib/api";
 import { MAX_ATTACHMENT_BYTES, errorText } from "@/lib/labels";
-import { isImageMime, type LightboxOpenRequest } from "./attachment-media";
+import type { LightboxOpenRequest } from "./attachment-media";
 import { buildAnnotationStatsByAttachment } from "./comment-attachments-view";
 import { CommentCard, kindLabel } from "./comment-card";
 import { CommentComposer } from "./comment-composer";
@@ -47,9 +43,21 @@ import {
   trimmedDraft,
 } from "./comment-timeline-utils";
 import { notificationSummary } from "./comment-notifications";
+import { createCommentDraftHandlers } from "./comment-draft-handlers";
+import { submitCommentDraft } from "./comment-submit";
+import { buildSheetFeed } from "./sheet/sheet-feed";
+import { formatProviderModelLabel, formatSheetAgentTitle } from "./sheet/sheet-format";
+import { sheetReceiptLabel } from "./sheet/sheet-comment-receipt";
+import { SheetLocalRow, type RunDisplay, type SheetResolveRun } from "./sheet/sheet-chat-entry";
+import { renderChatBlocks, SheetRoutingControls, SheetStageFolds, SheetUnknownNotice } from "./sheet/sheet-timeline";
+import type { SheetTimelineController } from "./sheet/sheet-types";
 
 type CommentStage = Pick<TaskStageDto, "id" | "kind" | "name" | "position"> & { status?: TaskStageDto["status"] };
-type CommentRun = Pick<StageRunDto, "id" | "taskStageId"> & { attempt?: number };
+type CommentRun = Pick<StageRunDto, "id" | "taskStageId"> & {
+  attempt?: number; kind?: StageRunDto["kind"]; driverType?: StageRunDto["driverType"];
+  capabilities?: Pick<NonNullable<StageRunDto["capabilities"]>, "interactiveChat">;
+  paseoAgentTitle?: string | null; provider?: string | null;
+};
 type RevealTarget = { id: string | null; itemId: string | null; section?: number | null; block: "nearest" | "center"; highlight: boolean; inSafeBand?: boolean };
 
 export function ActivityPanel({
@@ -70,7 +78,7 @@ export function ActivityPanel({
   onOpenHtmlPreview,
   onNavigateEntity,
   onDirtyChange,
-  onChanged,
+  onChanged, unified = null, composerPortal = false, composerContainer = null,
 }: {
   taskId: string;
   comments: CommentDto[];
@@ -90,12 +98,16 @@ export function ActivityPanel({
   onNavigateEntity?: (ref: CommentEntityRefDto) => void;
   onDirtyChange?: (dirty: boolean) => void;
   onChanged: () => void;
+  unified?: SheetTimelineController | null;
+  composerPortal?: boolean; composerContainer?: HTMLElement | null;
 }) {
   const language = useLanguage();
   const t = useTranslator();
   const [body, setBody] = useState("");
   const [mentions, setMentions] = useState<CommentMention[]>([]);
   const [intent, setIntent] = useState<CommentKind>("note");
+  const [recordCrossStage, setRecordCrossStage] = useState(false);
+  const [commentOnly, setCommentOnly] = useState(false);
   const [followTarget, setFollowTarget] = useState<{ commentId: string; itemId: string | null } | null>(null);
   const [pendingUploads, setPendingUploads] = useState<PendingUploadDraft[]>([]);
   const [selectedAttachmentIds, setSelectedAttachmentIds] = useState<string[]>([]);
@@ -117,6 +129,26 @@ export function ActivityPanel({
   const eligible = readOnly ? [] : stages.filter((stage) => stage.kind === "agent" && commentStageIds?.includes(stage.id));
   const op = usePending();
   const [error, setError] = useState<DisplayText | null>(null);
+  const draftHandlers = createCommentDraftHandlers({
+    readOnly,
+    pending: op.pending,
+    filesMaxBytes: MAX_ATTACHMENT_BYTES,
+    selectedAttachmentIds,
+    pendingUploads,
+    selectedArtifactIds,
+    selectedRefs,
+    nextUploadSeq,
+    setError,
+    setPendingUploads,
+    setSelectedAttachmentIds,
+    setSelectedArtifactIds,
+    setSelectedRefs,
+    setComposerDragging,
+  });
+  const {
+    addPendingFiles, removePendingUpload, toggleExistingAttachment, toggleExistingArtifact, toggleEntityRef,
+    handleComposerPaste, handleDragOver, handleDragLeave, handleComposerDrop,
+  } = draftHandlers;
   const feed = useRef<HTMLDivElement>(null);
   const composerFormRef = useRef<HTMLFormElement>(null);
   const revealTarget = useRef<RevealTarget | null>(null);
@@ -154,6 +186,30 @@ export function ActivityPanel({
   const docked = !readOnly && followTarget !== null;
   const groups = useMemo(() => groupRows(visibleRows), [visibleRows]);
   const openEntries = useMemo(() => buildOpenEntries(comments), [comments]);
+  const composerHasChat = Boolean(unified?.chatRoute);
+  const followActive = followTarget !== null;
+  const chatOnly = composerHasChat && !commentOnly && !recordCrossStage && !followActive;
+  const doubleWrite = composerHasChat && !commentOnly && recordCrossStage && !followActive;
+  const unknownLocked = Boolean(unified && unified.unknownItems.length > 0);
+  const sheetBlocks = useMemo(() => {
+    if (!unified) return null;
+    const folded = new Set(unified.folds.flatMap((fold) => fold.expanded ? fold.entries.map((entry) => entry.commentId) : []));
+    return buildSheetFeed(visibleRows.filter((row) => !folded.has(row.commentId)), unified, rows);
+  }, [unified, visibleRows, rows]);
+  const resolveRun = useCallback<SheetResolveRun>((runId) => {
+    if (!runId) return null;
+    const run = runs.find((item) => item.id === runId);
+    const stage = run ? stages.find((item) => item.id === run.taskStageId) : null;
+    const display: RunDisplay = {
+      stageLabel: stage ? `${stage.position + 1}·${stage.name}` : runId,
+      agentTitle: formatSheetAgentTitle(run?.paseoAgentTitle, stage?.name, t("sheetChatActorAgent")),
+      model: formatProviderModelLabel(run?.provider),
+    };
+    return display;
+  }, [runs, stages, t]);
+  useEffect(() => {
+    if (!composerHasChat) setRecordCrossStage(false);
+  }, [composerHasChat]);
   const followRefLabel = followTarget
     ? (() => {
         const target = commentById.get(followTarget.commentId);
@@ -200,7 +256,7 @@ export function ActivityPanel({
     const anchor = earlierAnchor.current;
     if (anchor) {
       earlierAnchor.current = null;
-      const port = box.closest<HTMLElement>(".inbox-detail, .content");
+      const port = box.closest<HTMLElement>(".sheet-scroll, .inbox-detail, .content");
       if (port) port.scrollTop = anchor.top + (port.scrollHeight - anchor.height);
     }
     const reveal = revealTarget.current;
@@ -413,6 +469,8 @@ export function ActivityPanel({
     const sameTarget = followTarget !== null
       && followTarget.commentId === commentId
       && followTarget.itemId === itemId;
+    setRecordCrossStage(false);
+    setCommentOnly(false);
     setFollowTarget({ commentId, itemId });
     setIntent(kind);
     const target = commentById.get(commentId);
@@ -463,115 +521,68 @@ export function ActivityPanel({
     } finally { op.end(); }
   }
 
-  function addPendingFiles(files: File[]) {
-    if (readOnly || op.pending || files.length === 0) return;
+  function clearComposer() {
+    for (const draft of pendingUploads) {
+      if (draft.previewUrl) URL.revokeObjectURL(draft.previewUrl);
+    }
+    setBody("");
+    setMentions([]);
+    autoDraft.current = null;
+    setIntent("note");
+    setFollowTarget(null);
+    setPendingUploads([]);
+    setSelectedAttachmentIds([]);
+    setSelectedArtifactIds([]);
+    setSelectedRefs([]);
+    setTray(null);
+    setRecordCrossStage(false);
+  }
+
+  function revealResult(commentId: string | null) {
+    revealTarget.current = commentId
+      ? { id: commentId, itemId: null, block: "nearest", highlight: false }
+      : null;
+    setRevealTick((value) => value + 1);
+  }
+
+  function handleRecordCrossStageChange(next: boolean) {
     setError(null);
-    const additions: PendingUploadDraft[] = [];
-    let remaining = COMMENT_ATTACHMENTS_MAX - selectedAttachmentIds.length - pendingUploads.length;
-    for (const file of files) {
-      if (file.size > MAX_ATTACHMENT_BYTES) {
-        setError(message("fileTooLarge", file.name));
-        continue;
-      }
-      if (remaining <= 0) {
-        setError(message("commentAttachmentsCapReached", COMMENT_ATTACHMENTS_MAX));
-        break;
-      }
-      remaining -= 1;
-      const previewUrl = isImageMime(file.type) ? URL.createObjectURL(file) : null;
-      additions.push({
-        localId: `pending-${nextUploadSeq.current++}`,
-        file,
-        previewUrl,
-        uploadedAttachmentId: null,
-      });
-    }
-    if (additions.length) setPendingUploads((current) => [...current, ...additions]);
-  }
-
-  function removePendingUpload(localId: string) {
-    setError(null);
-    setPendingUploads((current) => {
-      const target = current.find((item) => item.localId === localId);
-      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
-      return current.filter((item) => item.localId !== localId);
-    });
-  }
-
-  function toggleExistingAttachment(id: string) {
-    setError(null);
-    if (selectedAttachmentIds.includes(id)) {
-      setSelectedAttachmentIds((current) => current.filter((item) => item !== id));
-      return;
-    }
-    if (selectedAttachmentIds.length + pendingUploads.length >= COMMENT_ATTACHMENTS_MAX) {
-      setError(message("commentAttachmentsCapReached", COMMENT_ATTACHMENTS_MAX));
-      return;
-    }
-    setSelectedAttachmentIds((current) => (current.includes(id) ? current : [...current, id]));
-  }
-
-  function toggleExistingArtifact(id: string) {
-    setError(null);
-    if (selectedArtifactIds.includes(id)) {
-      setSelectedArtifactIds((current) => current.filter((item) => item !== id));
-      return;
-    }
-    if (selectedArtifactIds.length >= COMMENT_ARTIFACTS_MAX) {
-      setError(message("commentArtifactsCapReached", COMMENT_ARTIFACTS_MAX));
-      return;
-    }
-    setSelectedArtifactIds((current) => (current.includes(id) ? current : [...current, id]));
-  }
-
-  function toggleEntityRef(ref: CommentEntityRefDto) {
-    setError(null);
-    const exists = selectedRefs.some((item) => item.kind === ref.kind && item.id === ref.id);
-    if (exists) {
-      setSelectedRefs((current) => current.filter((item) => !(item.kind === ref.kind && item.id === ref.id)));
-      return;
-    }
-    if (selectedRefs.length >= COMMENT_REFS_MAX) {
-      setError(message("commentRefsCapReached", COMMENT_REFS_MAX));
-      return;
-    }
-    setSelectedRefs((current) => (
-      current.some((item) => item.kind === ref.kind && item.id === ref.id) ? current : [...current, ref]
-    ));
-  }
-
-  function handleComposerPaste(event: ClipboardEvent<HTMLTextAreaElement>) {
-    if (readOnly || op.pending) return;
-    const files: File[] = [];
-    if (event.clipboardData?.files?.length) {
-      files.push(...Array.from(event.clipboardData.files));
-    } else if (event.clipboardData?.items?.length) {
-      for (const item of Array.from(event.clipboardData.items)) {
-        if (item.kind !== "file") continue;
-        const file = item.getAsFile();
-        if (file) files.push(file);
-      }
-    }
-    if (files.length === 0) return;
-    event.preventDefault();
-    addPendingFiles(files);
-  }
-
-  function handleComposerDrop(event: DragEvent<HTMLFormElement>) {
-    setComposerDragging(false);
-    if (readOnly || op.pending) return;
-    const files = Array.from(event.dataTransfer?.files ?? []);
-    if (files.length === 0) return;
-    event.preventDefault();
-    addPendingFiles(files);
+    setRecordCrossStage(next);
+    if (next && mentions.length) setMentions([]);
   }
 
   async function send(event: FormEvent) {
     event.preventDefault();
-    const draftBody = trimmedDraft(body, mentions);
-    if (readOnly) return;
+    if (readOnly || op.pending || unknownLocked) return;
+    if (chatOnly && unified) {
+      if (hasDraftExtras) { setError(message("sheetChatExtrasRequireComment")); return; }
+      const text = body.trim();
+      if (!text) {
+        setError(message("sheetChatBodyRequired"));
+        return;
+      }
+      if (!op.begin()) return;
+      setError(null);
+      try {
+        const outcome = await unified.sendChat(text);
+        if (outcome.kind === "rejected") {
+          setError(outcome.displayText || errorText(new Error("rejected")));
+          return;
+        }
+        setBody("");
+        setMentions([]);
+        autoDraft.current = null;
+        if (outcome.kind === "accepted") notify(message("sheetChatAccepted"));
+        else notify(message("sheetLocalUnknown"));
+      } finally { op.end(); }
+      return;
+    }
+    const stageChat = doubleWrite && unified?.activeRunId
+      ? { expectedRunId: unified.activeRunId, mode: "work_turn" as const }
+      : undefined;
+    const draftBody = trimmedDraft(body, stageChat ? [] : mentions);
     if (!draftBody.body) {
-      if (hasDraftExtras) setError(message("commentBodyRequired"));
+      if (hasDraftExtras || chatOnly) setError(message("commentBodyRequired"));
       return;
     }
     if (!op.begin()) return;
@@ -586,95 +597,148 @@ export function ActivityPanel({
       }
     }
     try {
-      const uploadedIds: string[] = [];
-      let workingDrafts = [...pendingUploads];
-      for (let index = 0; index < workingDrafts.length; index += 1) {
-        const draft = workingDrafts[index]!;
-        if (draft.uploadedAttachmentId) {
-          uploadedIds.push(draft.uploadedAttachmentId);
-          continue;
-        }
-        const formData = new FormData();
-        formData.set("file", draft.file);
-        const uploaded = await api.upload<{ attachment: AttachmentDto }>(`/api/tasks/${taskId}/attachments`, formData);
-        const attachmentId = uploaded.attachment.id;
-        uploadedIds.push(attachmentId);
-        workingDrafts = workingDrafts.map((item, itemIndex) => (
-          itemIndex === index ? { ...item, uploadedAttachmentId: attachmentId } : item
-        ));
-        setPendingUploads(workingDrafts);
-      }
-
-      const attachmentIds = [...new Set([...selectedAttachmentIds, ...uploadedIds])];
-      const artifactIds = [...new Set(selectedArtifactIds)];
-      const refs = selectedRefs.map((ref) => ({ kind: ref.kind, id: ref.id }));
-      const notifyStageIds = [...new Set(draftBody.mentions.map((mention) => mention.stageId))];
-      const payload: {
-        body: string;
-        notifyStageIds?: string[];
-        mentions?: CommentMention[];
-        kind?: CommentKind;
-        parentCommentId?: string;
-        targetItemId?: string;
-        attachmentIds?: string[];
-        artifactIds?: string[];
-        refs?: Array<{ kind: CommentEntityRefDto["kind"]; id: string }>;
-      } = {
+      await submitCommentDraft({
+        taskId,
         body: draftBody.body,
-        ...(draftBody.mentions.length ? { notifyStageIds, mentions: draftBody.mentions } : {}),
-        ...(intent !== "note" || followTarget ? { kind: intent } : {}),
-        ...(followTarget ? { parentCommentId: followTarget.commentId } : {}),
-        ...(followTarget?.itemId ? { targetItemId: followTarget.itemId } : {}),
-        ...(attachmentIds.length ? { attachmentIds } : {}),
-        ...(artifactIds.length ? { artifactIds } : {}),
-        ...(refs.length ? { refs } : {}),
-      };
-      const signature = JSON.stringify(payload);
-      let record = submission.current;
-      if (!record || record.payload !== signature) {
-        // getRandomValues also works on private, non-HTTPS Folio deployments.
-        const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
-        record = submission.current = { payload: signature, id };
-      }
-      const result = await api.request<{ comment: CommentDto }>(`/api/tasks/${taskId}/comments`, {
-        method: "POST", body: JSON.stringify({ ...payload, submissionId: record.id }),
+        mentions: draftBody.mentions,
+        intent,
+        followTarget,
+        pendingUploads,
+        selectedAttachmentIds,
+        selectedArtifactIds,
+        selectedRefs,
+        wasFollowing,
+        submission,
+        stageChat,
+        onPendingUploads: setPendingUploads,
+        onClear: clearComposer,
+        onReveal: revealResult,
+        onError: setError,
+        onUnconfirmed: unified?.recordUnknownSubmission,
+        onPosted: (comment) => {
+          const receipts = comment?.notifications ?? [];
+          notify(receipts.length ? wrapMessage("commentPostedWithNotification", notificationSummary(receipts)) : message("commentPosted"));
+          onChanged();
+        },
       });
-      for (const draft of workingDrafts) {
-        if (draft.previewUrl) URL.revokeObjectURL(draft.previewUrl);
-      }
-      setBody("");
-      setMentions([]);
-      autoDraft.current = null;
-      setIntent("note");
-      setFollowTarget(null);
-      setPendingUploads([]);
-      setSelectedAttachmentIds([]);
-      setSelectedArtifactIds([]);
-      setSelectedRefs([]);
-      setTray(null);
-      submission.current = null;
-      if (wasFollowing) {
-        revealTarget.current = null;
-      } else {
-        revealTarget.current = {
-          id: result.comment?.id ?? null,
-          itemId: null,
-          block: "nearest",
-          highlight: false,
-        };
-        setRevealTick((value) => value + 1);
-      }
-      const receipts = result.comment?.notifications ?? [];
-      notify(receipts.length ? wrapMessage("commentPostedWithNotification", notificationSummary(receipts)) : message("commentPosted"));
-      onChanged();
-    } catch (err) {
-      setError(errorText(err));
     } finally { op.end(); }
   }
 
+  function renderCommentCard(row: (typeof rows)[number], firstInGroup: boolean, lateTarget?: string | null) {
+    const comment = row.comment;
+    const parent = comment.parentCommentId ? commentById.get(comment.parentCommentId) ?? null : null;
+    const stage = comment.scope === "stage" && comment.scopeStageId
+      ? stages.find((item) => item.id === comment.scopeStageId) ?? null : null;
+    const routeBadge = unified?.pairedCommentIds.has(comment.id) ? <>
+      <Badge tone="success">{t("sheetRouteBoth")}</Badge>
+      {lateTarget ? <Badge tone="neutral">{t("sheetLateTarget", resolveRun(lateTarget)?.stageLabel ?? lateTarget)}</Badge> : null}
+    </> : null;
+    return (
+      <CommentCard key={row.rowKey} comment={comment} row={{ commentId: row.commentId, at: row.at, actorType: row.actorType, actorName: row.actorName, body: row.body, mentions: row.mentions, notifications: row.notifications }} firstInGroup={firstInGroup} readOnly={readOnly}
+        taskId={taskId}
+        attachmentsById={attachmentsById}
+        artifactsById={artifactsById}
+        acceptanceKeySet={acceptanceKeySet}
+        runIdSet={runIdSet}
+        annotationStatsByAttachment={annotationStatsByAttachment}
+        expanded={expanded.has(comment.id)}
+        following={!readOnly && followTarget?.commentId === comment.id && followTarget.itemId === null}
+        followingItemId={!readOnly && followTarget?.commentId === comment.id ? followTarget.itemId : null}
+        highlight={highlight?.commentId === comment.id && highlight.itemId == null && highlight.section == null}
+        highlightedItemId={highlight?.commentId === comment.id ? highlight.itemId : null}
+        highlightedSection={highlight?.commentId === comment.id ? highlight.section : null}
+        parentComment={parent} stageName={stage?.name ?? null}
+        routeBadge={routeBadge}
+        receiptLabel={unified ? (receipt) => sheetReceiptLabel(unified, comment.id, receipt) : undefined}
+        onToggleExpand={(open) => setExpanded((current) => {
+          const next = new Set(current);
+          if (open) next.add(comment.id); else next.delete(comment.id);
+          return next;
+        })}
+        onFollow={startFollow}
+        onPatch={(commentId, payload) => { void patchComment(commentId, payload); }}
+        onJump={(parentId, itemId) => locateTarget(parentId, itemId)}
+        onSectionJump={locateSection}
+        onOpenLightbox={onOpenLightbox}
+        onOpenHtmlPreview={onOpenHtmlPreview}
+        onNavigateEntity={onNavigateEntity}
+      />
+    );
+  }
+
+  const activeRun = unified?.activeRunId ? runs.find((run) => run.id === unified.activeRunId) ?? null : null;
+  const activeStageKind = (activeRun ? stages.find((stage) => stage.id === activeRun.taskStageId) : currentStageId ? stages.find((stage) => stage.id === currentStageId) : null)?.kind ?? null;
+  const composerNode = !readOnly ? (
+        <CommentComposer
+          formRef={composerFormRef}
+          compact={composerPortal}
+          docked={docked}
+          dragging={composerDragging}
+          pending={op.pending}
+          body={body}
+          mentions={mentions}
+          intent={intent}
+          followTarget={followTarget}
+          followRefLabel={followRefLabel}
+          eligible={chatOnly || doubleWrite ? [] : eligible}
+          focusTick={focusTick}
+          placeholder={unified ? (chatOnly ? t("sheetChatPlaceholder") : t("sheetCommentPlaceholder")) : undefined}
+          submitLabel={unified && chatOnly ? t("sheetSendChat") : undefined}
+          submitDisabled={unknownLocked}
+          hideIntent={chatOnly}
+          hideTools={chatOnly}
+          routingSlot={unified ? (
+            <SheetRoutingControls
+              controller={unified}
+              recordCrossStage={recordCrossStage}
+              commentOnly={commentOnly}
+              followActive={followActive}
+              onRecordCrossStageChange={handleRecordCrossStageChange}
+              onCommentOnlyChange={setCommentOnly}
+            />
+          ) : undefined}
+          noticeSlot={unified ? <SheetUnknownNotice controller={unified} /> : undefined}
+          pendingUploads={pendingUploads}
+          selectedAttachmentIds={selectedAttachmentIds}
+          selectedArtifactIds={selectedArtifactIds}
+          selectedRefs={selectedRefs}
+          tray={tray}
+          attachments={attachments}
+          artifacts={artifacts}
+          acceptanceItems={acceptanceItems}
+          stages={stages}
+          archivedStages={archivedStages}
+          runs={runs}
+          attachmentsById={attachmentsById}
+          artifactsById={artifactsById}
+          onSubmit={send}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleComposerDrop}
+          onPaste={handleComposerPaste}
+          onBodyChange={(nextBody, nextMentions) => { setBody(nextBody); setMentions(nextMentions); }}
+          onIntentChange={setIntent}
+          onJumpToFollow={() => {
+            if (!followTarget) return;
+            setTray(null);
+            locateTarget(followTarget.commentId, followTarget.itemId, true);
+          }}
+          onCancelFollow={cancelFollow}
+          onAddFiles={addPendingFiles}
+          onRemovePending={removePendingUpload}
+          onToggleAttachment={toggleExistingAttachment}
+          onToggleArtifact={toggleExistingArtifact}
+          onToggleRef={toggleEntityRef}
+          onSetTray={setTray}
+        />
+  ) : null;
   return (
     <fieldset className="section activity-panel" disabled={op.pending} aria-busy={op.pending}
       data-read-only={readOnly ? "true" : undefined} data-docked={docked ? "true" : undefined}>
+      {unified ? <SheetStageFolds controller={unified} resolveRun={resolveRun} activeRun={activeRun} activeStageKind={activeStageKind} renderComment={(id, lateTarget) => {
+        const row = rows.find((entry) => entry.commentId === id);
+        return row ? renderCommentCard(row, true, lateTarget) : null;
+      }} /> : null}
       {openEntries.length > 0 ? (
         <Disclosure className="activity-open-queue" open={queueOpen} onOpenChange={setQueueOpen}
           summary={<span className="comment-open-title">{t("commentOpenQueue")}</span>}
@@ -695,99 +759,26 @@ export function ActivityPanel({
       {error ? <p className="note bad">{display(error, language)}</p> : null}
       <div ref={feed} className="activity" role="log" aria-live="polite" aria-relevant="additions">
         {hiddenCount > 0 ? <button type="button" className="linkish inbox-earlier" onClick={loadEarlier}>{t("inboxLoadEarlier", hiddenCount)}</button> : null}
-        {groups.length === 0 ? <p className="tiny">{t("noEntriesHereYet")}</p> : groups.map((group) => (
-          <section key={group.key} className="activity-group" data-actor-kind={group.actorType}>
-            {group.rows.map((row, index) => {
-              const comment = row.comment;
-              const parent = comment.parentCommentId ? commentById.get(comment.parentCommentId) ?? null : null;
-              const stage = comment.scope === "stage" && comment.scopeStageId
-                ? stages.find((item) => item.id === comment.scopeStageId) ?? null : null;
-              return (
-                <CommentCard key={row.rowKey} comment={comment} row={{ commentId: row.commentId, at: row.at, actorType: row.actorType, actorName: row.actorName, body: row.body, mentions: row.mentions, notifications: row.notifications }} firstInGroup={index === 0} readOnly={readOnly}
-                  taskId={taskId}
-                  attachmentsById={attachmentsById}
-                  artifactsById={artifactsById}
-                  acceptanceKeySet={acceptanceKeySet}
-                  runIdSet={runIdSet}
-                  annotationStatsByAttachment={annotationStatsByAttachment}
-                  expanded={expanded.has(comment.id)}
-                  following={!readOnly && followTarget?.commentId === comment.id && followTarget.itemId === null}
-                  followingItemId={!readOnly && followTarget?.commentId === comment.id ? followTarget.itemId : null}
-                  highlight={highlight?.commentId === comment.id && highlight.itemId == null && highlight.section == null}
-                  highlightedItemId={highlight?.commentId === comment.id ? highlight.itemId : null}
-                  highlightedSection={highlight?.commentId === comment.id ? highlight.section : null}
-                  parentComment={parent} stageName={stage?.name ?? null}
-                  onToggleExpand={(open) => setExpanded((current) => {
-                    const next = new Set(current);
-                    if (open) next.add(comment.id); else next.delete(comment.id);
-                    return next;
-                  })}
-                  onFollow={startFollow}
-                  onPatch={(commentId, payload) => { void patchComment(commentId, payload); }}
-                  onJump={(parentId, itemId) => locateTarget(parentId, itemId)}
-                  onSectionJump={locateSection}
-                  onOpenLightbox={onOpenLightbox}
-                  onOpenHtmlPreview={onOpenHtmlPreview}
-                  onNavigateEntity={onNavigateEntity}
-                />
-              );
-            })}
-          </section>
+        {unified && sheetBlocks ? (
+          sheetBlocks.length === 0 ? <p className="tiny">{t("noEntriesHereYet")}</p> : (() => {
+            let lastAgentKey: string | null = null;
+            return sheetBlocks.map((block) => {
+              if (block.kind === "processGroup" || block.kind === "chat") {
+                const rendered = renderChatBlocks([block], resolveRun, lastAgentKey);
+                lastAgentKey = rendered.lastAgentKey;
+                return rendered.nodes[0];
+              }
+              lastAgentKey = null;
+              if (block.kind === "pairedComment") return renderCommentCard(block.row, true, block.item.role === "late" ? block.item.targetRunId : null);
+              if (block.kind === "local") return <SheetLocalRow key={block.key} item={block.item} reconciling={unified.reconciling} onReconcile={unified.reconcile} />;
+              return <section key={block.key} className="activity-group" data-actor-kind={block.actorType}>{block.rows.map((row, index) => renderCommentCard(row, index === 0))}</section>;
+            });
+          })()
+        ) : groups.length === 0 ? <p className="tiny">{t("noEntriesHereYet")}</p> : groups.map((group) => (
+          <section key={group.key} className="activity-group" data-actor-kind={group.actorType}>{group.rows.map((row, index) => renderCommentCard(row, index === 0))}</section>
         ))}
       </div>
-      {!readOnly ? (
-        <CommentComposer
-          formRef={composerFormRef}
-          docked={docked}
-          dragging={composerDragging}
-          pending={op.pending}
-          body={body}
-          mentions={mentions}
-          intent={intent}
-          followTarget={followTarget}
-          followRefLabel={followRefLabel}
-          eligible={eligible}
-          focusTick={focusTick}
-          pendingUploads={pendingUploads}
-          selectedAttachmentIds={selectedAttachmentIds}
-          selectedArtifactIds={selectedArtifactIds}
-          selectedRefs={selectedRefs}
-          tray={tray}
-          attachments={attachments}
-          artifacts={artifacts}
-          acceptanceItems={acceptanceItems}
-          stages={stages}
-          archivedStages={archivedStages}
-          runs={runs}
-          attachmentsById={attachmentsById}
-          artifactsById={artifactsById}
-          onSubmit={send}
-          onDragOver={(event) => {
-            if (readOnly || op.pending || !event.dataTransfer?.types?.includes("Files")) return;
-            event.preventDefault();
-            setComposerDragging(true);
-          }}
-          onDragLeave={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setComposerDragging(false);
-          }}
-          onDrop={handleComposerDrop}
-          onPaste={handleComposerPaste}
-          onBodyChange={(nextBody, nextMentions) => { setBody(nextBody); setMentions(nextMentions); }}
-          onIntentChange={setIntent}
-          onJumpToFollow={() => {
-            if (!followTarget) return;
-            setTray(null);
-            locateTarget(followTarget.commentId, followTarget.itemId, true);
-          }}
-          onCancelFollow={cancelFollow}
-          onAddFiles={addPendingFiles}
-          onRemovePending={removePendingUpload}
-          onToggleAttachment={toggleExistingAttachment}
-          onToggleArtifact={toggleExistingArtifact}
-          onToggleRef={toggleEntityRef}
-          onSetTray={setTray}
-        />
-      ) : null}
+      {composerPortal ? (composerNode && composerContainer ? createPortal(<fieldset className="sheet-composer-fieldset" disabled={op.pending} aria-busy={op.pending}>{composerNode}</fieldset>, composerContainer) : null) : composerNode}
       <CommentSelectionBar enabled={!readOnly && !op.pending} resetKey={taskId}
         onFollow={(commentId, kind, quote, sourceRect) => startFollow(commentId, null, kind, quote, sourceRect)} />
     </fieldset>

@@ -209,8 +209,10 @@ it("updates Settings host dropdown even when user navigates away before PUT /api
 
   // Navigate to Settings while PUT is still pending; its GET is in flight.
   await act(async () => {
-    const settingsLink = document.querySelector<HTMLButtonElement>(".rail-footer .nav-btn")!;
-    settingsLink.click();
+    document.querySelector<HTMLButtonElement>(".hz-manage")!.click();
+  });
+  await act(async () => {
+    document.querySelector<HTMLButtonElement>('.manage-item[aria-label="Settings"]')!.click();
   });
   const selectOptions = () => [...document.querySelectorAll<HTMLOptionElement>('select[name="dispatchConnectionId"] option')].map((o) => o.value);
   expect(selectOptions()).toEqual(["", "con_a", "con_b"]);
@@ -250,7 +252,10 @@ it("keeps newer host membership when a late PUT response arrives after a fresher
     document.querySelector<HTMLButtonElement>('button[aria-label="Move Beta up"]')!.click();
   });
   await act(async () => {
-    document.querySelector<HTMLButtonElement>(".rail-footer .nav-btn")!.click();
+    document.querySelector<HTMLButtonElement>(".hz-manage")!.click();
+  });
+  await act(async () => {
+    document.querySelector<HTMLButtonElement>('.manage-item[aria-label="Settings"]')!.click();
   });
   const selectOptions = () => [...document.querySelectorAll<HTMLOptionElement>('select[name="dispatchConnectionId"] option')].map((o) => o.value);
   expect(selectOptions()).toEqual(["", "con_b", "con_a", "con_g"]);
@@ -284,11 +289,16 @@ it("shows 409 conflict alert after leaving /hosts and returning before PUT rejec
   });
   // Navigate away to Settings, then back to /hosts (remounting a fresh Agents instance).
   await act(async () => {
-    document.querySelector<HTMLButtonElement>(".rail-footer .nav-btn")!.click();
+    document.querySelector<HTMLButtonElement>(".hz-manage")!.click();
   });
   await act(async () => {
-    const hostsLink = [...document.querySelectorAll<HTMLButtonElement>("button.nav-btn")].find((el) => el.textContent?.includes("宿主机"))!;
-    hostsLink.click();
+    document.querySelector<HTMLButtonElement>('.manage-item[aria-label="设置"]')!.click();
+  });
+  await act(async () => {
+    document.querySelector<HTMLButtonElement>(".hz-manage")!.click();
+  });
+  await act(async () => {
+    document.querySelector<HTMLButtonElement>('.manage-item[aria-label="宿主机"]')!.click();
   });
 
   // Another session added Delta; delayed PUT now fails with 409.
@@ -325,7 +335,10 @@ it("never resurrects deleted hosts when a late PUT arrives after a newer empty o
       document.querySelector<HTMLButtonElement>('button[aria-label="Move Beta up"]')!.click();
     });
     await act(async () => {
-      document.querySelector<HTMLButtonElement>(".rail-footer .nav-btn")!.click();
+      document.querySelector<HTMLButtonElement>(".hz-manage")!.click();
+    });
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('.manage-item[aria-label="Settings"]')!.click();
     });
     const selectOptions = () => [...document.querySelectorAll<HTMLOptionElement>('select[name="dispatchConnectionId"] option')].map((o) => o.value);
     const expected = ["", ...nextServerHosts.map((item) => item.id)];
@@ -445,7 +458,10 @@ it("shows updated dispatch default host hint linked to host ordering in both lan
   expect(document.body.textContent).toContain("优先匹配触发来源宿主机，否则按宿主机页排序优先选择在线宿主机");
 
   await act(async () => {
-    const langSelect = document.querySelector<HTMLSelectElement>(".rail-footer .language-select")!;
+    document.querySelector<HTMLButtonElement>(".hz-manage")!.click();
+  });
+  await act(async () => {
+    const langSelect = document.querySelector<HTMLSelectElement>(".manage-utilities .language-select")!;
     langSelect.value = "en";
     langSelect.dispatchEvent(new Event("change", { bubbles: true }));
   });

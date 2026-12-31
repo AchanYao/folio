@@ -79,12 +79,15 @@ function saveButton(): HTMLButtonElement {
   return button;
 }
 
-function chooseLanguage(host: Element, value: "zh-CN" | "en") {
+async function chooseLanguage(host: Element, value: "zh-CN" | "en") {
+  const opened = !host.querySelector(".language-select");
+  if (opened) await act(async () => host.querySelector<HTMLButtonElement>(".hz-manage")!.click());
   const select = host.querySelector<HTMLSelectElement>(".language-select")!;
-  return act(async () => {
+  await act(async () => {
     select.value = value;
     select.dispatchEvent(new Event("change", { bubbles: true }));
   });
+  if (opened) await act(async () => host.querySelector<HTMLButtonElement>(".hz-manage")!.click());
 }
 
 it("switches language both ways without reloading settings or replacing unsaved drafts", async () => {
@@ -170,8 +173,8 @@ it.each(["zh-CN", "en"] as const)("shows one profile group in %s and keeps langu
   expect(page?.textContent).toContain(language === "zh-CN" ? "显示名" : "Display name");
   expect(page?.textContent).toContain("User");
   expect(input().value).toBe("User");
-  expect(host.querySelector(".rail-footer .language-select")).not.toBeNull();
-  const select = host.querySelector(".language-select");
+  await act(async () => host.querySelector<HTMLButtonElement>(".hz-manage")!.click());
+  const select = host.querySelector<HTMLSelectElement>(".manage-utilities .language-select");
   if (!(select instanceof HTMLSelectElement)) throw new Error("missing language select");
   await act(async () => {
     select.value = language === "zh-CN" ? "en" : "zh-CN";
@@ -209,12 +212,14 @@ it("ignores a second save while the first request is still running", async () =>
     return gate.promise;
   });
   const projectsBefore = calls.filter((call) => call.url === "/api/projects").length;
+  await act(async () => document.querySelector<HTMLButtonElement>(".hz-search")!.click());
   const search = document.querySelector(".search");
   if (!(search instanceof HTMLInputElement)) throw new Error("missing search");
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "keep-me");
     search.dispatchEvent(new Event("input", { bubbles: true }));
   });
+  await act(async () => document.querySelector<HTMLButtonElement>(".cmd-close")!.click());
   await typeName("阿婵");
   const button = saveButton();
   let settled = false;
@@ -231,7 +236,8 @@ it("ignores a second save while the first request is still running", async () =>
     await pending;
   });
   expect(input().value).toBe("阿婵");
-  expect(search.value).toBe("keep-me");
+  await act(async () => document.querySelector<HTMLButtonElement>(".hz-search")!.click());
+  expect(document.querySelector<HTMLInputElement>(".search")?.value).toBe("keep-me");
   expect(document.querySelector(".feedback")?.textContent).toContain("已保存显示名");
   expect(calls.filter((call) => call.url === "/api/projects")).toHaveLength(projectsBefore);
   expect(calls.filter((call) => call.url === "/api/auth/me")).toHaveLength(1);

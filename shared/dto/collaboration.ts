@@ -2,6 +2,7 @@ import type {
   ActorType, AttachmentStorageBackend, CommentEntityRefKind, CommentItemKind, CommentItemStatus, CommentKind, CommentScope, CommentStatus,
   CoverageStatus, EvidenceKind, EvidenceStatus, HumanAgentActorType,
 } from "../vocab.js";
+import type { ChatDelivery } from "./stage-chat.js";
 
 export type EvidenceCriteriaRefDto = {
   /** Key and index at submission time, preserved even when the criteria change. */
@@ -82,7 +83,9 @@ export type CommentNotificationResult =
 
 type CommentNotificationTarget = { stageId: string; stageName: string; stagePosition: number };
 
-export type CommentNotification = CommentNotificationTarget & (CommentNotificationResult | { status: "pending"; phase: "checking" | "sending" });
+export type CommentNotification = CommentNotificationTarget
+  & { delivery?: ChatDelivery }
+  & (CommentNotificationResult | { status: "pending"; phase: "checking" | "sending" });
 
 /** Half-open UTF-16 range in the stored Markdown, not in the rendered text. */
 export type CommentMention = { stageId: string; label: string; start: number; end: number };

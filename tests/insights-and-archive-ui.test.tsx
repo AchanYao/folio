@@ -138,7 +138,7 @@ async function flush() {
 }
 
 describe("Overview archive fold, dropdown filtering, and Insights UI", () => {
-  it("folds archived projects in Overview, replaces inline delete with instant archive + toast undo, and keeps global top counts", async () => {
+  it("folds archived projects in Overview, replaces inline delete with instant archive + toast undo, and keeps per-project and archived counts", async () => {
     const active = makeProject({ id: "prj_a", name: "Folio", version: 3, counts: { ...zeroCounts, in_progress: 2 } });
     const def = makeProject({ id: "prj_default", name: "默认项目", isDefault: true, version: 0 });
     const archived = makeProject({
@@ -186,14 +186,11 @@ describe("Overview archive fold, dropdown filtering, and Insights UI", () => {
       );
     });
 
-    // Top metric keeps total in_progress across active (2) + archived (1) = 3
-    const metrics = [...container.querySelectorAll(".metric-row .metric-value")].map((el) => el.textContent);
-    expect(metrics[1]).toBe("3");
-
     // Active table has only Folio + 默认项目; archived project is NOT in active table
     const tableRows = [...container.querySelectorAll(".project-table tbody tr")];
     expect(tableRows).toHaveLength(2);
     expect(tableRows[0]?.textContent).toContain("Folio");
+    expect(tableRows[0]?.querySelectorAll("td")[2]?.textContent).toContain("2");
     expect(tableRows[0]?.textContent).toContain("归档");
     expect(tableRows[0]?.textContent).not.toContain("删除");
     // Default row has only 编辑
@@ -204,6 +201,7 @@ describe("Overview archive fold, dropdown filtering, and Insights UI", () => {
     expect(disclosure).toBeTruthy();
     expect(disclosure?.open).toBe(false);
     expect(disclosure?.textContent).toContain("已归档项目（1）");
+    expect(disclosure?.textContent).toContain("4 个任务");
 
     // Click instant Archive -> PATCH with version: 3, archived: true -> Toast with Undo -> click Undo -> PATCH version: 4, archived: false
     const archiveBtn = [...tableRows[0]!.querySelectorAll("button")].find((b) => b.textContent === "归档")!;
@@ -385,23 +383,24 @@ describe("Overview archive fold, dropdown filtering, and Insights UI", () => {
   });
 
   it("places Insights first in the Manage rail group and renders metrics, truncation notice, drill-down, and empty state", async () => {
-    // Verify nav placement in AppShell (Scheme A: first in Manage group, topbar control count unchanged)
+    // Verify nav placement in AppShell: Insights sits in Manage's system group and the horizon stays compact.
     await act(async () => {
       root.render(
         <LanguageProvider>
           <AppShell
             demo={false}
-            sidebarCollapsed={false}
-            onToggleSidebar={() => {}}
             view="insights"
             inboxCount={0}
+            connections={[]}
             onGo={() => {}}
+            onOpenShare={() => {}}
             onShowTasks={() => {}}
+            onOpenPending={() => {}}
             authRequired={false}
             onExpired={() => {}}
-            onNewTask={() => {}}
-            canCreateTask={true}
-            search={<input className="search" />}
+            onOpenSearch={() => {}}
+            platform="other"
+            search={null}
             contentRef={{ current: null }}
             extra={null}
           >
@@ -410,10 +409,14 @@ describe("Overview archive fold, dropdown filtering, and Insights UI", () => {
         </LanguageProvider>,
       );
     });
-    const manageButtons = [...container.querySelectorAll(".manage-links .nav-btn")];
-    expect(manageButtons[0]?.getAttribute("aria-label")).toBe("质量度量");
-    expect(manageButtons[0]?.getAttribute("aria-current")).toBe("page");
-    expect(container.querySelectorAll(".topbar-actions button")).toHaveLength(1);
+    const manageTrigger = container.querySelector<HTMLButtonElement>(".hz-manage")!;
+    expect(manageTrigger.getAttribute("aria-current")).toBe("page");
+    await act(async () => manageTrigger.click());
+    const groups = [...container.querySelectorAll<HTMLElement>(".hz-popover .manage-group")];
+    const systemGroup = groups.find((group) => group.querySelector(".pop-section-label")?.textContent === "系统与工具")!;
+    expect(systemGroup.querySelector(".manage-item")?.getAttribute("aria-label")).toBe("质量度量");
+    expect(systemGroup.querySelector('.manage-item[aria-label="质量度量"]')?.getAttribute("aria-current")).toBe("page");
+    await act(async () => manageTrigger.click());
 
     // Insights page fetch + drill-down + empty state
     const active = makeProject({ id: "prj_active", name: "Folio" });

@@ -51,7 +51,7 @@ it("imports the selected host project once from the overview projects section, w
   expect(document.querySelector('[role="dialog"]')).toBeNull();
   expect(document.querySelector("#overview-projects")?.textContent).toContain("Folio");
 
-  await click("新建任务", document.querySelector(".topbar"));
+  await click("完整表单", document.querySelector(".entry-dock"));
   expect(dialog().textContent).toContain("Folio");
   await saveTask("记一笔");
   expect(desk.taskPosts()).toEqual([expect.objectContaining({ projectId: "prj_imported", title: "记一笔" })]);

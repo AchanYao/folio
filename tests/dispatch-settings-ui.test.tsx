@@ -312,7 +312,7 @@ it("loads dispatch settings, previews the built-in prompt, saves custom config, 
     expect(firstModel().selectedOptions[0]?.textContent).toBe("Laptop: omp/default-model");
   }).not.toThrow());
 
-  await click("总览", host.querySelector(".nav")!);
+  await act(async () => host.querySelector<HTMLButtonElement>(".hz-nav-deck")!.click());
   await until(() => expect(host.querySelector("#overview-projects tbody tr")).not.toBeNull());
   expect(host.querySelector("#overview-projects tbody tr td:nth-child(2)")?.textContent).toContain("未设置");
 });

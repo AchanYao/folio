@@ -1,15 +1,17 @@
 import { truncateText } from "@shared/comment-semantics.js";
 import type { CommentNotification, CommentNotificationResult } from "@shared/dto/collaboration.js";
+import { stageChatCommentMessageId, type ChatDelivery } from "@shared/dto/stage-chat.js";
 import { capabilitiesForDriver } from "@shared/dto/execution-driver.js";
 import type { FolioStore } from "../store/index.js";
 import type { TaskStageRow } from "../store/workflow.js";
 import type { StageRunRow } from "../store/stage-runs.js";
 import type { TaskRow } from "../store/tasks.js";
-import type { CommentRow } from "../store/collaboration.js";
-import type { CommentNotificationPaseoPort } from "./ports/paseo.js";
+import type { CommentRow, StoredCommentNotification } from "../store/collaboration.js";
+import { ChatNotSent, type CommentNotificationPaseoPort } from "./ports/paseo.js";
 import { commandFailureKind, sameEndpoint } from "./ports/paseo-helpers.js";
 import { redactSensitiveText } from "../redact.js";
 import { isTaskClosed } from "./task-closure.js";
+import { inspectAdmittedAgent, recheckStageChatTarget, skippedForAdmissionFailure, type AdmittedStageChat } from "./stage-chat-admission.js";
 import type { WorkflowEngine } from "./workflow/engine.js";
 import { commentHasOpenItems } from "./comments.js";
 import {
@@ -42,13 +44,35 @@ type BoundStage = { index: number; stage: TaskStageRow; run: BoundRun };
 type ReceiptStatus = CommentNotificationResult | { status: "pending"; phase: "sending" };
 
 export type CommentNotificationPlan = {
-  receipts: CommentNotification[];
+  receipts: StoredCommentNotification[];
   remoteGroups: BoundStage[][];
+  workTurn?: AdmittedStageChat;
 };
 
-function applyReceiptStatus(receipts: CommentNotification[], index: number, status: ReceiptStatus): void {
-  const { stageId, stageName, stagePosition } = receipts[index]!;
-  receipts[index] = { stageId, stageName, stagePosition, ...status };
+function applyReceiptStatus(receipts: StoredCommentNotification[], index: number, status: ReceiptStatus, delivery?: ChatDelivery): void {
+  const current = receipts[index]!;
+  const keptDelivery = delivery ?? current.delivery;
+  receipts[index] = {
+    stageId: current.stageId,
+    stageName: current.stageName,
+    stagePosition: current.stagePosition,
+    ...(current.submissionDigest ? { submissionDigest: current.submissionDigest } : {}),
+    ...(keptDelivery ? { delivery: keptDelivery } : {}),
+    ...status,
+  };
+}
+
+export function planWorkTurnNotification(admitted: AdmittedStageChat, comment: CommentRow, submissionDigest: string): CommentNotificationPlan {
+  const { binding, stage, run } = admitted;
+  return {
+    workTurn: admitted,
+    remoteGroups: [[{ index: 0, stage, run: { ...run, paseo_agent_id: binding.agentId } }]],
+    receipts: [{
+      ...pendingCommentReceipt(stage),
+      submissionDigest,
+      delivery: { ...binding, messageId: stageChatCommentMessageId(run.id, comment.id) },
+    }],
+  };
 }
 
 export function pendingCommentReceipt(stage: TaskStageRow): CommentNotification {
@@ -132,9 +156,9 @@ async function runRemoteGroups(
         task,
         comment,
         group,
-        (entries, status) => {
+        (entries, status, delivery) => {
           if (stopped()) return;
-          for (const entry of entries) applyReceiptStatus(receipts, entry.index, status);
+          for (const entry of entries) applyReceiptStatus(receipts, entry.index, status, delivery);
           ctx.store.collaboration.setCommentNotifications(comment.id, receipts);
         },
         (entries, action) => {
@@ -146,6 +170,7 @@ async function runRemoteGroups(
             throw error;
           }
         },
+        plan.workTurn && { admitted: plan.workTurn, delivery: receipts[0]!.delivery! },
       );
       if (result === null || stopped()) return;
       for (const entry of group) {
@@ -189,81 +214,18 @@ export async function notifyCommentStages(ctx: DeliveryContext, task: TaskRow, c
   return plan.receipts;
 }
 
-async function deliverCommentGroup(
-  { store, bridge, engine }: DeliveryContext,
+function formatCommentNotificationText(
+  store: FolioStore,
+  knownSecrets: string[],
   task: TaskRow,
   comment: CommentRow,
-  group: BoundStage[],
-  publish: (entries: BoundStage[], status: ReceiptStatus) => void,
-  withRollback: (entries: BoundStage[], action: () => void) => void,
-): Promise<CommentNotificationResult | null> {
-  const stopped = () => engine.isStopped();
-  if (stopped()) return null;
-  const { run } = group[0]!;
-  const unsupported = group.filter((entry) => commentStageTarget(store, task.id, entry.stage.id) === "unsupported");
-  if (unsupported.length) publish(unsupported, skipped("driver_unsupported"));
-  if (unsupported.length === group.length) return null;
-  const connection = run.connection_id ? store.connections.getConnection(run.connection_id) : null;
-  if (!sameEndpoint(run, connection)) return skipped("endpoint_changed");
-  const preCurrent = task.current_run_id ? store.runs.getStageRun(task.current_run_id) : null;
-  const preGuarded = preCurrent && preCurrent.paseo_agent_id === run.paseo_agent_id && sameEndpoint(preCurrent, connection) ? preCurrent : null;
-  if (group.some((entry) => engine.hasPendingAgentArchive(entry.run.id))
-    || (preGuarded && engine.hasPendingAgentArchive(preGuarded.id))) return skipped("archiving");
-  if (store.resources.hasResumeIntentForAgent(connection.id, connection.endpoint_generation, run.paseo_agent_id)) {
-    return skipped("resume_pending");
-  }
-  if (!bridge.isLive(connection.id)) return skipped("offline");
-
-  if (stopped()) return null;
-  let agent;
-  try {
-    agent = await bridge.inspectLive(connection.id, run.paseo_agent_id);
-  } catch (error) {
-    if (stopped()) return null;
-    if (!sameEndpoint(run, store.connections.getConnection(connection.id))) return skipped("endpoint_changed");
-    // Nothing was sent, even if the lookup itself had an unknown outcome.
-    return skipped(commandFailureKind(error) === "not_sent" ? "offline" : "inspection_failed");
-  }
-  if (stopped()) return null;
-  if (!agent) return skipped("agent_missing");
-  if (agent.archivedAt != null) return skipped("archived");
-  if (agent.pendingPermissions.length > 0) return skipped("permissions");
-  if (agent.status === "closed" && agent.resumable === false) return skipped("agent_closed");
-  if (agent.status === "unknown") return skipped("agent_unknown");
-  const taskLabel = agent.labels?.["folio.task_id"]?.trim();
-  if (agent.id !== run.paseo_agent_id || (taskLabel && taskLabel !== task.id)) return skipped("agent_mismatch");
-
-  // The host check awaited I/O. Recheck local eligibility without redirecting the notification.
-  if (stopped()) return null;
-  const currentTask = store.tasks.getTask(task.id);
-  if (!currentTask || isTaskClosed(currentTask)) return skipped("task_closed");
-  if (!store.collaboration.getComment(comment.id)) return skipped("target_changed");
-  if (!sameEndpoint(run, store.connections.getConnection(connection.id))) return skipped("endpoint_changed");
-  const eligible: BoundStage[] = [];
-  const unbound: BoundStage[] = [];
-  const changed: BoundStage[] = [];
-  const unsupportedAfterCheck: BoundStage[] = [];
-  for (const entry of group) {
-    const stage = store.workflow.getTaskStage(entry.stage.id);
-    const latest = stage?.archived_at === null && commentStageTarget(store, task.id, stage.id);
-    if (latest === "unsupported") unsupportedAfterCheck.push(entry);
-    else if (latest === null) unbound.push(entry);
-    else if (latest && latest.id === entry.run.id && latest.paseo_agent_id === run.paseo_agent_id && sameEndpoint(latest, connection)) eligible.push(entry);
-    else changed.push(entry);
-  }
-  if (unbound.length) publish(unbound, skipped("no_agent"));
-  if (unsupportedAfterCheck.length) publish(unsupportedAfterCheck, skipped("driver_unsupported"));
-  if (changed.length) publish(changed, skipped("target_changed"));
-  if (!eligible.length) return skipped("target_changed");
-  const current = currentTask.current_run_id ? store.runs.getStageRun(currentTask.current_run_id) : null;
-  const guardedRun = current && current.paseo_agent_id === run.paseo_agent_id && sameEndpoint(current, connection) ? current : null;
-  if (eligible.some((entry) => engine.hasPendingAgentArchive(entry.run.id))
-    || (guardedRun && engine.hasPendingAgentArchive(guardedRun.id))) return skipped("archiving");
-
+  stages: readonly TaskStageRow[],
+  connection: { inject_folio_mcp?: number } | null | undefined,
+): string {
   const lines = [
     typeof comment.seq === "number" ? `Folio comment #C${comment.seq} (${comment.id})` : `Folio comment ${comment.id}`,
     `Task: ${task.title} (${task.id})`,
-    `Stages: ${eligible.map(({ stage }) => `#${stage.position + 1} ${stage.name}`).join(", ")}`,
+    `Stages: ${stages.map((stage) => `#${stage.position + 1} ${stage.name}`).join(", ")}`,
     `Kind: ${comment.kind ?? "note"}${comment.status != null ? ` (${comment.status})` : ""}`,
     `Comment by: ${comment.actor_name}`,
   ];
@@ -326,8 +288,116 @@ async function deliverCommentGroup(
     const more = refs.length > NOTIFY_MEDIA_MAX ? ` (+${refs.length - NOTIFY_MEDIA_MAX} more)` : "";
     lines.push(`References: ${shown.join(", ")}${more}`);
   }
-  const text = redactSensitiveText(`${lines.join("\n")}\n\n${comment.body}`, bridge.knownSecrets());
+  return redactSensitiveText(`${lines.join("\n")}\n\n${comment.body}`, knownSecrets);
+}
+
+async function deliverCommentGroup(
+  { store, bridge, engine }: DeliveryContext,
+  task: TaskRow,
+  comment: CommentRow,
+  group: BoundStage[],
+  publish: (entries: BoundStage[], status: ReceiptStatus, delivery?: ChatDelivery) => void,
+  withRollback: (entries: BoundStage[], action: () => void) => void,
+  workTurn?: { admitted: AdmittedStageChat; delivery: ChatDelivery },
+): Promise<CommentNotificationResult | null> {
+  const stopped = () => engine.isStopped();
+  if (stopped()) return null;
+  if (workTurn) {
+    const { admitted: { chatSession, target, stage }, delivery } = workTurn;
+    const deps = { store, engine };
+    const inspected = await inspectAdmittedAgent(deps, task.id, target, chatSession);
+    if (stopped()) return null;
+    const checked = recheckStageChatTarget(deps, task.id, target, chatSession);
+    if (!checked.ok) return skippedForAdmissionFailure(checked.reason);
+    if (!inspected.ok) return inspected.skipped;
+    const connection = store.connections.getConnection(delivery.connectionId);
+    const text = formatCommentNotificationText(store, bridge.knownSecrets(), task, comment, [stage], connection);
+    if (!store.collaboration.getComment(comment.id)) return skipped("target_changed");
+    // The receipt lives in the same sender and survives interruption after this commit.
+    withRollback(group, () => store.transaction(() => publish(group, { status: "pending", phase: "sending" })));
+    if (stopped()) return null;
+    const admitted = recheckStageChatTarget(deps, task.id, target, chatSession);
+    if (!admitted.ok) return skippedForAdmissionFailure(admitted.reason);
+    try {
+      const result = await engine.driver("paseo").sendContinuation("mention", () =>
+        chatSession.sendQueued(delivery.agentId, text, delivery.messageId));
+      return result.kind === "unsupported" ? skipped("driver_unsupported") : { status: "sent" };
+    } catch (error) {
+      if (stopped()) return null;
+      if (!(error instanceof ChatNotSent)) return { status: "unknown", reason: "unconfirmed" };
+      if (error.code === "queue_unsupported") return skipped("driver_unsupported");
+      return skipped(sameEndpoint(checked.value.run, store.connections.getConnection(delivery.connectionId)) ? "offline" : "endpoint_changed");
+    }
+  }
+  const { run } = group[0]!;
+  const unsupported = group.filter((entry) => commentStageTarget(store, task.id, entry.stage.id) === "unsupported");
+  if (unsupported.length) publish(unsupported, skipped("driver_unsupported"));
+  if (unsupported.length === group.length) return null;
+  const connection = run.connection_id ? store.connections.getConnection(run.connection_id) : null;
+  if (!sameEndpoint(run, connection)) return skipped("endpoint_changed");
+  const preCurrent = task.current_run_id ? store.runs.getStageRun(task.current_run_id) : null;
+  const preGuarded = preCurrent && preCurrent.paseo_agent_id === run.paseo_agent_id && sameEndpoint(preCurrent, connection) ? preCurrent : null;
+  if (group.some((entry) => engine.hasPendingAgentArchive(entry.run.id))
+    || (preGuarded && engine.hasPendingAgentArchive(preGuarded.id))) return skipped("archiving");
+  if (store.resources.hasResumeIntentForAgent(connection.id, connection.endpoint_generation, run.paseo_agent_id)) {
+    return skipped("resume_pending");
+  }
+  if (!bridge.isLive(connection.id)) return skipped("offline");
+
+  if (stopped()) return null;
+  let agent;
+  try {
+    agent = await bridge.inspectLive(connection.id, run.paseo_agent_id);
+  } catch (error) {
+    if (stopped()) return null;
+    if (!sameEndpoint(run, store.connections.getConnection(connection.id))) return skipped("endpoint_changed");
+    // Nothing was sent, even if the lookup itself had an unknown outcome.
+    return skipped(commandFailureKind(error) === "not_sent" ? "offline" : "inspection_failed");
+  }
+  if (stopped()) return null;
+  if (!agent) return skipped("agent_missing");
+  if (agent.archivedAt != null) return skipped("archived");
+  if (agent.pendingPermissions.length > 0) return skipped("permissions");
+  if (agent.status === "closed" && agent.resumable === false) return skipped("agent_closed");
+  if (agent.status === "unknown") return skipped("agent_unknown");
+  const taskLabel = agent.labels?.["folio.task_id"]?.trim();
+  if (agent.id !== run.paseo_agent_id || (taskLabel && taskLabel !== task.id)) return skipped("agent_mismatch");
+
+  // The host check awaited I/O. Recheck local eligibility without redirecting the notification.
+  if (stopped()) return null;
+  const currentTask = store.tasks.getTask(task.id);
+  if (!currentTask || isTaskClosed(currentTask)) return skipped("task_closed");
+  if (!store.collaboration.getComment(comment.id)) return skipped("target_changed");
+  if (!sameEndpoint(run, store.connections.getConnection(connection.id))) return skipped("endpoint_changed");
+  const eligible: BoundStage[] = [];
+  const unbound: BoundStage[] = [];
+  const changed: BoundStage[] = [];
+  const unsupportedAfterCheck: BoundStage[] = [];
+  for (const entry of group) {
+    const stage = store.workflow.getTaskStage(entry.stage.id);
+    const latest = stage?.archived_at === null && commentStageTarget(store, task.id, stage.id);
+    if (latest === "unsupported") unsupportedAfterCheck.push(entry);
+    else if (latest === null) unbound.push(entry);
+    else if (latest && latest.id === entry.run.id && latest.paseo_agent_id === run.paseo_agent_id && sameEndpoint(latest, connection)) eligible.push(entry);
+    else changed.push(entry);
+  }
+  if (unbound.length) publish(unbound, skipped("no_agent"));
+  if (unsupportedAfterCheck.length) publish(unsupportedAfterCheck, skipped("driver_unsupported"));
+  if (changed.length) publish(changed, skipped("target_changed"));
+  if (!eligible.length) return skipped("target_changed");
+  const current = currentTask.current_run_id ? store.runs.getStageRun(currentTask.current_run_id) : null;
+  const guardedRun = current && current.paseo_agent_id === run.paseo_agent_id && sameEndpoint(current, connection) ? current : null;
+  if (eligible.some((entry) => engine.hasPendingAgentArchive(entry.run.id))
+    || (guardedRun && engine.hasPendingAgentArchive(guardedRun.id))) return skipped("archiving");
+
+  const text = formatCommentNotificationText(store, bridge.knownSecrets(), task, comment, eligible.map(({ stage }) => stage), connection);
   const messageId = `comment:${comment.id}:${eligible[0]!.stage.id}`;
+  const delivery: ChatDelivery = {
+    connectionId: connection.id,
+    endpointGeneration: connection.endpoint_generation,
+    agentId: run.paseo_agent_id,
+    messageId,
+  };
   // Keep the send's identity independently of the visible comment (which can be deleted).
   // The host can publish a turn before it acknowledges the request, or after a restart.
   if (stopped()) return null;
@@ -338,7 +408,7 @@ async function deliverCommentGroup(
         blockedByResume = true;
         return;
       }
-      publish(eligible, { status: "pending", phase: "sending" });
+      publish(eligible, { status: "pending", phase: "sending" }, delivery);
       if (guardedRun) store.collaboration.recordCommentTurnDispatch(guardedRun, messageId);
     });
   });

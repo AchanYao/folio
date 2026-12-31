@@ -1,11 +1,11 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import type { ArtifactDto, AttachmentDto, CommentDto, CommentEntityRefDto, CommentItemDto, CommentMention, CommentNotification } from "@shared/dto/collaboration";
 import { commentItemRef, commentRef, defaultCommentStatus } from "@shared/comment-semantics";
 import type { CommentKind, CommentStatus } from "@shared/vocab";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Disclosure } from "@/components/ui/disclosure";
-import { display } from "@/lib/messages";
+import { display, type DisplayText } from "@/lib/messages";
 import { notificationText } from "./comment-notifications";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { formatWhen } from "@/lib/format";
@@ -58,6 +58,8 @@ export type CommentCardProps = {
   onOpenLightbox?: (request: LightboxOpenRequest) => void;
   onOpenHtmlPreview?: (attachmentId: string) => void;
   onNavigateEntity?: (ref: CommentEntityRefDto) => void;
+  routeBadge?: ReactNode;
+  receiptLabel?: (receipt: CommentNotification) => DisplayText | null;
 };
 
 export function kindLabel(t: ReturnType<typeof useTranslator>, kind: CommentKind): string {
@@ -102,6 +104,8 @@ export function CommentCard({
   onOpenLightbox,
   onOpenHtmlPreview,
   onNavigateEntity,
+  routeBadge,
+  receiptLabel,
 }: CommentCardProps) {
   const language = useLanguage();
   const t = useTranslator();
@@ -156,6 +160,7 @@ export function CommentCard({
           <div className="comment-tags">
             <span className="comment-ref" data-comment-ref-label="true">{refLabel}</span>
             <Badge tone={comment.kind === "decision" ? "primary" : "neutral"}>{kindLabel(t, comment.kind)}</Badge>
+            {routeBadge ?? null}
             {comment.status ? <Badge tone={statusTone(comment.status)}>{statusLabel(t, comment.status)}</Badge> : null}
             {comment.scope === "stage" ? (
               <Badge tone="neutral">{stageName ? t("commentScopeStageNamed", stageName) : t("commentScopeStage")}</Badge>
@@ -289,7 +294,7 @@ export function CommentCard({
           {row.notifications.map((receipt, receiptIndex) => (
             <li key={`${receipt.stageId}:${receiptIndex}`} className="comment-notification tiny"
               data-stage-id={receipt.stageId} data-status={receipt.status}>
-              {display(notificationText(receipt), language)}
+              {display(receiptLabel?.(receipt) ?? notificationText(receipt), language)}
             </li>
           ))}
         </ul>

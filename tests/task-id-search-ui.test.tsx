@@ -136,6 +136,8 @@ describe("task ID search UI", () => {
     });
 
     mount(createElement(App));
+    for (let i = 0; i < 20 && !document.querySelector(".hz-search"); i += 1) await tick();
+    await act(async () => document.querySelector<HTMLButtonElement>(".hz-search")?.click());
     for (let i = 0; i < 20 && !document.querySelector("input.search"); i += 1) await tick();
     const input = document.querySelector<HTMLInputElement>("input.search");
     expect(input).toBeTruthy();

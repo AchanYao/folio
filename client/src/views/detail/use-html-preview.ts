@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { message, type DisplayText } from "@/lib/messages";
-import { useTheme } from "@/lib/theme";
+import { useAppearance } from "@/lib/theme";
 import { attachmentFailure, attachmentUrl } from "./attachment-media";
 import {
   MAX_HTML_PREVIEW_BYTES,
@@ -38,7 +38,7 @@ export function useSandboxedHtmlPreview({
   retry: () => void;
   markStorageSwitched: () => void;
 } {
-  const theme = useTheme();
+  const { theme, style } = useAppearance();
   const [attempt, setAttempt] = useState(0);
   const [rawHtml, setRawHtml] = useState<string | null>(null);
   const [state, setState] = useState<HtmlPreviewState>(() => {
@@ -124,8 +124,8 @@ export function useSandboxedHtmlPreview({
   }, [taskId, attachmentId, attachmentSize, active, gone, attempt]);
 
   const srcDoc = useMemo(
-    () => (rawHtml === null ? null : buildSandboxedHtml(rawHtml, theme)),
-    [rawHtml, theme],
+    () => (rawHtml === null ? null : buildSandboxedHtml(rawHtml, theme, style)),
+    [rawHtml, style, theme],
   );
 
   const retry = useCallback(() => {

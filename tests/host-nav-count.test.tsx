@@ -10,26 +10,24 @@ import { LANGUAGE_STORAGE_KEY } from "../client/src/lib/language.js";
 
 const copy = {
   "zh-CN": {
-    overview: "总览",
+    overview: "台面",
     hosts: "宿主机",
     schedules: "定时任务",
+    hostsCapsule: "2/2 设备 · Paseo",
     hostsTab: "宿主机 (2)",
-    metric: "在线宿主 / 2",
+    pending: "3 待拍板",
     sessions: "活跃 0 / 共 0",
-    dark: "切换到深色模式",
-    light: "切换到明亮模式",
-    menu: ["质量度量", "流程模板", "角色", "外部事件", "定时任务", "自动切模型", "宿主机", "设置"],
+    menu: ["潮汐台面（总览）", "任务看板与列表", "流程模板", "角色", "外部事件", "定时任务", "自动切模型", "宿主机", "质量度量", "设置", "只读分享页"],
   },
   en: {
-    overview: "Overview",
+    overview: "Deck",
     hosts: "Hosts",
     schedules: "Schedules",
+    hostsCapsule: "2/2 hosts · Paseo",
     hostsTab: "Hosts (2)",
-    metric: "Hosts online / 2",
+    pending: "3 pending",
     sessions: "0 active / 0 total",
-    dark: "Switch to dark mode",
-    light: "Switch to light mode",
-    menu: ["Insights", "Workflow templates", "Roles", "External events", "Schedules", "Model switch", "Hosts", "Settings"],
+    menu: ["Tidal deck (overview)", "Task board and list", "Workflow templates", "Roles", "External events", "Schedules", "Model switch", "Hosts", "Insights", "Settings", "Read-only share page"],
   },
 } as const;
 
@@ -44,7 +42,9 @@ function inboxItem(taskId: string): InboxItemDto {
 }
 
 const hosts: ConnectionDto[] = ["本机", "远端"].map((name) => ({
-  id: name, name, url: "ws://127.0.0.1:6767/ws", transport: "direct", place: name,
+  id: name, name, url: "ws://127.0.0.1:6767/ws", transport: "direct", driverType: "paseo",
+  capabilities: { interactiveChat: true, worktree: true, workspaceFiles: true, terminal: true, toolPermissions: true, schedules: true, modelCatalog: true, sessionReuse: true, modelSwitch: true },
+  place: name,
   hasPassword: false, hasRelayKey: false, watchEnabled: true, injectFolioMcp: true, systemPrompt: "",
   connection: "connected", subscription: "healthy", freshness: "live", observedAt: "2026-12-14T00:00:00.000Z",
   retrying: false, nextRetryAt: null, retryAttempt: 0, lastError: null, compatWarning: null, agents: [], modelCatalog: null,
@@ -58,7 +58,6 @@ async function mount(language: keyof typeof copy) {
   localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
   localStorage.setItem("folio.onboarding.v1", "skipped");
   localStorage.setItem("folio.theme", "light");
-  localStorage.removeItem("folio.sidebar-collapsed");
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     if (url === "/api/meta") return Response.json({ demo: false, authRequired: true });
@@ -75,18 +74,12 @@ async function mount(language: keyof typeof copy) {
   await act(async () => view.render(<App />));
 }
 
-function navButton(scope: ParentNode, label: string) {
-  const button = [...scope.querySelectorAll<HTMLButtonElement>("button.nav-btn")].find((node) => node.getAttribute("aria-label") === label);
-  expect(button, label).toBeTruthy();
-  return button!;
-}
-
-function badge(scope: ParentNode, label: string) {
-  return navButton(scope, label).querySelector(".count")?.textContent ?? null;
-}
-
 async function press(button: HTMLButtonElement) {
   await act(async () => button.click());
+}
+
+function manageItem(label: string) {
+  return document.querySelector<HTMLButtonElement>(`.hz-popover.manage-pop [aria-label="${label}"]`);
 }
 
 afterEach(async () => {
@@ -100,64 +93,77 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it.each(["zh-CN", "en"] as const)("hides the hosts nav badge while hosts are online (%s)", async (language) => {
+it.each(["zh-CN", "en"] as const)("keeps status capsules, pending count, and manage destinations in the horizon (%s)", async (language) => {
   const text = copy[language];
   await mount(language);
-  const rail = () => document.querySelector(".rail");
-  expect(rail()).not.toBeNull();
-  expect(document.querySelector(".shell")?.getAttribute("data-sidebar-collapsed")).toBe("false");
-  expect(badge(rail()!, text.hosts)).toBeNull();
-  expect(badge(rail()!, text.overview)).toBe("3");
-  expect([...document.querySelectorAll(".rail .count")].map((node) => node.textContent)).toEqual(["3"]);
-  const metric = [...document.querySelectorAll(".metric")].find((node) => node.querySelector(".metric-label")?.textContent === text.metric);
-  expect(metric?.querySelector(".metric-value")?.textContent).toBe("2");
-  expect(document.body.textContent).toContain("本机");
-  expect(document.body.textContent).toContain("远端");
+  expect(document.querySelector(".rail, .topbar, .shell")).toBeNull();
+  const horizon = document.querySelector<HTMLElement>(".horizon")!;
+  expect(horizon).not.toBeNull();
+  expect(document.querySelector(".horizon .count")).toBeNull();
+  expect(horizon.querySelector(".host-capsule")?.getAttribute("aria-label")).toBe(text.hostsCapsule);
+  expect(horizon.querySelector(".triage-alert")?.textContent).toContain(text.pending);
+  expect(horizon.querySelector(".triage-alert .dot.warning")).not.toBeNull();
+  expect(horizon.querySelector(".hz-nav-deck")?.getAttribute("aria-current")).toBe("page");
 
-  await press(navButton(rail()!, text.hosts));
+  await press(horizon.querySelector<HTMLButtonElement>(".host-capsule")!);
+  const hostPop = document.querySelector<HTMLElement>(".hz-popover.hosts-pop")!;
+  expect(hostPop).not.toBeNull();
+  expect(hostPop.textContent).toContain("本机");
+  expect(hostPop.textContent).toContain("远端");
+  expect(hostPop.querySelectorAll(".host-row[data-host-id]")).toHaveLength(2);
+  await press(hostPop.querySelector<HTMLButtonElement>("button")!);
   expect(location.pathname).toBe("/hosts");
   expect(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe(text.hostsTab);
-  expect([...document.querySelectorAll(".hosts-page .tiny")].map((node) => node.textContent).filter((line) => line === text.sessions)).toHaveLength(2);
-  expect(badge(rail()!, text.hosts)).toBeNull();
 
-  await press(navButton(rail()!, text.overview));
+  await press(document.querySelector<HTMLButtonElement>(".hz-nav-deck")!);
   expect(location.pathname).toBe("/");
-  await press(document.querySelector<HTMLButtonElement>(".sidebar-toggle")!);
-  expect(document.querySelector(".shell")?.getAttribute("data-sidebar-collapsed")).toBe("true");
-  expect(badge(rail()!, text.hosts)).toBeNull();
-  expect(badge(rail()!, text.overview)).toBe("3");
-  await press(navButton(rail()!, text.hosts));
-  expect(location.pathname).toBe("/hosts");
-  expect(badge(rail()!, text.hosts)).toBeNull();
-
-  await press(navButton(rail()!, text.overview));
-  Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: language === "en" ? 375 : 768 });
-  await act(async () => window.dispatchEvent(new Event("resize")));
-  await press(document.querySelector<HTMLButtonElement>(".manage-toggle")!);
-  const menu = document.querySelector(".manage-menu");
+  await press(document.querySelector<HTMLButtonElement>(".hz-manage")!);
+  const menu = document.querySelector<HTMLElement>(".hz-popover.manage-pop")!;
   expect(menu).not.toBeNull();
-  expect([...menu!.querySelectorAll("button.nav-btn")].map((node) => node.getAttribute("aria-label"))).toEqual([...text.menu]);
-  expect(menu!.querySelector(".count")).toBeNull();
-  expect(badge(rail()!, text.overview)).toBe("3");
-  await press(navButton(menu!, text.hosts));
+  expect([...menu.querySelectorAll(".manage-item[aria-label]")].map((node) => node.getAttribute("aria-label"))).toEqual([...text.menu]);
+  expect(menu.querySelector(".count")).toBeNull();
+  await press(manageItem(text.hosts)!);
   expect(location.pathname).toBe("/hosts");
-  expect(document.querySelector(".manage-menu")).toBeNull();
-  expect(badge(rail()!, text.hosts)).toBeNull();
+  expect(document.querySelector(".hz-popover.manage-pop")).toBeNull();
+  expect(location.pathname).toBe("/hosts");
 
-  await press(document.querySelector<HTMLButtonElement>(".manage-toggle")!);
-  await press(navButton(document.querySelector(".manage-menu")!, text.schedules));
+  await press(document.querySelector<HTMLButtonElement>(".hz-manage")!);
+  await press(manageItem(text.schedules)!);
   expect(location.pathname).toBe("/schedules");
-  expect(document.querySelector(".manage-menu")).toBeNull();
+  expect(document.querySelector(".hz-popover.manage-pop")).toBeNull();
 
-  await press(navButton(rail()!, text.overview));
-  expect(badge(rail()!, text.hosts)).toBeNull();
-  expect(badge(rail()!, text.overview)).toBe("3");
-  await press(document.querySelector<HTMLButtonElement>(`button[aria-label="${text.dark}"]`)!);
-  expect(document.documentElement.dataset.theme).toBe("dark");
-  expect(badge(rail()!, text.hosts)).toBeNull();
-  expect(badge(rail()!, text.overview)).toBe("3");
-  await press(document.querySelector<HTMLButtonElement>(`button[aria-label="${text.light}"]`)!);
-  expect(document.documentElement.dataset.theme).toBe("light");
-  expect(badge(rail()!, text.hosts)).toBeNull();
-  expect([...document.querySelectorAll(".rail .count")].map((node) => node.textContent)).toEqual(["3"]);
+  await press(document.querySelector<HTMLButtonElement>(".hz-nav-deck")!);
+  expect(location.pathname).toBe("/");
+  expect(document.querySelector<HTMLButtonElement>(".hz-nav-deck")?.getAttribute("aria-current")).toBe("page");
+  expect(document.querySelector(".horizon .triage-alert")?.textContent).toContain(text.pending);
+  expect(document.querySelector(".horizon .host-capsule")?.getAttribute("aria-label")).toBe(text.hostsCapsule);
+});
+
+it.each(["zh-CN", "en"] as const)("splits two-digit pending count so narrow horizons can compact without losing labels (%s)", async (language) => {
+  const many = Array.from({ length: 12 }, (_, index) => inboxItem(`tsk_${index}`));
+  localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
+  localStorage.setItem("folio.onboarding.v1", "skipped");
+  localStorage.setItem("folio.theme", "light");
+  window.history.replaceState(null, "", "/");
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url === "/api/meta") return Response.json({ demo: false, authRequired: true });
+    if (url === "/api/auth/me") return Response.json({ csrf: "csrf", humanName: "Owner", authRequired: true });
+    if (url === "/api/inbox") return Response.json({ items: many });
+    if (url.split("?")[0] === "/api/connections") return Response.json({ connections: hosts });
+    if (url === "/api/schedules") return Response.json({ hosts: [] });
+    if (url.startsWith("/api/tasks?")) return Response.json({ tasks: [] });
+    return Response.json({ [url.slice(5)]: [] });
+  }));
+  const hostNode = document.createElement("div");
+  document.body.append(hostNode);
+  const view = root = createRoot(hostNode);
+  await act(async () => view.render(<App />));
+  const expected = language === "zh-CN" ? "12 待拍板" : "12 pending";
+  const alert = document.querySelector<HTMLButtonElement>(".horizon .triage-alert")!;
+  expect(alert.getAttribute("aria-label")).toBe(expected);
+  expect(alert.textContent).toBe(expected);
+  expect(alert.querySelector(".hz-pending-num")?.textContent).toBe("12");
+  expect(alert.querySelector(".hz-pending-word")?.textContent).toBe(language === "zh-CN" ? " 待拍板" : " pending");
+  expect(document.querySelector(".horizon .hz-brand .hz-brand-text")?.textContent).toBe("Folio");
 });

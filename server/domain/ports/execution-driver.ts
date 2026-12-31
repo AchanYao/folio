@@ -1,5 +1,6 @@
 import type { DriverDispatchMetaDto, ExecutionDriverCapabilities, ExecutionDriverType, ExecutionEnvironment, ExecutionEnvironmentGap } from "@shared/dto/execution-driver.js";
 import type { ExplainedError } from "@shared/dto/common.js";
+import type { ChatBinding, ChatCursor, ChatFrame, ChatTimeline } from "@shared/dto/stage-chat.js";
 import type { StageTimeoutDiagnosticResponseDto } from "@shared/stage-timeout.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
 import type { CommandOutcome } from "./paseo.js";
@@ -32,7 +33,20 @@ export type DriverReconcileRuntime = {
 
 export type DriverTestResult = { ok: boolean; httpStatus: number | null; durationMs: number | null; errorSummary: string | null }
   | { ok: true; agentCount: number; compatWarning: string | null } | { ok: false; error: ExplainedError };
-export type DriverStreamAdapter = { subscribe(runId: string, signal: AbortSignal): AsyncIterable<unknown> };
+export type DriverTimelineQuery = { direction: "tail" | "before" | "after"; cursor?: ChatCursor; limit: number };
+export type DriverTimelineReadInput = { binding: ChatBinding; query: DriverTimelineQuery };
+export type DriverTimelineStreamInput = {
+  binding: ChatBinding;
+  after?: ChatCursor;
+  isCurrentRun: () => boolean;
+  onCurrentRunChanged?: (listener: () => void) => () => void;
+  signal: AbortSignal;
+};
+export type DriverStreamAdapter = {
+  readTimeline(input: DriverTimelineReadInput): Promise<ChatTimeline>;
+  openTimelineStream(input: DriverTimelineStreamInput): DriverTimelineStream;
+};
+export type DriverTimelineStream = AsyncIterable<ChatFrame> & { canEmit?: () => boolean };
 export type DriverWorkspaceAdapter = { open(runId: string): Promise<unknown> };
 
 export const UNSUPPORTED_DIAGNOSTIC = { available: false, reason: "unsupported", diagnostic: null } as const;

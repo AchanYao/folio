@@ -289,7 +289,10 @@ describe("Web UI optimistic locking and 409 draft preservation", () => {
       await new Promise((resolve) => setTimeout(resolve, 30));
     });
     await act(async () => {
-      document.querySelector<HTMLButtonElement>('.nav-btn[aria-label="设置"]')?.click();
+      document.querySelector<HTMLButtonElement>(".hz-manage")?.click();
+    });
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('.manage-item[aria-label="设置"]')?.click();
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
 

@@ -181,6 +181,12 @@ export class WorkflowObservations {
     return this.readCurrent(connectionId, () => this.bridge.openingPrompt(connectionId, snapshot, endpointGeneration));
   }
 
+  parkedTurnHumanMessages(connectionId: string, snapshot: NormalizedAgent, endpointGeneration: number) {
+    const read = this.bridge.parkedTurnHumanMessages;
+    if (!read) return undefined;
+    return this.readCurrent(connectionId, () => read.call(this.bridge, connectionId, snapshot, endpointGeneration));
+  }
+
   async inspectClosedTurn(connectionId: string, snapshot: NormalizedAgent, endpointGeneration: number): Promise<ObservationAnswer<ClosedTurnInspection>> {
     return this.readCurrent(connectionId, () => this.bridge.inspectClosedTurn(connectionId, snapshot, endpointGeneration));
   }

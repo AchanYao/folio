@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { InboxItemDto } from "@shared/dto/inbox";
-import type { ProjectDto, TaskTypeDto } from "@shared/dto/task";
+import type { ProjectDto, TaskDto, TaskTypeDto } from "@shared/dto/task";
 import type { TokenDto } from "@shared/dto/common";
 import type { WorkflowTemplateDto } from "@shared/dto/workflow";
 import { Button } from "@/components/ui/button";
@@ -18,6 +18,7 @@ import { useFreeSessionArchive } from "@/features/board/use-free-session-archive
 import { CreateDialog } from "@/features/create/create-dialog";
 import { OverviewWorkspace } from "@/features/overview/overview-workspace";
 import { useInboxWorkspace } from "@/features/overview/use-inbox-workspace";
+import { sortInbox } from "@/lib/inbox-session";
 import { ApiError, api } from "@/lib/api";
 import { isDispatchConfig } from "@/lib/dispatch-settings";
 import { isFreeSessionSettings } from "@/lib/free-session-settings";
@@ -32,7 +33,8 @@ import { ThemeProvider } from "@/lib/theme";
 import { useResource } from "@/lib/use-resource";
 import { useTaskEvents, type TaskEventSignal } from "@/lib/use-task-events";
 import { useDocumentVisible } from "@/lib/use-visibility";
-import { SharePage } from "@/views/share-page";
+import { ShareLanding, SharePage } from "@/views/share-page";
+import { shareTokenFromHash } from "@/lib/share-link";
 import { Agents } from "./views/agents";
 import { Board } from "./views/board";
 import { TaskDetail } from "./views/detail";
@@ -50,16 +52,24 @@ export function App() {
 
 function AppRoot() {
   const [pathname, setPathname] = useState(() => window.location.pathname);
+  const [hash, setHash] = useState(() => window.location.hash);
   useEffect(() => {
-    const sync = () => setPathname(window.location.pathname);
+    const sync = () => {
+      setPathname(window.location.pathname);
+      setHash(window.location.hash);
+    };
     window.addEventListener("popstate", sync);
-    return () => window.removeEventListener("popstate", sync);
+    window.addEventListener("hashchange", sync);
+    return () => {
+      window.removeEventListener("popstate", sync);
+      window.removeEventListener("hashchange", sync);
+    };
   }, []);
-  if (isSharePath(pathname)) return <SharePage />;
+  if (isSharePath(pathname) && shareTokenFromHash(hash).trim().length > 0) return <SharePage />;
   return <SessionGate Desk={Desk} />;
 }
 
-function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboarding, onFinishOnboarding, sidebarCollapsed, onToggleSidebar }: DeskSession) {
+function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboarding, onFinishOnboarding }: DeskSession) {
   const t = useTranslator();
   const contentRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -75,11 +85,13 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
   const closeSearchRef = useRef<() => void>(() => {});
   const finishOpenTaskRef = useRef<(id: string, trigger?: HTMLElement | null, options?: { keepReview?: boolean; pushState?: "board-review" }) => void>(() => {});
   const route = usePageRoute(contentRef);
-  const { view, taskId, locationSearch, navigate, writeInboxUrl, writeBoardTaskUrl, writeEventsTabUrl, writeTemplatesTabUrl } = route;
+  const { view, taskId, locationSearch, shareLanding, navigate, writeInboxUrl, writeBoardTaskUrl, writeEventsTabUrl, writeTemplatesTabUrl } = route;
   const [revision, setRevision] = useState(0);
   const [showFreeSessions, setShowFreeSessions] = useState(false);
   const [dispatchEnabled, setDispatchEnabled] = useState(true);
   const [creating, setCreating] = useState<"project" | "task" | null>(null);
+  const [createProjectId, setCreateProjectId] = useState("");
+  const [activeTick, setActiveTick] = useState(0);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [editingProject, setEditingProject] = useState(false);
   const [detailNeedsFullConnections, setDetailNeedsFullConnections] = useState(false);
@@ -100,6 +112,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
   const handleTaskEvents = useCallback((events: TaskEventSignal[]) => {
     setProjectsTick((value) => value + 1);
     setInboxTick((value) => value + 1);
+    setActiveTick((value) => value + 1);
     const activeDetailId = activeDetailTaskIdRef.current;
     if (viewRef.current === "board" && !activeDetailId) {
       setBoardTick((value) => value + 1);
@@ -122,6 +135,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
     setProjectsTick((value) => value + 1);
     setTaskTypesTick((value) => value + 1);
     setInboxTick((value) => value + 1);
+    setActiveTick((value) => value + 1);
     setConnectionsTick((value) => value + 1);
     setBoardTick((value) => value + 1);
     setDetailTick((value) => value + 1);
@@ -150,6 +164,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
   const projectResource = useResource<ProjectDto>("/api/projects", "projects", revision + projectsTick, onExpired, true, sharedPollMs);
   const taskTypeResource = useResource<TaskTypeDto>("/api/task-types", "taskTypes", revision + taskTypesTick, onExpired, true, false);
   const inboxResource = useResource<InboxItemDto>("/api/inbox", "items", revision + inboxTick, onExpired, true, sharedPollMs);
+  const activeTasksResource = useResource<TaskDto>("/api/tasks?activeOnly=true&summary=true&limit=20&sort=updated", "tasks", revision + activeTick, onExpired, view === "overview", sharedPollMs);
   const connectionResource = useResource<ConnectionDto>(connectionsPath, "connections", revision + connectionsTick, onExpired, true, connectionsPollMs);
   const connectionResourceRef = useRef(connectionResource);
   connectionResourceRef.current = connectionResource;
@@ -204,6 +219,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
   const { data: projects } = projectResource;
   const { data: taskTypes } = taskTypeResource;
   const { data: inbox } = inboxResource;
+  const { data: activeTasks } = activeTasksResource;
   const { data: connections } = connectionResource;
   const { data: tokens } = tokenResource;
   useEffect(() => {
@@ -336,7 +352,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
     showOnBoard: board.showOnBoard,
     showSearchOnBoard: board.showSearchOnBoard,
   });
-  closeSearchRef.current = () => search.setSearchOpen(false);
+  closeSearchRef.current = () => search.closeSearch();
   finishOpenTaskRef.current = board.finishOpenTask;
 
   const toggleShortcutsDialog = (trigger?: HTMLElement | null) => {
@@ -358,17 +374,10 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
     pathname: `${view}:${taskId ?? ""}:${locationSearch}`,
     shortcutsOpen,
     onToggleShortcutsDialog: toggleShortcutsDialog,
-    onFocusSearch: (selectAll) => {
-      search.setSearchOpen(true);
-      const input = searchRef.current;
-      if (!input) return;
-      input.focus();
-      if (selectAll && input.value.length > 0) input.select();
-    },
+    onFocusSearch: (selectAll) => search.openSearch(selectAll),
     onHandleSearchEscape: search.handleEscape,
     canCreateTask: projects.length > 0,
-    onNewTask: () => setCreating("task"),
-    onToggleSidebar,
+    onNewTask: () => { setCreateProjectId(""); setCreating("task"); },
     onGoOverview: () => go("overview"),
     onGoTasks: board.showOnBoard,
     onGoSettings: () => go("settings"),
@@ -398,19 +407,30 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
   return (
     <AppShell
       demo={meta.demo}
-      sidebarCollapsed={sidebarCollapsed}
-      onToggleSidebar={onToggleSidebar}
       view={view}
       inboxCount={inbox.length}
+      connections={connections}
       onGo={go}
+      onOpenShare={() => leaveGuard.current(() => {
+        inboxWorkspace.clearForTaskOpen();
+        boardReview.clearForNavigation();
+        closeSearchRef.current();
+        navigate("share");
+        contentRef.current?.scrollTo({ top: 0 });
+      })}
       onShowTasks={board.showOnBoard}
+      onOpenPending={() => {
+        const ordered = sortInbox(inbox, "priority");
+        const first = ordered[0];
+        if (first) inboxWorkspace.openInboxTask(first.taskId, ordered);
+      }}
       authRequired={authRequired}
       onExpired={onExpired}
-      onNewTask={() => setCreating("task")}
-      canCreateTask={projects.length > 0}
       shortcutsOpen={shortcutsOpen}
       onOpenShortcuts={toggleShortcutsDialog}
-      search={<GlobalSearch search={search} platform={shortcuts.platform} singleKeyEnabled={shortcuts.singleKeyEnabled} />}
+      onOpenSearch={() => search.openSearch(false)}
+      platform={shortcuts.platform}
+      search={<GlobalSearch search={search} platform={shortcuts.platform} singleKeyEnabled={shortcuts.singleKeyEnabled} onNavigate={(next) => go(next)} />}
       contentRef={contentRef}
       extra={
         <>
@@ -419,12 +439,12 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
             platform={shortcuts.platform}
             projects={projects}
             taskTypes={taskTypes}
-            defaultProjectId={view === "board" && board.projectId ? board.projectId : projects.find((item) => item.isDefault)?.id ?? projects[0]?.id ?? ""}
+            defaultProjectId={view === "board" && board.projectId ? board.projectId : (createProjectId || projects.find((item) => item.isDefault)?.id || projects[0]?.id || "")}
             templates={templates}
             templateResource={templateResource}
             connections={connections}
             dispatchEnabled={dispatchEnabled}
-            onClose={() => setCreating(null)}
+            onClose={() => { setCreating(null); setCreateProjectId(""); }}
             onRefresh={() => setRevision((value) => value + 1)}
             onCreated={(created) => {
               if ("project" in created) {
@@ -436,6 +456,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
                 board.openTask(created.taskId);
               }
               setCreating(null);
+              setCreateProjectId("");
               setRevision((value) => value + 1);
             }}
           />
@@ -454,6 +475,16 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
         </>
       }
     >
+      {shareLanding ? (
+        <ShareLanding onBack={() => {
+          leaveGuard.current(() => {
+            navigate("overview");
+            closeSearchRef.current();
+            contentRef.current?.scrollTo({ top: 0 });
+          });
+        }} />
+      ) : (
+        <>
       <ResourceError label={t("project")} resource={projectResource} />
       <ResourceError label={t("hostConnections")} resource={connectionResource} />
       {view === "overview" ? <ResourceError label={t("backlog")} resource={inboxResource} /> : null}
@@ -463,6 +494,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
         <OverviewWorkspace
           model={inboxWorkspace}
           inbox={inbox}
+          activeTasks={activeTasks}
           projects={projects}
           taskTypes={taskTypes}
           templates={templates}
@@ -477,7 +509,10 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           onOpenStatus={board.openFilteredStatus}
           onOpenAgents={() => go("agents")}
           onOpenScheduling={() => go("settings", "#settings-scheduling")}
+          onOpenSchedules={() => go("schedules")}
           onOpenDispatchSettings={() => go("settings", "#settings-dispatch")}
+          onOpenTasks={board.showOnBoard}
+          onOpenCreateTask={(projectId) => { setCreateProjectId(projectId ?? ""); setCreating("task"); }}
           onNewProject={() => setCreating("project")}
           onProjectDeleted={(id) => { if (board.projectId === id) board.setProjectId(""); }}
           onChanged={() => setRevision((value) => value + 1)}
@@ -584,6 +619,8 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
       {view === "events" ? <Events projects={projects} onOpenTask={board.openTask} authRequired={authRequired} locationSearch={locationSearch} onSelectTab={(tab) => writeEventsTabUrl(tab, "push")} /> : null}
       {view === "schedules" ? <Schedules connections={connections} projects={projects} onOpenTask={board.openTask} /> : null}
       {view === "settings" ? <Settings meta={meta} humanName={humanName} projects={projects} connections={connections} templates={templates} dispatchEnabled={dispatchEnabled} onSaved={onHumanName} onProjectsChanged={() => setRevision((value) => value + 1)} onTaskTypesChanged={() => setRevision((value) => value + 1)} onExpired={onExpired} onFreeSessionSaved={setShowFreeSessions} onDispatchSaved={setDispatchEnabled} /> : null}
+        </>
+      )}
     </AppShell>
   );
 }

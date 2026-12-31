@@ -199,13 +199,9 @@ export function useBoardDrag({
         }
       }
       const scroller = findVerticalScroller(target);
-      const rail = document.querySelector(".rail");
-      const railTop = rail && window.getComputedStyle(rail).position === "fixed"
-        ? rail.getBoundingClientRect().top
-        : Infinity;
       if (scroller) {
         const rect = scroller.getBoundingClientRect();
-        const visibleBottom = railTop > rect.top ? Math.min(rect.bottom, railTop) : rect.bottom;
+        const visibleBottom = rect.bottom;
         const deltaY = touchAutoScrollDelta(session.lastY, rect.top, visibleBottom);
         if (deltaY !== 0) {
           const before = scroller.scrollTop;
@@ -213,7 +209,7 @@ export function useBoardDrag({
           if (scroller.scrollTop !== before) scrolled = true;
         }
       } else {
-        const visibleBottom = railTop > 0 ? Math.min(window.innerHeight, railTop) : window.innerHeight;
+        const visibleBottom = window.innerHeight;
         const deltaY = touchAutoScrollDelta(session.lastY, 0, visibleBottom);
         if (deltaY !== 0) {
           const before = window.scrollY;

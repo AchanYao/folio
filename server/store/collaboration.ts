@@ -22,6 +22,8 @@ export type ActivityRow = {
   created_at: string;
 };
 
+export type StoredCommentNotification = CommentNotification & { submissionDigest?: string };
+
 export type CommentRow = {
   id: string;
   task_id: string;
@@ -185,7 +187,7 @@ export class CollaborationStore {
       .get(taskId, idempotencyKey) as CommentRow | undefined) ?? null;
   }
 
-  setCommentNotifications(id: string, notifications: CommentNotification[]): void {
+  setCommentNotifications(id: string, notifications: StoredCommentNotification[]): void {
     this.db.prepare("UPDATE comments SET notification_json = ? WHERE id = ?").run(JSON.stringify(notifications), id);
   }
 

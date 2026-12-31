@@ -1,18 +1,25 @@
 import { useCallback, useEffect, useState } from "react";
 import type { RefObject } from "react";
-import { eventsTabPath, inboxSelectionPath, pagePath, parsePagePath, templatesTabPath, type EventsTab, type TemplatesTab, type View } from "@/lib/page-route";
+import { eventsTabPath, inboxSelectionPath, isSharePath, pagePath, parsePagePath, templatesTabPath, type EventsTab, type TemplatesTab, type View } from "@/lib/page-route";
 
 export const inboxHeadingHash = "#overview-inbox-heading";
 
 export function usePageRoute(contentRef: RefObject<HTMLDivElement | null>) {
   const [route, setRoute] = useState(() => parsePagePath(window.location.pathname));
   const [locationSearch, setLocationSearch] = useState(() => window.location.search);
+  const [shareLanding, setShareLanding] = useState(() => isSharePath(window.location.pathname));
   const { view, taskId } = route;
 
   useEffect(() => {
     // Desk only mounts after authentication; leave the login URL untouched.
     function syncRoute() {
       const { pathname, search, hash } = window.location;
+      const onShareLanding = isSharePath(pathname);
+      setShareLanding(onShareLanding);
+      if (onShareLanding) {
+        setLocationSearch(search);
+        return;
+      }
       const next = parsePagePath(pathname);
       if (next.pathname !== pathname) {
         const url = next.pathname === "/" ? "/" : `${next.pathname}${search}${hash}`;
@@ -26,16 +33,25 @@ export function usePageRoute(contentRef: RefObject<HTMLDivElement | null>) {
     return () => window.removeEventListener("popstate", syncRoute);
   }, []);
 
-  function navigate(nextView: View, nextTaskId: string | null = null, hash = "") {
+  function navigate(nextView: View | "share", nextTaskId: string | null = null, hash = "") {
+    if (nextView === "share") {
+      if (!isSharePath(window.location.pathname)) window.history.pushState(null, "", "/share");
+      setLocationSearch("");
+      setShareLanding(true);
+      setRoute(parsePagePath("/share"));
+      return;
+    }
     const current = parsePagePath(window.location.pathname);
     if (
       current.view === nextView
       && current.taskId === nextTaskId
+      && window.location.pathname === pagePath(nextView, nextTaskId)
       && window.location.search === ""
       && (!hash || window.location.hash === hash)
     ) return;
     window.history.pushState(null, "", `${pagePath(nextView, nextTaskId)}${hash}`);
     setLocationSearch(window.location.search);
+    setShareLanding(isSharePath(window.location.pathname));
     setRoute(parsePagePath(window.location.pathname));
   }
 
@@ -81,5 +97,5 @@ export function usePageRoute(contentRef: RefObject<HTMLDivElement | null>) {
     setRoute(parsePagePath(window.location.pathname));
   }, []);
 
-  return { view, taskId, locationSearch, navigate, writeInboxUrl, writeBoardTaskUrl, writeEventsTabUrl, writeTemplatesTabUrl };
+  return { view, taskId, locationSearch, shareLanding, navigate, writeInboxUrl, writeBoardTaskUrl, writeEventsTabUrl, writeTemplatesTabUrl };
 }

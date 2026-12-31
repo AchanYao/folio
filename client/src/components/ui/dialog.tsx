@@ -13,6 +13,7 @@ export function Dialog({
   onCloseAutoFocus,
   onKeyDown,
   lang,
+  container,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -26,10 +27,11 @@ export function Dialog({
   onCloseAutoFocus?: (event: Event) => void;
   onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
   lang?: string;
+  container?: HTMLElement | null;
 }) {
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
-      <DialogPrimitive.Portal>
+      <DialogPrimitive.Portal container={container}>
         <DialogPrimitive.Overlay className="dialog-overlay" />
         <DialogPrimitive.Content lang={lang} {...(description ? {} : { "aria-describedby": undefined })} className={className ? `dialog-content ${className}` : "dialog-content"} onOpenAutoFocus={onOpenAutoFocus} onCloseAutoFocus={onCloseAutoFocus} onKeyDown={onKeyDown}>
           {titleExtra ? (

@@ -23,6 +23,7 @@ import type { ConnectionRuntimeView } from "./bridge-types.js";
 import { ownsFast } from "../domain/ports/paseo-fast.js";
 import { beforeFastSend, resolveCandidateFast, fastOwnership, fastPatch, switchFastOptions, throwUnsentFast, type FastOptions } from "./fast-option.js";
 import { redactCatalog, redactCatalogProjects } from "./catalog-redact.js";
+import { captureBridgeChatSession } from "./stage-chat-session.js";
 
 type Runtime = {
   session: DeskSession | null;
@@ -495,11 +496,12 @@ export class PaseoBridge implements PaseoPort {
     await session.send(agentId, text, options);
   }
   async captureHostAnchor(cid: string, aid: string, gen: number) { return this.requireLiveEndpoint(cid, gen).captureHostAnchor?.(aid) ?? null; }
-  async inspectMessageDelivery(connectionId: string, agentId: string, options: MessageDeliveryCheckOptions, expectedEndpointGeneration: number) {
-    return this.requireLiveEndpoint(connectionId, expectedEndpointGeneration).inspectMessageDelivery?.(agentId, options) ?? { status: "unknown" as const };
-  }
+  async inspectMessageDelivery(connectionId: string, agentId: string, options: MessageDeliveryCheckOptions, expectedEndpointGeneration: number) { return this.requireLiveEndpoint(connectionId, expectedEndpointGeneration).inspectMessageDelivery?.(agentId, options) ?? { status: "unknown" as const }; }
+  openAgentTimeline(connectionId: string, agentId: string, generation: number) { const lease = this.captureChatSession(connectionId, generation); return { timeline: lease?.session.openAgentTimeline?.(agentId) ?? null, isValid: lease?.isValid ?? (() => false) }; }
   async matchPromptTurn(connectionId: string, agentId: string, messageId: string, expected: PromptTurn, endpointGeneration: number): Promise<string | null> { return this.requireLiveEndpoint(connectionId, endpointGeneration).matchPromptTurn(agentId, messageId, expected); }
   openingPrompt(connectionId: string, snapshot: NormalizedAgent, endpointGeneration: number) { return this.requireLiveEndpoint(connectionId, endpointGeneration).openingPrompt(snapshot.id, snapshot); }
+  parkedTurnHumanMessages(cid: string, snapshot: NormalizedAgent, gen: number) { return this.requireLiveEndpoint(cid, gen).parkedTurnHumanMessages?.(snapshot.id, snapshot) ?? Promise.resolve(null); }
+  captureChatSession(cid: string, gen: number) { return captureBridgeChatSession({ isClosed: () => this.closed, getRuntime: () => this.runtimes.get(cid), endpointGenerationMatches: () => this.store.connections.getConnection(cid)?.endpoint_generation === gen, applyConnectionState: (state) => this.applyConnectionState(cid, state), knownSecrets: () => this.knownSecrets() }, gen); }
   inspectClosedTurn(connectionId: string, snapshot: NormalizedAgent, endpointGeneration: number) { return this.requireLiveEndpoint(connectionId, endpointGeneration).inspectClosedTurn(snapshot.id, snapshot); }
   verifySettledTurnUsage(connectionId: string, snapshot: NormalizedAgent, identity: SettledTurnIdentity, endpointGeneration: number): Promise<SettledTurnUsageProof> { return this.requireLiveEndpoint(connectionId, endpointGeneration).verifySettledTurnUsage(snapshot.id, snapshot, identity); }
   async wait(connectionId: string, agentId: string, timeoutMs: number): Promise<WaitReceipt> {
