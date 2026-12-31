@@ -20,6 +20,7 @@ import { ReviewBriefDecisions, type LocalChoiceMap } from "./review-brief-decisi
 import { ReviewBriefAttachments } from "./review-brief-attachments";
 import type { LightboxOpenRequest } from "./attachment-media";
 import type { AttachmentAnnotationStats } from "./comment-attachments-view";
+import { foldPendingComposerDraft, ReviewBriefPendingDraftBar } from "./review-brief-draft-bar";
 import {
   ReviewBriefSections,
   type ActiveAnnotationComposer,
@@ -152,6 +153,8 @@ export function ReviewBriefPanel({
   const [submitting, setSubmitting] = useState(false);
   const [togglingAnnId, setTogglingAnnId] = useState<string | null>(null);
   const [panelError, setPanelError] = useState<DisplayText | null>(null);
+  const [locateRequest, setLocateRequest] = useState<{ sectionId: string; seq: number } | null>(null);
+  const locateSeqRef = useRef(0);
   const idempotencyRef = useRef<{ sig: string; key: string } | null>(null);
 
   // Sync latest brief props when viewing latest rev or when brief identity/latestRev changes.
@@ -216,8 +219,12 @@ export function ReviewBriefPanel({
   const selectedTargetStage = rejectTargetOptions.find((stage) => stage.id === rejectTargetStageId) ?? currentStage;
   const isEarlierTarget = Boolean(currentStage && selectedTargetStage && selectedTargetStage.position < currentStage.position);
 
-  const openCount = viewedBrief.annotations.filter((ann) => ann.status === "open").length;
-  const resolvedCount = viewedBrief.annotations.length - openCount;
+  const openCount = viewedBrief.annotations.filter((ann) => ann.status === "open" && ann.submittedMode !== "approve").length;
+  const resolvedCount = viewedBrief.annotations.filter((ann) => ann.status !== "open").length;
+  const pendingDrafts = useMemo(
+    () => (isHistorical ? [] : foldPendingComposerDraft(drafts, composer)),
+    [composer, drafts, isHistorical],
+  );
   const statusMeta = briefStatusMeta(brief.status);
 
   async function selectRevision(rev: number) {
@@ -303,12 +310,6 @@ export function ReviewBriefPanel({
     setPanelError(null);
     onReceipt(null);
 
-    const pendingComposerBody = composer?.body.trim() ?? "";
-    if (action === "approve" && pendingComposerBody.length > 0) {
-      setPanelError(message("rbValidationUnsavedComposerApprove"));
-      return;
-    }
-
     const decisions = viewedBrief.revision.decisions;
     const choicesPayload = action === "ask"
       ? []
@@ -333,35 +334,14 @@ export function ReviewBriefPanel({
       setMissingDecisionIds([]);
     }
 
-    // Fold any unsaved inline composer draft into reject/ask submissions so typed feedback is never lost.
-    const effectiveDrafts: LocalAnnotationDraft[] = (() => {
-      if (!composer || !pendingComposerBody || action === "approve") return drafts;
-      if (composer.editingLocalId) {
-        return drafts.map((item) => (item.localId === composer.editingLocalId
-          ? { ...item, anchorType: composer.anchorType, quote: composer.quote, body: pendingComposerBody }
-          : item));
-      }
-      return [
-        ...drafts,
-        {
-          localId: "pending-composer",
-          anchorType: composer.anchorType,
-          sectionId: composer.sectionId,
-          sectionHeading: composer.sectionHeading,
-          quote: composer.quote,
-          body: pendingComposerBody,
-        },
-      ];
-    })();
-
-    const annotationsPayload = action === "approve"
-      ? []
-      : effectiveDrafts.map((item) => ({
-          anchorType: item.anchorType,
-          sectionId: item.sectionId,
-          ...(item.anchorType === "excerpt" ? { quote: item.quote } : {}),
-          body: item.body,
-        }));
+    // Fold any unsaved inline composer draft into approve/reject/ask submissions so typed feedback is never lost.
+    const effectiveDrafts = foldPendingComposerDraft(drafts, composer);
+    const annotationsPayload = effectiveDrafts.map((item) => ({
+      anchorType: item.anchorType,
+      sectionId: item.sectionId,
+      ...(item.anchorType === "excerpt" ? { quote: item.quote } : {}),
+      body: item.body,
+    }));
     const trimmedNote = note.trim();
 
     if (action === "reject" && annotationsPayload.length === 0 && trimmedNote.length === 0 && choicesPayload.length === 0) {
@@ -401,7 +381,11 @@ export function ReviewBriefPanel({
       setViewedBrief(res.brief);
 
       if (action === "approve") {
-        notify(message("rbNoticeApproved"));
+        notify(
+          res.createdAnnotations.length > 0
+            ? message("rbNoticeApprovedWithCount", res.createdAnnotations.length)
+            : message("rbNoticeApproved"),
+        );
         if (brief.approvalEffect === "continue_stage") {
           onReceipt({ taskId: task.id, kind: "continue", receipt: res.continuation });
         }
@@ -428,11 +412,12 @@ export function ReviewBriefPanel({
     ? t("rbStageCaption", currentStage.position + 1, stages.length, currentStage.name, t(briefKindMessageKey(brief.kind)))
     : t("rbStageSimpleCaption", brief.stageName ?? "", t(briefKindMessageKey(brief.kind)));
 
+  const draftCount = pendingDrafts.length;
   const primaryLabel = brief.approvalEffect === "continue_stage"
-    ? t("rbApproveContinue")
+    ? (draftCount > 0 ? t("rbApproveContinueWithCount", draftCount) : t("rbApproveContinue"))
     : isFinalStage
-      ? t("rbApproveComplete")
-      : t("rbApproveAdvance");
+      ? (draftCount > 0 ? t("rbApproveCompleteWithCount", draftCount) : t("rbApproveComplete"))
+      : (draftCount > 0 ? t("rbApproveAdvanceWithCount", draftCount) : t("rbApproveAdvance"));
 
   const effectHint = brief.approvalEffect === "continue_stage"
     ? t("rbEffectHintContinue")
@@ -554,6 +539,7 @@ export function ReviewBriefPanel({
         canToggleStatus={!disabled}
         togglingAnnotationId={togglingAnnId}
         composer={isHistorical ? null : composer}
+        locateRequest={locateRequest}
         onOpenComposer={setComposer}
         onSaveDraft={saveDraft}
         onDeleteDraft={(localId) => {
@@ -655,6 +641,15 @@ export function ReviewBriefPanel({
             </div>
           ) : null}
 
+          <ReviewBriefPendingDraftBar
+            drafts={pendingDrafts}
+            disabled={!canAct || submitting}
+            onLocateSection={(sectionId) => {
+              locateSeqRef.current += 1;
+              setLocateRequest({ sectionId, seq: locateSeqRef.current });
+            }}
+          />
+
           <div className="rb-action-row">
             <Button
               type="button"
@@ -671,7 +666,7 @@ export function ReviewBriefPanel({
               disabled={!canAct || submitting}
               onClick={() => void submitDecision("reject")}
             >
-              {drafts.length > 0 ? t("rbRejectRevisionWithCount", drafts.length) : t("rbRejectRevision")}
+              {draftCount > 0 ? t("rbRejectRevisionWithCount", draftCount) : t("rbRejectRevision")}
             </Button>
             <Button
               type="button"

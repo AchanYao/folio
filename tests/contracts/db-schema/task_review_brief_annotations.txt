@@ -18,7 +18,7 @@ section_id TEXT
 short_id TEXT NOT NULL
 status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open', 'addressed', 'dismissed'))
 submitted_comment_id TEXT
-submitted_mode TEXT NOT NULL CHECK(submitted_mode IN ('reject', 'ask'))
+submitted_mode TEXT NOT NULL CHECK(submitted_mode IN ('approve', 'reject', 'ask'))
 task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE
 updated_at TEXT NOT NULL
 

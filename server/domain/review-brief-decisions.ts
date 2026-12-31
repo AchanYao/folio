@@ -219,13 +219,15 @@ export async function decideReviewBrief(
           updated_at: now,
         });
       }
+      const shortIds = store.reviewBriefs.allocateAnnotationShortIds(briefId, parsed.annotations.length);
+      const annSummary = shortIds.length > 0 ? `; approval annotations: ${shortIds.join(", ")}` : "";
       const auditComment: CommentRow = {
         id: newId("cmt"),
         task_id: taskId,
         stage_run_id: freshBrief.active_run_id,
         actor_type: actorType,
         actor_name: actor.name,
-        body: `Review brief ${briefId} (v${rev}) approved (${parsed.choices.length} decisions).`,
+        body: `Review brief ${briefId} (v${rev}) approved (${parsed.choices.length} decisions${annSummary}).`,
         created_at: now,
         kind: "decision",
         status: null,
@@ -236,6 +238,34 @@ export async function decideReviewBrief(
       store.collaboration.insertComment(auditComment);
       commentId = auditComment.id;
       commentToPublish = auditComment;
+
+      for (let i = 0; i < parsed.annotations.length; i += 1) {
+        const annInput = parsed.annotations[i]!;
+        const annRow: ReviewBriefAnnotationRow = {
+          id: newId("bann"),
+          brief_id: briefId,
+          task_id: taskId,
+          short_id: shortIds[i]!,
+          rev,
+          anchor_type: annInput.anchorType,
+          section_id: annInput.sectionId,
+          section_heading: annInput.sectionHeading,
+          quote: annInput.quote,
+          body: annInput.body,
+          status: "open",
+          submitted_mode: "approve",
+          submitted_comment_id: auditComment.id,
+          addressed_in_rev: null,
+          addressed_at: null,
+          addressed_by: null,
+          actor_type: actorType,
+          actor_name: actor.name,
+          created_at: now,
+          updated_at: now,
+        };
+        store.reviewBriefs.insertAnnotation(annRow);
+        createdAnnotations.push(presentBriefAnnotation(annRow));
+      }
 
       store.reviewBriefs.updateRevisionOutcome(briefId, rev, {
         outcome: "approved",
@@ -253,7 +283,9 @@ export async function decideReviewBrief(
         taskId,
         wfActor,
         "review_brief_approved",
-        `${actor.name} 拍板通过了简报 ${briefId}（v${rev}）。`,
+        createdAnnotations.length > 0
+          ? `${actor.name} 拍板通过了简报 ${briefId}（v${rev}），并附 ${createdAnnotations.length} 条批注。`
+          : `${actor.name} 拍板通过了简报 ${briefId}（v${rev}）。`,
         now,
       );
 
@@ -291,7 +323,10 @@ export async function decideReviewBrief(
           );
         }
       } else {
-        continuePlan = resourceResume.prepareBriefContinueInTx(freshTask, freshBrief, rev, parsed.choices.length, now);
+        const approvalAnnotations = createdAnnotations.length > 0
+          ? { count: createdAnnotations.length, refs: createdAnnotations.slice(0, 15).map((item) => item.shortId) }
+          : undefined;
+        continuePlan = resourceResume.prepareBriefContinueInTx(freshTask, freshBrief, rev, parsed.choices.length, now, approvalAnnotations);
       }
     } else if (parsed.action === "reject") {
       if (freshBrief.status !== "pending_review") {

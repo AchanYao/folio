@@ -93,6 +93,7 @@ export function createApp(opts: FolioAppOptions): Hono<AppEnv> {
   const capabilities = {
     reviewBriefs: 1,
     reviewBriefAttachments: 1,
+    reviewBriefApproveAnnotations: 1,
     adminAccept: true,
     fineGrainedTokens: 1,
     sessionWatches: 1,

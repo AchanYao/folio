@@ -358,11 +358,53 @@ export class ReviewBriefsStore {
       .prepare(
         `SELECT
            COUNT(*) AS total,
-           COALESCE(SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END), 0) AS open
+           COALESCE(SUM(CASE WHEN status = 'open' AND submitted_mode != 'approve' THEN 1 ELSE 0 END), 0) AS open
          FROM task_review_brief_annotations WHERE brief_id = ?`,
       )
       .get(briefId) as { total: number; open: number };
     return { open: row.open, total: row.total };
+  }
+
+  getLatestApprovedBriefWithOpenApprovalAnnotations(taskId: string, beforeStageId?: string | null): ReviewBriefRow | null {
+    const currentStage = beforeStageId
+      ? (this.db
+          .prepare("SELECT position FROM task_stages WHERE id = ? AND task_id = ? AND archived_at IS NULL")
+          .get(beforeStageId, taskId) as { position: number } | undefined) ?? null
+      : null;
+    if (currentStage) {
+      return (this.db
+        .prepare(
+          `SELECT b.*
+             FROM task_review_briefs b
+             JOIN task_stages s ON s.id = b.task_stage_id
+            WHERE b.task_id = ?
+              AND b.status = 'approved'
+              AND s.task_id = ?
+              AND s.archived_at IS NULL
+              AND s.position < ?
+              AND EXISTS (
+                SELECT 1 FROM task_review_brief_annotations a
+                 WHERE a.brief_id = b.id AND a.status = 'open' AND a.submitted_mode = 'approve'
+              )
+            ORDER BY s.position DESC, b.updated_at DESC, b.rowid DESC
+            LIMIT 1`,
+        )
+        .get(taskId, taskId, currentStage.position) as ReviewBriefRow | undefined) ?? null;
+    }
+    return (this.db
+      .prepare(
+        `SELECT b.*
+           FROM task_review_briefs b
+          WHERE b.task_id = ?
+            AND b.status = 'approved'
+            AND EXISTS (
+              SELECT 1 FROM task_review_brief_annotations a
+               WHERE a.brief_id = b.id AND a.status = 'open' AND a.submitted_mode = 'approve'
+            )
+          ORDER BY b.updated_at DESC, b.rowid DESC
+          LIMIT 1`,
+      )
+      .get(taskId) as ReviewBriefRow | undefined) ?? null;
   }
 
   updateAnnotationStatus(

@@ -66,10 +66,6 @@ export const reviewBriefErrors = {
     zh: "任务分发阶段不能声明 approvalEffect 为 complete_stage，请改用 continue_stage 并在拍板后执行分发动作。",
     en: "A task dispatch stage cannot use approvalEffect \"complete_stage\". Use \"continue_stage\" and call dispatch_task after approval.",
   },
-  "review_brief.approve_no_annotations": {
-    zh: "拍板通过（approve）不能附带批注；如需带批注请改用打回修订（reject）或仅追问（ask）。",
-    en: "Approving a brief cannot include annotations. Use reject or ask to submit annotations.",
-  },
   "review_brief.ask_no_choices": {
     zh: "仅追问（ask）不能保存拍板选项；如需拍板请使用 approve 或 reject。",
     en: "Asking a follow-up cannot record decision choices. Use approve or reject instead.",

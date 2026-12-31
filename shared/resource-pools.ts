@@ -87,6 +87,8 @@ export type ResourceResumeMeta = {
   briefId?: string;
   rev?: number;
   decisionCount?: number;
+  approvalAnnotationCount?: number;
+  approvalAnnotationRefs?: string[];
   snapshotAt?: string;
   attempt?: number;
   blockedOutageAt?: string;

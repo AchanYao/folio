@@ -26,6 +26,7 @@ import { observeContinueIfPending, recoverContinueSendingStartup } from "./conti
 import { parsePendingSwitch } from "./model-switch-state.js";
 import { MAX_CREATE_RETRIES, observedPermissions, OPEN_RUN_STATUS } from "./rules.js";
 import {
+  approvalAnnotationsFromMeta,
   dispatchQueuedCreateRetry,
   interruptedInfo,
   OUTAGE_DELIVERY_RETRY_PROMPT,
@@ -35,6 +36,7 @@ import {
   sendBriefContinuePayload,
   sendInterruptedPayload,
   sendOutagePayload,
+  type BriefContinueApprovalAnnotations,
   type ResourceResumeDeps,
   type ResourceResumeHost,
 } from "./resource-resume-senders.js";
@@ -44,7 +46,7 @@ export { OUTAGE_DELIVERY_RETRY_PROMPT, RUNTIME_INTERRUPTED_RESUME_PROMPT, type R
 export type BriefContinuePlan =
   | { kind: "skip"; reason: string; hostName: string | null }
   | { kind: "queued"; hostName: string | null; record: ResourceResumeRecord }
-  | { kind: "send_now"; hostName: string | null; record: ResourceResumeRecord; runId: string; rev: number; decisionCount: number };
+  | { kind: "send_now"; hostName: string | null; record: ResourceResumeRecord; runId: string; rev: number; decisionCount: number; approvalAnnotations?: BriefContinueApprovalAnnotations };
 
 /**
  * Coordinates same-run resource-admitted resume intents across all five triggers
@@ -148,6 +150,7 @@ export class ResourceResumeFlow {
     rev: number,
     decisionCount: number,
     now: string,
+    approvalAnnotations?: BriefContinueApprovalAnnotations,
   ): BriefContinuePlan {
     const runId = brief.active_run_id;
     if (!runId) return { kind: "skip", reason: "no_agent", hostName: null };
@@ -164,6 +167,9 @@ export class ResourceResumeFlow {
     if (this.host.hasPendingAgentArchive(run.id)) return { kind: "skip", reason: "archiving", hostName };
 
     const messageId = `brief-continue:${brief.id}:v${rev}:${run.id}`;
+    const annMeta = approvalAnnotations && approvalAnnotations.count > 0
+      ? { approvalAnnotationCount: approvalAnnotations.count, approvalAnnotationRefs: approvalAnnotations.refs.slice(0, 15) }
+      : undefined;
     const registered = registerResumeIntentInTx(this.store, {
       taskId: task.id,
       runId: run.id,
@@ -174,7 +180,7 @@ export class ResourceResumeFlow {
       endpointGeneration: connection.endpoint_generation,
       agentId: run.paseo_agent_id,
       now,
-      meta: { briefId: brief.id, rev, decisionCount },
+      meta: { briefId: brief.id, rev, decisionCount, ...annMeta },
       throwOnConflict: true,
       eligibility: this.host.eligibility(),
     });
@@ -189,7 +195,7 @@ export class ResourceResumeFlow {
     if (registered.outcome === "conflict") {
       return { kind: "skip", reason: "resume_pending", hostName };
     }
-    return { kind: "send_now", hostName, record: registered.record, runId: run.id, rev, decisionCount };
+    return { kind: "send_now", hostName, record: registered.record, runId: run.id, rev, decisionCount, ...(annMeta ? { approvalAnnotations: { count: annMeta.approvalAnnotationCount, refs: annMeta.approvalAnnotationRefs } } : {}) };
   }
 
   /** Executes an already-admitted (`sending`) `brief_continue` wakeup and settles its intent. */
@@ -199,7 +205,7 @@ export class ResourceResumeFlow {
     plan: Extract<BriefContinuePlan, { kind: "send_now" }>,
   ): Promise<ReviewBriefDeliveryReceiptDto> {
     const receipt = await this.withInFlightSend(plan.record.messageId, () =>
-      sendBriefContinuePayload(this.deps, task.id, plan.runId, plan.record, brief.id, plan.rev, plan.decisionCount));
+      sendBriefContinuePayload(this.deps, task.id, plan.runId, plan.record, brief.id, plan.rev, plan.decisionCount, plan.approvalAnnotations));
     return { ...receipt, hostName: receipt.hostName ?? plan.hostName };
   }
 
@@ -574,7 +580,7 @@ export class ResourceResumeFlow {
       const rev = record.meta?.rev ?? 1;
       const decisionCount = record.meta?.decisionCount ?? 0;
       await this.withInFlightSend(record.messageId, () =>
-        sendBriefContinuePayload(this.deps, task.id, run.id, record, briefId, rev, decisionCount));
+        sendBriefContinuePayload(this.deps, task.id, run.id, record, briefId, rev, decisionCount, approvalAnnotationsFromMeta(record.meta)));
       return;
     }
     if (record.kind === "outage") {

@@ -1,7 +1,7 @@
 import type { NormalizedAgent } from "@shared/dto/connection.js";
 import type { ReviewBriefDeliveryReceiptDto } from "@shared/dto/review-brief.js";
 import type { RuntimeInterruptedCause, RuntimeInterruptedInfo } from "@shared/dto/workflow.js";
-import { parseResourceResumeJson, type ResourceResumeRecord } from "@shared/resource-pools.js";
+import { parseResourceResumeJson, type ResourceResumeMeta, type ResourceResumeRecord } from "@shared/resource-pools.js";
 import { redactSensitiveText } from "../../redact.js";
 import type { FolioStore } from "../../store/index.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
@@ -116,6 +116,16 @@ function clearBriefContinueResume(
   }
 }
 
+export type BriefContinueApprovalAnnotations = { count: number; refs: string[] };
+
+export function approvalAnnotationsFromMeta(meta: ResourceResumeMeta | undefined): BriefContinueApprovalAnnotations | undefined {
+  const count = meta?.approvalAnnotationCount;
+  if (typeof count !== "number" || !Number.isInteger(count) || count <= 0) return undefined;
+  const rawRefs = Array.isArray(meta?.approvalAnnotationRefs) ? meta.approvalAnnotationRefs : [];
+  const refs = rawRefs.filter((item): item is string => typeof item === "string" && item.trim().length > 0).slice(0, 15);
+  return { count, refs };
+}
+
 export async function sendBriefContinuePayload(
   deps: ResourceResumeDeps,
   taskId: string,
@@ -124,6 +134,7 @@ export async function sendBriefContinuePayload(
   briefId: string,
   rev: number,
   decisionCount: number,
+  approvalAnnotations?: BriefContinueApprovalAnnotations,
 ): Promise<ReviewBriefDeliveryReceiptDto> {
   const { store } = deps;
   const run = store.runs.getStageRun(runId);
@@ -131,7 +142,7 @@ export async function sendBriefContinuePayload(
   const hostName = connection?.name?.trim() || null;
   const result: DriverContinuationResult<ReviewBriefDeliveryReceiptDto> = await deps.drivers
     .require(run?.driver_type ?? "paseo")
-    .sendContinuation("brief_continue", () => sendBriefContinueWithPaseo(deps, taskId, runId, record, briefId, rev, decisionCount));
+    .sendContinuation("brief_continue", () => sendBriefContinueWithPaseo(deps, taskId, runId, record, briefId, rev, decisionCount, approvalAnnotations));
   if (result.kind === "delegated") return result.value;
   clearBriefContinueResume(deps, taskId, runId, record, "not_sent");
   return { status: "skipped", reason: "driver_unsupported", hostName };
@@ -145,6 +156,7 @@ async function sendBriefContinueWithPaseo(
   briefId: string,
   rev: number,
   decisionCount: number,
+  approvalAnnotations?: BriefContinueApprovalAnnotations,
 ): Promise<ReviewBriefDeliveryReceiptDto> {
   const { store, bridge, host } = deps;
   const clearAndDrain = (outcome: "accepted" | "not_sent" | "rejected" | "unknown"): void => {
@@ -211,13 +223,19 @@ async function sendBriefContinueWithPaseo(
   }
 
   const inject = freshConnection.inject_folio_mcp !== 0;
+  const hasApprovalAnns = Boolean(approvalAnnotations && approvalAnnotations.count > 0);
+  const annRefs = hasApprovalAnns ? approvalAnnotations!.refs.slice(0, 15) : [];
+  const guidanceSuffix = hasApprovalAnns ? " and non-blocking approval annotations" : "";
   const lines = [
     `Folio review brief ${briefId} (rev v${rev}) was approved to continue this stage.`,
     `Task: ${freshTask.title} (${freshTask.id})`,
     `Recorded decisions: ${decisionCount}`,
+    ...(hasApprovalAnns
+      ? [`Approval annotations (non-blocking guidance): ${approvalAnnotations!.count}${annRefs.length > 0 ? ` (${annRefs.join(", ")})` : ""}`]
+      : []),
     inject
-      ? `Action: Call get_review_brief (briefId: "${briefId}", rev: ${rev}) to read the recorded decisions, then continue and complete this stage.`
-      : `Action: Read the recorded decisions for brief ${briefId} (rev v${rev}) in Folio, then continue and complete this stage.`,
+      ? `Action: Call get_review_brief (briefId: "${briefId}", rev: ${rev}) to read the recorded decisions${guidanceSuffix}, then continue and complete this stage.`
+      : `Action: Read the recorded decisions${guidanceSuffix} for brief ${briefId} (rev v${rev}) in Folio, then continue and complete this stage.`,
   ];
   const prompt = redactSensitiveText(lines.join("\n"), bridge.knownSecrets());
   try {

@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { truncateText } from "@shared/comment-semantics.js";
 import {
   REVIEW_BRIEF_MAX_ANNOTATIONS_PER_OP,
   REVIEW_BRIEF_MAX_BYTES,
@@ -17,7 +16,6 @@ import {
   type ReviewBriefRevisionDto,
   type ReviewBriefSectionDto,
   type ReviewBriefSummaryDto,
-  type StageContextReviewBriefDto,
 } from "@shared/dto/review-brief.js";
 import {
   isReviewBriefAction,
@@ -33,7 +31,6 @@ import {
 } from "@shared/vocab.js";
 import { httpError } from "../errors.js";
 import { redactSensitiveText } from "../redact.js";
-import type { ReadRedactor } from "../read-redact.js";
 import {
   parseReviewBriefAttachmentIds,
   parseReviewBriefAttachmentIdsJson,
@@ -488,9 +485,6 @@ export function normalizeDecidePayload(
     }
   }
 
-  if (action === "approve" && annotations.length > 0) {
-    throw httpError(400, "bad_field", "review_brief.approve_no_annotations");
-  }
   if (action === "ask" && choices.length > 0) {
     throw httpError(400, "bad_field", "review_brief.ask_no_choices");
   }
@@ -738,31 +732,4 @@ export function presentBriefDetail(
   };
 }
 
-export function buildStageContextReviewBrief(
-  store: FolioStore,
-  taskId: string,
-  stageId: string | null,
-  redactor: ReadRedactor,
-): StageContextReviewBriefDto | null {
-  const brief = (stageId ? store.reviewBriefs.getReusableStageBrief(taskId, stageId) : null)
-    ?? store.reviewBriefs.getBlockingBriefForTask(taskId)
-    ?? null;
-  if (!brief) return null;
-  const latest = store.reviewBriefs.getRevision(brief.id, brief.latest_rev);
-  if (!latest) return null;
-  const decisions = parseDecisionsJson(latest.decisions_json);
-  const openAnnotations = store.reviewBriefs.listAnnotations(brief.id, "open");
-  return {
-    id: brief.id,
-    taskStageId: brief.task_stage_id,
-    latestRev: brief.latest_rev,
-    kind: brief.kind,
-    status: brief.status,
-    approvalEffect: brief.approval_effect,
-    bottomLine: truncateText(redactor.text(latest.bottom_line), 200),
-    decisionCount: decisions.length,
-    openAnnotationCount: openAnnotations.length,
-    openAnnotationRefs: openAnnotations.slice(0, 15).map((item) => item.short_id),
-    attachmentCount: parseReviewBriefAttachmentIdsJson(latest.attachment_ids_json).length,
-  };
-}
+export { buildStageContextReviewBrief } from "./review-brief-context.js";

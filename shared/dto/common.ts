@@ -69,6 +69,7 @@ export type MetaDto = {
   capabilities?: {
     reviewBriefs?: number;
     reviewBriefAttachments?: number;
+    reviewBriefApproveAnnotations?: number;
     adminAccept?: boolean;
     fineGrainedTokens?: number;
     sessionWatches?: number;

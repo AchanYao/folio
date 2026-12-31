@@ -391,6 +391,7 @@ progress { width: 100%; }
   white-space: nowrap;
 }
 .rb-count-open { color: hsl(var(--warning)); font-weight: 600; }
+.rb-count-approve { color: hsl(var(--muted-foreground)); font-weight: 600; }
 .rb-count-draft { color: hsl(var(--primary)); font-weight: 600; }
 .rb-count-resolved { color: hsl(var(--muted-foreground)); }
 .rb-section .ui-disclosure-body {
@@ -416,8 +417,29 @@ progress { width: 100%; }
   min-width: 0;
 }
 .rb-annotation[data-status="open"] { border-left-color: hsl(var(--warning)); }
+.rb-annotation[data-status="open"][data-mode="approve"] { border-left-color: hsl(var(--primary)); }
 .rb-annotation[data-status="addressed"] { border-left-color: hsl(var(--success)); }
 .rb-annotation[data-status="draft"] { border-left-color: hsl(var(--primary)); }
+.rb-annotation-jump-btn {
+  padding: 0 4px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: hsl(var(--muted-foreground));
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.rb-annotation-jump-btn:hover {
+  color: hsl(var(--foreground));
+  background: hsl(var(--muted));
+}
+.rb-annotation-jump-btn:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 1px;
+}
 .rb-annotation-head {
   display: flex;
   flex-wrap: wrap;
@@ -751,6 +773,67 @@ progress { width: 100%; }
   font-weight: 600;
   color: hsl(var(--foreground));
 }
+.rb-draft-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 6px 10px;
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius);
+  background: hsl(var(--muted));
+  min-width: 0;
+}
+.rb-draft-bar-label {
+  color: hsl(var(--muted-foreground));
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.rb-draft-jump-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.rb-draft-jump-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border: 1px solid hsl(var(--border));
+  border-radius: 4px;
+  background: hsl(var(--background));
+  color: hsl(var(--foreground));
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  min-width: 0;
+}
+.rb-draft-jump-btn:hover:not(:disabled) {
+  background: hsl(var(--accent));
+}
+.rb-draft-jump-btn:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 1px;
+}
+.rb-draft-jump-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.rb-draft-jump-index {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: hsl(var(--primary));
+  font-weight: 600;
+  flex: none;
+}
+.rb-draft-jump-heading {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .rb-action-row {
   display: flex;
   flex-wrap: wrap;
@@ -766,7 +849,68 @@ progress { width: 100%; }
     flex-basis: 100%;
     margin-inline-start: 22px;
   }
-  .rb-action-row {
+  .rb-draft-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 6px 10px;
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius);
+  background: hsl(var(--muted));
+  min-width: 0;
+}
+.rb-draft-bar-label {
+  color: hsl(var(--muted-foreground));
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.rb-draft-jump-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.rb-draft-jump-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border: 1px solid hsl(var(--border));
+  border-radius: 4px;
+  background: hsl(var(--background));
+  color: hsl(var(--foreground));
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  min-width: 0;
+}
+.rb-draft-jump-btn:hover:not(:disabled) {
+  background: hsl(var(--accent));
+}
+.rb-draft-jump-btn:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 1px;
+}
+.rb-draft-jump-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.rb-draft-jump-index {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: hsl(var(--primary));
+  font-weight: 600;
+  flex: none;
+}
+.rb-draft-jump-heading {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rb-action-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 8px;
@@ -859,6 +1003,8 @@ progress { width: 100%; }
   .rb-utility-bar .ui-button,
   .rb-option-trigger,
   .rb-draft-actions .ui-button,
+  .rb-draft-jump-btn,
+  .rb-annotation-jump-btn,
   .rb-inline-quote-bar .ui-button,
   .rb-inline-editor-actions .ui-button,
   .rb-target-hide-btn,

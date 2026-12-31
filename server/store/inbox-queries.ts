@@ -462,7 +462,7 @@ export class InboxQueriesStore {
         .prepare(
           `SELECT brief_id,
                   COUNT(*) AS total,
-                  COALESCE(SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END), 0) AS open
+                  COALESCE(SUM(CASE WHEN status = 'open' AND submitted_mode != 'approve' THEN 1 ELSE 0 END), 0) AS open
              FROM task_review_brief_annotations
             WHERE brief_id IN (${marks})
             GROUP BY brief_id`,

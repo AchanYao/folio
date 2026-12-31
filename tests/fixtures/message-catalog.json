@@ -6467,6 +6467,10 @@
     "{0} · v{1}",
     "{0} · v{1}"
   ],
+  "rbAnnotationModeApprove": [
+    "批准附注",
+    "Approval note"
+  ],
   "rbAnnotationModeAsk": [
     "追问",
     "Question"
@@ -6487,6 +6491,10 @@
     "已忽略",
     "Dismissed"
   ],
+  "rbAnnotationStatusGuidance": [
+    "参考附注",
+    "Guidance"
+  ],
   "rbAnnotationStatusOpen": [
     "待闭环",
     "Open"
@@ -6495,13 +6503,28 @@
     "按此拍板通过并推进",
     "Approve & advance"
   ],
+  "rbApproveAdvanceWithCount": [
+    "按此拍板通过并推进（附 {0} 条批注）",
+    "Approve & advance ({0} notes)",
+    "Approve & advance ({0} note)"
+  ],
   "rbApproveComplete": [
     "按此拍板通过并结单",
     "Approve & complete"
   ],
+  "rbApproveCompleteWithCount": [
+    "按此拍板通过并结单（附 {0} 条批注）",
+    "Approve & complete ({0} notes)",
+    "Approve & complete ({0} note)"
+  ],
   "rbApproveContinue": [
     "按此拍板并继续本阶段",
     "Approve & continue stage"
+  ],
+  "rbApproveContinueWithCount": [
+    "按此拍板并继续本阶段（附 {0} 条批注）",
+    "Approve & continue ({0} notes)",
+    "Approve & continue ({0} note)"
   ],
   "rbAskOnly": [
     "仅追问",
@@ -6743,9 +6766,18 @@
     "审阅简报",
     "Review brief"
   ],
+  "rbLocateSectionAria": [
+    "定位到章节：{0}",
+    "Jump to section: {0}"
+  ],
   "rbNoticeApproved": [
     "已拍板通过简报",
     "Review brief approved"
+  ],
+  "rbNoticeApprovedWithCount": [
+    "已拍板通过简报（附 {0} 条批注）",
+    "Review brief approved with {0} annotations",
+    "Review brief approved with {0} annotation"
   ],
   "rbNoticeAsked": [
     "追问已记录",
@@ -6782,6 +6814,15 @@
   "rbOverallNotePlaceholder": [
     "补充总体意见、打回说明或追问（可选）…",
     "Add an overall note, revision instruction, or question (optional)…"
+  ],
+  "rbPendingDraftsAria": [
+    "待提交批注定位",
+    "Pending annotations locator"
+  ],
+  "rbPendingDraftsCount": [
+    "待提交批注 {0} 条：",
+    "{0} pending notes:",
+    "{0} pending note:"
   ],
   "rbReceiptAskDispatched": [
     "追问已落库（待审状态未变更）并提醒当前会话 · dispatched{0}",
@@ -6868,6 +6909,11 @@
     "已打回重跑，等待提交新版修订简报；此期间禁止跳过简报直接交付。",
     "Sent back awaiting a revised brief; direct delivery is blocked."
   ],
+  "rbSectionApproveCount": [
+    "{0} 附注",
+    "{0} notes",
+    "{0} note"
+  ],
   "rbSectionDraftCount": [
     "{0} 草稿",
     "{0} drafts",
@@ -6916,10 +6962,6 @@
   "rbValidationNeedFeedbackReject": [
     "请至少暂存一条批注或填写打回说明。",
     "Stage at least one annotation or add a revision note."
-  ],
-  "rbValidationUnsavedComposerApprove": [
-    "当前有未暂存的行内批注，请先取消编辑或改用「带批注打回修订」/「仅追问」。",
-    "You have an unsaved inline annotation open. Cancel it before approving, or use Request revision / Ask only."
   ],
   "rbVersionCurrent": [
     "v{0}（当前）",

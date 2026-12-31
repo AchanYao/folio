@@ -156,7 +156,7 @@ export type ReviewBriefAnnotationAnchor = (typeof REVIEW_BRIEF_ANNOTATION_ANCHOR
 export const REVIEW_BRIEF_ANNOTATION_STATUSES = ["open", "addressed", "dismissed"] as const;
 export type ReviewBriefAnnotationStatus = (typeof REVIEW_BRIEF_ANNOTATION_STATUSES)[number];
 
-export const REVIEW_BRIEF_ANNOTATION_MODES = ["reject", "ask"] as const;
+export const REVIEW_BRIEF_ANNOTATION_MODES = ["approve", "reject", "ask"] as const;
 export type ReviewBriefAnnotationMode = (typeof REVIEW_BRIEF_ANNOTATION_MODES)[number];
 
 export const REVIEW_BRIEF_ACTIONS = ["approve", "reject", "ask"] as const;

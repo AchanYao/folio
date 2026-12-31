@@ -356,17 +356,17 @@ describe("review briefs rework regressions (B1-B4, I1-I3, I5)", () => {
     expect(futureRev.status).toBe(409);
     expect((await futureRev.json() as { error: { code: string } }).error.code).toBe("stale_brief");
 
-    // I2: approve with annotations rejected 400; ask with choices rejected 400; >100 addressedAnnotationIds rejected 400
-    const appWithAnn = await humanJson(desk, auth, "POST", `/api/tasks/${task.id}/briefs/${brief.id}/decide`, {
+    // I2: ask with choices rejected 400; >100 addressedAnnotationIds rejected 400; approve with invalid anchor rejected 400
+    const appWithBadAnn = await humanJson(desk, auth, "POST", `/api/tasks/${task.id}/briefs/${brief.id}/decide`, {
       action: "approve",
       expectedStageId: current.current_stage_id,
       expectedRunId: current.current_run_id,
       expectedRev: 1,
       expectedStatus: "pending_review",
       choices: [{ decisionId: "dec_1", optionId: "opt_1" }],
-      annotations: [{ anchorType: "section", sectionId: "sec_a", body: "Not allowed on approve" }],
+      annotations: [{ anchorType: "section", sectionId: "sec_missing", body: "Invalid section anchor" }],
     });
-    expect(appWithAnn.status).toBe(400);
+    expect(appWithBadAnn.status).toBe(400);
 
     const askWithChoices = await humanJson(desk, auth, "POST", `/api/tasks/${task.id}/briefs/${brief.id}/decide`, {
       action: "ask",

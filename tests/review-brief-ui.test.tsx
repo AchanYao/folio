@@ -751,7 +751,7 @@ it("shows honest continue_stage and ask receipts, revision_requested locked stat
   expect(document.querySelector(".decision-panel")).not.toBeNull();
 });
 
-it("B7 & I4: preserves unsaved inline annotation on reject, blocks approve with unsaved composer, and keeps 409 conflict visible when brief disappears", async () => {
+it("B7 & I4: preserves unsaved inline annotation on approve and reject, and keeps 409 conflict visible when brief disappears", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   localStorage.setItem(LANGUAGE_STORAGE_KEY, "zh-CN");
 
@@ -800,18 +800,15 @@ it("B7 & I4: preserves unsaved inline annotation on reject, blocks approve with 
   expect(textarea.maxLength).toBe(4000);
   await act(async () => { setInputValue(textarea, "未点击暂存按钮的行内批注"); });
 
-  // Clicking approve with unsaved inline composer must warn and preserve composer text (no silent discard)
+  // Both dual-path buttons dynamically show the folded unsaved composer draft count
   const approveBtn = [...document.querySelectorAll<HTMLButtonElement>(".rb-action-row button")].find(
-    (btn) => btn.textContent?.includes("按此拍板通过并推进"),
+    (btn) => btn.textContent?.includes("按此拍板通过并推进（附 1 条批注）"),
   )!;
-  await act(async () => { approveBtn.click(); });
-  expect(decideBodies).toHaveLength(0);
-  expect(document.querySelector(".rb-error")?.textContent).toContain("未暂存的行内批注");
-  expect(document.querySelector<HTMLTextAreaElement>(".rb-inline-editor textarea")?.value).toBe("未点击暂存按钮的行内批注");
+  expect(approveBtn).toBeTruthy();
 
   // Clicking reject with unsaved inline composer folds it automatically into annotations!
   const rejectBtn = [...document.querySelectorAll<HTMLButtonElement>(".rb-action-row button")].find(
-    (btn) => btn.textContent?.includes("带批注打回修订"),
+    (btn) => btn.textContent?.includes("带批注打回修订（1）"),
   )!;
   await act(async () => { rejectBtn.click(); });
   expect(decideBodies).toHaveLength(1);

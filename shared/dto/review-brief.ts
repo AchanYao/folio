@@ -184,6 +184,14 @@ export type ReviewBriefDecideResponseDto = {
   notification?: ReviewBriefDeliveryReceiptDto;
 };
 
+export type StageContextApprovalAnnotationDto = {
+  shortId: string;
+  sectionHeading: string;
+  quote: string;
+  body: string;
+  truncated?: boolean;
+};
+
 export type StageContextReviewBriefDto = {
   id: string;
   taskStageId: string | null;
@@ -195,5 +203,8 @@ export type StageContextReviewBriefDto = {
   decisionCount: number;
   openAnnotationCount: number;
   openAnnotationRefs: string[];
+  approvalAnnotationCount: number;
+  approvalAnnotationRefs: string[];
+  approvalAnnotations?: StageContextApprovalAnnotationDto[];
   attachmentCount: number;
 };

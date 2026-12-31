@@ -39,6 +39,7 @@ type Props = {
   canToggleStatus: boolean;
   togglingAnnotationId: string | null;
   composer: ActiveAnnotationComposer | null;
+  locateRequest?: { sectionId: string; seq: number } | null;
   onOpenComposer: (next: ActiveAnnotationComposer | null) => void;
   onSaveDraft: (draft: ActiveAnnotationComposer) => void;
   onDeleteDraft: (localId: string) => void;
@@ -60,6 +61,7 @@ export function ReviewBriefSections({
   canToggleStatus,
   togglingAnnotationId,
   composer,
+  locateRequest,
   onOpenComposer,
   onSaveDraft,
   onDeleteDraft,
@@ -76,6 +78,7 @@ export function ReviewBriefSections({
       composerTextareaRef.current?.focus();
     }
   }, [composerKey]);
+  const sectionRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [openMap, setOpenMap] = useState<Record<string, boolean>>(() => {
     const initial: Record<string, boolean> = {};
     sections.forEach((sec, index) => {
@@ -84,13 +87,31 @@ export function ReviewBriefSections({
     return initial;
   });
 
+  useEffect(() => {
+    if (!locateRequest?.sectionId) return;
+    setOpenMap((prev) => (prev[locateRequest.sectionId] ? prev : { ...prev, [locateRequest.sectionId]: true }));
+    const target = sectionRefs.current[locateRequest.sectionId];
+    if (target && typeof target.scrollIntoView === "function") {
+      target.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [locateRequest]);
+
+  function jumpToSection(sectionId: string) {
+    setOpenMap((prev) => (prev[sectionId] ? prev : { ...prev, [sectionId]: true }));
+    const target = sectionRefs.current[sectionId];
+    if (target && typeof target.scrollIntoView === "function") {
+      target.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }
+
   const filteredAnnotations = annotations.filter((item) => {
-    if (filter === "open") return item.status === "open";
+    if (filter === "open") return item.status === "open" && item.submittedMode !== "approve";
     if (filter === "addressed") return item.status !== "open";
     return true;
   });
 
   const sectionIds = new Set(sections.map((sec) => sec.id));
+  const sectionIndexById = new Map(sections.map((sec, idx) => [sec.id, idx]));
   const orphanAnnotations = filteredAnnotations.filter((item) => !item.sectionId || !sectionIds.has(item.sectionId));
 
   function isSectionOpen(sec: ReviewBriefSectionDto, index: number): boolean {
@@ -99,23 +120,42 @@ export function ReviewBriefSections({
     return sec.collapsedByDefault !== undefined ? !sec.collapsedByDefault : index === 0;
   }
 
-  function renderPersistedAnnotation(ann: ReviewBriefAnnotationDto) {
+  function renderPersistedAnnotation(ann: ReviewBriefAnnotationDto, showSectionJump = false) {
+    const isApprovalNote = ann.submittedMode === "approve";
     const statusLabel = ann.status === "open"
-      ? t("rbAnnotationStatusOpen")
+      ? (isApprovalNote ? t("rbAnnotationStatusGuidance") : t("rbAnnotationStatusOpen"))
       : ann.status === "addressed"
         ? t("rbAnnotationStatusAddressed")
         : t("rbAnnotationStatusDismissed");
-    const modeLabel = ann.submittedMode === "reject" ? t("rbAnnotationModeReject") : t("rbAnnotationModeAsk");
+    const badgeTone: BadgeTone = ann.status === "open" && isApprovalNote ? "neutral" : annotationTone(ann.status);
+    const modeLabel = isApprovalNote
+      ? t("rbAnnotationModeApprove")
+      : ann.submittedMode === "reject"
+        ? t("rbAnnotationModeReject")
+        : t("rbAnnotationModeAsk");
     const nextStatus: ReviewBriefAnnotationStatus = ann.status === "open" ? "addressed" : "open";
+    const hasSectionTarget = Boolean(ann.sectionId && sectionIds.has(ann.sectionId));
+    const sectionIndex = ann.sectionId ? sectionIndexById.get(ann.sectionId) : undefined;
     return (
-      <div key={ann.id} className="rb-annotation" data-status={ann.status}>
+      <div key={ann.id} className="rb-annotation" data-status={ann.status} data-mode={ann.submittedMode}>
         <div className="rb-annotation-head">
           <div className="rb-annotation-meta">
             <code className="mono">{ann.shortId}</code>
-            <Badge tone={annotationTone(ann.status)}>{statusLabel}</Badge>
+            <Badge tone={badgeTone}>{statusLabel}</Badge>
             <span className="tiny">
               {t("rbAnnotationMeta", modeLabel, ann.rev)} · {formatWhen(ann.createdAt, language)}
             </span>
+            {hasSectionTarget && ann.sectionId && sectionIndex !== undefined ? (
+              <button
+                type="button"
+                className="rb-annotation-jump-btn tiny"
+                title={ann.sectionHeading || ann.sectionId}
+                aria-label={t("rbLocateSectionAria", ann.sectionHeading || ann.sectionId)}
+                onClick={() => jumpToSection(ann.sectionId!)}
+              >
+                {showSectionJump ? (ann.sectionHeading || `§${sectionIndex + 1}`) : `§${sectionIndex + 1}`}
+              </button>
+            ) : null}
             {ann.addressedInRev ? <span className="tiny">{t("rbAnnotationAddressedIn", ann.addressedInRev)}</span> : null}
           </div>
           {canToggleStatus ? (
@@ -142,7 +182,8 @@ export function ReviewBriefSections({
       {sections.map((section, index) => {
         const secAnns = filteredAnnotations.filter((item) => item.sectionId === section.id);
         const secAllAnns = annotations.filter((item) => item.sectionId === section.id);
-        const openCount = secAllAnns.filter((item) => item.status === "open").length;
+        const openCount = secAllAnns.filter((item) => item.status === "open" && item.submittedMode !== "approve").length;
+        const approveCount = secAllAnns.filter((item) => item.status === "open" && item.submittedMode === "approve").length;
         const resolvedCount = secAllAnns.filter((item) => item.status !== "open").length;
         const secDrafts = drafts.filter((item) => item.sectionId === section.id);
         const open = isSectionOpen(section, index);
@@ -151,15 +192,21 @@ export function ReviewBriefSections({
         const metaParts = (
           <span className="rb-section-counts">
             {openCount > 0 ? <span className="rb-count-open">{t("rbSectionOpenCount", openCount)}</span> : null}
+            {approveCount > 0 ? <span className="rb-count-approve">{t("rbSectionApproveCount", approveCount)}</span> : null}
             {secDrafts.length > 0 ? <span className="rb-count-draft">{t("rbSectionDraftCount", secDrafts.length)}</span> : null}
-            {openCount === 0 && secDrafts.length === 0 && resolvedCount > 0
+            {openCount === 0 && approveCount === 0 && secDrafts.length === 0 && resolvedCount > 0
               ? <span className="rb-count-resolved">{t("rbSectionResolvedCount", resolvedCount)}</span>
               : null}
           </span>
         );
 
         return (
-          <div key={section.id} className="rb-section-wrap" data-has-annotate={canAnnotate ? "true" : undefined}>
+          <div
+            key={section.id}
+            ref={(el) => { sectionRefs.current[section.id] = el; }}
+            className="rb-section-wrap"
+            data-has-annotate={canAnnotate ? "true" : undefined}
+          >
             <Disclosure
               className="rb-section"
               open={open}
@@ -180,7 +227,7 @@ export function ReviewBriefSections({
                 <ActivityMarkdown body={section.body} />
                 {secAnns.length > 0 || secDrafts.length > 0 ? (
                   <div className="rb-annotation-list">
-                    {secAnns.map(renderPersistedAnnotation)}
+                    {secAnns.map((ann) => renderPersistedAnnotation(ann, false))}
                     {secDrafts.map((draft) => (
                       <div key={draft.localId} className="rb-annotation" data-status="draft">
                         <div className="rb-annotation-head">
@@ -309,7 +356,7 @@ export function ReviewBriefSections({
         <div className="rb-orphan-annotations">
           <div className="rb-orphan-title tiny">{t("rbOtherAnnotationsHeading")}</div>
           <div className="rb-annotation-list">
-            {orphanAnnotations.map(renderPersistedAnnotation)}
+            {orphanAnnotations.map((ann) => renderPersistedAnnotation(ann, true))}
           </div>
         </div>
       ) : null}
