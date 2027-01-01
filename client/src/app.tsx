@@ -625,6 +625,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           onChanged={() => setRevision((value) => value + 1)}
           revision={revision}
           authRequired={authRequired}
+          demo={meta.demo}
           visible={visible}
           sseLive={sseLive}
           detailRefreshTick={detailTick}
@@ -670,6 +671,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           onOpenAgents={() => go("agents")}
           onOpenWorkspace={(cid, wid, aid) => navigateWorkspace(cid, wid, aid ?? null, "push")}
           authRequired={authRequired}
+          demo={meta.demo}
           reviewQueue={boardReview.bridge}
           onBindLeaveGuard={bindLeaveGuard}
           onBindFocusComment={bindFocusComment}

@@ -1,7 +1,11 @@
 import { chmodSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import type { IncomingMessage } from "node:http";
+import type { Duplex } from "node:stream";
 import path from "node:path";
 import { SDK_PIN } from "@shared/dto/common.js";
 import { createApp, type FolioAppOptions } from "./app.js";
+import { WorkspaceTerminalManager, type WorkspaceTerminalManagerOptions } from "./api/human/workspace-terminal-manager.js";
+import { createWorkspaceTerminalUpgradeHandler, type WorkspaceTerminalUpgradeOptions } from "./api/human/workspace-terminals-ws.js";
 import { hashSecret } from "./crypto.js";
 import { hasDemoDataSegment } from "./data-dir.js";
 import { FolioStore } from "./store/index.js";
@@ -17,6 +21,7 @@ import { InMemoryExecutionDriverRegistry } from "./drivers/registry.js";
 import { paseoDriver } from "./drivers/paseo-driver.js";
 import { paseoStreamAdapter } from "./drivers/paseo-stream-adapter.js";
 import { paseoWorkspaceFilesAdapter } from "./drivers/paseo-workspace-files.js";
+import { paseoWorkspaceTerminalsAdapter } from "./drivers/paseo-workspace-terminals.js";
 import { webhookDriver } from "./drivers/webhook-driver.js";
 import { PaseoBridge } from "./paseo/bridge.js";
 import { DictationManager, type DictationManagerOptions } from "./paseo/dictation.js";
@@ -47,6 +52,13 @@ export type OpenedFolio = {
   observability: Observability;
   dataDir: string;
   demo: boolean;
+  handleUpgrade: (
+    req: IncomingMessage,
+    socket: Duplex,
+    head: Buffer,
+    options?: WorkspaceTerminalUpgradeOptions,
+  ) => Promise<void>;
+  closeUpgrades: () => Promise<void>;
   start: () => Promise<void>;
   close: () => Promise<void>;
 };
@@ -87,6 +99,7 @@ export function openFolio(
     timeoutDiagnosticTimeoutMs?: number;
     permissionVerifyDelaysMs?: readonly number[];
     dictationOptions?: Omit<DictationManagerOptions, "bridge">;
+    terminalOptions?: WorkspaceTerminalManagerOptions;
   },
 ): OpenedFolio {
   const config = loadOpenConfig(env);
@@ -176,6 +189,7 @@ export function openFolio(
       testConnection: (id) => bridge.test(id),
       streams: paseoStreamAdapter({ bridge, store }),
       workspace: paseoWorkspaceFilesAdapter({ bridge, store }),
+      terminals: paseoWorkspaceTerminalsAdapter({ bridge, store }),
     }),
     webhookDriver(store, webhookDrivers, demo, { policy: webhookPolicy, lookup: extras?.outboundWebhookLookup, timeoutMs: extras?.outboundWebhookTimeoutMs }),
   ]);
@@ -216,6 +230,20 @@ export function openFolio(
   const sdkVersion = readInstalledSdkVersion();
   const appVersion = readAppVersion();
   const dictation = new DictationManager({ bridge, ...extras?.dictationOptions });
+  const terminals = new WorkspaceTerminalManager(extras?.terminalOptions);
+  terminals.addCleanupHook(
+    bridge.onWorkflowConnectionState((connectionId, state) => {
+      if (!state.ready) void terminals.invalidateConnection(connectionId);
+    }),
+  );
+  terminals.addCleanupHook(
+    store.onTaskChange((taskIds) => {
+      for (const id of taskIds) {
+        const task = store.tasks.getTask(id);
+        void terminals.invalidateTaskRunDrift(id, task?.current_run_id ?? null);
+      }
+    }),
+  );
   const options: FolioAppOptions = {
     store,
     bridge,
@@ -240,8 +268,10 @@ export function openFolio(
     timeoutDiagnosticTimeoutMs: extras?.timeoutDiagnosticTimeoutMs,
     permissionVerifyDelaysMs: extras?.permissionVerifyDelaysMs,
     dictation,
+    terminals,
   };
   const app = createApp(options);
+  const handleUpgrade = createWorkspaceTerminalUpgradeHandler(options, terminals);
   store.collaboration.settleInterruptedCommentNotifications();
   store.reclaimWalIfOversized({ force: true, ignoreThreshold: true });
   const stopPassphraseObserver = observeSitePassphrase(store, demo, extras?.listenHost);
@@ -266,10 +296,13 @@ export function openFolio(
     observability,
     dataDir,
     demo,
+    handleUpgrade,
+    closeUpgrades: () => terminals.closeUpgrades(),
     start: () => startFolio(bridge, engine, workspaceLabelSync, workspaceTitleSync, outboundWebhooks, sessionWatches),
     close: async () => {
       if (walMaintenanceTimer) clearInterval(walMaintenanceTimer);
       stopPassphraseObserver?.();
+      await terminals.close();
       await sessionWatches.close();
       await outboundWebhooks.close();
       await engine.close();

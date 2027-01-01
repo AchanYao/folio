@@ -873,6 +873,7 @@ function createOfficialDaemonAccess(daemon: DaemonClient): DaemonControlAccess {
         dictationReason: v?.dictation?.reason?.trim() || null,
         realtimeVoice: v?.voice?.enabled === true,
         realtimeVoiceReason: v?.voice?.reason?.trim() || null,
+        workspaceTerminals: f?.workspaceTerminals === true,
       };
     },
     fetchWorkspaces: (options) => daemon.fetchWorkspaces(options),
@@ -934,6 +935,11 @@ function createOfficialDaemonAccess(daemon: DaemonClient): DaemonControlAccess {
     cancelDictationStream: (dictationId) => {
       if (daemon.getConnectionState().status === "connected") daemon.cancelDictationStream(dictationId);
     },
+    listTerminals: (cwd, requestId, options) => daemon.listTerminals(cwd, requestId, options),
+    createTerminal: (cwd, name, requestId, options) => daemon.createTerminal(cwd, name, requestId, options),
+    observeTerminal: (terminalId, receive, options) => daemon.observeTerminal(terminalId, receive, options),
+    sendTerminalInput: (terminalId, message) => { if (daemon.getConnectionState().status !== "connected") throw Object.assign(new Error("disconnected"), { code: "not_live" }); daemon.sendTerminalInput(terminalId, message); },
+    killTerminal: (terminalId, requestId) => daemon.killTerminal(terminalId, requestId),
   } satisfies DaemonControlAccess;
 }
 

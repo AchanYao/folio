@@ -18,6 +18,7 @@ import type { AttachmentStorage } from "../../storage/attachments.js";
 import type { FolioStore } from "../../store/index.js";
 import type { TaskRow } from "../../store/tasks.js";
 import { requestHostname } from "../../url.js";
+import type { WorkspaceTerminalManager, WorkspaceTerminalManagerOptions } from "./workspace-terminal-manager.js";
 
 export const COOKIE = "folio_session";
 const SESSION_MS = 1000 * 60 * 60 * 24 * 14;
@@ -47,6 +48,8 @@ export type FolioAppOptions = {
   permissionVerifyDelaysMs?: readonly number[];
   dictation?: DictationManager;
   dictationOptions?: Omit<DictationManagerOptions, "bridge">;
+  terminals?: WorkspaceTerminalManager;
+  terminalOptions?: WorkspaceTerminalManagerOptions;
 };
 
 export type Human = { kind: "human"; name: string };
@@ -122,9 +125,14 @@ export function assertCsrf(c: Context, csrf: string): void {
   if (!header || header !== csrf) throw httpError(403, "csrf", "auth.csrf_invalid");
 }
 
-export function assertOrigin(c: Context): void {
-  const origin = c.req.header("origin");
-  if (!origin) return;
+export function assertStrictRequestOrigin(input: {
+  origin: string | undefined;
+  hostHeader: string | undefined;
+  requestUrl: string;
+  allowedHosts: Record<string, true> | undefined;
+}): void {
+  const origin = input.origin?.trim();
+  if (!origin) throw httpError(403, "origin", "auth.origin_rejected");
   let parsed: URL;
   try {
     parsed = new URL(origin);
@@ -132,17 +140,32 @@ export function assertOrigin(c: Context): void {
     throw httpError(403, "origin", "auth.origin_rejected");
   }
   if (parsed.username || parsed.password) throw httpError(403, "origin", "auth.origin_rejected");
-  const allowed = (c as Context<AppEnv>).get("allowedHosts");
-  const hostHeader = requestHostname(c.req.header("host"));
-  if (isExternalAllowedHost(hostHeader, allowed)) {
+  const hostHeader = requestHostname(input.hostHeader);
+  if (isExternalAllowedHost(hostHeader, input.allowedHosts)) {
     if (parsed.protocol === "https:" && parsed.hostname.toLowerCase() === hostHeader && explicitPort(parsed) === "443") return;
     throw httpError(403, "origin", "auth.origin_mismatch");
   }
-  const requestUrl = new URL(c.req.url);
+  let requestUrl: URL;
+  try {
+    requestUrl = new URL(input.requestUrl);
+  } catch {
+    throw httpError(403, "origin", "auth.origin_rejected");
+  }
   if (parsed.protocol === requestUrl.protocol && parsed.hostname.toLowerCase() === requestUrl.hostname.toLowerCase() && explicitPort(parsed) === explicitPort(requestUrl)) {
     return;
   }
   throw httpError(403, "origin", "auth.origin_mismatch");
+}
+
+export function assertOrigin(c: Context): void {
+  const origin = c.req.header("origin");
+  if (!origin) return;
+  assertStrictRequestOrigin({
+    origin,
+    hostHeader: c.req.header("host"),
+    requestUrl: c.req.url,
+    allowedHosts: (c as Context<AppEnv>).get("allowedHosts"),
+  });
 }
 
 function isExternalAllowedHost(host: string, allowed: Record<string, true> | undefined): boolean {

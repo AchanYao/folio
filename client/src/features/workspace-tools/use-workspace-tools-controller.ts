@@ -24,11 +24,15 @@ export function useWorkspaceToolsController({
   workspace,
   canOpen,
   isWebhook,
+  supportsTerminal = !isWebhook,
+  demo = false,
 }: {
   taskId: string;
   workspace: CurrentWorkspaceDto | null;
   canOpen: boolean;
   isWebhook: boolean;
+  supportsTerminal?: boolean;
+  demo?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [initialTab, setInitialTab] = useState<WorkspaceToolTabId>("files");
@@ -128,6 +132,9 @@ export function useWorkspaceToolsController({
   return {
     open,
     canOpen: Boolean(canOpen && workspace),
+    supportsTerminal: Boolean(supportsTerminal && !isWebhook && !demo),
+    demo,
+    workspaceUrl: workspace?.url ?? null,
     stageRunId: workspace?.stageRunId ?? null,
     connectionName: workspace?.connectionName ?? "",
     initialTab,

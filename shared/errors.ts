@@ -22,6 +22,7 @@ import { taskErrors } from "./errors/task.js";
 import { templateErrors } from "./errors/template.js";
 import { workflowErrors } from "./errors/workflow.js";
 import { workspaceToolsErrors } from "./errors/workspace-tools.js";
+import { workspaceTerminalsErrors } from "./errors/workspace-terminals.js";
 import { fieldLabelEn } from "./errors/labels.js";
 import type { ErrorCatalog, ErrorEntry, ErrorLanguage, ErrorParams } from "./errors/types.js";
 
@@ -57,6 +58,7 @@ export const ERROR_CATALOG = {
   ...serviceErrors,
   ...resourceErrors,
   ...workspaceToolsErrors,
+  ...workspaceTerminalsErrors,
 } as const satisfies ErrorCatalog;
 
 export type ErrorKey = keyof typeof ERROR_CATALOG;

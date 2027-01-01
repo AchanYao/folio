@@ -24,6 +24,7 @@ import { taskErrors } from "../shared/errors/task.js";
 import { templateErrors } from "../shared/errors/template.js";
 import { workflowErrors } from "../shared/errors/workflow.js";
 import { workspaceToolsErrors } from "../shared/errors/workspace-tools.js";
+import { workspaceTerminalsErrors } from "../shared/errors/workspace-terminals.js";
 
 const shards: Record<string, Record<string, ErrorEntry>> = {
   common: commonErrors,
@@ -50,6 +51,7 @@ const shards: Record<string, Record<string, ErrorEntry>> = {
   host: hostErrors,
   service: serviceErrors,
   workspaceTools: workspaceToolsErrors,
+  workspaceTerminals: workspaceTerminalsErrors,
 };
 
 const PLACEHOLDER = /\{([^{}]+)\}/g;

@@ -53,6 +53,9 @@ if (dev) {
   const server = createServer((req, res) => {
     void route(req, res, listener, () => viteHolder.current);
   });
+  server.on("upgrade", (req, socket, head) => {
+    void desk.handleUpgrade(req, socket, head, { allowUnhandledUpgrade: true });
+  });
   // vite is a devDependency and is pruned from the container image.
   const { createServer: createViteServer } = await import("vite");
   viteHolder.current = await createViteServer({
@@ -74,9 +77,17 @@ if (dev) {
       metricsServer = undefined;
       await closing.close();
     }
+    await desk.closeUpgrades();
     await viteHolder.current?.close();
+    if (server.listening) {
+      const closed = once(server, "close");
+      server.close();
+      const drainDeadline = setTimeout(() => server.closeAllConnections(), 1_000).unref();
+      try { await closed; } finally { clearTimeout(drainDeadline); }
+    } else {
+      server.close();
+    }
     await desk.close();
-    server.close();
     process.exit(0);
   };
   process.on("SIGINT", () => void shutdown());
@@ -107,6 +118,23 @@ async function runProduction(): Promise<void> {
     if (instanceId && response.ok && new URL(req.url).pathname === "/health") response.headers.set(instanceHeader, instanceId);
     return response;
   }, { hostname: host }));
+  server.on("upgrade", (req, socket, head) => {
+    if (!ready || !desk || stopping) {
+      if (!socket.destroyed) {
+        try {
+          if (socket.writable) socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+        } catch {
+          /* ignore */
+        }
+        socket.destroy();
+      }
+      return;
+    }
+    void desk.handleUpgrade(req, socket, head, {
+      allowUnhandledUpgrade: false,
+      isReady: () => ready && !stopping,
+    });
+  });
 
   async function shutdown(code: number) {
     if (stopping) return;
@@ -119,6 +147,7 @@ async function runProduction(): Promise<void> {
         metricsServer = undefined;
         await closing.close();
       }
+      await desk?.closeUpgrades();
       if (server.listening) {
         const closed = once(server, "close");
         server.close();

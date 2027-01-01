@@ -41,6 +41,7 @@ export function OverviewWorkspace({
   onChanged,
   revision,
   authRequired,
+  demo = false,
   visible = true,
   sseLive = false,
   detailRefreshTick = 0,
@@ -82,6 +83,7 @@ export function OverviewWorkspace({
   onChanged: () => void;
   revision: number;
   authRequired: boolean;
+  demo?: boolean;
   visible?: boolean;
   sseLive?: boolean;
   detailRefreshTick?: number;
@@ -190,6 +192,7 @@ export function OverviewWorkspace({
               onOpenTask={onOpenTask}
               onOpenAgents={onOpenAgents}
               authRequired={authRequired}
+              demo={demo}
               onBindFocusComment={onBindFocusComment}
               inbox={{
                 wide: model.wideInbox,

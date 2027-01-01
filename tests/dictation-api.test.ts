@@ -44,6 +44,7 @@ function voiceFeatures(patch: Partial<HostControlFeaturesDto> = {}): HostControl
     dictationReason: "Local STT ready",
     realtimeVoice: true,
     realtimeVoiceReason: "Realtime available",
+    workspaceTerminals: false,
     ...patch,
   };
 }

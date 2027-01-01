@@ -8,14 +8,20 @@ import type {
   ArchiveWorkspaceResponseMessage,
   CheckoutDiffUpdate,
   CheckoutStatusResponse,
+  CreateTerminalResponse,
   DirectorySuggestionsResponse,
   FileExplorerResponse,
   FileUploadResponse,
   FileWriteResult,
+  KillTerminalResponse,
   ListCommandsResponse,
+  ListTerminalsResponse,
   QueuedAgentMessagePayload,
   SendAgentMessageRequest,
   SessionOutboundMessage,
+  SubscribeTerminalRequest,
+  SubscribeTerminalResponse,
+  TerminalInput,
   WorkspaceCreateRequest,
   WorkspaceRecoveryState,
 } from "@getpaseo/protocol/messages";
@@ -49,6 +55,36 @@ export type DaemonConnectionStatus = { status: string };
 export type DaemonDictationEvent =
   | { type: "dictation_stream_ack"; payload: { dictationId: string; ackSeq: number } }
   | { type: "dictation_stream_error"; payload: { dictationId: string; error: string; retryable: boolean } };
+
+export type DaemonTerminalEntry = ListTerminalsResponse["payload"]["terminals"][number];
+export type DaemonListTerminalsPayload = ListTerminalsResponse["payload"];
+export type DaemonCreateTerminalPayload = CreateTerminalResponse["payload"];
+export type DaemonKillTerminalPayload = KillTerminalResponse["payload"];
+export type DaemonSubscribeTerminalPayload = SubscribeTerminalResponse["payload"];
+export type DaemonTerminalInputMessage = TerminalInput["message"];
+export type DaemonTerminalRestoreOptions = SubscribeTerminalRequest["restore"];
+export type DaemonTerminalReplayEvent =
+  | { type: "begin"; rows?: number; cols?: number; retainedHistoryLines?: number }
+  | { type: "data"; data: Uint8Array }
+  | { type: "end" };
+export type DaemonTerminalStreamEvent = {
+  terminalId: string;
+  subscriptionId: string;
+} & (
+  | { type: "output"; data: Uint8Array }
+  | { type: "replay"; replay: DaemonTerminalReplayEvent }
+);
+export type DaemonTerminalObservation = {
+  readonly subscriptionId: string | null;
+  readonly ready: Promise<DaemonSubscribeTerminalPayload & { subscriptionId?: string }>;
+  subscribe(observer: {
+    snapshot(snapshot: DaemonSubscribeTerminalPayload): void;
+    update(message: SessionOutboundMessage): void;
+    binary?(payload: Uint8Array): void;
+    error?(error: unknown): void;
+  }): () => void;
+  release(): Promise<void>;
+};
 
 export type DaemonControlAccess = {
   getServerInfoFeatures(): HostControlFeaturesDto;
@@ -178,6 +214,11 @@ export type DaemonControlAccess = {
   sendDictationStreamChunk?: (dictationId: string, seq: number, audio: string, format: string) => void;
   finishDictationStream?: (dictationId: string, finalSeq: number) => Promise<{ dictationId: string; text: string }>;
   cancelDictationStream?: (dictationId: string) => void;
+  listTerminals?: (cwd?: string, requestId?: string, options?: { workspaceId?: string }) => Promise<DaemonListTerminalsPayload>;
+  createTerminal?: (cwd: string, name?: string, requestId?: string, options?: { workspaceId?: string; size?: { rows: number; cols: number } }) => Promise<DaemonCreateTerminalPayload>;
+  observeTerminal?: (terminalId: string, receive: (event: DaemonTerminalStreamEvent) => void, options?: { restore?: DaemonTerminalRestoreOptions; signal?: AbortSignal; requestId?: string }) => DaemonTerminalObservation;
+  sendTerminalInput?: (terminalId: string, message: DaemonTerminalInputMessage) => void;
+  killTerminal?: (terminalId: string, requestId?: string) => Promise<DaemonKillTerminalPayload>;
 };
 
 const registry = new WeakMap<object, DaemonControlAccess>();
@@ -206,4 +247,5 @@ export const EMPTY_HOST_CONTROL_FEATURES: HostControlFeaturesDto = {
   dictationReason: null,
   realtimeVoice: false,
   realtimeVoiceReason: null,
+  workspaceTerminals: false,
 };

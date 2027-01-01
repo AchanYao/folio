@@ -18,6 +18,7 @@ export type HostControlFeaturesDto = {
   dictationReason?: string | null;
   realtimeVoice: boolean;
   realtimeVoiceReason?: string | null;
+  workspaceTerminals: boolean;
 };
 
 export type ModelCandidate = {

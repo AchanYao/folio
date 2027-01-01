@@ -153,6 +153,9 @@ export function DetailModals({
             initialTab={workspaceTools.initialTab}
             openRequest={workspaceTools.openRequest}
             cachedStatus={workspaceTools.cachedStatus}
+            supportsTerminal={workspaceTools.supportsTerminal}
+            demo={workspaceTools.demo}
+            workspaceUrl={workspaceTools.workspaceUrl}
             onStatusLoaded={workspaceTools.handleStatusLoaded}
             onClose={workspaceTools.closeOverlay}
           />

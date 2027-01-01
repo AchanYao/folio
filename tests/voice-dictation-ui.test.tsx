@@ -41,6 +41,7 @@ function makeFeatures(patch: Partial<HostControlFeaturesDto> = {}): HostControlF
     agentForkContext: true,
     dictation: true,
     realtimeVoice: false,
+    workspaceTerminals: false,
     ...patch,
   };
 }

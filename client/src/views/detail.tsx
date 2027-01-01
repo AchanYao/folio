@@ -59,6 +59,7 @@ export function TaskDetail({
   onOpenAgents,
   onOpenWorkspace,
   authRequired = false,
+  demo = false,
   inbox = null,
   reviewQueue = null,
   dispatchEnabled = true,
@@ -88,6 +89,7 @@ export function TaskDetail({
   onOpenAgents?: () => void;
   onOpenWorkspace?: (connectionId: string, workspaceId: string, agentId?: string | null) => void;
   authRequired?: boolean;
+  demo?: boolean;
   inbox?: InboxDetailBridge | null;
   reviewQueue?: BoardReviewBridge | null;
   dispatchEnabled?: boolean;
@@ -202,11 +204,14 @@ export function TaskDetail({
       : activeConnForTools
         ? activeConnForTools.driverType !== "webhook" && activeConnForTools.capabilities?.workspaceFiles !== false
         : true);
+  const supportsTerminal = !isWebhookRun && (activeRunForTools?.capabilities ? activeRunForTools.capabilities.terminal === true : activeConnForTools ? activeConnForTools.driverType !== "webhook" && activeConnForTools.capabilities?.terminal !== false : true);
   const workspaceTools = useWorkspaceToolsController({
     taskId,
     workspace: data?.currentWorkspace ?? null,
     canOpen: Boolean(data?.currentWorkspace && supportsWorkspaceFiles && !isClosed),
     isWebhook: isWebhookRun,
+    supportsTerminal,
+    demo,
   });
   const markAttachmentGone = useCallback((id: string) => {
     setGoneAttachmentIds((current) => {

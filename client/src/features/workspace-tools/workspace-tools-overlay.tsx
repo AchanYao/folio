@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -6,6 +6,7 @@ import {
   FileText,
   GitBranch,
   RefreshCw,
+  Terminal as TerminalIcon,
   X,
 } from "lucide-react";
 import type {
@@ -37,8 +38,10 @@ import { WorkspaceFileTreePane, type FileGitMarker } from "./file-tree-pane";
 import { WorkspaceGitDiffPane } from "./git-diff-pane";
 import { ReviewOverlayExtensionPane, reviewOverlayTabId, useReviewOverlayExtensions } from "@/features/plugins/slot-hosts";
 
-export type WorkspaceToolTabId = "files" | "diff";
+export type WorkspaceToolTabId = "files" | "diff" | "terminal";
 type OverlayTabId = WorkspaceToolTabId | `ext:${string}`;
+
+const LazyWorkspaceTerminalPane = lazy(() => import("./terminal/workspace-terminal-pane"));
 
 export type WorkspaceToolOpenRequest = {
   path: string;
@@ -52,6 +55,7 @@ export type WorkspaceToolOpenRequest = {
 const WORKSPACE_TOOL_TABS: ReadonlyArray<{ id: WorkspaceToolTabId }> = [
   { id: "files" },
   { id: "diff" },
+  { id: "terminal" },
 ];
 
 type PendingDiscardAction =
@@ -74,6 +78,9 @@ export default function WorkspaceToolsOverlay({
   initialTab,
   openRequest,
   cachedStatus,
+  supportsTerminal = true,
+  demo = false,
+  workspaceUrl = null,
   onStatusLoaded,
   onClose,
 }: {
@@ -83,17 +90,28 @@ export default function WorkspaceToolsOverlay({
   initialTab: WorkspaceToolTabId;
   openRequest: WorkspaceToolOpenRequest | null;
   cachedStatus: WorkspaceToolsStatusDto | null;
+  supportsTerminal?: boolean;
+  demo?: boolean;
+  workspaceUrl?: string | null;
   onStatusLoaded: (status: WorkspaceToolsStatusDto) => void;
   onClose: () => void;
 }) {
   const t = useTranslator();
   const language = useLanguage();
-
-  const [activeTab, setActiveTab] = useState<OverlayTabId>(initialTab);
+  const canShowTerminal = supportsTerminal && !demo;
+  const visibleTabs = useMemo(
+    () => WORKSPACE_TOOL_TABS.filter((tab) => tab.id !== "terminal" || canShowTerminal),
+    [canShowTerminal],
+  );
+  const [activeTab, setActiveTab] = useState<OverlayTabId>(() =>
+    initialTab === "terminal" && !canShowTerminal ? "files" : initialTab,
+  );
+  const [terminalRefreshTick, setTerminalRefreshTick] = useState(0);
   const extTabs = useReviewOverlayExtensions();
   useEffect(() => {
-    if (activeTab.startsWith("ext:") && !extTabs.some((ext) => reviewOverlayTabId(ext.id) === activeTab)) setActiveTab("files");
-  }, [activeTab, extTabs]);
+    if (activeTab === "terminal" && !canShowTerminal) setActiveTab("files");
+    else if (activeTab.startsWith("ext:") && !extTabs.some((ext) => reviewOverlayTabId(ext.id) === activeTab)) setActiveTab("files");
+  }, [activeTab, canShowTerminal, extTabs]);
   const [mobileFilesView, setMobileFilesView] = useState<"tree" | "code">("tree");
   const [status, setStatus] = useState<WorkspaceToolsStatusDto | null>(cachedStatus);
 
@@ -396,6 +414,7 @@ export default function WorkspaceToolsOverlay({
       setExpandedDirs(new Set());
       if (selectedPath) void loadFile(selectedPath);
       void loadDiff(diffMode, ignoreWhitespace);
+      setTerminalRefreshTick((n) => n + 1);
     }
   }, [onClose, loadDiff, diffMode, ignoreWhitespace, diffLoading, diffError, diffData, loadFile, fileData?.content, loadStatus, loadDirectory, showIgnored, selectedPath]);
 
@@ -413,13 +432,16 @@ export default function WorkspaceToolsOverlay({
       if (event.key !== "Escape") return;
       if (event.isComposing || event.keyCode === 229) return;
       if (document.querySelector(".bootstrap-picker-capsule")) return;
+      const targetEl = event.target instanceof Element ? event.target : null;
+      const activeEl = document.activeElement instanceof Element ? document.activeElement : null;
+      if (activeTab === "terminal" && (targetEl?.closest('[data-ws-terminal-viewport="true"]') || activeEl?.closest('[data-ws-terminal-viewport="true"]'))) return;
       event.preventDefault();
       event.stopPropagation();
       guardDirty({ kind: "close" });
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [guardDirty]);
+  }, [guardDirty, activeTab]);
 
   const handleToggleDir = useCallback((dirPath: string) => {
     setExpandedDirs((prev) => {
@@ -558,7 +580,7 @@ export default function WorkspaceToolsOverlay({
         <header className="ws-tools-header">
           <div className="ws-tools-header-left">
             <div className="ws-tools-seg ws-tools-tabs" role="tablist" aria-label={t("wsToolsOverlayTitle")}>
-              {WORKSPACE_TOOL_TABS.map((tab) => {
+              {visibleTabs.map((tab) => {
                 const selected = activeTab === tab.id;
                 return (
                   <button
@@ -571,8 +593,8 @@ export default function WorkspaceToolsOverlay({
                       if (tab.id !== activeTab) guardDirty({ kind: "tab", tab: tab.id });
                     }}
                   >
-                    {tab.id === "files" ? <FileText size={14} aria-hidden="true" /> : <GitBranch size={14} aria-hidden="true" />}
-                    <span>{tab.id === "files" ? t("wsToolsTabFiles") : t("wsToolsTabDiff")}</span>
+                    {tab.id === "files" ? <FileText size={14} aria-hidden="true" /> : tab.id === "diff" ? <GitBranch size={14} aria-hidden="true" /> : <TerminalIcon size={14} aria-hidden="true" />}
+                    <span>{tab.id === "files" ? t("wsToolsTabFiles") : tab.id === "diff" ? t("wsToolsTabDiff") : t("wsToolsTabTerminal")}</span>
                     {tab.id === "diff" && uncommittedCount > 0 ? (
                       <span className="ws-tools-tab-count">{uncommittedCount}</span>
                     ) : null}
@@ -744,6 +766,10 @@ export default function WorkspaceToolsOverlay({
               onOpenFileAtLine={handleOpenFromDiff}
               onRetry={() => void loadDiff(diffMode, ignoreWhitespace)}
             />
+          ) : activeTab === "terminal" && canShowTerminal ? (
+            <Suspense fallback={<div className="ws-tools-center-guard"><p className="ws-tools-guard-title">{t("wsTerminalLoading")}</p></div>}>
+              <LazyWorkspaceTerminalPane taskId={taskId} stageRunId={stageRunId} workspaceUrl={workspaceUrl} refreshTick={terminalRefreshTick} />
+            </Suspense>
           ) : (
             <ReviewOverlayExtensionPane tabId={activeTab} context={{ taskId, stageRunId, connectionName: status?.connectionName || connectionName, cwdDisplay: status?.cwdDisplay ?? null, branch: status?.branch ?? null, isWorktree: status?.isWorktree ?? false }} />
           )}
