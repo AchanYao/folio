@@ -360,14 +360,8 @@
   .hz-brand-text, .hz-pending-word { display: none; }
   .triage-alert { padding: 0 5px; gap: 4px; }
   .hz-manage { padding: 0 4px; }
-  .sheet-composer-footer { gap: 4px 6px; padding-top: 4px; }
   .sheet-mobile-meta-row:has(.sheet-mobile-pill-btn + .sheet-mobile-pill-btn, .header-lens-anchor) :is(.sheet-mobile-meta-time, .sheet-mobile-meta-time-sep) { display: none; }
   .sheet-mobile-stage-label { max-width: 68px; }
-  .sheet-route-row { gap: 4px 6px; }
-  .sheet-composer-footer-main { flex: 1 1 min-content; }
-  .sheet-composer-routing { min-width: 0; }
-  .sheet-route-row .sheet-comment-only { min-width: 44px; padding-inline: 0; }
-  .sheet-route-row .sheet-comment-only span { display: none; }
   .board-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .task-list thead { display: none; }
   .task-list,
@@ -417,17 +411,27 @@
   .html-preview-toolbar .seg,
   .html-preview-width { display: none; }
   .html-preview-mobile-fit { display: inline; }
-  .ws-attach-text, .ws-model-full, .ws-ctx-full, .ws-model-slider-ico, .ws-dict-hint, .ws-dict-btn-label, .ws-dict-meter-extra { display: none; }
-  .ws-model-short, .ws-ctx-short { display: inline; }
+  .ws-attach-text, .ws-model-full, .ws-ctx-full, .ws-model-slider-ico, .ws-dict-hint, .ws-dict-btn-label, .ws-dict-meter-extra, .ws-workspace-chip, .sheet-target-full, .sheet-target-lock-reason, .sheet-note-tool-label { display: none; }
+  .ws-model-short, .ws-ctx-short, .sheet-target-short { display: inline; }
   .ws-ctx-inline-slot { display: none; }
   .ws-model-ctx-dot { display: inline-block; }
   .ws-pop-ctx-block { display: grid; }
   .ws-daily-bar { gap: 4px; }
   .ws-daily-left, .ws-daily-right { gap: 4px; }
+  .sheet-target-capsule { padding: 0 7px; gap: 4px; }
+  .sheet-note-tool-btn { min-width: 44px; padding: 0 8px; justify-content: center; }
   .ws-daily-left > .ws-ctrl-anchor:has(.ws-model-capsule),
   .ws-daily-left > .ws-model-readonly { flex: 1 1 0; min-width: 0; max-width: 100%; position: static; }
   .ws-model-popover { left: 0; right: 0; width: auto; min-width: 0; max-width: 100%; }
-  .ws-model-capsule { width: 100%; max-width: 100%; padding: 0 7px; justify-content: space-between; overflow: hidden; }
+  .ws-model-capsule { width: 100%; max-width: 100%; padding: 0 6px; gap: 4px; justify-content: space-between; overflow: hidden; }
+  .ws-daily-bar[data-target="agent"][data-running="true"],
+  .ws-daily-bar[data-target="note"] { flex-wrap: wrap; row-gap: 4px; }
+  .ws-daily-bar[data-target="agent"][data-running="true"] .ws-daily-left,
+  .ws-daily-bar[data-target="note"] .ws-daily-left { flex: 1 1 100%; }
+  .ws-daily-bar[data-target="agent"][data-running="true"] .ws-daily-right,
+  .ws-daily-bar[data-target="note"] .ws-daily-right { flex: 1 1 100%; justify-content: flex-end; }
+  .ws-daily-bar[data-target="note"] .comment-intent-field { flex: 1 1 0; min-width: 72px; }
+  .ws-daily-bar[data-target="note"] .comment-intent-field .ui-select { width: 100%; min-width: 0; max-width: 100%; }
   .ws-ctx-pill { padding: 0 6px; flex: 0 0 auto; }
   .ws-dictation-bar { min-height: 46px; padding: 2px; }
   .ws-dict-center { gap: 6px; padding: 0 4px; }
@@ -436,6 +440,13 @@
   .entry-dir-input { min-width: 0; max-width: none; width: 100%; }
 }
 @media (max-width: 960px), (any-pointer: coarse) {
+  .sheet-note-shortcut { display: none; }
+  .sheet-target-capsule,
+  .ws-workspace-chip,
+  .sheet-note-tool-btn,
+  .sheet-compat-btn,
+  .ws-daily-bar .comment-intent-field .ui-select,
+  .ws-daily-right > .ui-button,
   .ws-attach-btn,
   .ws-model-capsule,
   .ws-ctx-pill,

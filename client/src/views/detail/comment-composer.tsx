@@ -29,6 +29,7 @@ import { useMobileSheetComposer } from "./sheet/mobile-composer-state";
 
 export type MobileSheetComposerProps = {
   activeChat: boolean;
+  connecting?: boolean;
   running: boolean;
   stopping: boolean;
   onStop?: () => void;
@@ -89,7 +90,9 @@ export function CommentComposer({
   submitDisabled = false,
   hideIntent = false,
   hideTools = false,
-  routingSlot,
+  target,
+  targetSlot,
+  compatNoticeSlot,
   noticeSlot,
   topSlot,
   controlBarSlot,
@@ -143,7 +146,9 @@ export function CommentComposer({
   submitDisabled?: boolean;
   hideIntent?: boolean;
   hideTools?: boolean;
-  routingSlot?: ReactNode;
+  target?: "agent" | "note";
+  targetSlot?: ReactNode;
+  compatNoticeSlot?: ReactNode;
   noticeSlot?: ReactNode;
   topSlot?: ReactNode;
   controlBarSlot?: ReactNode;
@@ -157,6 +162,7 @@ export function CommentComposer({
   const [inlineTrayMaxHeight, setInlineTrayMaxHeight] = useState<number | null>(null);
   const mediaCount = pendingUploads.length + selectedAttachmentIds.length + selectedArtifactIds.length;
   const draftCount = mediaCount + selectedRefs.length;
+  const trayAllowed = target !== "agent";
   const mobile = useMobileSheetComposer({
     enabled: compact,
     focusTick,
@@ -170,7 +176,7 @@ export function CommentComposer({
       hasQueueItems: Boolean(mobileSheet?.hasQueueItems),
       hasUnknownItems: Boolean(mobileSheet?.hasUnknownItems),
       hasError: Boolean(mobileSheet?.hasError),
-      hasTrayOpen: tray !== null,
+      hasTrayOpen: trayAllowed && tray !== null,
       hasPopoverOpen: Boolean(mobileSheet?.hasPopoverOpen),
       hasStagedSwitch: false,
       dragging,
@@ -182,14 +188,18 @@ export function CommentComposer({
     mobile.collapse();
   }
   const collapsedPlaceholder = mobileSheet?.activeChat
-    ? (mobileSheet.running ? t("sheetMobileChatRunningPlaceholder") : t("sheetMobileChatPlaceholder"))
-    : t("sheetMobileCommentPlaceholder");
+    ? (mobileSheet.connecting
+        ? t("sheetChatConnectingPlaceholder")
+        : mobileSheet.running
+          ? t("sheetMobileChatRunningPlaceholder")
+          : t("sheetMobileChatPlaceholder"))
+    : (target === "note" ? t("sheetMobileNotePlaceholder") : t("sheetMobileCommentPlaceholder"));
   const effectivePlaceholder = mobile.collapsed ? collapsedPlaceholder : placeholder;
-  const mobileSendDisabled = pending || submitDisabled || (body.trim().length === 0 && draftCount === 0);
+  const mobileSendDisabled = pending || submitDisabled || (body.trim().length === 0 && (target === "agent" || draftCount === 0));
 
   useLayoutEffect(() => {
     const dock = formRef.current;
-    if (!docked || !tray || !dock || mobile.collapsed) {
+    if (!docked || !tray || !dock || mobile.collapsed || !trayAllowed) {
       setFloatingTray((prev) => (prev === null ? prev : null));
       setInlineTrayMaxHeight((prev) => (prev === null ? prev : null));
       return;
@@ -259,7 +269,7 @@ export function CommentComposer({
       vv?.removeEventListener("resize", updateTrayBounds);
       vv?.removeEventListener("scroll", updateTrayBounds);
     };
-  }, [docked, tray, formRef, draftCount, mobile.collapsed]);
+  }, [docked, tray, formRef, draftCount, mobile.collapsed, trayAllowed]);
 
   const trayNode = tray === "media" ? (
     <ComposerMediaTray
@@ -286,7 +296,7 @@ export function CommentComposer({
     />
   ) : null;
 
-  const renderedTray = trayNode && !mobile.collapsed
+  const renderedTray = trayAllowed && trayNode && !mobile.collapsed
     ? floatingTray
       ? createPortal(
           <fieldset className="comment-composer-tray-portal" disabled={pending} data-floating-tray="true" style={floatingTray.style}>
@@ -300,6 +310,20 @@ export function CommentComposer({
           </div>
         )
     : null;
+  const isomorphicBar = Boolean(compact || targetSlot);
+  const compactIntentControl = (
+    <label className="comment-intent-field">
+      <span className="visually-hidden">{t("commentIntent")}</span>
+      <Select
+        size="sm"
+        aria-label={t("commentIntent")}
+        value={intent}
+        onChange={(event) => onIntentChange(event.target.value as CommentKind)}
+      >
+        {COMMENT_KINDS.map((kind) => <option key={kind} value={kind}>{kindLabel(t, kind)}</option>)}
+      </Select>
+    </label>
+  );
   const intentControl = (
     <label className="comment-intent-field">
       <span className={docked ? "visually-hidden" : "tiny"}>{t("commentIntent")}</span>
@@ -312,6 +336,51 @@ export function CommentComposer({
         {COMMENT_KINDS.map((kind) => <option key={kind} value={kind}>{kindLabel(t, kind)}</option>)}
       </Select>
     </label>
+  );
+
+  const noteDailyBarNode = (
+    <div className="ws-daily-bar" data-target={target ?? "note"} role="toolbar" aria-label={t("sheetComposerToolbarLabel")}>
+      <div className="ws-daily-left">
+        {targetSlot}
+        {hideIntent ? null : compactIntentControl}
+        {hideTools ? null : (
+          <>
+            <button
+              type="button"
+              className="sheet-note-tool-btn"
+              aria-expanded={tray === "media"}
+              title={t("commentAttachMediaTitle")}
+              onClick={() => onSetTray((current) => (current === "media" ? null : "media"))}
+            >
+              <Paperclip size={14} aria-hidden="true" />
+              <span className="sheet-note-tool-label">{t("commentAttachMedia")}</span>
+              {mediaCount > 0 ? <span className="ws-attach-count tabular-nums">{mediaCount}</span> : null}
+            </button>
+            <button
+              type="button"
+              className="sheet-note-tool-btn"
+              aria-expanded={tray === "refs"}
+              title={t("commentAddRefTitle")}
+              onClick={() => onSetTray((current) => (current === "refs" ? null : "refs"))}
+            >
+              <Link2 size={14} aria-hidden="true" />
+              <span className="sheet-note-tool-label">{t("commentAddRef")}</span>
+              {selectedRefs.length > 0 ? <span className="ws-attach-count tabular-nums">{selectedRefs.length}</span> : null}
+            </button>
+          </>
+        )}
+      </div>
+      <div className="ws-daily-right">
+        {hideTools ? null : (
+          <span className="tiny sheet-note-shortcut">
+            {eligible.length > 0 ? t("commentShortcutCompact") : t("commentShortcutCompactNoStage")}
+          </span>
+        )}
+        <Button type="submit" size="sm" disabled={pending || submitDisabled}>
+          {submitLabel ?? t("postComment")}
+        </Button>
+      </div>
+    </div>
   );
 
   const actionsNode = (
@@ -377,6 +446,7 @@ export function CommentComposer({
       className={dragging ? "form-grid comment-composer dragging" : "form-grid comment-composer"}
       data-docked={docked ? "true" : undefined}
       data-sheet-compact={compact ? "true" : undefined}
+      data-target={target}
       data-mobile-collapsed={mobile.collapsed ? "true" : undefined}
       data-mobile-expanded={mobile.active && mobile.expanded ? "true" : undefined}
       onSubmit={onSubmit}
@@ -405,13 +475,14 @@ export function CommentComposer({
             <span className="comment-follow-deleted">{t("commentFollowDeleted")}</span>
           )}
           <div className="comment-follow-banner-controls">
-            {hideIntent ? null : intentControl}
+            {hideIntent || isomorphicBar ? null : intentControl}
             <Button type="button" size="sm" variant="ghost" onClick={onCancelFollow}>
               {t("commentCancelFollow")}
             </Button>
           </div>
         </div>
-      ) : hideIntent || compact ? null : intentControl}
+      ) : hideIntent || isomorphicBar ? null : intentControl}
+      {compatNoticeSlot}
       {mobile.active ? (
         <div className="sheet-composer-input-row">
           {mobile.collapsed ? (
@@ -473,38 +544,22 @@ export function CommentComposer({
         </div>
       ) : stageFieldNode}
       {dragging ? <p className="tiny comment-drop-hint">{t("commentDropActive")}</p> : null}
-      <ComposerDraftBar
-        pendingUploads={pendingUploads}
-        selectedAttachmentIds={selectedAttachmentIds}
-        selectedArtifactIds={selectedArtifactIds}
-        selectedRefs={selectedRefs}
-        attachmentsById={attachmentsById}
-        artifactsById={artifactsById}
-        onRemovePending={onRemovePending}
-        onRemoveAttachment={onToggleAttachment}
-        onRemoveArtifact={onToggleArtifact}
-        onRemoveRef={(kind, id) => onToggleRef({ kind, id, label: "" })}
-      />
-      {renderedTray}
-      {controlBarSlot ? (
-        <>
-          {routingSlot ? <div className="sheet-composer-routing">{routingSlot}</div> : null}
-          {controlBarSlot}
-        </>
-      ) : compact ? (
-        <div className="sheet-composer-footer">
-          <div className="sheet-composer-footer-main">
-            {followTarget || hideIntent ? null : intentControl}
-            {routingSlot ? <div className="sheet-composer-routing">{routingSlot}</div> : null}
-          </div>
-          {actionsNode}
-        </div>
-      ) : (
-        <>
-          {routingSlot ? <div className="sheet-composer-routing">{routingSlot}</div> : null}
-          {actionsNode}
-        </>
+      {target === "agent" ? null : (
+        <ComposerDraftBar
+          pendingUploads={pendingUploads}
+          selectedAttachmentIds={selectedAttachmentIds}
+          selectedArtifactIds={selectedArtifactIds}
+          selectedRefs={selectedRefs}
+          attachmentsById={attachmentsById}
+          artifactsById={artifactsById}
+          onRemovePending={onRemovePending}
+          onRemoveAttachment={onToggleAttachment}
+          onRemoveArtifact={onToggleArtifact}
+          onRemoveRef={(kind, id) => onToggleRef({ kind, id, label: "" })}
+        />
       )}
+      {renderedTray}
+      {controlBarSlot ?? (isomorphicBar ? noteDailyBarNode : actionsNode)}
     </form>
   );
 }

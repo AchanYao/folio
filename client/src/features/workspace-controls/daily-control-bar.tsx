@@ -12,6 +12,7 @@ import { ModelConfigPopover, type ModelConfigState } from "./model-config-popove
 export function DailyControlBar({
   connectionId,
   running = false,
+  connecting = false,
   disabled = false,
   submitDisabled = false,
   readOnlyConfig = false,
@@ -32,11 +33,17 @@ export function DailyControlBar({
   stopping = false,
   onSubmitClick,
   submitLabel,
+  leadingSlot,
+  workspaceChip,
+  workspaceLabel,
+  onOpenWorkspace,
+  dataTarget,
   extraLeft,
   dictation,
 }: {
   connectionId: string | null;
   running?: boolean;
+  connecting?: boolean;
   disabled?: boolean;
   submitDisabled?: boolean;
   readOnlyConfig?: boolean;
@@ -57,6 +64,11 @@ export function DailyControlBar({
   stopping?: boolean;
   onSubmitClick?: () => void;
   submitLabel?: string;
+  leadingSlot?: ReactNode;
+  workspaceChip?: ReactNode;
+  workspaceLabel?: string | null;
+  onOpenWorkspace?: () => void;
+  dataTarget?: "agent" | "note";
   extraLeft?: ReactNode;
   dictation?: DictationController | null;
 }) {
@@ -99,8 +111,34 @@ export function DailyControlBar({
   }
 
   return (
-    <div className="ws-daily-bar" role="toolbar" aria-label={t("ctrlModelConfigTitle")}>
+    <div
+      className="ws-daily-bar"
+      data-target={dataTarget}
+      data-running={running && !connecting ? "true" : undefined}
+      role="toolbar"
+      aria-label={t("ctrlModelConfigTitle")}
+    >
       <div className="ws-daily-left">
+        {leadingSlot}
+        <ModelConfigPopover
+          connectionId={connectionId}
+          readOnly={readOnlyConfig}
+          disabled={disabled}
+          current={modelConfig}
+          providers={providers}
+          profiles={profiles}
+          providerSwitchingSupported={providerSwitchingSupported}
+          stagedProviderSwitch={stagedProviderSwitch}
+          usage={usage}
+          workspaceLabel={workspaceLabel}
+          onOpenWorkspace={onOpenWorkspace}
+          onApplyInPlace={onApplyConfig}
+          onStageProviderSwitch={onStageProviderSwitch}
+        />
+        {workspaceChip}
+        <div className="ws-ctx-inline-slot">
+          <CtxIndicator usage={usage} />
+        </div>
         {uploadSupported && onPickFiles ? (
           <>
             <input
@@ -128,28 +166,12 @@ export function DailyControlBar({
             </button>
           </>
         ) : null}
-        <ModelConfigPopover
-          connectionId={connectionId}
-          readOnly={readOnlyConfig}
-          disabled={disabled}
-          current={modelConfig}
-          providers={providers}
-          profiles={profiles}
-          providerSwitchingSupported={providerSwitchingSupported}
-          stagedProviderSwitch={stagedProviderSwitch}
-          usage={usage}
-          onApplyInPlace={onApplyConfig}
-          onStageProviderSwitch={onStageProviderSwitch}
-        />
-        <div className="ws-ctx-inline-slot">
-          <CtxIndicator usage={usage} />
-        </div>
         {extraLeft}
       </div>
 
       <div className="ws-daily-right">
         {dictation ? <DictationMicButton controller={dictation} disabled={disabled} /> : null}
-        {running ? (
+        {running && !connecting ? (
           <>
             {onStop ? (
               <button
@@ -219,10 +241,10 @@ export function DailyControlBar({
           <Button
             type={onSubmitClick ? "button" : "submit"}
             size="sm"
-            disabled={disabled || submitDisabled}
+            disabled={disabled || submitDisabled || connecting}
             onClick={onSubmitClick}
           >
-            {submitLabel ?? t("sheetSendChat")}
+            {connecting ? t("sheetSendConnecting") : (submitLabel ?? t("sheetSendChat"))}
           </Button>
         )}
       </div>

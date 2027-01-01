@@ -163,8 +163,9 @@ it("enforces narrow horizon compaction, in-flow 3-row paper layout, fold body st
   for (const selector of [
     ".stage-fold-btn",
     ".active-stage-banner .ui-button",
-    ".sheet-route-row .ui-button",
-    ".sheet-route-toggle",
+    ".sheet-target-capsule",
+    ".sheet-compat-btn",
+    ".sheet-note-tool-btn",
     ".sheet-fold-earlier .ui-button",
     ".sheet-earlier-row .ui-button",
     ".sheet-chat-local-actions .ui-button",
@@ -172,6 +173,8 @@ it("enforces narrow horizon compaction, in-flow 3-row paper layout, fold body st
   ]) {
     expect(detail, selector).toContain(selector);
   }
+  expect(detail).not.toContain(".sheet-route-toggle");
+  expect(detail).not.toContain(".sheet-composer-routing");
   const coarseBlock = detail.match(/@media \(max-width: 960px\), \(any-pointer: coarse\)\s*\{[\s\S]*?\.stage-fold-btn[\s\S]*?\}\s*\}/)?.[0] ?? "";
   expect(coarseBlock).toContain("min-height: 44px");
   expect(dialogs).toMatch(/@media \(max-width: 960px\), \(any-pointer: coarse\)\s*\{\s*\.appearance-trigger\.ui-button\s*\{[^}]*min-height:\s*44px/);

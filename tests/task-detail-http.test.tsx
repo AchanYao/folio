@@ -652,7 +652,7 @@ it("posts inline mention offsets and renders the saved mention range", async () 
   await click(() => document.querySelector<HTMLButtonElement>(`[role="option"][data-stage-id="${stageId}"]`));
   expect(field.value).toBe(body);
 
-  await click(() => button("发送评论"));
+  await click(() => button("发送备忘"));
   await until(() => expect(requests).toContainEqual({
     method: "POST", pathname: `/api/tasks/${id}/comments`, status: 201,
     body: {
@@ -670,7 +670,7 @@ it("hides the composer and comment actions after close while keeping the history
   const original = "立项记录 · Original scoping note";
   await openBoardTask(tasks.unreachable);
   await act(async () => setTextarea(document.querySelector<HTMLTextAreaElement>("form.comment-composer textarea")!, original));
-  await click(() => button("发送评论"));
+  await click(() => button("发送备忘"));
   await until(() => expect(document.querySelector(".activity")?.textContent).toContain(original));
   expect(requests).toContainEqual({
     method: "POST", pathname: commentsPath, status: 201,
@@ -691,7 +691,7 @@ it("hides the composer and comment actions after close while keeping the history
   expect.soft(document.querySelector(".comment-composer")).toBeNull();
   expect.soft(document.querySelector(".activity textarea")).toBeNull();
   expect.soft(document.querySelector("fieldset.activity-panel")?.getAttribute("data-read-only")).toBe("true");
-  expect.soft(button("发送评论")).toBeUndefined();
+  expect.soft(button("发送备忘")).toBeUndefined();
 
   await expect.soft(api.request(commentsPath, { method: "POST", body: JSON.stringify({ body: "补记 · Follow-up after closure" }) }))
     .rejects.toMatchObject({ status: 409, code: "task_closed" });

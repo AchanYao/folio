@@ -403,6 +403,7 @@ export function TaskDetail({
               externalFocusTick={commentFocusTick} externalJumpComment={jumpComment}
               onOpenLightbox={setLightbox} onOpenHtmlPreview={setHtmlPreviewId} onNavigateEntity={navigateEntity}
               onDirtyChange={setActivityDirty} onChanged={onChanged} connections={connections} onOpenWorkspace={onOpenWorkspace}
+              onOpenWorkspaceTools={workspaceTools.canOpen ? () => workspaceTools.openOverlay("files") : undefined}
               unified={sheetChat} composerPortal composerContainer={composerHost}
               onSendToSideChat={handleSendToSideChat} onOpenWorkspaceFile={workspaceTools.openFileLink}
               externalInsertDraft={sideChat.activeMainInsert} onExternalInsertConsumed={sideChat.handleMainInsertConsumed}

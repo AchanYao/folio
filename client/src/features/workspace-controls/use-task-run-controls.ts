@@ -8,6 +8,7 @@ import type {
   RewindModeDto,
   SubagentItemDto,
   UploadedAttachmentReceiptDto,
+  WorkspaceSummaryDto,
 } from "@shared/dto/workspace-controls";
 import { notify } from "@/components/ui/feedback";
 import { ApiError } from "@/lib/api";
@@ -71,6 +72,7 @@ export function useTaskRunControls({
   const agentId = isPaseoRun ? activeRun!.agentId! : null;
 
   const [fetchedAgent, setFetchedAgent] = useState<NormalizedAgent | null>(null);
+  const [workspace, setWorkspace] = useState<WorkspaceSummaryDto | null>(null);
   const [hostFeatures, setHostFeatures] = useState<HostControlFeaturesDto | null>(null);
   const [queueItems, setQueueItems] = useState<AgentQueueItemDto[]>([]);
   const [commands, setCommands] = useState<AgentCommandDto[]>([]);
@@ -103,6 +105,7 @@ export function useTaskRunControls({
         .then((res) => {
           if (refreshSeqRef.current !== seq) return;
           setHostFeatures(res.hostFeatures ?? null);
+          setWorkspace(res.workspace ?? null);
           setFetchedAgent(res.agents.find((a) => a.id === agentId) ?? null);
         })
         .catch(() => {});
@@ -128,6 +131,7 @@ export function useTaskRunControls({
   useEffect(() => {
     setAttachments([]);
     setFetchedAgent(null);
+    setWorkspace(null);
     setHostFeatures(null);
     setQueueItems([]);
     setCommands([]);
@@ -268,6 +272,7 @@ export function useTaskRunControls({
     active: isPaseoRun,
     connectionId,
     workspaceId: activeRun?.workspaceId ?? null,
+    workspace,
     hostFeatures: effectiveHostFeatures,
     isRunning,
     usage,

@@ -34,6 +34,8 @@ export function ModelConfigPopover({
   providerSwitchingSupported = false,
   stagedProviderSwitch = null,
   usage,
+  workspaceLabel = null,
+  onOpenWorkspace,
   onApplyInPlace,
   onStageProviderSwitch,
 }: {
@@ -46,6 +48,8 @@ export function ModelConfigPopover({
   providerSwitchingSupported?: boolean;
   stagedProviderSwitch?: ProviderSwitchInputDto | null;
   usage?: AgentUsageDto | null;
+  workspaceLabel?: string | null;
+  onOpenWorkspace?: () => void;
   onApplyInPlace?: (next: ModelConfigState) => Promise<void>;
   onStageProviderSwitch?: (next: ProviderSwitchInputDto | null) => void;
 }) {
@@ -273,6 +277,21 @@ export function ModelConfigPopover({
             <p className="meta">
               {t("voiceReadOnlyModelDetail", effectiveEffort || t("ctrlEffortDefault"), effectiveMode || t("ctrlEffortDefault"))}
             </p>
+            {workspaceLabel ? (
+              <div className="ws-pop-ws-row">
+                <span className="meta">{t("sheetWorkspacePopoverLabel", workspaceLabel)}</span>
+                {onOpenWorkspace ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => { setOpen(false); onOpenWorkspace(); }}
+                  >
+                    {t("sheetWorkspaceOpenAction")}
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
             <p className="meta">{t("ctrlModelConfigReadOnly")}</p>
           </div>
         ) : null}

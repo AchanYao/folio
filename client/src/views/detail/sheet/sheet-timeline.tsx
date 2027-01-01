@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Check, Loader2, MessageSquare } from "lucide-react";
+import { Check, Loader2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { formatWhen } from "@/lib/format";
@@ -82,7 +82,7 @@ export function ActiveStageBanner({
         <span>{t("sheetStreamWebhook")}</span>
       </span>
     );
-  } else if (!controller.chatRoute || controller.streamStatus === "unavailable") {
+  } else if ((!controller.chatRoute && !controller.chatConnecting) || controller.streamStatus === "unavailable") {
     const reasonKey = controller.streamStatus === "unavailable"
       ? UNAVAILABLE_KEYS[controller.streamUnavailableReason ?? ""] ?? "sheetUnavailableRequest"
       : controller.streamStatus === "idle" ? "sheetStreamBindingPending" : "sheetStreamConnecting";
@@ -93,12 +93,13 @@ export function ActiveStageBanner({
       </span>
     );
   } else {
-    const label = controller.streamStatus === "live" ? t("sheetStreamConnected")
-      : controller.streamStatus === "reconnecting" ? t("sheetStreamReconnecting")
-        : controller.streamStatus === "connecting" ? t("sheetStreamConnecting") : t("sheetStreamIdle");
+    const effectiveStatus = controller.chatConnecting ? "connecting" : controller.streamStatus;
+    const label = effectiveStatus === "live" ? t("sheetStreamConnected")
+      : effectiveStatus === "reconnecting" ? t("sheetStreamReconnecting")
+        : effectiveStatus === "connecting" ? t("sheetStreamConnecting") : t("sheetStreamIdle");
     body = (
       <span className="sheet-stream-health">
-        <StreamDot status={controller.streamStatus} />
+        <StreamDot status={effectiveStatus} />
         <span>{label}</span>
       </span>
     );
@@ -328,54 +329,6 @@ export function SheetUnknownNotice({ controller }: { controller: SheetTimelineCo
           );
         })}
       </ul>
-    </div>
-  );
-}
-
-export function SheetRoutingControls({
-  controller,
-  recordCrossStage,
-  commentOnly = false,
-  followActive = false,
-  onRecordCrossStageChange,
-  onCommentOnlyChange,
-}: {
-  controller: SheetTimelineController;
-  recordCrossStage: boolean;
-  commentOnly?: boolean;
-  followActive?: boolean;
-  onRecordCrossStageChange: (value: boolean) => void;
-  onCommentOnlyChange?: (value: boolean) => void;
-}) {
-  const t = useTranslator();
-  if (!controller.chatRoute || followActive) {
-    return (
-      <div className="sheet-route-row">
-        <span className="tiny sheet-route-label">{t(followActive ? "sheetRouteLabelFollow" : "sheetRouteLabelComment")}</span>
-      </div>
-    );
-  }
-  return (
-    <div className="sheet-route-row">
-      {onCommentOnlyChange ? (
-        <Button type="button" size="sm" variant="ghost" className="sheet-comment-only" aria-pressed={commentOnly} aria-label={t("sheetUseComment")} title={t("sheetUseComment")} onClick={() => onCommentOnlyChange(!commentOnly)}>
-          <MessageSquare size={16} aria-hidden="true" /><span>{t("sheetUseComment")}</span>
-        </Button>
-      ) : null}
-      {!commentOnly ? <>
-      <label className="sheet-route-toggle">
-        <input
-          type="checkbox"
-          checked={recordCrossStage}
-          aria-label={t("sheetRecordCrossStage")}
-          onChange={(event) => onRecordCrossStageChange(event.target.checked)}
-        />
-        <span title={t("sheetRecordCrossStage")}>{t("sheetRecordConclusion")}</span>
-      </label>
-      <span className="tiny sheet-route-label">
-        {recordCrossStage ? t("sheetRouteLabelBoth") : t("sheetRouteLabelChat")}
-      </span>
-      </> : <span className="tiny sheet-route-label">{t("sheetRouteLabelComment")}</span>}
     </div>
   );
 }

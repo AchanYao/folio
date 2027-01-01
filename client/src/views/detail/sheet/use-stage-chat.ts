@@ -690,6 +690,7 @@ export function useStageChat({
   const controller = {
     interactive,
     chatRoute: Boolean(canSend && !fatal && (available === true || established)),
+    chatConnecting: Boolean(canSend && !fatal && !established && available === null && !activeRun?.paseoUnreachableAt),
     streamStatus,
     streamUnavailableReason: unavailableReason,
     activeRunId,

@@ -16,6 +16,7 @@ export type SheetRun = {
   finishedAt?: string | null;
   externalSession?: boolean;
   autoRejectParked?: StageRunDto["autoRejectParked"];
+  paseoUnreachableAt?: StageRunDto["paseoUnreachableAt"];
   attempt?: number;
   driverType?: StageRunDto["driverType"];
   capabilities?: Pick<NonNullable<StageRunDto["capabilities"]>, "interactiveChat">;

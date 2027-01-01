@@ -536,7 +536,7 @@ it("shows the @ stage menu and submits a mention from the inbox detail overlay",
   await act(async () => options[0]?.click());
   expect(textarea!.value).toBe("@#1 开发");
   const submit = [...document.querySelectorAll<HTMLButtonElement>(".inbox-embed button")]
-    .find((button) => button.textContent?.includes("发送评论"));
+    .find((button) => button.textContent?.includes("发送备忘"));
   expect(submit).not.toBeUndefined();
   await act(async () => submit?.click());
   const fetchMock = globalThis.fetch as ReturnType<typeof vi.fn>;

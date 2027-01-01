@@ -169,32 +169,22 @@ it("shows a skipped checked receipt honestly and displays read-only reconciliati
   expect(unknownCard.textContent).toContain("已在对话历史中找到");
 });
 
-it("preserves explicit ordinary comment and mention routing on an interactive stage", async () => {
+it("preserves explicit task note and mention routing on an interactive stage via target capsule", async () => {
   const controller = makeController();
   const rendered = await render(controller, { commentStageIds: ["stg_a"] });
-  await clickButton("仅写入 Folio 评论");
+  const capsule = host.querySelector<HTMLButtonElement>(".sheet-target-capsule")!;
+  expect(capsule.dataset.target).toBe("agent");
+  await act(async () => capsule.click());
+  expect(capsule.dataset.target).toBe("note");
   await setText("Note for @");
   const stage = [...host.querySelectorAll<HTMLButtonElement>(".comment-stage-options button")].find((item) => item.textContent?.includes("Build"));
   expect(stage).toBeDefined();
   await act(async () => stage!.click());
-  await clickButton("发送评论");
+  await clickButton("发送备忘");
   const payload = JSON.parse(String(rendered.api.mock.calls.at(-1)?.[1]?.body)) as Record<string, unknown>;
   expect(payload.notifyStageIds).toEqual(["stg_a"]);
   expect(payload.stageChat).toBeUndefined();
   expect(controller.sendChat).not.toHaveBeenCalled();
-});
-
-it.each(["request lost", "body lost"])("records the checked POST's original intent when %s", async (loss) => {
-  const record = vi.fn();
-  const rendered = await render(makeController({ recordUnknownSubmission: record }));
-  if (loss === "request lost") rendered.api.mockRejectedValueOnce(new TypeError("Failed to fetch"));
-  else rendered.api.mockResolvedValueOnce(new Response("{", { status: 201 }));
-  await setText("Keep the original checked intent");
-  await act(async () => checkbox()!.click());
-  await clickButton("发送评论");
-  const payload = JSON.parse(String(rendered.api.mock.calls.at(-1)?.[1]?.body)) as Record<string, unknown>;
-  expect(record).toHaveBeenCalledExactlyOnceWith({ submissionId: payload.submissionId, text: payload.body, runId: "run_a" });
-  expect(textarea().value).toBe("");
 });
 
 it("keeps exactly one checked representation in the native historical fold when it is expanded", async () => {
@@ -241,10 +231,13 @@ describe("layer 2 sheet timeline UI", () => {
     });
     expect(host.textContent).toContain("Webhook 回调驱动");
     expect(checkbox()).toBeNull();
-    expect(host.textContent).toContain("路由：仅 Folio 任务评论");
-    expect(button("发送评论")).toBeTruthy();
+    const capsule = host.querySelector<HTMLButtonElement>(".sheet-target-capsule")!;
+    expect(capsule.dataset.locked).toBe("true");
+    expect(capsule.getAttribute("aria-disabled")).toBe("true");
+    expect(host.querySelector(".sheet-target-lock-reason")?.textContent).toBe("Webhook 阶段");
+    expect(button("发送备忘")).toBeTruthy();
     expect(button("发送")).toBeUndefined();
-    expect(textarea().placeholder).toBe("写入跨阶段任务评论（可 @阶段 提醒）…");
+    expect(textarea().placeholder).toBe("记一条任务备忘（可 @阶段 提醒）…");
     await setText("webhook note");
     await submitForm();
     await vi.waitFor(() => expect(fetch).toHaveBeenCalled(), { timeout: 2000, interval: 5 });
@@ -255,16 +248,17 @@ describe("layer 2 sheet timeline UI", () => {
     expect(body.stageChat).toBeUndefined();
   });
 
-  it("defaults to direct chat and switches one composer into double-write when the cross-stage box is checked", async () => {
+  it("defaults to direct chat without checkboxes and toggles cleanly into task note mode without double-write", async () => {
     const sendChat = vi.fn<SheetTimelineController["sendChat"]>(async () => ({ kind: "accepted" }));
     const controller = makeController({ sendChat });
     const { api: fetch, onChanged } = await render(controller);
-    expect(checkbox()).toBeTruthy();
-    expect(host.textContent).toContain("路由：仅 Paseo 实时对话");
+    expect(checkbox()).toBeNull();
+    expect(host.querySelector(".sheet-composer-routing")).toBeNull();
+    const capsule = () => host.querySelector<HTMLButtonElement>(".sheet-target-capsule")!;
+    expect(capsule().dataset.target).toBe("agent");
     expect(button("发送")).toBeTruthy();
-    expect(button("发送评论")).toBeUndefined();
+    expect(button("发送备忘")).toBeUndefined();
     expect(host.querySelector(".comment-composer select")).toBeNull();
-    expect(textarea().placeholder).toBe("直发当前运行中代理（默认仅写入实时对话，不重复生成评论）…");
 
     await setText("  hello from sheet  ");
     await submitForm();
@@ -278,31 +272,35 @@ describe("layer 2 sheet timeline UI", () => {
     await vi.waitFor(() => expect(host.textContent).toContain("当前运行已切换。"), { timeout: 2000, interval: 5 });
     expect(textarea().value).toBe("keep draft");
 
-    await act(async () => checkbox()!.click());
-    expect(host.textContent).toContain("路由：实时对话 + Folio 评论（同一条，不重复）");
-    expect(button("发送评论")).toBeTruthy();
-    await setText("cross stage conclusion");
+    await act(async () => capsule().click());
+    expect(capsule().dataset.target).toBe("note");
+    expect(textarea().value).toBe("keep draft");
+    expect(button("发送备忘")).toBeTruthy();
+    await setText("task note record");
     await submitForm();
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1), { timeout: 2000, interval: 5 });
     const [url, init] = fetch.mock.calls[0]!;
     expect(url).toBe("/api/tasks/tsk_1/comments");
     const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
-    expect(body).toMatchObject({ body: "cross stage conclusion", stageChat: { expectedRunId: "run_a", mode: "work_turn" }, submissionId: expect.any(String) });
+    expect(body).toMatchObject({ body: "task note record", submissionId: expect.any(String) });
+    expect(body.stageChat).toBeUndefined();
     expect(body.notifyStageIds).toBeUndefined();
     expect(body.mentions).toBeUndefined();
     await vi.waitFor(() => expect(onChanged).toHaveBeenCalled(), { timeout: 2000, interval: 5 });
   });
 
-  it("routes follow-up replies from a comment card as plain Folio comments without stageChat", async () => {
+  it("routes follow-up replies from a comment card as plain Folio notes without stageChat", async () => {
     const sendChat = vi.fn<SheetTimelineController["sendChat"]>(async () => ({ kind: "accepted" }));
     const controller = makeController({ sendChat });
     const { api: fetch, host: view } = await render(controller, { comments: [makeComment("cmt_plain")] });
     const ask = [...view.querySelectorAll<HTMLButtonElement>(".activity-entry button")].find((node) => node.textContent?.trim() === "提问");
     expect(ask).toBeTruthy();
     await act(async () => ask!.click());
-    expect(view.textContent).toContain("路由：仅 Folio 任务评论（跟帖回复不写入实时对话）");
-    expect(view.querySelector(".sheet-route-toggle")).toBeNull();
-    expect(button("发送评论")).toBeTruthy();
+    const capsule = view.querySelector<HTMLButtonElement>(".sheet-target-capsule")!;
+    expect(capsule.dataset.locked).toBe("true");
+    expect(view.querySelector(".sheet-target-lock-reason")?.textContent).toBe("跟帖回复");
+    expect(view.querySelector('input[type="checkbox"]')).toBeNull();
+    expect(button("发送备忘")).toBeTruthy();
     expect(button("发送")).toBeUndefined();
     await setText("follow up question");
     await submitForm();
@@ -497,7 +495,8 @@ describe("layer 2 sheet timeline UI", () => {
     await vi.waitFor(() => expect(container.textContent ?? "").toContain("Live opening line"), { timeout: 2000, interval: 10 });
     expect(container.querySelector(".detail.sheet-paper")?.getAttribute("data-sheet-lens")).toBe("chat");
     expect(container.querySelector(".task-detail-tabs")).toBeNull();
-    expect(container.querySelector('input[type="checkbox"]')).not.toBeNull();
+    expect(container.querySelector('input[type="checkbox"]')).toBeNull();
+    expect(container.querySelector(".ws-daily-bar .sheet-target-capsule")?.getAttribute("data-target")).toBe("agent");
     expect([...container.querySelectorAll("button")].find((node) => node.textContent?.trim() === "排队")).toBeTruthy();
     expect(container.querySelector('button[aria-label="停止运行"]')).not.toBeNull();
     expect(requests.some((url) => url === "/api/tasks/tsk_1/runs/run_1/timeline?direction=tail&limit=32&wholeTurns=true")).toBe(true);
@@ -591,12 +590,16 @@ describe("layer 2 sheet timeline UI", () => {
         field.dispatchEvent(new Event("input", { bubbles: true }));
       });
       expect(field.value).toBe("Draft preserved");
-      const toggle = dock.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
-      await act(async () => toggle.click());
-      expect(toggle.checked).toBe(true);
+      expect(dock.querySelector('input[type="checkbox"]')).toBeNull();
+      const capsule = () => dock.querySelector<HTMLButtonElement>(".ws-daily-bar .sheet-target-capsule")!;
+      expect(capsule().dataset.target).toBe("agent");
+      await act(async () => capsule().click());
+      expect(capsule().dataset.target).toBe("note");
+      expect(field.value).toBe("Draft preserved");
       const ask = [...host.querySelectorAll<HTMLButtonElement>(".activity-entry button")].find((node) => node.textContent?.trim() === "提问")!;
       await act(async () => ask.click());
       expect(dock.querySelector(".comment-follow-banner")).not.toBeNull();
+      expect(capsule().dataset.locked).toBe("true");
       expect(dock.textContent).toContain("Draft preserved");
     } finally {
       dock.remove();

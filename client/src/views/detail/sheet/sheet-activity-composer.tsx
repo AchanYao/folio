@@ -18,9 +18,18 @@ import type { useTaskRunControls } from "@/features/workspace-controls/use-task-
 import type { useComposerDictation } from "@/features/voice/use-voice-dictation";
 import { useTranslator } from "@/lib/language";
 import type { DisplayText } from "@/lib/messages";
+import { useMinWidth } from "@/lib/use-min-width";
 import { CommentComposer } from "../comment-composer";
 import type { ComposerTray, PendingUploadDraft } from "../comment-composer-extras";
-import { SheetRoutingControls, SheetUnknownNotice } from "./sheet-timeline";
+import type { ComposerTarget, ComposerTargetResolution } from "./composer-target";
+import {
+  ComposerCompatNotice,
+  ComposerTargetCapsule,
+  ComposerWorkspaceChip,
+  workspaceChipLabel,
+} from "./composer-target-capsule";
+import { MOBILE_SHEET_MAX_WIDTH } from "./mobile-composer-state";
+import { SheetUnknownNotice } from "./sheet-timeline";
 import type { SheetTimelineController } from "./sheet-types";
 
 type CommentStage = Pick<TaskStageDto, "id" | "kind" | "name" | "position"> & { status?: TaskStageDto["status"] };
@@ -43,12 +52,11 @@ export function SheetActivityComposer({
   eligible,
   focusTick,
   unified,
-  chatOnly,
-  doubleWrite,
+  targetResolution,
   unknownLocked,
-  recordCrossStage,
-  commentOnly,
   followActive,
+  draftExtrasCount,
+  activeAgentId,
   error,
   runControls,
   slashMention,
@@ -66,8 +74,10 @@ export function SheetActivityComposer({
   runs,
   attachmentsById,
   artifactsById,
-  onRecordCrossStageChange,
-  onCommentOnlyChange,
+  onToggleTarget,
+  onSwitchTarget,
+  onOpenWorkspace,
+  onOpenWorkspaceTools,
   onSubmit,
   onDragOver,
   onDragLeave,
@@ -100,12 +110,11 @@ export function SheetActivityComposer({
   eligible: CommentStage[];
   focusTick: number;
   unified: SheetTimelineController | null;
-  chatOnly: boolean;
-  doubleWrite: boolean;
+  targetResolution: ComposerTargetResolution;
   unknownLocked: boolean;
-  recordCrossStage: boolean;
-  commentOnly: boolean;
   followActive: boolean;
+  draftExtrasCount: number;
+  activeAgentId: string | null;
   error: DisplayText | null;
   runControls: ReturnType<typeof useTaskRunControls>;
   slashMention: ReturnType<typeof useSlashMention>;
@@ -123,8 +132,10 @@ export function SheetActivityComposer({
   runs: CommentRun[];
   attachmentsById: Map<string, AttachmentDto>;
   artifactsById: Map<string, ArtifactDto>;
-  onRecordCrossStageChange: (next: boolean) => void;
-  onCommentOnlyChange: (next: boolean) => void;
+  onToggleTarget: () => void;
+  onSwitchTarget: (next: ComposerTarget) => void;
+  onOpenWorkspace?: (connectionId: string, workspaceId: string, agentId?: string | null) => void;
+  onOpenWorkspaceTools?: () => void;
   onSubmit: (event: FormEvent) => void;
   onDragOver: ComponentProps<typeof CommentComposer>["onDragOver"];
   onDragLeave: ComponentProps<typeof CommentComposer>["onDragLeave"];
@@ -142,7 +153,56 @@ export function SheetActivityComposer({
   onSetTray: Dispatch<SetStateAction<ComposerTray>>;
 }) {
   const t = useTranslator();
+  const isDesktop = useMinWidth(MOBILE_SHEET_MAX_WIDTH + 1);
   if (readOnly) return null;
+
+  const isAgentTarget = Boolean(unified && targetResolution.target === "agent");
+  const isConnecting = isAgentTarget && targetResolution.connecting;
+  const isRunningAgent = Boolean(isAgentTarget && !isConnecting && runControls.active && runControls.isRunning);
+
+  const placeholder = !unified
+    ? undefined
+    : isAgentTarget
+      ? (isConnecting
+          ? t("sheetChatConnectingPlaceholder")
+          : isRunningAgent
+            ? t("sheetChatRunningPlaceholder")
+            : (isDesktop ? t("sheetChatIdlePlaceholder") : t("sheetChatIdleTouchPlaceholder")))
+      : (followActive && followRefLabel
+          ? t("sheetNoteFollowPlaceholder", followRefLabel)
+          : targetResolution.canToggle
+            ? t("sheetNoteSwitchablePlaceholder")
+            : t("sheetNoteLockedPlaceholder"));
+
+  const submitLabel = !unified
+    ? undefined
+    : isAgentTarget
+      ? (isConnecting ? t("sheetSendConnecting") : t("sheetSendChat"))
+      : t("sheetSendNote");
+
+  const workspaceAction = onOpenWorkspaceTools
+    ? onOpenWorkspaceTools
+    : (onOpenWorkspace && runControls.connectionId && runControls.workspaceId
+        ? () => onOpenWorkspace(runControls.connectionId!, runControls.workspaceId!, activeAgentId)
+        : undefined);
+
+  const targetCapsuleNode = unified ? (
+    <ComposerTargetCapsule resolution={targetResolution} onToggle={onToggleTarget} />
+  ) : undefined;
+
+  const compatNoticeNode = unified && isAgentTarget && draftExtrasCount > 0 ? (
+    <ComposerCompatNotice
+      kind="folio_extras"
+      count={draftExtrasCount}
+      onSwitch={() => onSwitchTarget("note")}
+    />
+  ) : unified && !isAgentTarget && targetResolution.canToggle && runControls.attachments.length > 0 ? (
+    <ComposerCompatNotice
+      kind="agent_attachments"
+      count={runControls.attachments.length}
+      onSwitch={() => onSwitchTarget("agent")}
+    />
+  ) : undefined;
 
   const composerNode = (
     <CommentComposer
@@ -156,25 +216,23 @@ export function SheetActivityComposer({
       intent={intent}
       followTarget={followTarget}
       followRefLabel={followRefLabel}
-      eligible={chatOnly || doubleWrite ? [] : eligible}
+      eligible={isAgentTarget ? [] : eligible}
       focusTick={focusTick}
-      placeholder={unified ? (chatOnly ? t("sheetChatPlaceholder") : t("sheetCommentPlaceholder")) : undefined}
-      submitLabel={unified && chatOnly ? t("sheetSendChat") : undefined}
-      submitDisabled={unknownLocked}
-      hideIntent={chatOnly}
-      hideTools={chatOnly}
-      routingSlot={unified ? (
-        <SheetRoutingControls
-          controller={unified}
-          recordCrossStage={recordCrossStage}
-          commentOnly={commentOnly}
-          followActive={followActive}
-          onRecordCrossStageChange={onRecordCrossStageChange}
-          onCommentOnlyChange={onCommentOnlyChange}
-        />
-      ) : undefined}
+      target={unified ? targetResolution.target : undefined}
+      targetSlot={targetCapsuleNode}
+      compatNoticeSlot={compatNoticeNode}
+      placeholder={placeholder}
+      submitLabel={submitLabel}
+      submitDisabled={unknownLocked || isConnecting}
+      hideIntent={isAgentTarget}
+      hideTools={isAgentTarget}
       noticeSlot={unified ? <SheetUnknownNotice controller={unified} /> : undefined}
-      topSlot={chatOnly && runControls.active ? (
+      topSlot={isAgentTarget && runControls.active && (
+        runControls.queueItems.length > 0
+        || runControls.attachments.length > 0
+        || runControls.uploadingCount > 0
+        || Boolean(slashMention.trigger)
+      ) ? (
         <>
           <QueueTray
             items={runControls.queueItems}
@@ -202,23 +260,25 @@ export function SheetActivityComposer({
       onCaretChange={slashMention.onTextCaretChange}
       onExtraKeyDown={slashMention.handleKeyDown}
       mobileSheet={composerPortal ? {
-        activeChat: Boolean(unified && chatOnly),
-        running: Boolean(chatOnly && runControls.active && runControls.isRunning),
+        activeChat: isAgentTarget,
+        connecting: isConnecting,
+        running: isRunningAgent,
         stopping: runControls.stopping,
-        onStop: chatOnly && runControls.active && runControls.isRunning ? () => void runControls.stop() : undefined,
-        hasAttachments: Boolean(chatOnly && runControls.active && (runControls.attachments.length > 0 || runControls.uploadingCount > 0)),
-        hasQueueItems: Boolean(chatOnly && runControls.active && runControls.queueItems.length > 0),
+        onStop: isRunningAgent ? () => void runControls.stop() : undefined,
+        hasAttachments: Boolean(isAgentTarget && runControls.active && (runControls.attachments.length > 0 || runControls.uploadingCount > 0)),
+        hasQueueItems: Boolean(isAgentTarget && runControls.active && runControls.queueItems.length > 0),
         hasUnknownItems: unknownLocked,
         hasError: Boolean(error),
-        hasPopoverOpen: Boolean(chatOnly && runControls.active && (slashMention.trigger || dictation.isOverlayOpen)),
+        hasPopoverOpen: Boolean(isAgentTarget && runControls.active && (slashMention.trigger || dictation.isOverlayOpen)),
         onCollapseExtra: () => { slashMention.closeTrigger(); dictation.cancel(); },
       } : undefined}
-      controlBarSlot={chatOnly && runControls.active && composerPortal ? (
+      controlBarSlot={isAgentTarget && runControls.active && composerPortal ? (
         <DailyControlBar
           connectionId={runControls.connectionId}
           running={runControls.isRunning}
+          connecting={isConnecting}
           disabled={pending}
-          submitDisabled={unknownLocked}
+          submitDisabled={unknownLocked || isConnecting}
           readOnlyConfig
           uploadSupported={runControls.hostFeatures?.uploadedImageAttachments === true}
           attachmentCount={runControls.attachments.length}
@@ -229,6 +289,17 @@ export function SheetActivityComposer({
           onTurnBehaviorChange={runControls.setTurnBehavior}
           onStop={() => void runControls.stop()}
           stopping={runControls.stopping}
+          leadingSlot={targetCapsuleNode}
+          workspaceChip={
+            <ComposerWorkspaceChip
+              workspace={runControls.workspace}
+              disabled={pending}
+              onClick={workspaceAction}
+            />
+          }
+          workspaceLabel={workspaceChipLabel(runControls.workspace)}
+          onOpenWorkspace={workspaceAction}
+          dataTarget="agent"
           dictation={dictation}
         />
       ) : undefined}

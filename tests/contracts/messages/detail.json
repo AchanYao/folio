@@ -1917,9 +1917,21 @@
     "请输入要发送给代理的消息。",
     "Type a message for the agent first."
   ],
+  "sheetChatConnectingPlaceholder": [
+    "正在连接当前 Agent 会话，就绪后可直发…",
+    "Connecting to active Agent session…"
+  ],
   "sheetChatExtrasRequireComment": [
-    "附件和引用需通过 Folio 评论提交。请明确选择评论或同时记为结论。",
-    "Attachments and references require a Folio comment. Choose comment only or record a conclusion before sending."
+    "任务附件和引用需通过「记任务备忘」提交，草稿已保留。",
+    "Task attachments and references require Task note mode. Draft preserved."
+  ],
+  "sheetChatIdlePlaceholder": [
+    "发给当前 Agent…（/ 命令，@ 文件，⌘↵ 发送）",
+    "Message active Agent… (/ commands, @ files, ⌘↵ send)"
+  ],
+  "sheetChatIdleTouchPlaceholder": [
+    "发给当前 Agent…（/ 命令，@ 文件）",
+    "Message active Agent… (/ commands, @ files)"
   ],
   "sheetChatKindReasoning": [
     "推理",
@@ -1937,9 +1949,9 @@
     "成员消息",
     "Member message"
   ],
-  "sheetChatPlaceholder": [
-    "直发当前运行中代理（默认仅写入实时对话，不重复生成评论）…",
-    "Message the running agent directly (live chat only, no duplicate comment)…"
+  "sheetChatRunningPlaceholder": [
+    "运行中，发消息将排队或中途纠偏…（/ 命令，@ 文件）",
+    "Running — message will queue or steer… (/ commands, @ files)"
   ],
   "sheetCodeCopied": [
     "已复制",
@@ -1953,9 +1965,23 @@
     "收起",
     "Collapse"
   ],
-  "sheetCommentPlaceholder": [
-    "写入跨阶段任务评论（可 @阶段 提醒）…",
-    "Add a cross-stage task comment (use @ to notify a stage)…"
+  "sheetCompatAgentAttachments": [
+    "有 {0} 个对话附件仅随「发给 Agent」发送，草稿已保留。",
+    "{0} chat attachments will only be sent in Agent mode. Draft preserved.",
+    "{0} chat attachment will only be sent in Agent mode. Draft preserved."
+  ],
+  "sheetCompatFolioExtras": [
+    "有 {0} 项任务附件或引用仅支持随「任务备忘」提交，草稿已保留。",
+    "{0} task attachments or references require Task note mode. Draft preserved.",
+    "{0} task attachment or reference requires Task note mode. Draft preserved."
+  ],
+  "sheetCompatSwitchToAgent": [
+    "切回 Agent",
+    "Switch to Agent"
+  ],
+  "sheetCompatSwitchToNote": [
+    "切回备忘",
+    "Switch to Note"
   ],
   "sheetComposerCollapse": [
     "收起输入工具",
@@ -1964,6 +1990,10 @@
   "sheetComposerExpand": [
     "展开输入工具",
     "Expand composer tools"
+  ],
+  "sheetComposerToolbarLabel": [
+    "输入框控制栏",
+    "Composer controls"
   ],
   "sheetEarlierAttempt": [
     "第 {0} 次运行",
@@ -2153,6 +2183,38 @@
     "回执待核对 · 未确认送达",
     "Receipt unconfirmed · delivery unknown"
   ],
+  "sheetLockReasonClosed": [
+    "任务已关闭",
+    "Task closed"
+  ],
+  "sheetLockReasonDelay": [
+    "定时等待阶段",
+    "Delay stage"
+  ],
+  "sheetLockReasonFollow": [
+    "跟帖回复",
+    "Thread reply"
+  ],
+  "sheetLockReasonHuman": [
+    "纯人工阶段",
+    "Human-only stage"
+  ],
+  "sheetLockReasonNoAgent": [
+    "无交互 Agent",
+    "No interactive Agent"
+  ],
+  "sheetLockReasonParked": [
+    "打回上限已挂起",
+    "Send-back limit reached"
+  ],
+  "sheetLockReasonUnavailable": [
+    "实时对话不可用",
+    "Live chat unavailable"
+  ],
+  "sheetLockReasonWebhook": [
+    "Webhook 阶段",
+    "Webhook stage"
+  ],
   "sheetMathErrorHint": [
     "公式无法解析，已保留原文",
     "Formula could not be parsed; showing raw text"
@@ -2189,6 +2251,10 @@
     "更多操作",
     "More actions"
   ],
+  "sheetMobileNotePlaceholder": [
+    "记一条任务备忘（可 @阶段）…",
+    "Write a task note (@stage)…"
+  ],
   "sheetMobileStagesTrigger": [
     "阶段进度",
     "Stage progress"
@@ -2204,6 +2270,18 @@
   "sheetMobileWorkspaceTrigger": [
     "工作区",
     "Workspace"
+  ],
+  "sheetNoteFollowPlaceholder": [
+    "跟帖回复 {0}（仅写入任务备忘）…",
+    "Replying to {0} (saved as task note only)…"
+  ],
+  "sheetNoteLockedPlaceholder": [
+    "记一条任务备忘（可 @阶段 提醒）…",
+    "Write a task note (@stage to notify)…"
+  ],
+  "sheetNoteSwitchablePlaceholder": [
+    "记一条任务备忘（可 @阶段 提醒，不打断当前 Agent）…",
+    "Write a task note (@stage to notify, won't interrupt Agent)…"
   ],
   "sheetProcessGroup": [
     "执行过程",
@@ -2291,14 +2369,6 @@
     "正在核对…",
     "Checking…"
   ],
-  "sheetRecordConclusion": [
-    "同时记为跨阶段结论",
-    "Record a conclusion"
-  ],
-  "sheetRecordCrossStage": [
-    "同时记为跨阶段结论（写入 Folio 交接评论）",
-    "Also record as a cross-stage conclusion (writes a Folio handoff comment)"
-  ],
   "sheetResetNotice": [
     "实时流已按最新快照显式重置（{0}）。",
     "The live timeline was explicitly reset from the latest snapshot ({0})."
@@ -2315,25 +2385,17 @@
     "直发对话 · 不写评论",
     "Direct chat · no comment"
   ],
-  "sheetRouteLabelBoth": [
-    "路由：实时对话 + Folio 评论（同一条，不重复）",
-    "Route: live chat + Folio comment (one deduplicated record)"
-  ],
-  "sheetRouteLabelChat": [
-    "路由：仅 Paseo 实时对话",
-    "Route: Paseo live chat only"
-  ],
-  "sheetRouteLabelComment": [
-    "路由：仅 Folio 任务评论",
-    "Route: Folio task comment only"
-  ],
-  "sheetRouteLabelFollow": [
-    "路由：仅 Folio 任务评论（跟帖回复不写入实时对话）",
-    "Route: Folio task comment only (thread reply is not sent to live chat)"
-  ],
   "sheetSendChat": [
     "发送",
     "Send"
+  ],
+  "sheetSendConnecting": [
+    "连接中…",
+    "Connecting…"
+  ],
+  "sheetSendNote": [
+    "发送备忘",
+    "Post note"
   ],
   "sheetStageDelivered": [
     "阶段交付结语",
@@ -2374,6 +2436,38 @@
   "sheetStreamWebhook": [
     "Webhook 回调驱动（不支持实时对话）· 事件与回执视图",
     "Webhook callback driver (no live chat) · events and receipts"
+  ],
+  "sheetTargetAgent": [
+    "发给 Agent",
+    "To Agent"
+  ],
+  "sheetTargetAgentShort": [
+    "Agent",
+    "Agent"
+  ],
+  "sheetTargetLockedTitle": [
+    "{0} · {1}",
+    "{0} · {1}"
+  ],
+  "sheetTargetNote": [
+    "记任务备忘",
+    "Task note"
+  ],
+  "sheetTargetNoteLocked": [
+    "仅任务备忘",
+    "Task note only"
+  ],
+  "sheetTargetNoteLockedShort": [
+    "仅备忘",
+    "Note only"
+  ],
+  "sheetTargetNoteShort": [
+    "备忘",
+    "Note"
+  ],
+  "sheetTargetToggleTitle": [
+    "点击切换发送目标：发给 Agent / 记任务备忘",
+    "Switch target: To Agent / Task note"
   ],
   "sheetTurnActionsLabel": [
     "本轮快捷操作",
@@ -2435,10 +2529,6 @@
     "原目标不可验证：按同一会话显示一次，不归入任何阶段。",
     "Original target cannot be verified; shown once as a session record, not assigned to any stage."
   ],
-  "sheetUseComment": [
-    "仅写入 Folio 评论",
-    "Write only a Folio comment"
-  ],
   "sheetViewingStage": [
     "正在查看阶段 {0} · {1}",
     "Viewing stage {0} · {1}"
@@ -2446,6 +2536,22 @@
   "sheetWorkflowNoDelivery": [
     "暂无阶段交付摘要或跨阶段评论。",
     "No stage deliveries or cross-stage comments yet."
+  ],
+  "sheetWorkspaceChipOpen": [
+    "打开工作区：{0}",
+    "Open workspace: {0}"
+  ],
+  "sheetWorkspaceChipTitle": [
+    "{0} · {1}",
+    "{0} · {1}"
+  ],
+  "sheetWorkspaceOpenAction": [
+    "打开工作区工具",
+    "Open workspace tools"
+  ],
+  "sheetWorkspacePopoverLabel": [
+    "工作区：{0}",
+    "Workspace: {0}"
   ],
   "subtaskBreakdownAwaitingReview": [
     "{0} 待验收",

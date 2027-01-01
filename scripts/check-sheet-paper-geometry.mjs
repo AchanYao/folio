@@ -228,7 +228,7 @@ await test("paper 3-row geometry, fold body styling, banner guards, and coarse 4
                 const s = view.getComputedStyle(el);
                 return /(auto|scroll)/.test(s.overflowY) && el.scrollHeight > el.clientHeight + 2;
               }).map((el) => el.className);
-              const touchChecks = [...paper.querySelectorAll(".stage-fold-btn, .sheet-route-toggle, .sheet-route-row .ui-button, .sheet-stage-strip .stage-pill, .sheet-workflow-jump, .active-stage-banner .ui-button")]
+              const touchChecks = [...paper.querySelectorAll(".stage-fold-btn, .sheet-target-capsule, .sheet-note-tool-btn, .sheet-compat-btn, .sheet-stage-strip .stage-pill, .sheet-workflow-jump, .active-stage-banner .ui-button")]
                 .map((el) => ({ cls: el.className, h: el.getBoundingClientRect().height }));
               return {
                 headerBottom: hr.bottom, scrollTop: sr.top, scrollBottom: sr.bottom, dockTop: dr.top,

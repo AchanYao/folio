@@ -72,6 +72,7 @@ export type SheetSendOutcome =
 export type SheetTimelineController = {
   interactive: boolean;
   chatRoute: boolean;
+  chatConnecting?: boolean;
   streamStatus: ChatStreamStatus;
   streamUnavailableReason: string | null;
   activeRunId: string | null;

@@ -42,6 +42,7 @@ import { notificationSummary } from "./comment-notifications";
 import { createCommentDraftHandlers } from "./comment-draft-handlers";
 import { submitCommentDraft } from "./comment-submit";
 import { buildSheetFeed } from "./sheet/sheet-feed";
+import { resolveComposerTarget, type ComposerTarget } from "./sheet/composer-target";
 import { formatProviderModelLabel, formatSheetAgentTitle } from "./sheet/sheet-format";
 import { SheetActivityComposer } from "./sheet/sheet-activity-composer";
 import { SheetActivityFeed } from "./sheet/sheet-activity-feed";
@@ -53,6 +54,8 @@ type CommentStage = Pick<TaskStageDto, "id" | "kind" | "name" | "position"> & { 
 type CommentRun = Pick<StageRunDto, "id" | "taskStageId"> & {
   attempt?: number; kind?: StageRunDto["kind"]; driverType?: StageRunDto["driverType"];
   status?: string;
+  autoRejectParked?: StageRunDto["autoRejectParked"];
+  paseoUnreachableAt?: StageRunDto["paseoUnreachableAt"];
   connectionId?: string | null;
   paseoWorkspaceId?: string | null;
   paseoAgentId?: string | null;
@@ -86,6 +89,7 @@ export function ActivityPanel({
   onChanged,
   connections = [],
   onOpenWorkspace,
+  onOpenWorkspaceTools,
   unified = null,
   composerPortal = false,
   composerContainer = null,
@@ -117,6 +121,7 @@ export function ActivityPanel({
   onChanged: () => void;
   connections?: ConnectionDto[];
   onOpenWorkspace?: (connectionId: string, workspaceId: string, agentId?: string | null) => void;
+  onOpenWorkspaceTools?: () => void;
   unified?: SheetTimelineController | null;
   composerPortal?: boolean;
   composerContainer?: HTMLElement | null;
@@ -130,8 +135,7 @@ export function ActivityPanel({
   const [body, setBody] = useState("");
   const [mentions, setMentions] = useState<CommentMention[]>([]);
   const [intent, setIntent] = useState<CommentKind>("note");
-  const [recordCrossStage, setRecordCrossStage] = useState(false);
-  const [commentOnly, setCommentOnly] = useState(false);
+  const [manualTarget, setManualTarget] = useState<ComposerTarget | null>(null);
   const [followTarget, setFollowTarget] = useState<{ commentId: string; itemId: string | null } | null>(null);
   const [pendingUploads, setPendingUploads] = useState<PendingUploadDraft[]>([]);
   const [selectedAttachmentIds, setSelectedAttachmentIds] = useState<string[]>([]);
@@ -204,10 +208,20 @@ export function ActivityPanel({
   const docked = !readOnly && followTarget !== null;
   const groups = useMemo(() => groupRows(visibleRows), [visibleRows]);
   const openEntries = useMemo(() => buildOpenEntries(comments), [comments]);
-  const composerHasChat = Boolean(unified?.chatRoute);
+  const activeRun = unified?.activeRunId ? runs.find((run) => run.id === unified.activeRunId) ?? null : null;
+  const activeStageKind = (activeRun ? stages.find((stage) => stage.id === activeRun.taskStageId) : currentStageId ? stages.find((stage) => stage.id === currentStageId) : null)?.kind ?? null;
   const followActive = followTarget !== null;
-  const chatOnly = composerHasChat && !commentOnly && !recordCrossStage && !followActive;
-  const doubleWrite = composerHasChat && !commentOnly && recordCrossStage && !followActive;
+  const targetResolution = useMemo(() => resolveComposerTarget({
+    lens,
+    selectedStageId,
+    currentStageId,
+    activeStageKind,
+    activeRun,
+    unified,
+    followActive,
+    manualOverride: manualTarget,
+  }), [lens, selectedStageId, currentStageId, activeStageKind, activeRun, unified, followActive, manualTarget]);
+  const isAgentTarget = Boolean(unified && targetResolution.target === "agent");
   const unknownLocked = Boolean(unified && unified.unknownItems.length > 0);
   const sheetBlocks = useMemo(() => {
     if (!unified) return null;
@@ -225,9 +239,13 @@ export function ActivityPanel({
     };
     return display;
   }, [runs, stages, t]);
+  const activeRunId = unified?.activeRunId ?? null;
   useEffect(() => {
-    if (!composerHasChat) setRecordCrossStage(false);
-  }, [composerHasChat]);
+    setManualTarget(null);
+  }, [taskId, lens, selectedStageId, activeRunId]);
+  useEffect(() => {
+    if (isAgentTarget) setTray(null);
+  }, [isAgentTarget]);
   const followRefLabel = followTarget
     ? (() => {
         const target = commentById.get(followTarget.commentId);
@@ -364,8 +382,7 @@ export function ActivityPanel({
     const sameTarget = followTarget !== null
       && followTarget.commentId === commentId
       && followTarget.itemId === itemId;
-    setRecordCrossStage(false);
-    setCommentOnly(false);
+    setManualTarget(null);
     setFollowTarget({ commentId, itemId });
     setIntent(kind);
     const target = commentById.get(commentId);
@@ -430,7 +447,6 @@ export function ActivityPanel({
     setSelectedArtifactIds([]);
     setSelectedRefs([]);
     setTray(null);
-    setRecordCrossStage(false);
   }
 
   function revealResult(commentId: string | null) {
@@ -440,16 +456,22 @@ export function ActivityPanel({
     setRevealTick((value) => value + 1);
   }
 
-  function handleRecordCrossStageChange(next: boolean) {
+  function switchTarget(next: ComposerTarget) {
+    if (!targetResolution.canToggle) return;
     setError(null);
-    setRecordCrossStage(next);
-    if (next && mentions.length) setMentions([]);
+    if (next === "agent") setTray(null);
+    setManualTarget(next);
+  }
+
+  function toggleTarget() {
+    switchTarget(targetResolution.target === "agent" ? "note" : "agent");
   }
 
   async function send(event: FormEvent) {
     event.preventDefault();
     if (readOnly || op.pending || unknownLocked) return;
-    if (chatOnly && unified) {
+    if (isAgentTarget && unified) {
+      if (targetResolution.connecting || !targetResolution.agentReady) return;
       if (hasDraftExtras) { setError(message("sheetChatExtrasRequireComment")); return; }
       const text = body.trim();
       if (!text) {
@@ -485,12 +507,9 @@ export function ActivityPanel({
       } finally { op.end(); }
       return;
     }
-    const stageChat = doubleWrite && unified?.activeRunId
-      ? { expectedRunId: unified.activeRunId, mode: "work_turn" as const }
-      : undefined;
-    const draftBody = trimmedDraft(body, stageChat ? [] : mentions);
+    const draftBody = trimmedDraft(body, mentions);
     if (!draftBody.body) {
-      if (hasDraftExtras || chatOnly) setError(message("commentBodyRequired"));
+      if (hasDraftExtras) setError(message("commentBodyRequired"));
       return;
     }
     if (!op.begin()) return;
@@ -517,17 +536,11 @@ export function ActivityPanel({
         selectedRefs,
         wasFollowing,
         submission,
-        stageChat,
         onPendingUploads: setPendingUploads,
         onClear: clearComposer,
         onReveal: revealResult,
         onError: setError,
-        onUnconfirmed: (submission) => {
-          unified?.recordUnknownSubmission?.(submission);
-          if (selectedStageId && stageChat) onClearSelectedStage?.();
-        },
         onPosted: (comment) => {
-          if (selectedStageId && stageChat) onClearSelectedStage?.();
           const receipts = comment?.notifications ?? [];
           notify(receipts.length ? wrapMessage("commentPostedWithNotification", notificationSummary(receipts)) : message("commentPosted"));
           onChanged();
@@ -551,8 +564,6 @@ export function ActivityPanel({
     );
   }
 
-  const activeRun = unified?.activeRunId ? runs.find((run) => run.id === unified.activeRunId) ?? null : null;
-  const activeStageKind = (activeRun ? stages.find((stage) => stage.id === activeRun.taskStageId) : currentStageId ? stages.find((stage) => stage.id === currentStageId) : null)?.kind ?? null;
   const runControls = useTaskRunControls({
     taskId,
     activeRun: activeRun ? {
@@ -573,11 +584,11 @@ export function ActivityPanel({
   });
   const taskTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const dictation = useComposerDictation({
-    enabled: Boolean(chatOnly && runControls.active && composerPortal && composerContainer && !readOnly), connectionId: runControls.connectionId, dictationSupported: runControls.hostFeatures?.dictation === true,
+    enabled: Boolean(isAgentTarget && runControls.active && composerPortal && composerContainer && !readOnly), connectionId: runControls.connectionId, dictationSupported: runControls.hostFeatures?.dictation === true,
     scopeKey: `${taskId}:${runControls.connectionId ?? ""}:${activeRun?.id ?? ""}`, textareaRef: taskTextareaRef, value: body, mentions, onApplyText: (nextBody, _, nextMentions) => { setBody(nextBody); setMentions(nextMentions); },
   });
   const slashMention = useSlashMention({
-    enabled: Boolean(chatOnly && runControls.active && !readOnly),
+    enabled: Boolean(isAgentTarget && runControls.active && !readOnly),
     connectionId: runControls.connectionId,
     workspaceId: runControls.workspaceId,
     commands: runControls.commands,
@@ -610,7 +621,7 @@ export function ActivityPanel({
     } : {}),
   }), [reading.entryActions, runControlsActive, runControlsRunning, runRewindModes.length, runHostFeatures?.agentForkContext, runFork, runSetRewindTarget]);
   const handleChatOrCommentDrop: typeof handleComposerDrop = (event) => {
-    if (!(chatOnly && runControls.active)) { handleComposerDrop(event); return; }
+    if (!(isAgentTarget && runControls.active)) { handleComposerDrop(event); return; }
     setComposerDragging(false);
     const files = Array.from(event.dataTransfer?.files ?? []);
     if (files.length === 0) return;
@@ -618,12 +629,13 @@ export function ActivityPanel({
     if (runControls.hostFeatures?.uploadedImageAttachments === true) void runControls.uploadFiles(files);
   };
   const handleChatOrCommentPaste: typeof handleComposerPaste = (event) => {
-    if (!(chatOnly && runControls.active)) { handleComposerPaste(event); return; }
+    if (!(isAgentTarget && runControls.active)) { handleComposerPaste(event); return; }
     const files = Array.from(event.clipboardData?.files ?? []);
     if (files.length === 0) return;
     event.preventDefault();
     if (runControls.hostFeatures?.uploadedImageAttachments === true) void runControls.uploadFiles(files);
   };
+  const draftExtrasCount = pendingUploads.length + selectedAttachmentIds.length + selectedArtifactIds.length + selectedRefs.length;
   return (
     <fieldset ref={reading.rootRef} className="section activity-panel" disabled={op.pending} aria-busy={op.pending}
       data-read-only={readOnly ? "true" : undefined} data-docked={docked ? "true" : undefined}>
@@ -642,13 +654,14 @@ export function ActivityPanel({
         composerFormRef={composerFormRef} textareaRef={taskTextareaRef} docked={docked} dragging={composerDragging}
         pending={op.pending} body={body} mentions={mentions} intent={intent} followTarget={followTarget}
         followRefLabel={followRefLabel} eligible={eligible} focusTick={focusTick} unified={unified}
-        chatOnly={chatOnly} doubleWrite={doubleWrite} unknownLocked={unknownLocked}
-        recordCrossStage={recordCrossStage} commentOnly={commentOnly} followActive={followActive} error={error}
+        targetResolution={targetResolution} unknownLocked={unknownLocked}
+        followActive={followActive} draftExtrasCount={draftExtrasCount} activeAgentId={activeRun?.paseoAgentId ?? null} error={error}
         runControls={runControls} slashMention={slashMention} dictation={dictation} pendingUploads={pendingUploads}
         selectedAttachmentIds={selectedAttachmentIds} selectedArtifactIds={selectedArtifactIds} selectedRefs={selectedRefs}
         tray={tray} attachments={attachments} artifacts={artifacts} acceptanceItems={acceptanceItems}
         stages={stages} archivedStages={archivedStages} runs={runs} attachmentsById={attachmentsById} artifactsById={artifactsById}
-        onRecordCrossStageChange={handleRecordCrossStageChange} onCommentOnlyChange={setCommentOnly} onSubmit={send}
+        onToggleTarget={toggleTarget} onSwitchTarget={switchTarget} onOpenWorkspace={onOpenWorkspace} onOpenWorkspaceTools={onOpenWorkspaceTools}
+        onSubmit={send}
         onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleChatOrCommentDrop} onPaste={handleChatOrCommentPaste}
         onBodyChange={(nextBody, nextMentions) => { setBody(nextBody); setMentions(nextMentions); }} onIntentChange={setIntent}
         onJumpToFollow={() => { if (!followTarget) return; setTray(null); locateTarget(followTarget.commentId, followTarget.itemId, true); }}
