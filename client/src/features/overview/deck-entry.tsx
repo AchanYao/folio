@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { createPortal } from "react-dom";
 import { ChevronDown, Folder, GitBranch } from "lucide-react";
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { ProjectDto, TaskDto } from "@shared/dto/task";
@@ -18,6 +19,7 @@ import {
   fetchHostWorkspaces,
 } from "@/features/workspace-controls/api";
 import { loadComposerPreference } from "@/features/workspace-controls/composer-prefs";
+import { useMainDockHost } from "@/features/shell/main-dock";
 import { createClientMessageId } from "@/views/detail/sheet/stage-chat-receipts";
 import { projectDriverState } from "./deck-capabilities";
 
@@ -43,6 +45,7 @@ export function DeckEntry({
   onOpenWorkspace?: (connectionId: string, workspaceId: string, agentId?: string | null) => void;
 }) {
   const t = useTranslator();
+  const mainDockHost = useMainDockHost();
   const activeProjects = useMemo(() => projects.filter((project) => !project.archivedAt), [projects]);
   const paseoHosts = useMemo(
     () => connections.filter((conn) => (conn.driverType ?? "paseo") === "paseo"),
@@ -291,7 +294,7 @@ export function DeckEntry({
     ? Boolean(selectedHost && hostDir.trim() && text.trim() && !unknownKey && !submitting)
     : Boolean(selectedProject && text.trim() && !submitting);
 
-  return (
+  const dock = (
     <div className="entry-dock">
       <div className="entry-box">
         {pickerOpen ? (
@@ -496,4 +499,5 @@ export function DeckEntry({
       </div>
     </div>
   );
+  return mainDockHost ? createPortal(dock, mainDockHost) : dock;
 }

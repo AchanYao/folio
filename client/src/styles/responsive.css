@@ -21,7 +21,7 @@
   .entry-row .ui-button { min-height: 44px; }
   .entry-dock { padding: 8px 10px max(10px, env(safe-area-inset-bottom)); }
   .entry-hint { display: none; }
-  .deck-wrap { padding-bottom: 140px; gap: 22px; }
+  .deck-wrap { padding-bottom: 20px; gap: 22px; }
   .attention-chevron { display: none; }
   .stream-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .stream-right { justify-content: flex-start; }
@@ -479,7 +479,6 @@
 @media (max-width: 640px) {
   .fc-root { padding: 8px 10px 0; }
   .fc-lanes { grid-template-columns: minmax(0, 1fr); }
-  .fc-selection-dock { bottom: 132px; }
   .fc-compare-sub,
   .fc-compare-esc { display: none; }
   .sc-pane {

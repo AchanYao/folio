@@ -14,6 +14,7 @@ import { searchAriaKeyShortcuts, selfBootstrapAriaKeyShortcuts, type ShortcutPla
 import { ThemeToggle } from "@/lib/theme";
 import { ManageExtensionsSection } from "@/features/plugins/manage-extensions-section";
 import { HorizonStatusSlot } from "@/features/plugins/slot-hosts";
+import { MainDockContext } from "./main-dock";
 import { shellRouteGroups } from "./navigation";
 
 function pendingParts(text: string, count: number): { before: string; count: string; after: string } | null {
@@ -239,6 +240,7 @@ export function AppShell({
   const hostsId = useId();
   const manageId = useId();
   const [popover, setPopover] = useState<"hosts" | "manage" | null>(null);
+  const [mainDockHost, setMainDockHost] = useState<HTMLDivElement | null>(null);
   const hostsRef = useRef<HTMLButtonElement | null>(null);
   const manageRef = useRef<HTMLButtonElement | null>(null);
   const hostsPopRef = useRef<HTMLDivElement | null>(null);
@@ -390,9 +392,12 @@ export function AppShell({
       ) : null}
       </header>
       <div className="main">
-        <div className="content" ref={contentRef}>
-          {children}
-        </div>
+        <MainDockContext.Provider value={mainDockHost}>
+          <div className="content" ref={contentRef}>
+            {children}
+          </div>
+        </MainDockContext.Provider>
+        <div className="main-dock" ref={setMainDockHost} />
       </div>
       <Feedback />
       {extra}

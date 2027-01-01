@@ -1,8 +1,16 @@
 * { box-sizing: border-box; }
-html, body, #root { height: 100%; }
+html, body, #root {
+  height: 100%;
+  overflow: hidden;
+  overflow: clip;
+  overscroll-behavior: none;
+}
+html, body {
+  background: hsl(var(--canvas));
+}
 body {
+  position: relative;
   margin: 0;
-  background: hsl(var(--background));
   color: hsl(var(--foreground));
   font-family: var(--sans);
   font-size: 13px;

@@ -307,6 +307,8 @@
 /* Main scroll port */
 .main { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: hsl(var(--canvas)); }
 .content { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 16px; background: hsl(var(--canvas)); }
+.main-dock { flex: none; }
+.main-dock:empty { display: none; }
 .page-wrap { width: 100%; max-width: 1180px; margin-inline: auto; min-width: 0; }
 .page-wrap.wide { max-width: 1320px; }
 .page-wrap.lanes { max-width: 1600px; }
@@ -325,7 +327,7 @@
 .deck-wrap {
   max-width: 1024px;
   margin: 0 auto;
-  padding: 4px clamp(0px, 2vw, 16px) 132px;
+  padding: 4px clamp(0px, 2vw, 16px) 24px;
   display: grid;
   gap: 28px;
 }
@@ -441,10 +443,8 @@
 
 /* Unified bottom entry dock on Layer 1 */
 .entry-dock {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  flex: none;
+  position: relative;
   padding: 10px 16px max(14px, env(safe-area-inset-bottom));
   background: hsl(var(--canvas));
   border-top: 1px solid hsl(var(--border));
@@ -565,7 +565,11 @@
 .entry-branch-select { height: 26px; min-height: 26px; font-size: 12px; max-width: 140px; }
 .ws-recent-row .stream-right { display: inline-flex; align-items: center; gap: 6px; }
 
-.inbox-workspace[data-open="true"][data-wide="true"] .entry-dock { display: none; }
+.inbox-workspace[data-open="true"][data-wide="true"] .entry-dock,
+.main:has(.inbox-workspace[data-open="true"][data-wide="true"]) .main-dock,
+.main:has(.inbox-workspace[data-open="true"][data-wide="true"]) .entry-dock {
+  display: none;
+}
 
 @media (prefers-reduced-motion: no-preference) {
   .hz-btn {

@@ -144,16 +144,19 @@ export function SharePage() {
 
   if (phase !== "ready" || !view) {
     return (
-      <main className="page-wrap share-page">
-        <p className="muted">{phase === "loading" ? t("shareLoading") : t("shareUnavailable")}</p>
-        {phase === "unavailable" ? <Button type="button" variant="outline" size="sm" onClick={() => setReload((value) => value + 1)}>{t("shareRefresh")}</Button> : null}
-      </main>
+      <div className="share-shell">
+        <main className="page-wrap share-page">
+          <p className="muted">{phase === "loading" ? t("shareLoading") : t("shareUnavailable")}</p>
+          {phase === "unavailable" ? <Button type="button" variant="outline" size="sm" onClick={() => setReload((value) => value + 1)}>{t("shareRefresh")}</Button> : null}
+        </main>
+      </div>
     );
   }
 
   const current = view.task.currentStage;
   return (
-    <main className="page-wrap share-page">
+    <div className="share-shell">
+      <main className="page-wrap share-page">
       <header>
         <p className="tiny">{t("shareReadonly")}</p>
         <h1 className="break">{view.task.title}</h1>
@@ -217,6 +220,7 @@ export function SharePage() {
         </section>
       ) : null}
       <Button type="button" variant="outline" size="sm" onClick={() => setReload((value) => value + 1)}>{t("shareRefresh")}</Button>
-    </main>
+      </main>
+    </div>
   );
 }
