@@ -248,11 +248,24 @@ function mount(node: ReactElement): HTMLDivElement {
   return host;
 }
 
+// Settles one turn of microtasks/macrotasks for negative assertions (verifying nothing appeared/fired).
 async function flush(): Promise<void> {
   await act(async () => {
     await Promise.resolve();
     await new Promise((r) => setTimeout(r, 10));
   });
+}
+
+// Polls under act() until an async UI/state readiness assertion succeeds (repo convention: vi.waitFor).
+// Keeping the short tick inside act() prevents React.lazy / effect resolutions from firing outside act().
+async function waitForReady(assertion: () => void): Promise<void> {
+  await vi.waitFor(async () => {
+    await act(async () => {
+      await Promise.resolve();
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    assertion();
+  }, { timeout: 2000, interval: 0 });
 }
 
 function findButton(host: HTMLElement, text: string): HTMLButtonElement | undefined {
@@ -322,9 +335,10 @@ describe("workspace terminals UI (AC-1 ~ AC-6, v1.1 contract)", () => {
         onClose: vi.fn(),
       }),
     );
-    await flush();
-    await flush();
-    expect(hostUnsup.textContent).toContain("不支持工作区终端");
+    await waitForReady(() => {
+      expect(hostUnsup.textContent).toContain("不支持工作区终端");
+      expect(hostUnsup.querySelector<HTMLAnchorElement>('a[href="https://paseo.example/ws/ws_1"]')).not.toBeNull();
+    });
     const extLink = hostUnsup.querySelector<HTMLAnchorElement>('a[href="https://paseo.example/ws/ws_1"]');
     expect(extLink).not.toBeNull();
     expect(extLink!.classList.contains("ui-button")).toBe(true);
@@ -349,8 +363,10 @@ describe("workspace terminals UI (AC-1 ~ AC-6, v1.1 contract)", () => {
         onClose: vi.fn(),
       }),
     );
-    await flush();
-    await flush();
+    await waitForReady(() => {
+      expect(findButton(hostErr, "重试")).toBeDefined();
+      expect(hostErr.querySelector<HTMLAnchorElement>('a[href="https://paseo.example/ws/ws_1"]')).not.toBeNull();
+    });
     const errExtLink = hostErr.querySelector<HTMLAnchorElement>('a[href="https://paseo.example/ws/ws_1"]');
     expect(errExtLink).not.toBeNull();
     expect(errExtLink!.classList.contains("ui-button")).toBe(true);
@@ -423,8 +439,12 @@ describe("workspace terminals UI (AC-1 ~ AC-6, v1.1 contract)", () => {
           onClose,
         }),
       );
-      await flush();
-      await flush();
+      await waitForReady(() => {
+        expect(MockWebSocket.instances.length).toBe(1);
+        expect(xtermMockState.instances.length).toBe(1);
+        expect(xtermMockState.instances[0]?.textarea).not.toBeNull();
+        expect(host.querySelector<HTMLElement>('[data-ws-terminal-viewport="true"]')).not.toBeNull();
+      });
 
       // Connected to first terminal
       expect(MockWebSocket.instances.length).toBe(1);
@@ -472,8 +492,11 @@ describe("workspace terminals UI (AC-1 ~ AC-6, v1.1 contract)", () => {
       // Create new Folio terminal -> closes ws1 with 1000 (does NOT delete extTerm), opens ws2
       const newBtn = findButton(host, "新建终端")!;
       act(() => { newBtn.click(); });
-      await flush();
-      expect(termApiMocks.createWorkspaceTerminal).toHaveBeenCalledTimes(1);
+      await waitForReady(() => {
+        expect(termApiMocks.createWorkspaceTerminal).toHaveBeenCalledTimes(1);
+        expect(ws1.closedWith).toBe(1000);
+        expect(MockWebSocket.instances.length).toBe(2);
+      });
       expect(ws1.closedWith).toBe(1000);
       expect(termApiMocks.deleteWorkspaceTerminal).not.toHaveBeenCalled();
       expect(MockWebSocket.instances.length).toBe(2);
@@ -487,15 +510,19 @@ describe("workspace terminals UI (AC-1 ~ AC-6, v1.1 contract)", () => {
       // Confirm kill -> calls DELETE
       const confirmBtn = findButton(host, "确认终止")!;
       act(() => { confirmBtn.click(); });
-      await flush();
-      expect(termApiMocks.deleteWorkspaceTerminal).toHaveBeenCalledWith("tsk_1", "term_ext_1", { expectedRunId: "run_1" });
+      await waitForReady(() => {
+        expect(termApiMocks.deleteWorkspaceTerminal).toHaveBeenCalledWith("tsk_1", "term_ext_1", { expectedRunId: "run_1" });
+        expect(host.querySelector<HTMLButtonElement>('button[aria-label="关闭终端 External"]')).toBeNull();
+      });
 
       // Click close on Folio-owned terminal -> calls DELETE immediately without confirmation banner
       termApiMocks.deleteWorkspaceTerminal.mockResolvedValueOnce({ ok: true, terminalId: folioTerm.id });
       const closeFolioBtn = host.querySelector<HTMLButtonElement>('button[aria-label="关闭终端 shell-2"]')!;
       act(() => { closeFolioBtn.click(); });
-      await flush();
-      expect(termApiMocks.deleteWorkspaceTerminal).toHaveBeenCalledWith("tsk_1", "term_folio_2", { expectedRunId: "run_1" });
+      await waitForReady(() => {
+        expect(termApiMocks.deleteWorkspaceTerminal).toHaveBeenCalledWith("tsk_1", "term_folio_2", { expectedRunId: "run_1" });
+        expect(host.querySelector<HTMLButtonElement>('button[aria-label="关闭终端 shell-2"]')).toBeNull();
+      });
 
       // Esc outside terminal viewport (on overlay header) DOES close overlay
       const closeHeaderBtn = findButton(host, "关闭")!;
