@@ -1,0 +1,1152 @@
+{
+  "addHost": [
+    "添加宿主机",
+    "Add host"
+  ],
+  "connectAfterAdding": [
+    "添加后立即连接",
+    "Connect after adding"
+  ],
+  "disconnected": [
+    "未连接",
+    "Disconnected"
+  ],
+  "executionDriver": [
+    "执行驱动",
+    "Execution driver"
+  ],
+  "fleetActivityEmpty": [
+    "暂无对话记录。",
+    "No conversation entries yet."
+  ],
+  "fleetActivityLoading": [
+    "正在读取近期动态…",
+    "Loading recent activity…"
+  ],
+  "fleetActivityRefresh": [
+    "刷新",
+    "Refresh"
+  ],
+  "fleetActivityRoleAssistant": [
+    "回复",
+    "Reply"
+  ],
+  "fleetActivityRoleUser": [
+    "指令",
+    "Prompt"
+  ],
+  "fleetActivityToggle": [
+    "动态",
+    "Activity"
+  ],
+  "fleetActivityTruncated": [
+    "仅展示最近 {0} 条对话。",
+    "Showing the {0} most recent messages.",
+    "Showing the {0} most recent message."
+  ],
+  "fleetCollapseChildren": [
+    "收起子会话",
+    "Collapse child sessions"
+  ],
+  "fleetContextTokens": [
+    "上下文 {0}/{1}",
+    "Context {0}/{1}"
+  ],
+  "fleetContextUsedOnly": [
+    "上下文 {0}",
+    "Context {0}"
+  ],
+  "fleetExpandChildren": [
+    "展开子会话",
+    "Expand child sessions"
+  ],
+  "fleetFilter": [
+    "编排筛选",
+    "Fleet filter"
+  ],
+  "fleetFilterAll": [
+    "全部 ({0})",
+    "All ({0})"
+  ],
+  "fleetFilterAttention": [
+    "待关注 ({0})",
+    "Attention ({0})"
+  ],
+  "fleetFilterRunning": [
+    "运行中 ({0})",
+    "Running ({0})"
+  ],
+  "fleetFilterUnlinked": [
+    "未绑定 ({0})",
+    "Unlinked ({0})"
+  ],
+  "fleetLinkedTaskOpen": [
+    "打开关联任务：{0}",
+    "Open linked task: {0}"
+  ],
+  "fleetMissingParent": [
+    "父会话未在线/已归档（{0}）",
+    "Parent offline/archived ({0})"
+  ],
+  "fleetOpenPaseo": [
+    "在 Paseo 中打开",
+    "Open in Paseo"
+  ],
+  "fleetOverviewAttention": [
+    "{0} 待关注",
+    "{0} attention"
+  ],
+  "fleetOverviewRunning": [
+    "{0} 运行中",
+    "{0} running"
+  ],
+  "fleetOverviewTreeSummary": [
+    "{0} 棵编排树",
+    "{0} trees",
+    "{0} tree"
+  ],
+  "fleetPermissionsPending": [
+    "{0} 待权限",
+    "{0} permissions",
+    "{0} permission"
+  ],
+  "fleetPromoteAction": [
+    "转正为任务",
+    "Promote to task"
+  ],
+  "fleetStaleBanner": [
+    "宿主机连接未实时同步（上次观测：{0}）。运行中会话状态无法确认。",
+    "Host connection is not live (last observed: {0}). Running states cannot be confirmed."
+  ],
+  "fleetStaleBannerNoTime": [
+    "宿主机连接未实时同步。运行中会话状态无法确认。",
+    "Host connection is not live. Running states cannot be confirmed."
+  ],
+  "fleetSubtreeAttention": [
+    "{0} 待关注",
+    "{0} attention"
+  ],
+  "fleetSubtreeRunning": [
+    "{0} 运行中",
+    "{0} running"
+  ],
+  "fleetSubtreeSummary": [
+    "{0} 子会话",
+    "{0} sub-agents",
+    "{0} sub-agent"
+  ],
+  "fleetSummaryLine": [
+    "运行中 {0} · 待关注 {1} · 未绑定 {2}",
+    "{0} running · {1} attention · {2} unlinked"
+  ],
+  "fleetViewFlat": [
+    "平铺列表",
+    "Flat list"
+  ],
+  "fleetViewMode": [
+    "会话视图模式",
+    "Session view mode"
+  ],
+  "fleetViewTree": [
+    "编排树",
+    "Fleet tree"
+  ],
+  "fleetWorktreeBadge": [
+    "worktree",
+    "worktree"
+  ],
+  "hostActiveSessions": [
+    "活跃 ({0})",
+    "Active ({0})"
+  ],
+  "hostAdded": [
+    "宿主机已添加",
+    "Host added"
+  ],
+  "hostAllModels": [
+    "展开全部 {0} 个模型",
+    "Show all {0} models"
+  ],
+  "hostAllSessions": [
+    "全部 ({0})",
+    "All ({0})"
+  ],
+  "hostCatalogEmpty": [
+    "这次拉取成功，但没有可用模型。",
+    "The fetch succeeded, but no models are available."
+  ],
+  "hostCatalogFetched": [
+    "本次拉取 {0}。",
+    "Fetched {0}."
+  ],
+  "hostCatalogNotFetched": [
+    "尚未拉取可用模型。",
+    "Models have not been fetched."
+  ],
+  "hostCatalogRefreshFailed": [
+    "本次刷新失败，下面仍是上次成功的模型，不是本次实时结果。",
+    "Refresh failed. Models below are from the last success, not this attempt."
+  ],
+  "hostCatalogSaved": [
+    "已保存的快照，上次拉取 {0}。不是宿主机当前在线状态。",
+    "Saved snapshot from {0}. This is not the host's live status."
+  ],
+  "hostConnect": [
+    "连接",
+    "Connect"
+  ],
+  "hostConnectRequested": [
+    "已提交连接请求",
+    "Connection requested"
+  ],
+  "hostConnected": [
+    "已连接",
+    "Connected"
+  ],
+  "hostConnecting": [
+    "正在连接",
+    "Connecting"
+  ],
+  "hostConnectionFailed": [
+    "连接失败",
+    "Connection failed"
+  ],
+  "hostConnections": [
+    "宿主机连接",
+    "Host connections"
+  ],
+  "hostCopyPairingLink": [
+    "复制配对链接",
+    "Copy pairing link"
+  ],
+  "hostDefaultName": [
+    "Paseo 宿主机",
+    "Paseo host"
+  ],
+  "hostDelete": [
+    "删除宿主机",
+    "Delete host"
+  ],
+  "hostDeleteHint": [
+    "删除连接配置；已建立的任务不受影响。",
+    "Removes the connection settings. Existing tasks are kept."
+  ],
+  "hostDeleted": [
+    "宿主机已删除",
+    "Host deleted"
+  ],
+  "hostDisconnect": [
+    "断开连接",
+    "Disconnect"
+  ],
+  "hostDisconnectRequested": [
+    "已提交断开连接请求",
+    "Disconnection requested"
+  ],
+  "hostDisconnected": [
+    "已断开",
+    "Disconnected"
+  ],
+  "hostDisposed": [
+    "已关闭",
+    "Closed"
+  ],
+  "hostDragOrder": [
+    "拖拽调整「{0}」顺序",
+    "Drag to reorder {0}"
+  ],
+  "hostEndpoint": [
+    "本机地址或中继配对链接",
+    "Local WebSocket address or relay pairing link"
+  ],
+  "hostEndpointExample": [
+    "例如 {0}",
+    "e.g. {0}"
+  ],
+  "hostExpandSessions": [
+    "展开全部 {0} 条",
+    "Show all {0} sessions"
+  ],
+  "hostFetchCatalog": [
+    "拉取模型与目录",
+    "Fetch models and directories"
+  ],
+  "hostInject": [
+    "新建阶段 Agent 时注入 Folio MCP",
+    "Inject Folio MCP into new stage agents"
+  ],
+  "hostInjectHint": [
+    "只影响之后新建的阶段 Agent。关闭后，这些 Agent 不能自行交付，需人在 Folio 中通过或打回。",
+    "Applies only to newly created stage agents. When off, they cannot deliver; someone must approve or send back the stage in Folio."
+  ],
+  "hostInjectSaved": [
+    "MCP 注入设置已保存",
+    "MCP injection setting saved"
+  ],
+  "hostModels": [
+    "可用模型",
+    "Available models"
+  ],
+  "hostMoveDown": [
+    "下移「{0}」",
+    "Move {0} down"
+  ],
+  "hostMoveUp": [
+    "上移「{0}」",
+    "Move {0} up"
+  ],
+  "hostNoActiveSessions": [
+    "没有活跃会话。",
+    "No active sessions."
+  ],
+  "hostNoMatchingSessions": [
+    "没有符合条件的会话。",
+    "No matching sessions."
+  ],
+  "hostNoModels": [
+    "没有模型",
+    "No models"
+  ],
+  "hostNoProjects": [
+    "没有已注册项目",
+    "No registered projects"
+  ],
+  "hostNoSessions": [
+    "没有会话。",
+    "No sessions."
+  ],
+  "hostNotConnected": [
+    "未连接",
+    "Not connected"
+  ],
+  "hostNotInjecting": [
+    "未注入 MCP",
+    "MCP injection off"
+  ],
+  "hostOrderHint": [
+    "拖拽或上下移动调整顺序；自动探测优先选择排在前面的在线宿主机。",
+    "Drag or use arrows to reorder. Auto-detect prefers online hosts listed first."
+  ],
+  "hostOrderSaved": [
+    "宿主机顺序已保存",
+    "Host order saved"
+  ],
+  "hostPairingLinkCopied": [
+    "已复制配对链接。此链接等同该宿主机访问凭证，请勿外传；退出或关闭 Folio 不会使其失效。",
+    "Pairing link copied. It grants access to this host—do not share it; signing out of or closing Folio will not revoke it."
+  ],
+  "hostPairingLinkCopiedNoPassword": [
+    "已复制配对链接（不含守护进程密码，配对时需另填）。此链接等同该宿主机访问凭证，请勿外传；退出或关闭 Folio 不会使其失效。",
+    "Pairing link copied (daemon password excluded—enter it when pairing). It grants access to this host—do not share it; signing out of or closing Folio will not revoke it."
+  ],
+  "hostPairingLinkDialogRisk": [
+    "浏览器限制了自动复制，请手动复制。此链接等同该宿主机访问凭证，请勿外传；退出或关闭 Folio 不会使其失效。关闭后不会留在浏览器中。",
+    "Automatic copying was blocked. Copy it manually. This link grants access to this host—do not share it; signing out of or closing Folio will not revoke it. Closing clears it from memory."
+  ],
+  "hostPairingLinkDialogTitle": [
+    "手动复制配对链接",
+    "Copy pairing link manually"
+  ],
+  "hostPairingLinkPasswordExcluded": [
+    "此链接不包含守护进程密码，在新设备配对时需另行填写。",
+    "This link does not include the daemon password. Enter it separately on the new device."
+  ],
+  "hostPassword": [
+    "守护进程密码（可选）",
+    "Daemon password (optional)"
+  ],
+  "hostProjects": [
+    "已注册项目 ({0})",
+    "Registered projects ({0})"
+  ],
+  "hostProjectsSavedHidden": [
+    "已注册项目不在保存的模型快照里。拉取后才会显示。",
+    "Registered projects are not in the saved model snapshot. Fetch to load them."
+  ],
+  "hostRecentClosedSessions": [
+    "没有活跃会话，已展示最近 {0} 条已关闭会话。",
+    "No active sessions. Showing the {0} most recent closed sessions."
+  ],
+  "hostRefreshCatalog": [
+    "刷新模型与目录",
+    "Refresh models and directories"
+  ],
+  "hostRetryAttempt": [
+    "重连中（第 {0} 次）",
+    "Reconnecting (attempt {0})"
+  ],
+  "hostRetryHint": [
+    "下次重连：{0}。断开连接可停止重试。",
+    "Next retry: {0}. Disconnect to stop retrying."
+  ],
+  "hostSearchSessions": [
+    "搜索会话",
+    "Search sessions"
+  ],
+  "hostSessionClosed": [
+    "会话已关闭",
+    "Session closed"
+  ],
+  "hostSessionCounts": [
+    "活跃 {0} / 共 {1}",
+    "{0} active / {1} total"
+  ],
+  "hostSessionError": [
+    "执行错误",
+    "Execution error"
+  ],
+  "hostSessionFinished": [
+    "回合已结束，等人处理",
+    "Turn finished; waiting for a person"
+  ],
+  "hostSessionIdle": [
+    "空闲",
+    "Idle"
+  ],
+  "hostSessionNoSnapshot": [
+    "没有快照",
+    "No snapshot"
+  ],
+  "hostSessionPermission": [
+    "等待在 Paseo 里处理权限",
+    "Waiting for permission in Paseo"
+  ],
+  "hostSessionRunning": [
+    "正在执行",
+    "Running"
+  ],
+  "hostSessionScope": [
+    "会话范围",
+    "Session filter"
+  ],
+  "hostSessionSearchHint": [
+    "标题、路径或模型",
+    "Title, path or model"
+  ],
+  "hostSessionStale": [
+    "上次快照：{0}。连接不是实时心跳",
+    "Last snapshot: {0}. Connection is not live."
+  ],
+  "hostSessionStarting": [
+    "正在启动",
+    "Starting"
+  ],
+  "hostSessionUnconfirmed": [
+    "快照已过期，执行是否还在无法确认",
+    "Stale snapshot; execution unconfirmed"
+  ],
+  "hostSessionUnknown": [
+    "状态无法识别",
+    "Unknown status"
+  ],
+  "hostSessions": [
+    "会话",
+    "Sessions"
+  ],
+  "hostStale": [
+    "离线快照",
+    "Offline snapshot"
+  ],
+  "hostSystemPrompt": [
+    "系统提示词",
+    "System prompt"
+  ],
+  "hostSystemPromptClear": [
+    "清空",
+    "Clear"
+  ],
+  "hostSystemPromptCleared": [
+    "系统提示词已清空",
+    "System prompt cleared"
+  ],
+  "hostSystemPromptConfigured": [
+    "已配置（{0} 字）",
+    "Configured ({0} chars)",
+    "Configured ({0} char)",
+    0
+  ],
+  "hostSystemPromptHint": [
+    "通过 Paseo 原生 systemPrompt 注入该宿主机后续新建的阶段代理（无论是否开启 Folio MCP 注入）。留空不传递，不影响已运行会话。",
+    "Injected via Paseo native systemPrompt into newly created stage agents on this host, regardless of Folio MCP injection. Leave empty to omit. Running sessions are unaffected."
+  ],
+  "hostSystemPromptPlaceholder": [
+    "可选：输入要注入到新建阶段代理的通用系统提示词（最多 20,000 字）",
+    "Optional: common system prompt for new stage agents (up to 20,000 chars)"
+  ],
+  "hostSystemPromptSaved": [
+    "系统提示词已保存",
+    "System prompt saved"
+  ],
+  "hostSystemPromptUnset": [
+    "未配置",
+    "Not set"
+  ],
+  "hostTest": [
+    "测试连接",
+    "Test connection"
+  ],
+  "hostTestPassed": [
+    "测试成功，读到 {0} 个会话。",
+    "Connection verified. Found {0} sessions.",
+    "Connection verified. Found {0} session."
+  ],
+  "hosts": [
+    "宿主机",
+    "Hosts"
+  ],
+  "hostsAndTokens": [
+    "宿主机与令牌",
+    "Hosts and tokens"
+  ],
+  "hostsSections": [
+    "宿主机与令牌分区",
+    "Hosts and tokens sections"
+  ],
+  "hostsTab": [
+    "宿主机 ({0})",
+    "Hosts ({0})"
+  ],
+  "issueToken": [
+    "签发令牌",
+    "Issue token"
+  ],
+  "local": [
+    "本机",
+    "Local"
+  ],
+  "newToken": [
+    "新建令牌",
+    "New token"
+  ],
+  "noHosts": [
+    "还没有宿主机。",
+    "No hosts yet."
+  ],
+  "noTokens": [
+    "还没有令牌。",
+    "No tokens yet."
+  ],
+  "offlineSnapshot": [
+    "离线快照",
+    "Offline snapshot"
+  ],
+  "online": [
+    "在线",
+    "Online"
+  ],
+  "paseoHosts": [
+    "Paseo 宿主机",
+    "Paseo hosts"
+  ],
+  "promoteBindArchivedHint": [
+    "该会话已归档，仅创建任务，不关联会话。",
+    "This session is archived. The task will be created without binding it."
+  ],
+  "promoteBindSession": [
+    "立即关联此实时会话",
+    "Bind this live session immediately"
+  ],
+  "promoteBindStaleHint": [
+    "宿主机当前离线，仅创建任务，暂不关联实时会话。",
+    "Host is currently offline. The task will be created without binding the live session."
+  ],
+  "promoteDescAgentId": [
+    "会话 ID",
+    "Agent ID"
+  ],
+  "promoteDescBranch": [
+    "分支",
+    "Branch"
+  ],
+  "promoteDescCwd": [
+    "工作目录",
+    "Working directory"
+  ],
+  "promoteDescHeader": [
+    "由宿主机「{0}」上的 Paseo 会话转正。",
+    "Promoted from Paseo session on host “{0}”."
+  ],
+  "promoteDescLatestOutput": [
+    "最近观测输出",
+    "Latest observed output"
+  ],
+  "promoteDescModel": [
+    "模型",
+    "Model"
+  ],
+  "promoteDescParentId": [
+    "父会话 ID",
+    "Parent Agent ID"
+  ],
+  "promoteDescState": [
+    "观测状态",
+    "Observed state"
+  ],
+  "promoteDescStateLive": [
+    "实时",
+    "live"
+  ],
+  "promoteDescStateStale": [
+    "离线快照",
+    "stale snapshot"
+  ],
+  "promoteDescUpdatedAt": [
+    "更新时间",
+    "Updated at"
+  ],
+  "promoteDescWorkspace": [
+    "工作区",
+    "Workspace"
+  ],
+  "promoteDescription": [
+    "任务说明",
+    "Task description"
+  ],
+  "promoteDialogDescription": [
+    "将此临时会话转为正式 Folio 任务，便于跟踪与验收。",
+    "Turn this ephemeral session into a formal Folio task for tracking and review."
+  ],
+  "promoteDialogTitle": [
+    "转正为任务",
+    "Promote session to task"
+  ],
+  "promoteNoProjects": [
+    "请先在总览页创建一个项目，再将会话转正为任务。",
+    "Create a project in Overview first before promoting a session to a task."
+  ],
+  "promoteOpenAfter": [
+    "创建后打开任务详情",
+    "Open task detail after creating"
+  ],
+  "promoteProject": [
+    "所属项目",
+    "Project"
+  ],
+  "promoteSubmit": [
+    "创建任务",
+    "Create task"
+  ],
+  "promoteSubmitting": [
+    "正在创建…",
+    "Creating…"
+  ],
+  "promoteSucceeded": [
+    "已转正为任务「{0}」",
+    "Promoted to task “{0}”"
+  ],
+  "promoteSucceededUnbound": [
+    "已创建任务「{0}」，但关联实时会话失败：{1}",
+    "Created task “{0}”, but binding the live session failed: {1}"
+  ],
+  "promoteTitle": [
+    "任务标题",
+    "Task title"
+  ],
+  "reconnecting": [
+    "重连中 #{0}",
+    "Reconnecting #{0}"
+  ],
+  "relay": [
+    "中继",
+    "Relay"
+  ],
+  "removeNamedToken": [
+    "移除 {0}",
+    "Remove {0}"
+  ],
+  "removeToken": [
+    "移除",
+    "Remove"
+  ],
+  "revokeNamedToken": [
+    "吊销 {0}",
+    "Revoke {0}"
+  ],
+  "revokeToken": [
+    "吊销",
+    "Revoke"
+  ],
+  "sessions": [
+    "{0} 个会话",
+    "{0} sessions",
+    "{0} session"
+  ],
+  "tokenAutoIncluded": [
+    "自动包含",
+    "Included"
+  ],
+  "tokenAutoIncludedBy": [
+    "随 {0} 必选",
+    "Required by {0}"
+  ],
+  "tokenCopyButton": [
+    "复制令牌",
+    "Copy token"
+  ],
+  "tokenCustomBadge": [
+    "自定义",
+    "Custom"
+  ],
+  "tokenDefaultName": [
+    "工作令牌",
+    "Work token"
+  ],
+  "tokenDialogExpiresLocal": [
+    "{0} 到期（本地时间）",
+    "Expires {0} (local)"
+  ],
+  "tokenDialogGranted": [
+    "已授权限",
+    "Granted permissions"
+  ],
+  "tokenDialogNeverRemind": [
+    "请妥善保管并定期轮换",
+    "Store securely and rotate regularly"
+  ],
+  "tokenDialogSummary": [
+    "{0}（{1}/{3} 项 · {2}）",
+    "{0} ({1}/{3} · {2})"
+  ],
+  "tokenExpiry": [
+    "有效期",
+    "Expiration"
+  ],
+  "tokenExpiryCustomHint": [
+    "选择 1 天至 365 天内的到期日期。",
+    "Choose an expiration date between 1 and 365 days from now."
+  ],
+  "tokenExpiryDateInvalid": [
+    "请选择 1 天至 365 天内的有效日期。",
+    "Choose a valid date between 1 and 365 days from now."
+  ],
+  "tokenExpiryDateLabel": [
+    "到期日期",
+    "Expiration date"
+  ],
+  "tokenExpiryDateRangeHint": [
+    "范围：1 天至 365 天（按本地日期 23:59 换算 UTC）。",
+    "Range: 1 to 365 days (converted from 23:59 local time to UTC)."
+  ],
+  "tokenExpiryLocalHint": [
+    "将于 {0} 到期（本地时间，按 UTC 保存）",
+    "Expires {0} (local time, stored as UTC)"
+  ],
+  "tokenExpiryNeverWarning": [
+    "永不过期的令牌在泄露后不会自动失效，建议仅用于受控环境。",
+    "Tokens without expiration stay valid until revoked; use only in controlled environments."
+  ],
+  "tokenExpiryPreset30d": [
+    "30 天（推荐）",
+    "30 days (recommended)"
+  ],
+  "tokenExpiryPreset365d": [
+    "365 天",
+    "365 days"
+  ],
+  "tokenExpiryPreset7d": [
+    "7 天",
+    "7 days"
+  ],
+  "tokenExpiryPreset90d": [
+    "90 天",
+    "90 days"
+  ],
+  "tokenExpiryPresetCustom": [
+    "自定义日期",
+    "Custom date"
+  ],
+  "tokenExpiryPresetNever": [
+    "永不过期",
+    "Never expires"
+  ],
+  "tokenFineGrainedUnsupported": [
+    "当前服务端不支持细粒度令牌，请先升级 Folio 服务端。",
+    "This server does not support fine-grained tokens. Upgrade the Folio server first."
+  ],
+  "tokenFormSubtitle": [
+    "默认最小只读权限与 30 天有效期；签发后权限不可原地修改，明文仅展示一次。",
+    "Starts with minimal read-only access and a 30-day expiry. Permissions cannot be changed after issue, and the secret is shown only once."
+  ],
+  "tokenFormTitle": [
+    "新建细粒度客户端令牌",
+    "New fine-grained client token"
+  ],
+  "tokenGrantedDetails": [
+    "已授权限明细",
+    "Granted permissions"
+  ],
+  "tokenHighRisk": [
+    "高危",
+    "High risk"
+  ],
+  "tokenImmutableHint": [
+    "令牌权限签发后不可原地修改；如需调整，请新建令牌并吊销旧令牌。",
+    "Permissions cannot be modified after issue; issue a new token and revoke the old one."
+  ],
+  "tokenListCountsActiveOnly": [
+    "{0} 枚有效",
+    "{0} active"
+  ],
+  "tokenListCountsMixed": [
+    "{0} 枚有效 · {1} 枚已过期",
+    "{0} active · {1} expired"
+  ],
+  "tokenListTitle": [
+    "客户端令牌",
+    "Client tokens"
+  ],
+  "tokenMetaCreatedAt": [
+    "创建于 {0}",
+    "Created {0}"
+  ],
+  "tokenMetaExpiredAt": [
+    "已于 {0} 过期",
+    "Expired {0}"
+  ],
+  "tokenMetaExpiresAt": [
+    "到期 {0}（本地时间）",
+    "Expires {0} (local)"
+  ],
+  "tokenMetaHighRisk": [
+    "含 {0} 项高危权限",
+    "{0} high-risk"
+  ],
+  "tokenMetaNoHighRisk": [
+    "无高危权限",
+    "No high-risk"
+  ],
+  "tokenModApprovals": [
+    "人工审批与最终验收",
+    "Approvals & acceptance"
+  ],
+  "tokenModConfig": [
+    "站点配置与特权观测",
+    "Site config & privileged"
+  ],
+  "tokenModEvents": [
+    "外部事件",
+    "External events"
+  ],
+  "tokenModTasks": [
+    "任务与协作",
+    "Tasks & collaboration"
+  ],
+  "tokenModWorkflow": [
+    "流程执行与控制",
+    "Workflow execution"
+  ],
+  "tokenModulesCovered": [
+    "覆盖 {0} 个模块",
+    "{0} modules",
+    "{0} module",
+    0
+  ],
+  "tokenName": [
+    "令牌名",
+    "Token name"
+  ],
+  "tokenNameHint": [
+    "1-40 个字符，将作为代理操作署名展示在任务动态中。",
+    "1–40 characters; shown as the agent actor name in task activity."
+  ],
+  "tokenPermBriefsDecide": [
+    "决策简报拍板",
+    "Decide review briefs"
+  ],
+  "tokenPermBriefsDecideDesc": [
+    "经代理接口拍板结构化简报、核销/重开批注及打回作废在途简报。",
+    "Decide structured review briefs, resolve/reopen annotations, and supersede live briefs on send-back."
+  ],
+  "tokenPermConfigRead": [
+    "站点配置只读",
+    "Read site configuration"
+  ],
+  "tokenPermConfigReadDesc": [
+    "读取项目、流程模板、角色、任务类型、宿主机目录与调度/切模型配置。",
+    "Read projects, templates, roles, task types, host catalogs, and scheduling/model-switch settings."
+  ],
+  "tokenPermConfigWrite": [
+    "站点配置写入",
+    "Write site configuration"
+  ],
+  "tokenPermConfigWriteDesc": [
+    "修改项目、模板、角色、任务类型、事件源与全局调度/切模型配置。",
+    "Modify projects, templates, roles, task types, event sources, and scheduling/model-switch config."
+  ],
+  "tokenPermEventsIngest": [
+    "接入外部事件",
+    "Ingest external events"
+  ],
+  "tokenPermEventsIngestDesc": [
+    "写入外部事件（若规则触发自动启动，须同时勾选流程执行与控制）。",
+    "Ingest external events (also requires workflow:write if rules trigger autoStart)."
+  ],
+  "tokenPermEventsRead": [
+    "外部事件只读",
+    "Read external events"
+  ],
+  "tokenPermEventsReadDesc": [
+    "读取外部事件源、外部事件日志与路由演练。",
+    "Read external event sources, event logs, and routing dry-runs."
+  ],
+  "tokenPermSessionWatchesWrite": [
+    "会话任务订阅与代订",
+    "Session task watches & delegation"
+  ],
+  "tokenPermSessionWatchesWriteDesc": [
+    "为指定普通交互对话登记、列举、退订、交接与重查本令牌获准的任务提醒，不含通用任务读取权限。",
+    "Register, list, cancel, hand off, and inspect task notifications for specified ordinary sessions (does not grant tasks:read)."
+  ],
+  "tokenPermSessionWatchesWriteNote": [
+    "风险提示：可向指定对话发送任务信息并唤醒它，即使对方未主动要求；两枚令牌的订阅记录严格隔离。",
+    "Delegation risk: can send task info and wake a specified ordinary session even without its opt-in; records are strictly isolated per token."
+  ],
+  "tokenPermSetupHistoryRead": [
+    "跨宿主机历史会话读取",
+    "Read cross-host setup history"
+  ],
+  "tokenPermSetupHistoryReadDesc": [
+    "仅在初始化任务活跃阶段读取跨宿主机 Paseo 历史会话列表与摘要。",
+    "Read cross-host Paseo session history only during an active setup-proposal stage."
+  ],
+  "tokenPermTasksAccept": [
+    "显式最终验收与结单",
+    "Explicit final acceptance"
+  ],
+  "tokenPermTasksAcceptDesc": [
+    "最终验收、无流程退回、末段结单拍板与改动末段人工门禁。",
+    "Final task acceptance, unstaged send-back, final-stage completion decisions, and editing final manual gates."
+  ],
+  "tokenPermTasksAcceptNote": [
+    "注：不影响流程模板已设为自动推进（autoAdvance）的常规阶段自动结单。",
+    "Note: does not affect standard stages configured with autoAdvance on the template."
+  ],
+  "tokenPermTasksDelete": [
+    "永久删除任务",
+    "Delete tasks permanently"
+  ],
+  "tokenPermTasksDeleteDesc": [
+    "硬删除任务；删除项目（级联删任务）也须同时持有此权限。",
+    "Permanently delete tasks; also required alongside config:write to delete projects."
+  ],
+  "tokenPermTasksRead": [
+    "任务与协作只读",
+    "Read tasks & collaboration"
+  ],
+  "tokenPermTasksReadDesc": [
+    "读任务列表与详情、评论、运行、证据、附件、简报、收件箱、度量与事件流。",
+    "Read tasks, comments, runs, evidence, attachments, briefs, inbox, metrics, and event streams."
+  ],
+  "tokenPermTasksWrite": [
+    "任务与协作写入",
+    "Write tasks & collaboration"
+  ],
+  "tokenPermTasksWriteDesc": [
+    "新建/编辑任务、评论、附件、证据、关联、拆子任务及提交待审简报。",
+    "Create/edit tasks, comments, attachments, evidence, links, child tasks, and submit review briefs."
+  ],
+  "tokenPermWorkflowApproveHuman": [
+    "代过人工把关阶段",
+    "Approve human-gated stages"
+  ],
+  "tokenPermWorkflowApproveHumanDesc": [
+    "代过纯人工阶段、通过非末段手动验收阶段及调整非末段人工门禁。",
+    "Pass human-only stages, advance non-final manual gates, and edit non-final human gates."
+  ],
+  "tokenPermWorkflowWrite": [
+    "流程执行与控制",
+    "Workflow execution & control"
+  ],
+  "tokenPermWorkflowWriteDesc": [
+    "启动、交付常规阶段、打回、Patch/迁移流程、声明等待、分发与关闭任务。",
+    "Start workflows, deliver standard stages, send back, patch/migrate stages, waits, dispatch, and close tasks."
+  ],
+  "tokenPresetCustomDesc": [
+    "已自定义权限组合；勾选写入权限时系统已自动包含对应只读依赖。",
+    "Custom permission set; write permissions automatically include their read dependency."
+  ],
+  "tokenPresetEmptyDesc": [
+    "尚未勾选任何权限；请选择预设或按模块勾选至少 1 项权限。",
+    "No permissions selected yet; choose a preset or select at least 1 permission."
+  ],
+  "tokenPresetFullAdmin": [
+    "完全管理",
+    "Full admin"
+  ],
+  "tokenPresetFullAdminDesc": [
+    "全部 13 项权限（含会话任务订阅代订），含永久删除任务、站点配置写入与跨宿主机历史会话读取。",
+    "All 13 permissions (including delegated session watches), permanent delete, config writes, and setup history."
+  ],
+  "tokenPresetPaseoPlugin": [
+    "Paseo 插件",
+    "Paseo plugin"
+  ],
+  "tokenPresetPaseoPluginDesc": [
+    "适合 Paseo Folio 插件查看、建单、简报审阅拍板、终验与会话任务订阅提醒，剥离硬删任务与站点配置写入。",
+    "Covers Paseo plugin browsing, task creation, brief decisions, final acceptance, and session watch subscriptions without task delete or config write."
+  ],
+  "tokenPresetReadonly": [
+    "只读查询",
+    "Read-only"
+  ],
+  "tokenPresetReadonlyDesc": [
+    "仅读取任务、外部事件与站点配置，零写入权限，适合巡检脚本与只读看板。",
+    "Reads tasks, external events, and site config with zero write access."
+  ],
+  "tokenPresetSectionLabel": [
+    "权限预设与模块矩阵",
+    "Permission presets & module matrix"
+  ],
+  "tokenPresetWorker": [
+    "常规协作",
+    "Worker"
+  ],
+  "tokenPresetWorkerDesc": [
+    "可读写任务与执行常规流程，无人工代审、终验、硬删除、全局配置写或历史会话读取。",
+    "Reads and writes tasks and runs workflows without approvals, final acceptance, deletion, or config writes."
+  ],
+  "tokenRemoved": [
+    "已移除过期令牌",
+    "Expired token removed"
+  ],
+  "tokenRevoked": [
+    "令牌已吊销",
+    "Token revoked"
+  ],
+  "tokenRiskApproval": [
+    "人工审批与验收提示：包含 {0} 项高危权限（{1}），仅签发给受信任客户端或插件。签发后权限不可原地修改。",
+    "Approval & acceptance notice: includes {0} high-risk permissions ({1}). Issue only to trusted clients or plugins. Immutable after issue.",
+    "Approval & acceptance notice: includes {0} high-risk permission ({1}). Issue only to trusted clients or plugins. Immutable after issue.",
+    0
+  ],
+  "tokenRiskApprovalNever": [
+    "人工审批与验收提示：包含 {0} 项高危权限（{1}），且设置为永不过期，泄露后不会自动失效。",
+    "Approval & acceptance notice: includes {0} high-risk permissions ({1}) and never expires; revoke manually if leaked.",
+    "Approval & acceptance notice: includes {0} high-risk permission ({1}) and never expires; revoke manually if leaked.",
+    0
+  ],
+  "tokenRiskNone": [
+    "无法签发：请至少勾选 1 项权限后再签发令牌。",
+    "Cannot issue: select at least one permission first."
+  ],
+  "tokenRiskPrivilege": [
+    "高危站点特权提示：包含 {0} 项高危权限（{1}），可永久删除数据、向指定对话发送提醒并唤醒它、修改全局配置或读取跨宿主机历史。签发后权限不可原地修改。",
+    "High-privilege warning: includes {0} high-risk permissions ({1}) that can delete data, send task notifications and wake specified sessions, edit site config, or read cross-host history. Immutable after issue.",
+    "High-privilege warning: includes {0} high-risk permission ({1}) that can delete data, send task notifications and wake specified sessions, edit site config, or read cross-host history. Immutable after issue.",
+    0
+  ],
+  "tokenRiskPrivilegeNever": [
+    "高危站点特权提示：包含 {0} 项高危权限（{1}），可永久删除数据、向指定对话发送提醒并唤醒它、修改全局配置或读取跨宿主机历史。且设置为永不过期，泄露后不会自动失效。",
+    "High-privilege warning: includes {0} high-risk permissions ({1}) that can delete data, send task notifications and wake specified sessions, edit site config, or read cross-host history. With no expiration, it will not expire automatically if leaked.",
+    "High-privilege warning: includes {0} high-risk permission ({1}) that can delete data, send task notifications and wake specified sessions, edit site config, or read cross-host history. With no expiration, it will not expire automatically if leaked.",
+    0
+  ],
+  "tokenRiskReadonly": [
+    "最小只读范围：已选 {0} 项只读权限，无法修改任何任务、流程或站点配置。签发后权限不可原地修改。",
+    "Minimal read-only scope: {0} read permissions selected; cannot modify tasks, workflows, or config. Immutable after issue.",
+    "Minimal read-only scope: {0} read permission selected; cannot modify tasks, workflows, or config. Immutable after issue.",
+    0
+  ],
+  "tokenRiskStandard": [
+    "生效范围：已选 {0} 项常规读写/执行权限，无人工代审、最终验收、硬删除或站点配置写入能力。签发后权限不可原地修改。",
+    "Effective scope: {0} standard permissions; no human approval, final acceptance, permanent delete, or config write. Immutable after issue.",
+    "Effective scope: {0} standard permission; no human approval, final acceptance, permanent delete, or config write. Immutable after issue.",
+    0
+  ],
+  "tokenSaveHint": [
+    "请现在复制并妥善保存。Folio 不会把它存入浏览器，关闭后无法再次查看明文。",
+    "Copy and store it securely now. Folio will not save it in this browser, and you cannot view it again after closing."
+  ],
+  "tokenSelectedCount": [
+    "已选 {0} / {1} 项权限",
+    "{0} / {1} selected"
+  ],
+  "tokenShownOnce": [
+    "令牌只显示这一次",
+    "This token is shown only once"
+  ],
+  "tokenStatusExpired": [
+    "已过期",
+    "Expired"
+  ],
+  "tokenStatusExpiresOn": [
+    "{0} 到期",
+    "Expires {0}"
+  ],
+  "tokenStatusExpiringDays": [
+    "{0} 天后到期",
+    "Expires in {0}d"
+  ],
+  "tokenStatusExpiringSoon": [
+    "1 天内到期",
+    "Expires in <1d"
+  ],
+  "tokenStatusNeverExpires": [
+    "永不过期",
+    "Never expires"
+  ],
+  "tokens": [
+    "令牌",
+    "Tokens"
+  ],
+  "tokensTab": [
+    "令牌 ({0})",
+    "Tokens ({0})"
+  ],
+  "viewHosts": [
+    "查看宿主机",
+    "View hosts"
+  ],
+  "webhookTargetAdvanced": [
+    "请求头与载荷模板",
+    "Headers and payload template"
+  ],
+  "webhookTargetCapabilities": [
+    "签名派发，等待回调。不支持交互对话、工作区或宿主机调度。",
+    "Signs and sends requests, then waits for callbacks. No interactive chat, workspace, or host schedules."
+  ],
+  "webhookTargetDelete": [
+    "删除「{0}」？",
+    "Delete {0}?"
+  ],
+  "webhookTargetEdit": [
+    "编辑 Webhook 目标",
+    "Edit Webhook target"
+  ],
+  "webhookTargetHeaders": [
+    "自定义请求头（JSON）",
+    "Custom headers (JSON)"
+  ],
+  "webhookTargetHeadersHint": [
+    "留空保留现有值，输入 {} 清空。",
+    "Leave blank to keep the current values, or enter {} to clear them."
+  ],
+  "webhookTargetInvalidJson": [
+    "请求头和载荷模板必须是 JSON 对象。",
+    "Headers and the payload template must be JSON objects."
+  ],
+  "webhookTargetRotate": [
+    "轮换签名密钥",
+    "Rotate signing secret"
+  ],
+  "webhookTargetTemplate": [
+    "载荷模板（可选 JSON）",
+    "Payload template (optional JSON)"
+  ],
+  "webhookTargetTemplateHint": [
+    "使用 JSON 对象；只替换字符串中的允许变量。",
+    "Use a JSON object. Only supported variables in strings are replaced."
+  ],
+  "webhookTargetTestFailed": [
+    "测试请求未获确认",
+    "Test request was not confirmed"
+  ],
+  "webhookTargetTestOk": [
+    "测试请求已受理",
+    "Test request accepted"
+  ],
+  "webhookTargetUrl": [
+    "Webhook URL",
+    "Webhook URL"
+  ]
+}

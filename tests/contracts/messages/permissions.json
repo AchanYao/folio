@@ -1,0 +1,268 @@
+{
+  "hostPermProxyConfirmEnable": [
+    "确认开启",
+    "Enable proxy"
+  ],
+  "hostPermProxyDefaultOff": [
+    "默认关闭",
+    "Off by default"
+  ],
+  "hostPermProxyDialogDesc": [
+    "开启后，仅已登录的人类浏览器会话可在 Folio 台面与任务详情页审批该宿主机的 Paseo 工具权限请求。",
+    "Once enabled, only signed-in human browser sessions can approve or deny Paseo tool permission requests for this host in Folio."
+  ],
+  "hostPermProxyDialogTitle": [
+    "开启「{0}」站内工具权限代理",
+    "Enable in-app permission proxy for “{0}”"
+  ],
+  "hostPermProxyDisabledToast": [
+    "已关闭宿主机站内工具权限代理",
+    "Host in-app permission proxy disabled"
+  ],
+  "hostPermProxyEnabledBadge": [
+    "已开启",
+    "Enabled"
+  ],
+  "hostPermProxyEnabledToast": [
+    "已开启宿主机站内工具权限代理",
+    "Host in-app permission proxy enabled"
+  ],
+  "hostPermProxyHint": [
+    "默认关闭。开启后，仅已登录的人类同源浏览器会话可在台面与任务详情页审批该宿主机的 Paseo 工具权限；Agent、MCP 与客户端令牌始终物理零可达。",
+    "Off by default. When enabled, only signed-in same-origin human browser sessions can respond to Paseo tool permissions for this host; Agents, MCP, and client tokens have zero access."
+  ],
+  "hostPermProxyLabel": [
+    "允许人类在站内代理工具权限",
+    "Allow human in-app tool permission proxy"
+  ],
+  "hostPermProxyPassphraseGate": [
+    "需先开启真实站点口令（且非演示模式）后才可启用站内权限代理。",
+    "Requires a real site passphrase outside demo mode before enabling."
+  ],
+  "hostPermProxyRiskAudit": [
+    "本开关变更与每次权限放行/拒绝均写入管理员审计日志；宿主机更换端点时自动重置为关闭。",
+    "Toggle changes and every permission response are written to the admin audit log; retargeting the host automatically resets this toggle to off."
+  ],
+  "hostPermProxyRiskHold": [
+    "高危操作（Shell 命令、文件写改、未识别工具）强制按住 0.5 秒确认；拒绝一键生效。",
+    "High-risk actions (shell commands, file edits/writes, unknown tools) require a 0.5s hold to allow; deny applies immediately."
+  ],
+  "hostPermProxyRiskHumanOnly": [
+    "仅限人类同源浏览器会话；Agent、MCP 与所有客户端令牌物理零可达。",
+    "Limited to same-origin human browser sessions; Agents, MCP, and all client tokens have zero access."
+  ],
+  "permAllowBlockAnswerRequiresPaseo": [
+    "该问题需要填写或选择答案，仅支持站内拒绝；如需作答请前往 Paseo。",
+    "This question requires an answer; you can deny here or answer in Paseo."
+  ],
+  "permAllowBlockProviderUnsupported": [
+    "该提供方或请求形态暂不支持站内确认，请在 Paseo 中处理。",
+    "This provider or request shape is not supported in Folio. Handle it in Paseo."
+  ],
+  "permAllowBlockRedacted": [
+    "高危参数触发模式脱敏，仅支持站内拒绝；请前往 Paseo 查看原文后放行。",
+    "High-risk details triggered pattern redaction; deny here or inspect the raw request in Paseo before allowing."
+  ],
+  "permAllowBlockRequiresPaseo": [
+    "该请求涉及会话级模式或范围变更，仅支持站内拒绝；如需批准请前往 Paseo。",
+    "This request changes session mode or scope; you can deny here or approve in Paseo."
+  ],
+  "permAllowBlockTruncated": [
+    "高危参数已截断，仅支持站内拒绝；请前往 Paseo 查看完整内容后放行。",
+    "High-risk details were truncated; deny here or inspect the full request in Paseo before allowing."
+  ],
+  "permAllowClick": [
+    "放行",
+    "Allow"
+  ],
+  "permAllowReadOnlyHint": [
+    "只读工具，单点即可确认",
+    "Read-only tool, single click to confirm"
+  ],
+  "permBlockDemoMode": [
+    "演示模式下已禁站内工具权限代理，请在 Paseo 中处理。",
+    "In-app permission proxy is disabled in demo mode. Handle it in Paseo."
+  ],
+  "permBlockHostDisabled": [
+    "宿主机「{0}」尚未开启站内权限代理（默认关闭）。",
+    "Host “{0}” has not enabled in-app permission proxy (off by default)."
+  ],
+  "permBlockHostDisabledUnnamed": [
+    "目标宿主机尚未开启站内权限代理（默认关闭）。",
+    "Target host has not enabled in-app permission proxy (off by default)."
+  ],
+  "permBlockHostOffline": [
+    "宿主机当前离线，暂无法站内审批；请待重连或在 Paseo 中处理。",
+    "Host is currently offline. Wait for reconnect or handle it in Paseo."
+  ],
+  "permBlockPassphraseRequired": [
+    "当前站点处于免口令模式，站内权限代理已关闭。设置真实站点口令后可开启，或在 Paseo 中处理。",
+    "This site is in passwordless mode, so in-app permission proxy is disabled. Set a real site passphrase or handle it in Paseo."
+  ],
+  "permBlockSnapshotStale": [
+    "权限快照已过时，请刷新状态或前往 Paseo 核对。",
+    "Permission snapshot is stale. Refresh or inspect it in Paseo."
+  ],
+  "permBlockUnsupportedDriver": [
+    "当前执行驱动不支持站内工具权限代理。",
+    "This execution driver does not support in-app permission proxy."
+  ],
+  "permCwdPrefix": [
+    "目录 {0}",
+    "Dir {0}"
+  ],
+  "permDeny": [
+    "拒绝",
+    "Deny"
+  ],
+  "permDetailIntro": [
+    "当前代理请求执行受保护工具；核对命令与参数后，可在此直接放行或拒绝。",
+    "The agent requested a protected tool; review the command and arguments before allowing or denying."
+  ],
+  "permDisclosureCommand": [
+    "查看完整命令与目录",
+    "View full command & directory"
+  ],
+  "permDisclosureDiff": [
+    "查看文件差异",
+    "View file diff"
+  ],
+  "permDisclosureParams": [
+    "查看参数详情",
+    "View parameter details"
+  ],
+  "permDisclosureWrite": [
+    "查看写入内容",
+    "View file content"
+  ],
+  "permEnableOnHosts": [
+    "前往宿主机开启",
+    "Enable on Hosts"
+  ],
+  "permHandleInPaseo": [
+    "在 Paseo 处理",
+    "Handle in Paseo"
+  ],
+  "permHoldAllowActive": [
+    "按住确认 · {0}s",
+    "Hold · {0}s"
+  ],
+  "permHoldAllowIdle": [
+    "按住放行 (0.5s)",
+    "Hold to allow (0.5s)"
+  ],
+  "permHoldCancelledSr": [
+    "已松开，未放行权限。",
+    "Released before confirmation; permission not allowed."
+  ],
+  "permHoldConfirmedSr": [
+    "已完成长按确认，正在提交放行。",
+    "Hold confirmed; submitting allow response."
+  ],
+  "permHoldHint": [
+    "长按或按住 Space / Enter 0.5s 放行",
+    "Hold pointer or Space / Enter 0.5s to allow"
+  ],
+  "permMetaDiffRedacted": [
+    "+{0} −{1} · 已脱敏",
+    "+{0} −{1} · Redacted"
+  ],
+  "permMetaLinesRedacted": [
+    "{0} 行 · 已脱敏",
+    "{0} lines · Redacted",
+    "{0} line · Redacted"
+  ],
+  "permMetaRedacted": [
+    "已脱敏",
+    "Redacted"
+  ],
+  "permMetaTruncated": [
+    "已截断",
+    "Truncated"
+  ],
+  "permPendingCountMore": [
+    "另有 {0} 条待批权限",
+    "{0} more pending permissions",
+    "{0} more pending permission"
+  ],
+  "permRefreshStatus": [
+    "刷新状态",
+    "Refresh"
+  ],
+  "permRiskHigh": [
+    "高危 · 须长按",
+    "High risk · Hold"
+  ],
+  "permRiskReadOnly": [
+    "只读",
+    "Read-only"
+  ],
+  "permSending": [
+    "提交中…",
+    "Sending…"
+  ],
+  "permSentUnconfirmed": [
+    "已发送，等待 Paseo 确认。",
+    "Sent; awaiting confirmation from Paseo."
+  ],
+  "permSubmittedToast": [
+    "已提交工具权限响应",
+    "Permission response submitted"
+  ],
+  "permSubtitleEdit": [
+    "修改源码文件",
+    "Edit file"
+  ],
+  "permSubtitleFetch": [
+    "网络请求",
+    "Fetch URL"
+  ],
+  "permSubtitleMcp": [
+    "MCP 工具",
+    "MCP tool"
+  ],
+  "permSubtitleMode": [
+    "模式切换",
+    "Mode switch"
+  ],
+  "permSubtitlePlan": [
+    "方案确认",
+    "Plan approval"
+  ],
+  "permSubtitleQuestion": [
+    "问题作答",
+    "Question"
+  ],
+  "permSubtitleRead": [
+    "只读文件检查",
+    "Read file"
+  ],
+  "permSubtitleSearch": [
+    "代码搜索",
+    "Search"
+  ],
+  "permSubtitleShell": [
+    "执行 Shell 命令",
+    "Run shell command"
+  ],
+  "permSubtitleSubAgent": [
+    "子代理调用",
+    "Sub-agent"
+  ],
+  "permSubtitleTool": [
+    "工具权限请求",
+    "Tool permission"
+  ],
+  "permSubtitleWorktree": [
+    "工作树初始化",
+    "Worktree setup"
+  ],
+  "permSubtitleWrite": [
+    "写入文件",
+    "Write file"
+  ],
+  "permViewInPaseo": [
+    "在 Paseo 查看",
+    "View in Paseo"
+  ]
+}

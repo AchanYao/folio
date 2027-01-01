@@ -1,6 +1,6 @@
 import { messageCatalog } from "@/lib/message-entry";
 
-export const roleMessages = messageCatalog({
+const catalog = messageCatalog({
   roles: ["角色", "Roles"],
   rolesSubtitle: [
     "维护跨项目复用的全局系统提示词，流程中的 Agent 阶段按需挂载。",
@@ -103,3 +103,11 @@ export const roleMessages = messageCatalog({
     "Stages without a role field in older templates keep their existing local role binding.",
   ],
 });
+
+declare module "@/lib/message-entry" {
+  interface MessageCatalogRegistry {
+    "roles": typeof catalog;
+  }
+}
+
+export default catalog;

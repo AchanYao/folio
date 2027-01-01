@@ -1,0 +1,2699 @@
+{
+  "aLinkOnlyIdentifiesA": [
+    "关联只记住任务和哪个 Paseo 会话有关。派发是另一步，默认不打断正在跑的回合。",
+    "A link only identifies a related Paseo session. Dispatch is separate and does not interrupt a running turn by default."
+  ],
+  "accept": [
+    "验收完成",
+    "Accept"
+  ],
+  "acceptTask": [
+    "验收通过",
+    "Accept"
+  ],
+  "acceptanceChecklist": [
+    "逐条验收核对清单",
+    "Acceptance checklist"
+  ],
+  "acceptanceProgress": [
+    "{0} / {1} 已核对",
+    "{0} / {1} checked"
+  ],
+  "acceptanceRecheck": [
+    "已开启新一轮，请重新核对验收项。",
+    "A new round has started. Check the acceptance items again."
+  ],
+  "acceptanceUnchecked": [
+    "还有 {0} 条验收标准未核对。",
+    "{0} acceptance items remain unchecked.",
+    "{0} acceptance item remains unchecked."
+  ],
+  "activityLogCount": [
+    "{0} 条",
+    "{0}"
+  ],
+  "activityLogCountWithAlerts": [
+    "{0} 条 · 含 {1} 条异常/提醒",
+    "{0} · {1} alerts",
+    "{0} · {1} alert",
+    1
+  ],
+  "activityLogEmpty": [
+    "暂无活动记录。",
+    "No activity logs yet."
+  ],
+  "activityLogTitle": [
+    "活动记录",
+    "Activity log"
+  ],
+  "addExternalLink": [
+    "添加外链",
+    "Add external link"
+  ],
+  "addLink": [
+    "添加关联",
+    "Add link"
+  ],
+  "archivedUnlockStage": [
+    "{0}（已归档）",
+    "{0} (archived)"
+  ],
+  "artifactName": [
+    "产物名称",
+    "Artifact name"
+  ],
+  "attachConfirm": [
+    "确认关联",
+    "Link session"
+  ],
+  "attachDone": [
+    "已将游离会话关联到阶段",
+    "Linked the unmanaged session to the stage"
+  ],
+  "attachNoEligibleSession": [
+    "没有可关联的在线游离会话。",
+    "No eligible online unmanaged session."
+  ],
+  "attachPickSession": [
+    "游离会话",
+    "Unmanaged session"
+  ],
+  "attachPickStage": [
+    "阶段",
+    "Stage"
+  ],
+  "attachSendPromptHint": [
+    "只绑定观察，不发消息",
+    "Only links and observes the session without sending a message"
+  ],
+  "attachmentDeleted": [
+    "附件已删除",
+    "Attachment deleted"
+  ],
+  "attachmentHelp": [
+    "单个文件不超过 25MB。图片与 HTML 可在弹窗内安全预览，文本和 PDF 在新标签打开。",
+    "Files are limited to 25 MB each. Preview images and HTML safely in a dialog, or open text and PDFs in a new tab."
+  ],
+  "attachmentInlineBlocked": [
+    "该文件类型不允许在新标签页直接打开，请下载原文件查看。",
+    "This file type cannot be opened directly in a new tab. Download the original file instead."
+  ],
+  "attachmentOnPreviousBackend": [
+    "该附件存于旧存储后端，当前不可访问",
+    "This attachment is on a previous storage backend and cannot be accessed."
+  ],
+  "attachmentRequestFailed": [
+    "附件请求失败（{0}），可以重试。",
+    "Attachment request failed ({0}). You can retry."
+  ],
+  "attachmentsArtifacts": [
+    "附件与产物",
+    "Attachments & artifacts"
+  ],
+  "attachmentsUploaded": [
+    "已上传 {0} 个附件",
+    "Uploaded {0} attachments",
+    "Uploaded {0} attachment"
+  ],
+  "backToTasks": [
+    "返回任务",
+    "Back to tasks"
+  ],
+  "blockedByThisTaskWaits": [
+    "被阻塞（本任务等待对方）",
+    "Blocked by (this task waits for the other task)"
+  ],
+  "blocks": [
+    "阻塞",
+    "Blocks"
+  ],
+  "blocksThisTaskIsUpstream": [
+    "阻塞（本任务是上游）",
+    "Blocks (this task is upstream)"
+  ],
+  "changeProjectConfirmDescription": [
+    "更换项目只调整所属项目与项目级资源归属，不会更换已有阶段与执行环境（流程阶段、宿主机、工作目录或 worktree 配置）。其他属性的修改照常保存。",
+    "Changing the project only updates ownership and project-scoped resource pools; existing stages and the execution environment (workflow stages, host, working directory, or worktree settings) stay unchanged. Other edited properties are saved as usual."
+  ],
+  "changeProjectConfirmTitle": [
+    "更换所属项目？",
+    "Change project?"
+  ],
+  "changeRelationship": [
+    "修改 {0} 的关系",
+    "Change relationship for {0}"
+  ],
+  "changeUnlockStage": [
+    "修改 {0} 的解锁条件",
+    "Change unlock condition for {0}"
+  ],
+  "childTask": [
+    "子任务",
+    "Child task"
+  ],
+  "childTaskThisIsParent": [
+    "子任务（本任务是父任务）",
+    "Child task (this task is parent)"
+  ],
+  "chooseATask": [
+    "选择任务",
+    "Choose a task"
+  ],
+  "chooseAttachments": [
+    "选择附件",
+    "Choose attachments"
+  ],
+  "chooseSession": [
+    "选择会话",
+    "Choose session"
+  ],
+  "closeBlockedDependents": [
+    "关闭不会自动解锁以下任务。请人工调整依赖，或一并关闭这些任务。",
+    "Closing will not unblock these tasks. Change their dependencies manually or close them too."
+  ],
+  "closeReasonLength": [
+    "请填写关闭原因（1–4000 字符）。",
+    "Enter a close reason (1–4,000 characters)."
+  ],
+  "closeRemoteWarning": [
+    "关闭只停止 Folio 侧流程并吊销阶段令牌，不会自动停止外部 Paseo Agent。如需停止，请前往 Paseo 处理。",
+    "Closing stops the workflow in Folio and revokes its run tokens. It does not stop the external Paseo Agent. To stop it, go to Paseo."
+  ],
+  "closeTask": [
+    "关闭任务",
+    "Close task"
+  ],
+  "closeTaskDescription": [
+    "关闭表示决定不做，不是已完成。历史会保留，任务不能重开。若以后要做，请新建并关联任务。",
+    "Close this task without marking it done. History is kept and the task cannot be reopened. If you decide to do it later, create and link a new task."
+  ],
+  "closeTaskPlaceholder": [
+    "例如：第三方更新已覆盖需求",
+    "For example: a vendor update already covers this need"
+  ],
+  "closeTaskReason": [
+    "关闭原因",
+    "Close reason"
+  ],
+  "closeWorkspaceImpact": [
+    "归档会收起其中的 Agent 与终端，并可能移除受管 worktree。",
+    "Archiving takes the Workspace’s Agents and terminals offline and may remove its managed worktree."
+  ],
+  "closeWorkspaceLoss": [
+    "未提交改动可能丢失。",
+    "You may lose uncommitted changes."
+  ],
+  "closeWorkspaceResultHint": [
+    "Folio 不会单独停止 Agent。结果见关闭后的「属性 → 活动记录」；若归档跳过、失败或未确认，请到 Paseo 核实。",
+    "Folio does not stop Agents separately. See Properties → Activity log after closing. If archival is skipped, fails, or is unconfirmed, check Paseo."
+  ],
+  "closeWorkspaceWarning": [
+    "已开启 Workspace 自动归档。关闭后，Folio 会在后台按完成时相同的归属与共享规则检查本任务新建的 Workspace。",
+    "Workspace auto-archive is on. After closing, Folio checks Workspaces created for this task in the background, using the same ownership and sharing rules as completion."
+  ],
+  "closedRemoteWarning": [
+    "Folio 已关闭任务并吊销阶段令牌。外部 Paseo Agent 未自动停止，如需停止请前往 Paseo 处理。",
+    "Folio closed the task and revoked its run tokens. The external Paseo Agent was not stopped automatically. To stop it, go to Paseo."
+  ],
+  "closedTaskLocked": [
+    "已关闭任务不能修改状态。",
+    "A closed task’s status cannot be changed."
+  ],
+  "closedWorkspaceNotice": [
+    "关闭已触发专属 Workspace 归档检查。归档可能一并收起其中的 Agent 与终端、移除受管 worktree。Folio 未单独停止 Agent。结果见「属性 → 活动记录」；若跳过、失败或未确认，请到 Paseo 核实。",
+    "Closing requested an archive check for task-owned Workspaces. Archiving may take their Agents and terminals offline and remove managed worktrees. Folio did not stop Agents separately. See Properties → Activity log for results. If archival was skipped, failed, or is unconfirmed, check Paseo."
+  ],
+  "comment": [
+    "评论",
+    "Comment"
+  ],
+  "commentActionsWhole": [
+    "整条 {0}",
+    "Whole {0}"
+  ],
+  "commentActorAgent": [
+    "代理",
+    "Agent"
+  ],
+  "commentActorHuman": [
+    "人工",
+    "Human"
+  ],
+  "commentActorSystem": [
+    "系统",
+    "System"
+  ],
+  "commentAddRef": [
+    "引用",
+    "Reference"
+  ],
+  "commentAddRefTitle": [
+    "引用验收标准、运行、产物或附件",
+    "Reference criteria, runs, artifacts, or attachments"
+  ],
+  "commentAnnotationCount": [
+    "{0} 处标注",
+    "{0} annotations",
+    "{0} annotation"
+  ],
+  "commentAnnotationImageDeleted": [
+    "原截图已删除",
+    "Original screenshot deleted"
+  ],
+  "commentArtifactCount": [
+    "{0} 个产物",
+    "{0} artifacts",
+    "{0} artifact"
+  ],
+  "commentArtifactDeleted": [
+    "产物已移除",
+    "Artifact removed"
+  ],
+  "commentArtifactsCapReached": [
+    "单条评论最多关联 {0} 个产物。",
+    "A comment can link at most {0} artifacts."
+  ],
+  "commentAttachMedia": [
+    "附件/产物",
+    "Media"
+  ],
+  "commentAttachMediaTitle": [
+    "上传或关联本任务附件与产物",
+    "Upload or link task attachments and artifacts"
+  ],
+  "commentAttachmentDeleted": [
+    "附件已删除",
+    "Attachment deleted"
+  ],
+  "commentAttachmentsCapReached": [
+    "单条评论最多关联 {0} 个附件。",
+    "A comment can attach at most {0} files."
+  ],
+  "commentBodyRequired": [
+    "请填写评论正文后再发送。",
+    "Add a comment message before posting."
+  ],
+  "commentCancelFollow": [
+    "取消跟进",
+    "Cancel follow-up"
+  ],
+  "commentChooseFiles": [
+    "选择本地文件",
+    "Choose files"
+  ],
+  "commentCollapse": [
+    "收起全文",
+    "Show less"
+  ],
+  "commentDropActive": [
+    "松开以添加到待上传列表",
+    "Drop to attach to this comment"
+  ],
+  "commentExistingArtifacts": [
+    "已有产物",
+    "Existing artifacts"
+  ],
+  "commentExistingAttachments": [
+    "已有附件",
+    "Existing attachments"
+  ],
+  "commentExpand": [
+    "展开全文",
+    "Show full text"
+  ],
+  "commentFollowChangeRequest": [
+    "要求修改",
+    "Request change"
+  ],
+  "commentFollowDeleted": [
+    "跟进的原评论已删除",
+    "The followed comment was deleted."
+  ],
+  "commentFollowJumpHint": [
+    "· 点击回跳",
+    "· Jump back"
+  ],
+  "commentFollowJumpTitle": [
+    "跳回原评论 {0}",
+    "Jump back to {0}"
+  ],
+  "commentFollowQuestion": [
+    "提问",
+    "Ask"
+  ],
+  "commentFollowTarget": [
+    "跟进 {0}",
+    "Follow-up {0}"
+  ],
+  "commentFollowing": [
+    "正在跟进 {0}",
+    "Following {0}"
+  ],
+  "commentFollowingFlag": [
+    "· 跟进中",
+    "· Following"
+  ],
+  "commentIntent": [
+    "评论类型",
+    "Comment type"
+  ],
+  "commentKindChangeRequest": [
+    "要求修改",
+    "Change request"
+  ],
+  "commentKindDecision": [
+    "决定",
+    "Decision"
+  ],
+  "commentKindHandoff": [
+    "交接",
+    "Handoff"
+  ],
+  "commentKindNote": [
+    "说明",
+    "Note"
+  ],
+  "commentKindQuestion": [
+    "提问",
+    "Question"
+  ],
+  "commentKindReview": [
+    "审查",
+    "Review"
+  ],
+  "commentLocateInFiles": [
+    "在附件页查看",
+    "Locate in files"
+  ],
+  "commentMediaCount": [
+    "{0} 个附件",
+    "{0} attachments",
+    "{0} attachment"
+  ],
+  "commentNoExistingMedia": [
+    "本任务暂无已有附件或产物。",
+    "No existing attachments or artifacts on this task."
+  ],
+  "commentNoRefTargets": [
+    "本任务暂无可引用的条目。",
+    "No referenceable items on this task yet."
+  ],
+  "commentNotifyArchived": [
+    "「{0}」· 未发送：Agent 已归档。",
+    "{0} · Not sent: the Agent is archived."
+  ],
+  "commentNotifyArchiving": [
+    "「{0}」· 未发送：正在自动归档 Agent。",
+    "{0} · Not sent: the Agent is being archived."
+  ],
+  "commentNotifyChecking": [
+    "「{0}」· 正在查证 Agent 状态…",
+    "{0} · Checking Agent status…"
+  ],
+  "commentNotifyClosedAgent": [
+    "「{0}」· 未发送：Agent 已关闭且不能续用。",
+    "{0} · Not sent: the Agent is closed and cannot resume."
+  ],
+  "commentNotifyClosedTask": [
+    "「{0}」· 未发送：任务已关闭。",
+    "{0} · Not sent: the task was closed."
+  ],
+  "commentNotifyDriverUnsupported": [
+    "「{0}」· 未发送：执行驱动不支持对话。",
+    "{0} · Not sent: this execution driver does not support chat."
+  ],
+  "commentNotifyEndpoint": [
+    "「{0}」· 未发送：宿主机已移除或端点已更改。",
+    "{0} · Not sent: the host was removed or its endpoint changed."
+  ],
+  "commentNotifyInspection": [
+    "「{0}」· 未发送：无法查证 Agent 状态。",
+    "{0} · Not sent: couldn’t verify the Agent’s status."
+  ],
+  "commentNotifyMismatch": [
+    "「{0}」· 未发送：Agent 归属不一致。",
+    "{0} · Not sent: the Agent doesn’t match this task."
+  ],
+  "commentNotifyMissing": [
+    "「{0}」· 未发送：Agent 不存在。",
+    "{0} · Not sent: the Agent no longer exists."
+  ],
+  "commentNotifyNoAgent": [
+    "「{0}」· 未发送：阶段尚未绑定 Agent。",
+    "{0} · Not sent: the stage has no bound Agent."
+  ],
+  "commentNotifyOffline": [
+    "「{0}」· 未发送：宿主机离线或未就绪。",
+    "{0} · Not sent: the host is offline or not ready."
+  ],
+  "commentNotifyPermissions": [
+    "「{0}」· 未发送：Agent 有待批权限，请到 Paseo 处理。",
+    "{0} · Not sent: the Agent has pending permissions. Review them in Paseo."
+  ],
+  "commentNotifyRejected": [
+    "「{0}」· 发送失败：Paseo 宿主机拒绝消息。",
+    "{0} · Send failed: the Paseo host declined the message."
+  ],
+  "commentNotifyResumePending": [
+    "「{0}」· 未发送：当前阶段正在等待或核查恢复指令。",
+    "{0} · Not sent: the stage has a pending or unverified resume."
+  ],
+  "commentNotifySending": [
+    "「{0}」· 正在发送至 Agent 会话…",
+    "{0} · Sending to the Agent session…"
+  ],
+  "commentNotifySent": [
+    "「{0}」· 已发送至 Agent 会话",
+    "{0} · Sent to the Agent session"
+  ],
+  "commentNotifyTargetChanged": [
+    "「{0}」· 未发送：查证期间目标已变化。",
+    "{0} · Not sent: the target changed during verification."
+  ],
+  "commentNotifyUnconfirmed": [
+    "「{0}」· 发送结果未确认，请到 Paseo 核实。",
+    "{0} · Delivery unconfirmed. Check in Paseo."
+  ],
+  "commentNotifyUnknownAgent": [
+    "「{0}」· 未发送：Agent 状态未知。",
+    "{0} · Not sent: the Agent’s status is unknown."
+  ],
+  "commentOpenPreview": [
+    "查看大图预览",
+    "Open preview"
+  ],
+  "commentOpenQueue": [
+    "未闭环",
+    "Open items"
+  ],
+  "commentOutline": [
+    "章节跳转",
+    "Section jump"
+  ],
+  "commentOutlineLabel": [
+    "目录",
+    "Sections"
+  ],
+  "commentOutlineMore": [
+    "还有 {0} 个章节",
+    "{0} more sections"
+  ],
+  "commentPasteDropHint": [
+    "支持直接粘贴截图或拖入文件（单文件 ≤ 25MB，发送时上传）",
+    "Paste screenshots or drop files here (≤ 25 MB each; uploaded when posted)"
+  ],
+  "commentPendingUpload": [
+    "待上传",
+    "Pending upload"
+  ],
+  "commentPosted": [
+    "评论已发送",
+    "Comment posted"
+  ],
+  "commentPostedWithNotification": [
+    "评论已保存。{0}",
+    "Comment saved. {0}"
+  ],
+  "commentRefChanged": [
+    "已变更",
+    "Changed"
+  ],
+  "commentRefCount": [
+    "{0} 条引用",
+    "{0} references",
+    "{0} reference"
+  ],
+  "commentRefDeleted": [
+    "已删除",
+    "Deleted"
+  ],
+  "commentRefKindArtifact": [
+    "产物",
+    "Artifact"
+  ],
+  "commentRefKindAttachment": [
+    "附件",
+    "Attachment"
+  ],
+  "commentRefKindCriterion": [
+    "验收",
+    "Criterion"
+  ],
+  "commentRefKindStageRun": [
+    "运行",
+    "Run"
+  ],
+  "commentRefsCapReached": [
+    "单条评论最多添加 {0} 条引用。",
+    "A comment can include at most {0} references."
+  ],
+  "commentRemoveDraftItem": [
+    "移除 {0}",
+    "Remove {0}"
+  ],
+  "commentReopen": [
+    "重开",
+    "Reopen"
+  ],
+  "commentResolve": [
+    "核销",
+    "Resolve"
+  ],
+  "commentResolvedBy": [
+    "由 {0} 核销",
+    "Resolved by {0}"
+  ],
+  "commentResolvedItemsCount": [
+    "{0} 项已解决",
+    "{0} resolved"
+  ],
+  "commentSaved": [
+    "评论已保存",
+    "Comment saved"
+  ],
+  "commentScopeStage": [
+    "阶段作用域",
+    "Stage scope"
+  ],
+  "commentScopeStageNamed": [
+    "阶段：{0}",
+    "Stage: {0}"
+  ],
+  "commentScopedActionTitle": [
+    "针对 {0}：{1}",
+    "{1} on {0}"
+  ],
+  "commentSelectionActions": [
+    "划词跟进",
+    "Selection follow-up"
+  ],
+  "commentShortcutCompact": [
+    "@ 通知阶段 · ⌘↵ 发送",
+    "@ notify · ⌘↵ post"
+  ],
+  "commentShortcutCompactNoStage": [
+    "⌘↵ 发送",
+    "⌘↵ post"
+  ],
+  "commentShortcutHint": [
+    "按 Ctrl/Cmd+Enter 发送，Enter 换行。",
+    "Press Ctrl/Cmd+Enter to post, Enter for a new line."
+  ],
+  "commentStageAllNamed": [
+    "@所有 Agent 阶段",
+    "@All Agent stages"
+  ],
+  "commentStageHint": [
+    "输入 @ 选择要通知的阶段。按 Ctrl/Cmd+Enter 发送，Enter 换行。",
+    "Type @ to choose a stage to notify. Press Ctrl/Cmd+Enter to post, Enter for a new line."
+  ],
+  "commentStageList": [
+    "可通知的 Agent 阶段",
+    "Agent stages to notify"
+  ],
+  "commentStatusAddressed": [
+    "已解决",
+    "Resolved"
+  ],
+  "commentStatusOpen": [
+    "待处理",
+    "Open"
+  ],
+  "commentStatusSuperseded": [
+    "已替代",
+    "Superseded"
+  ],
+  "commentSupersede": [
+    "标为已替代",
+    "Mark superseded"
+  ],
+  "commentUploadedReady": [
+    "已上传",
+    "Uploaded"
+  ],
+  "completedWorkflowTasksCannotChange": [
+    "已完成的流程任务不能从看板上改状态。要重开，请打回阶段。",
+    "Completed workflow tasks cannot change status on the board. Send back a stage to reopen the task."
+  ],
+  "confirmCloseTask": [
+    "确认关闭",
+    "Confirm close"
+  ],
+  "confirmCommentDeletion": [
+    "确认删除",
+    "Confirm deletion"
+  ],
+  "confirmProjectChange": [
+    "确认更换",
+    "Change project"
+  ],
+  "costAndContext": [
+    "成本与上下文",
+    "Cost & context"
+  ],
+  "couldNotLoadUpstreamStages": [
+    "无法加载前置任务的阶段。",
+    "Could not load upstream stages."
+  ],
+  "currentValue": [
+    "{0}（当前）",
+    "{0} (current)"
+  ],
+  "deletedTemplateOption": [
+    "原预选模板（已删除）",
+    "Previous template (deleted)"
+  ],
+  "detailAuthRejected": [
+    "远端服务拒绝了当前认证或访问权限。",
+    "The remote service rejected authentication or access."
+  ],
+  "detailAuthThenSendBack": [
+    "核对远端凭证与权限后，可打回重做。",
+    "Check the remote credentials and permissions, then send back."
+  ],
+  "detailAvailableActions": [
+    "根据结果选择：{0}。",
+    "Choose based on the result: {0}."
+  ],
+  "detailCompletedSendBack": [
+    "确需返工时，可打回重做。",
+    "Send back only if more work is needed."
+  ],
+  "detailConnectionThenSendBack": [
+    "确认远端服务可用后，可打回重做。",
+    "Check that the remote service is available, then send back."
+  ],
+  "detailEndpointChanged": [
+    "Paseo 连接端点已变更，原运行无法使用该端点。",
+    "The Paseo endpoint changed. The original run can't use that endpoint."
+  ],
+  "detailFixConfigThenSendBack": [
+    "补齐项目或阶段配置后，可打回重做。",
+    "Complete the project or stage settings, then send back."
+  ],
+  "detailHumanStage": [
+    "请人工完成并确认此阶段。",
+    "Complete and confirm this stage in Folio."
+  ],
+  "detailManualConfirmation": [
+    "流程已暂停，等待人工检查当前阶段的结果并确认。",
+    "The workflow is paused until someone reviews and confirms this stage's result."
+  ],
+  "detailMissingConfig": [
+    "阶段缺少必要的连接、工作目录或模型配置。",
+    "The stage is missing a required connection, working directory, or model setting."
+  ],
+  "detailMissingDiagnostic": [
+    "本次运行已停止，未记录具体失败原因（原因未知）。",
+    "This run stopped. No failure reason was recorded, so the cause is unknown."
+  ],
+  "detailMissingPriorWorkspace": [
+    "找不到前置阶段的工作区，无法复用。",
+    "The preceding stage's Workspace wasn't found and can't be reused."
+  ],
+  "detailMissingStage": [
+    "运行所属的阶段已不存在，无法核对原运行。",
+    "This run's stage no longer exists, so the run can't be verified."
+  ],
+  "detailPlainReview": [
+    "此任务没有流程，等待人工验收。",
+    "This task has no workflow. Waiting for human acceptance."
+  ],
+  "detailQuota": [
+    "模型提供方触发配额或频率限制。",
+    "The model provider hit a quota or rate limit."
+  ],
+  "detailQuotaThenSendBack": [
+    "等待额度恢复或调整模型配置后，可打回重做。",
+    "Wait for the limit to reset or adjust the model settings, then send back."
+  ],
+  "detailRawError": [
+    "原始错误",
+    "Raw error"
+  ],
+  "detailRequestTimedOut": [
+    "远端连接被拒绝或请求超时。",
+    "The remote connection was refused or the request timed out."
+  ],
+  "detailRestoreOrCheckWorkspace": [
+    "如果原 Workspace 已归档，先在 Paseo 恢复原 Workspace；否则检查工作区配置。处理后再打回当前阶段重做。",
+    "If the original Workspace was archived, restore it in Paseo first. Otherwise, check the Workspace settings. Then send back to the current stage."
+  ],
+  "detailResumeExecution": [
+    "可在 Paseo 原会话继续。",
+    "You can continue in the original Paseo session."
+  ],
+  "detailReviewDelivery": [
+    "当前阶段已交付，等待人工核对结果后推进或结单。",
+    "This stage has delivered. Someone needs to review the result before the workflow can advance or close."
+  ],
+  "detailSendBackAfterFailure": [
+    "可打回当前或更早阶段重做。",
+    "You can send back to this stage or an earlier stage to start again."
+  ],
+  "detailSendBackOrIntervention": [
+    "可直接「{0}」；如需「{1}」，请打开「流程干预」。",
+    "Use {0} directly, or open Workflow actions for {1}."
+  ],
+  "detailSkipWaiting": [
+    "如果不必继续等，可选择「{0}」。",
+    "If you no longer need to wait, choose {0}."
+  ],
+  "detailUnknownExecution": [
+    "执行出错，原因未知。可查看下方的原始错误。",
+    "Execution stopped with an error of unknown cause. See the raw error below."
+  ],
+  "detailUnknownFailure": [
+    "本次运行已停止，原因未知。可查看下方的原始错误。",
+    "This run stopped for an unknown reason. See the raw error below."
+  ],
+  "detailVerifiedApproval": [
+    "仅在已满足交付条件时选择「{0}」。",
+    "Choose {0} only if the delivery requirements are met."
+  ],
+  "detailVerifiedIntervention": [
+    "确认未启动后，如需重做，可在「流程干预」中打回。",
+    "If you confirm it did not start and need to redo it, use Workflow actions to send it back."
+  ],
+  "detailVerifiedInterventionApproval": [
+    "仅在已满足交付条件时，在「流程干预」中选择「{0}」。",
+    "Choose {0} in Workflow actions only if the delivery requirements are met."
+  ],
+  "detailVerifiedManualCompletion": [
+    "仅在已满足交付条件时，在「流程干预」中人工完成。",
+    "Use Workflow actions to complete the stage manually only if the delivery requirements are met."
+  ],
+  "detailVerifiedSendBack": [
+    "确认未启动后，如需重做，可填写原因并打回。",
+    "If you confirm it did not start and need to redo it, enter a reason and send it back."
+  ],
+  "detailWorkflowIntervention": [
+    "如需接手，请打开「流程干预」。",
+    "If you need to take over, open Workflow actions."
+  ],
+  "detailWorkspaceSourceChanged": [
+    "工作区来源已变更，无法复用原工作区。",
+    "The Workspace source changed, so the original Workspace can't be reused."
+  ],
+  "dossierClose": [
+    "关闭任务档案",
+    "Close task dossier"
+  ],
+  "dossierEmptyOverview": [
+    "暂无任务说明、验收清单或简报记录。",
+    "No description, acceptance criteria, or briefs yet."
+  ],
+  "dossierOpenOverview": [
+    "在任务档案查看详情",
+    "Open in task dossier"
+  ],
+  "dossierTabFiles": [
+    "文件",
+    "Files"
+  ],
+  "dossierTabLinks": [
+    "关联",
+    "Links"
+  ],
+  "dossierTabOverview": [
+    "概览",
+    "Overview"
+  ],
+  "dossierTabProps": [
+    "属性",
+    "Properties"
+  ],
+  "dossierTitle": [
+    "任务档案",
+    "Task dossier"
+  ],
+  "dossierToggle": [
+    "任务档案",
+    "Task dossier"
+  ],
+  "downloadOriginalFile": [
+    "下载原文件",
+    "Download original file"
+  ],
+  "dropFilesHereOrChoose": [
+    "把文件拖到这里，或选择文件",
+    "Drop files here or choose files"
+  ],
+  "editProperties": [
+    "编辑属性",
+    "Edit properties"
+  ],
+  "engineeringWorkflowTemplateOptional": [
+    "工程流程模板（可选）",
+    "Engineering workflow template (optional)"
+  ],
+  "evidenceArtifactCount": [
+    "外链产物 {0}",
+    "{0} artifacts",
+    "{0} artifact"
+  ],
+  "evidenceAttachmentCount": [
+    "附件 {0}",
+    "{0} attachments",
+    "{0} attachment"
+  ],
+  "evidenceCheck": [
+    "测试与验证",
+    "Checks"
+  ],
+  "evidenceCurrentCount": [
+    "本轮证据 {0} 条",
+    "{0} current entries",
+    "{0} current entry"
+  ],
+  "evidenceDeliveries": [
+    "阶段交付摘要",
+    "Stage delivery summaries"
+  ],
+  "evidenceDeliveryCount": [
+    "交付摘要 {0}",
+    "{0} delivery summaries",
+    "{0} delivery summary"
+  ],
+  "evidenceDiff": [
+    "变更摘要",
+    "Change summary"
+  ],
+  "evidenceEmpty": [
+    "暂未收到结构化验收证据。可等上游提交，也可直接人工核验。",
+    "No structured evidence provided. You can wait for an agent to submit it or verify the task yourself."
+  ],
+  "evidenceFail": [
+    "失败",
+    "Failed"
+  ],
+  "evidenceFilesChanged": [
+    "变更文件（{0}）",
+    "Changed files ({0})"
+  ],
+  "evidenceHasFailed": [
+    "本轮有失败的验证项。",
+    "This round includes failed checks."
+  ],
+  "evidenceHistorical": [
+    "打回前历史",
+    "Before send-back"
+  ],
+  "evidenceHistory": [
+    "历史轮次证据（{0}）",
+    "Historical evidence ({0})"
+  ],
+  "evidenceInfo": [
+    "信息",
+    "Info"
+  ],
+  "evidenceMet": [
+    "覆盖参考：已满足",
+    "Coverage: Met"
+  ],
+  "evidenceMissing": [
+    "未提供：{0}。",
+    "Not provided: {0}."
+  ],
+  "evidenceNA": [
+    "覆盖参考：不适用",
+    "Coverage: Not applicable"
+  ],
+  "evidenceNote": [
+    "补充说明",
+    "Notes"
+  ],
+  "evidenceOriginalCriterion": [
+    "提交时第 {0} 条（不计入当前覆盖）",
+    "Submitted for item {0} (not counted toward current coverage)"
+  ],
+  "evidenceOriginalNumber": [
+    "提交时第 {0} 条",
+    "Item {0} at submission"
+  ],
+  "evidencePack": [
+    "验收证据包",
+    "Acceptance evidence"
+  ],
+  "evidencePartial": [
+    "覆盖参考：部分满足",
+    "Coverage: Partial"
+  ],
+  "evidencePass": [
+    "通过",
+    "Passed"
+  ],
+  "evidenceReview": [
+    "评审结论",
+    "Review findings"
+  ],
+  "evidenceRoundEmpty": [
+    "本轮未提供结构化验收证据。",
+    "No structured evidence provided for this round."
+  ],
+  "evidenceSkipped": [
+    "已跳过",
+    "Skipped"
+  ],
+  "evidenceSupportingFiles": [
+    "产物与附件",
+    "Artifacts and attachments"
+  ],
+  "evidenceUnbound": [
+    "未绑定阶段",
+    "No stage linked"
+  ],
+  "evidenceUnknownStage": [
+    "阶段名称不可用",
+    "Stage name unavailable"
+  ],
+  "evidenceUnmet": [
+    "覆盖参考：未满足",
+    "Coverage: Unmet"
+  ],
+  "evidenceWarn": [
+    "有风险",
+    "Warning"
+  ],
+  "explainWhatIsStillMissing": [
+    "退回时要写明还差什么",
+    "Explain what is still missing"
+  ],
+  "explicitlyInterrupt": [
+    " 对方正在执行时，明确打断并发送",
+    " Explicitly interrupt a running turn and send"
+  ],
+  "externalSource": [
+    "外部来源",
+    "External source"
+  ],
+  "fileAttachments": [
+    "文件附件",
+    "File attachments"
+  ],
+  "fileTooLarge": [
+    "{0} 超过 25MB，没有上传。",
+    "{0} exceeds 25 MB and was not uploaded."
+  ],
+  "filterByProject": [
+    "按项目筛选",
+    "Filter by project"
+  ],
+  "flowRoutineFoldCount": [
+    "过程记录 · {0} 条",
+    "Process logs · {0}",
+    "Process log · {0}"
+  ],
+  "flowShowDeliverySummary": [
+    "查看交付摘要",
+    "Show delivery summary"
+  ],
+  "htmlPreviewEmpty": [
+    "该 HTML 文件内容为空，暂无可预览内容。",
+    "This HTML file is empty and has nothing to preview."
+  ],
+  "htmlPreviewFrameTitle": [
+    "{0}（沙箱预览）",
+    "{0} (sandboxed preview)"
+  ],
+  "htmlPreviewInvalidText": [
+    "无法解码此 HTML 文件（非有效 UTF-8 文本或包含二进制内容），请下载原文件查看。",
+    "This HTML file could not be decoded (invalid UTF-8 or binary content). Download the original file to view it."
+  ],
+  "htmlPreviewLoading": [
+    "正在准备沙箱预览…",
+    "Preparing sandboxed preview…"
+  ],
+  "htmlPreviewMobileFit": [
+    "自适应屏宽",
+    "Fit to screen"
+  ],
+  "htmlPreviewSandboxed": [
+    "沙箱预览",
+    "Sandboxed"
+  ],
+  "htmlPreviewTooLarge": [
+    "文件大小 {0} 超过 2 MB 沙箱预览上限，请下载原文件查看。",
+    "File size {0} exceeds the 2 MB sandboxed preview limit. Download the original file to view it."
+  ],
+  "htmlPreviewViewport": [
+    "预览视口宽度",
+    "Preview viewport width"
+  ],
+  "htmlPreviewViewportDesktop": [
+    "桌面",
+    "Desktop"
+  ],
+  "htmlPreviewViewportFit": [
+    "自适应",
+    "Fit"
+  ],
+  "htmlPreviewViewportNarrow": [
+    "窄屏",
+    "Narrow"
+  ],
+  "htmlPreviewViewportTablet": [
+    "平板",
+    "Tablet"
+  ],
+  "lightboxAnnotationsCapReached": [
+    "单条跟进最多框选 {0} 个区域。",
+    "You can mark at most {0} regions per follow-up."
+  ],
+  "lightboxAnnotationsHide": [
+    "收起标注侧栏",
+    "Hide annotations panel"
+  ],
+  "lightboxAnnotationsShow": [
+    "展开标注侧栏",
+    "Show annotations panel"
+  ],
+  "lightboxAnnotationsToggle": [
+    "标注",
+    "Annotations"
+  ],
+  "lightboxClose": [
+    "关闭",
+    "Close"
+  ],
+  "lightboxDiscardClose": [
+    "放弃并关闭",
+    "Discard and close"
+  ],
+  "lightboxDiscardSwitch": [
+    "放弃并切换",
+    "Discard and switch"
+  ],
+  "lightboxDraftRegions": [
+    "待提交框选（{0}）",
+    "Draft regions ({0})"
+  ],
+  "lightboxExistingAnnotations": [
+    "已有标注（{0}）",
+    "Existing annotations ({0})"
+  ],
+  "lightboxHintAnnotateDesktop": [
+    "在图片上拖拽框选问题区域，滚轮可平移 · 按 A 返回浏览",
+    "Drag on the image to mark regions, scroll to pan · Press A to browse"
+  ],
+  "lightboxHintAnnotateTouch": [
+    "在图片上拖拽框选区域 · 切回「浏览」可自由滚屏",
+    "Drag on the image to box regions · Switch to Browse to scroll freely"
+  ],
+  "lightboxHintBrowseDesktop": [
+    "双击缩放至 200%，放大后左键拖拽平移 · 按 A 切至框选标注",
+    "Double-click to zoom 200%, drag to pan when zoomed · Press A to annotate"
+  ],
+  "lightboxHintBrowseTouch": [
+    "双击缩放，单指滑动浏览 · 切至「框选标注」可拖拽画框",
+    "Double-tap to zoom, swipe to pan · Switch to Annotate to draw boxes"
+  ],
+  "lightboxHintReadOnlyDesktop": [
+    "双击缩放至 200%，放大后左键拖拽平移 · 当前为只读查看",
+    "Double-click to zoom 200%, drag to pan when zoomed · Read-only view"
+  ],
+  "lightboxHintReadOnlyTouch": [
+    "双击缩放，单指滑动浏览 · 当前为只读查看",
+    "Double-tap to zoom, swipe to pan · Read-only view"
+  ],
+  "lightboxImagePosition": [
+    "第 {0} 张，共 {1} 张",
+    "Image {0} of {1}"
+  ],
+  "lightboxJumpToComment": [
+    "跳回原评论 {0}",
+    "Jump to {0}"
+  ],
+  "lightboxKeepEditing": [
+    "继续编辑",
+    "Keep editing"
+  ],
+  "lightboxModeAnnotate": [
+    "框选标注",
+    "Annotate"
+  ],
+  "lightboxModeBrowse": [
+    "浏览",
+    "Browse"
+  ],
+  "lightboxModeGroup": [
+    "预览模式",
+    "Preview mode"
+  ],
+  "lightboxNextImage": [
+    "下一张",
+    "Next image"
+  ],
+  "lightboxNoAnnotations": [
+    "这张截图还没有框选标注。",
+    "No annotations on this screenshot yet."
+  ],
+  "lightboxOpenOriginal": [
+    "新标签打开原图",
+    "Open original"
+  ],
+  "lightboxOverallNote": [
+    "补充总说明（可选）",
+    "Overall note (optional)"
+  ],
+  "lightboxOverallNotePlaceholder": [
+    "留空时将自动由各框选说明合成评论正文；输入 @ 可提及阶段",
+    "Leave blank to synthesize the body from region notes; type @ to mention a stage"
+  ],
+  "lightboxPrevImage": [
+    "上一张",
+    "Previous image"
+  ],
+  "lightboxRegionNotePlaceholder": [
+    "说明框选区域 #{0} 的问题或修改意见",
+    "Describe the issue or change for region #{0}"
+  ],
+  "lightboxRegionNoteRequired": [
+    "请为每个框选区域填写说明（1–500 字）。",
+    "Add a note (1–500 characters) for every marked region."
+  ],
+  "lightboxRemoveRegion": [
+    "删除框选 #{0}",
+    "Remove region #{0}"
+  ],
+  "lightboxSubmitFollowUp": [
+    "提交标注跟进",
+    "Post annotated follow-up"
+  ],
+  "lightboxUnsavedDraftsConfirm": [
+    "还有 {0} 处未提交的框选标注，确认放弃？",
+    "Discard {0} unsaved annotations?",
+    "Discard {0} unsaved annotation?"
+  ],
+  "lightboxZoomFit": [
+    "适应",
+    "Fit"
+  ],
+  "lightboxZoomIn": [
+    "放大",
+    "Zoom in"
+  ],
+  "lightboxZoomOut": [
+    "缩小",
+    "Zoom out"
+  ],
+  "lightboxZoomReset": [
+    "重置为适应屏幕",
+    "Reset zoom to fit"
+  ],
+  "linkASessionFirst": [
+    "先关联会话",
+    "Link a session first"
+  ],
+  "linkFreeSession": [
+    "关联游离会话",
+    "Link unmanaged session"
+  ],
+  "linkFreeSessionToStage": [
+    "关联游离会话到阶段",
+    "Link an unmanaged session to a stage"
+  ],
+  "linkFromLiveDirectory": [
+    "从实时目录关联",
+    "Link from live directory"
+  ],
+  "linkRelationshipUpdated": [
+    "关联关系已更新",
+    "Link relationship updated"
+  ],
+  "linkRemoved": [
+    "关联已删除",
+    "Link removed"
+  ],
+  "linkUnlockUpdated": [
+    "解锁条件已更新",
+    "Unlock condition updated"
+  ],
+  "linkWithoutSending": [
+    "只关联，不发送",
+    "Link without sending"
+  ],
+  "linkedArtifactAdded": [
+    "外链产物已添加",
+    "Linked artifact added"
+  ],
+  "linkedArtifacts": [
+    "外链产物",
+    "Linked artifacts"
+  ],
+  "linkedSessions": [
+    "关联的会话",
+    "Linked sessions"
+  ],
+  "linkedStageChip": [
+    "已关联任务阶段",
+    "Linked to a stage"
+  ],
+  "links": [
+    "关联",
+    "Links"
+  ],
+  "linksWithCount": [
+    "关联 ({0})",
+    "Links ({0})"
+  ],
+  "loadingUpstreamStages": [
+    "正在加载前置任务的阶段…",
+    "Loading upstream stages…"
+  ],
+  "managedByWorkflow": [
+    "（由流程推进）",
+    " (managed by workflow)"
+  ],
+  "markdownTable": [
+    "Markdown 表格",
+    "Markdown table"
+  ],
+  "noCrossProjectLinksYet": [
+    "还没有关联任务。",
+    "No linked tasks yet."
+  ],
+  "noDispatchesYet": [
+    "还没有派发。",
+    "No dispatches yet."
+  ],
+  "noEntriesHereYet": [
+    "这一栏还没有记录。",
+    "No entries here yet."
+  ],
+  "noExternalLinksYet": [
+    "还没有外链。",
+    "No external links yet."
+  ],
+  "noFileAttachmentsYet": [
+    "还没有文件附件。",
+    "No file attachments yet."
+  ],
+  "noLiveSessions": [
+    "没有实时会话",
+    "No live sessions"
+  ],
+  "notProvided": [
+    "未填写",
+    "Not provided"
+  ],
+  "notReported": [
+    "未回报",
+    "Not reported"
+  ],
+  "openExternalLink": [
+    "打开外部链接",
+    "Open external link"
+  ],
+  "parentTask": [
+    "父任务",
+    "Parent task"
+  ],
+  "parentTaskPrefix": [
+    "父任务：",
+    "Parent: "
+  ],
+  "parentTaskThisIsChild": [
+    "父任务（本任务是子任务）",
+    "Parent task (this task is child)"
+  ],
+  "postComment": [
+    "发送评论",
+    "Post comment"
+  ],
+  "properties": [
+    "属性",
+    "Properties"
+  ],
+  "rbAgentRerunning": [
+    "代理重跑中",
+    "Agent rerunning"
+  ],
+  "rbAnnotateButton": [
+    "批注",
+    "Annotate"
+  ],
+  "rbAnnotateExcerptButton": [
+    "摘录批注",
+    "Annotate excerpt"
+  ],
+  "rbAnnotationAddressedIn": [
+    "v{0} 核销",
+    "Resolved in v{0}"
+  ],
+  "rbAnnotationMarkResolved": [
+    "标为已解决",
+    "Mark resolved"
+  ],
+  "rbAnnotationMeta": [
+    "{0} · v{1}",
+    "{0} · v{1}"
+  ],
+  "rbAnnotationModeApprove": [
+    "批准附注",
+    "Approval note"
+  ],
+  "rbAnnotationModeAsk": [
+    "追问",
+    "Question"
+  ],
+  "rbAnnotationModeReject": [
+    "打回",
+    "Revision"
+  ],
+  "rbAnnotationReopen": [
+    "重开",
+    "Reopen"
+  ],
+  "rbAnnotationStatusAddressed": [
+    "已核销",
+    "Resolved"
+  ],
+  "rbAnnotationStatusDismissed": [
+    "已忽略",
+    "Dismissed"
+  ],
+  "rbAnnotationStatusGuidance": [
+    "参考附注",
+    "Guidance"
+  ],
+  "rbAnnotationStatusOpen": [
+    "待闭环",
+    "Open"
+  ],
+  "rbApproveAdvance": [
+    "按此拍板通过并推进",
+    "Approve & advance"
+  ],
+  "rbApproveAdvanceWithCount": [
+    "按此拍板通过并推进（附 {0} 条批注）",
+    "Approve & advance ({0} notes)",
+    "Approve & advance ({0} note)"
+  ],
+  "rbApproveComplete": [
+    "按此拍板通过并结单",
+    "Approve & complete"
+  ],
+  "rbApproveCompleteWithCount": [
+    "按此拍板通过并结单（附 {0} 条批注）",
+    "Approve & complete ({0} notes)",
+    "Approve & complete ({0} note)"
+  ],
+  "rbApproveContinue": [
+    "按此拍板并继续本阶段",
+    "Approve & continue stage"
+  ],
+  "rbApproveContinueWithCount": [
+    "按此拍板并继续本阶段（附 {0} 条批注）",
+    "Approve & continue ({0} notes)",
+    "Approve & continue ({0} note)"
+  ],
+  "rbAskOnly": [
+    "仅追问",
+    "Ask only"
+  ],
+  "rbAttCollapsePreview": [
+    "收起",
+    "Collapse"
+  ],
+  "rbAttCountDeleted": [
+    "{0} 已删",
+    "{0} deleted"
+  ],
+  "rbAttCountFiles": [
+    "{0} 个文件",
+    "{0} files",
+    "{0} file"
+  ],
+  "rbAttCountHtml": [
+    "{0} 份原型",
+    "{0} prototypes",
+    "{0} prototype"
+  ],
+  "rbAttCountImages": [
+    "{0} 张图片",
+    "{0} images",
+    "{0} image"
+  ],
+  "rbAttDeletedPrefix": [
+    "附件已删除 ·",
+    "Attachment deleted ·"
+  ],
+  "rbAttDownloadFile": [
+    "下载 {0}",
+    "Download {0}"
+  ],
+  "rbAttExpandPreview": [
+    "展开内联预览",
+    "Expand inline preview"
+  ],
+  "rbAttFullscreenViewport": [
+    "全屏 / 视口",
+    "Fullscreen / viewport"
+  ],
+  "rbAttHeading": [
+    "附带附件",
+    "Attachments"
+  ],
+  "rbAttHtmlTabsAria": [
+    "切换 HTML 原型预览",
+    "Switch HTML prototype preview"
+  ],
+  "rbAttLocateFile": [
+    "在附件页定位 {0}",
+    "Locate {0} in files"
+  ],
+  "rbAttOpenImageWithAnnotations": [
+    "查看大图预览：{0}（{1} 处标注）",
+    "Open preview: {0} ({1} annotations)",
+    "Open preview: {0} ({1} annotation)",
+    1
+  ],
+  "rbBackToLatest": [
+    "返回当前 v{0}",
+    "Back to v{0}"
+  ],
+  "rbBottomLineLabel": [
+    "核心结论",
+    "Bottom line"
+  ],
+  "rbChangeSummary": [
+    "v{0} 修订说明：{1}",
+    "v{0} changes: {1}"
+  ],
+  "rbDecisionMissingInline": [
+    "此项尚未选择，请先点选方案后再执行拍板通过。",
+    "Not selected yet. Choose an option before approving."
+  ],
+  "rbDecisionsAllSelected": [
+    "已全部选择 {0} / {1}",
+    "{0} / {1} selected"
+  ],
+  "rbDecisionsHeading": [
+    "需要你拍板",
+    "Decisions needed"
+  ],
+  "rbDecisionsMissingSummary": [
+    "已选 {0} / {1} · 请先选择 {2} 后再拍板通过",
+    "{0} / {1} selected · Select {2} before approving"
+  ],
+  "rbDecisionsSelectedCount": [
+    "已选 {0} / {1}",
+    "{0} / {1} selected"
+  ],
+  "rbDraftAnchorExcerpt": [
+    "摘录锚定 · 待提交",
+    "Excerpt anchor · staged"
+  ],
+  "rbDraftAnchorHintExcerpt": [
+    "锚定：{0} · 摘录模式",
+    "Anchor: {0} · Excerpt"
+  ],
+  "rbDraftAnchorHintSection": [
+    "锚定：{0} · 章节模式",
+    "Anchor: {0} · Section"
+  ],
+  "rbDraftAnchorSection": [
+    "章节锚定 · 待提交",
+    "Section anchor · staged"
+  ],
+  "rbDraftBadge": [
+    "本地草稿",
+    "Local draft"
+  ],
+  "rbDraftCancel": [
+    "取消",
+    "Cancel"
+  ],
+  "rbDraftDelete": [
+    "删除",
+    "Delete"
+  ],
+  "rbDraftEdit": [
+    "编辑",
+    "Edit"
+  ],
+  "rbDraftPlaceholder": [
+    "写下你对这一节的修改要求或追问…",
+    "Write your revision request or follow-up question for this section…"
+  ],
+  "rbDraftQuoteLabel": [
+    "摘录：{0}",
+    "Excerpt: {0}"
+  ],
+  "rbDraftRemoveQuote": [
+    "移除摘录",
+    "Remove excerpt"
+  ],
+  "rbDraftSave": [
+    "暂存批注草稿",
+    "Stage draft"
+  ],
+  "rbDraftTextareaAria": [
+    "行内批注内容",
+    "Inline annotation text"
+  ],
+  "rbDraftUpdate": [
+    "更新批注草稿",
+    "Update draft"
+  ],
+  "rbEffectHintAdvance": [
+    "原子保存所选方案并推进至「{0}」。",
+    "Atomically saves your selections and advances to “{0}”."
+  ],
+  "rbEffectHintComplete": [
+    "原子保存所选方案并完成任务结单。",
+    "Atomically saves your selections and completes this task."
+  ],
+  "rbEffectHintContinue": [
+    "原子保存决策、解除门禁并唤醒当前阶段会话继续执行。",
+    "Atomically saves decisions, lifts the review gate, and wakes the active session."
+  ],
+  "rbFilterAddressed": [
+    "已解决 {0}",
+    "Resolved {0}"
+  ],
+  "rbFilterAll": [
+    "全部 {0}",
+    "All {0}"
+  ],
+  "rbFilterLabel": [
+    "筛选简报批注",
+    "Filter brief annotations"
+  ],
+  "rbFilterOpen": [
+    "未闭环 {0}",
+    "Open {0}"
+  ],
+  "rbHistoricalBanner": [
+    "正在查看历史修订 v{0}（只读快照，禁止对旧版本拍板）",
+    "Viewing historical revision v{0} (read-only snapshot; decisions disabled)"
+  ],
+  "rbHistoryAskSubmit": [
+    "发送追问",
+    "Send question"
+  ],
+  "rbHistoryAskTrigger": [
+    "补充追问",
+    "Ask follow-up"
+  ],
+  "rbHistoryHeading": [
+    "简报记录",
+    "Review briefs"
+  ],
+  "rbHistoryItemSummary": [
+    "{0} · {1} v{2}",
+    "{0} · {1} v{2}"
+  ],
+  "rbHistoryLoading": [
+    "正在加载简报详情…",
+    "Loading brief details…"
+  ],
+  "rbHistoryMetaCounts": [
+    "{0} 项拍板 · {1} 条批注",
+    "{0} decisions · {1} annotations"
+  ],
+  "rbHistoryMetaCountsWithAtt": [
+    "{0} 项拍板 · {1} 条批注 · {2} 个附件",
+    "{0} decisions · {1} annotations · {2} attachments",
+    "{0} decisions · {1} annotations · {2} attachment",
+    2
+  ],
+  "rbHistoryNoDecisions": [
+    "无待拍项 · 已交付",
+    "No decisions · Delivered"
+  ],
+  "rbHistoryNoDecisionsWithAtt": [
+    "无待拍项 · 已交付 · {0} 个附件",
+    "No decisions · Delivered · {0} attachments",
+    "No decisions · Delivered · {0} attachment"
+  ],
+  "rbKindDecision": [
+    "决策简报",
+    "Decision brief"
+  ],
+  "rbKindHandoff": [
+    "交接简报",
+    "Handoff brief"
+  ],
+  "rbKindPlan": [
+    "方案简报",
+    "Plan brief"
+  ],
+  "rbKindRetro": [
+    "复盘简报",
+    "Retro brief"
+  ],
+  "rbKindReview": [
+    "审阅简报",
+    "Review brief"
+  ],
+  "rbLocateSectionAria": [
+    "定位到章节：{0}",
+    "Jump to section: {0}"
+  ],
+  "rbNoticeApproved": [
+    "已拍板通过简报",
+    "Review brief approved"
+  ],
+  "rbNoticeApprovedWithCount": [
+    "已拍板通过简报（附 {0} 条批注）",
+    "Review brief approved with {0} annotations",
+    "Review brief approved with {0} annotation"
+  ],
+  "rbNoticeAsked": [
+    "追问已记录",
+    "Follow-up question recorded"
+  ],
+  "rbNoticeRejected": [
+    "已带批注打回修订",
+    "Revision requested with annotations"
+  ],
+  "rbNotifyCurrentRun": [
+    "仅追问时提醒当前会话",
+    "Notify current session when asking"
+  ],
+  "rbOptionNoteAria": [
+    "针对 {0} 的备注",
+    "Note for {0}"
+  ],
+  "rbOptionNotePlaceholder": [
+    "补充针对此选项的备注（可选）…",
+    "Optional note for this option…"
+  ],
+  "rbOptionRecommended": [
+    "推荐",
+    "Recommended"
+  ],
+  "rbOtherAnnotationsHeading": [
+    "总体追问与摘录批注",
+    "General questions & annotations"
+  ],
+  "rbOverallNoteAria": [
+    "总体意见、打回说明或追问",
+    "Overall note, revision instruction, or question"
+  ],
+  "rbOverallNotePlaceholder": [
+    "补充总体意见、打回说明或追问（可选）…",
+    "Add an overall note, revision instruction, or question (optional)…"
+  ],
+  "rbPendingDraftsAria": [
+    "待提交批注定位",
+    "Pending annotations locator"
+  ],
+  "rbPendingDraftsCount": [
+    "待提交批注 {0} 条：",
+    "{0} pending notes:",
+    "{0} pending note:"
+  ],
+  "rbReceiptAskDispatched": [
+    "追问已落库（待审状态未变更）并提醒当前会话 · dispatched{0}",
+    "Question recorded (workflow unchanged) and active session notified · dispatched{0}"
+  ],
+  "rbReceiptAskFailed": [
+    "追问已落库（待审状态未变更），提醒当前会话失败 · failed（{0}）",
+    "Question recorded (workflow unchanged); notifying session failed · failed ({0})"
+  ],
+  "rbReceiptAskSilent": [
+    "追问已落库（待审状态未变更）。",
+    "Question recorded (workflow unchanged)."
+  ],
+  "rbReceiptAskSkipped": [
+    "追问已落库（待审状态未变更），未提醒会话 · skipped（{0}）",
+    "Question recorded (workflow unchanged); session not notified · skipped ({0})"
+  ],
+  "rbReceiptContinueDispatched": [
+    "已保存拍板结论、解除待审门禁并提醒当前会话继续执行 · dispatched{0}",
+    "Decisions saved, gate lifted, and active session notified · dispatched{0}"
+  ],
+  "rbReceiptContinueFailed": [
+    "拍板结论已保存，唤醒会话失败 · failed（{0}）",
+    "Decisions saved; notifying session failed · failed ({0})"
+  ],
+  "rbReceiptContinueQueued": [
+    "已保存拍板结论并解除待审门禁，当前等待运行资源就绪后自动恢复会话 · queued{0}",
+    "Decisions saved and gate lifted; session will resume automatically once run resources are free · queued{0}"
+  ],
+  "rbReceiptContinueSkipped": [
+    "拍板结论已保存，未能唤醒会话 · skipped（{0}）",
+    "Decisions saved; session was not notified · skipped ({0})"
+  ],
+  "rbRecordedChoicesPrefix": [
+    "已记录拍板：",
+    "Recorded decisions: "
+  ],
+  "rbRejectEarlierWarning": [
+    "打回更早阶段将作废中间阶段的活跃简报（保留只读历史），且目标阶段自有简报不受污染。",
+    "Sending back to an earlier stage supersedes live briefs in reset stages (history stays read-only) without affecting the target stage's own brief."
+  ],
+  "rbRejectRevision": [
+    "带批注打回修订",
+    "Request revision"
+  ],
+  "rbRejectRevisionWithCount": [
+    "带批注打回修订（{0}）",
+    "Request revision ({0})"
+  ],
+  "rbRejectTargetChange": [
+    "更改",
+    "Change"
+  ],
+  "rbRejectTargetCurrent": [
+    "打回目标：当前阶段",
+    "Send-back target: current stage"
+  ],
+  "rbRejectTargetCurrentOption": [
+    "第 {0} 阶段 · {1}（当前阶段）",
+    "Stage {0} · {1} (current)"
+  ],
+  "rbRejectTargetCustom": [
+    "打回目标：{0}",
+    "Send-back target: {0}"
+  ],
+  "rbRejectTargetEarlierOption": [
+    "第 {0} 阶段 · {1}（更早阶段）",
+    "Stage {0} · {1} (earlier)"
+  ],
+  "rbRejectTargetHide": [
+    "收起",
+    "Hide"
+  ],
+  "rbRejectTargetLabel": [
+    "打回目标阶段",
+    "Send-back target stage"
+  ],
+  "rbRevisionRequestedBanner": [
+    "已携带 {0} 条批注打回重跑，等待提交新版修订简报；此期间禁止跳过简报直接交付。",
+    "Sent back with {0} annotations awaiting a revised brief; direct delivery is blocked.",
+    "Sent back with {0} annotation awaiting a revised brief; direct delivery is blocked."
+  ],
+  "rbRevisionRequestedBannerNoAnn": [
+    "已打回重跑，等待提交新版修订简报；此期间禁止跳过简报直接交付。",
+    "Sent back awaiting a revised brief; direct delivery is blocked."
+  ],
+  "rbSectionApproveCount": [
+    "{0} 附注",
+    "{0} notes",
+    "{0} note"
+  ],
+  "rbSectionDraftCount": [
+    "{0} 草稿",
+    "{0} drafts",
+    "{0} draft"
+  ],
+  "rbSectionOpenCount": [
+    "{0} 待闭环",
+    "{0} open"
+  ],
+  "rbSectionResolvedCount": [
+    "{0} 已解决",
+    "{0} resolved"
+  ],
+  "rbStageCaption": [
+    "第 {0}/{1} 阶段 · {2} · {3}",
+    "Stage {0}/{1} · {2} · {3}"
+  ],
+  "rbStageSimpleCaption": [
+    "{0} · {1}",
+    "{0} · {1}"
+  ],
+  "rbStatusApproved": [
+    "已拍板通过",
+    "Approved"
+  ],
+  "rbStatusInformational": [
+    "信息简报",
+    "Informational"
+  ],
+  "rbStatusPending": [
+    "待审阅",
+    "Awaiting review"
+  ],
+  "rbStatusRevisionRequested": [
+    "待修订重提",
+    "Revision requested"
+  ],
+  "rbStatusSuperseded": [
+    "已作废",
+    "Superseded"
+  ],
+  "rbValidationNeedFeedbackAsk": [
+    "请至少暂存一条批注或填写追问说明。",
+    "Stage at least one annotation or add a question note."
+  ],
+  "rbValidationNeedFeedbackReject": [
+    "请至少暂存一条批注或填写打回说明。",
+    "Stage at least one annotation or add a revision note."
+  ],
+  "rbVersionCurrent": [
+    "v{0}（当前）",
+    "v{0} (current)"
+  ],
+  "rbVersionNumber": [
+    "v{0}",
+    "v{0}"
+  ],
+  "rbVersionSelectLabel": [
+    "选择简报版本",
+    "Select brief revision"
+  ],
+  "readyToBindWorkflow": [
+    "待启动（未绑定流程快照）",
+    "Ready to start (no workflow snapshot)"
+  ],
+  "readyToBindWorkflowHint": [
+    "尚未绑定流程快照。选择模板并启动时，按当时最新的模板绑定。",
+    "No workflow snapshot is bound yet. Starting binds the latest template at that moment."
+  ],
+  "related": [
+    "相关",
+    "Related"
+  ],
+  "relationship": [
+    "关系",
+    "Relationship"
+  ],
+  "returnForChanges": [
+    "退回",
+    "Return for changes"
+  ],
+  "saveChanges": [
+    "保存修改",
+    "Save changes"
+  ],
+  "searchForTargetTask": [
+    "搜索目标任务",
+    "Search for target task"
+  ],
+  "selectWorkflowTemplate": [
+    "选择流程模板",
+    "Select a workflow template"
+  ],
+  "sessionLinked": [
+    "会话已关联",
+    "Session linked"
+  ],
+  "sessionUnlinked": [
+    "已取消关联",
+    "Session unlinked"
+  ],
+  "sheetBackToCurrentStage": [
+    "回到当前阶段",
+    "Back to current stage"
+  ],
+  "sheetChatAccepted": [
+    "已受理入队（尚未进入对话）",
+    "Accepted into queue (not yet in conversation)"
+  ],
+  "sheetChatActorAgent": [
+    "代理",
+    "Agent"
+  ],
+  "sheetChatActorHuman": [
+    "成员",
+    "Member"
+  ],
+  "sheetChatBodyRequired": [
+    "请输入要发送给代理的消息。",
+    "Type a message for the agent first."
+  ],
+  "sheetChatExtrasRequireComment": [
+    "附件和引用需通过 Folio 评论提交。请明确选择评论或同时记为结论。",
+    "Attachments and references require a Folio comment. Choose comment only or record a conclusion before sending."
+  ],
+  "sheetChatKindReasoning": [
+    "推理",
+    "Reasoning"
+  ],
+  "sheetChatKindStatus": [
+    "状态",
+    "Status"
+  ],
+  "sheetChatKindTool": [
+    "工具过程",
+    "Tool step"
+  ],
+  "sheetChatKindUser": [
+    "成员消息",
+    "Member message"
+  ],
+  "sheetChatPlaceholder": [
+    "直发当前运行中代理（默认仅写入实时对话，不重复生成评论）…",
+    "Message the running agent directly (live chat only, no duplicate comment)…"
+  ],
+  "sheetCodeCopied": [
+    "已复制",
+    "Copied"
+  ],
+  "sheetCodeCopy": [
+    "复制",
+    "Copy"
+  ],
+  "sheetCollapseStage": [
+    "收起",
+    "Collapse"
+  ],
+  "sheetCommentPlaceholder": [
+    "写入跨阶段任务评论（可 @阶段 提醒）…",
+    "Add a cross-stage task comment (use @ to notify a stage)…"
+  ],
+  "sheetComposerCollapse": [
+    "收起输入工具",
+    "Collapse composer tools"
+  ],
+  "sheetComposerExpand": [
+    "展开输入工具",
+    "Expand composer tools"
+  ],
+  "sheetEarlierAttempt": [
+    "第 {0} 次运行",
+    "Attempt {0}"
+  ],
+  "sheetExpandStage": [
+    "展开",
+    "Expand"
+  ],
+  "sheetFileContextSnippet": [
+    "当前消息中的相关片段",
+    "Related snippet from this message"
+  ],
+  "sheetFileCopyName": [
+    "复制文件名",
+    "Copy filename"
+  ],
+  "sheetFileCopyPath": [
+    "复制路径",
+    "Copy path"
+  ],
+  "sheetFileCopyPathLine": [
+    "复制路径:行号",
+    "Copy path:line"
+  ],
+  "sheetFileLineRange": [
+    "行范围：{0}",
+    "Lines: {0}"
+  ],
+  "sheetFileLocalOnlyNote": [
+    "当前仅提供前端轻量元信息与路径复制，不会读取宿主机远程文件。",
+    "Lightweight metadata and path copy only; remote host files are not read."
+  ],
+  "sheetFileLocateMatch": [
+    "定位产物",
+    "Locate artifact"
+  ],
+  "sheetFileMatchedArtifact": [
+    "匹配到本任务产物：{0}",
+    "Matched task artifact: {0}"
+  ],
+  "sheetFileMatchedAttachment": [
+    "匹配到本任务附件：{0}",
+    "Matched task attachment: {0}"
+  ],
+  "sheetFileOpenMatch": [
+    "预览附件",
+    "Preview attachment"
+  ],
+  "sheetFindClose": [
+    "关闭查找",
+    "Close find"
+  ],
+  "sheetFindLabel": [
+    "在结晶纸面内查找",
+    "Find in sheet"
+  ],
+  "sheetFindNext": [
+    "下一处",
+    "Next match"
+  ],
+  "sheetFindPlaceholder": [
+    "在纸面中查找…",
+    "Find in sheet…"
+  ],
+  "sheetFindPrev": [
+    "上一处",
+    "Previous match"
+  ],
+  "sheetFoldEmpty": [
+    "该阶段暂无已证实的对话记录。",
+    "No confirmed conversation records for this stage yet."
+  ],
+  "sheetFoldNeedsEarlier": [
+    "阶段归属锚点尚未载入。请加载更早记录以确认归属；锚点仍缺失时不会把未知记录归入旧阶段。",
+    "The stage boundary anchor is not loaded yet. Load earlier records to confirm attribution; unknown entries are never assigned to an old stage."
+  ],
+  "sheetFoldUnavailable": [
+    "无法读取该阶段会话记录（{0}）。",
+    "Could not read this stage's session records ({0})."
+  ],
+  "sheetGapReconnecting": [
+    "检测到流断档或序号缺口，正在追平…",
+    "Stream break or sequence gap detected; catching up…"
+  ],
+  "sheetGateAttention": [
+    "流程需要处理：{0}",
+    "Workflow needs attention: {0}"
+  ],
+  "sheetGateCollapse": [
+    "收起为轻条",
+    "Collapse"
+  ],
+  "sheetGateExpand": [
+    "展开处理",
+    "Expand"
+  ],
+  "sheetGatePendingBrief": [
+    "有待拍板审校简报（{0}）",
+    "Pending review brief ({0})"
+  ],
+  "sheetGateRevisionBrief": [
+    "审校简报待修订重提（{0}）",
+    "Review brief awaiting revision ({0})"
+  ],
+  "sheetGateSetupProposal": [
+    "有待确认的流程初始化提案",
+    "Pending workflow setup proposal"
+  ],
+  "sheetGateSwitchHybrid": [
+    "切到对话+流程",
+    "Switch to Chat + Flow"
+  ],
+  "sheetHtmlExpandPreview": [
+    "展开",
+    "Expand"
+  ],
+  "sheetHtmlFrameTitle": [
+    "隔离 HTML 沙箱预览",
+    "Isolated HTML sandbox preview"
+  ],
+  "sheetHtmlPreviewAction": [
+    "沙箱预览",
+    "Preview"
+  ],
+  "sheetHtmlTooLarge": [
+    "HTML 内容超过 2 MiB 预览上限，已仅保留源码。",
+    "HTML exceeds the 2 MiB preview limit; showing source only."
+  ],
+  "sheetHtmlViewSource": [
+    "源码",
+    "Source"
+  ],
+  "sheetImageBlocked": [
+    "已拦截不安全的图片地址",
+    "Unsafe image URL blocked"
+  ],
+  "sheetImageFailed": [
+    "图片加载失败",
+    "Image failed to load"
+  ],
+  "sheetImageLightboxTitle": [
+    "图片预览",
+    "Image preview"
+  ],
+  "sheetImageLoading": [
+    "正在加载图片…",
+    "Loading image…"
+  ],
+  "sheetImageOpen": [
+    "放大查看图片",
+    "Open image preview"
+  ],
+  "sheetImageOpenLabel": [
+    "放大查看：{0}",
+    "Open image: {0}"
+  ],
+  "sheetLateTarget": [
+    "原目标：{0}",
+    "Original target: {0}"
+  ],
+  "sheetLoadEarlier": [
+    "加载更早记录",
+    "Load earlier records"
+  ],
+  "sheetLoadingEarlier": [
+    "正在加载更早记录…",
+    "Loading earlier records…"
+  ],
+  "sheetLocalConfirmedQueued": [
+    "宿主机已受理排队（尚未进入对话）",
+    "Accepted into host queue (not yet in conversation)"
+  ],
+  "sheetLocalConfirmedTimeline": [
+    "已在对话历史中找到",
+    "Found in conversation history"
+  ],
+  "sheetLocalPending": [
+    "发送中…",
+    "Sending…"
+  ],
+  "sheetLocalQueued": [
+    "宿主机已受理入队（尚未入对话）",
+    "Accepted into host queue (not yet in conversation)"
+  ],
+  "sheetLocalUnknown": [
+    "回执待核对 · 未确认送达",
+    "Receipt unconfirmed · delivery unknown"
+  ],
+  "sheetMathErrorHint": [
+    "公式无法解析，已保留原文",
+    "Formula could not be parsed; showing raw text"
+  ],
+  "sheetMermaidLoading": [
+    "正在渲染图表…",
+    "Rendering diagram…"
+  ],
+  "sheetMermaidRenderFailed": [
+    "图表语法有误或无法渲染，已回退至源码。",
+    "Diagram syntax error or render failure; showing source."
+  ],
+  "sheetMermaidViewDiagram": [
+    "图表",
+    "Diagram"
+  ],
+  "sheetMermaidViewSource": [
+    "源码",
+    "Source"
+  ],
+  "sheetMobileChatPlaceholder": [
+    "直发当前代理…",
+    "Message running agent…"
+  ],
+  "sheetMobileChatRunningPlaceholder": [
+    "运行中，发消息将排队…",
+    "Running — message will queue…"
+  ],
+  "sheetMobileCommentPlaceholder": [
+    "写条评论（可 @阶段）…",
+    "Write a comment (@stage)…"
+  ],
+  "sheetMobileMoreActions": [
+    "更多操作",
+    "More actions"
+  ],
+  "sheetMobileStagesTrigger": [
+    "阶段进度",
+    "Stage progress"
+  ],
+  "sheetMobileToggleTitle": [
+    "展开或收起完整标题",
+    "Expand or collapse full title"
+  ],
+  "sheetMobileWorkspacePlaceholder": [
+    "发消息，/ 命令，@ 文件…",
+    "Message, / commands, @ files…"
+  ],
+  "sheetMobileWorkspaceTrigger": [
+    "工作区",
+    "Workspace"
+  ],
+  "sheetProcessGroup": [
+    "执行过程",
+    "Process"
+  ],
+  "sheetProcessNotes": [
+    "{0} 条过渡",
+    "{0} notes",
+    "{0} note",
+    0
+  ],
+  "sheetProcessReasoning": [
+    "{0} 段推理",
+    "{0} thoughts",
+    "{0} thought",
+    0
+  ],
+  "sheetProcessTagNote": [
+    "过渡",
+    "note"
+  ],
+  "sheetProcessTagReasoning": [
+    "推理",
+    "thought"
+  ],
+  "sheetProcessTools": [
+    "{0} 次工具调用",
+    "{0} tool calls",
+    "{0} tool call",
+    0
+  ],
+  "sheetReceiptAccepted": [
+    "宿主机已受理（不代表已显示或执行）",
+    "Accepted by the host (not proof of display or execution)"
+  ],
+  "sheetReceiptInTimeline": [
+    "已进入对话时间轴（宿主已受理，不代表已执行）",
+    "In the conversation timeline (host accepted, not proof of execution)"
+  ],
+  "sheetReconcileAbsent": [
+    "当前窗口未找到，不等同于未送达；仍不自动补发。",
+    "Not found in the bounded window — not proof of non-delivery; still not resent automatically."
+  ],
+  "sheetReconcileConflict": [
+    "投递凭据冲突，请人工核对；不会自动补发。",
+    "Delivery evidence conflicts; verify manually. Nothing is resent automatically."
+  ],
+  "sheetReconcileEndpoint": [
+    "端点已变更，无法核对原目标；不会自动补发。",
+    "Endpoint changed; the original target cannot be verified. Nothing is resent automatically."
+  ],
+  "sheetReconcileNotSent": [
+    "Folio 未投递这条对话消息。",
+    "Folio did not send this message to the conversation."
+  ],
+  "sheetReconcileNow": [
+    "核对送达",
+    "Check delivery"
+  ],
+  "sheetReconcileOffline": [
+    "宿主机离线，暂时无法核对；不会自动补发。",
+    "Host offline; cannot verify now. Nothing is resent automatically."
+  ],
+  "sheetReconcileQueued": [
+    "宿主机已受理排队（尚未入对话）",
+    "Accepted into host queue (not in conversation yet)"
+  ],
+  "sheetReconcileTargetChanged": [
+    "原目标运行已变更，无法核对原会话；不会自动补发。",
+    "The original target run changed; the original session cannot be verified. Nothing is resent automatically."
+  ],
+  "sheetReconcileTimeline": [
+    "已在对话历史中找到并合一",
+    "Found in conversation history and merged"
+  ],
+  "sheetReconcileUnavailable": [
+    "会话暂时不可用，无法完成核对；不会自动补发。",
+    "Session temporarily unavailable; verification is incomplete. Nothing is resent automatically."
+  ],
+  "sheetReconcileUnknown": [
+    "仍无法确认送达，请人工核对；不会自动补发。",
+    "Still unconfirmed; verify manually. Nothing is resent automatically."
+  ],
+  "sheetReconciling": [
+    "正在核对…",
+    "Checking…"
+  ],
+  "sheetRecordConclusion": [
+    "同时记为跨阶段结论",
+    "Record a conclusion"
+  ],
+  "sheetRecordCrossStage": [
+    "同时记为跨阶段结论（写入 Folio 交接评论）",
+    "Also record as a cross-stage conclusion (writes a Folio handoff comment)"
+  ],
+  "sheetResetNotice": [
+    "实时流已按最新快照显式重置（{0}）。",
+    "The live timeline was explicitly reset from the latest snapshot ({0})."
+  ],
+  "sheetRouteBoth": [
+    "对话 + 评论 · 已合并",
+    "Chat + comment · merged"
+  ],
+  "sheetRouteChatAndComment": [
+    "对话 + 评论（跨阶段结论）",
+    "Chat + comment (cross-stage conclusion)"
+  ],
+  "sheetRouteChatOnly": [
+    "直发对话 · 不写评论",
+    "Direct chat · no comment"
+  ],
+  "sheetRouteLabelBoth": [
+    "路由：实时对话 + Folio 评论（同一条，不重复）",
+    "Route: live chat + Folio comment (one deduplicated record)"
+  ],
+  "sheetRouteLabelChat": [
+    "路由：仅 Paseo 实时对话",
+    "Route: Paseo live chat only"
+  ],
+  "sheetRouteLabelComment": [
+    "路由：仅 Folio 任务评论",
+    "Route: Folio task comment only"
+  ],
+  "sheetRouteLabelFollow": [
+    "路由：仅 Folio 任务评论（跟帖回复不写入实时对话）",
+    "Route: Folio task comment only (thread reply is not sent to live chat)"
+  ],
+  "sheetSendChat": [
+    "发送",
+    "Send"
+  ],
+  "sheetStageDelivered": [
+    "阶段交付结语",
+    "Stage delivery"
+  ],
+  "sheetStageDeliveredBadge": [
+    "已交付",
+    "Delivered"
+  ],
+  "sheetStageNoChatYet": [
+    "该阶段暂无对话记录。",
+    "No conversation records for this stage yet."
+  ],
+  "sheetStreamBindingPending": [
+    "等待端点绑定，暂未启用实时对话",
+    "Waiting for endpoint binding; live chat not enabled"
+  ],
+  "sheetStreamConnected": [
+    "实时流已连接",
+    "Live stream connected"
+  ],
+  "sheetStreamConnecting": [
+    "正在连接实时流…",
+    "Connecting live stream…"
+  ],
+  "sheetStreamIdle": [
+    "仅显示已加载记录",
+    "Showing loaded records only"
+  ],
+  "sheetStreamReconnecting": [
+    "实时流重连中…",
+    "Reconnecting live stream…"
+  ],
+  "sheetStreamUnavailable": [
+    "实时对话不可用，已保留评论模式",
+    "Live chat unavailable; comments remain available"
+  ],
+  "sheetStreamWebhook": [
+    "Webhook 回调驱动（不支持实时对话）· 事件与回执视图",
+    "Webhook callback driver (no live chat) · events and receipts"
+  ],
+  "sheetTurnActionsLabel": [
+    "本轮快捷操作",
+    "Turn actions"
+  ],
+  "sheetTurnCopy": [
+    "复制",
+    "Copy"
+  ],
+  "sheetTurnQuote": [
+    "引用",
+    "Quote"
+  ],
+  "sheetUnavailableArchived": [
+    "原会话已归档",
+    "The session has been archived"
+  ],
+  "sheetUnavailableEndpoint": [
+    "宿主机端点已变更",
+    "The host endpoint changed"
+  ],
+  "sheetUnavailableOffline": [
+    "宿主机离线或会话尚未就绪",
+    "Host offline or session not ready"
+  ],
+  "sheetUnavailableRequest": [
+    "暂时无法读取实时时间轴",
+    "The live timeline cannot be read right now"
+  ],
+  "sheetUnavailableRunChanged": [
+    "当前运行已切换，旧会话只读",
+    "The active run changed; the old session is read-only"
+  ],
+  "sheetUnavailableUnsupported": [
+    "该驱动不支持实时对话",
+    "This driver does not support live chat"
+  ],
+  "sheetUnknownBanner": [
+    "有 {0} 条消息回执待核对：已锁定发送，不会在重连或切换后自动重发。",
+    "{0} message receipt(s) need verification: sending is locked and nothing is resent automatically."
+  ],
+  "sheetUnprovenAnchorMissing": [
+    "原生复用锚点缺失：暂不归入任何阶段。",
+    "Native reuse anchor is missing; not assigned to any stage yet."
+  ],
+  "sheetUnprovenExternal": [
+    "附接会话缺少可证实的起点：暂不归入任何阶段。",
+    "Attached session has no provable start; not assigned to any stage yet."
+  ],
+  "sheetUnprovenNoWindow": [
+    "落在已证实分区之外：暂不归入任何阶段。",
+    "Outside every proven partition; not assigned to any stage yet."
+  ],
+  "sheetUnprovenTitle": [
+    "阶段归属未证实",
+    "Stage attribution unproven"
+  ],
+  "sheetUnprovenUnknownOrigin": [
+    "原目标不可验证：按同一会话显示一次，不归入任何阶段。",
+    "Original target cannot be verified; shown once as a session record, not assigned to any stage."
+  ],
+  "sheetUseComment": [
+    "仅写入 Folio 评论",
+    "Write only a Folio comment"
+  ],
+  "sheetViewingStage": [
+    "正在查看阶段 {0} · {1}",
+    "Viewing stage {0} · {1}"
+  ],
+  "sheetWorkflowNoDelivery": [
+    "暂无阶段交付摘要或跨阶段评论。",
+    "No stage deliveries or cross-stage comments yet."
+  ],
+  "subtaskBreakdownAwaitingReview": [
+    "{0} 待验收",
+    "{0} awaiting review"
+  ],
+  "subtaskBreakdownBacklog": [
+    "{0} 待办",
+    "{0} backlog"
+  ],
+  "subtaskBreakdownBlocked": [
+    "{0} 受阻",
+    "{0} blocked"
+  ],
+  "subtaskBreakdownClosed": [
+    "{0} 已关闭",
+    "{0} closed"
+  ],
+  "subtaskBreakdownInProgress": [
+    "{0} 进行中",
+    "{0} in progress"
+  ],
+  "subtaskCountDone": [
+    "子任务 {0}/{1} 已完成",
+    "Subtasks {0}/{1} done"
+  ],
+  "subtaskCountSummary": [
+    "子任务 {0}/{1}",
+    "Subtasks {0}/{1}"
+  ],
+  "subtaskProgressSummary": [
+    "子任务进度 {0}/{1}",
+    "Subtask progress {0}/{1}"
+  ],
+  "targetTask": [
+    "目标任务",
+    "Target task"
+  ],
+  "taskAccepted": [
+    "任务已验收",
+    "Task accepted"
+  ],
+  "taskClosedNotice": [
+    "任务已关闭",
+    "Task closed"
+  ],
+  "taskLinkAdded": [
+    "任务关联已添加",
+    "Task link added"
+  ],
+  "taskProperties": [
+    "任务属性",
+    "Task properties"
+  ],
+  "taskPropertiesSaved": [
+    "任务属性已保存",
+    "Task properties saved"
+  ],
+  "taskSections": [
+    "任务分区",
+    "Task sections"
+  ],
+  "theAttachmentRequestDidNot": [
+    "附件请求失败，请重试。",
+    "Attachment request failed. Please retry."
+  ],
+  "theImageCouldNotBe": [
+    "图片无法解码预览",
+    "The image could not be decoded for preview."
+  ],
+  "theImageDidNotFinish": [
+    "图片加载失败，可重试。",
+    "Failed to load image. You can retry."
+  ],
+  "titleOrProject": [
+    "标题、ID 或项目",
+    "Title, ID, or project"
+  ],
+  "uRLOrPath": [
+    "链接或路径",
+    "URL or path"
+  ],
+  "unavailableUnlockStage": [
+    "当前阶段不可用",
+    "Current stage unavailable"
+  ],
+  "unboundWorkflow": [
+    "未绑定流程",
+    "No workflow bound"
+  ],
+  "unboundWorkflowHint": [
+    "这项任务还没有流程阶段快照。",
+    "This task has no workflow stage snapshot yet."
+  ],
+  "unifiedTimelineTab": [
+    "统一时间轴",
+    "Unified timeline"
+  ],
+  "unlink": [
+    "取消关联",
+    "Unlink"
+  ],
+  "unlockAtStageDelivery": [
+    "交付「{0}」即解锁",
+    "Unlocked when “{0}” delivers"
+  ],
+  "unlockCondition": [
+    "解锁条件",
+    "Unlock condition"
+  ],
+  "unlockedWhenTheTaskCompletes": [
+    "整单完成解锁",
+    "Unlocked when the task completes"
+  ],
+  "uploadProgress": [
+    "上传进度",
+    "Upload progress"
+  ],
+  "upstreamClosed": [
+    "上游已关闭",
+    "Upstream closed"
+  ],
+  "upstreamClosedHelp": [
+    "上游任务 {0} 已关闭且未满足解锁条件。请移除或修改依赖，或一并关闭本任务。",
+    "Upstream task(s) {0} closed without satisfying the dependency. Remove or change the dependency, or close this task too."
+  ],
+  "upstreamStageWhoseDeliveryUnlocks": [
+    "上游哪个阶段交付即解锁",
+    "Upstream stage whose delivery unlocks the task"
+  ],
+  "usageActiveRun": [
+    "运行累计耗时",
+    "Active run time"
+  ],
+  "usageCached": [
+    "缓存",
+    "Cached"
+  ],
+  "usageContextCurrent": [
+    "当前运行",
+    "Current run"
+  ],
+  "usageContextFallback": [
+    "回退自 {0}",
+    "Fallback from {0}"
+  ],
+  "usageContextWindow": [
+    "上下文窗口",
+    "Context window"
+  ],
+  "usageCost": [
+    "费用",
+    "Cost"
+  ],
+  "usageCostCoverage": [
+    "{0}/{1} 次运行回报费用",
+    "Cost reported by {0}/{1} runs"
+  ],
+  "usageCostUnavailable": [
+    "未提供",
+    "Unavailable"
+  ],
+  "usageCoverageFull": [
+    "基于 {0}/{1} 次代理运行",
+    "Based on {0}/{1} agent runs"
+  ],
+  "usageCoveragePartial": [
+    "基于 {0}/{1} 次代理运行（部分未回报）",
+    "Based on {0}/{1} agent runs (partial)"
+  ],
+  "usageDuration": [
+    "耗时",
+    "Duration"
+  ],
+  "usageInput": [
+    "输入",
+    "Input"
+  ],
+  "usageNoAgentRuns": [
+    "尚无代理运行",
+    "No agent runs yet"
+  ],
+  "usageNotStarted": [
+    "尚未开始",
+    "Not started"
+  ],
+  "usageOutput": [
+    "输出",
+    "Output"
+  ],
+  "usageRejects": [
+    "打回",
+    "Send-backs"
+  ],
+  "usageRejectsCurrent": [
+    "当前计数 {0}/{1}（自动打回硬上限 {2}）",
+    "Current count {0}/{1} (automatic hard limit {2})"
+  ],
+  "usageRejectsTotal": [
+    "历史打回 {0} 次",
+    "{0} send-backs so far",
+    "{0} send-back so far"
+  ],
+  "usageTokenTitle": [
+    "Token 用量",
+    "Token usage"
+  ],
+  "usageWallClock": [
+    "流程总耗时",
+    "Total elapsed"
+  ],
+  "webhookDispatchAccepted": [
+    "已派发",
+    "Dispatched"
+  ],
+  "webhookDispatchFailed": [
+    "派发失败",
+    "Dispatch failed"
+  ],
+  "webhookDispatchNotConfirmed": [
+    "未确认派发",
+    "Dispatch unconfirmed"
+  ],
+  "webhookDispatchPending": [
+    "等待派发",
+    "Waiting to dispatch"
+  ],
+  "webhookDispatchRunningHelp": [
+    "等待外部执行体回调；回调后即可继续流程。",
+    "Waiting for the external worker to call back before the workflow can advance."
+  ],
+  "webhookDispatchStartingHelp": [
+    "正在向 Webhook 目标派发。",
+    "Sending the execution request to the Webhook target."
+  ],
+  "webhookDispatchUnknown": [
+    "待核查",
+    "Needs verification"
+  ],
+  "webhookDispatchUnknownHelp": [
+    "派发结果未知。Folio 不会自动重发，原轮次仍可接收回调。",
+    "Receipt is uncertain. Folio will not resend; this attempt can still receive a callback."
+  ],
+  "workflow": [
+    "流程",
+    "Workflow"
+  ],
+  "writeToPeopleInLater": [
+    "记录补充说明、结论或给后续阶段的备注",
+    "Add notes, decisions, or context for later stages"
+  ]
+}

@@ -1,6 +1,6 @@
-import type { MessageEntry } from "@/lib/message-entry";
+import { messageCatalog } from "@/lib/message-entry";
 
-export const factoryCanvasMessages = {
+const catalog = messageCatalog({
   deckModeSwitchLabel: ["台面模式", "Deck mode"],
   deckModeTide: ["潮汐台面", "Tide Deck"],
   deckModeFactory: ["工厂画布", "Factory Canvas"],
@@ -112,4 +112,12 @@ export const factoryCanvasMessages = {
   safeBatchBlockUnreconciled: ["运行尚未完成对账，不可批量", "Run is unreconciled"],
   safeBatchBlockResourceResume: ["资源池恢复状态未知，需人工核查", "Resource pool resume state is unknown"],
   safeBatchBlockFetchFailed: ["拉取最新详情失败，保守拦截", "Failed to load fresh task detail"],
-} as const satisfies Record<string, MessageEntry>;
+});
+
+declare module "@/lib/message-entry" {
+  interface MessageCatalogRegistry {
+    "factory-canvas": typeof catalog;
+  }
+}
+
+export default catalog;

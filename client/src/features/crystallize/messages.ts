@@ -1,6 +1,6 @@
-import type { MessageEntry } from "@/lib/message-entry";
+import { messageCatalog } from "@/lib/message-entry";
 
-export const crystallizeMessages = {
+const catalog = messageCatalog({
   crystallizeActionButton: ["结晶为任务", "Crystallize"],
   crystallizeActionClose: ["收起结晶预览", "Hide preview"],
   crystallizePreviewTitle: ["顺流结晶为正式任务", "Crystallize into task"],
@@ -39,4 +39,12 @@ export const crystallizeMessages = {
   crystallizeUndoDone: ["已撤销结晶并解绑任务，原自由对话已完整保留", "Crystallization undone; task closed and free chat preserved"],
   crystallizeUndoRemoteRunning: ["任务已关闭，原自由对话不受影响；注意新拉起的远端代理未自动停止", "Task closed and free chat untouched; note the newly started remote agent was not stopped automatically"],
   crystallizeUndoConflict: ["该任务已进入后续流程，无法直接撤销结晶", "Task has already advanced and can no longer be undone here"],
-} as const satisfies Record<string, MessageEntry>;
+});
+
+declare module "@/lib/message-entry" {
+  interface MessageCatalogRegistry {
+    "crystallize": typeof catalog;
+  }
+}
+
+export default catalog;

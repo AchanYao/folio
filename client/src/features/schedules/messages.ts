@@ -1,6 +1,6 @@
 import { messageCatalog } from "@/lib/message-entry";
 
-export const scheduleMessages = messageCatalog({
+const catalog = messageCatalog({
   scheduleSaved: ["定时任务已保存", "Schedule saved"],
   schedulePaused: ["已暂停。", "Schedule paused."],
   scheduleResumed: ["已恢复。", "Schedule resumed."],
@@ -137,3 +137,11 @@ export const scheduleMessages = messageCatalog({
   scheduleAgentError: ["出错", "Error"],
   scheduleAgentUnknown: ["未知", "Unknown"],
 });
+
+declare module "@/lib/message-entry" {
+  interface MessageCatalogRegistry {
+    "schedules": typeof catalog;
+  }
+}
+
+export default catalog;

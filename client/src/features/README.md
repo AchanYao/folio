@@ -7,12 +7,31 @@
 15 个功能目录：`client/src/features/board/`、`client/src/features/common/`、`client/src/features/create/`、`client/src/features/detail/`、`client/src/features/events/`、`client/src/features/hosts/`、`client/src/features/model-switch/`、`client/src/features/overview/`、`client/src/features/schedules/`、`client/src/features/settings/`、`client/src/features/setup/`、`client/src/features/share/`、`client/src/features/shell/`、`client/src/features/templates/`、`client/src/features/workflow/`。
 
 - 功能钩子与面板：如 `client/src/features/shell/app-shell.tsx`（应用壳、全局搜索、会话门、页面路由）、`client/src/features/board/use-board-tasks.ts`（看板查询）、`client/src/features/overview/use-inbox-workspace.ts`（收件箱工作区）、`client/src/features/schedules/schedule-form.tsx`（调度台与表单）、`client/src/features/create/create-dialog.tsx`。
-- 13 份文案分片 `client/src/features/board/messages.ts` 等（`board`、`common`、`detail`、`events`、`hosts`、`model-switch`、`overview`、`schedules`、`settings`、`setup`、`share`、`templates`、`workflow`），由 `client/src/lib/messages.ts` 聚合与类型约束；枚举标签在 `client/src/lib/labels.ts`。
+- 26 份文案分片 `client/src/features/<domain>/messages.ts`（含 `board`、`common`、`detail`、`shell` 等；允许无词典目录如 `create/`），由 `client/src/lib/messages.ts` 通过 `import.meta.glob` 自动发现并按域 ASCII 序聚合；各分片通过 `declare module "@/lib/message-entry"` 注册闭合类型 `MessageKey` 并 `export default catalog`。新增功能域**无需**改动 `client/src/lib/messages.ts` 或 `client/src/lib/message-entry.ts`。枚举标签在 `client/src/lib/labels.ts`。
+- 新增功能域文案模板：
+
+  ```ts
+  import { messageCatalog } from "@/lib/message-entry";
+
+  const catalog = messageCatalog({
+    exampleKey: ["中文", "English"],
+  });
+
+  declare module "@/lib/message-entry" {
+    interface MessageCatalogRegistry {
+      "<domain>": typeof catalog;
+    }
+  }
+
+  export default catalog;
+  ```
+
 - 设计 Token 唯一事实源 `client/src/styles/tokens.css`；样式入口 `client/src/styles.css` 只按序 `@import` `client/src/styles/` 分片。
 
 ## 禁止事项
 
-- 在页面/组件硬编码中英文界面文案；写入对应功能目录的 `messages.ts` 并同步 `tests/fixtures/message-catalog.json`。
+- 在页面/组件硬编码中英文界面文案；写入对应功能目录的 `messages.ts` 后运行 `npx vitest run tests/messages-catalog.test.ts --update` 仅更新本域 `tests/contracts/messages/<domain>.json` 快照，再跑一遍不带 `--update` 的校验。
+- 在 `client/src/lib/messages.ts` 静态导入或手写登记功能域文案，或在其他文件扩充 `MessageCatalogRegistry`。
 - 跨分片重复文案键，或在 `client/src/styles/tokens.css` 之外定义设计 Token。
 - 引用 `server/` 或 `cli/`；把口令、Paseo 密码或代理令牌写入 `localStorage`。
 - 用嵌套卡片或营销式布局破坏既有密集工作台视觉与宽窄屏检查。

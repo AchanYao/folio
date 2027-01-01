@@ -1,6 +1,6 @@
-import type { MessageEntry } from "@/lib/message-entry";
+import { messageCatalog } from "@/lib/message-entry";
 
-export const pluginMessages = {
+const catalog = messageCatalog({
   extDeckBandTitle: ["扩展信息", "Extensions"],
   extFaultCompactLabel: ["扩展异常", "Ext fault"],
   extFaultCompactTitle: ["扩展「{0}」渲染异常（已隔离），点击重试", "Extension \"{0}\" crashed (isolated). Click to retry."],
@@ -20,4 +20,12 @@ export const pluginMessages = {
   extSuppressUnsupportedKind: ["不受支持的旧客户端扩展声明类型，已忽略。", "Unsupported legacy client extension declaration kind; ignored."],
   extSuppressDuplicateId: ["重复的扩展 ID 声明，已忽略。", "Duplicate extension ID declaration; ignored."],
   extCommandSectionLabel: ["页面与扩展命令", "Commands & extensions"],
-} as const satisfies Record<string, MessageEntry>;
+});
+
+declare module "@/lib/message-entry" {
+  interface MessageCatalogRegistry {
+    "plugins": typeof catalog;
+  }
+}
+
+export default catalog;

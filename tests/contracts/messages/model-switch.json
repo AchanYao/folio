@@ -1,0 +1,378 @@
+{
+  "autoModelSwitch": [
+    "自动切模型",
+    "Model switch"
+  ],
+  "modelSwitchAddGlobal": [
+    "添加兜底模型",
+    "Add a fallback model"
+  ],
+  "modelSwitchAddMapping": [
+    "添加映射",
+    "Add mapping"
+  ],
+  "modelSwitchAddRule": [
+    "添加规则",
+    "Add rule"
+  ],
+  "modelSwitchAddTarget": [
+    "添加目标",
+    "Add target"
+  ],
+  "modelSwitchAllOutcomes": [
+    "全部",
+    "All"
+  ],
+  "modelSwitchBuiltin": [
+    "内置",
+    "Built-in"
+  ],
+  "modelSwitchCandidateIndex": [
+    "当前下标",
+    "Current index"
+  ],
+  "modelSwitchCatalogHost": [
+    "模型目录",
+    "Model catalog"
+  ],
+  "modelSwitchCategory": [
+    "类别",
+    "Category"
+  ],
+  "modelSwitchCategoryAccountDisabled": [
+    "账号禁用",
+    "Account disabled"
+  ],
+  "modelSwitchCategoryBalance": [
+    "余额耗尽",
+    "Balance exhausted"
+  ],
+  "modelSwitchCategoryCustom": [
+    "自定义",
+    "Custom"
+  ],
+  "modelSwitchCategoryModelUnavailable": [
+    "模型不可用",
+    "Model unavailable"
+  ],
+  "modelSwitchCategoryOverloaded": [
+    "过载",
+    "Overloaded"
+  ],
+  "modelSwitchCategoryQuota": [
+    "配额耗尽",
+    "Quota exhausted"
+  ],
+  "modelSwitchCategoryRate": [
+    "限流",
+    "Rate limit"
+  ],
+  "modelSwitchClearAll": [
+    "解除全部冷却",
+    "Clear all cooldowns"
+  ],
+  "modelSwitchClearOne": [
+    "解除",
+    "Clear"
+  ],
+  "modelSwitchContinuePrerequisite": [
+    "当前 Paseo 支持时才走原对话；这次诊断没有探测宿主机。已确认不支持才复用或重建。",
+    "Continues in the same chat only when this Paseo supports it. This diagnosis did not probe the host. Reuse or respawn only after the host is confirmed not to support it."
+  ],
+  "modelSwitchCooldownHint": [
+    "设为 0 时普通故障不冷却；账号禁用仍会自动对该渠道施加至少 30 分钟冷却，可在下方手动解除。",
+    "0 disables cooldowns for ordinary faults. Account disabled still applies at least a 30-minute channel cooldown, which you can clear below."
+  ],
+  "modelSwitchCooldownSeconds": [
+    "冷却秒数",
+    "Cooldown seconds"
+  ],
+  "modelSwitchCooldowns": [
+    "冷却",
+    "Cooldowns"
+  ],
+  "modelSwitchCurrentModel": [
+    "当前模型",
+    "Current model"
+  ],
+  "modelSwitchDecisionIgnore": [
+    "没有命中可切换的故障。",
+    "No switchable fault matched."
+  ],
+  "modelSwitchDecisionSkip": [
+    "不会切换：{0}",
+    "Will not switch: {0}"
+  ],
+  "modelSwitchDecisionSwitch": [
+    "将切到 {0}（{1}，{2}）",
+    "Would switch to {0} ({1}, {2})"
+  ],
+  "modelSwitchEnabled": [
+    "启用自动切模型",
+    "Enable automatic switching"
+  ],
+  "modelSwitchEnabledRule": [
+    "启用",
+    "Enabled"
+  ],
+  "modelSwitchErrorText": [
+    "报错文本",
+    "Error text"
+  ],
+  "modelSwitchEvents": [
+    "切换记录",
+    "Switch history"
+  ],
+  "modelSwitchFailed": [
+    "失败",
+    "Failed"
+  ],
+  "modelSwitchGlobalChain": [
+    "全局兜底",
+    "Global fallback"
+  ],
+  "modelSwitchInPlaceOnly": [
+    "只原地切换",
+    "In place only"
+  ],
+  "modelSwitchInPlaceThenRespawn": [
+    "先原地，被拒绝后再重建",
+    "In place, then respawn if rejected"
+  ],
+  "modelSwitchIntro": [
+    "识别配额、余额、限流、过载、账号禁用和模型不可用故障，并按映射、阶段候选或全局兜底切换模型。",
+    "Recognize quota, balance, rate limit, overloaded, account disabled, and model unavailable faults, then switch using a mapping, stage candidate, or the global chain."
+  ],
+  "modelSwitchKeyword": [
+    "关键词",
+    "Keyword"
+  ],
+  "modelSwitchLoadTemplate": [
+    "载入模板阶段",
+    "Load a template stage"
+  ],
+  "modelSwitchLoading": [
+    "正在读取自动切模型配置…",
+    "Loading automatic model switching…"
+  ],
+  "modelSwitchMappings": [
+    "来源映射",
+    "Source mappings"
+  ],
+  "modelSwitchMatchType": [
+    "匹配",
+    "Match"
+  ],
+  "modelSwitchMax": [
+    "单次运行上限",
+    "Limit per run"
+  ],
+  "modelSwitchModeContinue": [
+    "原对话续跑",
+    "Continue in the same chat"
+  ],
+  "modelSwitchModeInPlace": [
+    "原地切换",
+    "In place"
+  ],
+  "modelSwitchModeRespawn": [
+    "重建代理",
+    "Respawn"
+  ],
+  "modelSwitchModel": [
+    "模型",
+    "Model"
+  ],
+  "modelSwitchMoveDown": [
+    "下移",
+    "Move down"
+  ],
+  "modelSwitchMoveUp": [
+    "上移",
+    "Move up"
+  ],
+  "modelSwitchNoCooldowns": [
+    "没有冷却中的模型。",
+    "No models are cooling down."
+  ],
+  "modelSwitchNoEvents": [
+    "还没有切换记录。",
+    "No switch history yet."
+  ],
+  "modelSwitchOpenTask": [
+    "打开任务",
+    "Open task"
+  ],
+  "modelSwitchOrder": [
+    "目标顺序",
+    "Target order"
+  ],
+  "modelSwitchOrderMapping": [
+    "先映射，再阶段候选，再全局兜底",
+    "Mappings, then stage candidates, then the global chain"
+  ],
+  "modelSwitchOrderStage": [
+    "先阶段候选，再映射，再全局兜底",
+    "Stage candidates, then mappings, then the global chain"
+  ],
+  "modelSwitchOutcome": [
+    "结局",
+    "Outcome"
+  ],
+  "modelSwitchPattern": [
+    "模式",
+    "Pattern"
+  ],
+  "modelSwitchProviderFormat": [
+    "模型必须是 provider/model。",
+    "A model must be provider/model."
+  ],
+  "modelSwitchReasonCooldown": [
+    "候选都在冷却中",
+    "Every candidate is cooling down"
+  ],
+  "modelSwitchReasonDisabled": [
+    "自动切模型已关闭",
+    "Automatic switching is off"
+  ],
+  "modelSwitchReasonMax": [
+    "已达本次运行上限",
+    "The run switch limit is reached"
+  ],
+  "modelSwitchReasonNoTarget": [
+    "没有可切换的目标",
+    "No target is available"
+  ],
+  "modelSwitchRegex": [
+    "正则",
+    "Regular expression"
+  ],
+  "modelSwitchRegexRedos": [
+    "正则有灾难性回溯风险。",
+    "The regular expression can backtrack catastrophically."
+  ],
+  "modelSwitchRegexSyntax": [
+    "正则语法无效。",
+    "The regular expression is invalid."
+  ],
+  "modelSwitchRemove": [
+    "删除",
+    "Remove"
+  ],
+  "modelSwitchResetBuiltins": [
+    "恢复内置规则",
+    "Restore built-in rules"
+  ],
+  "modelSwitchRespawnOnly": [
+    "总是重建",
+    "Always respawn"
+  ],
+  "modelSwitchRule": [
+    "规则",
+    "Rule"
+  ],
+  "modelSwitchRuleName": [
+    "名称",
+    "Name"
+  ],
+  "modelSwitchRules": [
+    "故障规则",
+    "Fault rules"
+  ],
+  "modelSwitchRunTest": [
+    "诊断",
+    "Diagnose"
+  ],
+  "modelSwitchSameProvider": [
+    "同提供方",
+    "Same provider"
+  ],
+  "modelSwitchSample402": [
+    "402 余额样例",
+    "402 balance sample"
+  ],
+  "modelSwitchSample429": [
+    "429 配额样例",
+    "429 quota sample"
+  ],
+  "modelSwitchSampleMiss": [
+    "401 不切换样例",
+    "401 no-switch sample"
+  ],
+  "modelSwitchSampleQuota": [
+    "第三方配额样例",
+    "Third-party quota sample"
+  ],
+  "modelSwitchSandbox": [
+    "诊断沙箱",
+    "Diagnosis sandbox"
+  ],
+  "modelSwitchSave": [
+    "保存",
+    "Save"
+  ],
+  "modelSwitchSaved": [
+    "已保存自动切模型配置。",
+    "Saved automatic model switching."
+  ],
+  "modelSwitchScope": [
+    "提供方范围",
+    "Provider scope"
+  ],
+  "modelSwitchScopeHint": [
+    "留空表示全部。可填前缀或完整的 provider/model。",
+    "Empty matches all. Use a prefix or an exact provider/model."
+  ],
+  "modelSwitchSkipped": [
+    "已跳过",
+    "Skipped"
+  ],
+  "modelSwitchSourceGlobal": [
+    "全局兜底",
+    "Global fallback"
+  ],
+  "modelSwitchSourceHint": [
+    "精确的 provider/model，或前缀通配 provider/*。",
+    "An exact provider/model, or a prefix wildcard provider/*."
+  ],
+  "modelSwitchSourceMapping": [
+    "来源映射",
+    "Source mapping"
+  ],
+  "modelSwitchSourcePattern": [
+    "来源",
+    "Source"
+  ],
+  "modelSwitchSourceStage": [
+    "阶段候选",
+    "Stage candidate"
+  ],
+  "modelSwitchStage": [
+    "阶段",
+    "Stage"
+  ],
+  "modelSwitchStageCandidates": [
+    "阶段候选",
+    "Stage candidates"
+  ],
+  "modelSwitchSwitched": [
+    "已切换",
+    "Switched"
+  ],
+  "modelSwitchSwitchesUsed": [
+    "已切换次数",
+    "Switches already used"
+  ],
+  "modelSwitchTargets": [
+    "目标",
+    "Targets"
+  ],
+  "modelSwitchTemplate": [
+    "模板",
+    "Template"
+  ],
+  "modelSwitchUseDraft": [
+    "使用未保存草稿",
+    "Use the unsaved draft"
+  ]
+}

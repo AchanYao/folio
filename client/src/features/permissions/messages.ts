@@ -1,6 +1,6 @@
 import { messageCatalog } from "@/lib/message-entry";
 
-export const permissionMessages = messageCatalog({
+const catalog = messageCatalog({
   permRiskHigh: ["高危 · 须长按", "High risk · Hold"],
   permRiskReadOnly: ["只读", "Read-only"],
   permSubtitleShell: ["执行 Shell 命令", "Run shell command"],
@@ -68,3 +68,11 @@ export const permissionMessages = messageCatalog({
   hostPermProxyEnabledToast: ["已开启宿主机站内工具权限代理", "Host in-app permission proxy enabled"],
   hostPermProxyDisabledToast: ["已关闭宿主机站内工具权限代理", "Host in-app permission proxy disabled"],
 });
+
+declare module "@/lib/message-entry" {
+  interface MessageCatalogRegistry {
+    "permissions": typeof catalog;
+  }
+}
+
+export default catalog;

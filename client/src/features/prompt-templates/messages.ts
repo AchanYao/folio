@@ -1,6 +1,6 @@
-import type { MessageEntry } from "@/lib/message-entry";
+import { messageCatalog } from "@/lib/message-entry";
 
-export const promptTemplateMessages = {
+const catalog = messageCatalog({
   templatesPageTitle: ["模板", "Templates"],
   templatesWorkflowsTab: ["流程模板", "Workflows"],
   promptTemplatesTab: ["提示词模板", "Prompt templates"],
@@ -58,4 +58,12 @@ export const promptTemplateMessages = {
   stagePromptFrozenHint: ["全局更新不会改变此快照。如需同步，请预览并确认模板迁移。", "Global edits do not change this snapshot. Preview and confirm a template migration to update it."],
   migrationSharedPromptBefore: ["原有效提示词（{0}）", "Previous effective prompt ({0})"],
   migrationSharedPromptAfter: ["新版有效提示词（{0}）", "Updated effective prompt ({0})"],
-} as const satisfies Record<string, MessageEntry>;
+});
+
+declare module "@/lib/message-entry" {
+  interface MessageCatalogRegistry {
+    "prompt-templates": typeof catalog;
+  }
+}
+
+export default catalog;

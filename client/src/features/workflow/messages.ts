@@ -1,6 +1,6 @@
 import { messageCatalog } from "@/lib/message-entry";
 
-export const workflowMessages = messageCatalog({
+const catalog = messageCatalog({
   previousWorkflowStage: ["旧流程阶段：{0}", "Previous workflow stage: {0}"],
   provider: ["提供方", "Provider"],
   currentStage: ["当前阶段", "Current stage"],
@@ -254,3 +254,11 @@ export const workflowMessages = messageCatalog({
   stageTimeoutCandidateOption: ["候选 {0}：{1}", "Candidate {0}: {1}"],
   openPaseoSession: ["在 Paseo 中打开会话", "Open session in Paseo"],
 });
+
+declare module "@/lib/message-entry" {
+  interface MessageCatalogRegistry {
+    "workflow": typeof catalog;
+  }
+}
+
+export default catalog;

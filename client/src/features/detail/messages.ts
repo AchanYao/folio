@@ -1,6 +1,6 @@
 import { messageCatalog } from "@/lib/message-entry";
 
-export const detailMessages = messageCatalog({
+const catalog = messageCatalog({
   webhookDispatchAccepted: ["已派发", "Dispatched"],
   webhookDispatchFailed: ["派发失败", "Dispatch failed"],
   webhookDispatchNotConfirmed: ["未确认派发", "Dispatch unconfirmed"],
@@ -667,3 +667,11 @@ export const detailMessages = messageCatalog({
   sheetGateSwitchHybrid: ["切到对话+流程", "Switch to Chat + Flow"],
   sheetWorkflowNoDelivery: ["暂无阶段交付摘要或跨阶段评论。", "No stage deliveries or cross-stage comments yet."],
 });
+
+declare module "@/lib/message-entry" {
+  interface MessageCatalogRegistry {
+    "detail": typeof catalog;
+  }
+}
+
+export default catalog;

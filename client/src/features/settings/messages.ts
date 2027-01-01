@@ -1,6 +1,6 @@
 import { messageCatalog } from "@/lib/message-entry";
 
-export const settingsMessages = messageCatalog({
+const catalog = messageCatalog({
   schedulingRule: ["同批次的排队顺序", "Order within a batch"],
   schedulingRuleHint: ["只在同一批次争用同一资源时生效。持有名额的恢复请求优先。", "Applies only when tasks compete for the same resource in one batch. Lock-holding resume requests go first."],
   schedulingContinueCurrent: ["当前任务优先续跑（默认）", "Continue current task (default)"],
@@ -225,3 +225,11 @@ export const settingsMessages = messageCatalog({
   aboutPaseoSdk: ["Paseo SDK", "Paseo SDK"],
   aboutPaseoSdkHint: ["服务端当前加载的 Paseo 客户端适配库版本。", "Paseo client adapter package currently loaded by the server."],
 });
+
+declare module "@/lib/message-entry" {
+  interface MessageCatalogRegistry {
+    "settings": typeof catalog;
+  }
+}
+
+export default catalog;

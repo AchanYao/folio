@@ -1,0 +1,1022 @@
+{
+  "actionSubmitted": [
+    "操作已提交",
+    "Action submitted"
+  ],
+  "actionsUnavailableWhileDisconnected": [
+    "通信中断期间不可操作",
+    "Actions unavailable while disconnected"
+  ],
+  "advanceToNextStage": [
+    "进入下一阶段",
+    "Advance to next stage"
+  ],
+  "allowAgentEditing": [
+    " 允许阶段 Agent 编辑任务需求正文（标题、说明、验收标准）",
+    " Allow the stage Agent to edit the task title, description, and acceptance criteria"
+  ],
+  "allowAgentFutureStages": [
+    " 允许阶段 Agent 调整后续未开始阶段",
+    " Allow the stage Agent to adjust later stages that have not started"
+  ],
+  "allowAgentSpawnRisk": [
+    "子任务同样按资源池准入，可能与后续阶段竞争宿主机或共享池容量。",
+    "Child tasks follow resource-pool admission and can compete with later stages for host or shared pool capacity."
+  ],
+  "allowAgentSpawnTasks": [
+    " 允许阶段 Agent 创建子任务",
+    " Allow the stage Agent to create child tasks"
+  ],
+  "approveAdvance": [
+    "通过并推进",
+    "Approve & advance"
+  ],
+  "attemptAndTime": [
+    "第 {0} 次尝试 · {1}",
+    "Attempt {0} · {1}"
+  ],
+  "attemptCount": [
+    "{0} 次",
+    "{0} attempts",
+    "{0} attempt"
+  ],
+  "autoSendBackLimitReached": [
+    "自动打回已达硬上限（{0}/{1}），需要人工通过或打回。",
+    "Automatic send-backs have reached the hard limit ({0}/{1}); a human must approve or send back."
+  ],
+  "awaitingDeliveryHelp": [
+    "Agent 已停下但尚未交付，流程不会自动推进。可在 Paseo 继续对话，让 Agent 交付。",
+    "The Agent stopped without delivering. The workflow won't advance on its own. Continue in Paseo and ask the Agent to deliver."
+  ],
+  "awaitingDeliveryMcpOff": [
+    "当前宿主机未注入 Folio MCP。若没有其他授权入口，可在此点击「{0}」或「打回」；若宿主机已有其他授权入口，也可在 Paseo 继续对话补交。",
+    "This host does not inject Folio MCP. If there is no other authorized entry, use {0} or Send back here. If this host has another authorized entry, you can also continue in Paseo and deliver the current stage."
+  ],
+  "awaitingDeliveryMcpOffIntervention": [
+    "当前宿主机未注入 Folio MCP。若没有其他授权入口，可打开「流程干预」点击「{0}」，或直接「打回重做」；若宿主机已有其他授权入口，也可在 Paseo 继续对话补交。",
+    "This host does not inject Folio MCP. If there is no other authorized entry, open Workflow actions to use {0}, or Send back directly. If this host has another authorized entry, you can also continue in Paseo and deliver the current stage."
+  ],
+  "awaitingDeliveryMcpOffSendBack": [
+    "当前宿主机未注入 Folio MCP。若没有其他授权入口，可在此打回；若宿主机已有其他授权入口，也可在 Paseo 继续对话补交。",
+    "This host does not inject Folio MCP. If there is no other authorized entry, send it back here. If this host has another authorized entry, you can also continue in Paseo and deliver the current stage."
+  ],
+  "cancelStageWait": [
+    "取消等待并继续当前阶段",
+    "Cancel the wait and continue this stage"
+  ],
+  "checkTheCurrentTurnAnd": [
+    "当前阶段受阻，需要人工确认 Paseo 权限或检查当前回合；自动化流程不会代批。",
+    "This stage is blocked and needs human confirmation for a Paseo permission or turn check; automation will not approve on your behalf."
+  ],
+  "configuredModels": [
+    "配置的模型",
+    "Configured models"
+  ],
+  "confirmApproveAdvance": [
+    "确认通过并推进",
+    "Confirm approve & advance"
+  ],
+  "confirmSendBack": [
+    "确认打回",
+    "Confirm send-back"
+  ],
+  "couldNotSave": [
+    "保存失败",
+    "Could not save"
+  ],
+  "createChildTasks": [
+    "创建子任务",
+    "Create child tasks"
+  ],
+  "currentAction": [
+    "当前行动",
+    "Current action"
+  ],
+  "currentAttempt": [
+    "当前尝试",
+    "Current attempt"
+  ],
+  "currentStage": [
+    "当前阶段",
+    "Current stage"
+  ],
+  "currentStageSuffix": [
+    " · 当前阶段",
+    " · Current stage"
+  ],
+  "customWorkflow": [
+    "自定义流程",
+    "Custom workflow"
+  ],
+  "defaultSendBackTarget": [
+    "默认打回目标",
+    "Default send-back target"
+  ],
+  "deliveryOrAcceptanceNote": [
+    "交付或验收备注",
+    "Delivery or acceptance note"
+  ],
+  "editFutureStages": [
+    "调整后续阶段",
+    "Adjust later stages"
+  ],
+  "editPolicy": [
+    "编辑策略",
+    "Edit policy"
+  ],
+  "editTaskContent": [
+    "编辑任务正文",
+    "Edit task content"
+  ],
+  "fallbackModel": [
+    "回退 {0}",
+    "Fallback {0}"
+  ],
+  "finalAgentAutoClose": [
+    "Agent 正常交付后，任务将自动完成，无需再次验收。",
+    "Once the Agent delivers successfully, the task will close automatically. No further acceptance is needed."
+  ],
+  "finalAgentDisconnected": [
+    "与 Paseo 通信中断，原运行和令牌保留。连接恢复后会自动查证；期间不能人工完成或打回。",
+    "Lost contact with Paseo. The original run and token are preserved. Folio will verify the run on reconnect. Manual completion and send-back are unavailable in the meantime."
+  ],
+  "finalAgentMcpDisabled": [
+    "当前宿主机未注入 Folio MCP，Agent 无法自行交付。",
+    "This host does not inject Folio MCP, so the Agent cannot deliver on its own."
+  ],
+  "finalAgentParkedBySendBackLimit": [
+    "此前因自动打回达到上限而挂起，仍需人工介入。",
+    "Previously paused at the automatic send-back limit. Manual intervention is still required."
+  ],
+  "finalAgentQueued": [
+    "正在排队等待资源池余量，够用后会自动启动当前阶段。",
+    "Queued for resource pool capacity. This stage will start automatically once resources fit."
+  ],
+  "finalAgentRunUnconfirmed": [
+    "尚未收到最新运行状态，正在等待状态同步。",
+    "Folio is waiting for the latest run status."
+  ],
+  "finalAgentRunning": [
+    "Agent 正在执行当前阶段，尚未交付。",
+    "The Agent is working on this stage and has not delivered yet."
+  ],
+  "finalAgentSendBackLimitReached": [
+    "自动打回已达硬上限（{0}/{1}），需要人工介入。",
+    "Automatic send-backs have reached the hard limit ({0}/{1}). Manual intervention is required."
+  ],
+  "finalAgentStarting": [
+    "正在为当前阶段启动 Agent，尚未开始执行。",
+    "Folio is starting the Agent for this stage. Execution hasn't begun yet."
+  ],
+  "finalAgentStoppedWithoutDelivery": [
+    "Agent 已停下但尚未交付，流程不会自动推进。",
+    "The Agent stopped without delivering. The workflow won't advance on its own."
+  ],
+  "finalAgentWaitingOnDependencies": [
+    "正在等待前置任务满足解锁条件。",
+    "Waiting for the prerequisite tasks to unlock this workflow."
+  ],
+  "finalAgentWillNotAdvance": [
+    "流程不会自动推进。",
+    "The workflow won't advance on its own."
+  ],
+  "handoffNotConfirmed": [
+    "暂未确认是否已进入收尾阶段，请刷新核对当前状态。",
+    "The handoff to the final stage has not been confirmed. Refresh to check the current state."
+  ],
+  "humanReviewHandedOff": [
+    "已通过人工验收，已交给「{0}」。",
+    "Human review passed. Handed off to “{0}”."
+  ],
+  "inPlace": [
+    "原地",
+    "In place"
+  ],
+  "itResumesWhenASlot": [
+    "正在排队，资源够用后会自动开始，无需人工介入。",
+    "Queued and will start automatically once resources fit. No action is needed."
+  ],
+  "latestRun": [
+    "最近一次运行",
+    "Latest run"
+  ],
+  "manualAdvanceHelp": [
+    "人工通过当前阶段并推进到下一阶段。",
+    "Approve this stage manually and advance to the next one."
+  ],
+  "manualDeliveryNote": [
+    "交付备注（选填）",
+    "Delivery note (optional)"
+  ],
+  "manualStageCompletion": [
+    "人工完成当前阶段",
+    "Complete this stage manually"
+  ],
+  "manualStageCompletionHelp": [
+    "人工代为交付当前阶段，任务将直接结单。",
+    "You'll deliver this stage on the Agent's behalf and close the task."
+  ],
+  "manualStageCompletionSubmitted": [
+    "已提交人工交付",
+    "Manual delivery submitted"
+  ],
+  "modelNotConfigured": [
+    "未配置",
+    "Not configured"
+  ],
+  "needsManualAction": [
+    "待人工处理",
+    "Needs manual action"
+  ],
+  "notRunYet": [
+    "尚未运行",
+    "Not run yet"
+  ],
+  "openPaseoSession": [
+    "在 Paseo 中打开会话",
+    "Open session in Paseo"
+  ],
+  "openPaseoWorkspace": [
+    "打开 Paseo Workspace",
+    "Open Paseo Workspace"
+  ],
+  "openWorkspaceForHost": [
+    "在 Paseo Web 打开 {0} 的当前 workspace",
+    "Open the current workspace for {0} in Paseo Web"
+  ],
+  "parkedByAutoSendBackLimit": [
+    "此前因自动打回达到上限而挂起，仍需人工通过或打回。",
+    "Previously paused at the automatic send-back limit; a human must still approve or send back."
+  ],
+  "preferredModel": [
+    "首选",
+    "Preferred"
+  ],
+  "previousWorkflowStage": [
+    "旧流程阶段：{0}",
+    "Previous workflow stage: {0}"
+  ],
+  "provider": [
+    "提供方",
+    "Provider"
+  ],
+  "recreated": [
+    "重建",
+    "Recreated"
+  ],
+  "resetSendBackCount": [
+    "重置打回次数",
+    "Reset send-back count"
+  ],
+  "resourceResumeBlockedArchived": [
+    "原会话已归档，请通过打回或其他流程干预处理。",
+    "Session is archived; use send-back or another action."
+  ],
+  "resourceResumeBlockedCreateRetry": [
+    "创建重试未确认请使用「打回重做」处理。",
+    "Use Send back to handle an unconfirmed creation retry."
+  ],
+  "resourceResumeBlockedEndpoint": [
+    "宿主机端点已变更，无法核对原会话。",
+    "Host endpoint changed; cannot verify original session."
+  ],
+  "resourceResumeBlockedNoSession": [
+    "当前运行未绑定可核对会话。",
+    "No session is bound to this run."
+  ],
+  "resourceResumeBlockedOffline": [
+    "宿主机离线，暂无法核查。",
+    "Host is offline; cannot reconcile yet."
+  ],
+  "resourceResumeBlockedPermissions": [
+    "原会话存在待批权限，请先在 Paseo 处理。",
+    "Session has pending permissions; handle them in Paseo first."
+  ],
+  "resourceResumeBlockedRunning": [
+    "原会话仍在运行中，请等其停止后再核查。",
+    "Session is still running; wait until it stops."
+  ],
+  "resourceResumeBlockedWaitingOn": [
+    "原会话正在等待外部工具或子任务。",
+    "Session is waiting on external work."
+  ],
+  "resourceResumeConfirm": [
+    "提交核查结论",
+    "Save verification"
+  ],
+  "resourceResumeInterventionHint": [
+    "仅在原会话已停止、证据一致时记录结论。核查不会取消原批准。",
+    "Record an outcome only when the session is stopped and evidence matches. Reconciliation never revokes prior approvals."
+  ],
+  "resourceResumeInterventionSummary": [
+    "恢复指令待核查",
+    "Resume delivery unverified"
+  ],
+  "resourceResumeOutcomeConsumed": [
+    "原会话已收到并处理",
+    "Session already received it"
+  ],
+  "resourceResumeOutcomeConsumedHint": [
+    "清除未确认状态并释放运行预占；交付时释放的锁保持不变。",
+    "Clears the unconfirmed state and releases run reservation while keeping stage locks."
+  ],
+  "resourceResumeOutcomeNotSent": [
+    "确认未发出",
+    "Confirmed not sent"
+  ],
+  "resourceResumeOutcomeNotSentHint": [
+    "清除未确认状态并释放运行预占；不会自动重发。",
+    "Clears the unconfirmed state and releases run reservation without auto-resending."
+  ],
+  "resourceResumeReasonLabel": [
+    "核查说明",
+    "Verification note"
+  ],
+  "resourceResumeReasonPlaceholder": [
+    "例如：已在 Paseo 核对时间线，确认未收到该条恢复指令",
+    "e.g. Checked Paseo timeline; resume message was not received"
+  ],
+  "resourceResumeReconcileAction": [
+    "核查恢复指令",
+    "Verify resume delivery"
+  ],
+  "resourceResumeReconcileDesc": [
+    "选择你在 Paseo 中核实到的真实结果。Folio 会再次核对远端实时状态；若会话仍在运行或证据冲突将拒绝写入。",
+    "Choose what you verified in Paseo. Folio re-checks live host state and rejects conflicting or running sessions."
+  ],
+  "resourceResumeReconcileTitle": [
+    "核查未确认的恢复指令",
+    "Verify unconfirmed resume delivery"
+  ],
+  "resourceResumeReconciled": [
+    "已记录恢复核查结论",
+    "Resume verification recorded"
+  ],
+  "resourceResumeUnknownDetail": [
+    "未确认恢复指令是否送达。保留当前占用，不会自动重发。",
+    "Could not confirm whether the resume command was delivered. Current holds are kept and nothing will auto-resend."
+  ],
+  "resourceResumeUnknownLabel": [
+    "待核查",
+    "Needs verification"
+  ],
+  "resourceResumeUnknownNext": [
+    "请先在 Paseo 核实原会话是否已收到并开始执行，再通过「流程干预」记录核查结论。",
+    "Verify in Paseo whether the session received the command, then record the outcome in Workflow actions."
+  ],
+  "restoreWorkspaceBeforeSendBack": [
+    "如该 Workspace 已在 Paseo 归档，请先在 Paseo 恢复后再打回当前阶段重做。",
+    "If this Workspace was archived in Paseo, restore it there before sending back the current stage."
+  ],
+  "resumeAtTime": [
+    "定时等待至 {0}，到期后会自动继续，无需人工介入。",
+    "Waiting until {0}. The workflow resumes automatically then; no action is needed."
+  ],
+  "reviewDeliveriesAndAttemptsFor": [
+    "流程已结束，无需处理。各阶段的交付和运行记录可在下方查看。",
+    "The workflow is complete. No action is needed. Stage deliveries and run history are below."
+  ],
+  "runElapsed": [
+    "本次耗时：{0}",
+    "This run: {0}"
+  ],
+  "runHistory": [
+    "历史运行",
+    "Run history"
+  ],
+  "runInformation": [
+    "运行信息",
+    "Run information"
+  ],
+  "runTimeoutCount": [
+    "超时升级 {0} 次",
+    "Timed out {0}×"
+  ],
+  "runTimeoutSnoozedUntil": [
+    "超时提醒延后至 {0}",
+    "Timeout reminder postponed until {0}"
+  ],
+  "runUsageLine": [
+    "Token：输入 {0} · 缓存 {1} · 输出 {2}",
+    "Tokens: in {0} · cached {1} · out {2}"
+  ],
+  "sameChat": [
+    "原对话",
+    "Same chat"
+  ],
+  "saveStagePolicy": [
+    "保存阶段策略",
+    "Save stage policy"
+  ],
+  "scheduledWakeTime": [
+    "预计唤醒 {0}（{1}）",
+    "Scheduled to resume {0} ({1})"
+  ],
+  "sendBack": [
+    "打回重做",
+    "Send back"
+  ],
+  "sendBackCountReset": [
+    "打回次数已重置",
+    "Send-back count reset"
+  ],
+  "sendBackDefaultGuidance": [
+    "内置默认英文引导",
+    "Built-in English guidance"
+  ],
+  "sendBackDraftCleared": [
+    "运行或对账状态已变化，原打回草稿已清除。如需打回，请重新填写原因。",
+    "The run or verification status changed, so the send-back draft was cleared. Enter a new reason if you still need to send it back."
+  ],
+  "sendBackGuidance": [
+    "超限引导提示词",
+    "Send-back guidance"
+  ],
+  "sendBackGuidanceActive": [
+    "新启动的 Agent 阶段将收到引导提示词",
+    "New Agent stages will receive guidance"
+  ],
+  "sendBackGuidancePlaceholder": [
+    "留空用内置英文引导",
+    "Blank uses built-in English guidance"
+  ],
+  "sendBackGuidanceTooLong": [
+    "超限引导提示词不能超过 {0} 个字符。",
+    "Send-back guidance cannot exceed {0} characters."
+  ],
+  "sendBackHardLimit": [
+    "硬上限",
+    "Hard limit"
+  ],
+  "sendBackInvalidThreshold": [
+    "打回提示阈值必须是 1 到 20 的整数。",
+    "The send-back guidance threshold must be an integer from 1 to 20."
+  ],
+  "sendBackReason": [
+    "打回原因",
+    "Send-back reason"
+  ],
+  "sendBackSubmitted": [
+    "已提交打回",
+    "Send-back submitted"
+  ],
+  "sendBackThreshold": [
+    "打回提示阈值",
+    "Send-back guidance threshold"
+  ],
+  "sendBackThresholdHint": [
+    "硬上限 {0} 次，届时暂停交人工",
+    "Hard limit: {0} (pauses for human)"
+  ],
+  "sendBackThresholdSummary": [
+    "打回提示阈值：{0} 次（整张任务共享，硬上限 {1} 次）",
+    "Send-back guidance threshold: {0} (shared by the task; hard limit: {1})"
+  ],
+  "sendBackTo": [
+    "打回到",
+    "Send back to"
+  ],
+  "sendBacksUsed": [
+    "打回次数：已用 {0} 次（提示阈值 {1} / 硬上限 {2}）",
+    "Send-backs used: {0} (guidance threshold {1} / hard limit {2})"
+  ],
+  "skipWaitAdvance": [
+    "跳过等待并推进",
+    "Skip wait & advance"
+  ],
+  "slotWaitFooterResume": [
+    "点数够用后自动恢复，不重复占用名额，无需再次批准。",
+    "Resumes automatically once capacity returns without double-counting held locks."
+  ],
+  "slotWaitFooterStart": [
+    "排队不占用资源。轮到本任务且资源够用时自动开始。",
+    "Queued tasks hold no resources. Starts automatically once resources fit."
+  ],
+  "slotWaitHeldHeading": [
+    "已持有",
+    "Held"
+  ],
+  "slotWaitHeldPoints": [
+    "{0} 点 · {1}",
+    "{0} pts · {1}",
+    "{0} pt · {1}"
+  ],
+  "slotWaitMissingResumeHeading": [
+    "恢复待补",
+    "Needed to resume"
+  ],
+  "slotWaitMissingStartHeading": [
+    "等待资源",
+    "Waiting for"
+  ],
+  "slotWaitModeResume": [
+    "等待恢复",
+    "Waiting to resume"
+  ],
+  "slotWaitModeStart": [
+    "排队中",
+    "Queued"
+  ],
+  "slotWaitNeedLeft": [
+    "需要 {0} 点 · 剩余 {1} 点",
+    "Need {0} · Left {1}"
+  ],
+  "slotWaitOrderDetail": [
+    "按序让位 · {0}",
+    "Yielding by order · {0}"
+  ],
+  "slotWaitShortfallDetail": [
+    "还差 {0} 点 · {1}",
+    "Short {0} · {1}"
+  ],
+  "slotWaitSummaryResume": [
+    "交付名额已保留，等待补齐运行资源。",
+    "Stage lock held; waiting for run resources to resume."
+  ],
+  "slotWaitSummaryResumeSending": [
+    "正在补齐运行资源并恢复会话，无需人工介入。",
+    "Resuming the session with run resources; no action needed."
+  ],
+  "slotWaitSummaryStartOrder": [
+    "正在按序排队，等待同批次靠前任务先获取资源。",
+    "Waiting in queue order behind an earlier task for the same resource."
+  ],
+  "slotWaitSummaryStartShortfall": [
+    "{0} 项资源余量不足。",
+    "{0} resources short on capacity.",
+    "{0} resource short on capacity."
+  ],
+  "stageApprovalSubmitted": [
+    "已提交阶段通过",
+    "Stage approval submitted"
+  ],
+  "stageConfiguration": [
+    "阶段配置",
+    "Stage configuration"
+  ],
+  "stageConfigurationDefault": [
+    "默认策略 · 未配置模型",
+    "Default policy · No model"
+  ],
+  "stageCount": [
+    "{0} 个阶段",
+    "{0} stages",
+    "{0} stage"
+  ],
+  "stagePolicy": [
+    "阶段策略",
+    "Stage policy"
+  ],
+  "stagePolicySaved": [
+    "阶段策略已保存",
+    "Stage policy saved"
+  ],
+  "stagePolicyShortClaims": [
+    "{0} 个池",
+    "{0} pools",
+    "{0} pool"
+  ],
+  "stagePolicyShortEditFuture": [
+    "可调后续",
+    "Edit stages"
+  ],
+  "stagePolicyShortEditTask": [
+    "可改正文",
+    "Edit task"
+  ],
+  "stagePolicyShortSetupProposal": [
+    "可提方案",
+    "Setup proposal"
+  ],
+  "stagePolicyShortSpawnTasks": [
+    "可建子任务",
+    "Spawn tasks"
+  ],
+  "stagePolicyShortWeight": [
+    "本机 {0} 点",
+    "Host {0}"
+  ],
+  "stagePosition": [
+    "阶段 {0} / {1}",
+    "Stage {0} / {1}"
+  ],
+  "stagePositionAndKind": [
+    "阶段 {0} / {1}　·　{2}",
+    "Stage {0} / {1} · {2}"
+  ],
+  "stageResourcesColHeld": [
+    "已持有",
+    "Held"
+  ],
+  "stageResourcesColPool": [
+    "资源池",
+    "Pool"
+  ],
+  "stageResourcesColRequired": [
+    "所需",
+    "Required"
+  ],
+  "stageResourcesEmpty": [
+    "本阶段未命中任何已配置资源池。",
+    "This stage does not match any configured resource pool."
+  ],
+  "stageResourcesHostUnconfigured": [
+    "宿主机「{0}」未配置算力池（本机权重 {1} 点不设上限）。",
+    "No host pool configured for “{0}” (host weight {1} pts uncapped).",
+    "No host pool configured for “{0}” (host weight {1} pt uncapped).",
+    1
+  ],
+  "stageResourcesMetaHost": [
+    "本机 {0} 点 · {1}",
+    "Host {0} pts · {1}",
+    "Host {0} pt · {1}"
+  ],
+  "stageResourcesMetaWeightOnly": [
+    "本机 {0} 点",
+    "Host {0} pts",
+    "Host {0} pt"
+  ],
+  "stageResourcesPoints": [
+    "{0} 点",
+    "{0} pts",
+    "{0} pt"
+  ],
+  "stageResourcesSourceAuto": [
+    "自动",
+    "Auto"
+  ],
+  "stageResourcesTitle": [
+    "阶段资源",
+    "Stage resources"
+  ],
+  "stageTimeoutBadge": [
+    "运行超时",
+    "Run timed out"
+  ],
+  "stageTimeoutBody": [
+    "已运行 {0}，阈值为 {1}。Folio 未自动取消、重跑或通过该阶段。",
+    "Running for {0} against a {1} threshold. Folio did not cancel, rerun, or approve this stage."
+  ],
+  "stageTimeoutBodyWithSource": [
+    "本轮已运行 {0}，阈值为 {1}（{2}）。Folio 未自动取消、重跑或通过该阶段。",
+    "Active for {0} against a {1} threshold ({2}). Folio did not cancel, rerun, or approve this stage."
+  ],
+  "stageTimeoutCandidate": [
+    "重派候选模型",
+    "Candidate model"
+  ],
+  "stageTimeoutCandidateDefault": [
+    "默认：{0}",
+    "Default: {0}"
+  ],
+  "stageTimeoutCandidateOption": [
+    "候选 {0}：{1}",
+    "Candidate {0}: {1}"
+  ],
+  "stageTimeoutDiagCapturedAt": [
+    "抓拍于 {0}",
+    "Captured {0}"
+  ],
+  "stageTimeoutDiagDemo": [
+    "演示模式下不拉取远端运行诊断。",
+    "Remote runtime diagnostics are unavailable in demo mode."
+  ],
+  "stageTimeoutDiagDisclosure": [
+    "运行诊断详情",
+    "Diagnostic details"
+  ],
+  "stageTimeoutDiagEmpty": [
+    "暂无最近工具调用或进展记录",
+    "No recent tool calls or progress recorded"
+  ],
+  "stageTimeoutDiagLastActivity": [
+    "最近活动 {0}",
+    "Last activity {0}"
+  ],
+  "stageTimeoutDiagLoading": [
+    "正在读取只读运行诊断…",
+    "Loading read-only runtime diagnostics…"
+  ],
+  "stageTimeoutDiagMetaCount": [
+    "{0} 条工具调用",
+    "{0} tool calls",
+    "{0} tool call"
+  ],
+  "stageTimeoutDiagNoSnippets": [
+    "暂无尾部助手进展记录",
+    "No recent assistant progress"
+  ],
+  "stageTimeoutDiagNoTools": [
+    "暂无尾部工具调用记录",
+    "No recent tool calls"
+  ],
+  "stageTimeoutDiagOffline": [
+    "宿主机当前不在线，暂无法读取运行诊断。",
+    "The host is offline; runtime diagnostics are unavailable."
+  ],
+  "stageTimeoutDiagPendingPerms": [
+    "待批权限 {0}",
+    "Pending permissions {0}"
+  ],
+  "stageTimeoutDiagRefresh": [
+    "刷新诊断",
+    "Refresh"
+  ],
+  "stageTimeoutDiagRefreshing": [
+    "刷新中…",
+    "Refreshing…"
+  ],
+  "stageTimeoutDiagRequestError": [
+    "读取运行诊断失败。",
+    "Failed to load runtime diagnostics."
+  ],
+  "stageTimeoutDiagRetry": [
+    "重试",
+    "Retry"
+  ],
+  "stageTimeoutDiagSnippetsHeading": [
+    "最近进展",
+    "Recent progress"
+  ],
+  "stageTimeoutDiagToolsHeading": [
+    "最近工具调用",
+    "Recent tool calls"
+  ],
+  "stageTimeoutDiagTurnStarted": [
+    "回合始于 {0}",
+    "Turn started {0}"
+  ],
+  "stageTimeoutDiagUnavailable": [
+    "暂未获取到运行诊断摘要。",
+    "Runtime diagnostics are temporarily unavailable."
+  ],
+  "stageTimeoutDiagUnsupported": [
+    "当前宿主机连接不支持读取运行诊断时间线。",
+    "This host connection does not support timeline diagnostics."
+  ],
+  "stageTimeoutEscalatedAt": [
+    "超时提醒始于 {0}",
+    "Reminder started {0}"
+  ],
+  "stageTimeoutNext": [
+    "去 Paseo 检查进展，或继续等待/打回重派",
+    "Check progress in Paseo, or keep waiting or send it back"
+  ],
+  "stageTimeoutReroute": [
+    "打回 / 重派",
+    "Send back / reassign"
+  ],
+  "stageTimeoutSnooze": [
+    "继续等待",
+    "Keep waiting"
+  ],
+  "stageTimeoutSnoozed": [
+    "已延后本次超时提醒",
+    "Timeout reminder postponed"
+  ],
+  "stageTimeoutSourceDefault": [
+    "全局默认",
+    "Site default"
+  ],
+  "stageTimeoutSourceStage": [
+    "阶段设置",
+    "Stage setting"
+  ],
+  "stageTimeoutTitle": [
+    "阶段运行超过设定阈值",
+    "Stage run passed its threshold"
+  ],
+  "stageWaitActive": [
+    "当前阶段正在等待外部事件。",
+    "This stage is waiting for an external event."
+  ],
+  "stageWaitBlocked": [
+    "{0} 已关闭、删除或阶段不存在，这次等待不会完成。",
+    "{0} was closed, deleted, or its stage is gone. This wait will not finish."
+  ],
+  "stageWaitBlockedBadge": [
+    "等待不会完成",
+    "Wait will not finish"
+  ],
+  "stageWaitBlockedClosed": [
+    "{0} 已关闭，等待条件不会再满足，这次等待不会完成。",
+    "{0} was closed, so this wait condition can no longer be satisfied. This wait will not finish."
+  ],
+  "stageWaitBlockedDeleted": [
+    "{0} 已删除，这次等待不会完成。",
+    "{0} was deleted. This wait will not finish."
+  ],
+  "stageWaitBlockedDone": [
+    "{0} 已完成，等待的「任务关闭」不会再发生，这次等待不会完成。",
+    "{0} already completed, so task.closed will not occur. This wait will not finish."
+  ],
+  "stageWaitBlockedStageMissing": [
+    "{0} 的目标阶段已移除或不存在，这次等待不会完成。",
+    "The target stage for {0} was removed or is gone. This wait will not finish."
+  ],
+  "stageWaitCanceled": [
+    "已取消等待，当前阶段会继续。",
+    "The wait was canceled and this stage will continue."
+  ],
+  "stageWaitClosed": [
+    "任务关闭",
+    "Task closed"
+  ],
+  "stageWaitDelivered": [
+    "阶段交付",
+    "Stage delivered"
+  ],
+  "stageWaitDone": [
+    "任务完成",
+    "Task completed"
+  ],
+  "stageWaitEntered": [
+    "阶段进入",
+    "Stage entered"
+  ],
+  "stageWaitRejected": [
+    "阶段打回",
+    "Stage sent back"
+  ],
+  "stageWaitTarget": [
+    "{0} · {1}",
+    "{0} · {1}"
+  ],
+  "stageWaitTerminal": [
+    "任务完成或关闭",
+    "Task completed or closed"
+  ],
+  "startTheFirstStageWhen": [
+    "流程不会自动开始。准备好后，点击「启动流程」进入第一阶段。",
+    "The workflow won't start on its own. Choose Start workflow when you're ready to begin the first stage."
+  ],
+  "startWorkflow": [
+    "启动流程",
+    "Start workflow"
+  ],
+  "stateReloadFailed": [
+    "暂未能读取当前状态，请刷新后再操作。",
+    "Could not reload the current state. Refresh before trying again."
+  ],
+  "stateReloaded": [
+    "已重新读取当前状态。",
+    "The current state was reloaded."
+  ],
+  "stopCollectedNote": [
+    "报错之后，远端进程已闲置回收。",
+    "The remote process was collected after this error."
+  ],
+  "stopErrorHeading": [
+    "报错原文",
+    "Error"
+  ],
+  "stopExecutionError": [
+    "执行报错",
+    "Execution error"
+  ],
+  "stopInterruptedBlocked": [
+    "当前运行状态不允许自动续跑。",
+    "The current run state does not allow an automatic resume."
+  ],
+  "stopInterruptedBlockedEndpoint": [
+    "宿主机端点已变更。",
+    "The host endpoint changed."
+  ],
+  "stopInterruptedBlockedExternal": [
+    "会话已被外部接管。",
+    "The session is externally attached."
+  ],
+  "stopInterruptedBlockedHuman": [
+    "任务处于人工受阻。",
+    "The task is manually blocked."
+  ],
+  "stopInterruptedBlockedNotCurrent": [
+    "运行已不是当前运行。",
+    "The run is no longer current."
+  ],
+  "stopInterruptedBlockedParked": [
+    "自动打回已达上限挂起。",
+    "Automatic send-backs are paused at their limit."
+  ],
+  "stopInterruptedBlockedPermission": [
+    "存在待处理权限。",
+    "A permission request is pending."
+  ],
+  "stopInterruptedFailed": [
+    "自动续跑指令发送失败，未继续发送。",
+    "The automatic resume message failed to send and was not retried."
+  ],
+  "stopInterruptedHeading": [
+    "中断原因",
+    "Interruption"
+  ],
+  "stopInterruptedLimit": [
+    "自动续跑已达上限（{0}/{1}），未再次续跑。",
+    "Automatic resume reached its limit ({0}/{1}); no further resume was sent."
+  ],
+  "stopInterruptedNote": [
+    "运行中回合被宿主机重启或进程回收打断。",
+    "The running turn was interrupted by a host restart or process collection."
+  ],
+  "stopInterruptedUnconfirmed": [
+    "同一中断快照的自动续跑结果未确认，未重复发送。",
+    "The automatic resume for this interruption snapshot was not confirmed and was not sent again."
+  ],
+  "stopInterruptedUnsafeTool": [
+    "中断点涉及未列入安全白名单的工具或命令，未自动续跑。",
+    "The turn was interrupted during a tool or command outside the read-only allowlist, so it was not resumed automatically."
+  ],
+  "stopInterruptedUnverified": [
+    "无法核实最后回合是否已正常收尾，未自动续跑。",
+    "The end of the last turn could not be verified, so it was not resumed automatically."
+  ],
+  "stopPermission": [
+    "等待权限",
+    "Waiting for permission"
+  ],
+  "stopPermissionHeading": [
+    "权限说明",
+    "Permission"
+  ],
+  "stopPermissionMissing": [
+    "未记录具体权限说明。",
+    "The specific permission was not recorded."
+  ],
+  "stopReasonMissing": [
+    "未记录原因。",
+    "No reason was recorded."
+  ],
+  "stopRuntimeCollected": [
+    "进程回收",
+    "Process collected"
+  ],
+  "stopRuntimeInterrupted": [
+    "重启中断",
+    "Interrupted by restart"
+  ],
+  "stopTurnFinished": [
+    "回合结束",
+    "Turn finished"
+  ],
+  "stopUnrecorded": [
+    "未记录原因",
+    "Reason not recorded"
+  ],
+  "submitSetupProposalMark": [
+    "可提交初始化方案",
+    "Can submit a setup proposal"
+  ],
+  "theAgentHasNotStarted": [
+    "正在为当前阶段启动 Agent，尚未开始执行，无需人工介入。",
+    "Folio is starting the Agent for this stage. Execution hasn't begun yet; no action is needed."
+  ],
+  "theCurrentAttemptHasNot": [
+    "尚未收到最新运行状态，正在等待状态同步，无需人工介入。",
+    "Folio is waiting for the latest run status. No action is needed yet."
+  ],
+  "theCurrentAttemptIsStill": [
+    "Agent 正在执行当前阶段，尚未交付，无需人工介入。",
+    "The Agent is working on this stage and has not delivered yet. No action is needed."
+  ],
+  "theWorkflowResumesWhenThe": [
+    "前置任务满足解锁条件后会自动启动，无需人工介入。",
+    "The workflow starts automatically once the prerequisite tasks meet their unlock conditions. No action is needed."
+  ],
+  "timedWait": [
+    "定时等待",
+    "Timed wait"
+  ],
+  "timedWaitsArePartOf": [
+    "正在定时等待，到期后会自动继续，无需人工介入。",
+    "The timer is running. The workflow resumes when it ends; no action is needed."
+  ],
+  "unreconciledRunHelp": [
+    "未能再次自动创建：宿主无法权威确认这次创建是否已被受理。原运行和令牌保留。请先在 Paseo 核实远端是否已启动；如确认远端未启动，可打回重做。",
+    "Folio did not create another agent automatically because this host cannot authoritatively confirm whether the create was accepted. The run and token are kept. Check whether it started in Paseo. If you confirm it did not, send the stage back."
+  ],
+  "workflowChipWithoutStage": [
+    "{0} 阶段 · {1}",
+    "{0} stages · {1}",
+    "{0} stage · {1}"
+  ],
+  "workflowFailed": [
+    "流程失败",
+    "Workflow failed"
+  ],
+  "workflowIntervention": [
+    "流程干预",
+    "Workflow actions"
+  ],
+  "workflowRun": [
+    "流程运行",
+    "Workflow run"
+  ],
+  "workflowStages": [
+    "流程阶段",
+    "Workflow stages"
+  ],
+  "workflowStartRequested": [
+    "已提交流程启动",
+    "Workflow start requested"
+  ]
+}

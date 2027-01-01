@@ -1,6 +1,6 @@
 import { messageCatalog } from "@/lib/message-entry";
 
-export const eventMessages = messageCatalog({
+const catalog = messageCatalog({
   eventSourceSaved: ["事件源已保存", "Event source saved"],
   eventSourceDeleted: ["事件源已删除", "Event source deleted"],
   eventDeliveryResult: ["投递结果：{0}", "Delivery result: {0}"],
@@ -301,3 +301,11 @@ export const eventMessages = messageCatalog({
   outboundLoading: ["正在加载出站通知订阅…", "Loading outbound webhook subscriptions…"],
   outboundRetryLoad: ["重新加载", "Reload"],
 });
+
+declare module "@/lib/message-entry" {
+  interface MessageCatalogRegistry {
+    "events": typeof catalog;
+  }
+}
+
+export default catalog;

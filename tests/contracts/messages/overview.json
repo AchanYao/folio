@@ -1,0 +1,618 @@
+{
+  "activeStream": [
+    "进行中流",
+    "In progress"
+  ],
+  "allTasksBoard": [
+    "全部任务看板 →",
+    "All tasks →"
+  ],
+  "archiveProject": [
+    "归档项目",
+    "Archive project"
+  ],
+  "archivedProjectArchivedOn": [
+    "归档于 {0}",
+    "Archived {0}"
+  ],
+  "archivedProjectInProgressBadge": [
+    "{0} 进行中",
+    "{0} active"
+  ],
+  "archivedProjectTaskCount": [
+    "{0} 个任务",
+    "{0} tasks",
+    "{0} task"
+  ],
+  "archivedProjectsDisclosure": [
+    "已归档项目（{0}）",
+    "Archived projects ({0})"
+  ],
+  "archivedProjectsFoldMeta": [
+    "默认折叠 · 保留历史任务与直达访问",
+    "Collapsed by default · History and direct links preserved"
+  ],
+  "archivedProjectsOpenMeta": [
+    "保留历史任务与直达访问",
+    "History and direct links preserved"
+  ],
+  "archivedProjectsSettingsMeta": [
+    "默认折叠",
+    "Collapsed by default"
+  ],
+  "archiving": [
+    "归档中…",
+    "Archiving…"
+  ],
+  "canBeEditedManually": [
+    "可手工修改",
+    "Can be edited manually"
+  ],
+  "checkFailureThenSendBack": [
+    "检查失败原因后打回重做",
+    "Check why it failed before sending it back"
+  ],
+  "checkPermissionsOrTheTurn": [
+    "在 Paseo 检查权限或回合",
+    "Check permissions or the turn in Paseo"
+  ],
+  "confirmProjectDeletion": [
+    "确认删除项目",
+    "Confirm project deletion"
+  ],
+  "continueInPaseoOrApprove": [
+    "在 Paseo 继续，或在任务中通过或打回",
+    "Continue in Paseo, or approve or send back in the task"
+  ],
+  "createAProjectFirstDefine": [
+    "当前没有项目。刷新后再查看；如果仍然是空的，再用「项目」区块的「新建项目」。",
+    "No project is loaded. Refresh and look again. Use New project in the Projects section only if the list is still empty."
+  ],
+  "createSetupTask": [
+    "生成初始化任务",
+    "Create setup task"
+  ],
+  "creatingSetupTask": [
+    "正在生成…",
+    "Creating…"
+  ],
+  "currentTemplateIsNotLoaded": [
+    "当前模板尚未载入",
+    "Current template is not loaded"
+  ],
+  "currentTemplateIsUnavailable": [
+    "当前模板不可用",
+    "Current template is unavailable"
+  ],
+  "defaultExecutionMode": [
+    "默认执行方式",
+    "Default execution mode"
+  ],
+  "defaultExecutionPrompt": [
+    "默认执行提示词",
+    "Default execution prompt"
+  ],
+  "defaultExecutionPromptHint": [
+    "直接执行时作为阶段提示词；留空不额外注入。",
+    "Used as the stage prompt for direct runs; leave empty to inject nothing."
+  ],
+  "defaultPaseoConnection": [
+    "默认 Paseo 连接",
+    "Default Paseo connection"
+  ],
+  "defaultProjectBadge": [
+    "默认",
+    "Default"
+  ],
+  "defaultProjectProtected": [
+    "默认项目不能删除。",
+    "The default project cannot be deleted."
+  ],
+  "defaultWorkingDirectory": [
+    "默认工作目录",
+    "Default working directory"
+  ],
+  "deleteProject": [
+    "删除项目",
+    "Delete project"
+  ],
+  "deleteProjectPrompt": [
+    "即将删除项目「{0}」（ID：{1}），共包含 {2} 个任务。流程模板和宿主机连接不会被删掉。",
+    "Delete “{0}” (ID: {1}) and its {2} tasks? Workflow templates and host connections will be kept.",
+    "Delete “{0}” (ID: {1}) and its {2} task? Workflow templates and host connections will be kept.",
+    2
+  ],
+  "deleting": [
+    "正在删除…",
+    "Deleting…"
+  ],
+  "deletingAProjectAlsoDeletes": [
+    "删除项目会同时删除它名下的全部任务、运行历史、评论和附件，且无法撤销。",
+    "Deleting a project also deletes all of its tasks, run history, comments, and attachments. This cannot be undone."
+  ],
+  "deliverApproveOrSendBack": [
+    "补交付，或在任务中通过或打回",
+    "Deliver, approve, or send back in the task"
+  ],
+  "doNotLink": [
+    "不绑定",
+    "Do not link"
+  ],
+  "editProject": [
+    "编辑项目",
+    "Edit project"
+  ],
+  "entryAutoRouteBadge": [
+    "自动路由",
+    "Auto-route"
+  ],
+  "entryCreating": [
+    "正在发起…",
+    "Starting…"
+  ],
+  "entryDriverNoWorktreeHint": [
+    "该驱动不支持 Worktree · 已隐藏开关",
+    "This driver has no worktree support · toggle hidden"
+  ],
+  "entryFullForm": [
+    "完整表单",
+    "Full form"
+  ],
+  "entryNoDriverHint": [
+    "该项目尚未绑定执行驱动 · 已隐藏 Worktree",
+    "No execution driver on this project · Worktree hidden"
+  ],
+  "entryNoWorktreeHint": [
+    "项目默认关闭 Worktree",
+    "Worktree is off for this project"
+  ],
+  "entryPlaceholder": [
+    "写下任务；@ 切换项目",
+    "Describe a task; @ switches project"
+  ],
+  "entryProjectPicker": [
+    "选择目标项目与驱动",
+    "Choose target project and driver"
+  ],
+  "entrySend": [
+    "发起",
+    "Start"
+  ],
+  "entryTemplateNoWorktreeHint": [
+    "当前流程模板没有隔离阶段 · 已隐藏 Worktree",
+    "No isolating stage in this workflow template · Worktree hidden"
+  ],
+  "entryWebhookHint": [
+    "Webhook 驱动 · 已隐藏 Worktree",
+    "Webhook driver · Worktree hidden"
+  ],
+  "entryWorktreeOff": [
+    "不隔离 Worktree",
+    "No worktree"
+  ],
+  "entryWorktreeOn": [
+    "Worktree 隔离",
+    "Worktree isolated"
+  ],
+  "entryWorktreeReady": [
+    "Worktree ✓",
+    "Worktree ✓"
+  ],
+  "executionMode": [
+    "执行方式",
+    "Execution mode"
+  ],
+  "hostsOnline": [
+    "在线宿主 / {0}",
+    "Hosts online / {0}"
+  ],
+  "hostsOnlineLabel": [
+    "在线宿主",
+    "Hosts online"
+  ],
+  "importCatalogLoading": [
+    "正在读取这台宿主机的项目…",
+    "Reading this host's projects…"
+  ],
+  "importChooseFirst": [
+    "先选择要导入的项目。",
+    "Choose a project to import first."
+  ],
+  "importNameMissing": [
+    "这个项目没有可用名称，没有导入。请在下方手工填写。",
+    "This project has no usable name, so nothing was imported. Enter one below."
+  ],
+  "importNameTooLong": [
+    "项目名超过 80 个字符，没有导入。请在下方缩短名称后手工创建。",
+    "The project name is longer than 80 characters, so nothing was imported. Shorten it below and create the project by hand."
+  ],
+  "importNoHost": [
+    "没有选择宿主机时不能导入。仍可在下方手工创建。",
+    "Choose a host to import. You can still create a project by hand below."
+  ],
+  "importNoProjects": [
+    "这台宿主机没有可导入的项目。仍可在下方手工创建。",
+    "This host has no project to import. You can still create one by hand below."
+  ],
+  "importPaseoHint": [
+    "用所选项目的名称和根目录新建，不必再填，也不会改动 Paseo。",
+    "Creates a project with the selected name and root. You don't fill those in, and Paseo is left unchanged."
+  ],
+  "importPaseoProject": [
+    "导入",
+    "Import"
+  ],
+  "importPathTooLong": [
+    "根目录超过 2000 个字符，没有导入。请在下方手工填写目录后创建。",
+    "The root directory is longer than 2000 characters, so nothing was imported. Enter a directory below and create the project by hand."
+  ],
+  "inboxActionAccept": [
+    "验收",
+    "Accepted"
+  ],
+  "inboxActionApprove": [
+    "通过",
+    "Approved"
+  ],
+  "inboxActionCancel": [
+    "取消等待",
+    "Wait canceled"
+  ],
+  "inboxActionClose": [
+    "关闭",
+    "Closed"
+  ],
+  "inboxActionReject": [
+    "打回",
+    "Sent back"
+  ],
+  "inboxActionSnooze": [
+    "延后",
+    "Snoozed"
+  ],
+  "inboxBackToList": [
+    "返回收件箱",
+    "Back to inbox"
+  ],
+  "inboxBlockMore": [
+    "及另外 {0} 项",
+    "+{0} more"
+  ],
+  "inboxBlockPreview": [
+    "{0}：{1}",
+    "{0}: {1}"
+  ],
+  "inboxBlockSeparator": [
+    "、",
+    ", "
+  ],
+  "inboxBlocks": [
+    "阻塞 {0} 个下游",
+    "Blocks {0} downstream"
+  ],
+  "inboxBriefBottomLine": [
+    "核心结论：{0}",
+    "Bottom line: {0}"
+  ],
+  "inboxClosePanel": [
+    "关闭",
+    "Close"
+  ],
+  "inboxDecisionHold": [
+    "正在打开下一条，请稍候再操作。",
+    "Opening the next item. Wait before acting."
+  ],
+  "inboxDiscardDraftBody": [
+    "离开或切换后，尚未保存或正在提交的评论、属性修改、备注或打回理由将会丢失。",
+    "Leaving or switching now will discard any unsaved or in-progress comment, property edits, note, or send-back reason."
+  ],
+  "inboxDiscardDraftConfirm": [
+    "放弃并离开",
+    "Discard and leave"
+  ],
+  "inboxDiscardDraftStay": [
+    "继续编辑",
+    "Keep editing"
+  ],
+  "inboxDiscardDraftTitle": [
+    "有尚未保存的内容",
+    "Unsaved changes"
+  ],
+  "inboxDoneBody": [
+    "当前列表里的待办都处理完了。",
+    "Everything in this list is handled."
+  ],
+  "inboxDoneTitle": [
+    "已处理完",
+    "All caught up"
+  ],
+  "inboxExpand": [
+    "展开完整页面",
+    "Open full page"
+  ],
+  "inboxHandled": [
+    "已处理",
+    "Handled"
+  ],
+  "inboxLoadEarlier": [
+    "加载更早记录（还有 {0} 条）",
+    "Load earlier records ({0} more)"
+  ],
+  "inboxLongestWait": [
+    "等最久",
+    "Longest wait"
+  ],
+  "inboxMostBlocked": [
+    "阻塞最多",
+    "Most blocked"
+  ],
+  "inboxNextItem": [
+    "下一条",
+    "Next"
+  ],
+  "inboxNextStep": [
+    "下一步 · {0}",
+    "Next step · {0}"
+  ],
+  "inboxNoLongerPending": [
+    "已不在待处理",
+    "No longer waiting"
+  ],
+  "inboxPendingNew": [
+    "有 {0} 条新待办",
+    "{0} new items",
+    "{0} new item",
+    0
+  ],
+  "inboxPosition": [
+    "{0} / {1}",
+    "{0} / {1}"
+  ],
+  "inboxPrevious": [
+    "上一条",
+    "Previous"
+  ],
+  "inboxPriority": [
+    "优先级",
+    "Priority"
+  ],
+  "inboxRefreshList": [
+    "刷新列表",
+    "Refresh list"
+  ],
+  "inboxSendBackLimit": [
+    "自动打回达上限（{0}/{1}）",
+    "Send-back limit ({0}/{1})"
+  ],
+  "inboxSendBackPaused": [
+    "自动打回挂起",
+    "Send-back paused"
+  ],
+  "inboxSendBackRisk": [
+    "高打回风险（{0}/{1}）",
+    "High send-back risk ({0}/{1})"
+  ],
+  "inboxSettled": [
+    "已{0}「{1}」",
+    "{0} “{1}”"
+  ],
+  "inboxSort": [
+    "收件箱排序",
+    "Inbox sort"
+  ],
+  "inboxViewHandled": [
+    "查看该任务",
+    "View this task"
+  ],
+  "inboxWaitDays": [
+    "已等 {0} 天",
+    "Waiting {0}d"
+  ],
+  "inboxWaitHours": [
+    "已等 {0} 小时",
+    "Waiting {0}h"
+  ],
+  "inboxWaitMinutes": [
+    "已等 {0} 分钟",
+    "Waiting {0}m"
+  ],
+  "inboxWaitUnderMinute": [
+    "不到 1 分钟",
+    "Waiting <1m"
+  ],
+  "inboxWhyWaiting": [
+    "为什么在等你",
+    "Why this is waiting"
+  ],
+  "linkAPaseoProject": [
+    "绑定 Paseo 项目",
+    "Link a Paseo project"
+  ],
+  "needsAttention": [
+    "待处理",
+    "Needs attention"
+  ],
+  "needsYourAttention": [
+    "需要你处理",
+    "Needs your attention"
+  ],
+  "noActiveProjectsHint": [
+    "当前没有活跃项目，可展开下方已归档项目恢复，或新建项目。",
+    "No active projects. Restore one from archived projects below, or create a new project."
+  ],
+  "noActiveStage": [
+    "尚未进入阶段",
+    "No active stage"
+  ],
+  "noActiveTasks": [
+    "当前没有进行中的任务",
+    "No tasks in progress"
+  ],
+  "noDefaultConnection": [
+    "不设默认连接",
+    "No default connection"
+  ],
+  "noDefaultTemplate": [
+    "不设默认模板",
+    "No default template"
+  ],
+  "noProjectsYet": [
+    "还没有项目",
+    "No projects yet"
+  ],
+  "noSummary": [
+    "没有简介",
+    "No summary"
+  ],
+  "nothingNeedsYourDecisionRight": [
+    "当前没有待处理事项",
+    "Nothing needs your attention right now"
+  ],
+  "openDispatchSettings": [
+    "前往设置页调整任务分发",
+    "Adjust task dispatch on the Settings page"
+  ],
+  "openPaseoEntry": [
+    "查看 Paseo 入口",
+    "Open Paseo entry"
+  ],
+  "openSchedules": [
+    "打开定时任务 →",
+    "Open schedules →"
+  ],
+  "openSchedulingSettings": [
+    "前往设置页调整",
+    "Adjust on the Settings page"
+  ],
+  "openTheTaskToSee": [
+    "打开任务确认受阻原因",
+    "Open the task to see what is blocking it"
+  ],
+  "openTheTaskToVerify": [
+    "打开任务核对派发结果",
+    "Open the task to verify the dispatch result"
+  ],
+  "optionalEachStageCanOverride": [
+    "可空，阶段也可单独覆写",
+    "Optional. Each stage can override it."
+  ],
+  "pendingDecisionsQueue": [
+    "待拍板队列",
+    "Pending decisions"
+  ],
+  "projectArchivedToast": [
+    "已归档「{0}」，历史任务已保留",
+    "Archived “{0}”. Task history is preserved."
+  ],
+  "projectDangerZoneHint": [
+    "永久删除将移除该项目及全部 {0} 个任务与附件，无法撤销。",
+    "Permanently deleting removes this project and all {0} tasks and attachments. This cannot be undone.",
+    "Permanently deleting removes this project and its {0} task and attachments. This cannot be undone."
+  ],
+  "projectDeleted": [
+    "项目已删除",
+    "Project deleted"
+  ],
+  "projectRestoredToast": [
+    "已恢复「{0}」",
+    "Restored “{0}”"
+  ],
+  "projectSaved": [
+    "项目已保存",
+    "Project saved"
+  ],
+  "projectWorkflowDefaults": [
+    "流程模板与默认执行提示词（可选）",
+    "Workflow template and default execution prompt (optional)"
+  ],
+  "projectWorkflowDefaultsHint": [
+    "仅多阶段工程流程需要；单阶段直接执行可留空。",
+    "Only multi-stage engineering pipelines need these; leave empty for single-stage direct execution."
+  ],
+  "quietSchedules": [
+    "定时任务摘要",
+    "Scheduled runs"
+  ],
+  "recentProjects": [
+    "最近工作区与项目",
+    "Recent workspaces & projects"
+  ],
+  "resolveClosedDependency": [
+    "修改依赖或关闭本任务",
+    "Change the dependency or close this task"
+  ],
+  "restoreProject": [
+    "恢复项目",
+    "Restore project"
+  ],
+  "restoring": [
+    "恢复中…",
+    "Restoring…"
+  ],
+  "reviewPaper": [
+    "进入纸面拍板",
+    "Review"
+  ],
+  "reviewTheDeliveryAndDecide": [
+    "查看交付并作出决定",
+    "Review the delivery and decide"
+  ],
+  "runtimeInterruptedNext": [
+    "核查中断原因，在 Paseo 续跑或在任务中通过或打回",
+    "Check why it stopped, then continue in Paseo or approve or send back in the task"
+  ],
+  "saveProject": [
+    "保存项目",
+    "Save project"
+  ],
+  "scheduleDigestEmpty": [
+    "没有活跃的定时任务",
+    "No active schedules"
+  ],
+  "scheduleDigestSummary": [
+    "{0} 个活跃定时任务",
+    "{0} active schedules",
+    "{0} active schedule",
+    0
+  ],
+  "schedulingSummary": [
+    "任务调度",
+    "Task scheduling"
+  ],
+  "schedulingSummaryBody": [
+    "由设置页资源池统一准入。同批次排队顺序：{0}。",
+    "Admitted by site resource pools. Batch order: {0}."
+  ],
+  "schedulingSummaryLoading": [
+    "正在读取全局调度规则…",
+    "Loading the global scheduling rule…"
+  ],
+  "schedulingSummaryUnavailable": [
+    "暂时读不到全局调度规则。",
+    "The global scheduling rule could not be loaded."
+  ],
+  "setupTaskReused": [
+    "已有未完成的初始化任务，已打开该任务。",
+    "An unfinished setup task already exists. Opened that task."
+  ],
+  "stageProgress": [
+    "{0} · {1}/{2}",
+    "{0} · {1}/{2}"
+  ],
+  "taskUpdatedAt": [
+    "更新于 {0}",
+    "Updated {0}"
+  ],
+  "waitForAutomaticVerificationBefore": [
+    "等待自动查证，恢复后再操作",
+    "Wait for automatic verification before taking action"
+  ],
+  "workOverview": [
+    "工作 / 总览",
+    "Work / Overview"
+  ],
+  "workSummary": [
+    "工作摘要",
+    "Work summary"
+  ]
+}

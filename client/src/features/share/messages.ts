@@ -1,6 +1,6 @@
 import { messageCatalog } from "@/lib/message-entry";
 
-export const shareMessages = messageCatalog({
+const catalog = messageCatalog({
   shareOpen: ["分享阶段进展", "Share stage progress"],
   shareCreate: ["生成链接", "Create link"],
   shareRevoke: ["作废", "Revoke"],
@@ -41,3 +41,11 @@ export const shareMessages = messageCatalog({
   shareLandingBody: ["打开分享链接时需要带上完整的 #令牌。完整链接只在创建或复制时显示；任务负责人可在任务详情中重新创建分享链接。", "A share link must include its full #token. The full link is shown only when created or copied; a task owner can create a new link from the task detail page."],
   shareLandingBack: ["返回台面", "Back to deck"],
 });
+
+declare module "@/lib/message-entry" {
+  interface MessageCatalogRegistry {
+    "share": typeof catalog;
+  }
+}
+
+export default catalog;

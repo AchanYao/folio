@@ -1,6 +1,6 @@
 import { messageCatalog } from "@/lib/message-entry";
 
-export const setupMessages = messageCatalog({
+const catalog = messageCatalog({
   setupProposalTitle: ["初始化方案", "Setup proposal"],
   setupProposalPending: ["确认前不会新建或修改任何项目和流程。", "Nothing is created or changed until you confirm."],
   setupProposalPendingWorkflow: ["确认前不会新建或修改任何流程。", "No workflow is created or changed until you confirm."],
@@ -42,3 +42,11 @@ export const setupMessages = messageCatalog({
   setupProposalModels: ["模型", "Models"],
   setupProposalPrompt: ["提示词", "Prompt"],
 });
+
+declare module "@/lib/message-entry" {
+  interface MessageCatalogRegistry {
+    "setup": typeof catalog;
+  }
+}
+
+export default catalog;

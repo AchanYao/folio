@@ -1,31 +1,10 @@
+/// <reference types="vite/client" />
 import type { FolioLanguage as Language } from "@shared/dto/common";
-import { commonMessages } from "@/features/common/messages";
-import { overviewMessages } from "@/features/overview/messages";
-import { boardMessages } from "@/features/board/messages";
-import { detailMessages } from "@/features/detail/messages";
-import { workflowMessages } from "@/features/workflow/messages";
-import { templateMessages } from "@/features/templates/messages";
-import { promptTemplateMessages } from "@/features/prompt-templates/messages";
-import { hostMessages } from "@/features/hosts/messages";
-import { modelSwitchMessages } from "@/features/model-switch/messages";
-import { settingsMessages } from "@/features/settings/messages";
-import { setupMessages } from "@/features/setup/messages";
-import { shareMessages } from "@/features/share/messages";
-import { eventMessages } from "@/features/events/messages";
-import { roleMessages } from "@/features/roles/messages";
-import { scheduleMessages } from "@/features/schedules/messages";
-import { insightsMessages } from "@/features/insights/messages";
-import { appearanceMessages } from "@/features/shell/messages";
-import { permissionMessages } from "@/features/permissions/messages";
-import { workspaceControlMessages } from "@/features/workspace-controls/messages";
-import { factoryCanvasMessages } from "@/features/factory-canvas/messages";
-import { sideChatMessages } from "@/features/side-chat/messages";
-import { workspaceToolsMessages } from "@/features/workspace-tools/messages";
-import { voiceMessages } from "@/features/voice/messages";
-import { pluginMessages } from "@/features/plugins/messages";
-import { crystallizeMessages } from "@/features/crystallize/messages";
-import { selfBootstrapMessages } from "@/features/self-bootstrap/messages";
-import type { MessageEntry } from "@/lib/message-entry";
+import {
+  collectMessageCatalogs,
+  type MessageCatalog,
+  type MessageCatalogRegistry,
+} from "@/lib/message-entry";
 
 export type { FolioLanguage as Language } from "@shared/dto/common";
 export type { MessageEntry } from "@/lib/message-entry";
@@ -35,68 +14,30 @@ export type DisplayText = string | LocalizedText;
 // Exact Folio suffix persisted by older versions; never use it as interface copy.
 export const LEGACY_WORKSPACE_RESTORE_SUFFIX = "\n如该 Workspace 已在 Paseo 归档，请先在 Paseo 恢复后再重试本阶段。";
 
-export const MESSAGE_CATALOGS = [
-  commonMessages,
-  overviewMessages,
-  boardMessages,
-  detailMessages,
-  workflowMessages,
-  templateMessages,
-  promptTemplateMessages,
-  hostMessages,
-  modelSwitchMessages,
-  settingsMessages,
-  setupMessages,
-  shareMessages,
-  eventMessages,
-  roleMessages,
-  scheduleMessages,
-  insightsMessages,
-  appearanceMessages,
-  permissionMessages,
-  workspaceControlMessages,
-  factoryCanvasMessages,
-  sideChatMessages,
-  workspaceToolsMessages,
-  voiceMessages,
-  pluginMessages,
-  crystallizeMessages,
-  selfBootstrapMessages,
-] as const;
+const modules = import.meta.glob<MessageCatalog>("../features/*/messages.ts", {
+  eager: true,
+  import: "default",
+});
 
-const messages = {
-  ...commonMessages,
-  ...overviewMessages,
-  ...boardMessages,
-  ...detailMessages,
-  ...workflowMessages,
-  ...templateMessages,
-  ...promptTemplateMessages,
-  ...hostMessages,
-  ...modelSwitchMessages,
-  ...settingsMessages,
-  ...setupMessages,
-  ...shareMessages,
-  ...eventMessages,
-  ...roleMessages,
-  ...scheduleMessages,
-  ...insightsMessages,
-  ...appearanceMessages,
-  ...permissionMessages,
-  ...workspaceControlMessages,
-  ...factoryCanvasMessages,
-  ...sideChatMessages,
-  ...workspaceToolsMessages,
-  ...voiceMessages,
-  ...pluginMessages,
-  ...crystallizeMessages,
-  ...selfBootstrapMessages,
-} as const satisfies Record<string, MessageEntry>;
+const collected = collectMessageCatalogs(modules);
 
-export type MessageKey = keyof typeof messages;
+export const MESSAGE_CATALOGS_BY_DOMAIN = collected.byDomain;
+export const MESSAGE_CATALOGS = collected.catalogs;
+
+const messages = collected.messages;
+
+type ValidateCatalogRegistry<R extends { readonly [D in keyof R]: MessageCatalog }> = {
+  [D in keyof R]: keyof R[D] & string;
+}[keyof R];
+
+export type MessageKey = ValidateCatalogRegistry<MessageCatalogRegistry>;
 
 export function translate(language: Language, key: MessageKey, ...values: unknown[]): string {
-  const [zhCN, en, enSingular, countIndex = 0] = messages[key];
+  const entry = messages.get(key);
+  if (!entry) {
+    throw new Error(`Unknown message key: ${String(key)}`);
+  }
+  const [zhCN, en, enSingular, countIndex = 0] = entry;
   const pattern = language === "en" ? (values[countIndex] === 1 ? enSingular ?? en : en) : zhCN;
   return values.length ? pattern.replace(/\{(\d+)\}/g, (_, index: string) => String(values[Number(index)])) : pattern;
 }

@@ -1,6 +1,6 @@
-import type { MessageEntry } from "@/lib/message-entry";
+import { messageCatalog } from "@/lib/message-entry";
 
-export const voiceMessages = {
+const catalog = messageCatalog({
   voiceDictateStart: ["点击语音听写", "Start voice dictation"],
   voiceDictateInsecureTitle: ["当前为非安全 HTTP 地址，无法使用麦克风", "Microphone requires HTTPS or localhost"],
   voiceDictateInsecureNotice: [
@@ -58,4 +58,12 @@ export const voiceMessages = {
   ],
   voiceReadOnlyModelSummary: ["Provider: {0} · Model: {1}", "Provider: {0} · Model: {1}"],
   voiceReadOnlyModelDetail: ["Effort: {0} · Mode: {1}", "Effort: {0} · Mode: {1}"],
-} as const satisfies Record<string, MessageEntry>;
+});
+
+declare module "@/lib/message-entry" {
+  interface MessageCatalogRegistry {
+    "voice": typeof catalog;
+  }
+}
+
+export default catalog;

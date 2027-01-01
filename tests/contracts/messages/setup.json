@@ -1,0 +1,162 @@
+{
+  "setupProposalAlreadyExists": [
+    "已存在",
+    "Already exists"
+  ],
+  "setupProposalApplied": [
+    "已按确认结果处理。",
+    "The confirmed selection has been processed."
+  ],
+  "setupProposalAppliedWorkflow": [
+    "已按确认结果处理所选流程。",
+    "The confirmed workflows have been processed."
+  ],
+  "setupProposalApplying": [
+    "正在创建所选项。",
+    "Creating the selected items."
+  ],
+  "setupProposalApplyingWorkflow": [
+    "正在创建所选流程。",
+    "Creating the selected workflows."
+  ],
+  "setupProposalBindingSkipped": [
+    "未绑定默认流程",
+    "No default workflow"
+  ],
+  "setupProposalBound": [
+    "已绑定默认流程",
+    "Default workflow bound"
+  ],
+  "setupProposalColon": [
+    "：",
+    ": "
+  ],
+  "setupProposalComma": [
+    "、",
+    ", "
+  ],
+  "setupProposalConfirm": [
+    "确认并创建所选项",
+    "Create the selected items"
+  ],
+  "setupProposalConfirmWorkflow": [
+    "确认并创建所选流程",
+    "Create the selected workflows"
+  ],
+  "setupProposalConnectionMissing": [
+    "宿主机已不存在",
+    "Host no longer exists"
+  ],
+  "setupProposalCreated": [
+    "已创建",
+    "Created"
+  ],
+  "setupProposalDefaultWorkflow": [
+    "默认流程",
+    "Default workflow"
+  ],
+  "setupProposalExisting": [
+    "已存在，将跳过导入",
+    "Already exists; import will be skipped"
+  ],
+  "setupProposalFailed": [
+    "失败",
+    "Failed"
+  ],
+  "setupProposalFinish": [
+    "没有未完成项，完成确认",
+    "Nothing is unfinished. Finish confirmation"
+  ],
+  "setupProposalHost": [
+    "宿主机",
+    "Host"
+  ],
+  "setupProposalInterrupted": [
+    "服务重启中断了创建过程，可点击重试继续",
+    "The server restarted during creation. Retry to continue."
+  ],
+  "setupProposalModels": [
+    "模型",
+    "Models"
+  ],
+  "setupProposalNoDefault": [
+    "不设默认流程",
+    "No default workflow"
+  ],
+  "setupProposalNoneSelected": [
+    "请至少勾选一项。",
+    "Select at least one item."
+  ],
+  "setupProposalPartial": [
+    "有项目或流程没有创建成功。可以只重试失败项。",
+    "Some items were not created. You can retry only the failed ones."
+  ],
+  "setupProposalPartialClear": [
+    "创建过程被中断，但没有未完成的项。可以完成确认。",
+    "Creation was interrupted, but nothing is unfinished. You can finish confirmation."
+  ],
+  "setupProposalPartialClearWorkflow": [
+    "创建流程的过程被中断，但没有未完成的项。可以完成确认。",
+    "Workflow creation was interrupted, but nothing is unfinished. You can finish confirmation."
+  ],
+  "setupProposalPartialWorkflow": [
+    "有流程没有创建成功。可以只重试失败项。",
+    "Some workflows were not created. You can retry only the failed ones."
+  ],
+  "setupProposalPending": [
+    "确认前不会新建或修改任何项目和流程。",
+    "Nothing is created or changed until you confirm."
+  ],
+  "setupProposalPendingWorkflow": [
+    "确认前不会新建或修改任何流程。",
+    "No workflow is created or changed until you confirm."
+  ],
+  "setupProposalProjects": [
+    "建议导入的项目",
+    "Suggested projects"
+  ],
+  "setupProposalPrompt": [
+    "提示词",
+    "Prompt"
+  ],
+  "setupProposalRetry": [
+    "重试失败项（{0}）",
+    "Retry failed items ({0})"
+  ],
+  "setupProposalRoot": [
+    "根目录",
+    "Root"
+  ],
+  "setupProposalStageAgent": [
+    "代理阶段",
+    "Agent stage"
+  ],
+  "setupProposalStageDelay": [
+    "定时阶段",
+    "Delay stage"
+  ],
+  "setupProposalStageHuman": [
+    "人工阶段",
+    "Human stage"
+  ],
+  "setupProposalStages": [
+    "查看阶段",
+    "View stages"
+  ],
+  "setupProposalTemplates": [
+    "建议新建的流程",
+    "Suggested workflows"
+  ],
+  "setupProposalTitle": [
+    "初始化方案",
+    "Setup proposal"
+  ],
+  "setupProposalUnselected": [
+    "未勾选",
+    "Not selected"
+  ],
+  "setupProposalUnselectedTemplate": [
+    "该流程未勾选，项目仍会导入，但不设默认流程。",
+    "That workflow is unchecked. The project will still be imported, without a default workflow."
+  ]
+}

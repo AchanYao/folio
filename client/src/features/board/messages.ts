@@ -1,6 +1,6 @@
 import { messageCatalog } from "@/lib/message-entry";
 
-export const boardMessages = messageCatalog({
+const catalog = messageCatalog({
   openAttentionInbox: ["需要我处理 ({0})", "Needs you ({0})"],
   board: ["看板", "Board"],
   list: ["列表", "List"],
@@ -101,3 +101,11 @@ export const boardMessages = messageCatalog({
   boardReviewDoneBody: ["本批待验收任务都已处理完毕。", "Everything in this awaiting-acceptance queue is handled."],
   boardReviewReturnToBoard: ["返回任务看板", "Back to task board"],
 });
+
+declare module "@/lib/message-entry" {
+  interface MessageCatalogRegistry {
+    "board": typeof catalog;
+  }
+}
+
+export default catalog;

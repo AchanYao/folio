@@ -1,6 +1,6 @@
-import type { MessageEntry } from "@/lib/message-entry";
+import { messageCatalog } from "@/lib/message-entry";
 
-export const workspaceToolsMessages = {
+const catalog = messageCatalog({
   wsToolsOpenButton: ["工作区文件与变更", "Workspace files & changes"],
   wsToolsOverlayTitle: ["工作区工具", "Workspace tools"],
   wsToolsTabFiles: ["文件", "Files"],
@@ -101,4 +101,12 @@ export const workspaceToolsMessages = {
   wsToolsLoading: ["正在读取工作区…", "Loading workspace…"],
   wsToolsLoadingEditor: ["正在加载代码视图…", "Loading code editor…"],
   wsToolsRetry: ["重试", "Retry"],
-} as const satisfies Record<string, MessageEntry>;
+});
+
+declare module "@/lib/message-entry" {
+  interface MessageCatalogRegistry {
+    "workspace-tools": typeof catalog;
+  }
+}
+
+export default catalog;

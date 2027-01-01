@@ -1,6 +1,6 @@
 import { messageCatalog } from "@/lib/message-entry";
 
-export const modelSwitchMessages = messageCatalog({
+const catalog = messageCatalog({
   autoModelSwitch: ["自动切模型", "Model switch"],
   modelSwitchIntro: ["识别配额、余额、限流、过载、账号禁用和模型不可用故障，并按映射、阶段候选或全局兜底切换模型。", "Recognize quota, balance, rate limit, overloaded, account disabled, and model unavailable faults, then switch using a mapping, stage candidate, or the global chain."],
   modelSwitchLoading: ["正在读取自动切模型配置…", "Loading automatic model switching…"],
@@ -96,3 +96,11 @@ export const modelSwitchMessages = messageCatalog({
   modelSwitchSourceMapping: ["来源映射", "Source mapping"],
   modelSwitchSourceGlobal: ["全局兜底", "Global fallback"],
 });
+
+declare module "@/lib/message-entry" {
+  interface MessageCatalogRegistry {
+    "model-switch": typeof catalog;
+  }
+}
+
+export default catalog;

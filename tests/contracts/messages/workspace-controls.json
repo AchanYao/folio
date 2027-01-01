@@ -1,0 +1,511 @@
+{
+  "ctrlApplyConfig": [
+    "应用配置",
+    "Apply config"
+  ],
+  "ctrlAttachLabel": [
+    "附件",
+    "Attach"
+  ],
+  "ctrlAttachUnsupported": [
+    "当前宿主机不支持附件上传",
+    "Host does not support file uploads"
+  ],
+  "ctrlCompletionEmpty": [
+    "没有匹配的候选项",
+    "No matching items"
+  ],
+  "ctrlCompletionLoading": [
+    "加载候选中...",
+    "Loading suggestions..."
+  ],
+  "ctrlConfigApplied": [
+    "模型配置已应用",
+    "Configuration applied"
+  ],
+  "ctrlCrossProviderBanner": [
+    "跨 Provider 切换至 {0} 将随下一条消息生效（非原地瞬切，运行中仅支持排队）",
+    "Switching provider to {0} takes effect on your next message (queued only while running)"
+  ],
+  "ctrlCrossProviderCancel": [
+    "撤销",
+    "Cancel"
+  ],
+  "ctrlCtxCacheHit": [
+    "缓存命中率",
+    "Cache hit rate"
+  ],
+  "ctrlCtxMissing": [
+    "—",
+    "—"
+  ],
+  "ctrlCtxOutput": [
+    "本轮输出",
+    "Turn output"
+  ],
+  "ctrlCtxOutputTokens": [
+    "{0} tokens",
+    "{0} tokens"
+  ],
+  "ctrlCtxTitle": [
+    "上下文窗口与缓存命中",
+    "Context window & cache hit"
+  ],
+  "ctrlCtxUsedMax": [
+    "已用 / 上限",
+    "Used / Max"
+  ],
+  "ctrlEffortDefault": [
+    "默认",
+    "Default"
+  ],
+  "ctrlEffortLabel": [
+    "思考强度 (Effort)",
+    "Thinking effort"
+  ],
+  "ctrlForkAction": [
+    "分叉",
+    "Fork"
+  ],
+  "ctrlForkCreated": [
+    "已创建分叉会话并打开自由纸面",
+    "Forked session created"
+  ],
+  "ctrlForkUnknown": [
+    "分叉请求未确认，请刷新同区 Agent 列表核对。",
+    "Fork outcome is unconfirmed. Refresh the workspace agent list to verify."
+  ],
+  "ctrlMentionTitle": [
+    "提及工作区文件与目录",
+    "Mention workspace files & folders"
+  ],
+  "ctrlModeLabel": [
+    "Mode",
+    "Mode"
+  ],
+  "ctrlModelConfigReadOnly": [
+    "受管任务阶段模型由工作流规则控制（只读展示）",
+    "Stage model is controlled by workflow rules (read-only)"
+  ],
+  "ctrlModelConfigTitle": [
+    "模型、思考强度与配置档案",
+    "Model, effort & profile"
+  ],
+  "ctrlModelLabel": [
+    "Model",
+    "Model"
+  ],
+  "ctrlProfileLabel": [
+    "Profile 预设（6 字段白名单）",
+    "Profile preset (6-field whitelist)"
+  ],
+  "ctrlProfileNone": [
+    "自定义配置",
+    "Custom configuration"
+  ],
+  "ctrlProviderLabel": [
+    "Provider",
+    "Provider"
+  ],
+  "ctrlQueueBadge": [
+    "排队 #{0}",
+    "Queue #{0}"
+  ],
+  "ctrlQueuePromote": [
+    "提权纠偏",
+    "Promote to steer"
+  ],
+  "ctrlQueuePromoted": [
+    "已提权为中途纠偏",
+    "Promoted to steer"
+  ],
+  "ctrlQueueWithdraw": [
+    "撤回排队消息",
+    "Withdraw queued message"
+  ],
+  "ctrlQueueWithdrawn": [
+    "已撤回排队消息",
+    "Queued message withdrawn"
+  ],
+  "ctrlRememberDefault": [
+    "记住为我的默认偏好",
+    "Remember as my default"
+  ],
+  "ctrlRemoveAttachment": [
+    "移除附件 {0}",
+    "Remove attachment {0}"
+  ],
+  "ctrlRewindAction": [
+    "回退",
+    "Rewind"
+  ],
+  "ctrlRewindBoth": [
+    "同时回退对话与文件 (both)",
+    "Conversation & files"
+  ],
+  "ctrlRewindBothDesc": [
+    "同时截断后续对话并还原工作区文件状态。",
+    "Truncate later conversation turns and restore workspace files together."
+  ],
+  "ctrlRewindConfirmFiles": [
+    "我已确认：此操作将覆盖该轮之后的本地文件改动且不可撤销。",
+    "I confirm this will overwrite local file changes after this turn and cannot be undone."
+  ],
+  "ctrlRewindConversation": [
+    "仅回退对话 (conversation)",
+    "Conversation only"
+  ],
+  "ctrlRewindConversationDesc": [
+    "截断此轮之后的对话上下文，保留本地工作区文件不动。",
+    "Truncate conversation history after this turn without modifying workspace files."
+  ],
+  "ctrlRewindDesc": [
+    "仅展示底层 Provider 声明支持的回退模式。涉及工作区文件回退须二次确认。",
+    "Only rewind modes supported by the underlying provider are shown. File rewinds require confirmation."
+  ],
+  "ctrlRewindFiles": [
+    "仅回退文件 (files)",
+    "Files only"
+  ],
+  "ctrlRewindFilesDesc": [
+    "将工作区文件恢复至此轮检查点，覆盖之后的未提交改动。",
+    "Restore workspace files to this turn checkpoint, overwriting later uncommitted edits."
+  ],
+  "ctrlRewindSubmit": [
+    "确认回退",
+    "Confirm rewind"
+  ],
+  "ctrlRewindSuccess": [
+    "已回退至指定轮次",
+    "Rewound to selected turn"
+  ],
+  "ctrlRewindTitle": [
+    "回退到此对话轮次 (Rewind)",
+    "Rewind to this turn"
+  ],
+  "ctrlSendModeMenu": [
+    "切换运行中发送方式",
+    "Choose running send mode"
+  ],
+  "ctrlSendQueue": [
+    "排队",
+    "Queue"
+  ],
+  "ctrlSendQueueDesc": [
+    "等待当前轮结束后执行（推荐，防误打断）",
+    "Wait until the current turn finishes (recommended)"
+  ],
+  "ctrlSendSteer": [
+    "纠偏",
+    "Steer"
+  ],
+  "ctrlSendSteerDesc": [
+    "向当前运行中的轮次中途纠偏",
+    "Steer the currently running turn"
+  ],
+  "ctrlSendSteerLocked": [
+    "跨 Provider 切换期间仅支持排队",
+    "Steer is disabled during a cross-provider switch"
+  ],
+  "ctrlSlashTitle": [
+    "斜杠命令与 Skills",
+    "Slash commands & Skills"
+  ],
+  "ctrlStopAgent": [
+    "停止运行",
+    "Stop agent"
+  ],
+  "ctrlStoppedAgent": [
+    "已发送停止请求",
+    "Stop requested"
+  ],
+  "ctrlSubagentsDone": [
+    "{0} 已完成",
+    "{0} completed"
+  ],
+  "ctrlSubagentsInspect": [
+    "查看活动",
+    "Inspect activity"
+  ],
+  "ctrlSubagentsRunning": [
+    "{0} 运行中",
+    "{0} running"
+  ],
+  "ctrlSubagentsSummary": [
+    "查看摘要",
+    "View summary"
+  ],
+  "ctrlSubagentsTimelineEmpty": [
+    "暂无可展示的时间线记录",
+    "No timeline entries available"
+  ],
+  "ctrlSubagentsTimelineTitle": [
+    "子代理时间线摘要",
+    "Subagent timeline summary"
+  ],
+  "ctrlSubagentsTitle": [
+    "子代理活动",
+    "Subagent activity"
+  ],
+  "ctrlSubagentsTotal": [
+    "共 {0} 个",
+    "{0} total"
+  ],
+  "ctrlUploading": [
+    "上传中...",
+    "Uploading..."
+  ],
+  "entryBaseBranchLabel": [
+    "基础分支",
+    "Base branch"
+  ],
+  "entryCreateAndChat": [
+    "创建并对话",
+    "Create & chat"
+  ],
+  "entryCreateUnknown": [
+    "创建结果未确认，请刷新工作区列表核对后再决定是否重试。",
+    "Workspace creation result is unconfirmed. Refresh the workspace list to check before retrying."
+  ],
+  "entryExistingWorkspaces": [
+    "已有工作区",
+    "Existing workspaces"
+  ],
+  "entryGroupHosts": [
+    "Paseo 主机（新建自由工作区）",
+    "Paseo hosts (new free workspace)"
+  ],
+  "entryGroupProjects": [
+    "Folio 项目（受管任务）",
+    "Folio projects (managed tasks)"
+  ],
+  "entryHostChipSuffix": [
+    "工作区",
+    "Workspace"
+  ],
+  "entryHostOfflineBadge": [
+    "离线",
+    "Offline"
+  ],
+  "entryHostOnlineBadge": [
+    "在线",
+    "Online"
+  ],
+  "entryHostPlaceholder": [
+    "输入首条指令，在 {0} 创建工作区并开始对话...",
+    "Enter your first instruction to create a workspace on {0}..."
+  ],
+  "entryNoExistingWorkspaces": [
+    "该主机暂无活跃工作区",
+    "No active workspaces on this host"
+  ],
+  "entryRefreshWorkspaces": [
+    "刷新核对",
+    "Refresh & check"
+  ],
+  "entryWorkspaceDirPlaceholder": [
+    "选择或输入工作区目录...",
+    "Choose or enter workspace directory..."
+  ],
+  "openFreeWorkspaceSheet": [
+    "打开自由纸面",
+    "Open workspace"
+  ],
+  "recentWorkspacesDegraded": [
+    "部分主机离线，已展示在线主机工作区",
+    "Some hosts are offline; showing workspaces from online hosts"
+  ],
+  "recentWorkspacesEmpty": [
+    "暂无近期工作区",
+    "No recent workspaces yet"
+  ],
+  "recentWorkspacesTitle": [
+    "近期工作区",
+    "Recent workspaces"
+  ],
+  "workspaceAgentCount": [
+    "{0} 个 Agent",
+    "{0} Agents",
+    "{0} Agent"
+  ],
+  "workspaceBadgeFree": [
+    "自由工作区",
+    "Free workspace"
+  ],
+  "workspaceBadgeManaged": [
+    "受管任务",
+    "Managed task"
+  ],
+  "workspaceStatusArchived": [
+    "已归档",
+    "Archived"
+  ],
+  "workspaceStatusArchivedReadOnly": [
+    "已归档 · 只读",
+    "Archived · Read-only"
+  ],
+  "workspaceStatusRunning": [
+    "运行中",
+    "Running"
+  ],
+  "wsAgentSwitcherLabel": [
+    "切换同区 Agent",
+    "Switch workspace agent"
+  ],
+  "wsArchiveAction": [
+    "归档工作区",
+    "Archive workspace"
+  ],
+  "wsArchiveBlockedTitle": [
+    "归档已被安全检查拦截",
+    "Archive blocked by safety checks"
+  ],
+  "wsArchiveConfirmBody": [
+    "归档前将先由宿主机执行运行态与未提交改动安全检查，绝不强制删除脏改动。",
+    "The host will inspect running agents and uncommitted changes first and will never force-delete dirty work."
+  ],
+  "wsArchiveConfirmTitle": [
+    "确认归档工作区",
+    "Archive workspace"
+  ],
+  "wsArchiveManagedHint": [
+    "进行中的受管任务工作区不可直接归档，请走任务关闭或完成归档流程。",
+    "Workspaces owned by an active task cannot be archived directly. Close or complete the task instead."
+  ],
+  "wsArchiveSuccess": [
+    "工作区已归档",
+    "Workspace archived"
+  ],
+  "wsArchiveUnknown": [
+    "归档请求未确认，请刷新工作区状态核对。",
+    "Archive outcome is unconfirmed. Refresh workspace status to verify."
+  ],
+  "wsArchivedBannerTitle": [
+    "此 Agent 已归档，当前为只读模式",
+    "This Agent is archived and currently read-only"
+  ],
+  "wsArchivedLegacyNotice": [
+    "当前宿主机将通过兼容路径恢复，可能同时恢复所属工作区。",
+    "This host will restore via legacy refresh, which may also restore the owning workspace."
+  ],
+  "wsArchivedReadOnlyFooter": [
+    "当前 Agent 为已归档只读状态，恢复后可继续输入与调整模型配置。",
+    "This Agent is archived (read-only). Restore it to send messages or change model settings."
+  ],
+  "wsBackToDeck": [
+    "返回台面",
+    "Back to Deck"
+  ],
+  "wsEmptyAgents": [
+    "该工作区暂无 Agent，点击右上角新开一个会话。",
+    "No Agents in this workspace yet. Start a new one above."
+  ],
+  "wsFreeChatPlaceholder": [
+    "输入消息；输入 / 补全命令与 Skills，@ 提及工作区文件，支持粘贴或拖拽附件...",
+    "Type a message; / for commands & skills, @ for workspace files, paste or drop files..."
+  ],
+  "wsGoToTaskSheet": [
+    "前往任务纸面",
+    "Open task sheet"
+  ],
+  "wsManagedAgentNotice": [
+    "此 Agent 正由受管任务「{0}」持有，自由纸面仅支持只读查看。",
+    "This Agent is managed by active task \"{0}\". Free workspace view is read-only."
+  ],
+  "wsManagedReadOnlyFooter": [
+    "此 Agent 正由受管任务持有，请在对应任务纸面中发送消息或管理阶段。",
+    "This Agent is managed by an active task. Open the task sheet to send messages or manage the stage."
+  ],
+  "wsMoreActionsLabel": [
+    "工作区更多操作",
+    "More workspace actions"
+  ],
+  "wsNewAgentButton": [
+    "新开 Agent",
+    "New Agent"
+  ],
+  "wsNewAgentCreate": [
+    "创建 Agent",
+    "Create Agent"
+  ],
+  "wsNewAgentCreated": [
+    "已创建新 Agent",
+    "New Agent created"
+  ],
+  "wsNewAgentPromptField": [
+    "首条指令（可选）",
+    "Initial prompt (optional)"
+  ],
+  "wsNewAgentTitle": [
+    "在当前工作区新开 Agent",
+    "Start new Agent in workspace"
+  ],
+  "wsNewAgentTitleField": [
+    "会话标题（可选）",
+    "Session title (optional)"
+  ],
+  "wsNewAgentUnknown": [
+    "新开 Agent 结果未确认，请刷新列表核对。",
+    "Agent creation is unconfirmed. Refresh the agent list to verify."
+  ],
+  "wsReadOnlyChip": [
+    "只读",
+    "Read-only"
+  ],
+  "wsRecoveryUnavailable": [
+    "该工作区当前不可恢复或宿主机不支持工作区恢复。",
+    "Workspace recovery is unavailable on this host."
+  ],
+  "wsRenameAction": [
+    "重命名工作区",
+    "Rename workspace"
+  ],
+  "wsRenamePlaceholder": [
+    "输入新的工作区名称",
+    "Enter a new workspace title"
+  ],
+  "wsRenameSaved": [
+    "工作区名称已更新",
+    "Workspace renamed"
+  ],
+  "wsRenameTitle": [
+    "重命名工作区",
+    "Rename workspace"
+  ],
+  "wsRestoreAction": [
+    "恢复工作区",
+    "Restore workspace"
+  ],
+  "wsRestoreAgentCta": [
+    "恢复此 Agent",
+    "Restore Agent"
+  ],
+  "wsRestoreAgentSuccess": [
+    "Agent 已恢复，可继续对话",
+    "Agent restored and ready"
+  ],
+  "wsRestoreSuccess": [
+    "工作区已恢复",
+    "Workspace restored"
+  ],
+  "wsRestoringAgent": [
+    "恢复中...",
+    "Restoring..."
+  ],
+  "wsRunningPlaceholder": [
+    "Agent 运行中：输入内容可排队发送或中途纠偏；输入 / 调命令，@ 提及文件...",
+    "Agent running: queue or steer your message; / for commands, @ for files..."
+  ],
+  "wsSwitcherLabel": [
+    "切换工作区",
+    "Switch workspace"
+  ],
+  "wsUndoArchiveAction": [
+    "撤销归档",
+    "Undo archive"
+  ],
+  "wsUndoArchiveSuccess": [
+    "已撤销工作区归档",
+    "Workspace archive undone"
+  ]
+}

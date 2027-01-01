@@ -1,4 +1,6 @@
-export const appearanceMessages = {
+import { messageCatalog } from "@/lib/message-entry";
+
+const catalog = messageCatalog({
   appearance: ["外观", "Appearance"],
   appearanceStyle: ["视觉风格", "Visual style"],
   appearanceMode: ["昼夜模式", "Light and dark mode"],
@@ -24,4 +26,12 @@ export const appearanceMessages = {
   sheetLensHybridDesc: ["以对话为主流，穿插阶段分隔、审校卡与任务评论", "Chat-first timeline interleaved with stage folds, briefs, and task comments"],
   sheetLensWorkflowDesc: ["聚焦阶段交付摘要、审校简报、验收清单与跨阶段评论", "Focus on stage deliveries, review briefs, acceptance checks, and comments"],
   sheetLensTrigger: ["切换视图模式：{0}", "Switch view mode: {0}"],
-} as const;
+});
+
+declare module "@/lib/message-entry" {
+  interface MessageCatalogRegistry {
+    "shell": typeof catalog;
+  }
+}
+
+export default catalog;

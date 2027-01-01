@@ -1,6 +1,6 @@
 import { messageCatalog } from "@/lib/message-entry";
 
-export const overviewMessages = messageCatalog({
+const catalog = messageCatalog({
   defaultProjectBadge: ["默认", "Default"],
   defaultProjectProtected: ["默认项目不能删除。", "The default project cannot be deleted."],
   createSetupTask: ["生成初始化任务", "Create setup task"],
@@ -154,3 +154,11 @@ export const overviewMessages = messageCatalog({
   openSchedules: ["打开定时任务 →", "Open schedules →"],
   taskUpdatedAt: ["更新于 {0}", "Updated {0}"],
 });
+
+declare module "@/lib/message-entry" {
+  interface MessageCatalogRegistry {
+    "overview": typeof catalog;
+  }
+}
+
+export default catalog;

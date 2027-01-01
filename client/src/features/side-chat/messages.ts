@@ -1,6 +1,6 @@
-import type { MessageEntry } from "@/lib/message-entry";
+import { messageCatalog } from "@/lib/message-entry";
 
-export const sideChatMessages = {
+const catalog = messageCatalog({
   sideChatToggleOpen: ["副聊", "Side chat"],
   sideChatToggleClose: ["收起副聊", "Hide side chat"],
   sideChatTitle: ["副聊", "Side chat"],
@@ -38,4 +38,12 @@ export const sideChatMessages = {
   watchPinStripLabel: ["后台盯盘任务", "Pinned background tasks"],
   watchPinRemoveAria: ["移除盯盘 {0}", "Unpin {0}"],
   watchPinOpenAria: ["跳转查看盯盘任务 {0}", "Open pinned task {0}"],
-} as const satisfies Record<string, MessageEntry>;
+});
+
+declare module "@/lib/message-entry" {
+  interface MessageCatalogRegistry {
+    "side-chat": typeof catalog;
+  }
+}
+
+export default catalog;

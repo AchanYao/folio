@@ -1,6 +1,6 @@
 import { messageCatalog } from "@/lib/message-entry";
 
-export const commonMessages = messageCatalog({
+const catalog = messageCatalog({
   worktreeEnabledLabel: ["启用 worktree", "Enable worktree"],
   worktreeMode: ["worktree", "Worktree"],
   worktreeOn: ["启用", "On"],
@@ -279,3 +279,11 @@ export const commonMessages = messageCatalog({
   driverWebhookCallback: ["Webhook 回调", "Webhook callback"],
   driverUnknown: ["未配置驱动", "No driver"],
 });
+
+declare module "@/lib/message-entry" {
+  interface MessageCatalogRegistry {
+    "common": typeof catalog;
+  }
+}
+
+export default catalog;

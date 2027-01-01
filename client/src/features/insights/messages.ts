@@ -1,6 +1,6 @@
 import { messageCatalog } from "@/lib/message-entry";
 
-export const insightsMessages = messageCatalog({
+const catalog = messageCatalog({
   qualityInsights: ["质量度量", "Insights"],
   insightsSubtitle: ["按时间窗口与项目范围查看交付吞吐、流转效率、阶段返工与遥测覆盖（只读）。", "Read-only delivery throughput, flow efficiency, stage rework, and telemetry coverage by window and project scope."],
   insightsWindowLabel: ["时间窗口", "Time window"],
@@ -81,3 +81,11 @@ export const insightsMessages = messageCatalog({
   insightsSwitchWindowNinety: ["切换至近 90 天", "Switch to 90 days"],
   insightsUnnamedStage: ["（未命名阶段）", "(unnamed)"],
 });
+
+declare module "@/lib/message-entry" {
+  interface MessageCatalogRegistry {
+    "insights": typeof catalog;
+  }
+}
+
+export default catalog;

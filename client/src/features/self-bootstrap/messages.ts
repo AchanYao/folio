@@ -1,6 +1,6 @@
-import type { MessageEntry } from "@/lib/message-entry";
+import { messageCatalog } from "@/lib/message-entry";
 
-export const selfBootstrapMessages = {
+const catalog = messageCatalog({
   bootstrapMenuAction: ["改本页 · 自举浮笺", "Improve this page"],
   bootstrapCommandLabel: ["改本页（打开自举浮笺）", "Improve this page (self-bootstrap slip)"],
   bootstrapShortcutLabel: ["打开「改本页」自举浮笺", "Toggle Improve-this-page slip"],
@@ -36,4 +36,12 @@ export const selfBootstrapMessages = {
   bootstrapDescTargetRole: ["ARIA 角色", "ARIA role"],
   bootstrapDescTargetAttrs: ["白名单属性", "Whitelisted attributes"],
   bootstrapDescTargetRect: ["区块几何", "Bounds"],
-} as const satisfies Record<string, MessageEntry>;
+});
+
+declare module "@/lib/message-entry" {
+  interface MessageCatalogRegistry {
+    "self-bootstrap": typeof catalog;
+  }
+}
+
+export default catalog;

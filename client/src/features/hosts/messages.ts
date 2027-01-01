@@ -1,6 +1,6 @@
 import { messageCatalog } from "@/lib/message-entry";
 
-export const hostMessages = messageCatalog({
+const catalog = messageCatalog({
   executionDriver: ["执行驱动", "Execution driver"],
   webhookTargetUrl: ["Webhook URL", "Webhook URL"],
   webhookTargetAdvanced: ["请求头与载荷模板", "Headers and payload template"],
@@ -314,3 +314,11 @@ export const hostMessages = messageCatalog({
   promoteDescUpdatedAt: ["更新时间", "Updated at"],
   promoteDescLatestOutput: ["最近观测输出", "Latest observed output"],
 });
+
+declare module "@/lib/message-entry" {
+  interface MessageCatalogRegistry {
+    "hosts": typeof catalog;
+  }
+}
+
+export default catalog;

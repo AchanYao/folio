@@ -1,0 +1,401 @@
+{
+  "agentExecutionAwaiting": [
+    "已停下等待交付",
+    "Stopped · awaiting delivery"
+  ],
+  "agentExecutionDisconnected": [
+    "通信中断",
+    "Disconnected"
+  ],
+  "agentExecutionPermission": [
+    "等待权限",
+    "Permission needed"
+  ],
+  "agentExecutionRunning": [
+    "正在执行",
+    "Running"
+  ],
+  "agentExecutionUnknown": [
+    "状态未知",
+    "Status unknown"
+  ],
+  "allPriorities": [
+    "全部优先级",
+    "All priorities"
+  ],
+  "allProjects": [
+    "全部项目",
+    "All projects"
+  ],
+  "allStatuses": [
+    "全部状态",
+    "All statuses"
+  ],
+  "allTaskTypes": [
+    "全部类型",
+    "All types"
+  ],
+  "backlogGroupCount": [
+    "{0} 条",
+    "{0} tasks",
+    "{0} task"
+  ],
+  "backlogGroupViewList": [
+    "查看该项目待办列表",
+    "View project backlog"
+  ],
+  "backlogGroupWaiting": [
+    "含 {0} 条等前置 · 查看全部",
+    "{0} waiting · View all"
+  ],
+  "board": [
+    "看板",
+    "Board"
+  ],
+  "boardDropToArchiveFreeSession": [
+    "松开以在 Paseo 归档游离会话",
+    "Drop to archive unmanaged session in Paseo"
+  ],
+  "boardDropToArchiveFreeSessionTouch": [
+    "松手后核对会话，确认后在 Paseo 归档",
+    "Release to review before archiving"
+  ],
+  "boardDropToStart": [
+    "松开以启动流程",
+    "Drop to start workflow"
+  ],
+  "boardFilters": [
+    "筛选",
+    "Filters"
+  ],
+  "boardReviewAutoNext": [
+    "处理后自动下一条",
+    "Auto-next after action"
+  ],
+  "boardReviewAutoNextShort": [
+    "自动",
+    "Auto"
+  ],
+  "boardReviewDeparted": [
+    "已不在待验收",
+    "No longer awaiting acceptance"
+  ],
+  "boardReviewDoneBody": [
+    "本批待验收任务都已处理完毕。",
+    "Everything in this awaiting-acceptance queue is handled."
+  ],
+  "boardReviewDoneTitle": [
+    "当前待验收已处理完",
+    "All awaiting acceptance handled"
+  ],
+  "boardReviewPosition": [
+    "待验收 {0} / {1}",
+    "Review {0} / {1}"
+  ],
+  "boardReviewPositionPrefix": [
+    "待验收",
+    "Review"
+  ],
+  "boardReviewReturnToBoard": [
+    "返回任务看板",
+    "Back to task board"
+  ],
+  "boardStartBlocked": [
+    "已进入受阻状态。打开详情查看。",
+    "The task is blocked. Open details to review it."
+  ],
+  "boardStartChooseTemplate": [
+    "打开详情选择模板",
+    "Open details to choose a template"
+  ],
+  "boardStartCompleted": [
+    "已启动并直接完成。",
+    "Started and completed."
+  ],
+  "boardStartDismiss": [
+    "关闭提示",
+    "Dismiss notice"
+  ],
+  "boardStartFailed": [
+    "已进入失败状态。打开详情查看。",
+    "The task failed. Open details to review it."
+  ],
+  "boardStartOpenDetails": [
+    "打开详情",
+    "Open details"
+  ],
+  "boardStartRefreshFailed": [
+    "看板刷新失败。",
+    "Couldn't refresh the board."
+  ],
+  "boardStartRunning": [
+    "已启动流程。",
+    "Workflow started."
+  ],
+  "boardStartStarting": [
+    "启动中…",
+    "Starting…"
+  ],
+  "boardStartUpdated": [
+    "流程状态已更新：{0}",
+    "Workflow state updated: {0}"
+  ],
+  "boardStartWaitingDependencies": [
+    "有未满足的前置依赖，已进入等前置。",
+    "Unmet dependencies remain. The task is waiting on them."
+  ],
+  "boardStartWaitingHuman": [
+    "已启动，首阶段需人工处理（已移至待验收）。",
+    "Started. The first stage needs a person and is now awaiting acceptance."
+  ],
+  "boardStartWaitingSlot": [
+    "资源池余量不足，已进入排队。",
+    "Waiting for resource pool capacity. The task is queued."
+  ],
+  "boardStartWaitingTimer": [
+    "已启动，进入定时等待（已移至待验收）。",
+    "Started. Waiting for the timer (moved to awaiting acceptance)."
+  ],
+  "changeTheFiltersOrCreate": [
+    "当前还没有任务。有项目后，可点击顶部「新建任务」创建。",
+    "There are no tasks yet. Once you have a project, use New task in the top bar."
+  ],
+  "clearFilters": [
+    "清除筛选",
+    "Clear filters"
+  ],
+  "couldNotLoadTasks": [
+    "任务列表读取失败",
+    "Could not load tasks"
+  ],
+  "external": [
+    "外部",
+    "External"
+  ],
+  "filterAndSearchResultsAppear": [
+    "筛选和搜索结果会显示在这里。",
+    "Filter and search results appear here."
+  ],
+  "finishedLane": [
+    "已结单",
+    "Finished"
+  ],
+  "finishedLaneHint": [
+    "已完成与已关闭",
+    "Done and closed"
+  ],
+  "freeSessionArchiveAlreadyArchiving": [
+    "该游离会话正在归档中。",
+    "This unmanaged session is already being archived."
+  ],
+  "freeSessionArchiveConfirmAction": [
+    "确认归档",
+    "Confirm archive"
+  ],
+  "freeSessionArchiveConfirmDesc": [
+    "归档后，可在 Paseo 恢复此会话。",
+    "You can restore this session in Paseo."
+  ],
+  "freeSessionArchiveConfirmTitle": [
+    "确认归档游离会话",
+    "Archive this unmanaged session?"
+  ],
+  "freeSessionArchiveError": [
+    "该会话处于出错状态，当前无法归档。",
+    "This session is in an error state and can’t be archived."
+  ],
+  "freeSessionArchiveHostLabel": [
+    "宿主机",
+    "Host"
+  ],
+  "freeSessionArchiveHostOffline": [
+    "宿主机已离线，当前无法归档此会话。",
+    "The host is offline. This session can’t be archived."
+  ],
+  "freeSessionArchivePermission": [
+    "该会话正在等待权限确认，当前无法归档。",
+    "This session is waiting for permission and can’t be archived."
+  ],
+  "freeSessionArchiveRemovedOrBound": [
+    "该会话已移除或已绑定任务，当前无法归档。",
+    "This session was removed or bound to a task and can’t be archived."
+  ],
+  "freeSessionArchiveRunning": [
+    "该会话已重新运行，当前无法归档。",
+    "The session is running again and can’t be archived."
+  ],
+  "freeSessionArchiveSessionLabel": [
+    "会话",
+    "Session"
+  ],
+  "freeSessionArchiveUnavailable": [
+    "该会话当前状态不可归档。",
+    "This session isn’t available to archive right now."
+  ],
+  "freeSessionArchived": [
+    "已在 Paseo 归档游离会话「{0}」，需要时可在 Paseo 恢复。",
+    "Archived unmanaged session \"{0}\" in Paseo. You can restore it in Paseo if needed."
+  ],
+  "freeSessionArchivedAlready": [
+    "游离会话「{0}」此前已在 Paseo 归档，已同步移除。",
+    "Unmanaged session \"{0}\" was already archived in Paseo and has been removed."
+  ],
+  "freeSessionArchiving": [
+    "归档中…",
+    "Archiving…"
+  ],
+  "freeSessionBadge": [
+    "游离会话",
+    "Unmanaged"
+  ],
+  "freeSessionError": [
+    "出错",
+    "Error"
+  ],
+  "freeSessionFinished": [
+    "已结束",
+    "Finished"
+  ],
+  "freeSessionIdle": [
+    "空闲",
+    "Idle"
+  ],
+  "freeSessionOpenPaseo": [
+    "在 Paseo 中打开会话",
+    "Open session in Paseo"
+  ],
+  "freeSessionPermission": [
+    "待权限",
+    "Permission"
+  ],
+  "freeSessionRunning": [
+    "运行中",
+    "Running"
+  ],
+  "freeSessionStarting": [
+    "启动中",
+    "Starting"
+  ],
+  "linkCount": [
+    "关联 {0}",
+    "{0} links",
+    "{0} link"
+  ],
+  "list": [
+    "列表",
+    "List"
+  ],
+  "loadMoreTasks": [
+    "加载更多（已显示 {0} / 共 {1} 条）",
+    "Load more ({0} of {1})"
+  ],
+  "loadingMoreTasks": [
+    "加载中…",
+    "Loading…"
+  ],
+  "loadingTasks": [
+    "正在读取任务…",
+    "Loading tasks…"
+  ],
+  "noResultsMatchTheseFilters": [
+    "没有符合当前筛选条件的任务。可清除筛选查看全部，或新建任务。",
+    "No tasks match the current filters. Clear filters to view all tasks, or create a new one."
+  ],
+  "noTasks": [
+    "没有任务",
+    "No tasks"
+  ],
+  "noTasksInThisView": [
+    "这个范围内没有任务",
+    "No tasks in this view"
+  ],
+  "onlyWaitingDependencies": [
+    "只看等前置",
+    "Only tasks waiting on dependencies"
+  ],
+  "openAttentionInbox": [
+    "需要我处理 ({0})",
+    "Needs you ({0})"
+  ],
+  "priorityHigh": [
+    "高",
+    "High"
+  ],
+  "priorityLow": [
+    "低",
+    "Low"
+  ],
+  "priorityMedium": [
+    "中",
+    "Medium"
+  ],
+  "priorityNone": [
+    "无",
+    "No priority"
+  ],
+  "priorityUrgent": [
+    "紧急",
+    "Urgent"
+  ],
+  "removeFilter": [
+    "移除筛选 {0}",
+    "Remove filter: {0}"
+  ],
+  "sortByPriority": [
+    "按优先级",
+    "By priority"
+  ],
+  "sortByUpdated": [
+    "按更新时间",
+    "By update"
+  ],
+  "taskCount": [
+    "{0} 条任务",
+    "{0} tasks",
+    "{0} task"
+  ],
+  "taskPriority": [
+    "优先级",
+    "Priority"
+  ],
+  "taskSort": [
+    "排序",
+    "Sort"
+  ],
+  "taskType": [
+    "类型",
+    "Type"
+  ],
+  "taskTypeDisabledMark": [
+    "{0}（已停用）",
+    "{0} (disabled)"
+  ],
+  "taskTypeNone": [
+    "未设置",
+    "None"
+  ],
+  "taskView": [
+    "任务视图",
+    "Task view"
+  ],
+  "theListRequestFailed": [
+    "列表请求失败。",
+    "The list request failed."
+  ],
+  "viewAllDone": [
+    "查看全部（还有 {0} 条）",
+    "View all ({0} more)"
+  ],
+  "waitingOnStage": [
+    "等：{0} · {1}",
+    "Waiting on: {0} · {1}"
+  ],
+  "waitingOnTask": [
+    "等：{0}（整单完成）",
+    "Waiting on: {0} (task completion)"
+  ],
+  "waitingOnTotal": [
+    "等 {0} 项",
+    "{0} dependencies"
+  ]
+}

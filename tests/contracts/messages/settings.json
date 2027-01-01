@@ -1,0 +1,901 @@
+{
+  "aboutPaseoSdk": [
+    "Paseo SDK",
+    "Paseo SDK"
+  ],
+  "aboutPaseoSdkHint": [
+    "服务端当前加载的 Paseo 客户端适配库版本。",
+    "Paseo client adapter package currently loaded by the server."
+  ],
+  "aboutReleasesLink": [
+    "发布记录",
+    "Releases"
+  ],
+  "aboutSection": [
+    "关于",
+    "About"
+  ],
+  "aboutSectionLead": [
+    "当前运行的 Folio 版本与已安装的 Paseo SDK 适配器版本。",
+    "Running Folio version and installed Paseo SDK adapter version."
+  ],
+  "aboutVersion": [
+    "版本",
+    "Version"
+  ],
+  "aboutVersionHint": [
+    "查看当前站点版本号与 GitHub 发布记录。",
+    "Current site version and GitHub release notes."
+  ],
+  "dispatchAutoDetect": [
+    "自动探测",
+    "Auto-detect"
+  ],
+  "dispatchBuiltinPreview": [
+    "查看内置分发提示词",
+    "View built-in dispatch prompt"
+  ],
+  "dispatchCwd": [
+    "默认工作目录",
+    "Default working directory"
+  ],
+  "dispatchCwdFallbackHint": [
+    "留空时优先沿用预制默认项目「{0}」的默认目录（当前：{1}）；未配置时自动在宿主机创建并使用 ~/.folio/tasks（创建受阻时仅回退非 Git 目录，不落入业务代码仓）。",
+    "When empty, prefers the preset default project “{0}” default directory (currently {1}); when unset, Folio creates and uses ~/.folio/tasks on the host automatically (if creation is blocked it only falls back to non-Git directories, never a business code repository)."
+  ],
+  "dispatchCwdFallbackNoProjectHint": [
+    "留空时自动在宿主机创建并使用 ~/.folio/tasks（创建受阻时仅回退非 Git 目录，不落入业务代码仓）。",
+    "When empty, Folio creates and uses ~/.folio/tasks on the host automatically (if creation is blocked it only falls back to non-Git directories, never a business code repository)."
+  ],
+  "dispatchCwdHint": [
+    "仅用于默认项目任务分发代理的工作目录，可留空；项目直接执行请在对应项目配置默认目录。",
+    "Working directory for the default-project task dispatcher only; may be left empty. Configure a project's default directory for that project's direct runs."
+  ],
+  "dispatchCwdNotConfigured": [
+    "未配置",
+    "not configured"
+  ],
+  "dispatchCwdProjectNone": [
+    "不绑定，手动填写",
+    "Do not link; enter manually"
+  ],
+  "dispatchCwdProjectSelect": [
+    "从 Paseo 项目选择目录",
+    "Choose a Paseo project directory"
+  ],
+  "dispatchDefaultHost": [
+    "默认宿主机",
+    "Default host"
+  ],
+  "dispatchDefaultHostHint": [
+    "不指定时优先匹配触发来源宿主机，否则按宿主机页排序优先选择在线宿主机。",
+    "When unset, prefers the triggering source host; otherwise prefers available online hosts in the Hosts page order."
+  ],
+  "dispatchEnabled": [
+    "启用任务分发",
+    "Enable task dispatch"
+  ],
+  "dispatchEnabledHint": [
+    "关闭后默认项目不再自动分发；已配置直接执行环境的项目仍可直接执行。",
+    "When off, the default project no longer dispatches tasks; projects with direct-run environments still run directly."
+  ],
+  "dispatchModels": [
+    "分发模型候选",
+    "Dispatch model candidates"
+  ],
+  "dispatchModelsHint": [
+    "仅用于默认项目任务分发代理，按顺序尝试，最多 16 项；项目直接执行使用各自项目的默认模型候选。",
+    "Tried in order by the default-project dispatcher only, up to 16 entries; each project's direct runs use its own default model candidates."
+  ],
+  "dispatchOff": [
+    "关闭",
+    "Off"
+  ],
+  "dispatchOn": [
+    "开启",
+    "On"
+  ],
+  "dispatchPrompt": [
+    "自定义分发提示词",
+    "Custom dispatch prompt"
+  ],
+  "dispatchPromptHint": [
+    "留空时使用内置分发提示词。",
+    "Leave empty to use the built-in dispatch prompt."
+  ],
+  "dispatchSaved": [
+    "任务分发设置已保存",
+    "Task dispatch settings saved"
+  ],
+  "dispatchSection": [
+    "任务分发",
+    "Task dispatch"
+  ],
+  "dispatchSectionLead": [
+    "默认项目没有流程模板时，任务先由分发代理判断去向。这里配置分发代理使用的宿主机、目录、模型候选和提示词。",
+    "When the default project has no workflow template, a dispatcher agent routes each task first. Configure the host, directory, model candidates, and prompt used by the dispatcher here."
+  ],
+  "displayName": [
+    "显示名",
+    "Display name"
+  ],
+  "displayNameControl": [
+    "显示名不能包含换行或控制字符。",
+    "Display name cannot contain line breaks or control characters."
+  ],
+  "displayNameEmpty": [
+    "显示名不能为空。",
+    "Display name cannot be empty."
+  ],
+  "displayNameHint": [
+    "1 到 40 个字，不能有换行。未设置时显示 User。",
+    "1–40 characters, with no line breaks. Until you set one, Folio uses User."
+  ],
+  "displayNameSaved": [
+    "已保存显示名",
+    "Display name saved"
+  ],
+  "displayNameTooLong": [
+    "显示名太长。",
+    "Display name is too long."
+  ],
+  "freeSessionOff": [
+    "关闭（默认）",
+    "Off (default)"
+  ],
+  "freeSessionOn": [
+    "开启",
+    "On"
+  ],
+  "freeSessionSaved": [
+    "游离会话展示设置已保存",
+    "Free-session display setting saved"
+  ],
+  "freeSessionSection": [
+    "游离会话",
+    "Unmanaged sessions"
+  ],
+  "freeSessionSectionLead": [
+    "在任务看板和列表展示在线宿主机上的活跃游离会话。不创建任务、不写入数据库；点击卡片可回到 Paseo，看板支持将待验收游离会话拖至已结单直接归档（触屏长按卡片后拖动）。",
+    "Show active unmanaged sessions from live hosts on the task board and list. No task is created and nothing is stored; click a card to open Paseo, or drag an awaiting-acceptance session to Finished on the board to archive it (on touch screens, press and hold the card first)."
+  ],
+  "freeSessionShowOnBoard": [
+    "在任务看板展示在线游离会话",
+    "Show live unmanaged sessions on the task board"
+  ],
+  "freeSessionShowOnBoardHint": [
+    "默认关闭。只展示在线实时宿主机上未归属 Folio 任务的活跃会话；看板可将待验收游离会话拖至已结单归档（触屏长按卡片后拖动）。关闭时看板与列表保持原样。",
+    "Off by default. Shows only active sessions not linked to a Folio task on live hosts; on the board, drag an awaiting-acceptance session to Finished to archive it (on touch screens, press and hold the card first). When off, the board and list stay unchanged."
+  ],
+  "inboxAfterAction": [
+    "处理完之后",
+    "After you finish an item"
+  ],
+  "inboxAutoNext": [
+    "自动打开下一条",
+    "Open the next item"
+  ],
+  "inboxAutoNextHint": [
+    "服务端确认成功后，按当前顺序打开下一条未处理项。",
+    "After the server confirms, open the next unhandled item in the current order."
+  ],
+  "inboxSection": [
+    "收件箱",
+    "Inbox"
+  ],
+  "inboxSectionLead": [
+    "在收件箱或看板待验收连续处理完一条后，停在当前任务或自动打开下一条。",
+    "After you finish an item in the inbox or board review queue, stay on it or open the next one."
+  ],
+  "inboxStay": [
+    "停在当前任务",
+    "Stay on this task"
+  ],
+  "inboxStayHint": [
+    "显示处理结果。列表先标「已处理」，离开这条或关闭后再移出。",
+    "Show the result. Mark the row handled, then remove it when you leave or close."
+  ],
+  "paseoLabelColorAmber": [
+    "琥珀",
+    "Amber"
+  ],
+  "paseoLabelColorBlue": [
+    "蓝色",
+    "Blue"
+  ],
+  "paseoLabelColorEmerald": [
+    "翠绿",
+    "Emerald"
+  ],
+  "paseoLabelColorIndigo": [
+    "靛蓝",
+    "Indigo"
+  ],
+  "paseoLabelColorOrange": [
+    "橙色",
+    "Orange"
+  ],
+  "paseoLabelColorPink": [
+    "粉色",
+    "Pink"
+  ],
+  "paseoLabelColorRed": [
+    "红色",
+    "Red"
+  ],
+  "paseoLabelColorSky": [
+    "天蓝",
+    "Sky"
+  ],
+  "paseoLabelColorTeal": [
+    "青绿",
+    "Teal"
+  ],
+  "paseoLabelColorViolet": [
+    "紫罗兰",
+    "Violet"
+  ],
+  "paseoWorkspaceLabelsAddColor": [
+    "标签颜色",
+    "Label color"
+  ],
+  "paseoWorkspaceLabelsAddEmptyKindHint": [
+    "该条件类型下的全部可选值均已添加规则，请切换其他条件类型。",
+    "All values for this condition type already have rules. Choose another condition type."
+  ],
+  "paseoWorkspaceLabelsAddEmptyTaskTypesHint": [
+    "所有已启用的任务类型都已添加规则（或暂无可用类型），可切换为优先级或流程状态。",
+    "All enabled task types already have rules (or none are enabled). Choose Priority or Workflow state instead."
+  ],
+  "paseoWorkspaceLabelsAddHint": [
+    "选择条件后自动预填中性英文建议名与推荐色，可自由改名；添加后写入草稿，点击「保存」生效。",
+    "Auto-fills a neutral English name and recommended color; added to draft until you click Save."
+  ],
+  "paseoWorkspaceLabelsAddKind": [
+    "条件类型",
+    "Condition type"
+  ],
+  "paseoWorkspaceLabelsAddKindPriority": [
+    "优先级",
+    "Priority"
+  ],
+  "paseoWorkspaceLabelsAddKindTaskType": [
+    "任务类型",
+    "Task type"
+  ],
+  "paseoWorkspaceLabelsAddKindWorkflowState": [
+    "流程状态",
+    "Workflow state"
+  ],
+  "paseoWorkspaceLabelsAddMetaCount": [
+    "{0} / {1} 条规则",
+    "{0} / {1} rules"
+  ],
+  "paseoWorkspaceLabelsAddMetaDisabled": [
+    "总开关已关闭 · {0} / {1}",
+    "Master switch off · {0} / {1}"
+  ],
+  "paseoWorkspaceLabelsAddMetaLimit": [
+    "已达上限 {0} / {1}",
+    "Limit reached {0} / {1}"
+  ],
+  "paseoWorkspaceLabelsAddName": [
+    "Paseo 标签名",
+    "Paseo label name"
+  ],
+  "paseoWorkspaceLabelsAddNamePlaceholder": [
+    "例如 Research",
+    "e.g. Research"
+  ],
+  "paseoWorkspaceLabelsAddNoPriorities": [
+    "无可用优先级",
+    "No available priorities"
+  ],
+  "paseoWorkspaceLabelsAddNoTaskTypes": [
+    "无可用任务类型",
+    "No available task types"
+  ],
+  "paseoWorkspaceLabelsAddNoWorkflowStates": [
+    "无可用流程状态",
+    "No available workflow states"
+  ],
+  "paseoWorkspaceLabelsAddRule": [
+    "添加同步标签规则",
+    "Add sync label rule"
+  ],
+  "paseoWorkspaceLabelsAddRuleSubmit": [
+    "添加到规则列表",
+    "Add rule"
+  ],
+  "paseoWorkspaceLabelsAddValue": [
+    "匹配值",
+    "Target value"
+  ],
+  "paseoWorkspaceLabelsBuiltinTag": [
+    "内置",
+    "Built-in"
+  ],
+  "paseoWorkspaceLabelsColActions": [
+    "启停与操作",
+    "Status & actions"
+  ],
+  "paseoWorkspaceLabelsColColor": [
+    "颜色",
+    "Color"
+  ],
+  "paseoWorkspaceLabelsColName": [
+    "Paseo 标签名",
+    "Paseo label name"
+  ],
+  "paseoWorkspaceLabelsColTrigger": [
+    "触发条件",
+    "Trigger condition"
+  ],
+  "paseoWorkspaceLabelsDisabledNotice": [
+    "自动维护已关闭；保存后将自动清理 Folio 曾挂载的标签（不删除用户手动标签）。",
+    "Auto-maintenance is off; saving removes labels previously mounted by Folio without deleting manual labels."
+  ],
+  "paseoWorkspaceLabelsDiscard": [
+    "放弃更改",
+    "Discard"
+  ],
+  "paseoWorkspaceLabelsEnabled": [
+    "自动维护工作区标签",
+    "Auto-maintain workspace labels"
+  ],
+  "paseoWorkspaceLabelsEnabledHint": [
+    "已启用 {0} / {1} 条规则（上限 {2} 条）；宿主机已有同名标签保留原色，绝不误删手动标签。",
+    "Active: {0} / {1} rules (max {2}). Existing host labels keep their color; manual labels are never deleted."
+  ],
+  "paseoWorkspaceLabelsNameControl": [
+    "标签名称不能包含换行或控制字符。",
+    "Label name cannot contain line breaks or control characters."
+  ],
+  "paseoWorkspaceLabelsNameDuplicate": [
+    "标签名称与「{0}」重复（不区分大小写），请修改后再保存。",
+    "Label name duplicates “{0}” (case-insensitive). Change it before saving."
+  ],
+  "paseoWorkspaceLabelsNameEmpty": [
+    "标签名称不能为空。",
+    "Label name cannot be empty."
+  ],
+  "paseoWorkspaceLabelsNameTooLong": [
+    "标签名称不能超过 40 个字符。",
+    "Label name cannot exceed 40 characters."
+  ],
+  "paseoWorkspaceLabelsOff": [
+    "关闭",
+    "Off"
+  ],
+  "paseoWorkspaceLabelsOn": [
+    "开启",
+    "On"
+  ],
+  "paseoWorkspaceLabelsRemove": [
+    "删除",
+    "Remove"
+  ],
+  "paseoWorkspaceLabelsRemoveRuleAria": [
+    "删除规则：{0}",
+    "Remove rule: {0}"
+  ],
+  "paseoWorkspaceLabelsRuleEnabled": [
+    "启用",
+    "On"
+  ],
+  "paseoWorkspaceLabelsRuleToggleAria": [
+    "启用规则：{0}",
+    "Enable rule: {0}"
+  ],
+  "paseoWorkspaceLabelsSaved": [
+    "Paseo 工作区标签设置已保存",
+    "Paseo workspace label settings saved"
+  ],
+  "paseoWorkspaceLabelsSection": [
+    "Paseo 工作区标签",
+    "Paseo workspace labels"
+  ],
+  "paseoWorkspaceLabelsSectionLead": [
+    "自主维护 Folio 独占 Paseo 工作区的动态标签同步规则。规则标签名按填写原文写入宿主机、不随界面语言抖动，绝不覆盖或误删用户手动标签。",
+    "Maintain dynamic label sync rules for Paseo workspaces exclusively owned by Folio. Label names persist verbatim without following browser language; manual labels are never overwritten."
+  ],
+  "paseoWorkspaceLabelsTriggerAttention": [
+    "收件箱需关注",
+    "Inbox attention"
+  ],
+  "paseoWorkspaceLabelsTriggerAttentionSub": [
+    "动态 · 进出收件箱自动维护",
+    "Dynamic · syncs with inbox"
+  ],
+  "paseoWorkspaceLabelsTriggerDuplicate": [
+    "「{0}」已存在同步规则，不能重复绑定同一触发条件。",
+    "“{0}” already has a sync rule. Duplicate triggers are not allowed."
+  ],
+  "paseoWorkspaceLabelsTriggerPriority": [
+    "优先级 · {0}",
+    "Priority · {0}"
+  ],
+  "paseoWorkspaceLabelsTriggerSource": [
+    "Folio 来源",
+    "Folio source"
+  ],
+  "paseoWorkspaceLabelsTriggerSourceSub": [
+    "常驻 · 结单保留",
+    "Persistent · kept when done"
+  ],
+  "paseoWorkspaceLabelsTriggerTaskType": [
+    "任务类型 · {0}",
+    "Task type · {0}"
+  ],
+  "paseoWorkspaceLabelsTriggerTaskTypeDisabledSub": [
+    "任务类型已停用 · 仍可编辑、启停或删除",
+    "Task type disabled · still editable, toggleable, or removable"
+  ],
+  "paseoWorkspaceLabelsTriggerTaskTypeUnknown": [
+    "任务类型 · {0}",
+    "Task type · {0}"
+  ],
+  "paseoWorkspaceLabelsTriggerWorkflowState": [
+    "流程状态 · {0}",
+    "Workflow state · {0}"
+  ],
+  "paseoWorkspaceLabelsUnsavedBar": [
+    "有未保存的规则更改，点击保存后写入并同步。",
+    "Unsaved changes. Save to apply."
+  ],
+  "paseoWorkspaceLabelsUnsavedInline": [
+    "有未保存更改",
+    "Unsaved changes"
+  ],
+  "profileSection": [
+    "个人资料",
+    "Profile"
+  ],
+  "profileSectionLead": [
+    "这台 Folio 上你的显示名。之后的人工操作会用它，已有记录不变。",
+    "Your display name on this Folio. Later human actions use it. Existing records stay unchanged."
+  ],
+  "resourcePoolAliasMergedTag": [
+    "同机合并计点",
+    "Merged with host alias"
+  ],
+  "resourcePoolArchivedProjectsTitle": [
+    "已归档项目（{0}）",
+    "Archived projects ({0})"
+  ],
+  "resourcePoolArchivedSuffix": [
+    "{0}（已归档）",
+    "{0} (archived)"
+  ],
+  "resourcePoolConfirmAutoSaveBody": [
+    "更改资源池「{0}」的范围或目标将使 {1} 个未完成任务不再受该自动池限制。确认继续保存？",
+    "Changing scope or target on pool “{0}” detaches {1} open tasks from this automatic limit. Continue?",
+    "Changing scope or target on pool “{0}” detaches {1} open task from this automatic limit. Continue?",
+    1
+  ],
+  "resourcePoolConfirmSaveTitle": [
+    "确认更改资源池",
+    "Confirm resource pool change"
+  ],
+  "resourcePoolConflictReloaded": [
+    "任务调度设置已在别处更新，已刷新最新版本。请核对草稿后重新保存。",
+    "Scheduling settings changed elsewhere and were reloaded. Review your draft and save again."
+  ],
+  "resourcePoolDeleteAction": [
+    "删除池",
+    "Delete pool"
+  ],
+  "resourcePoolDeleteBody": [
+    "确定删除资源池「{0}」？已运行任务不会被中断；存在引用或在途占用的资源池不能删除。",
+    "Delete resource pool “{0}”? Running work is not interrupted; pools with references or holds cannot be deleted."
+  ],
+  "resourcePoolDeleteConfirmAutoBody": [
+    "资源池「{0}」当前匹配 {1} 个未完成任务，删除后这些任务将不再受该自动池限制。确认继续删除？",
+    "Pool “{0}” matches {1} open tasks. Deleting it removes this automatic limit for those tasks. Continue?",
+    "Pool “{0}” matches {1} open task. Deleting it removes this automatic limit for that task. Continue?",
+    1
+  ],
+  "resourcePoolDeleteTitle": [
+    "确认删除资源池",
+    "Confirm pool deletion"
+  ],
+  "resourcePoolDeleted": [
+    "资源池已删除",
+    "Resource pool deleted"
+  ],
+  "resourcePoolDeletedElsewhere": [
+    "该资源池已在别处被删除，当前修改无法保存。请关闭弹窗并查看最新列表，或另行新建资源池。",
+    "This resource pool was deleted elsewhere and cannot be saved. Close this dialog to review the latest list, or add a new pool."
+  ],
+  "resourcePoolDialogAddTitle": [
+    "添加资源池",
+    "Add resource pool"
+  ],
+  "resourcePoolDialogEditTitle": [
+    "编辑资源池",
+    "Edit resource pool"
+  ],
+  "resourcePoolFieldCapacity": [
+    "容量（点）",
+    "Capacity (pts)"
+  ],
+  "resourcePoolFieldCapacityHint": [
+    "填写 {0}–{1} 的整数。",
+    "Enter an integer from {0} to {1}."
+  ],
+  "resourcePoolFieldDefaultCapacity": [
+    "默认容量（点）",
+    "Default capacity (pts)"
+  ],
+  "resourcePoolFieldName": [
+    "池名称",
+    "Pool name"
+  ],
+  "resourcePoolFieldNamePlaceholder": [
+    "例如 生产部署 / 云端显卡 / 主分支写入",
+    "e.g. Prod Deploy / Cloud GPU / Main Branch"
+  ],
+  "resourcePoolFieldRelease": [
+    "释放时机",
+    "Release timing"
+  ],
+  "resourcePoolFieldScope": [
+    "适用范围",
+    "Scope"
+  ],
+  "resourcePoolFieldTargetHost": [
+    "目标宿主机",
+    "Target host"
+  ],
+  "resourcePoolFieldTargetPlaceholder": [
+    "请选择",
+    "Choose one"
+  ],
+  "resourcePoolFieldTargetProject": [
+    "目标项目",
+    "Target project"
+  ],
+  "resourcePoolFieldTargetWorkflow": [
+    "目标流程模板",
+    "Target workflow template"
+  ],
+  "resourcePoolHostReleaseLocked": [
+    "宿主机资源池固定在退出运行时释放。",
+    "Host pools always release on run exit."
+  ],
+  "resourcePoolIdentityLockedHint": [
+    "有引用或在途占用时，需先释放占用并移除引用，才能更改范围、目标、释放时机或删除。",
+    "Release active holds and remove stage references before changing scope, target, release, or deleting."
+  ],
+  "resourcePoolOverBudgetBadge": [
+    "超额",
+    "Over"
+  ],
+  "resourcePoolPartitionsDefaultPlaceholder": [
+    "默认 {0}",
+    "Default {0}"
+  ],
+  "resourcePoolPartitionsHint": [
+    "单独设置的容量替代默认值，不叠加。",
+    "Custom values replace the default capacity rather than adding to it."
+  ],
+  "resourcePoolPartitionsMeta": [
+    "留空沿用默认",
+    "Blank uses default"
+  ],
+  "resourcePoolPartitionsTitle": [
+    "分项目容量",
+    "Per-project capacity"
+  ],
+  "resourcePoolPerProjectNote": [
+    "每个项目独立计点，默认 {0} 点",
+    "Per project, default {0} pts",
+    "Per project, default {0} pt"
+  ],
+  "resourcePoolPerProjectOverrideTag": [
+    "{0} · 单独设置",
+    "{0} · Custom"
+  ],
+  "resourcePoolPerProjectSelectAria": [
+    "查看「{0}」的项目分区用量",
+    "Inspect project partition usage for {0}"
+  ],
+  "resourcePoolReleaseRun": [
+    "退出运行时",
+    "On run exit"
+  ],
+  "resourcePoolReleaseRunDesc": [
+    "进入待交付、停止或挂起等事件时释放；恢复运行前重新申请。",
+    "Frees on awaiting delivery, stop, or stage wait; re-checked before resuming."
+  ],
+  "resourcePoolReleaseStage": [
+    "交付时",
+    "On delivery"
+  ],
+  "resourcePoolReleaseStageDesc": [
+    "等人回复或补交时仍保留。交付、明确退出或主动挂起等事件时释放。",
+    "Stays held while awaiting delivery or reply. Frees on delivery, exit, or explicit wait."
+  ],
+  "resourcePoolSaved": [
+    "资源池已保存",
+    "Resource pool saved"
+  ],
+  "resourcePoolScopeDescGlobal": [
+    "全站所有项目共享一个配额池。仅显式声明此池的阶段占用。",
+    "Shared across all projects. Consumed only by stages that declare this pool."
+  ],
+  "resourcePoolScopeDescHost": [
+    "控制指定宿主机的算力上限。阶段按本机算力权重扣点，退出运行时释放。",
+    "Caps compute on a host. Stages deduct their host weight and release on run exit."
+  ],
+  "resourcePoolScopeDescPerProject": [
+    "各项目独立计点。仅显式声明此池的阶段使用本项目的份额。",
+    "Tracked per project. Consumed only by stages that declare this pool."
+  ],
+  "resourcePoolScopeDescProject": [
+    "自动匹配该项目下所有代理阶段（每阶段 1 点），无需逐阶段重复声明。",
+    "Matches every agent stage in this project (1 pt each) automatically."
+  ],
+  "resourcePoolScopeDescWorkflow": [
+    "自动匹配该模板流程下所有代理阶段（每阶段 1 点），无需逐阶段重复声明。",
+    "Matches every agent stage in this workflow (1 pt each) automatically."
+  ],
+  "resourcePoolScopeGlobal": [
+    "全站共享",
+    "Global"
+  ],
+  "resourcePoolScopeHintAuto": [
+    "自动 · 每阶段 1 点",
+    "Auto · 1 pt/stage"
+  ],
+  "resourcePoolScopeHintClaim": [
+    "按阶段声明",
+    "Declared per stage"
+  ],
+  "resourcePoolScopeHintHost": [
+    "按本机点数",
+    "By host weight"
+  ],
+  "resourcePoolScopeHost": [
+    "宿主机",
+    "Host"
+  ],
+  "resourcePoolScopePerProject": [
+    "按项目隔离",
+    "Per project"
+  ],
+  "resourcePoolScopeProject": [
+    "指定项目",
+    "Project"
+  ],
+  "resourcePoolScopeWorkflow": [
+    "指定流程",
+    "Workflow"
+  ],
+  "resourcePoolValidationCapacity": [
+    "容量须为 {0} 到 {1} 的整数。",
+    "Capacity must be an integer from {0} to {1}."
+  ],
+  "resourcePoolValidationName": [
+    "池名称须为 1–80 字且不含控制字符。",
+    "Pool name must be 1–80 characters with no control characters."
+  ],
+  "resourcePoolValidationPartition": [
+    "分项目容量须为 1 到 100 的整数，或留空沿用默认。",
+    "Per-project capacity must be an integer from 1 to 100, or blank for default."
+  ],
+  "resourcePoolValidationTarget": [
+    "请选择适用目标。",
+    "Select a target."
+  ],
+  "resourcePoolsAdd": [
+    "添加资源池",
+    "Add resource pool"
+  ],
+  "resourcePoolsAliasMergedNotice": [
+    "检测到 {0} 组指向同一宿主机实例的连接已自动合并计点（按最严容量生效）。",
+    "{0} host alias groups pointing to the same daemon are merged under the strictest capacity.",
+    "{0} host alias group pointing to the same daemon is merged under the strictest capacity."
+  ],
+  "resourcePoolsColActions": [
+    "操作",
+    "Actions"
+  ],
+  "resourcePoolsColName": [
+    "资源池",
+    "Resource pool"
+  ],
+  "resourcePoolsColRelease": [
+    "释放时机",
+    "Release"
+  ],
+  "resourcePoolsColRemaining": [
+    "剩余",
+    "Left"
+  ],
+  "resourcePoolsColScope": [
+    "适用范围",
+    "Scope"
+  ],
+  "resourcePoolsColUsage": [
+    "已用 / 总量（点）",
+    "Used / Total (pts)"
+  ],
+  "resourcePoolsEmpty": [
+    "还没有配置资源池。添加资源池后，任务会在宿主机、项目、流程或共享配额满载时自动排队。",
+    "No resource pools yet. Add a pool to queue work automatically when host, project, workflow, or shared quotas fill up."
+  ],
+  "resourcePoolsHeading": [
+    "资源池",
+    "Resource pools"
+  ],
+  "resourcePoolsLegend": [
+    "退出运行时释放算力；交付时释放的名额在等人回复期间仍会保留。",
+    "Run-released pools free on stop; stage-released locks remain held while awaiting delivery."
+  ],
+  "resourcePoolsOverBudgetNotice": [
+    "部分资源池当前已用超过容量上限。在途任务不会被中断，新的正占用申请会等待余量恢复后再准入。",
+    "One or more pools are over capacity. Running work is not interrupted; new positive-cost admissions wait until capacity returns."
+  ],
+  "schedulingContinueCurrent": [
+    "当前任务优先续跑（默认）",
+    "Continue current task (default)"
+  ],
+  "schedulingEarlierFirst": [
+    "先提交的任务优先",
+    "Earlier-submitted tasks first"
+  ],
+  "schedulingGlobalHint": [
+    "并发配额由设置页的资源池统一管理。",
+    "Concurrency quotas are managed via resource pools on the Settings page."
+  ],
+  "schedulingRule": [
+    "同批次的排队顺序",
+    "Order within a batch"
+  ],
+  "schedulingRuleHint": [
+    "只在同一批次争用同一资源时生效。持有名额的恢复请求优先。",
+    "Applies only when tasks compete for the same resource in one batch. Lock-holding resume requests go first."
+  ],
+  "schedulingSaved": [
+    "调度规则已保存",
+    "Scheduling rule saved"
+  ],
+  "schedulingSection": [
+    "任务调度",
+    "Task scheduling"
+  ],
+  "schedulingSectionLead": [
+    "资源够用才启动。降低容量不会打断已经开始的工作。",
+    "Work starts only when resources fit. Lowering capacity never interrupts running work."
+  ],
+  "settings": [
+    "设置",
+    "Settings"
+  ],
+  "settingsLead": [
+    "显示名、收件箱、资源池与任务调度、阶段超时、游离会话、任务类型、Paseo 工作区标签，以及任务分发配置。",
+    "Display name, inbox, resource pools and task scheduling, stage timeouts, unmanaged sessions, task types, Paseo workspace labels, and task dispatch configuration."
+  ],
+  "taskTypesAdd": [
+    "新增",
+    "Add"
+  ],
+  "taskTypesAdding": [
+    "新增中…",
+    "Adding…"
+  ],
+  "taskTypesBuiltinBadge": [
+    "预置",
+    "Built-in"
+  ],
+  "taskTypesCountSummary": [
+    "共 {0} / {1} 个类型",
+    "{0} / {1} types"
+  ],
+  "taskTypesCreated": [
+    "已新增任务类型",
+    "Task type added"
+  ],
+  "taskTypesDisable": [
+    "停用",
+    "Disable"
+  ],
+  "taskTypesDisabledBadge": [
+    "已停用",
+    "Disabled"
+  ],
+  "taskTypesDisabledSaved": [
+    "已停用任务类型",
+    "Task type disabled"
+  ],
+  "taskTypesEmpty": [
+    "还没有任务类型。",
+    "No task types yet."
+  ],
+  "taskTypesLimitReached": [
+    "任务类型数量已达上限（{0} 个）。",
+    "Task type limit reached ({0})."
+  ],
+  "taskTypesLoadFailed": [
+    "无法读取任务类型列表。",
+    "Could not load task types."
+  ],
+  "taskTypesNameControl": [
+    "任务类型名称不能包含换行或控制字符。",
+    "Task type name cannot contain line breaks or control characters."
+  ],
+  "taskTypesNameEmpty": [
+    "任务类型名称不能为空。",
+    "Task type name cannot be empty."
+  ],
+  "taskTypesNameTooLong": [
+    "任务类型名称不能超过 32 个字符。",
+    "Task type name cannot exceed 32 characters."
+  ],
+  "taskTypesNewLabel": [
+    "新增任务类型",
+    "New task type"
+  ],
+  "taskTypesNewPlaceholder": [
+    "输入新类型名称（1–32 字）",
+    "New type name (1–32 chars)"
+  ],
+  "taskTypesRename": [
+    "改名",
+    "Rename"
+  ],
+  "taskTypesRenamed": [
+    "已修改任务类型名称",
+    "Task type renamed"
+  ],
+  "taskTypesRestore": [
+    "恢复",
+    "Restore"
+  ],
+  "taskTypesRestored": [
+    "已恢复任务类型",
+    "Task type restored"
+  ],
+  "taskTypesSection": [
+    "任务类型",
+    "Task types"
+  ],
+  "taskTypesSectionLead": [
+    "全站共用的单选任务类型词表，支持新增、改名、停用与恢复。不提供硬删除，停用后历史任务仍保留可见、可筛选与可清除。",
+    "Site-wide single-select task type catalog supporting add, rename, disable, and restore. Hard delete is unavailable so existing tasks stay visible, filterable, and clearable."
+  ],
+  "taskTypesUsageCount": [
+    "{0} 条任务",
+    "{0} tasks",
+    "{0} task"
+  ],
+  "timeoutDefaultHint": [
+    "默认 60 分钟，留空关闭。仅统计连续活跃运行时间（暂停等人或等待权限后重新起算，断联恢复自动扣除断联时长）；作用于所有未设超时的代理阶段。",
+    "Defaults to 60 minutes; leave empty to disable. Counts only active running time (resets after waiting on a human or permission, and deducts outage time on reconnect). Applies to agent stages without an explicit timeout."
+  ],
+  "timeoutDefaultInvalid": [
+    "全局默认超时须留空关闭，或设为 1 分钟至 30 天内的整秒时长。",
+    "Global default timeout must be empty (disabled) or a whole duration between 1 minute and 30 days."
+  ],
+  "timeoutDefaultLabel": [
+    "全局默认阶段超时",
+    "Global default stage timeout"
+  ],
+  "timeoutDefaultPlaceholder": [
+    "留空关闭",
+    "Leave empty to disable"
+  ],
+  "timeoutSection": [
+    "阶段超时",
+    "Stage timeouts"
+  ],
+  "timeoutSectionLead": [
+    "为未单独配置超时的代理阶段提供全站兜底阈值；已单独设置超时的阶段始终优先按阶段阈值生效。两类超时均直接进入原任务收件箱，并在超时横幅展示只读运行摘要。",
+    "Provide a site-wide fallback timeout for agent stages without an explicit threshold; per-stage thresholds always take precedence. Both enter the task inbox directly and show read-only runtime diagnostics in the timeout banner."
+  ],
+  "timeoutSettingsSaved": [
+    "阶段超时设置已保存",
+    "Stage timeout settings saved"
+  ]
+}

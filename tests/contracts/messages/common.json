@@ -1,0 +1,1116 @@
+{
+  "acceptanceCriteria": [
+    "验收标准",
+    "Acceptance criteria"
+  ],
+  "actionFailed": [
+    "操作失败",
+    "Action failed"
+  ],
+  "actions": [
+    "操作",
+    "Actions"
+  ],
+  "addModelCandidate": [
+    "添加模型候选",
+    "Add model candidate"
+  ],
+  "advancedSettings": [
+    "高级设置",
+    "Advanced settings"
+  ],
+  "agent": [
+    "Agent",
+    "Agent"
+  ],
+  "all": [
+    "全部",
+    "All"
+  ],
+  "allowed": [
+    "允许",
+    "Allowed"
+  ],
+  "archive": [
+    "归档",
+    "Archive"
+  ],
+  "archivedBadge": [
+    "已归档",
+    "Archived"
+  ],
+  "archivedProjectMark": [
+    "（已归档）",
+    " (archived)"
+  ],
+  "awaitingAcceptance": [
+    "待验收",
+    "Awaiting acceptance"
+  ],
+  "awaitingAcceptanceHint": [
+    "等待人工验收或定时等待",
+    "Waiting for human acceptance or a timed wait"
+  ],
+  "awaitingConfirmation": [
+    "待确认",
+    "Awaiting confirmation"
+  ],
+  "awaitingDelivery": [
+    "待补交付",
+    "Awaiting delivery"
+  ],
+  "awaitingVerification": [
+    "待对账",
+    "Awaiting verification"
+  ],
+  "backlog": [
+    "待办",
+    "Backlog"
+  ],
+  "backlogHint": [
+    "尚未排入当前工作",
+    "Not yet scheduled for current work"
+  ],
+  "blocked": [
+    "受阻",
+    "Blocked"
+  ],
+  "blockedBy": [
+    "被阻塞",
+    "Blocked by"
+  ],
+  "blockedHint": [
+    "需要人工处理才能继续",
+    "Needs human action to unblock"
+  ],
+  "boardSearchResultCount": [
+    " {0} 条",
+    " ({0})"
+  ],
+  "branchNotFoundInThe": [
+    "当前仓库列表里没有这根分支",
+    "Branch not found in the current repository list"
+  ],
+  "cancel": [
+    "取消",
+    "Cancel"
+  ],
+  "canceled": [
+    "已取消",
+    "Canceled"
+  ],
+  "checking": [
+    "正在核对…",
+    "Checking…"
+  ],
+  "chooseAManagementPage": [
+    "选择要查看的管理页面",
+    "Choose a management page"
+  ],
+  "clearSearch": [
+    "清除搜索",
+    "Clear search"
+  ],
+  "clearSearchShort": [
+    "清空",
+    "Clear"
+  ],
+  "closeDialog": [
+    "关闭",
+    "Close"
+  ],
+  "closeSearch": [
+    "关闭检索",
+    "Close search"
+  ],
+  "closed": [
+    "已关闭",
+    "Closed"
+  ],
+  "closedHint": [
+    "决定不做，保留历史记录。",
+    "Closed without doing; history kept."
+  ],
+  "collapseSidebar": [
+    "收起侧栏",
+    "Collapse sidebar"
+  ],
+  "completed": [
+    "已完成",
+    "Completed"
+  ],
+  "confirmManualStageCompletion": [
+    "确认人工完成",
+    "Confirm manual completion"
+  ],
+  "connectionInterrupted": [
+    "通信中断",
+    "Connection interrupted"
+  ],
+  "copiedToClipboard": [
+    "已复制到剪贴板",
+    "Copied to clipboard"
+  ],
+  "copy": [
+    "复制",
+    "Copy"
+  ],
+  "couldNotCopySelectAnd": [
+    "未能复制，请手动选择并复制原文",
+    "Could not copy. Select and copy the original text manually."
+  ],
+  "createTaskAttachmentsCapReached": [
+    "新建任务单次最多暂存 {0} 个附件。",
+    "You can stage at most {0} attachments when creating a task."
+  ],
+  "createTaskDeferredHelp": [
+    "不立即启动时，将在真正启动时按最新模板绑定流程。",
+    "If you don't start now, the workflow binds to the latest template when it starts."
+  ],
+  "createTaskDescriptionPasteHint": [
+    "支持粘贴或拖入截图/文件（单文件 ≤ 25MB，保存时上传）",
+    "Paste or drop screenshots/files (≤ 25 MB each; uploaded on save)"
+  ],
+  "createTaskDropActive": [
+    "松开以添加到待上传列表",
+    "Drop to add to pending uploads"
+  ],
+  "createTaskHelp": [
+    "没有人工门禁时，最后一段交付后直接完成。",
+    "Without a human gate, final delivery completes the task."
+  ],
+  "createTaskSubmitHintApple": [
+    "按 ⌘Enter 提交",
+    "⌘Enter to submit"
+  ],
+  "createTaskSubmitHintOther": [
+    "按 Ctrl+Enter 提交",
+    "Ctrl+Enter to submit"
+  ],
+  "deck": [
+    "台面",
+    "Deck"
+  ],
+  "deckOverview": [
+    "潮汐台面（总览）",
+    "Tidal deck (overview)"
+  ],
+  "defaultProjectMark": [
+    "（默认）",
+    " (default)"
+  ],
+  "defaultTemplate": [
+    "默认模板",
+    "Default template"
+  ],
+  "delete": [
+    "删除",
+    "Delete"
+  ],
+  "delivered": [
+    "已交付",
+    "Delivered"
+  ],
+  "demoBanner": [
+    "示例数据 · 不会写入日常数据库",
+    "Demo data · Your regular database is not used"
+  ],
+  "demoPassphraseHelp": [
+    "示例模式口令是 demo-owner。数据在独立的 demo 目录。",
+    "The demo passphrase is demo-owner. Data is stored in a separate demo directory."
+  ],
+  "description": [
+    "说明",
+    "Description"
+  ],
+  "dispatchBusy": [
+    "对方正忙，未发送",
+    "Session busy; not sent"
+  ],
+  "dispatchClosed": [
+    "会话已关闭，未发送",
+    "Session closed; not sent"
+  ],
+  "dispatchError": [
+    "回合错误",
+    "Turn error"
+  ],
+  "dispatchFinished": [
+    "回合结束，待验收",
+    "Turn finished; awaiting acceptance"
+  ],
+  "dispatchHistory": [
+    "派发记录",
+    "Dispatch history"
+  ],
+  "dispatchPermission": [
+    "停在权限请求",
+    "Paused at a permission request"
+  ],
+  "dispatchRejectedPermission": [
+    "有权限请求，未发送",
+    "Permission request pending; not sent"
+  ],
+  "dispatchRequested": [
+    "派发请求已提交",
+    "Dispatch requested"
+  ],
+  "dispatchReserved": [
+    "准备发送",
+    "Preparing to send"
+  ],
+  "dispatchRunning": [
+    "回合进行中",
+    "Turn in progress"
+  ],
+  "dispatchSendFailed": [
+    "没有送达",
+    "Not delivered"
+  ],
+  "dispatchTask": [
+    "派发这条任务",
+    "Dispatch task"
+  ],
+  "dispatchTimeout": [
+    "等待超时，未取消",
+    "Wait timed out; not canceled"
+  ],
+  "dispatchToALinkedSession": [
+    "派发到已关联的会话",
+    "Dispatch to a linked session"
+  ],
+  "dispatchUnknown": [
+    "结果未知，未重发",
+    "Result unknown; not resent"
+  ],
+  "dispatchUnsafe": [
+    "状态不明，未发送",
+    "Session status unknown; not sent"
+  ],
+  "done": [
+    "已完成",
+    "Done"
+  ],
+  "doneHint": [
+    "已经完成",
+    "Work is complete"
+  ],
+  "download": [
+    "下载",
+    "Download"
+  ],
+  "driverPaseo": [
+    "Paseo",
+    "Paseo"
+  ],
+  "driverPaseoStream": [
+    "Paseo 实时流",
+    "Paseo stream"
+  ],
+  "driverUnknown": [
+    "未配置驱动",
+    "No driver"
+  ],
+  "driverWebhook": [
+    "Webhook",
+    "Webhook"
+  ],
+  "driverWebhookCallback": [
+    "Webhook 回调",
+    "Webhook callback"
+  ],
+  "edit": [
+    "编辑",
+    "Edit"
+  ],
+  "enterFolio": [
+    "进入 Folio",
+    "Enter Folio"
+  ],
+  "executionModeAutoDispatch": [
+    "自动分发",
+    "Auto-dispatch"
+  ],
+  "executionModeAutoDispatchHint": [
+    "任务会先由默认分发代理判断去向，再决定是否拆分或直接执行。",
+    "A default dispatcher agent routes this task before running or splitting it."
+  ],
+  "executionModeDirect": [
+    "直接执行",
+    "Direct run"
+  ],
+  "executionModeDirectHint": [
+    "使用项目默认宿主机与工作目录直接执行；未配置模型时自动沿用宿主机 Paseo Profile 或默认模型。",
+    "Runs directly with the project's default host and directory; without configured models it uses the host's Paseo agent profile or default model."
+  ],
+  "executionModeDirectModelHint": [
+    "使用项目默认宿主机、工作目录和主模型 {0} 直接执行。",
+    "Runs directly with the project's default host, directory, and primary model {0}."
+  ],
+  "executionModeDirectWithModel": [
+    "直接执行（{0}）",
+    "Direct run ({0})"
+  ],
+  "executionModeTemplateBadge": [
+    "{0} · {1} 个阶段",
+    "{0} · {1} stages",
+    "{0} · {1} stage",
+    1
+  ],
+  "executionModeTemplateHint": [
+    "启动时按所选模板绑定阶段快照。",
+    "Starting binds the selected template's stage snapshot."
+  ],
+  "expandSidebar": [
+    "展开侧栏",
+    "Expand sidebar"
+  ],
+  "externalEvents": [
+    "外部事件",
+    "External events"
+  ],
+  "failed": [
+    "失败",
+    "Failed"
+  ],
+  "folioDidNotRespond": [
+    "Folio 没有响应。",
+    "Folio did not respond."
+  ],
+  "followProjectBase": [
+    "跟随项目默认（当前：{0}）",
+    "Follow project default (currently {0})"
+  ],
+  "followProjectDefault": [
+    "跟随项目默认（启动时绑定）",
+    "Follow the project default (bind on start)"
+  ],
+  "followProjectDefaultNow": [
+    "跟随项目默认（当前：{0}）",
+    "Follow the project default (current: {0})"
+  ],
+  "followProjectDefaultShort": [
+    "跟随项目默认",
+    "Follow the project default"
+  ],
+  "followProjectPaseoDefault": [
+    "跟随项目默认（沿用 Paseo 默认）",
+    "Follow project default (use Paseo default)"
+  ],
+  "followProjectWorktree": [
+    "跟随项目默认（当前：{0}）",
+    "Follow project default (currently {0})"
+  ],
+  "globalHorizon": [
+    "全局地平线",
+    "Global horizon"
+  ],
+  "goToRoutes": [
+    "前往",
+    "Go to"
+  ],
+  "hostRunning": [
+    "{0} 运行中",
+    "{0} running"
+  ],
+  "hostsCapsule": [
+    "{0}/{1} 设备 · {2}",
+    "{0}/{1} hosts · {2}"
+  ],
+  "hostsCapsuleEmpty": [
+    "未配置设备",
+    "No hosts"
+  ],
+  "hostsPopover": [
+    "设备与驱动状态",
+    "Hosts and driver status"
+  ],
+  "human": [
+    "人",
+    "Human"
+  ],
+  "humanOnly": [
+    "纯人工",
+    "Human only"
+  ],
+  "inProgress": [
+    "进行中",
+    "In progress"
+  ],
+  "inProgressHint": [
+    "正在做",
+    "Work is underway"
+  ],
+  "interfaceLanguage": [
+    "界面语言",
+    "Language"
+  ],
+  "invalidFieldValue": [
+    "请输入有效值。",
+    "Enter a valid value."
+  ],
+  "items": [
+    "{0} 项",
+    "{0} items",
+    "{0} item"
+  ],
+  "justNow": [
+    "刚刚",
+    "Just now"
+  ],
+  "loadingWorkflowTemplates": [
+    "正在读取流程模板…",
+    "Loading workflow templates…"
+  ],
+  "localBranch": [
+    "本地 {0}",
+    "Local {0}"
+  ],
+  "localPassphrase": [
+    "本机口令",
+    "Local passphrase"
+  ],
+  "localPassphraseHelp": [
+    "使用站点管理员设置的口令。",
+    "Use the passphrase set by the site administrator."
+  ],
+  "loginDescription": [
+    "人和各台设备上的代理共用一份任务。派发由你决定，人工门禁仍由你通过。",
+    "People and Agents on your devices share the same tasks. You decide what to dispatch and approve human gates."
+  ],
+  "loginFailed": [
+    "登录失败",
+    "Sign-in failed"
+  ],
+  "mainNavigation": [
+    "主导航",
+    "Main navigation"
+  ],
+  "manage": [
+    "管理",
+    "Manage"
+  ],
+  "manageMenu": [
+    "管理页面与系统工具",
+    "Manage pages and system tools"
+  ],
+  "managementGroupOrchestration": [
+    "编排与运行",
+    "Orchestration"
+  ],
+  "managementGroupSystem": [
+    "系统与工具",
+    "System and tools"
+  ],
+  "managementGroupWork": [
+    "工作与看板",
+    "Work and boards"
+  ],
+  "managementPages": [
+    "管理页面",
+    "Management pages"
+  ],
+  "matches": [
+    "{0} 条匹配",
+    "{0} matches",
+    "{0} match"
+  ],
+  "minutesAgo": [
+    "{0} 分钟前",
+    "{0} min ago"
+  ],
+  "missingBranchOption": [
+    "{0}（当前仓库列表里没有这根分支）",
+    "{0} (branch not found in the current repository list)"
+  ],
+  "missingFieldValue": [
+    "请填写此项。",
+    "Enter a value."
+  ],
+  "modelCandidateChooseModel": [
+    "选择模型",
+    "Choose a model"
+  ],
+  "modelCandidateDefaultOption": [
+    "默认",
+    "Default"
+  ],
+  "modelCandidateModeN": [
+    "模型候选 {0} 模式",
+    "Model candidate {0} mode"
+  ],
+  "modelCandidateMoveDown": [
+    "下移模型候选 {0}",
+    "Move model candidate {0} down"
+  ],
+  "modelCandidateMoveUp": [
+    "上移模型候选 {0}",
+    "Move model candidate {0} up"
+  ],
+  "modelCandidateN": [
+    "模型候选 {0}",
+    "Model candidate {0}"
+  ],
+  "modelCandidateNoThinking": [
+    "该模型无思考等级",
+    "This model has no thinking levels"
+  ],
+  "modelCandidateThinkingN": [
+    "模型候选 {0} 思考等级",
+    "Model candidate {0} thinking level"
+  ],
+  "modelCandidates": [
+    "模型候选池",
+    "Model candidates"
+  ],
+  "modelCandidatesEmpty": [
+    "留空时启动会自动沿用宿主机 Paseo Profile，其次使用宿主机默认模型。",
+    "Leave empty to use a Paseo agent profile on the host at startup, falling back to the host's default model."
+  ],
+  "modelCandidatesHint": [
+    "可选，按顺序尝试，最多 16 项；选项联动所选宿主机，留空时自动沿用宿主机 Paseo Profile 或默认模型。",
+    "Optional, tried in order, up to 16 entries. Options follow the selected host; leave empty to use the host's Paseo agent profile or default model."
+  ],
+  "modelCandidatesRefresh": [
+    "刷新目录",
+    "Refresh catalog"
+  ],
+  "modelCandidatesRefreshing": [
+    "正在刷新目录…",
+    "Refreshing catalog…"
+  ],
+  "name": [
+    "名称",
+    "Name"
+  ],
+  "needsConfirmation": [
+    "要确认",
+    "Needs confirmation"
+  ],
+  "needsHuman": [
+    "待人工",
+    "Needs human"
+  ],
+  "needsHumanReview": [
+    "待人工审核",
+    "Needs human review"
+  ],
+  "newProject": [
+    "新建项目",
+    "New project"
+  ],
+  "newTask": [
+    "新建任务",
+    "New task"
+  ],
+  "nextStep": [
+    "下一步",
+    "Next step"
+  ],
+  "noConnectionsYetUseWebSocket": [
+    "还没有连接。本机填 WebSocket，其他设备粘贴中继配对链接。",
+    "No connections yet. Use WebSocket for this machine, or paste a relay pairing link for another device."
+  ],
+  "noMatchingTasks": [
+    "没有匹配的任务",
+    "No matching tasks"
+  ],
+  "noTemplatePreference": [
+    "暂不指定（启动时再选）",
+    "No preference (choose on start)"
+  ],
+  "none": [
+    "不设",
+    "None"
+  ],
+  "notAllowed": [
+    "不允许",
+    "Not allowed"
+  ],
+  "notSet": [
+    "未设置",
+    "Not set"
+  ],
+  "notSpecified": [
+    "未指定",
+    "Not specified"
+  ],
+  "notSpecifiedUsePaseoDefault": [
+    "不指定（沿用 Paseo 默认）",
+    "Not specified (use Paseo default)"
+  ],
+  "notStarted": [
+    "未启动",
+    "Not started"
+  ],
+  "notificationsBlocked": [
+    "浏览器通知已被拒绝",
+    "Browser notifications blocked"
+  ],
+  "notificationsEnable": [
+    "开启浏览器通知",
+    "Enable browser notifications"
+  ],
+  "notificationsEnabled": [
+    "浏览器通知已开启",
+    "Browser notifications on"
+  ],
+  "notificationsHelp": [
+    "仅在你开启后，对已打开页面中的超时提醒发送本机通知。",
+    "Only after you opt in, open pages send a local notification for timeout escalations."
+  ],
+  "onboardingLabel": [
+    "新手引导",
+    "Getting started"
+  ],
+  "onboardingSkip": [
+    "跳过",
+    "Skip"
+  ],
+  "openTask": [
+    "打开任务",
+    "Open task"
+  ],
+  "optional": [
+    "选填",
+    "Optional"
+  ],
+  "overview": [
+    "总览",
+    "Overview"
+  ],
+  "paseoSessionArchived": [
+    "远端 Agent 已归档，原会话不可继续。",
+    "The remote Agent was archived. The original session can't continue."
+  ],
+  "paseoSessionInvalidWorkspace": [
+    "原运行所在工作区已归档或不存在，或其目录不可用。",
+    "The Workspace was archived or is missing, or its directory is unavailable."
+  ],
+  "paseoSessionMissing": [
+    "远端 Agent 已不存在，原会话不可继续。",
+    "The remote Agent no longer exists. The original session can't continue."
+  ],
+  "paseoSessionNotResumable": [
+    "远端 Agent 已关闭：无可用持久化会话或提供方不可用。",
+    "The remote Agent closed with no resumable session or its provider is unavailable."
+  ],
+  "paseoUnreachableBanner": [
+    "与 Paseo 通信中断，原运行和令牌保留。连接恢复后会自动查证，无需人工介入；期间不能通过、验收或打回。",
+    "Lost contact with Paseo. The original run and token are preserved. Folio will check the run automatically on reconnect; no action is needed. You can't approve, accept, or send back in the meantime."
+  ],
+  "pending": [
+    "待开始",
+    "Pending"
+  ],
+  "pendingCount": [
+    "{0} 待拍板",
+    "{0} pending",
+    "{0} pending",
+    0
+  ],
+  "permissionBlocked": [
+    "权限阻塞",
+    "Permission blocked"
+  ],
+  "preview": [
+    "预览",
+    "Preview"
+  ],
+  "project": [
+    "项目",
+    "Project"
+  ],
+  "projectCreated": [
+    "项目已创建",
+    "Project created"
+  ],
+  "projectDefault": [
+    "（项目默认）",
+    " (project default)"
+  ],
+  "queued": [
+    "排队中",
+    "Queued"
+  ],
+  "readingLocalData": [
+    "正在读取本机数据…",
+    "Reading local data…"
+  ],
+  "remote": [
+    "远端 {0}",
+    "Remote {0}"
+  ],
+  "removeModelCandidate": [
+    "移除模型候选 {0}",
+    "Remove model candidate {0}"
+  ],
+  "requestFailed": [
+    "请求失败",
+    "Request failed"
+  ],
+  "required": [
+    "必填",
+    "Required"
+  ],
+  "resourceLoadFailed": [
+    "{0}读取失败。{1} ",
+    "Could not load {0}. {1} "
+  ],
+  "restore": [
+    "恢复",
+    "Restore"
+  ],
+  "retry": [
+    "重试",
+    "Retry"
+  ],
+  "retryStartingWorkflow": [
+    "重试启动流程",
+    "Retry starting workflow"
+  ],
+  "retryUploadAndStart": [
+    "重试上传并启动",
+    "Retry upload & start"
+  ],
+  "retryUploadingAttachments": [
+    "重试上传附件",
+    "Retry uploading attachments"
+  ],
+  "running": [
+    "运行中",
+    "Running"
+  ],
+  "runtimeInterrupted": [
+    "重启中断",
+    "Interrupted"
+  ],
+  "save": [
+    "保存",
+    "Save"
+  ],
+  "saving": [
+    "保存中…",
+    "Saving…"
+  ],
+  "schedules": [
+    "定时任务",
+    "Schedules"
+  ],
+  "search": [
+    "搜索 {0}",
+    "Search: {0}"
+  ],
+  "searchFailed": [
+    "搜索失败",
+    "Search failed"
+  ],
+  "searchModal": [
+    "全局检索",
+    "Global search"
+  ],
+  "searchPlaceholder": [
+    "搜索任务、ID、项目",
+    "Search tasks, ID, projects"
+  ],
+  "searchResults": [
+    "搜索结果",
+    "Search results"
+  ],
+  "searchShort": [
+    "检索",
+    "Search"
+  ],
+  "searchTasks": [
+    "搜索任务、ID、说明、项目",
+    "Search tasks, IDs, descriptions, or projects"
+  ],
+  "searching": [
+    "正在搜索",
+    "Searching"
+  ],
+  "searchingStatus": [
+    "正在搜索…",
+    "Searching…"
+  ],
+  "sentBack": [
+    "被打回",
+    "Sent back"
+  ],
+  "sharePage": [
+    "只读分享页",
+    "Read-only share page"
+  ],
+  "shortcutsCloseLayer": [
+    "逐层关闭浮层、搜索或收件箱面板",
+    "Close top overlay, search, or inbox"
+  ],
+  "shortcutsDialogDescOff": [
+    "单键快捷键已停用；可从「管理」菜单的「键盘快捷键」重新打开此说明。",
+    "Single-key shortcuts are off. Reopen this dialog from Keyboard shortcuts in Manage."
+  ],
+  "shortcutsDialogDescOn": [
+    "按 ? 随时开关；在输入框编辑或弹窗打开时自动暂停单键触发。",
+    "Press ? anytime to toggle. Single-key shortcuts pause while typing or inside dialogs."
+  ],
+  "shortcutsDialogTitle": [
+    "键盘快捷键",
+    "Keyboard shortcuts"
+  ],
+  "shortcutsFindInSheet": [
+    "在结晶纸面内查找（详情页）",
+    "Find in sheet (Detail)"
+  ],
+  "shortcutsFocusComment": [
+    "聚焦评论输入框（详情页）",
+    "Focus comment input (Detail)"
+  ],
+  "shortcutsFocusSearch": [
+    "聚焦全局搜索",
+    "Focus global search"
+  ],
+  "shortcutsGoOverview": [
+    "前往总览",
+    "Go to Overview"
+  ],
+  "shortcutsGoSettings": [
+    "前往设置",
+    "Go to Settings"
+  ],
+  "shortcutsGoTasks": [
+    "前往任务",
+    "Go to Tasks"
+  ],
+  "shortcutsGroupBoardQueues": [
+    "任务板与队列",
+    "Board & queues"
+  ],
+  "shortcutsGroupEditing": [
+    "编辑与关闭",
+    "Editing & overlays"
+  ],
+  "shortcutsGroupGlobal": [
+    "全局",
+    "Global"
+  ],
+  "shortcutsGroupNavigation": [
+    "页面跳转",
+    "Navigation"
+  ],
+  "shortcutsKeyOr": [
+    "或",
+    "or"
+  ],
+  "shortcutsNewTask": [
+    "新建任务",
+    "New task"
+  ],
+  "shortcutsPostComment": [
+    "发送评论（Enter 换行）",
+    "Post comment (Enter = newline)"
+  ],
+  "shortcutsQueueStep": [
+    "下一条 / 上一条（收件箱 / 待验收）",
+    "Next / previous item (queues)"
+  ],
+  "shortcutsSafetyNote": [
+    "通过、验收、打回、关闭与删除不设快捷键，防止误操作。",
+    "Approve, accept, send back, close, and delete have no shortcuts."
+  ],
+  "shortcutsSearchNav": [
+    "搜索结果上下选择与打开",
+    "Navigate & open search results"
+  ],
+  "shortcutsSingleKeyHintApple": [
+    "关闭后停用单键与 G 组合键，仍保留 ⌘K 搜索、⌘Enter 提交与 Esc 逐层关闭。",
+    "Turn off to disable single-key and G shortcuts while keeping ⌘K, ⌘Enter, and Esc."
+  ],
+  "shortcutsSingleKeyHintOther": [
+    "关闭后停用单键与 G 组合键，仍保留 Ctrl+K 搜索、Ctrl+Enter 提交与 Esc 逐层关闭。",
+    "Turn off to disable single-key and G shortcuts while keeping Ctrl+K, Ctrl+Enter, and Esc."
+  ],
+  "shortcutsSingleKeyLabel": [
+    "启用单键快捷键",
+    "Enable single-key shortcuts"
+  ],
+  "shortcutsSingleKeyOffBadge": [
+    "单键已停用",
+    "Single-key off"
+  ],
+  "shortcutsSubmitNewTask": [
+    "提交新建任务（新建弹窗内）",
+    "Submit new task (in dialog)"
+  ],
+  "shortcutsToggleBoardView": [
+    "切换看板 / 列表（任务页）",
+    "Switch Board / List view (Tasks)"
+  ],
+  "shortcutsToggleDialog": [
+    "打开 / 关闭此说明",
+    "Open or close this dialog"
+  ],
+  "shortcutsTrigger": [
+    "键盘快捷键",
+    "Keyboard shortcuts"
+  ],
+  "signOut": [
+    "退出",
+    "Sign out"
+  ],
+  "skipped": [
+    "已跳过",
+    "Skipped"
+  ],
+  "starOnGitHub": [
+    "在 GitHub 上给 Folio 点星",
+    "Star Folio on GitHub"
+  ],
+  "startAfterCreating": [
+    " 创建后立即启动流程",
+    " Start workflow after creating"
+  ],
+  "starting": [
+    "启动中",
+    "Starting"
+  ],
+  "status": [
+    "状态",
+    "Status"
+  ],
+  "submitting": [
+    "正在提交，请稍候…",
+    "Submitting…"
+  ],
+  "summary": [
+    "简介",
+    "Summary"
+  ],
+  "taskCreated": [
+    "任务已创建",
+    "Task created"
+  ],
+  "taskCreatedAttachmentsFailed": [
+    "任务已建立，但部分附件未上传。{0}",
+    "The task was created, but some attachments failed to upload. {0}"
+  ],
+  "taskCreatedAttachmentsFailedNotStarted": [
+    "任务已建立，但部分附件未上传，流程尚未启动。{0}",
+    "The task was created, but some attachments failed to upload, so its workflow did not start. {0}"
+  ],
+  "taskCreatedWithoutStarting": [
+    "任务已建立，但没有启动流程。{0}",
+    "The task was created, but its workflow did not start. {0}"
+  ],
+  "taskDesk": [
+    "案牍",
+    "Task desk"
+  ],
+  "tasks": [
+    "任务",
+    "Tasks"
+  ],
+  "tasksBoard": [
+    "任务看板与列表",
+    "Task board and list"
+  ],
+  "title": [
+    "标题",
+    "Title"
+  ],
+  "undo": [
+    "撤销",
+    "Undo"
+  ],
+  "unlimited": [
+    "不限",
+    "Unlimited"
+  ],
+  "updated": [
+    "更新",
+    "Updated"
+  ],
+  "updating": [
+    "正在更新…",
+    "Updating…"
+  ],
+  "uploadDidNotComplete": [
+    "上传中断，请重试",
+    "Upload interrupted. Please retry."
+  ],
+  "uploadFailed": [
+    "上传失败",
+    "Upload failed"
+  ],
+  "viewOnTaskBoard": [
+    "在任务板查看{0}",
+    "View on task board{0}"
+  ],
+  "waitingForASlot": [
+    "排队中",
+    "Queued"
+  ],
+  "waitingOnDependencies": [
+    "等前置",
+    "Waiting on dependencies"
+  ],
+  "wholeNumberInRange": [
+    "请输入 {0} 到 {1} 之间的整数。",
+    "Enter a whole number from {0} to {1}."
+  ],
+  "work": [
+    "工作",
+    "Work"
+  ],
+  "workflowTemplate": [
+    "流程模板",
+    "Workflow template"
+  ],
+  "workflowTemplateOptional": [
+    "流程模板（可选）",
+    "Workflow template (optional)"
+  ],
+  "workflowTemplateOptionalHint": [
+    "仅多阶段工程流程需要；留空则按项目默认直接执行。",
+    "Only multi-stage engineering pipelines need this; leave empty to run directly with the project defaults."
+  ],
+  "workflowTemplates": [
+    "流程模板",
+    "Workflow templates"
+  ],
+  "worktreeBaseBranch": [
+    "worktree 基线分支",
+    "Worktree base branch"
+  ],
+  "worktreeBaseNeedsProjectDir": [
+    "项目还没有默认连接或目录。可以先保存；分支列表暂时拉不到。",
+    "This project has no default connection or directory yet. You can still save; branch suggestions are unavailable."
+  ],
+  "worktreeBaseUnused": [
+    "不启用 worktree 时不使用基线",
+    "A base branch is unused while worktree is off"
+  ],
+  "worktreeEnabledLabel": [
+    "启用 worktree",
+    "Enable worktree"
+  ],
+  "worktreeMode": [
+    "worktree",
+    "Worktree"
+  ],
+  "worktreeNoStartStage": [
+    "已启用 worktree，但当前流程没有起始阶段，启动后不会创建 worktree。",
+    "Worktree is enabled, but this workflow has no starting stage, so none will be created."
+  ],
+  "worktreeOff": [
+    "不启用",
+    "Off"
+  ],
+  "worktreeOn": [
+    "启用",
+    "On"
+  ],
+  "zeroPending": [
+    "没有待拍板",
+    "No pending decisions"
+  ]
+}

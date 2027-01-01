@@ -1,6 +1,6 @@
 import { messageCatalog } from "@/lib/message-entry";
 
-export const templateMessages = messageCatalog({
+const catalog = messageCatalog({
   webhookTemplateModelHint: ["Webhook 无需配置模型、工作目录或 Worktree。", "Webhook does not require a model, working directory, or worktree."],
   templateExecutionTarget: ["覆写执行目标", "Override the execution target"],
   migrateTemplateVersion: ["迁移模板版本", "Migrate template version"],
@@ -355,3 +355,11 @@ export const templateMessages = messageCatalog({
   templateImportedWithWarnings: ["已导入为新模板（含 {0} 条提示词检查提醒，未阻断保存）", "Imported as a new template ({0} prompt check warnings; save was not blocked)", "Imported as a new template ({0} prompt check warning; save was not blocked)", 0],
   templateSavedMigrationUncheckedWithWarnings: ["模板已保存（含 {0} 条提示词提醒）；未能检查可迁移任务，未迁移任何任务。", "Template saved ({0} prompt warnings); tasks could not be checked for migration, so none were migrated.", "Template saved ({0} prompt warning); tasks could not be checked for migration, so none were migrated.", 0],
 });
+
+declare module "@/lib/message-entry" {
+  interface MessageCatalogRegistry {
+    "templates": typeof catalog;
+  }
+}
+
+export default catalog;

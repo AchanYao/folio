@@ -1,0 +1,102 @@
+{
+  "appearance": [
+    "外观",
+    "Appearance"
+  ],
+  "appearanceAtelier": [
+    "案头暖纸",
+    "Atelier Paper"
+  ],
+  "appearanceAtelierHint": [
+    "暖纸底色与朱墨",
+    "Warm paper and cinnabar"
+  ],
+  "appearanceAuto": [
+    "自动夜间",
+    "Automatic night"
+  ],
+  "appearanceClassic": [
+    "经典靛蓝",
+    "Classic Indigo"
+  ],
+  "appearanceClassicHint": [
+    "纯白冷灰与旧版靛蓝",
+    "Crisp white, cool slate, classic indigo"
+  ],
+  "appearanceDark": [
+    "深色",
+    "Dark"
+  ],
+  "appearanceDone": [
+    "完成",
+    "Done"
+  ],
+  "appearanceForest": [
+    "青墨林影",
+    "Forest Ink"
+  ],
+  "appearanceForestHint": [
+    "低眩光青墨与林影",
+    "Low-glare ink and sage"
+  ],
+  "appearanceInstrument": [
+    "精密石铝",
+    "Instrument"
+  ],
+  "appearanceInstrumentHint": [
+    "冷石铝与紧凑几何",
+    "Chalk aluminum and precise edges"
+  ],
+  "appearanceLight": [
+    "浅色",
+    "Light"
+  ],
+  "appearanceMode": [
+    "昼夜模式",
+    "Light and dark mode"
+  ],
+  "appearanceMono": [
+    "建筑灰阶",
+    "Monochrome"
+  ],
+  "appearanceMonoHint": [
+    "灰阶界面，色相只用于状态",
+    "Gray surfaces, color reserved for status"
+  ],
+  "appearanceStyle": [
+    "视觉风格",
+    "Visual style"
+  ],
+  "sheetLensChat": [
+    "仅对话",
+    "Chat only"
+  ],
+  "sheetLensChatDesc": [
+    "纯净 Paseo 对话流与连续工具折叠，隐藏流程噪点",
+    "Clean Paseo chat stream with folded tool calls, hiding workflow noise"
+  ],
+  "sheetLensHybrid": [
+    "对话+流程",
+    "Chat + Flow"
+  ],
+  "sheetLensHybridDesc": [
+    "以对话为主流，穿插阶段分隔、审校卡与任务评论",
+    "Chat-first timeline interleaved with stage folds, briefs, and task comments"
+  ],
+  "sheetLensLabel": [
+    "视图模式",
+    "View mode"
+  ],
+  "sheetLensTrigger": [
+    "切换视图模式：{0}",
+    "Switch view mode: {0}"
+  ],
+  "sheetLensWorkflow": [
+    "任务流程",
+    "Workflow"
+  ],
+  "sheetLensWorkflowDesc": [
+    "聚焦阶段交付摘要、审校简报、验收清单与跨阶段评论",
+    "Focus on stage deliveries, review briefs, acceptance checks, and comments"
+  ]
+}

@@ -17,7 +17,9 @@ function collectSourceFiles(dir: URL, prefix = "", out: string[] = []): string[]
 }
 
 function isDictionaryFile(file: string): boolean {
-  return file === "lib/messages.ts" || file === "lib/onboarding-copy.ts" || file.endsWith("/messages.ts");
+  return file === "lib/messages.ts"
+    || file === "lib/onboarding-copy.ts"
+    || /^features\/[^/]+\/messages\.ts$/.test(file);
 }
 
 function isInsideHighSignalTerms(node: ts.Node): boolean {

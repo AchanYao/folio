@@ -1,6 +1,6 @@
-import type { MessageEntry } from "@/lib/message-entry";
+import { messageCatalog } from "@/lib/message-entry";
 
-export const workspaceControlMessages = {
+const catalog = messageCatalog({
   recentWorkspacesTitle: ["近期工作区", "Recent workspaces"],
   recentWorkspacesEmpty: ["暂无近期工作区", "No recent workspaces yet"],
   recentWorkspacesDegraded: ["部分主机离线，已展示在线主机工作区", "Some hosts are offline; showing workspaces from online hosts"],
@@ -128,4 +128,12 @@ export const workspaceControlMessages = {
   ctrlSubagentsSummary: ["查看摘要", "View summary"],
   ctrlSubagentsTimelineTitle: ["子代理时间线摘要", "Subagent timeline summary"],
   ctrlSubagentsTimelineEmpty: ["暂无可展示的时间线记录", "No timeline entries available"],
-} as const satisfies Record<string, MessageEntry>;
+});
+
+declare module "@/lib/message-entry" {
+  interface MessageCatalogRegistry {
+    "workspace-controls": typeof catalog;
+  }
+}
+
+export default catalog;

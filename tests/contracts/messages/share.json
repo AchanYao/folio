@@ -1,0 +1,158 @@
+{
+  "shareAttempt": [
+    "第 {0} 次",
+    "Attempt {0}"
+  ],
+  "shareAutoAdvance": [
+    "完成后自动进入下一步",
+    "Advances automatically"
+  ],
+  "shareComments": [
+    "评论",
+    "Comments"
+  ],
+  "shareCopy": [
+    "复制链接",
+    "Copy link"
+  ],
+  "shareCreate": [
+    "生成链接",
+    "Create link"
+  ],
+  "shareCreated": [
+    "创建于 {0}",
+    "Created {0}"
+  ],
+  "shareCustomExpiry": [
+    "到期时间",
+    "Expiry time"
+  ],
+  "shareDelivery": [
+    "交付摘要",
+    "Delivery summary"
+  ],
+  "shareExpires": [
+    "有效期至 {0}",
+    "Available until {0}"
+  ],
+  "shareExpiry": [
+    "有效期",
+    "Expiry"
+  ],
+  "shareIncludeComments": [
+    "附带评论",
+    "Include comments"
+  ],
+  "shareIncludeWorkflow": [
+    "附带流程",
+    "Include workflow"
+  ],
+  "shareLandingBack": [
+    "返回台面",
+    "Back to deck"
+  ],
+  "shareLandingBody": [
+    "打开分享链接时需要带上完整的 #令牌。完整链接只在创建或复制时显示；任务负责人可在任务详情中重新创建分享链接。",
+    "A share link must include its full #token. The full link is shown only when created or copied; a task owner can create a new link from the task detail page."
+  ],
+  "shareLandingTitle": [
+    "只读分享链接",
+    "Read-only share link"
+  ],
+  "shareLinksHeading": [
+    "已有链接",
+    "Existing links"
+  ],
+  "shareLoading": [
+    "正在读取阶段进展…",
+    "Loading stage progress…"
+  ],
+  "shareLoopbackReach": [
+    "这条链接使用 {0}。该地址只有这台机器能打开。",
+    "This link uses {0}. Only this machine can open that address."
+  ],
+  "shareManualAdvance": [
+    "需要人确认后才进入下一步",
+    "Waits for a person"
+  ],
+  "shareNoComments": [
+    "还没有评论。",
+    "No comments yet."
+  ],
+  "shareNoLinks": [
+    "还没有分享链接。",
+    "No share links yet."
+  ],
+  "shareNoStages": [
+    "这张任务还没有阶段。",
+    "This task has no stages yet."
+  ],
+  "shareOpen": [
+    "分享阶段进展",
+    "Share stage progress"
+  ],
+  "sharePreset1d": [
+    "1 天",
+    "1 day"
+  ],
+  "sharePreset1h": [
+    "1 小时",
+    "1 hour"
+  ],
+  "sharePreset30d": [
+    "30 天",
+    "30 days"
+  ],
+  "sharePreset7d": [
+    "7 天",
+    "7 days"
+  ],
+  "sharePresetCustom": [
+    "自定义到期时间",
+    "Custom expiry"
+  ],
+  "sharePrompt": [
+    "阶段指示",
+    "Stage instructions"
+  ],
+  "shareRawWarning": [
+    "评论、交付摘要和阶段指示会按原文展示，不会自动打码。",
+    "Comments, delivery summaries, and stage instructions are shown as written and are not redacted."
+  ],
+  "shareReadonly": [
+    "只读",
+    "Read-only"
+  ],
+  "shareRefresh": [
+    "刷新",
+    "Refresh"
+  ],
+  "shareRemoteReach": [
+    "这条链接使用 {0}。对方必须能访问这个地址。",
+    "This link uses {0}. The recipient must be able to reach that address."
+  ],
+  "shareRevoke": [
+    "作废",
+    "Revoke"
+  ],
+  "shareShownOnce": [
+    "完整链接只显示这一次。离开后无法再查看。",
+    "This full link is shown only once. It cannot be shown again."
+  ],
+  "shareStatusActive": [
+    "有效",
+    "Active"
+  ],
+  "shareStatusExpired": [
+    "已到期",
+    "Expired"
+  ],
+  "shareStatusRevoked": [
+    "已作废",
+    "Revoked"
+  ],
+  "shareUnavailable": [
+    "这条分享链接不可用。",
+    "This share link is unavailable."
+  ]
+}
