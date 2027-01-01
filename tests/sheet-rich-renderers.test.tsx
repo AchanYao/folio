@@ -18,6 +18,7 @@ import {
   renderMathToHtml,
 } from "../client/src/views/detail/sheet/renderers/math-block.js";
 import { buildMermaidThemeVariables } from "../client/src/views/detail/sheet/renderers/mermaid-block.js";
+import { readDocumentAppearance } from "../client/src/views/detail/sheet/sheet-appearance.js";
 import { sanitizeSvg } from "../client/src/views/detail/sheet/renderers/sanitize-svg.js";
 import { SheetMarkdown } from "../client/src/views/detail/sheet/renderers/sheet-markdown.js";
 import { SheetChatEntryRow } from "../client/src/views/detail/sheet/sheet-chat-entry.js";
@@ -127,6 +128,16 @@ describe("KaTeX math parsing & safety (AC-2)", () => {
 });
 
 describe("Mermaid theme & SVG sanitization (AC-3)", () => {
+  it("falls back to classic appearance when document data-style is missing or invalid", () => {
+    document.documentElement.removeAttribute("data-style");
+    document.documentElement.removeAttribute("data-theme");
+    expect(readDocumentAppearance()).toEqual({ style: "classic", theme: "light" });
+
+    document.documentElement.setAttribute("data-style", "unknown-style");
+    document.documentElement.setAttribute("data-theme", "dark");
+    expect(readDocumentAppearance()).toEqual({ style: "classic", theme: "dark" });
+  });
+
   it("builds distinct theme variables across all 5 styles and both polarities", () => {
     const seen = new Set<string>();
     for (const style of APPEARANCE_STYLES) {

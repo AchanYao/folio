@@ -266,11 +266,11 @@ it.each([
   for (const script of page.head.querySelectorAll("script:not([src]):not([type=module])")) {
     runInNewContext(script.textContent ?? "", { document: page, localStorage: storage, navigator, window });
   }
-  expect(page.documentElement.dataset.style).toBe("atelier");
+  expect(page.documentElement.dataset.style).toBe("classic");
   expect(page.documentElement.dataset.theme).toBe(expected);
   expect(page.documentElement.style.colorScheme).toBe(expected);
   expect(page.querySelector('meta[name="theme-color"]')?.getAttribute("content"))
-    .toBe(appearanceColor(appearancePalette, "atelier", expected, "--canvas"));
+    .toBe(appearanceColor(appearancePalette, "classic", expected, "--canvas"));
   if (saved !== "throws") expect(storage.getItem).toHaveBeenCalledWith(key);
   expect(storage.setItem).not.toHaveBeenCalled();
 });
@@ -280,9 +280,9 @@ it("keeps meta[name=theme-color] in sync when switching themes or following syst
   const changeSystem = systemTheme(false);
   localStorage.setItem("folio.interface-language", "en");
   await mount(true);
-  expect(themeColor()).toBe(appearanceColor(appearancePalette, "atelier", "light", "--canvas"));
+  expect(themeColor()).toBe(appearanceColor(appearancePalette, "classic", "light", "--canvas"));
   await changeSystem(true);
-  expect(themeColor()).toBe(appearanceColor(appearancePalette, "atelier", "dark", "--canvas"));
+  expect(themeColor()).toBe(appearanceColor(appearancePalette, "classic", "dark", "--canvas"));
   await selectAppearance("Appearance", "Light", "Done", "Monochrome");
   expect(themeColor()).toBe(appearanceColor(appearancePalette, "mono", "light", "--canvas"));
   await selectAppearance("Appearance", "Dark", "Done");
@@ -311,24 +311,34 @@ it("updates explicit Automatic night at the local minute boundary and receives a
   expect(document.documentElement.dataset.style).toBe("forest");
 });
 
-it("switches to Classic Indigo in both languages, persists across reload, and syncs theme-color", async () => {
+it("defaults to Classic Indigo first in the picker, preserves saved styles, and syncs theme-color in both languages", async () => {
   ensureThemeColorMeta();
   systemTheme(false);
   localStorage.setItem("folio.interface-language", "en");
   await mount(true);
+  expect(document.documentElement.dataset.style).toBe("classic");
+  expect(localStorage.getItem("folio.style")).toBeNull();
+  expect(themeColor()).toBe(appearanceColor(appearancePalette, "classic", "light", "--canvas"));
+
+  await act(async () => trigger("Appearance").click());
+  const dialog = document.querySelector('.appearance-popover[role="dialog"]')!;
+  const styleButtons = [...dialog.querySelectorAll<HTMLButtonElement>(".appearance-styles button")];
+  expect(styleButtons.map((btn) => btn.getAttribute("aria-label"))).toEqual([
+    "Classic Indigo", "Atelier Paper", "Instrument", "Forest Ink", "Monochrome",
+  ]);
+  expect(styleButtons[0]!.getAttribute("aria-pressed")).toBe("true");
+  await act(async () => byName("Done", dialog).click());
+
+  await selectAppearance("Appearance", "Light", "Done", "Atelier Paper");
   expect(document.documentElement.dataset.style).toBe("atelier");
+  expect(localStorage.getItem("folio.style")).toBe("atelier");
+  expect(themeColor()).toBe(appearanceColor(appearancePalette, "atelier", "light", "--canvas"));
 
-  await selectAppearance("Appearance", "Light", "Done", "Classic Indigo");
-  expect(document.documentElement.dataset.style).toBe("classic");
-  expect(theme()).toBe("light");
-  expect(localStorage.getItem("folio.style")).toBe("classic");
-  expect(localStorage.getItem(key)).toBe("light");
-  expect(themeColor()).toBe(appearanceColor(appearancePalette, "classic", "light", "--canvas"));
-
+  // Existing saved preference (e.g. atelier) must remain untouched across reloads.
   await mount(true);
-  expect(document.documentElement.dataset.style).toBe("classic");
-  expect(theme()).toBe("light");
-  expect(themeColor()).toBe(appearanceColor(appearancePalette, "classic", "light", "--canvas"));
+  expect(document.documentElement.dataset.style).toBe("atelier");
+  expect(localStorage.getItem("folio.style")).toBe("atelier");
+  expect(themeColor()).toBe(appearanceColor(appearancePalette, "atelier", "light", "--canvas"));
 
   await act(async () => byName("Manage").click());
   const language = document.querySelector<HTMLSelectElement>(".manage-utilities .language-select")!;

@@ -598,6 +598,20 @@ describe("workspace terminals UI (AC-1 ~ AC-6, v1.1 contract)", () => {
       expect(dark.background).not.toBe(light.background);
       expect(dark.cursor).toMatch(/^#[0-9a-f]{6}$/i);
       expect(dark.cursor).not.toBe(light.cursor);
+
+      // Without computed CSS variables, fallbacks stay aligned with classic light and dark tokens.
+      for (const token of Object.keys(classicPalette.light)) {
+        rootEl.style.removeProperty(token);
+      }
+      rootEl.setAttribute("data-theme", "light");
+      const fallbackLight = resolveTerminalTheme(rootEl);
+      expect(fallbackLight.background).toBe(light.background);
+      expect(fallbackLight.cursor).toBe(light.cursor);
+
+      rootEl.setAttribute("data-theme", "dark");
+      const fallbackDark = resolveTerminalTheme(rootEl);
+      expect(fallbackDark.background).toBe(dark.background);
+      expect(fallbackDark.cursor).toBe(dark.cursor);
     } finally {
       for (const token of Object.keys(classicPalette.light)) {
         rootEl.style.removeProperty(token);

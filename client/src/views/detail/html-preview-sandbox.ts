@@ -1,4 +1,4 @@
-import { appearanceColor, type AppearanceStyle, type AppearanceTheme } from "@shared/appearance";
+import { APPEARANCE_STYLES, appearanceColor, type AppearanceStyle, type AppearanceTheme } from "@shared/appearance";
 import { appearancePalette } from "@/lib/appearance-palette";
 
 export const MAX_HTML_PREVIEW_BYTES = 2 * 1024 * 1024;
@@ -73,7 +73,7 @@ function sanitizeCssColor(raw: string, fallback: string): string {
 export function readThemeVariables(
   theme: AppearanceTheme,
   computed?: Pick<CSSStyleDeclaration, "getPropertyValue"> | null,
-  style: AppearanceStyle = "atelier",
+  style: AppearanceStyle = APPEARANCE_STYLES[0],
 ): Record<string, string> {
   return Object.fromEntries(PASEO_TOKEN_SOURCES.map(([paseoName, folioToken]) => {
     const fallback = appearanceColor(appearancePalette, style, theme, folioToken);
@@ -165,7 +165,7 @@ function buildThemeCss(theme: AppearanceTheme, style: AppearanceStyle): string {
   ].join("\n");
 }
 
-export function buildSandboxedHtml(rawHtml: string, theme: AppearanceTheme, style: AppearanceStyle = "atelier"): string {
+export function buildSandboxedHtml(rawHtml: string, theme: AppearanceTheme, style: AppearanceStyle = APPEARANCE_STYLES[0]): string {
   const doc = new DOMParser().parseFromString(rawHtml, "text/html");
 
   for (const el of doc.querySelectorAll(DANGEROUS_ELEMENTS_SELECTOR)) {

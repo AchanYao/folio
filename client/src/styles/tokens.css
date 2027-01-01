@@ -28,7 +28,7 @@
   --emphasis-edge: hsl(var(--border));
 }
 
-:root:not([data-style]), :is(:root, .appearance-swatch)[data-style="atelier"][data-theme="light"] {
+:is(:root, .appearance-swatch)[data-style="atelier"][data-theme="light"] {
   --canvas: 40 37.5% 96.86%;
   --horizon: 42 23.81% 91.76%;
   --muted: 40 31.58% 92.55%;
@@ -48,7 +48,7 @@
   --success-soft: 141.82 25.58% 91.57%;
 }
 
-:root:not([data-style])[data-theme="dark"], :is(:root, .appearance-swatch)[data-style="atelier"][data-theme="dark"] {
+:is(:root, .appearance-swatch)[data-style="atelier"][data-theme="dark"] {
   --canvas: 40 7.69% 7.65%;
   --horizon: 40 10.34% 5.69%;
   --muted: 36 9.43% 10.39%;
@@ -188,7 +188,7 @@
   --success-soft: 151.2 28.74% 17.06%;
 }
 
-:is(:root, .appearance-swatch)[data-style="classic"][data-theme="light"] {
+:root:not([data-style]), :is(:root, .appearance-swatch)[data-style="classic"][data-theme="light"] {
   --canvas: 220 20% 98%;
   --horizon: 220 16% 94.5%;
   --muted: 220 14% 96%;
@@ -208,24 +208,24 @@
   --success-soft: 152 40% 94%;
 }
 
-:is(:root, .appearance-swatch)[data-style="classic"][data-theme="dark"] {
-  --canvas: 225 10% 10%;
-  --horizon: 225 12% 7%;
-  --muted: 225 10% 12%;
-  --background: 225 10% 14%;
-  --primary: 237 88% 79%;
-  --primary-foreground: 237 37% 15%;
-  --foreground: 220 16% 90%;
-  --muted-foreground: 220 11% 69%;
-  --border: 225 9% 21%;
-  --accent: 232 18% 21%;
-  --warning: 37 74% 69%;
-  --warning-soft: 36 28% 19%;
-  --destructive: 3 82% 73%;
+:root:not([data-style])[data-theme="dark"], :is(:root, .appearance-swatch)[data-style="classic"][data-theme="dark"] {
+  --canvas: 220 4% 7%;
+  --horizon: 220 4% 5%;
+  --muted: 220 4% 10%;
+  --background: 220 4% 12%;
+  --primary: 234 62% 70%;
+  --primary-foreground: 220 4% 7%;
+  --foreground: 220 5% 93%;
+  --muted-foreground: 218 5% 61%;
+  --border: 220 4% 20%;
+  --accent: 220 4% 16.5%;
+  --warning: 36 72% 65%;
+  --warning-soft: 34 24% 17%;
+  --destructive: 3 76% 70%;
   --destructive-foreground: var(--primary-foreground);
-  --destructive-soft: 3 28% 20%;
-  --success: 152 40% 67%;
-  --success-soft: 152 23% 17%;
+  --destructive-soft: 3 24% 19%;
+  --success: 152 42% 60%;
+  --success-soft: 152 22% 16.5%;
 }
 
 :root[data-style="instrument"] { --tray-radius: 10px; --card-radius: 4px; }

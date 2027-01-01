@@ -87,7 +87,7 @@ describe("PWA manifest and icon assets", () => {
     expect(html).toContain('<link rel="manifest" href="/manifest.webmanifest" />');
     expect(html).not.toMatch(/rel="manifest"[^>]*crossorigin="use-credentials"/);
     expect(html).toContain('<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />');
-    expect(html).toContain(`<meta name="theme-color" content="${appearanceColor(palette, "atelier", "light", "--canvas")}" />`);
+    expect(html).toContain(`<meta name="theme-color" content="${appearanceColor(palette, "classic", "light", "--canvas")}" />`);
     expect(html).toContain('<meta name="mobile-web-app-capable" content="yes" />');
     expect(html).toContain('<meta name="apple-mobile-web-app-capable" content="yes" />');
     expect(html).toContain('<meta name="apple-mobile-web-app-title" content="Folio" />');

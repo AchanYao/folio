@@ -178,3 +178,74 @@ it("enforces narrow horizon compaction, in-flow 3-row paper layout, fold body st
   expect(dialogs).not.toMatch(/\(pointer:\s*coarse\)\s*\{\s*\.appearance-trigger/);
   expect(dialogs).toMatch(/\.appearance-styles\s+\.ui-button:last-child:nth-child\(odd\)\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/);
 });
+
+it("defaults :root:not([data-style]) to classic and keeps classic dark neutral charcoal with WCAG AA contrast", () => {
+  const tokens = readStyle("tokens.css");
+  expect(tokens).toMatch(/:root:not\(\[data-style\]\),\s*:is\(:root,\s*\.appearance-swatch\)\[data-style="classic"\]\[data-theme="light"\]/);
+  expect(tokens).toMatch(/:root:not\(\[data-style\]\)\[data-theme="dark"\],\s*:is\(:root,\s*\.appearance-swatch\)\[data-style="classic"\]\[data-theme="dark"\]/);
+
+  const classicDark = readAppearancePalette(tokens).classic.dark;
+  const parseHsl = (triplet: string) => {
+    const [h, s, l] = triplet.split(" ").map((part) => Number(part.replace("%", "")));
+    return { h: h!, s: s!, l: l! };
+  };
+  const relativeLuminance = (triplet: string) => {
+    const { h, s: sPct, l: lPct } = parseHsl(triplet);
+    const s = sPct / 100;
+    const l = lPct / 100;
+    const c = (1 - Math.abs(2 * l - 1)) * s;
+    const hh = (((h % 360) + 360) % 360) / 60;
+    const x = c * (1 - Math.abs((hh % 2) - 1));
+    const [r1, g1, b1] =
+      hh < 1 ? [c, x, 0]
+        : hh < 2 ? [x, c, 0]
+          : hh < 3 ? [0, c, x]
+            : hh < 4 ? [0, x, c]
+              : hh < 5 ? [x, 0, c]
+                : [c, 0, x];
+    const m = l - c / 2;
+    const lin = (v: number) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * lin(r1 + m) + 0.7152 * lin(g1 + m) + 0.0722 * lin(b1 + m);
+  };
+  const contrast = (a: string, b: string) => {
+    const la = relativeLuminance(a);
+    const lb = relativeLuminance(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  };
+
+  for (const token of ["--horizon", "--canvas", "--muted", "--background", "--accent", "--border", "--foreground", "--muted-foreground"]) {
+    expect(parseHsl(classicDark[token]!).s, `${token} saturation`).toBeLessThanOrEqual(5);
+  }
+  expect(parseHsl(classicDark["--horizon"]!).l).toBeLessThan(parseHsl(classicDark["--canvas"]!).l);
+  expect(parseHsl(classicDark["--canvas"]!).l).toBeLessThan(parseHsl(classicDark["--muted"]!).l);
+  expect(parseHsl(classicDark["--muted"]!).l).toBeLessThan(parseHsl(classicDark["--background"]!).l);
+  expect(parseHsl(classicDark["--background"]!).l).toBeLessThan(parseHsl(classicDark["--border"]!).l);
+
+  const pairs: ReadonlyArray<readonly [string, string]> = [
+    ["--foreground", "--horizon"],
+    ["--foreground", "--canvas"],
+    ["--foreground", "--muted"],
+    ["--foreground", "--background"],
+    ["--foreground", "--accent"],
+    ["--muted-foreground", "--canvas"],
+    ["--muted-foreground", "--muted"],
+    ["--muted-foreground", "--background"],
+    ["--muted-foreground", "--accent"],
+    ["--primary", "--canvas"],
+    ["--primary", "--background"],
+    ["--primary", "--accent"],
+    ["--primary-foreground", "--primary"],
+    ["--primary-foreground", "--destructive"],
+    ["--primary-foreground", "--warning"],
+    ["--primary-foreground", "--success"],
+    ["--warning", "--warning-soft"],
+    ["--warning", "--background"],
+    ["--destructive", "--destructive-soft"],
+    ["--destructive", "--background"],
+    ["--success", "--success-soft"],
+    ["--success", "--background"],
+  ];
+  for (const [fg, bg] of pairs) {
+    expect(contrast(classicDark[fg]!, classicDark[bg]!), `${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5);
+  }
+});

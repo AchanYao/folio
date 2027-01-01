@@ -241,8 +241,8 @@ describe("HTML sandbox decoding, bounded reading, and document builder", () => {
 
   it("ignores stale getComputedStyle when documentElement.dataset.theme differs and stays aligned with tokens.css", () => {
     const tokensCss = readFileSync(path.resolve("client/src/styles/tokens.css"), "utf8");
-    const lightBlock = tokensCss.match(/\[data-style="atelier"\]\[data-theme="light"\]\s*\{([^}]*)\}/)?.[1] ?? "";
-    const darkBlock = tokensCss.match(/\[data-style="atelier"\]\[data-theme="dark"\]\s*\{([^}]*)\}/)?.[1] ?? "";
+    const lightBlock = tokensCss.match(/\[data-style="classic"\]\[data-theme="light"\]\s*\{([^}]*)\}/)?.[1] ?? "";
+    const darkBlock = tokensCss.match(/\[data-style="classic"\]\[data-theme="dark"\]\s*\{([^}]*)\}/)?.[1] ?? "";
     const parseToken = (block: string, name: string) =>
       block.match(new RegExp(`${name}:\\s*([^;]+);`))?.[1]?.trim();
 

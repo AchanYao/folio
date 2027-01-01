@@ -2,7 +2,7 @@
 
 ## Selected Style
 
-Style: `atelier` (Atelier Paper) by default; Instrument (`instrument`), Forest Ink (`forest`), Monochrome (`mono`), and Classic Indigo (`classic`) are built-in alternatives.
+Style: `classic` (Classic Indigo) by default; Atelier Paper (`atelier`), Instrument (`instrument`), Forest Ink (`forest`), and Monochrome (`mono`) are built-in alternatives.
 
 Fit: SaaS apps, dashboards, admin tools, workflow products, CRM-like tools
 

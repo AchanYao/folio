@@ -23,7 +23,7 @@ export function transformAppearanceHtml(html: string, palette = readAppearancePa
     light: appearanceColor(palette, style, "light", "--canvas"),
     dark: appearanceColor(palette, style, "dark", "--canvas"),
   }]));
-  return html.replace('<meta name="theme-color" content="" />', `<meta name="theme-color" content="${themeColors.atelier!.light}" />`)
+  return html.replace('<meta name="theme-color" content="" />', `<meta name="theme-color" content="${themeColors[APPEARANCE_STYLES[0]]!.light}" />`)
     .replace("<!-- folio-appearance -->", `<script>(() => {
     const saved = (${readAppearance.toString()})(() => window.localStorage, ${JSON.stringify(APPEARANCE_KEYS)});
     const appearance = (${resolveAppearance.toString()})(saved, window.matchMedia?.(${JSON.stringify(SYSTEM_THEME_QUERY)})?.matches ?? false, new Date().getHours(), ${JSON.stringify(APPEARANCE_STYLES)});

@@ -72,20 +72,20 @@ function readToken(style: CSSStyleDeclaration, name: string, fallback: HslTriple
 
 /**
  * Derive xterm.js ITheme dynamically from `client/src/styles/tokens.css` CSS variables
- * across all five styles (`atelier`, `instrument`, `forest`, `mono`, `classic`) in light and dark modes.
+ * across all five styles (`classic`, `atelier`, `instrument`, `forest`, `mono`) in light and dark modes.
  */
 export function resolveTerminalTheme(root: Element = document.documentElement): ITheme {
   const style = window.getComputedStyle(root);
   const isDark = root.getAttribute("data-theme") === "dark";
 
-  const background = readToken(style, "--background", isDark ? { h: 34, s: 10, l: 13 } : { h: 0, s: 0, l: 100 });
-  const foreground = readToken(style, "--foreground", isDark ? { h: 38, s: 28, l: 92 } : { h: 30, s: 9, l: 9 });
-  const primary = readToken(style, "--primary", isDark ? { h: 15, s: 71, l: 61 } : { h: 12, s: 68, l: 42 });
-  const muted = readToken(style, "--muted", isDark ? { h: 36, s: 9, l: 10 } : { h: 40, s: 31, l: 93 });
-  const mutedFg = readToken(style, "--muted-foreground", isDark ? { h: 37, s: 11, l: 69 } : { h: 32, s: 9, l: 39 });
-  const destructive = readToken(style, "--destructive", isDark ? { h: 4, s: 75, l: 70 } : { h: 3, s: 58, l: 43 });
-  const success = readToken(style, "--success", isDark ? { h: 151, s: 42, l: 59 } : { h: 153, s: 51, l: 26 });
-  const warning = readToken(style, "--warning", isDark ? { h: 34, s: 75, l: 64 } : { h: 30, s: 80, l: 32 });
+  const background = readToken(style, "--background", isDark ? { h: 220, s: 4, l: 12 } : { h: 0, s: 0, l: 100 });
+  const foreground = readToken(style, "--foreground", isDark ? { h: 220, s: 5, l: 93 } : { h: 222, s: 18, l: 11 });
+  const primary = readToken(style, "--primary", isDark ? { h: 234, s: 62, l: 70 } : { h: 238, s: 73, l: 61 });
+  const muted = readToken(style, "--muted", isDark ? { h: 220, s: 4, l: 10 } : { h: 220, s: 14, l: 96 });
+  const mutedFg = readToken(style, "--muted-foreground", isDark ? { h: 218, s: 5, l: 61 } : { h: 220, s: 8, l: 43 });
+  const destructive = readToken(style, "--destructive", isDark ? { h: 3, s: 76, l: 70 } : { h: 0, s: 72, l: 42 });
+  const success = readToken(style, "--success", isDark ? { h: 152, s: 42, l: 60 } : { h: 152, s: 45, l: 28 });
+  const warning = readToken(style, "--warning", isDark ? { h: 36, s: 72, l: 65 } : { h: 32, s: 70, l: 32 });
 
   const blue = deriveHue(primary, 215, isDark);
   const magenta = deriveHue(primary, 295, isDark);
