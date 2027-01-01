@@ -83,13 +83,17 @@ export function useTaskRunControls({
   const [rewinding, setRewinding] = useState(false);
   const refreshSeqRef = useRef(0);
 
-  const connAgent = useMemo(() => {
-    if (!connectionId || !agentId) return null;
-    const conn = connections.find((c) => c.id === connectionId);
-    return conn?.agents.find((a) => a.id === agentId) ?? null;
-  }, [connections, connectionId, agentId]);
+  const conn = useMemo(
+    () => (connectionId ? connections.find((c) => c.id === connectionId) ?? null : null),
+    [connections, connectionId],
+  );
+  const connAgent = useMemo(
+    () => (agentId ? conn?.agents.find((a) => a.id === agentId) ?? null : null),
+    [conn, agentId],
+  );
 
   const liveAgent = fetchedAgent ?? connAgent;
+  const effectiveHostFeatures = hostFeatures ?? conn?.hostFeatures ?? null;
 
   const refreshLiveMeta = useCallback(() => {
     if (!connectionId || !agentId) return;
@@ -264,7 +268,7 @@ export function useTaskRunControls({
     active: isPaseoRun,
     connectionId,
     workspaceId: activeRun?.workspaceId ?? null,
-    hostFeatures,
+    hostFeatures: effectiveHostFeatures,
     isRunning,
     usage,
     modelConfig,

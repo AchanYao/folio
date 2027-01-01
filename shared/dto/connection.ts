@@ -2,6 +2,24 @@ import type { ExplainedError, FolioLanguage } from "./common.js";
 import type { ExecutionDriverCapabilities, ExecutionDriverType, WebhookDriverConfigViewDto } from "./execution-driver.js";
 import type { NormalizedPendingPermission } from "../permission-proxy.js";
 
+export type HostControlFeaturesDto = {
+  unarchiveAgent: boolean;
+  uploadedImageAttachments: boolean;
+  agentConfigApply: boolean;
+  providerSwitching: boolean;
+  nonAgentMessageQueue: boolean;
+  timelineRewindOperations: boolean;
+  providerSubagents: boolean;
+  workspaceArchiveWarnings: boolean;
+  workspaceArchiveUndo: boolean;
+  workspaceRecovery: boolean;
+  agentForkContext: boolean;
+  dictation: boolean;
+  dictationReason?: string | null;
+  realtimeVoice: boolean;
+  realtimeVoiceReason?: string | null;
+};
+
 export type ModelCandidate = {
   provider: string;
   modeId?: string | null;
@@ -303,5 +321,6 @@ export type ConnectionDto = {
   compatWarning: string | null;
   agents: AgentViewDto[];
   fleetSummary?: ConnectionFleetSummaryDto;
+  hostFeatures?: HostControlFeaturesDto;
   modelCatalog: ModelCatalogSnapshot | null;
 };

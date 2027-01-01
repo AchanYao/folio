@@ -17,6 +17,7 @@ import type { StageRunDto, TaskStageDto } from "@shared/dto/workflow";
 import type { CommentKind } from "@shared/vocab";
 import { AttachmentTray } from "@/features/workspace-controls/attachment-tray";
 import { DailyControlBar } from "@/features/workspace-controls/daily-control-bar";
+import { useComposerDictation } from "@/features/voice/use-voice-dictation";
 import { QueueTray } from "@/features/workspace-controls/queue-tray";
 import { RewindDialog } from "@/features/workspace-controls/rewind-dialog";
 import { SlashMentionPopover } from "@/features/workspace-controls/slash-mention-popover";
@@ -585,6 +586,10 @@ export function ActivityPanel({
     onChanged,
   });
   const taskTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const dictation = useComposerDictation({
+    enabled: Boolean(chatOnly && runControls.active && composerPortal && composerContainer && !readOnly), connectionId: runControls.connectionId, dictationSupported: runControls.hostFeatures?.dictation === true,
+    scopeKey: `${taskId}:${runControls.connectionId ?? ""}:${activeRun?.id ?? ""}`, textareaRef: taskTextareaRef, value: body, mentions, onApplyText: (nextBody, _, nextMentions) => { setBody(nextBody); setMentions(nextMentions); },
+  });
   const slashMention = useSlashMention({
     enabled: Boolean(chatOnly && runControls.active && !readOnly),
     connectionId: runControls.connectionId,
@@ -690,7 +695,7 @@ export function ActivityPanel({
           textareaRef={taskTextareaRef}
           onCaretChange={slashMention.onTextCaretChange}
           onExtraKeyDown={slashMention.handleKeyDown}
-          mobileSheet={composerPortal ? { activeChat: Boolean(unified && chatOnly), running: Boolean(chatOnly && runControls.active && runControls.isRunning), stopping: runControls.stopping, onStop: chatOnly && runControls.active && runControls.isRunning ? () => void runControls.stop() : undefined, hasAttachments: Boolean(chatOnly && runControls.active && (runControls.attachments.length > 0 || runControls.uploadingCount > 0)), hasQueueItems: Boolean(chatOnly && runControls.active && runControls.queueItems.length > 0), hasUnknownItems: unknownLocked, hasError: Boolean(error), hasPopoverOpen: Boolean(chatOnly && runControls.active && slashMention.trigger), onCollapseExtra: slashMention.closeTrigger } : undefined}
+          mobileSheet={composerPortal ? { activeChat: Boolean(unified && chatOnly), running: Boolean(chatOnly && runControls.active && runControls.isRunning), stopping: runControls.stopping, onStop: chatOnly && runControls.active && runControls.isRunning ? () => void runControls.stop() : undefined, hasAttachments: Boolean(chatOnly && runControls.active && (runControls.attachments.length > 0 || runControls.uploadingCount > 0)), hasQueueItems: Boolean(chatOnly && runControls.active && runControls.queueItems.length > 0), hasUnknownItems: unknownLocked, hasError: Boolean(error), hasPopoverOpen: Boolean(chatOnly && runControls.active && (slashMention.trigger || dictation.isOverlayOpen)), onCollapseExtra: () => { slashMention.closeTrigger(); dictation.cancel(); } } : undefined}
           controlBarSlot={chatOnly && runControls.active && composerPortal ? (
             <DailyControlBar
               connectionId={runControls.connectionId}
@@ -707,6 +712,7 @@ export function ActivityPanel({
               onTurnBehaviorChange={runControls.setTurnBehavior}
               onStop={() => void runControls.stop()}
               stopping={runControls.stopping}
+              dictation={dictation}
             />
           ) : undefined}
           pendingUploads={pendingUploads}
@@ -747,19 +753,12 @@ export function ActivityPanel({
     <fieldset ref={reading.rootRef} className="section activity-panel" disabled={op.pending} aria-busy={op.pending}
       data-read-only={readOnly ? "true" : undefined} data-docked={docked ? "true" : undefined}>
       {reading.findBar}
-      {runControls.active ? (
-        <SubagentsStrip subagents={runControls.subagents} onLoadTimeline={runControls.loadSubagentTimeline} />
-      ) : null}
+      {runControls.active ? <SubagentsStrip subagents={runControls.subagents} onLoadTimeline={runControls.loadSubagentTimeline} /> : null}
       {unified ? <SheetStageFolds controller={unified} resolveRun={resolveRun} activeRun={activeRun} activeStageKind={activeStageKind} entryActions={reading.entryActions} renderComment={(id, lateTarget) => {
         const row = rows.find((entry) => entry.commentId === id);
         return row ? renderCommentCard(row, true, lateTarget) : null;
       }} /> : null}
-      <ActivityOpenQueue
-        openEntries={openEntries}
-        queueOpen={queueOpen}
-        onOpenChange={setQueueOpen}
-        onLocate={locateTarget}
-      />
+      <ActivityOpenQueue openEntries={openEntries} queueOpen={queueOpen} onOpenChange={setQueueOpen} onLocate={locateTarget} />
       {error ? <p className="note bad">{display(error, language)}</p> : null}
       <div ref={feed} className="activity" role="log" aria-live="polite" aria-relevant="additions">
         {hiddenCount > 0 ? <button type="button" className="linkish inbox-earlier" onClick={loadEarlier}>{t("inboxLoadEarlier", hiddenCount)}</button> : null}

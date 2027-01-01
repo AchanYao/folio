@@ -19,6 +19,7 @@ import {
 } from "@/features/workspace-controls/api";
 import { AttachmentTray } from "@/features/workspace-controls/attachment-tray";
 import { DailyControlBar } from "@/features/workspace-controls/daily-control-bar";
+import { useComposerDictation } from "@/features/voice/use-voice-dictation";
 import { QueueTray } from "@/features/workspace-controls/queue-tray";
 import { RewindDialog, supportedRewindModes } from "@/features/workspace-controls/rewind-dialog";
 import { SlashMentionPopover } from "@/features/workspace-controls/slash-mention-popover";
@@ -123,9 +124,19 @@ export function WorkspaceSheetView({
   const managedOwner = agent?.managedTask ?? null;
   const isReadOnly = chat.archived || managedOwner !== null;
   const isRunning = agent?.status === "running" || agent?.status === "initializing";
-  const hostFeatures = chat.detail?.hostFeatures;
+  const hostFeatures = chat.detail?.hostFeatures ?? conn?.hostFeatures ?? null;
   const rewindModes = useMemo(() => supportedRewindModes(agent?.capabilities), [agent?.capabilities]);
   const unknownLocked = chat.unknownItems.length > 0;
+
+  const dictation = useComposerDictation({
+    enabled: !isReadOnly && Boolean(agent),
+    connectionId,
+    dictationSupported: hostFeatures?.dictation === true,
+    scopeKey: `ws:${connectionId}:${workspaceId}:${agent?.id ?? ""}`,
+    textareaRef,
+    value: draft,
+    onApplyText: useCallback((nextText: string) => { setDraft(nextText); }, []),
+  });
 
   const slashMention = useSlashMention({
     enabled: !isReadOnly && Boolean(agent),
@@ -314,7 +325,7 @@ export function WorkspaceSheetView({
       hasUnknownItems: unknownLocked,
       hasError: sendError !== null,
       hasTrayOpen: false,
-      hasPopoverOpen: slashMention.trigger !== null,
+      hasPopoverOpen: slashMention.trigger !== null || dictation.isOverlayOpen,
       hasStagedSwitch: chat.stagedProviderSwitch !== null,
       dragging,
     },
@@ -622,6 +633,7 @@ export function WorkspaceSheetView({
                     title={t("sheetComposerCollapse")}
                     onClick={() => {
                       slashMention.closeTrigger();
+                      dictation.cancel();
                       mobileComposer.collapse();
                     }}
                   >
@@ -670,6 +682,7 @@ export function WorkspaceSheetView({
               onTurnBehaviorChange={setTurnBehavior}
               onStop={triggerStopAgent}
               stopping={stopping}
+              dictation={dictation}
             />
           </form>
         )}

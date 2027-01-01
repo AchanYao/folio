@@ -12,14 +12,17 @@ import {
   listRecentWorkspacesAcrossHosts,
   presentWorkspaceEntry,
   queryHostDirectories,
+  redactHostControlFeatures,
   renameHostWorkspace,
   restoreHostWorkspace,
   undoHostWorkspaceArchive,
 } from "../../paseo/workspace-ops.js";
+import { resolveServerId } from "../../paseo/current-workspace.js";
+import { buildPaseoAgentUrl, buildPaseoWorkspaceUrl } from "../../paseo/web-url.js";
 import { requirePaseoConnection } from "./connection-guards.js";
 import { parseBooleanQuery, readStrictBody, requireHuman, type AppEnv, type FolioAppOptions } from "./context.js";
 
-type WorkspaceApiOptions = Pick<FolioAppOptions, "store" | "bridge" | "engine">;
+type WorkspaceApiOptions = Pick<FolioAppOptions, "store" | "bridge" | "engine" | "paseoWebBaseUrl">;
 
 function parsePositiveInt(raw: string | undefined, fallback: number, min: number, max: number, label: string): number {
   if (raw === undefined || raw.trim() === "") return fallback;
@@ -137,11 +140,13 @@ export function mountHumanWorkspacesApi(app: Hono<AppEnv>, opts: WorkspaceApiOpt
     } catch {
       /* Older hosts without archived directory filter fall back to cached active agents. */
     }
+    const serverId = resolveServerId(conn);
     const wsAgents: WorkspaceAgentItemDto[] = allAgents
       .filter((agent) => agent.workspaceId === workspaceId)
       .sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0))
       .map((agent) => ({
         ...agent,
+        paseoUrl: buildPaseoAgentUrl({ webBaseUrl: opts.paseoWebBaseUrl, serverId, agentId: agent.id }),
         managedTask: findManagedOwnerForAgent(opts.store, conn.id, conn.endpoint_generation, agent.id, agent.labels),
       }));
 
@@ -155,14 +160,17 @@ export function mountHumanWorkspacesApi(app: Hono<AppEnv>, opts: WorkspaceApiOpt
       wsAgents,
     );
     const index = buildConnectionManagedIndex(opts.store, conn.id, conn.endpoint_generation);
-    const workspace = presentWorkspaceEntry({
-      entry,
-      connectionId: conn.id,
-      connectionName: conn.name,
-      agents: wsAgents,
-      managedTasks: mergeManagedTasks(index, workspaceId, rootPath),
-      redact: session.redact,
-    });
+    const workspace = {
+      ...presentWorkspaceEntry({
+        entry,
+        connectionId: conn.id,
+        connectionName: conn.name,
+        agents: wsAgents,
+        managedTasks: mergeManagedTasks(index, workspaceId, rootPath),
+        redact: session.redact,
+      }),
+      paseoUrl: buildPaseoWorkspaceUrl({ webBaseUrl: opts.paseoWebBaseUrl, serverId, workspaceId: entry.id }),
+    };
     const payload: WorkspaceDetailResponseDto = {
       connectionId: conn.id,
       connectionName: conn.name,
@@ -170,7 +178,7 @@ export function mountHumanWorkspacesApi(app: Hono<AppEnv>, opts: WorkspaceApiOpt
       workspace,
       agents: wsAgents,
       managedTaskOwner,
-      hostFeatures: session.access.getServerInfoFeatures(),
+      hostFeatures: redactHostControlFeatures(session.access.getServerInfoFeatures(), session.redact),
     };
     return c.json(payload, 200);
   });

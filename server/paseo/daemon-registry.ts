@@ -44,6 +44,12 @@ export type DaemonFileWriteResult = FileWriteResult;
 export type DaemonCheckoutStatusPayload = CheckoutStatusResponse["payload"];
 export type DaemonCheckoutDiffPayload = Omit<CheckoutDiffUpdate["payload"], "subscriptionId">;
 
+export type DaemonConnectionStatus = { status: string };
+
+export type DaemonDictationEvent =
+  | { type: "dictation_stream_ack"; payload: { dictationId: string; ackSeq: number } }
+  | { type: "dictation_stream_error"; payload: { dictationId: string; error: string; retryable: boolean } };
+
 export type DaemonControlAccess = {
   getServerInfoFeatures(): HostControlFeaturesDto;
   fetchWorkspaces(options?: {
@@ -166,6 +172,12 @@ export type DaemonControlAccess = {
     baseRef?: string;
     ignoreWhitespace?: boolean;
   }, requestId?: string): Promise<DaemonCheckoutDiffPayload>;
+  subscribeConnectionStatus?: (listener: (status: DaemonConnectionStatus) => void) => () => void;
+  subscribeDictationEvents?: (handler: (event: DaemonDictationEvent) => void) => () => void;
+  startDictationStream?: (dictationId: string, format: string) => Promise<void>;
+  sendDictationStreamChunk?: (dictationId: string, seq: number, audio: string, format: string) => void;
+  finishDictationStream?: (dictationId: string, finalSeq: number) => Promise<{ dictationId: string; text: string }>;
+  cancelDictationStream?: (dictationId: string) => void;
 };
 
 const registry = new WeakMap<object, DaemonControlAccess>();
@@ -190,4 +202,8 @@ export const EMPTY_HOST_CONTROL_FEATURES: HostControlFeaturesDto = {
   workspaceArchiveUndo: false,
   workspaceRecovery: false,
   agentForkContext: false,
+  dictation: false,
+  dictationReason: null,
+  realtimeVoice: false,
+  realtimeVoiceReason: null,
 };

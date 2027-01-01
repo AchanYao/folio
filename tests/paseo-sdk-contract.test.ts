@@ -9,6 +9,10 @@ import {
   ArchiveWorkspaceRequestSchema,
   CreateAgentRequestMessageSchema,
   CreationSubscribeRequestSchema,
+  DictationStreamCancelMessageSchema,
+  DictationStreamChunkMessageSchema,
+  DictationStreamFinishMessageSchema,
+  DictationStreamStartMessageSchema,
   FetchAgentsRequestMessageSchema,
   FetchAgentTimelineRequestMessageSchema,
   AgentProviderSwitchRequestSchema,
@@ -980,6 +984,12 @@ describe("locked Paseo SDK wire contract", () => {
         "listProviderSubagents",
         "fetchProviderSubagentTimeline",
         "fetchAgentTimeline",
+        "subscribeConnectionStatus",
+        "subscribeDictationEvents",
+        "startDictationStream",
+        "sendDictationStreamChunk",
+        "finishDictationStream",
+        "cancelDictationStream",
       ];
       for (const method of expectedMethods) {
         expect(typeof access?.[method], `DaemonControlAccess.${method}`).toBe("function");
@@ -989,13 +999,136 @@ describe("locked Paseo SDK wire contract", () => {
       expect(features).toMatchObject({
         agentConfigApply: true,
         providerSwitching: false,
+        dictation: false,
+        realtimeVoice: false,
       });
     } finally {
       await session.close();
       await daemon.close();
     }
   });
+
+  it("decodes capabilities.voice and exchanges dictation_stream_* frames on the 0.22.4 wire protocol", async () => {
+    const voiceHost = await dictationHost({
+      dictation: { enabled: true, reason: "Ready" },
+      voice: { enabled: true, reason: "Realtime enabled" },
+    });
+    const session = open(voiceHost.url);
+    try {
+      await session.connect();
+      const access = getDaemonAccess(session)!;
+      expect(access.getServerInfoFeatures()).toMatchObject({
+        dictation: true,
+        dictationReason: "Ready",
+        realtimeVoice: true,
+        realtimeVoiceReason: "Realtime enabled",
+      });
+
+      const acks: number[] = [];
+      const unsub = access.subscribeDictationEvents!((ev) => {
+        if (ev.type === "dictation_stream_ack") acks.push(ev.payload.ackSeq);
+      });
+      await access.startDictationStream!("dct_wire_1", "audio/pcm;rate=16000;bits=16");
+      const startFrame = DictationStreamStartMessageSchema.parse(message(voiceHost.inbound, "dictation_stream_start"));
+      expect(startFrame).toMatchObject({ dictationId: "dct_wire_1", format: "audio/pcm;rate=16000;bits=16" });
+
+      const sampleAudio = Buffer.from([1, 0, 2, 0]).toString("base64");
+      access.sendDictationStreamChunk!("dct_wire_1", 0, sampleAudio, "audio/pcm;rate=16000;bits=16");
+      await new Promise((r) => setTimeout(r, 40));
+      const chunkFrame = DictationStreamChunkMessageSchema.parse(message(voiceHost.inbound, "dictation_stream_chunk"));
+      expect(chunkFrame).toMatchObject({ dictationId: "dct_wire_1", seq: 0, audio: sampleAudio, format: "audio/pcm;rate=16000;bits=16" });
+      expect(acks).toContain(0);
+
+      const finished = await access.finishDictationStream!("dct_wire_1", 0);
+      expect(finished).toMatchObject({ dictationId: "dct_wire_1", text: "wire transcript ok" });
+      const finishFrame = DictationStreamFinishMessageSchema.parse(message(voiceHost.inbound, "dictation_stream_finish"));
+      expect(finishFrame).toMatchObject({ dictationId: "dct_wire_1", finalSeq: 0 });
+
+      access.cancelDictationStream!("dct_wire_cancel");
+      await new Promise((r) => setTimeout(r, 30));
+      const cancelFrame = DictationStreamCancelMessageSchema.parse(message(voiceHost.inbound, "dictation_stream_cancel"));
+      expect(cancelFrame).toMatchObject({ dictationId: "dct_wire_cancel" });
+      unsub();
+    } finally {
+      await session.close();
+      await voiceHost.close();
+    }
+  });
 });
+
+async function dictationHost(voice: {
+  dictation: { enabled: boolean; reason: string };
+  voice: { enabled: boolean; reason: string };
+}): Promise<Host> {
+  const inbound: Array<Record<string, unknown>> = [];
+  const http = createServer();
+  const sockets = new WebSocketServer({ server: http });
+  sockets.on("connection", (socket) => {
+    socket.on("message", (data) => {
+      const parsed: unknown = JSON.parse(String(data));
+      if (!parsed || typeof parsed !== "object") return;
+      const envelope = parsed as Record<string, unknown>;
+      if (envelope.type === "hello") {
+        socket.send(JSON.stringify({
+          type: "session",
+          message: {
+            type: "status",
+            payload: {
+              status: "server_info",
+              protocolVersion: 1,
+              serverId: "srv_voice_contract",
+              features: { agentConfigApply: true },
+              capabilities: { voice },
+            },
+          },
+        }));
+        return;
+      }
+      if (envelope.type !== "session" || !envelope.message || typeof envelope.message !== "object") return;
+      const inner = envelope.message as Record<string, unknown>;
+      inbound.push(inner);
+      if (inner.type === "dictation_stream_start") {
+        setTimeout(() => socket.send(JSON.stringify({
+          type: "session",
+          message: { type: "dictation_stream_ack", payload: { dictationId: inner.dictationId, ackSeq: -1 } },
+        })), 10);
+        return;
+      }
+      if (inner.type === "dictation_stream_chunk") {
+        setTimeout(() => socket.send(JSON.stringify({
+          type: "session",
+          message: { type: "dictation_stream_ack", payload: { dictationId: inner.dictationId, ackSeq: inner.seq } },
+        })), 10);
+        return;
+      }
+      if (inner.type === "dictation_stream_finish") {
+        setTimeout(() => {
+          socket.send(JSON.stringify({
+            type: "session",
+            message: { type: "dictation_stream_finish_accepted", payload: { dictationId: inner.dictationId, timeoutMs: 5000 } },
+          }));
+          socket.send(JSON.stringify({
+            type: "session",
+            message: { type: "dictation_stream_final", payload: { dictationId: inner.dictationId, text: "wire transcript ok" } },
+          }));
+        }, 10);
+      }
+    });
+  });
+  await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
+  const address = http.address();
+  if (!address || typeof address === "string") throw new Error("missing port");
+  return {
+    url: `ws://127.0.0.1:${address.port}/ws`,
+    inbound,
+    close: async () => {
+      for (const client of sockets.clients) client.terminate();
+      sockets.close();
+      http.close();
+      await once(http, "close");
+    },
+  };
+}
 
 function open(url: string): DeskSession {
   const session = openLiveSession({ url, clientId: "folio-contract", connectTimeoutMs: 3000, reconnect: false });

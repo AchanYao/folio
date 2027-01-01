@@ -130,7 +130,7 @@ export async function listHostWorkspaces(input: {
       redact: session.redact,
     }),
   );
-  return { workspaces, hostFeatures: session.access.getServerInfoFeatures() };
+  return { workspaces, hostFeatures: redactHostControlFeatures(session.access.getServerInfoFeatures(), session.redact) };
 }
 
 export async function listRecentWorkspacesAcrossHosts(input: {
@@ -634,6 +634,17 @@ export function parseProviderAndModel(
   return { provider: raw };
 }
 
+export function redactHostControlFeatures(
+  features: HostControlFeaturesDto,
+  redact: (value: string) => string,
+): HostControlFeaturesDto {
+  return {
+    ...features,
+    dictationReason: features.dictationReason ? redact(features.dictationReason) : null,
+    realtimeVoiceReason: features.realtimeVoiceReason ? redact(features.realtimeVoiceReason) : null,
+  };
+}
+
 export function readHostControlFeatures(
   bridge: PaseoBridge,
   connectionId: string,
@@ -642,5 +653,7 @@ export function readHostControlFeatures(
   const captured = bridge.captureChatSession(connectionId, endpointGeneration);
   if (!captured || !captured.isValid()) return EMPTY_HOST_CONTROL_FEATURES;
   const access = getDaemonAccess(captured.session);
-  return access ? access.getServerInfoFeatures() : EMPTY_HOST_CONTROL_FEATURES;
+  if (!access) return EMPTY_HOST_CONTROL_FEATURES;
+  const redact = (value: string) => redactSensitiveText(value, bridge.knownSecrets());
+  return redactHostControlFeatures(access.getServerInfoFeatures(), redact);
 }

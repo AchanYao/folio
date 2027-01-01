@@ -10,6 +10,7 @@ import { mountHumanAuthApi } from "./api/human/auth.js";
 import { mountHumanCommentsApi } from "./api/human/comments.js";
 import { mountHumanConnectionsApi } from "./api/human/connections.js";
 import type { AppEnv, FolioAppOptions } from "./api/human/context.js";
+import { mountHumanDictationApi } from "./api/human/dictation.js";
 import { mountHumanEventApi } from "./api/human/events.js";
 import { mountHumanInsightsApi } from "./api/human/insights.js";
 import { mountHumanOutboundWebhooksApi } from "./api/human/outbound-webhooks.js";
@@ -35,6 +36,7 @@ import { mountHumanWorkspacesApi } from "./api/human/workspaces.js";
 import { reconcileDispatchAfterPermission } from "./domain/dispatch.js";
 import { ExternalHttpError, HttpError, httpError } from "./errors.js";
 import { AGENT_LANGUAGE, browserLanguage, errorBody, LEGACY_LANGUAGE, requestLanguage } from "./i18n.js";
+import { DictationManager } from "./paseo/dictation.js";
 import { HumanPermissionProxy } from "./paseo/permission-proxy.js";
 import { ownerHashKey } from "./site-passphrase.js";
 import { isAcceptedRequestHost } from "./url.js";
@@ -151,9 +153,14 @@ export function createApp(opts: FolioAppOptions): Hono<AppEnv> {
     },
   });
 
+  const dictation = opts.dictation ?? new DictationManager({ bridge: opts.bridge, ...opts.dictationOptions });
+
   mountHumanAuthApi(app, {
     ...opts,
-    onSessionDeleted: (sessionId) => permissionProxy.invalidateSession(sessionId),
+    onSessionDeleted: (sessionId) => {
+      permissionProxy.invalidateSession(sessionId);
+      dictation.cancelSession(sessionId);
+    },
   });
   mountHumanSettingsApi(app, opts);
   mountHumanProjectsApi(app, opts);
@@ -172,8 +179,12 @@ export function createApp(opts: FolioAppOptions): Hono<AppEnv> {
   mountHumanAttachmentsApi(app, opts);
   mountHumanConnectionsApi(app, {
     ...opts,
-    onConnectionInvalidated: (connectionId) => permissionProxy.invalidateConnection(connectionId),
+    onConnectionInvalidated: (connectionId) => {
+      permissionProxy.invalidateConnection(connectionId);
+      dictation.abortConnection(connectionId);
+    },
   });
+  mountHumanDictationApi(app, opts, dictation);
   mountHumanWorkspacesApi(app, opts);
   mountHumanWorkspaceToolsApi(app, opts);
   mountHumanAgentControlsApi(app, opts);

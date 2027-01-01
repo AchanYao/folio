@@ -4,6 +4,7 @@ import { agentErrors } from "../shared/errors/agent.js";
 import { authErrors } from "../shared/errors/auth.js";
 import { commonErrors } from "../shared/errors/common.js";
 import { connectionErrors } from "../shared/errors/connection.js";
+import { dictationErrors } from "../shared/errors/dictation.js";
 import { eventErrors } from "../shared/errors/event.js";
 import { hostErrors } from "../shared/errors/host.js";
 import { httpErrors } from "../shared/errors/http.js";
@@ -33,6 +34,7 @@ const shards: Record<string, Record<string, ErrorEntry>> = {
   schedule: scheduleErrors,
   event: eventErrors,
   connection: connectionErrors,
+  dictation: dictationErrors,
   project: projectErrors,
   promptTemplate: promptTemplateErrors,
   resource: resourceErrors,

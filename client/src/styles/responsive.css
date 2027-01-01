@@ -406,14 +406,20 @@
   .html-preview-toolbar .seg,
   .html-preview-width { display: none; }
   .html-preview-mobile-fit { display: inline; }
-  .ws-attach-text, .ws-model-full, .ws-ctx-full { display: none; }
+  .ws-attach-text, .ws-model-full, .ws-ctx-full, .ws-model-slider-ico, .ws-dict-hint, .ws-dict-btn-label, .ws-dict-meter-extra { display: none; }
   .ws-model-short, .ws-ctx-short { display: inline; }
+  .ws-ctx-inline-slot { display: none; }
+  .ws-model-ctx-dot { display: inline-block; }
+  .ws-pop-ctx-block { display: grid; }
   .ws-daily-bar { gap: 4px; }
   .ws-daily-left, .ws-daily-right { gap: 4px; }
   .ws-daily-left > .ws-ctrl-anchor:has(.ws-model-capsule),
-  .ws-daily-left > .ws-model-readonly { flex: 1 1 0; min-width: 0; max-width: 100%; }
-  .ws-model-capsule { width: 100%; max-width: 100%; padding: 0 6px; overflow: hidden; }
+  .ws-daily-left > .ws-model-readonly { flex: 1 1 0; min-width: 0; max-width: 100%; position: static; }
+  .ws-model-popover { left: 0; right: 0; width: auto; min-width: 0; max-width: 100%; }
+  .ws-model-capsule { width: 100%; max-width: 100%; padding: 0 7px; justify-content: space-between; overflow: hidden; }
   .ws-ctx-pill { padding: 0 6px; flex: 0 0 auto; }
+  .ws-dictation-bar { min-height: 46px; padding: 2px; }
+  .ws-dict-center { gap: 6px; padding: 0 4px; }
   .ws-split-main { padding-inline: 8px; }
   .entry-dir-chip { max-width: 100%; flex: 1 1 140px; }
   .entry-dir-input { min-width: 0; max-width: none; width: 100%; }
@@ -422,8 +428,12 @@
   .ws-attach-btn,
   .ws-model-capsule,
   .ws-ctx-pill,
+  .ws-mic-btn,
   .ws-stop-btn,
   .ws-split-caret,
+  .ws-dict-cancel,
+  .ws-dict-confirm,
+  .ws-dict-retry,
   .ws-pill-select,
   .ws-more-btn,
   .ws-header-right > .ui-button,
@@ -440,12 +450,16 @@
   .entry-branch-select { min-height: 44px; }
   .ws-attach-btn,
   .ws-ctx-pill,
+  .ws-mic-btn,
+  .ws-dict-cancel,
+  .ws-dict-confirm,
   .ws-daily-right .ws-stop-btn,
   .ws-more-btn,
   .ws-header-right > .ui-button,
   .ws-icon-close,
   .ws-att-remove,
   .ws-split-send .ws-split-caret { min-width: 44px; width: auto; justify-content: center; }
+  .ws-dict-retry { padding: 0 12px; }
   .ws-split-main { min-height: 44px; }
   .fc-card-open-btn,
   .fc-card-pin-btn,

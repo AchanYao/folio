@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { ChevronDown, MoreHorizontal, Plus } from "lucide-react";
+import { AudioLines, ChevronDown, ExternalLink, MoreHorizontal, Plus } from "lucide-react";
 import type { ConnectionDto, ModelCatalogProvider } from "@shared/dto/connection";
 import type { HostControlFeaturesDto, ManagedTaskSummaryDto, WorkspaceAgentItemDto, WorkspaceSummaryDto } from "@shared/dto/workspace-controls";
 import { Badge } from "@/components/ui/badge";
@@ -37,7 +37,7 @@ export function WorkspaceHeader({
   mode: "free" | "task";
   connectionId: string;
   connectionName: string;
-  workspace: { id: string; name: string; title: string | null; branch: string | null; archivedAt?: string | null };
+  workspace: { id: string; name: string; title: string | null; branch: string | null; archivedAt?: string | null; paseoUrl?: string | null };
   agents: WorkspaceAgentItemDto[];
   activeAgentId: string | null;
   managedTaskOwner: ManagedTaskSummaryDto | null;
@@ -103,6 +103,8 @@ export function WorkspaceHeader({
   const activeAgent = agents.find((a) => a.id === activeAgentId) ?? agents[0] ?? null;
   const archiveBlockedByTask = mode === "task" || managedTaskOwner !== null;
   const wsDisplayName = workspace.title || workspace.name;
+  const showRealtimeVoiceEntry = mode === "free" && hostFeatures.realtimeVoice === true;
+  const realtimeVoiceUrl = activeAgent?.paseoUrl ?? workspace.paseoUrl ?? null;
 
   async function undoArchive() {
     setOpenMenu(null);
@@ -269,6 +271,36 @@ export function WorkspaceHeader({
                   <button type="button" role="menuitem" className="ws-menu-item" onClick={() => void restoreWs()}>
                     <strong>{t("wsRestoreAction")}</strong>
                   </button>
+                ) : null}
+                {showRealtimeVoiceEntry ? (
+                  <>
+                    <div className="ws-menu-divider" role="separator" />
+                    {realtimeVoiceUrl ? (
+                      <a
+                        role="menuitem"
+                        className="ws-menu-item ws-realtime-voice-item"
+                        href={realtimeVoiceUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => setOpenMenu(null)}
+                      >
+                        <span className="ws-menu-row-head">
+                          <AudioLines size={14} aria-hidden="true" />
+                          <strong>{t("voiceRealtimeOpenInPaseo")}</strong>
+                          <ExternalLink size={12} className="ws-ext-icon" aria-hidden="true" />
+                        </span>
+                        <span className="meta">{t("voiceRealtimeDesc")}</span>
+                      </a>
+                    ) : (
+                      <div role="menuitem" aria-disabled="true" className="ws-menu-item ws-realtime-voice-item">
+                        <span className="ws-menu-row-head">
+                          <AudioLines size={14} aria-hidden="true" />
+                          <strong>{t("voiceRealtimeOnlyPaseo")}</strong>
+                        </span>
+                        <span className="meta">{t("voiceRealtimeNoUrlDesc")}</span>
+                      </div>
+                    )}
+                  </>
                 ) : null}
               </div>
             ) : null}

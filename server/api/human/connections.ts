@@ -13,6 +13,7 @@ import { explainedToHttpError, readExplained } from "../../paseo/explain.js";
 import { resolveServerId } from "../../paseo/current-workspace.js";
 import { buildRelayPairingLink, relayPlace, resolveConnectionTarget, type ResolvedConnection } from "../../paseo/target.js";
 import { buildPaseoAgentUrl } from "../../paseo/web-url.js";
+import { readHostControlFeatures } from "../../paseo/workspace-ops.js";
 import type { FolioStore } from "../../store/index.js";
 import { reconcileInboxNotificationTasks } from "../../domain/inbox-reconcile.js";
 import { handleConnectionDeletedInTx } from "../../domain/resource-pools/settings.js";
@@ -49,6 +50,7 @@ function presentConnection(opts: { bridge: PaseoBridge; store: FolioStore; paseo
     capabilities: capabilitiesForDriver("paseo"),
     agents: withStageBindings(opts.store, opts.paseoWebBaseUrl, id, connection.agents),
     fleetSummary: buildConnectionFleetSummary(connection.agents),
+    ...(row ? { hostFeatures: readHostControlFeatures(opts.bridge, row.id, row.endpoint_generation) } : {}),
     modelCatalog: opts.store.connections.getModelCatalog(id),
   };
 }
@@ -156,6 +158,7 @@ function listConnectionViews(
       capabilities: capabilitiesForDriver("paseo"),
       agents,
       fleetSummary,
+      hostFeatures: readHostControlFeatures(opts.bridge, row.id, row.endpoint_generation),
       modelCatalog: options.includeModelCatalog ? opts.store.connections.getModelCatalog(connection.id) : null,
     }];
   });

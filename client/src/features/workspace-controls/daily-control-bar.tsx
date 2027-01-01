@@ -3,6 +3,8 @@ import { ChevronDown, Paperclip, Square } from "lucide-react";
 import type { AgentUsageDto, ModelCatalogProvider, PaseoAgentProfileSummary } from "@shared/dto/connection";
 import type { ProviderSwitchInputDto } from "@shared/dto/workspace-controls";
 import { Button } from "@/components/ui/button";
+import { DictationMicButton, DictationOverlayBar } from "@/features/voice/dictation-controls";
+import type { DictationController } from "@/features/voice/use-voice-dictation";
 import { useTranslator } from "@/lib/language";
 import { CtxIndicator } from "./ctx-indicator";
 import { ModelConfigPopover, type ModelConfigState } from "./model-config-popover";
@@ -31,6 +33,7 @@ export function DailyControlBar({
   onSubmitClick,
   submitLabel,
   extraLeft,
+  dictation,
 }: {
   connectionId: string | null;
   running?: boolean;
@@ -55,6 +58,7 @@ export function DailyControlBar({
   onSubmitClick?: () => void;
   submitLabel?: string;
   extraLeft?: ReactNode;
+  dictation?: DictationController | null;
 }) {
   const t = useTranslator();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -85,6 +89,14 @@ export function DailyControlBar({
       window.removeEventListener("keydown", onKey);
     };
   }, [modeMenuOpen]);
+
+  if (dictation?.isOverlayOpen) {
+    return (
+      <div className="ws-daily-bar" role="toolbar" aria-label={t("ctrlModelConfigTitle")}>
+        <DictationOverlayBar controller={dictation} />
+      </div>
+    );
+  }
 
   return (
     <div className="ws-daily-bar" role="toolbar" aria-label={t("ctrlModelConfigTitle")}>
@@ -125,14 +137,18 @@ export function DailyControlBar({
           profiles={profiles}
           providerSwitchingSupported={providerSwitchingSupported}
           stagedProviderSwitch={stagedProviderSwitch}
+          usage={usage}
           onApplyInPlace={onApplyConfig}
           onStageProviderSwitch={onStageProviderSwitch}
         />
-        <CtxIndicator usage={usage} />
+        <div className="ws-ctx-inline-slot">
+          <CtxIndicator usage={usage} />
+        </div>
         {extraLeft}
       </div>
 
       <div className="ws-daily-right">
+        {dictation ? <DictationMicButton controller={dictation} disabled={disabled} /> : null}
         {running ? (
           <>
             {onStop ? (

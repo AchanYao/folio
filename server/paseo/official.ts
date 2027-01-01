@@ -854,7 +854,9 @@ function modelIdOf(provider: string): string | null {
 function createOfficialDaemonAccess(daemon: DaemonClient): DaemonControlAccess {
   return {
     getServerInfoFeatures: () => {
-      const f = daemon.getLastServerInfoMessage()?.features;
+      const info = daemon.getLastServerInfoMessage();
+      const f = info?.features;
+      const v = info?.capabilities?.voice;
       return {
         unarchiveAgent: f?.unarchiveAgent === true,
         uploadedImageAttachments: f?.uploadedImageAttachments === true,
@@ -867,6 +869,10 @@ function createOfficialDaemonAccess(daemon: DaemonClient): DaemonControlAccess {
         workspaceArchiveUndo: f?.workspaceArchiveUndo === true,
         workspaceRecovery: f?.workspaceRecovery === true,
         agentForkContext: f?.agentForkContext === true,
+        dictation: v?.dictation?.enabled === true,
+        dictationReason: v?.dictation?.reason?.trim() || null,
+        realtimeVoice: v?.voice?.enabled === true,
+        realtimeVoiceReason: v?.voice?.reason?.trim() || null,
       };
     },
     fetchWorkspaces: (options) => daemon.fetchWorkspaces(options),
@@ -915,6 +921,19 @@ function createOfficialDaemonAccess(daemon: DaemonClient): DaemonControlAccess {
     writeFile: (input) => daemon.writeFile(input),
     getCheckoutStatus: (cwd, options) => daemon.getCheckoutStatus(cwd, options),
     getCheckoutDiff: (cwd, compare, requestId) => daemon.getCheckoutDiff(cwd, compare, requestId),
+    subscribeConnectionStatus: (listener) => daemon.subscribeConnectionStatus(listener),
+    subscribeDictationEvents: (handler) => daemon.subscribeRawMessages((msg) => {
+      if (msg.type === "dictation_stream_ack" || msg.type === "dictation_stream_error") handler(msg);
+    }),
+    startDictationStream: (dictationId, format) => daemon.startDictationStream(dictationId, format),
+    sendDictationStreamChunk: (dictationId, seq, audio, format) => {
+      if (daemon.getConnectionState().status !== "connected") throw Object.assign(new Error("disconnected"), { code: "not_live" });
+      daemon.sendDictationStreamChunk(dictationId, seq, audio, format);
+    },
+    finishDictationStream: (dictationId, finalSeq) => daemon.finishDictationStream(dictationId, finalSeq),
+    cancelDictationStream: (dictationId) => {
+      if (daemon.getConnectionState().status === "connected") daemon.cancelDictationStream(dictationId);
+    },
   } satisfies DaemonControlAccess;
 }
 

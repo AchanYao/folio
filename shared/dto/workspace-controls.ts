@@ -1,18 +1,31 @@
-import type { NormalizedAgent } from "./connection.js";
+import type { HostControlFeaturesDto, NormalizedAgent } from "./connection.js";
 import type { ChatBinding, ChatDelivery, ChatPage } from "./stage-chat.js";
 
-export type HostControlFeaturesDto = {
-  unarchiveAgent: boolean;
-  uploadedImageAttachments: boolean;
-  agentConfigApply: boolean;
-  providerSwitching: boolean;
-  nonAgentMessageQueue: boolean;
-  timelineRewindOperations: boolean;
-  providerSubagents: boolean;
-  workspaceArchiveWarnings: boolean;
-  workspaceArchiveUndo: boolean;
-  workspaceRecovery: boolean;
-  agentForkContext: boolean;
+export type { HostControlFeaturesDto };
+
+export const DICTATION_AUDIO_FORMAT = "audio/pcm;rate=16000;bits=16";
+
+export type DictationStartResponseDto = {
+  dictationId: string;
+  format: string;
+  maxDurationMs: number;
+  idleTimeoutMs: number;
+  chunkMaxBytes: number;
+};
+
+export type DictationChunkResponseDto = {
+  ok: true;
+  seq: number;
+  ackSeq: number;
+};
+
+export type DictationFinishResponseDto = {
+  dictationId: string;
+  text: string;
+};
+
+export type DictationCancelResponseDto = {
+  ok: true;
 };
 
 export type ManagedTaskSummaryDto = {
@@ -46,10 +59,12 @@ export type WorkspaceSummaryDto = {
   agentCount: number;
   runningCount: number;
   managedTasks: ManagedTaskSummaryDto[];
+  paseoUrl?: string | null;
 };
 
 export type WorkspaceAgentItemDto = NormalizedAgent & {
   managedTask: ManagedTaskSummaryDto | null;
+  paseoUrl?: string | null;
 };
 
 export type WorkspaceListResponseDto = {

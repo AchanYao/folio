@@ -27,6 +27,8 @@ function fullFeatures(patch: Partial<HostControlFeaturesDto> = {}): HostControlF
     workspaceArchiveUndo: true,
     workspaceRecovery: true,
     agentForkContext: true,
+    dictation: true,
+    realtimeVoice: true,
     ...patch,
   };
 }

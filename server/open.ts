@@ -19,6 +19,7 @@ import { paseoStreamAdapter } from "./drivers/paseo-stream-adapter.js";
 import { paseoWorkspaceFilesAdapter } from "./drivers/paseo-workspace-files.js";
 import { webhookDriver } from "./drivers/webhook-driver.js";
 import { PaseoBridge } from "./paseo/bridge.js";
+import { DictationManager, type DictationManagerOptions } from "./paseo/dictation.js";
 import type { DeskSession, OpenConfig } from "./paseo/official.js";
 import { openLiveSession } from "./paseo/official.js";
 import { WorkflowEngine } from "./domain/workflow/engine.js";
@@ -85,6 +86,7 @@ export function openFolio(
     sessionWatchRetryDelaysMs?: readonly number[];
     timeoutDiagnosticTimeoutMs?: number;
     permissionVerifyDelaysMs?: readonly number[];
+    dictationOptions?: Omit<DictationManagerOptions, "bridge">;
   },
 ): OpenedFolio {
   const config = loadOpenConfig(env);
@@ -213,6 +215,7 @@ export function openFolio(
   });
   const sdkVersion = readInstalledSdkVersion();
   const appVersion = readAppVersion();
+  const dictation = new DictationManager({ bridge, ...extras?.dictationOptions });
   const options: FolioAppOptions = {
     store,
     bridge,
@@ -236,6 +239,7 @@ export function openFolio(
     onPaseoWorkspaceLabelsSaved: () => workspaceLabelSync.reconcileAll(),
     timeoutDiagnosticTimeoutMs: extras?.timeoutDiagnosticTimeoutMs,
     permissionVerifyDelaysMs: extras?.permissionVerifyDelaysMs,
+    dictation,
   };
   const app = createApp(options);
   store.collaboration.settleInterruptedCommentNotifications();
@@ -271,6 +275,7 @@ export function openFolio(
       await engine.close();
       await workspaceTitleSync.close();
       await workspaceLabelSync.close();
+      dictation.close();
       stopPendingAttachmentDeleteDrain(storage);
       await bridge.shutdown();
       stopWebhookCollection();

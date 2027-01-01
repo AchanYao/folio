@@ -12,6 +12,7 @@ import { readJsonObject } from "../../http-body.js";
 import { humanName } from "../../human-name.js";
 import type { RequestLanguage } from "../../i18n.js";
 import type { PaseoBridge } from "../../paseo/bridge.js";
+import type { DictationManager, DictationManagerOptions } from "../../paseo/dictation.js";
 import type { ConnectionSecrets } from "../../secrets.js";
 import type { AttachmentStorage } from "../../storage/attachments.js";
 import type { FolioStore } from "../../store/index.js";
@@ -44,6 +45,8 @@ export type FolioAppOptions = {
   onPaseoWorkspaceLabelsSaved?: () => void;
   timeoutDiagnosticTimeoutMs?: number;
   permissionVerifyDelaysMs?: readonly number[];
+  dictation?: DictationManager;
+  dictationOptions?: Omit<DictationManagerOptions, "bridge">;
 };
 
 export type Human = { kind: "human"; name: string };
@@ -52,12 +55,17 @@ export type StrictHumanSession = Human & { sessionId: string };
 export type AppEnv = { Variables: { folioActor: FolioActor; allowedHosts: Record<string, true>; requestLanguage: RequestLanguage } };
 
 export function requireHuman<E extends { Variables: object }>(c: Context<E>, store: FolioStore, forceWriteChecks = false): Human {
+  const human = requireHumanSession(c, store, forceWriteChecks);
+  return { kind: human.kind, name: human.name };
+}
+
+export function requireHumanSession<E extends { Variables: object }>(c: Context<E>, store: FolioStore, forceWriteChecks = false): StrictHumanSession {
   const session = requireSession(c, store);
   if (forceWriteChecks || (c.req.method !== "GET" && c.req.method !== "HEAD")) {
     assertOrigin(c);
     assertCsrf(c, session.csrf);
   }
-  return { kind: "human", name: humanName(store) };
+  return { kind: "human", name: humanName(store), sessionId: session.id };
 }
 
 /**

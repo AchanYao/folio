@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ChevronDown, SlidersHorizontal, X } from "lucide-react";
-import type { ModelCatalogProvider, PaseoAgentProfileSummary } from "@shared/dto/connection";
+import type { AgentUsageDto, ModelCatalogProvider, PaseoAgentProfileSummary } from "@shared/dto/connection";
 import type { ProviderSwitchInputDto } from "@shared/dto/workspace-controls";
 import { Button } from "@/components/ui/button";
 import { notify } from "@/components/ui/feedback";
@@ -9,6 +9,7 @@ import { ApiError } from "@/lib/api";
 import { errorText } from "@/lib/labels";
 import { useTranslator } from "@/lib/language";
 import { saveComposerPreference } from "./composer-prefs";
+import { computeCacheHitRate, computeContextPercent, contextPercentTone } from "./ctx-indicator";
 
 export type ModelConfigState = {
   provider: string;
@@ -32,6 +33,7 @@ export function ModelConfigPopover({
   profiles = [],
   providerSwitchingSupported = false,
   stagedProviderSwitch = null,
+  usage,
   onApplyInPlace,
   onStageProviderSwitch,
 }: {
@@ -43,6 +45,7 @@ export function ModelConfigPopover({
   profiles?: PaseoAgentProfileSummary[];
   providerSwitchingSupported?: boolean;
   stagedProviderSwitch?: ProviderSwitchInputDto | null;
+  usage?: AgentUsageDto | null;
   onApplyInPlace?: (next: ModelConfigState) => Promise<void>;
   onStageProviderSwitch?: (next: ProviderSwitchInputDto | null) => void;
 }) {
@@ -119,6 +122,34 @@ export function ModelConfigPopover({
   const shortParts = [shortModelLabel(effectiveModel, effectiveProvider)];
   if (effectiveEffort) shortParts.push(effectiveEffort);
   const shortLabel = shortParts.join(" · ");
+
+  const ctxPercent = computeContextPercent(usage);
+  const ctxTone = contextPercentTone(ctxPercent);
+  const ctxCacheHit = computeCacheHitRate(usage);
+  const formatTokens = (v: number | null | undefined) => (typeof v === "number" && Number.isFinite(v) ? v.toLocaleString() : "—");
+  const foldedCtxCard = (
+    <div className="ws-pop-ctx-block">
+      <div className="ws-pop-ctx-head">
+        <strong>{t("ctrlCtxTitle")}</strong>
+        <span className="ws-ctx-pct-val" data-tone={ctxTone}>
+          {ctxPercent === null ? t("ctrlCtxMissing") : `${ctxPercent}%`}
+        </span>
+      </div>
+      <div className="ws-ctx-bar" aria-hidden="true">
+        <div className="ws-ctx-bar-fill" data-tone={ctxTone} style={{ width: `${ctxPercent ?? 0}%` }} />
+      </div>
+      <dl className="ws-ctx-grid">
+        <dt>{t("ctrlCtxUsedMax")}</dt>
+        <dd className="tabular-nums">
+          {usage?.contextWindowMaxTokens && usage.contextWindowMaxTokens > 0
+            ? `${formatTokens(usage.contextWindowUsedTokens)} / ${formatTokens(usage.contextWindowMaxTokens)}`
+            : t("ctrlCtxMissing")}
+        </dd>
+        <dt>{t("ctrlCtxCacheHit")}</dt>
+        <dd className="tabular-nums">{ctxCacheHit ?? t("ctrlCtxMissing")}</dd>
+      </dl>
+    </div>
+  );
 
   function selectProfile(profileId: string) {
     if (!profileId) {
@@ -209,11 +240,43 @@ export function ModelConfigPopover({
 
   if (readOnly) {
     return (
-      <span className="ws-model-capsule ws-model-readonly" title={t("ctrlModelConfigReadOnly")}>
-        <SlidersHorizontal size={13} aria-hidden="true" />
-        <span className="ws-model-full">{fullLabel}</span>
-        <span className="ws-model-short" aria-hidden="true">{shortLabel}</span>
-      </span>
+      <div className="ws-ctrl-anchor">
+        <button
+          ref={btnRef}
+          type="button"
+          className="ws-model-capsule ws-model-readonly"
+          disabled={disabled}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          aria-controls={popId}
+          title={t("ctrlModelConfigReadOnly")}
+          onClick={() => setOpen((currentOpen) => !currentOpen)}
+        >
+          {ctxTone !== "neutral" ? <i className={`dot ${ctxTone} ws-model-ctx-dot`} aria-hidden="true" /> : null}
+          <SlidersHorizontal size={13} className="ws-model-slider-ico" aria-hidden="true" />
+          <span className="ws-model-full">{fullLabel}</span>
+          <span className="ws-model-short" aria-hidden="true">{shortLabel}</span>
+          <ChevronDown size={12} aria-hidden="true" />
+        </button>
+        {open ? (
+          <div id={popId} ref={popRef} className="ws-ctrl-popover ws-model-popover" role="dialog" aria-label={t("ctrlModelConfigTitle")}>
+            {foldedCtxCard}
+            <div className="ws-pop-head">
+              <strong>{t("ctrlModelConfigTitle")}</strong>
+              <button type="button" className="ws-icon-close" aria-label={t("cancel")} onClick={() => setOpen(false)}>
+                <X size={14} aria-hidden="true" />
+              </button>
+            </div>
+            <p className="meta">
+              {t("voiceReadOnlyModelSummary", effectiveProvider || "—", effectiveModel || "—")}
+            </p>
+            <p className="meta">
+              {t("voiceReadOnlyModelDetail", effectiveEffort || t("ctrlEffortDefault"), effectiveMode || t("ctrlEffortDefault"))}
+            </p>
+            <p className="meta">{t("ctrlModelConfigReadOnly")}</p>
+          </div>
+        ) : null}
+      </div>
     );
   }
 
@@ -231,13 +294,15 @@ export function ModelConfigPopover({
         title={t("ctrlModelConfigTitle")}
         onClick={() => setOpen((currentOpen) => !currentOpen)}
       >
-        <SlidersHorizontal size={13} aria-hidden="true" />
+        {ctxTone !== "neutral" ? <i className={`dot ${ctxTone} ws-model-ctx-dot`} aria-hidden="true" /> : null}
+        <SlidersHorizontal size={13} className="ws-model-slider-ico" aria-hidden="true" />
         <span className="ws-model-full">{fullLabel}</span>
         <span className="ws-model-short" aria-hidden="true">{shortLabel}</span>
         <ChevronDown size={12} aria-hidden="true" />
       </button>
       {open ? (
         <div id={popId} ref={popRef} className="ws-ctrl-popover ws-model-popover" role="dialog" aria-label={t("ctrlModelConfigTitle")}>
+          {foldedCtxCard}
           <div className="ws-pop-head">
             <strong>{t("ctrlModelConfigTitle")}</strong>
             <button type="button" className="ws-icon-close" aria-label={t("cancel")} onClick={() => setOpen(false)}>

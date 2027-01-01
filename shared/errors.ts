@@ -2,6 +2,7 @@ import { agentErrors } from "./errors/agent.js";
 import { authErrors } from "./errors/auth.js";
 import { commonErrors } from "./errors/common.js";
 import { connectionErrors } from "./errors/connection.js";
+import { dictationErrors } from "./errors/dictation.js";
 import { eventErrors } from "./errors/event.js";
 import { hostErrors } from "./errors/host.js";
 import { fieldTooLongWithLengths, httpErrors } from "./errors/http.js";
@@ -40,6 +41,7 @@ export const ERROR_CATALOG = {
   ...scheduleErrors,
   ...eventErrors,
   ...connectionErrors,
+  ...dictationErrors,
   ...projectErrors,
   ...promptTemplateErrors,
   ...reviewBriefErrors,
@@ -59,12 +61,13 @@ export const ERROR_CATALOG = {
 
 export type ErrorKey = keyof typeof ERROR_CATALOG;
 
+const ERROR_ENTRIES: Record<ErrorKey, ErrorEntry> = ERROR_CATALOG;
 const PLACEHOLDER = /\{([^{}]+)\}/g;
 
 export function renderError(key: ErrorKey, language: ErrorLanguage, params?: ErrorParams): string {
   const entry = key === "field.too_long" && params && hasLength(params, "actual") && hasLength(params, "max")
     ? fieldTooLongWithLengths
-    : ERROR_CATALOG[key];
+    : ERROR_ENTRIES[key];
   return interpolate(entry[language], language, params);
 }
 
@@ -75,7 +78,7 @@ function hasLength(params: ErrorParams, name: "actual" | "max"): boolean {
 
 /** The catalog's optional hint for `key`, rendered in `language`. */
 export function renderErrorHint(key: ErrorKey, language: ErrorLanguage, params?: ErrorParams): string | undefined {
-  const hint = (ERROR_CATALOG[key] as ErrorEntry).hint;
+  const hint = ERROR_ENTRIES[key].hint;
   return hint ? interpolate(hint[language], language, params) : undefined;
 }
 

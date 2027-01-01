@@ -76,6 +76,30 @@
   @keyframes toast-enter {
     from { opacity: 0.84; transform: translateY(4px); }
   }
+  .ws-dictation-bar {
+    animation: dict-enter var(--motion-feedback) var(--motion-ease);
+  }
+  .ws-dict-pulse {
+    animation: rec-pulse 1.4s ease-in-out infinite;
+  }
+  .ws-dict-meter i {
+    transition: transform 80ms linear;
+  }
+  .ws-spinner {
+    animation: ws-spin 0.75s linear infinite;
+  }
+
+  @keyframes dict-enter {
+    from { opacity: 0.85; transform: scale(0.99); }
+    to { opacity: 1; transform: scale(1); }
+  }
+  @keyframes rec-pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.35; transform: scale(0.85); }
+  }
+  @keyframes ws-spin {
+    to { transform: rotate(360deg); }
+  }
   @keyframes view-enter {
     from { opacity: 0.84; }
   }
