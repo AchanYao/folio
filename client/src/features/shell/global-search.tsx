@@ -8,7 +8,16 @@ import { useLanguage, useTranslator } from "@/lib/language";
 import { display, type DisplayText } from "@/lib/messages";
 import type { View } from "@/lib/page-route";
 import { detectPlatform, searchAriaKeyShortcuts, type ShortcutPlatform } from "@/lib/shortcuts";
+import { useExtensionCommands } from "@/features/plugins/slot-hosts";
 import { shellRoutes } from "./navigation";
+
+export type GlobalSearchCommand = {
+  id: string;
+  label: string;
+  description?: string;
+  shortcut?: string;
+  onRun: () => void;
+};
 
 export type GlobalSearchController = {
   setSearchOpen: Dispatch<SetStateAction<boolean>>;
@@ -244,15 +253,19 @@ export function GlobalSearch({
   search,
   platform,
   singleKeyEnabled = true,
+  commands = [],
   onNavigate,
 }: {
   search: GlobalSearchController;
   platform?: ShortcutPlatform;
   singleKeyEnabled?: boolean;
+  commands?: readonly GlobalSearchCommand[];
   onNavigate: (view: View) => void;
 }) {
   const language = useLanguage();
   const t = useTranslator();
+  const extCommands = useExtensionCommands();
+  const [commandIndex, setCommandIndex] = useState(0);
   const { searchModalOpen, handleEscape } = search;
   const active = search.searchShown[search.searchActive];
   const resolvedPlatform = platform ?? detectPlatform();
@@ -312,12 +325,49 @@ export function GlobalSearch({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [searchModalOpen, handleEscape]);
 
+  useEffect(() => {
+    setCommandIndex(0);
+  }, [search.searchQuery]);
+
   if (!search.searchModalOpen) return null;
   const needle = search.searchQuery.toLocaleLowerCase();
+  const allCommands = [...commands, ...extCommands].filter((cmd) => (
+    !needle
+    || cmd.label.toLocaleLowerCase().includes(needle)
+    || (cmd.description?.toLocaleLowerCase().includes(needle) ?? false)
+  ));
+  const activeCommandIndex = Math.min(commandIndex, Math.max(allCommands.length - 1, 0));
   const routes = shellRoutes
     .map((route) => ({ view: route.view, label: t(route.labelKey) }))
     .filter((route) => !needle || route.label.toLocaleLowerCase().includes(needle));
   const errorForQuery = search.searchPhase === "error" && search.searchQuery === search.debouncedQuery.trim();
+  const commandNavActive = allCommands.length > 0 && (!search.searchPanel || errorForQuery || (search.searchReady && search.searchShown.length === 0));
+
+  function handleInputKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
+    if (commandNavActive && !event.nativeEvent.isComposing && !search.composing.current && event.keyCode !== 229) {
+      const maxIndex = Math.max(allCommands.length - 1, 0);
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setCommandIndex((idx) => Math.min(Math.min(idx, maxIndex) + 1, maxIndex));
+        return;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setCommandIndex((idx) => Math.max(Math.min(idx, maxIndex) - 1, 0));
+        return;
+      }
+      if (event.key === "Enter") {
+        const picked = allCommands[activeCommandIndex];
+        if (picked) {
+          event.preventDefault();
+          search.closeSearch();
+          picked.onRun();
+          return;
+        }
+      }
+    }
+    search.onSearchKey(event);
+  }
 
   return (
     <div className="cmd-layer">
@@ -342,7 +392,7 @@ export function GlobalSearch({
               onChange={(event) => { search.setQuery(event.target.value); search.setSearchOpen(true); }}
               onCompositionStart={() => { search.composing.current = true; }}
               onCompositionEnd={() => { requestAnimationFrame(() => { search.composing.current = false; }); }}
-              onKeyDown={search.onSearchKey}
+              onKeyDown={handleInputKeyDown}
             />
             {search.query ? (
               <button type="button" className="search-clear" aria-label={t("clearSearch")} onClick={() => { search.clearQuery(); search.searchRef.current?.focus(); }}>
@@ -385,6 +435,26 @@ export function GlobalSearch({
               </button>
             ))}
             <button type="button" className="search-foot" onClick={() => { search.closeSearch(); search.showSearchOnBoard(); }}>{t("viewOnTaskBoard", search.searchReady ? t("boardSearchResultCount", search.searchTotal) : "")}</button>
+          </div>
+        ) : null}
+        {allCommands.length > 0 ? (
+          <div className="cmd-commands">
+            <div className="pop-section-label">{t("extCommandSectionLabel")}</div>
+            <div className="cmd-command-list">
+              {allCommands.map((cmd, idx) => (
+                <button
+                  key={cmd.id}
+                  type="button"
+                  className="cmd-command-item"
+                  data-active={commandNavActive && idx === activeCommandIndex ? "true" : undefined}
+                  onMouseEnter={() => setCommandIndex(idx)}
+                  onClick={() => { search.closeSearch(); cmd.onRun(); }}
+                >
+                  <span className="truncate">{cmd.label}</span>
+                  {cmd.shortcut ? <kbd className="kbd">{cmd.shortcut}</kbd> : cmd.description ? <span className="tiny truncate">{cmd.description}</span> : null}
+                </button>
+              ))}
+            </div>
           </div>
         ) : null}
         {routes.length > 0 ? (

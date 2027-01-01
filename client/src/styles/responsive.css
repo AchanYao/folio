@@ -532,3 +532,42 @@
   .ws-tools-diff-shell[data-mobile-diff-view="diff"] .ws-tools-diff-list { display: none; }
   .ws-tools-sidebar { border-right: 0; }
 }
+
+@media (max-width: 960px), (any-pointer: coarse) {
+  .manage-bootstrap-action,
+  .manage-ext-action,
+  .manage-ext-retry,
+  .cmd-command-item,
+  button.ext-horizon-pill,
+  .ext-fault-card .ui-button,
+  .ext-selection-btn,
+  .crystallize-close,
+  .crystallize-title-input,
+  .crystallize-mode-seg button,
+  .crystallize-bar .ui-button,
+  .crystallize-bar .ui-select,
+  .crystallize-undo-bar .ui-button,
+  .crystallize-start-check,
+  .bootstrap-picker-capsule .ui-button,
+  .bootstrap-slip .ui-button,
+  .bootstrap-slip .ui-select,
+  .bootstrap-slip-close,
+  .bootstrap-start-check { min-height: 44px; }
+  .crystallize-close,
+  .bootstrap-slip-close { min-width: 44px; }
+  .ext-horizon-pill { max-width: 112px; }
+}
+@media (max-width: 960px) {
+  .bootstrap-slip {
+    inset: auto 8px calc(8px + env(safe-area-inset-bottom)) 8px;
+    width: auto;
+    max-height: 68dvh;
+  }
+  .crystallize-controls { flex-direction: column; align-items: stretch; }
+  .crystallize-control-field,
+  .crystallize-bar .ui-select { width: 100%; }
+  .crystallize-mode-seg { width: 100%; }
+  .crystallize-mode-seg button { flex: 1 1 0; }
+  .crystallize-undo-bar { flex-direction: column; align-items: stretch; }
+  .crystallize-undo-actions { justify-content: flex-end; }
+}

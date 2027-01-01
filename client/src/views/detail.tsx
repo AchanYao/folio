@@ -15,6 +15,7 @@ import { AcceptanceChecklist, EvidencePack } from "./detail/acceptance";
 import { ActivityPanel } from "./detail/activity";
 import { DetailHeader } from "./detail/detail-header";
 import { DetailModals } from "./detail/detail-modals";
+import { ThreadSlotContextProvider } from "@/features/plugins/slot-context";
 import type { LightboxOpenRequest } from "./detail/attachment-lightbox";
 import { buildAnnotationStatsByAttachment } from "./detail/comment-attachments-view";
 import { CostCard } from "./detail/cost-card";
@@ -715,6 +716,7 @@ export function TaskDetail({
     </>
   );
   return (
+    <ThreadSlotContextProvider taskId={task.id} connectionId={view.run?.connectionId ?? view.workspace?.connectionId ?? null} workspaceId={view.run?.paseoWorkspaceId ?? view.workspace?.workspaceId ?? null} agentId={view.run?.paseoAgentId ?? null}>
     <div
       ref={embedRef}
       className={paper ? `${detailClass} sheet-paper` : detailClass}
@@ -780,5 +782,6 @@ export function TaskDetail({
         onChanged={onChanged}
       />
     </div>
+    </ThreadSlotContextProvider>
   );
 }

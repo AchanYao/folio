@@ -29,8 +29,13 @@ function resolveSheetScrollport(paper: HTMLElement): HTMLElement {
 }
 
 export function findCommentScrollport(element: HTMLElement | null): HTMLElement | null {
-  const candidate = element?.closest<HTMLElement>(".sheet-scroll, .sheet-paper, .inbox-detail, .content") ?? null;
+  const candidate = element?.closest<HTMLElement>(".sheet-scroll, .sheet-paper, .ws-sheet-body, .ws-sheet-shell, .inbox-detail, .content") ?? null;
   if (!candidate) return null;
+  if (candidate.classList.contains("ws-sheet-body")) {
+    const shell = candidate.closest<HTMLElement>(".ws-sheet-shell");
+    if (shell && isNonScrollOverflow(getComputedStyle(candidate).overflowY)) return shell;
+    return candidate;
+  }
   if (candidate.classList.contains("sheet-scroll")) {
     const paper = candidate.closest<HTMLElement>(".sheet-paper");
     if (paper && isNonScrollOverflow(getComputedStyle(candidate).overflowY)) return paper;
@@ -116,6 +121,24 @@ export function getReadingBounds(anchorEl: HTMLElement, options: { includeDock?:
       const dockRect = dock.getBoundingClientRect();
       if (dockRect.height > 0 && dockRect.top > top && dockRect.top < bottom) {
         bottom = Math.max(top, dockRect.top);
+      }
+    }
+  }
+
+  const wsShell = scrollport?.closest<HTMLElement>(".ws-sheet-shell");
+  if (wsShell) {
+    const wsHead = wsShell.querySelector<HTMLElement>(":scope > .ws-sheet-head");
+    if (wsHead) {
+      const headRect = wsHead.getBoundingClientRect();
+      if (headRect.height > 0 && headRect.bottom > top && headRect.top < bottom) {
+        top = Math.min(bottom, headRect.bottom);
+      }
+    }
+    const wsComposer = wsShell.querySelector<HTMLElement>(":scope > .ws-sheet-composer");
+    if (wsComposer) {
+      const compRect = wsComposer.getBoundingClientRect();
+      if (compRect.height > 0 && compRect.top > top && compRect.top < bottom) {
+        bottom = Math.max(top, compRect.top);
       }
     }
   }

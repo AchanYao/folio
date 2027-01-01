@@ -9,6 +9,7 @@ import {
   isEditableTarget,
   isPlainModifierFree,
   isSearchModShortcut,
+  isSelfBootstrapModShortcut,
   isShortcutsDialogTopModal,
   readSingleKeyEnabled,
   writeSingleKeyEnabled,
@@ -21,6 +22,8 @@ export type ShortcutActions = {
   onToggleShortcutsDialog: () => void;
   onFocusSearch: (selectAll: boolean) => void;
   onHandleSearchEscape?: () => boolean;
+  onToggleSelfBootstrap?: () => void;
+  onHandleSelfBootstrapEscape?: (target: EventTarget | null) => boolean;
   canCreateTask: boolean;
   onNewTask: () => void;
   onGoOverview: () => void;
@@ -129,6 +132,21 @@ export function useShortcuts(actions: ShortcutActions): ShortcutsController {
 
       // Layer 5: Global search Escape MUST run before Layer 6 (`G` chord) and Layer 8 (inbox split panel).
       if (event.key === "Escape" && current.onHandleSearchEscape?.()) {
+        event.preventDefault();
+        return;
+      }
+
+      // Self-bootstrap slip toggle (Cmd+. / Ctrl+.) stays active regardless of single-key toggle.
+      if (!editable && isSelfBootstrapModShortcut(event, platform) && current.onToggleSelfBootstrap) {
+        clearChord();
+        event.preventDefault();
+        current.onToggleSelfBootstrap();
+        return;
+      }
+
+      // Self-bootstrap slip Escape: after Layer 5 Search Escape, before Layer 6 G-chord & Layer 8 Inbox.
+      if (event.key === "Escape" && current.onHandleSelfBootstrapEscape?.(event.target)) {
+        clearChord();
         event.preventDefault();
         return;
       }

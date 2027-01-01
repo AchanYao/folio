@@ -35,8 +35,10 @@ import type { LineHighlightRange } from "./codemirror-editor";
 import { WorkspaceFileEditorPane } from "./file-editor-pane";
 import { WorkspaceFileTreePane, type FileGitMarker } from "./file-tree-pane";
 import { WorkspaceGitDiffPane } from "./git-diff-pane";
+import { ReviewOverlayExtensionPane, reviewOverlayTabId, useReviewOverlayExtensions } from "@/features/plugins/slot-hosts";
 
 export type WorkspaceToolTabId = "files" | "diff";
+type OverlayTabId = WorkspaceToolTabId | `ext:${string}`;
 
 export type WorkspaceToolOpenRequest = {
   path: string;
@@ -54,7 +56,7 @@ const WORKSPACE_TOOL_TABS: ReadonlyArray<{ id: WorkspaceToolTabId }> = [
 
 type PendingDiscardAction =
   | { kind: "close" }
-  | { kind: "tab"; tab: WorkspaceToolTabId }
+  | { kind: "tab"; tab: OverlayTabId }
   | { kind: "selectFile"; path: string; highlight?: LineHighlightRange | null; source?: "assistant" | "diff" }
   | { kind: "exitEdit" }
   | { kind: "refresh" };
@@ -87,7 +89,11 @@ export default function WorkspaceToolsOverlay({
   const t = useTranslator();
   const language = useLanguage();
 
-  const [activeTab, setActiveTab] = useState<WorkspaceToolTabId>(initialTab);
+  const [activeTab, setActiveTab] = useState<OverlayTabId>(initialTab);
+  const extTabs = useReviewOverlayExtensions();
+  useEffect(() => {
+    if (activeTab.startsWith("ext:") && !extTabs.some((ext) => reviewOverlayTabId(ext.id) === activeTab)) setActiveTab("files");
+  }, [activeTab, extTabs]);
   const [mobileFilesView, setMobileFilesView] = useState<"tree" | "code">("tree");
   const [status, setStatus] = useState<WorkspaceToolsStatusDto | null>(cachedStatus);
 
@@ -406,6 +412,7 @@ export default function WorkspaceToolsOverlay({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       if (event.isComposing || event.keyCode === 229) return;
+      if (document.querySelector(".bootstrap-picker-capsule")) return;
       event.preventDefault();
       event.stopPropagation();
       guardDirty({ kind: "close" });
@@ -572,6 +579,15 @@ export default function WorkspaceToolsOverlay({
                   </button>
                 );
               })}
+              {extTabs.map((ext) => {
+                const tabId = reviewOverlayTabId(ext.id);
+                return (
+                  <button key={tabId} type="button" role="tab" aria-selected={activeTab === tabId} className="ws-tools-seg-btn" data-slot-id="sheet.reviewOverlay" onClick={() => { if (tabId !== activeTab) guardDirty({ kind: "tab", tab: tabId }); }}>
+                    <span>{ext.label}</span>
+                    {ext.badge !== undefined ? <span className="ws-tools-tab-count">{ext.badge}</span> : null}
+                  </button>
+                );
+              })}
             </div>
 
             <div className="ws-tools-meta">
@@ -708,7 +724,7 @@ export default function WorkspaceToolsOverlay({
                 onRetry={() => { if (selectedPath) void loadFile(selectedPath); }}
               />
             </div>
-          ) : (
+          ) : activeTab === "diff" ? (
             <WorkspaceGitDiffPane
               status={status}
               diff={diffData}
@@ -728,6 +744,8 @@ export default function WorkspaceToolsOverlay({
               onOpenFileAtLine={handleOpenFromDiff}
               onRetry={() => void loadDiff(diffMode, ignoreWhitespace)}
             />
+          ) : (
+            <ReviewOverlayExtensionPane tabId={activeTab} context={{ taskId, stageRunId, connectionName: status?.connectionName || connectionName, cwdDisplay: status?.cwdDisplay ?? null, branch: status?.branch ?? null, isWorktree: status?.isWorktree ?? false }} />
           )}
         </div>
       </div>

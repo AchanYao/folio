@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
-import { Keyboard, LogOut, Search } from "lucide-react";
+import { Keyboard, LogOut, PanelBottomOpen, Search } from "lucide-react";
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { ExecutionDriverType } from "@shared/dto/execution-driver";
 import { buildFleetForest, flattenFleetForest, isCriticalFleetAttention } from "@shared/fleet-tree";
@@ -10,8 +10,10 @@ import { api } from "@/lib/api";
 import { FOLIO_REPOSITORY_URL } from "@/lib/docs";
 import { LanguageSelect, useLanguage, useTranslator, type Translator } from "@/lib/language";
 import type { View } from "@/lib/page-route";
-import { searchAriaKeyShortcuts, type ShortcutPlatform } from "@/lib/shortcuts";
+import { searchAriaKeyShortcuts, selfBootstrapAriaKeyShortcuts, type ShortcutPlatform } from "@/lib/shortcuts";
 import { ThemeToggle } from "@/lib/theme";
+import { ManageExtensionsSection } from "@/features/plugins/manage-extensions-section";
+import { HorizonStatusSlot } from "@/features/plugins/slot-hosts";
 import { shellRouteGroups } from "./navigation";
 
 function pendingParts(text: string, count: number): { before: string; count: string; after: string } | null {
@@ -77,9 +79,11 @@ function ManagePopover({
   view,
   authRequired,
   shortcutsOpen,
+  platform,
   onGo,
   onOpenShare,
   onOpenShortcuts,
+  onOpenSelfBootstrap,
   onClose,
   onSignOut,
   manageTriggerRef,
@@ -87,16 +91,35 @@ function ManagePopover({
   view: View;
   authRequired: boolean;
   shortcutsOpen?: boolean;
+  platform: ShortcutPlatform;
   onGo: (next: View) => void;
   onOpenShare: () => void;
   onOpenShortcuts?: (trigger?: HTMLElement | null) => void;
+  onOpenSelfBootstrap?: () => void;
   onClose: () => void;
   onSignOut: () => void;
   manageTriggerRef: RefObject<HTMLButtonElement | null>;
 }) {
   const t = useTranslator();
+  const modBootstrap = platform === "apple" ? "⌘." : "Ctrl .";
   return (
     <>
+      {onOpenSelfBootstrap ? (
+        <div className="manage-bootstrap-wrap">
+          <button
+            type="button"
+            className="manage-bootstrap-action"
+            aria-keyshortcuts={selfBootstrapAriaKeyShortcuts(platform)}
+            onClick={() => { onClose(); onOpenSelfBootstrap(); }}
+          >
+            <span className="manage-bootstrap-label">
+              <PanelBottomOpen size={14} aria-hidden="true" />
+              <span>{t("bootstrapMenuAction")}</span>
+            </span>
+            <kbd className="kbd">{modBootstrap}</kbd>
+          </button>
+        </div>
+      ) : null}
       {shellRouteGroups.map((group) => (
         <div key={group.id} className="manage-group">
           <div className="pop-section-label">{t(group.labelKey)}</div>
@@ -128,6 +151,7 @@ function ManagePopover({
           </a>
         </div>
       </div>
+      <ManageExtensionsSection onClose={onClose} />
       <div className="manage-footer">
         <div className="manage-utilities">
           <div className="manage-util-row">
@@ -181,6 +205,8 @@ export function AppShell({
   onExpired,
   shortcutsOpen,
   onOpenShortcuts,
+  onOpenSelfBootstrap,
+  bootstrapSlipOpen = false,
   onOpenSearch,
   platform,
   search,
@@ -200,6 +226,8 @@ export function AppShell({
   onExpired: () => void;
   shortcutsOpen?: boolean;
   onOpenShortcuts?: (trigger?: HTMLElement | null) => void;
+  onOpenSelfBootstrap?: () => void;
+  bootstrapSlipOpen?: boolean;
   onOpenSearch: () => void;
   platform: ShortcutPlatform;
   search: ReactNode;
@@ -259,7 +287,7 @@ export function AppShell({
   const modSearch = platform === "apple" ? "⌘K" : "Ctrl K";
 
   return (
-    <div className="app-root">
+    <div className="app-root" data-bootstrap-slip-open={bootstrapSlipOpen ? "true" : undefined}>
       {demo ? <div className="demo-banner">{t("demoBanner")}</div> : null}
       <header className="horizon" aria-label={t("globalHorizon")}>
         <div className="hz-group">
@@ -311,6 +339,7 @@ export function AppShell({
           )}
         </div>
         <div className="hz-group">
+          <HorizonStatusSlot />
           <button
             type="button"
             className="hz-btn hz-search"
@@ -348,9 +377,11 @@ export function AppShell({
             view={view}
             authRequired={authRequired}
             shortcutsOpen={shortcutsOpen}
+            platform={platform}
             onGo={onGo}
             onOpenShare={onOpenShare}
             onOpenShortcuts={onOpenShortcuts}
+            onOpenSelfBootstrap={onOpenSelfBootstrap}
             onClose={() => setPopover(null)}
             onSignOut={signOut}
             manageTriggerRef={manageRef}

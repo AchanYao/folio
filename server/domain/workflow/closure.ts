@@ -20,12 +20,21 @@ import {
 // the dependents" without writing; closeTask re-answers it inside the transaction
 // that cancels the runs. Everything remote happens after that commit.
 
+export type ExternalSessionLabelClear = {
+  taskId: string;
+  connectionId: string;
+  agentId: string;
+  endpointGeneration: number;
+};
+
 export type ClosureHost = {
   stamp(): string;
+  track?(work: Promise<void>): void;
   captureCachedUsage(run: StageRunRow): void;
   advanceTurnGeneration(runId: string): void;
   forgetRun(runId: string): void;
   enqueueClose(taskId: string): void;
+  clearExternalSessionLabel?(input: ExternalSessionLabelClear): Promise<void>;
   flushReadyWaits(options?: { deferRemote?: boolean }): Promise<void>;
   drainWaitingSlots(projectId: string, options?: { deferRemote?: boolean }): Promise<void>;
 };
@@ -126,14 +135,38 @@ export class Closure {
         remoteNotice.workspaceArchiveOnClose ? `act_close_archive_${taskId}` : undefined);
       store.events.closePendingExternalStarts(taskId);
       reconcileInboxNotificationTasks(store, [taskId], { includeDependents: true, now });
-      return { task: requireTask(store, taskId), canceledRunIds: runs.map((run) => run.id), remoteNotice, blockedDependents };
+      const externalLabelClears: ExternalSessionLabelClear[] = runs
+        .filter((run) => run.external_session === 1 && Boolean(run.connection_id) && Boolean(run.paseo_agent_id))
+        .map((run) => ({
+          taskId,
+          connectionId: run.connection_id!,
+          agentId: run.paseo_agent_id!,
+          endpointGeneration: run.paseo_endpoint_generation ?? 0,
+        }));
+      return { task: requireTask(store, taskId), canceledRunIds: runs.map((run) => run.id), remoteNotice, blockedDependents, externalLabelClears };
     });
-    for (const runId of result.canceledRunIds) {
+    const { externalLabelClears, ...closeResult } = result;
+    for (const runId of closeResult.canceledRunIds) {
       this.deps.host.advanceTurnGeneration(runId);
       this.deps.host.forgetRun(runId);
     }
     this.deps.host.enqueueClose(taskId);
     emitFolioEvent({ type: "task.closed", taskId, at: now });
+    if (externalLabelClears.length > 0 && this.deps.host.clearExternalSessionLabel) {
+      const clearLabel = this.deps.host.clearExternalSessionLabel;
+      const work = Promise.allSettled(externalLabelClears.map((entry) => clearLabel(entry))).then(() => undefined);
+      this.deps.host.track?.(work);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const budget = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, 800);
+        timer.unref?.();
+      });
+      try {
+        await Promise.race([work, budget]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
     try {
       await this.deps.host.flushReadyWaits({ deferRemote: true });
     } catch (error: unknown) {
@@ -141,11 +174,11 @@ export class Closure {
       console.error("[folio] wait", detail);
     }
     try {
-      await this.deps.host.drainWaitingSlots(result.task.project_id, { deferRemote: true });
+      await this.deps.host.drainWaitingSlots(closeResult.task.project_id, { deferRemote: true });
     } catch (error: unknown) {
       const detail = error instanceof Error && "status" in error && "code" in error ? `${String(error.status)} ${String(error.code)}` : error instanceof Error ? error.name : "error";
       console.error("[folio] slot", detail);
     }
-    return result;
+    return closeResult;
   }
 }

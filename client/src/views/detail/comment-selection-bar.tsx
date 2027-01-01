@@ -3,18 +3,24 @@ import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { useTranslator } from "@/lib/language";
 import { hasModalDialog, isComposingEvent } from "@/lib/shortcuts";
+import {
+  SelectionActionExtensionButtons,
+  useHasSelectionActionExtensions,
+  useMatchingSelectionActionExtensions,
+} from "@/features/plugins/slot-hosts";
+import type { ExtensionSurface } from "@/features/plugins/types";
 import { formatCommentQuote } from "./comment-outline";
 import { getReadingBounds, type Bounds, type Rect } from "./comment-dock-geometry";
 
 type SelectionFingerprint = {
-  commentId: string;
+  commentId: string | null;
   text: string;
   startContainer: Node;
   startOffset: number;
   endContainer: Node;
   endOffset: number;
 };
-type PickedSelection = { commentId: string; text: string; rect: Rect; bounds: Bounds; fingerprint: SelectionFingerprint };
+type PickedSelection = { commentId: string | null; text: string; rect: Rect; bounds: Bounds; fingerprint: SelectionFingerprint };
 
 function sameFingerprint(left: SelectionFingerprint | null, right: SelectionFingerprint): boolean {
   return left !== null
@@ -34,7 +40,30 @@ function visibleBounds(article: HTMLElement): Bounds {
   return getReadingBounds(article);
 }
 
-function rawSelectionFingerprint(): SelectionFingerprint | null {
+function resolveSelectionArticle(
+  startElement: Element,
+  endElement: Element,
+  allowAssistantChat: boolean,
+): { article: HTMLElement; markdown: Element; commentId: string | null } | null {
+  const commentArticle = startElement.closest<HTMLElement>("article.activity-entry[data-comment-id]");
+  if (commentArticle && endElement.closest("article.activity-entry[data-comment-id]") === commentArticle) {
+    const markdown = startElement.closest(".activity-markdown");
+    const commentId = commentArticle.dataset.commentId;
+    if (markdown && endElement.closest(".activity-markdown") === markdown && markdown.closest("article.activity-entry") === commentArticle && commentId) {
+      return { article: commentArticle, markdown, commentId };
+    }
+  }
+  if (!allowAssistantChat) return null;
+  const chatArticle = startElement.closest<HTMLElement>('article.sheet-chat-entry[data-kind="assistant"]');
+  if (!chatArticle || endElement.closest('article.sheet-chat-entry[data-kind="assistant"]') !== chatArticle) return null;
+  if (chatArticle.closest(".sc-pane, .cmp-timeline")) return null;
+  const markdown = startElement.closest(".activity-markdown");
+  if (!markdown || endElement.closest(".activity-markdown") !== markdown) return null;
+  if (markdown.closest('article.sheet-chat-entry[data-kind="assistant"]') !== chatArticle) return null;
+  return { article: chatArticle, markdown, commentId: null };
+}
+
+function rawSelectionFingerprint(allowAssistantChat: boolean): SelectionFingerprint | null {
   const selection = window.getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
   const text = selection.toString().trim();
@@ -43,15 +72,10 @@ function rawSelectionFingerprint(): SelectionFingerprint | null {
   const startElement = elementOf(range.startContainer);
   const endElement = elementOf(range.endContainer);
   if (!startElement || !endElement) return null;
-  const article = startElement.closest<HTMLElement>("article.activity-entry[data-comment-id]");
-  if (!article || endElement.closest("article.activity-entry[data-comment-id]") !== article) return null;
-  const markdown = startElement.closest(".activity-markdown");
-  if (!markdown || endElement.closest(".activity-markdown") !== markdown) return null;
-  if (markdown.closest("article.activity-entry") !== article) return null;
-  const commentId = article.dataset.commentId;
-  if (!commentId) return null;
+  const matched = resolveSelectionArticle(startElement, endElement, allowAssistantChat);
+  if (!matched) return null;
   return {
-    commentId,
+    commentId: matched.commentId,
     text,
     startContainer: range.startContainer,
     startOffset: range.startOffset,
@@ -60,16 +84,17 @@ function rawSelectionFingerprint(): SelectionFingerprint | null {
   };
 }
 
-function pickSelection(): PickedSelection | null {
+function pickSelection(allowAssistantChat: boolean): PickedSelection | null {
   const selection = window.getSelection();
-  const fingerprint = rawSelectionFingerprint();
+  const fingerprint = rawSelectionFingerprint(allowAssistantChat);
   if (!selection || !fingerprint || selection.rangeCount === 0) return null;
   const range = selection.getRangeAt(0);
   const startElement = elementOf(range.startContainer);
-  if (!startElement) return null;
-  const article = startElement.closest<HTMLElement>("article.activity-entry[data-comment-id]");
-  const markdown = startElement.closest(".activity-markdown");
-  if (!article || !markdown) return null;
+  const endElement = elementOf(range.endContainer);
+  if (!startElement || !endElement) return null;
+  const matched = resolveSelectionArticle(startElement, endElement, allowAssistantChat);
+  if (!matched) return null;
+  const { article, markdown } = matched;
   let rect = typeof range.getBoundingClientRect === "function" ? range.getBoundingClientRect() : null;
   if (!rect || (!rect.width && !rect.height)) {
     const rects = typeof range.getClientRects === "function" ? Array.from(range.getClientRects()) : [];
@@ -88,12 +113,15 @@ function pickSelection(): PickedSelection | null {
   };
 }
 
-export function CommentSelectionBar({ enabled, resetKey, onFollow }: {
+export function CommentSelectionBar({ enabled, resetKey, onFollow, surface = "task-sheet" }: {
   enabled: boolean;
   resetKey: string;
-  onFollow: (commentId: string, kind: "question" | "change_request", quote: string, sourceRect: Rect) => void;
+  onFollow?: (commentId: string, kind: "question" | "change_request", quote: string, sourceRect: Rect) => void;
+  surface?: ExtensionSurface;
 }) {
   const t = useTranslator();
+  const hasSelectionExtensions = useHasSelectionActionExtensions();
+  const active = enabled && (Boolean(onFollow) || hasSelectionExtensions);
   const [picked, setPicked] = useState<PickedSelection | null>(null);
   const pickedRef = useRef<PickedSelection | null>(null);
   pickedRef.current = picked;
@@ -103,19 +131,19 @@ export function CommentSelectionBar({ enabled, resetKey, onFollow }: {
   useEffect(() => {
     dismissedRef.current = null;
     setPicked(null);
-  }, [resetKey, enabled]);
+  }, [resetKey, active]);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!active) return;
     const update = () => {
       if (hasModalDialog()) {
         setPicked(null);
         return;
       }
-      const next = pickSelection();
+      const next = pickSelection(hasSelectionExtensions);
       if (!next) {
         // Keep dismissed fingerprint when the same selection merely scrolled out of visibleBounds.
-        const raw = rawSelectionFingerprint();
+        const raw = rawSelectionFingerprint(hasSelectionExtensions);
         if (!raw || !sameFingerprint(dismissedRef.current, raw)) {
           dismissedRef.current = null;
         }
@@ -134,7 +162,7 @@ export function CommentSelectionBar({ enabled, resetKey, onFollow }: {
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || isComposingEvent(event) || hasModalDialog()) return;
-      if (document.querySelector(".comment-stage-options")) return;
+      if (document.querySelector(".comment-stage-options, .bootstrap-picker-capsule")) return;
       const current = pickedRef.current;
       if (!current) return;
       event.preventDefault();
@@ -163,10 +191,19 @@ export function CommentSelectionBar({ enabled, resetKey, onFollow }: {
       window.removeEventListener("scroll", update, true);
       window.removeEventListener("resize", update);
     };
-  }, [enabled]);
+  }, [active, hasSelectionExtensions]);
+
+  const showNativeFollow = Boolean(active && picked && picked.commentId !== null && onFollow);
+  const extMatch = useMatchingSelectionActionExtensions({
+    surface,
+    commentId: picked?.commentId ?? null,
+    text: picked?.text ?? "",
+    enabled: Boolean(active && picked && hasSelectionExtensions),
+  });
+  const shouldShowBar = Boolean(active && picked && (showNativeFollow || extMatch.matched.length > 0));
 
   useLayoutEffect(() => {
-    if (!enabled || !picked) return;
+    if (!shouldShowBar || !picked) return;
     const box = bar.current;
     if (!box) return;
     const { rect, bounds } = picked;
@@ -202,12 +239,12 @@ export function CommentSelectionBar({ enabled, resetKey, onFollow }: {
     box.style.left = `${left}px`;
     box.style.top = `${y}px`;
     box.style.visibility = "visible";
-  }, [enabled, picked]);
+  }, [shouldShowBar, picked]);
 
-  if (!enabled || !picked) return null;
+  if (!shouldShowBar || !picked) return null;
 
   function follow(kind: "question" | "change_request") {
-    if (!picked) return;
+    if (!picked || picked.commentId === null || !onFollow) return;
     const quote = formatCommentQuote(picked.text);
     const commentId = picked.commentId;
     const sourceRect = picked.rect;
@@ -218,12 +255,30 @@ export function CommentSelectionBar({ enabled, resetKey, onFollow }: {
 
   return createPortal(
     <div ref={bar} className="comment-selection-bar" role="group" aria-label={t("commentSelectionActions")} style={{ visibility: "hidden" }}>
-      <Button type="button" size="sm" variant="outline" onMouseDown={(event) => event.preventDefault()} onClick={() => follow("question")}>
-        {t("commentFollowQuestion")}
-      </Button>
-      <Button type="button" size="sm" variant="outline" onMouseDown={(event) => event.preventDefault()} onClick={() => follow("change_request")}>
-        {t("commentFollowChangeRequest")}
-      </Button>
+      {showNativeFollow ? (
+        <>
+          <Button type="button" size="sm" variant="outline" onMouseDown={(event) => event.preventDefault()} onClick={() => follow("question")}>
+            {t("commentFollowQuestion")}
+          </Button>
+          <Button type="button" size="sm" variant="outline" onMouseDown={(event) => event.preventDefault()} onClick={() => follow("change_request")}>
+            {t("commentFollowChangeRequest")}
+          </Button>
+        </>
+      ) : null}
+      {extMatch.matched.length > 0 ? (
+        <SelectionActionExtensionButtons
+          surface={surface}
+          commentId={picked.commentId}
+          text={picked.text}
+          hasNativeActions={showNativeFollow}
+          matched={extMatch.matched}
+          context={extMatch.context}
+          onAfterAction={() => {
+            window.getSelection()?.removeAllRanges();
+            setPicked(null);
+          }}
+        />
+      ) : null}
     </div>,
     document.body,
   );

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import type { ChatEntry } from "@shared/dto/stage-chat";
 import { Badge } from "@/components/ui/badge";
@@ -10,6 +10,8 @@ import { SheetMarkdown } from "./renderers/sheet-markdown";
 import type { FileLinkInfo } from "./renderers/file-link";
 import type { InlineImageOpenTarget } from "./renderers/inline-image";
 import { SheetTurnActions } from "./sheet-turn-actions";
+import { ThreadInlineCardSlot } from "@/features/plugins/slot-hosts";
+import type { ExtensionSurface } from "@/features/plugins/types";
 import { parseFolioChatClientId } from "./stage-chat-attribution";
 import { parseProcessStepText } from "./sheet-format";
 import type { SheetChatItem, SheetLocalItem } from "./sheet-types";
@@ -145,15 +147,18 @@ export function SheetChatEntryRow({
   resolveRun,
   hideHeader = false,
   actions,
+  surface,
 }: {
   item: SheetChatItem;
   resolveRun: SheetResolveRun;
   hideHeader?: boolean;
   actions?: SheetEntryActions;
+  surface?: ExtensionSurface;
 }) {
   const t = useTranslator();
   const language = useLanguage();
   const { entry, role } = item;
+  const withInlineSlot = (node: ReactNode) => (surface ? <>{node}<ThreadInlineCardSlot surface={surface} entry={entry} role={role} /></> : node);
   const time = formatWhen(entryTimestamp(entry), language);
   const routeBadge = role === "late" ? (
     <Badge tone="warning">{t("sheetLateTarget", resolveRun(item.targetRunId)?.stageLabel ?? "?")}</Badge>
@@ -165,23 +170,23 @@ export function SheetChatEntryRow({
     : null;
 
   if (entry.kind === "tool" || entry.kind === "reasoning") {
-    return (
+    return withInlineSlot(
       <SheetProcessGroupRow
         items={[item]}
         role={role}
         targetRunId={item.targetRunId}
         unprovenReason={item.unprovenReason}
         resolveRun={resolveRun}
-      />
+      />,
     );
   }
   if (entry.kind === "status") {
-    return (
+    return withInlineSlot(
       <article className="sheet-chat-entry sheet-chat-status" data-kind="status" data-role={role}>
         <span className="tiny sheet-chat-status-text">{entry.text}</span>
         <span className="tiny">{time}</span>
         {routeBadge}
-      </article>
+      </article>,
     );
   }
   if (entry.kind === "user") {
@@ -189,7 +194,7 @@ export function SheetChatEntryRow({
     const routeLabel = parsed?.kind === "comment" ? t("sheetRouteChatAndComment")
       : parsed ? t("sheetRouteChatOnly") : t("sheetChatKindUser");
     const tone = parsed?.kind === "comment" ? "primary" : parsed ? "success" : "neutral";
-    return (
+    return withInlineSlot(
       <article className="sheet-chat-entry sheet-chat-human" data-kind="user" data-role={role} data-route={parsed?.kind ?? "native"}>
         <header className="tl-head">
           <span className="tl-author">{t("sheetChatActorHuman")}</span>
@@ -209,12 +214,12 @@ export function SheetChatEntryRow({
         </header>
         <p className="tl-prose break">{entry.text}</p>
         {unprovenNote}
-      </article>
+      </article>,
     );
   }
   const run = resolveRun(item.targetRunId);
   const author = run?.agentTitle || run?.stageLabel || t("sheetChatActorAgent");
-  return (
+  return withInlineSlot(
     <article
       className="sheet-chat-entry sheet-chat-agent"
       data-kind="assistant"
@@ -257,7 +262,7 @@ export function SheetChatEntryRow({
         </div>
       ) : null}
       {unprovenNote}
-    </article>
+    </article>,
   );
 }
 

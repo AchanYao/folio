@@ -150,10 +150,10 @@ export function renderChatBlocks(
       const scope = chatScopeKey(item);
       const hideHeader = lastAgentKey === scope;
       lastAgentKey = scope;
-      nodes.push(<SheetChatEntryRow key={block.key} item={item} resolveRun={resolveRun} hideHeader={hideHeader} actions={actions} />);
+      nodes.push(<SheetChatEntryRow key={block.key} item={item} resolveRun={resolveRun} hideHeader={hideHeader} actions={actions} surface="task-sheet" />);
     } else {
       lastAgentKey = null;
-      nodes.push(<SheetChatEntryRow key={block.key} item={item} resolveRun={resolveRun} actions={actions} />);
+      nodes.push(<SheetChatEntryRow key={block.key} item={item} resolveRun={resolveRun} actions={actions} surface="task-sheet" />);
     }
   }
   return { nodes, lastAgentKey };
@@ -218,7 +218,7 @@ function FoldBody({ fold, resolveRun, renderComment, entryActions }: { fold: She
             {groupChatBlocks(fold.unproven.map((item) => toChatItem(fold, item))).map((block) => (
               block.kind === "processGroup"
                 ? <SheetProcessGroupRow key={block.key} items={block.items} role={block.role} targetRunId={block.targetRunId} unprovenReason={block.unprovenReason} resolveRun={resolveRun} />
-                : <SheetChatEntryRow key={block.key} item={block.item} resolveRun={resolveRun} actions={entryActions} />
+                : <SheetChatEntryRow key={block.key} item={block.item} resolveRun={resolveRun} actions={entryActions} surface="task-sheet" />
             ))}
           </div>
         </div>

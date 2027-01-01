@@ -22,6 +22,9 @@ import { factoryCanvasMessages } from "@/features/factory-canvas/messages";
 import { sideChatMessages } from "@/features/side-chat/messages";
 import { workspaceToolsMessages } from "@/features/workspace-tools/messages";
 import { voiceMessages } from "@/features/voice/messages";
+import { pluginMessages } from "@/features/plugins/messages";
+import { crystallizeMessages } from "@/features/crystallize/messages";
+import { selfBootstrapMessages } from "@/features/self-bootstrap/messages";
 import type { MessageEntry } from "@/lib/message-entry";
 
 export type { FolioLanguage as Language } from "@shared/dto/common";
@@ -56,6 +59,9 @@ export const MESSAGE_CATALOGS = [
   sideChatMessages,
   workspaceToolsMessages,
   voiceMessages,
+  pluginMessages,
+  crystallizeMessages,
+  selfBootstrapMessages,
 ] as const;
 
 const messages = {
@@ -82,6 +88,9 @@ const messages = {
   ...sideChatMessages,
   ...workspaceToolsMessages,
   ...voiceMessages,
+  ...pluginMessages,
+  ...crystallizeMessages,
+  ...selfBootstrapMessages,
 } as const satisfies Record<string, MessageEntry>;
 
 export type MessageKey = keyof typeof messages;

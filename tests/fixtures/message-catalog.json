@@ -595,6 +595,146 @@
     "已启动，进入定时等待（已移至待验收）。",
     "Started. Waiting for the timer (moved to awaiting acceptance)."
   ],
+  "bootstrapClearTarget": [
+    "清除",
+    "Clear"
+  ],
+  "bootstrapCommandLabel": [
+    "改本页（打开自举浮笺）",
+    "Improve this page (self-bootstrap slip)"
+  ],
+  "bootstrapContextAppearance": [
+    "外观与视口",
+    "Appearance & viewport"
+  ],
+  "bootstrapContextPath": [
+    "路径（已剥离 query/hash）",
+    "Path (query/hash stripped)"
+  ],
+  "bootstrapContextTarget": [
+    "锚定区块",
+    "Anchored block"
+  ],
+  "bootstrapDefaultTitle": [
+    "改进页面 {0}",
+    "Improve page {0}"
+  ],
+  "bootstrapDescAppearance": [
+    "风格与主题",
+    "Style & theme"
+  ],
+  "bootstrapDescLanguage": [
+    "界面语言",
+    "Language"
+  ],
+  "bootstrapDescPath": [
+    "页面路径",
+    "Pathname"
+  ],
+  "bootstrapDescSection": [
+    "运行时白名单页面上下文",
+    "Runtime whitelisted page context"
+  ],
+  "bootstrapDescTargetAttrs": [
+    "白名单属性",
+    "Whitelisted attributes"
+  ],
+  "bootstrapDescTargetPath": [
+    "区块结构路径",
+    "Structural path"
+  ],
+  "bootstrapDescTargetRect": [
+    "区块几何",
+    "Bounds"
+  ],
+  "bootstrapDescTargetRole": [
+    "ARIA 角色",
+    "ARIA role"
+  ],
+  "bootstrapDescView": [
+    "视图",
+    "View"
+  ],
+  "bootstrapDescViewport": [
+    "视口",
+    "Viewport"
+  ],
+  "bootstrapMenuAction": [
+    "改本页 · 自举浮笺",
+    "Improve this page"
+  ],
+  "bootstrapNoActiveProject": [
+    "暂无可用项目",
+    "No active project"
+  ],
+  "bootstrapNoteLabel": [
+    "改进说明",
+    "Improvement note"
+  ],
+  "bootstrapNotePlaceholder": [
+    "描述当前页面需要改进的问题或交互细节…",
+    "Describe what should be improved on this page…"
+  ],
+  "bootstrapNoteRequired": [
+    "请先填写改进说明",
+    "Please enter an improvement note"
+  ],
+  "bootstrapOpenTask": [
+    "查看任务",
+    "View task"
+  ],
+  "bootstrapPickElement": [
+    "拾取区块",
+    "Pick block"
+  ],
+  "bootstrapPickerPrompt": [
+    "点击页面任意区块以记录结构路径（按 Esc 取消）",
+    "Click any block to record its structural path (Esc to cancel)"
+  ],
+  "bootstrapPickerSensitiveBlocked": [
+    "已拒绝采集敏感输入或受保护区域",
+    "Skipped sensitive input or protected region"
+  ],
+  "bootstrapPrivacyShield": [
+    "白名单模式：绝不采集正文、表单值、口令、Cookie 或令牌",
+    "Whitelist only: never collects text, form values, passwords, cookies, or tokens"
+  ],
+  "bootstrapProjectDefaultOption": [
+    "{0}（智能匹配）",
+    "{0} (default)"
+  ],
+  "bootstrapRepickElement": [
+    "重选区块",
+    "Re-pick"
+  ],
+  "bootstrapShortcutLabel": [
+    "打开「改本页」自举浮笺",
+    "Toggle Improve-this-page slip"
+  ],
+  "bootstrapSlipTitle": [
+    "改本页 · 自举浮笺",
+    "Improve this page"
+  ],
+  "bootstrapStartAfterCreate": [
+    "创建并启动",
+    "Start immediately"
+  ],
+  "bootstrapSubmit": [
+    "创建改进任务",
+    "Create task"
+  ],
+  "bootstrapSubmitting": [
+    "正在创建…",
+    "Creating…"
+  ],
+  "bootstrapTargetProject": [
+    "目标项目",
+    "Target project"
+  ],
+  "bootstrapTaskCreated": [
+    "已创建页面改进任务",
+    "Improvement task created"
+  ],
   "branchNotFoundInThe": [
     "当前仓库列表里没有这根分支",
     "Branch not found in the current repository list"
@@ -1366,6 +1506,158 @@
   "creatingSetupTask": [
     "正在生成…",
     "Creating…"
+  ],
+  "crystallizeActionButton": [
+    "结晶为任务",
+    "Crystallize"
+  ],
+  "crystallizeActionClose": [
+    "收起结晶预览",
+    "Hide preview"
+  ],
+  "crystallizeBindingLabel": [
+    "绑定方式",
+    "Binding"
+  ],
+  "crystallizeConfirm": [
+    "确认结晶",
+    "Confirm crystallize"
+  ],
+  "crystallizeConfirming": [
+    "正在结晶…",
+    "Crystallizing…"
+  ],
+  "crystallizeIneligibleArchived": [
+    "当前会话已归档，已自动切换为「新建独立任务」。",
+    "Session is archived; switched to new independent task."
+  ],
+  "crystallizeIneligibleConnection": [
+    "所选项目/模板目标宿主机与当前会话不一致，已自动切换为「新建独立任务」。",
+    "Target host differs from this session; switched to new independent task."
+  ],
+  "crystallizeIneligibleDirectory": [
+    "当前目录与所选项目/模板工作目录不兼容，已自动切换为「新建独立任务」。",
+    "Directory is incompatible with the project/template workspace; switched to new independent task."
+  ],
+  "crystallizeIneligibleNoProject": [
+    "请先选择目标项目。",
+    "Select a target project first."
+  ],
+  "crystallizeIneligibleNoTemplate": [
+    "未选择工作流模板，将以「新建独立任务」保存草稿。",
+    "No template selected; will save as a new independent draft task."
+  ],
+  "crystallizeIneligibleOwned": [
+    "当前会话已归属其他任务，已自动切换为「新建独立任务」。",
+    "Session is already bound to a task; switched to new independent task."
+  ],
+  "crystallizeIneligiblePermissions": [
+    "当前会话存在待处理权限请求，已自动切换为「新建独立任务」。",
+    "Session has pending permission requests; switched to new independent task."
+  ],
+  "crystallizeIneligibleStageKind": [
+    "所选模板的首阶段不是可直接接管的代理阶段，已自动切换为「新建独立任务」。",
+    "The template's first stage is not an adoptable agent stage; switched to new independent task."
+  ],
+  "crystallizeIneligibleStatus": [
+    "当前会话状态不支持原地接管，已自动切换为「新建独立任务」。",
+    "Session state cannot be adopted in place; switched to new independent task."
+  ],
+  "crystallizeLabelSyncWarn": [
+    "任务已绑定，但未能同步远端会话标签（不影响当前任务）。",
+    "Task bound, but syncing the remote session label failed (task unaffected)."
+  ],
+  "crystallizeModeAdopt": [
+    "原地绑定当前对话",
+    "Adopt this session"
+  ],
+  "crystallizeModeDetach": [
+    "新建独立任务",
+    "New independent task"
+  ],
+  "crystallizeNoTemplateOption": [
+    "不使用模板（草稿）",
+    "No template (draft)"
+  ],
+  "crystallizePreviewSub": [
+    "原地调整归属，显式确认生效",
+    "Adjust project, template, and binding before confirming"
+  ],
+  "crystallizePreviewTitle": [
+    "顺流结晶为正式任务",
+    "Crystallize into task"
+  ],
+  "crystallizeRetryStart": [
+    "重试启动",
+    "Retry start"
+  ],
+  "crystallizeSafeHint": [
+    "聊天输入框 Enter 仅发送消息，绝不误触发结晶",
+    "Pressing Enter in chat never triggers crystallization"
+  ],
+  "crystallizeStartImmediately": [
+    "创建后立即启动工作流",
+    "Start workflow immediately after creating"
+  ],
+  "crystallizeTitleLabel": [
+    "任务标题",
+    "Task title"
+  ],
+  "crystallizeTitlePlaceholder": [
+    "输入任务标题…",
+    "Enter task title…"
+  ],
+  "crystallizeTitleRequired": [
+    "请填写任务标题",
+    "Please enter a task title"
+  ],
+  "crystallizeUndoAction": [
+    "撤销结晶 ({0}s)",
+    "Undo ({0}s)"
+  ],
+  "crystallizeUndoCloseReason": [
+    "顺流结晶 30 秒内原地撤销",
+    "Undone within 30s of free-session crystallization"
+  ],
+  "crystallizeUndoConflict": [
+    "该任务已进入后续流程，无法直接撤销结晶",
+    "Task has already advanced and can no longer be undone here"
+  ],
+  "crystallizeUndoDone": [
+    "已撤销结晶并解绑任务，原自由对话已完整保留",
+    "Crystallization undone; task closed and free chat preserved"
+  ],
+  "crystallizeUndoModeAdopt": [
+    "原地绑定当前对话",
+    "Adopted session"
+  ],
+  "crystallizeUndoModeDetach": [
+    "独立任务",
+    "Independent task"
+  ],
+  "crystallizeUndoRemoteRunning": [
+    "任务已关闭，原自由对话不受影响；注意新拉起的远端代理未自动停止",
+    "Task closed and free chat untouched; note the newly started remote agent was not stopped automatically"
+  ],
+  "crystallizeUndoSub": [
+    "撤销将干净关闭并解绑草稿任务，原自由对话 100% 保留",
+    "Undo closes and detaches the draft task while keeping this free chat intact"
+  ],
+  "crystallizeUndoTitle": [
+    "已结晶为任务 · {0}（{1}）",
+    "Crystallized into task · {0} ({1})"
+  ],
+  "crystallizeUndoing": [
+    "正在撤销…",
+    "Undoing…"
+  ],
+  "crystallizeViewTask": [
+    "查看任务 →",
+    "View task →"
+  ],
+  "crystallizeWorktreeFreezeWarn": [
+    "注意：当前会话位于普通目录，原地绑定将永久关闭本任务后续阶段的 Worktree 隔离。",
+    "Note: Adopting a non-worktree directory permanently disables Worktree isolation for subsequent stages of this task."
   ],
   "ctrlApplyConfig": [
     "应用配置",
@@ -2939,6 +3231,84 @@
   "explicitlyInterrupt": [
     " 对方正在执行时，明确打断并发送",
     " Explicitly interrupt a running turn and send"
+  ],
+  "extCommandSectionLabel": [
+    "页面与扩展命令",
+    "Commands & extensions"
+  ],
+  "extDeckBandTitle": [
+    "扩展信息",
+    "Extensions"
+  ],
+  "extFaultCompactLabel": [
+    "扩展异常",
+    "Ext fault"
+  ],
+  "extFaultCompactTitle": [
+    "扩展「{0}」渲染异常（已隔离），点击重试",
+    "Extension \"{0}\" crashed (isolated). Click to retry."
+  ],
+  "extFaultIsolated": [
+    "{0}（{1}）渲染异常并已隔离，主界面与对话流不受影响",
+    "{0} ({1}) crashed and was isolated; the main shell and thread remain unaffected."
+  ],
+  "extFaultRetry": [
+    "重试",
+    "Retry"
+  ],
+  "extManageActiveSummary": [
+    "当前已挂载 {0} 项槽位扩展，运行正常。",
+    "{0} active slot extensions running normally.",
+    "{0} active slot extension running normally."
+  ],
+  "extManageCommandBadge": [
+    "命令面板",
+    "Command"
+  ],
+  "extManageFaultCount": [
+    "{0} 异常",
+    "{0} faults",
+    "{0} fault"
+  ],
+  "extManageOverflowBadge": [
+    "已溢出收纳",
+    "Overflow"
+  ],
+  "extManageOverflowHint": [
+    "顶栏槽位已满，来自 {0} 的扩展已自动收纳至此处与全局搜索",
+    "Horizon cap reached; extension from {0} moved here and to command search."
+  ],
+  "extManageRetryMount": [
+    "重试挂载",
+    "Retry"
+  ],
+  "extManageRunAction": [
+    "打开",
+    "Run"
+  ],
+  "extManageSuppressedBadge": [
+    "已抑制",
+    "Suppressed"
+  ],
+  "extManageTitle": [
+    "前端扩展 · 槽位与兼容",
+    "Frontend extensions"
+  ],
+  "extSuppressDuplicateId": [
+    "重复的扩展 ID 声明，已忽略。",
+    "Duplicate extension ID declaration; ignored."
+  ],
+  "extSuppressNativeCanvas": [
+    "与原生画布能力重叠，已自动去重抑制。",
+    "Overlaps native Canvas features; suppressed automatically."
+  ],
+  "extSuppressNativeFolio": [
+    "与原生 Folio 任务/流程能力重叠，已自动去重抑制。",
+    "Overlaps native Folio task/workflow features; suppressed automatically."
+  ],
+  "extSuppressUnsupportedKind": [
+    "不受支持的旧客户端扩展声明类型，已忽略。",
+    "Unsupported legacy client extension declaration kind; ignored."
   ],
   "external": [
     "外部",

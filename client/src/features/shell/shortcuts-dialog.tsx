@@ -86,6 +86,19 @@ export function ShortcutsDialog({
     </>
   );
 
+  const modBootstrapKeys = apple ? (
+    <>
+      <KeyCap>⌘</KeyCap>
+      <KeyCap>.</KeyCap>
+    </>
+  ) : (
+    <>
+      <KeyCap>Ctrl</KeyCap>
+      <span className="shortcuts-sep" aria-hidden="true">+</span>
+      <KeyCap>.</KeyCap>
+    </>
+  );
+
   return (
     <Dialog
       open={open}
@@ -137,6 +150,7 @@ export function ShortcutsDialog({
                     </>
                   )}
                 />
+                <ShortcutRow label={t("bootstrapShortcutLabel")} keys={modBootstrapKeys} />
                 <ShortcutRow label={t("shortcutsNewTask")} dim={singleOff} keys={<KeyCap dim={singleOff}>C</KeyCap>} />
                 <ShortcutRow label={t("shortcutsToggleDialog")} dim={singleOff} keys={<KeyCap dim={singleOff}>?</KeyCap>} />
               </div>

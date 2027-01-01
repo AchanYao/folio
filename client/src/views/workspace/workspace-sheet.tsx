@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { ArrowLeft, ArrowUp, ChevronDown, MessageSquare, Plus, Square } from "lucide-react";
+import { ArrowLeft, ArrowUp, ChevronDown, MessageSquare, Plus, Sparkles, Square } from "lucide-react";
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { ProjectDto, TaskDto } from "@shared/dto/task";
+import type { WorkflowTemplateDto } from "@shared/dto/workflow";
 import type { ChatEntry } from "@shared/dto/stage-chat";
 import type { RewindModeDto } from "@shared/dto/workspace-controls";
 import { Badge } from "@/components/ui/badge";
@@ -36,6 +37,11 @@ import type { SideChatMainContext } from "@/features/side-chat/side-chat-targets
 import type { TaskEventNotice } from "@/features/side-chat/use-side-chat-target";
 import type { ResolvedWatchPin, WatchPinsModel } from "@/features/side-chat/watch-pins-store";
 import { WatchPinsStrip } from "@/features/side-chat/watch-pins-strip";
+import { CrystallizePreviewBar } from "@/features/crystallize/crystallize-preview-bar";
+import { CrystallizeUndoBar } from "@/features/crystallize/crystallize-undo-bar";
+import { useCrystallize } from "@/features/crystallize/use-crystallize";
+import { ThreadSlotContextProvider } from "@/features/plugins/slot-context";
+import { CommentSelectionBar } from "@/views/detail/comment-selection-bar";
 import { ArchivedAgentBanner, ArchivedReadOnlyFooter, ManagedReadOnlyFooter } from "./archived-agent-banner";
 import { useWorkspaceChat } from "./use-workspace-chat";
 
@@ -45,12 +51,15 @@ export function WorkspaceSheetView({
   requestedAgentId,
   connections,
   projects = [],
+  templates = [],
+  dispatchEnabled = true,
   activeTasks = [],
   visible,
   watchPins = null,
   resolvedWatchPins = [],
   taskEventNotice = null,
   onSideChatOpenChange,
+  onTaskChanged,
   onExpired,
   onBackToDeck,
   onOpenWorkspace,
@@ -61,12 +70,15 @@ export function WorkspaceSheetView({
   requestedAgentId: string | null;
   connections: ConnectionDto[];
   projects?: ProjectDto[];
+  templates?: WorkflowTemplateDto[];
+  dispatchEnabled?: boolean;
   activeTasks?: TaskDto[];
   visible: boolean;
   watchPins?: WatchPinsModel | null;
   resolvedWatchPins?: ResolvedWatchPin[];
   taskEventNotice?: TaskEventNotice | null;
   onSideChatOpenChange?: (open: boolean) => void;
+  onTaskChanged?: () => void;
   onExpired?: () => void;
   onBackToDeck: () => void;
   onOpenWorkspace: (connectionId: string, workspaceId: string, agentId?: string | null, mode?: "push" | "replace") => void;
@@ -331,12 +343,29 @@ export function WorkspaceSheetView({
     },
   });
   const wsStatusDotTone = managedOwner || isRunning ? "primary" : chat.archived ? "warning" : "neutral";
+  const crystallize = useCrystallize({
+    connectionId,
+    connectionName: chat.detail?.connectionName || conn?.name || connectionId,
+    workspaceId,
+    workspaceTitle: displayTitle,
+    workspaceDirectory: ws?.workspaceDirectory ?? null,
+    hostOnline: conn ? conn.freshness === "live" : Boolean(chat.detail),
+    archived: chat.archived,
+    agent,
+    entries: chat.entries,
+    projects,
+    templates,
+    dispatchEnabled,
+    onRefreshChat: chat.refresh,
+    onTaskChanged,
+  });
   const wsSendDisabled = !agent || sending || unknownLocked || draft.trim().length === 0;
   const wsPlaceholder = mobileComposer.collapsed
     ? (isRunning ? t("sheetMobileChatRunningPlaceholder") : t("sheetMobileWorkspacePlaceholder"))
     : (isRunning ? t("wsRunningPlaceholder") : t("wsFreeChatPlaceholder"));
 
   return (
+    <ThreadSlotContextProvider connectionId={connectionId} workspaceId={workspaceId} agentId={agent?.id ?? null}>
     <div className="sheet-shell ws-sheet-shell" data-sidechat-open={sideChatOpen ? "true" : undefined}>
       <header className="sheet-fixed-head ws-sheet-head">
         {isMobile ? (
@@ -359,6 +388,18 @@ export function WorkspaceSheetView({
                 <Badge tone="warning">{t("workspaceStatusArchivedReadOnly")}</Badge>
               ) : null}
             </div>
+            {crystallize.canTrigger ? (
+              <button
+                type="button"
+                className="sheet-mobile-icon-btn crystallize-mobile-trigger"
+                aria-label={t(crystallize.open ? "crystallizeActionClose" : "crystallizeActionButton")}
+                title={t(crystallize.open ? "crystallizeActionClose" : "crystallizeActionButton")}
+                aria-pressed={crystallize.open}
+                onClick={crystallize.toggleOpen}
+              >
+                <Sparkles size={17} aria-hidden="true" />
+              </button>
+            ) : null}
             <button
               type="button"
               className="sheet-mobile-icon-btn"
@@ -387,6 +428,12 @@ export function WorkspaceSheetView({
                 ) : (
                   <Badge tone="neutral">{t("workspaceBadgeFree")}</Badge>
                 )}
+                {crystallize.canTrigger ? (
+                  <Button type="button" size="sm" variant={crystallize.open ? "default" : "outline"} aria-pressed={crystallize.open} onClick={crystallize.toggleOpen}>
+                    <Sparkles size={13} aria-hidden="true" />
+                    <span>{t(crystallize.open ? "crystallizeActionClose" : "crystallizeActionButton")}</span>
+                  </Button>
+                ) : null}
                 <Button
                   type="button"
                   size="sm"
@@ -485,6 +532,7 @@ export function WorkspaceSheetView({
                   unprovenReason: null,
                 }}
                 resolveRun={resolveRun}
+                surface="workspace-sheet"
                 actions={{
                   readOnly: isReadOnly,
                   onQuote: (raw) => {
@@ -514,9 +562,11 @@ export function WorkspaceSheetView({
             ))}
           </div>
         )}
+        <CrystallizePreviewBar model={crystallize} onOpenTask={onOpenTask} />
       </div>
 
       <div className="sheet-composer-dock ws-sheet-composer">
+        <CrystallizeUndoBar model={crystallize} agentId={agent?.id ?? null} managedTaskId={managedOwner?.taskId ?? null} onOpenTask={onOpenTask} />
         {managedOwner ? (
           <ManagedReadOnlyFooter />
         ) : isReadOnly ? (
@@ -712,6 +762,8 @@ export function WorkspaceSheetView({
         onOpenChange={(open) => { if (!open) setRewindTarget(null); }}
         onConfirm={handleConfirmRewind}
       />
+      <CommentSelectionBar enabled={!chat.loading} resetKey={mainScopeKey} surface="workspace-sheet" />
     </div>
+    </ThreadSlotContextProvider>
   );
 }

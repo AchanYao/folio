@@ -24,6 +24,7 @@ import { ProjectEditor } from "@/features/overview/project-editor";
 import { DeckEntry } from "@/features/overview/deck-entry";
 import { RecentWorkspacesBand } from "@/features/overview/recent-workspaces-band";
 import { ScheduleDigest } from "@/features/overview/schedule-digest";
+import { DeckBandSlot } from "@/features/plugins/slot-hosts";
 import { projectDriverState } from "@/features/overview/deck-capabilities";
 import { PermissionRequestCard } from "@/features/permissions/permission-request-card";
 
@@ -449,6 +450,7 @@ export function Overview({
           )}
         </section>
         <ScheduleDigest connections={connections} revision={revision} onOpenSchedules={onOpenSchedules ?? onOpenScheduling} />
+        <DeckBandSlot />
       </div>
       <DeckEntry
         projects={projects}

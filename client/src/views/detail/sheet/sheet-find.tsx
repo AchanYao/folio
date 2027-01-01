@@ -135,7 +135,7 @@ function applyFindHighlights(root: HTMLElement, matches: readonly SheetFindMatch
 
 function hasHigherEscapeLayer(): boolean {
   return typeof document !== "undefined"
-    && Boolean(document.querySelector(".comment-stage-options, .comment-selection-bar"));
+    && Boolean(document.querySelector(".comment-stage-options, .comment-selection-bar, .bootstrap-picker-capsule"));
 }
 
 function scrollMatchIntoView(match: SheetFindMatch | undefined) {

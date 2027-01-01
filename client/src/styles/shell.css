@@ -581,3 +581,142 @@
     to { opacity: 1; transform: translateY(0); }
   }
 }
+
+/* C-T10: 5-slot extensions, command palette actions, Manage drawer extensions & toast avoidance */
+.ext-boundary-inner { display: contents; }
+.ext-horizon-slot { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.ext-horizon-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  max-width: 148px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--background));
+  color: hsl(var(--foreground));
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  min-width: 0;
+}
+button.ext-horizon-pill:hover { background: hsl(var(--accent)); }
+.ext-horizon-fault {
+  background: hsl(var(--destructive-soft));
+  border-color: hsl(var(--destructive));
+  color: hsl(var(--destructive));
+}
+.ext-deck-band .ext-deck-tray {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+  padding: 6px;
+  border-radius: var(--tray-radius);
+  background: hsl(var(--muted));
+}
+.ext-deck-item { min-width: 0; }
+.ext-deck-card {
+  padding: 12px 14px;
+  border-radius: var(--card-radius);
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--background));
+  display: grid;
+  gap: 6px;
+}
+.ext-fault-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--card-radius);
+  border: 1px solid hsl(var(--border));
+  border-left: 3px solid hsl(var(--destructive));
+  background: hsl(var(--destructive-soft));
+  color: hsl(var(--destructive));
+  font-size: 12px;
+}
+.ext-fault-copy { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ext-fault-copy svg { flex: none; }
+
+.manage-bootstrap-wrap {
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid hsl(var(--border));
+}
+.manage-bootstrap-action {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: max(4px, calc(var(--card-radius) - 2px));
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--muted));
+  color: hsl(var(--foreground));
+  font-size: 13px;
+  font-weight: 550;
+  text-align: left;
+}
+.manage-bootstrap-action:hover { background: hsl(var(--accent)); border-color: hsl(var(--primary)); }
+.manage-bootstrap-label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+
+.manage-ext-section {
+  padding-top: 8px;
+  margin-top: 8px;
+  border-top: 1px solid hsl(var(--border));
+  display: grid;
+  gap: 6px;
+}
+.manage-ext-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.manage-ext-list { display: grid; gap: 6px; max-height: 220px; overflow-y: auto; }
+.manage-ext-row {
+  padding: 7px 8px;
+  border-radius: max(4px, calc(var(--card-radius) - 2px));
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--background));
+  display: grid;
+  gap: 4px;
+}
+.manage-ext-row-fault {
+  border-left: 3px solid hsl(var(--destructive));
+  background: hsl(var(--destructive-soft));
+}
+.manage-ext-row-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+.manage-ext-name { font-size: 12px; font-weight: 600; min-width: 0; }
+.manage-ext-note { margin: 0; font-size: 12px; color: hsl(var(--muted-foreground)); line-height: 1.4; }
+.manage-ext-action { justify-self: start; }
+
+.cmd-commands {
+  padding: 8px 10px 6px;
+  border-bottom: 1px solid hsl(var(--border));
+  display: grid;
+  gap: 4px;
+}
+.cmd-command-list { display: grid; gap: 2px; }
+.cmd-command-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: max(4px, calc(var(--card-radius) - 2px));
+  background: transparent;
+  color: hsl(var(--foreground));
+  font-size: 13px;
+  text-align: left;
+  min-width: 0;
+}
+.cmd-command-item:hover,
+.cmd-command-item[data-active="true"] {
+  background: hsl(var(--accent));
+  box-shadow: inset 2px 0 0 hsl(var(--primary));
+}
+
+.app-root[data-bootstrap-slip-open="true"] .feedback {
+  inset: calc(var(--nav-h) + 12px) 16px auto auto;
+}

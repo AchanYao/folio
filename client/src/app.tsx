@@ -7,7 +7,10 @@ import type { WorkflowTemplateDto } from "@shared/dto/workflow";
 import { Button } from "@/components/ui/button";
 import { notify, ResourceError } from "@/components/ui/feedback";
 import { AppShell } from "@/features/shell/app-shell";
-import { GlobalSearch, useGlobalSearch } from "@/features/shell/global-search";
+import { GlobalSearch, useGlobalSearch, type GlobalSearchCommand } from "@/features/shell/global-search";
+import { isInsideBootstrapSlip, SelfBootstrapSlip } from "@/features/self-bootstrap/self-bootstrap-slip";
+import { useSelfBootstrap } from "@/features/self-bootstrap/use-self-bootstrap";
+import { isEditableTarget } from "@/lib/shortcuts";
 import { SessionGate, type DeskSession } from "@/features/shell/session-gate";
 import { ShortcutsDialog } from "@/features/shell/shortcuts-dialog";
 import { usePageRoute } from "@/features/shell/use-page-route";
@@ -333,7 +336,17 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
     openFirstTask: (nextId, trigger) => finishOpenTaskRef.current(nextId, trigger, { keepReview: true, pushState: "board-review" }),
     returnToBoardUrl: () => writeBoardTaskUrl(null, "replace"),
   });
-  const needsTemplates = creating !== null || view === "settings" || (view === "board" && Boolean(taskId)) || inboxWorkspace.inboxDetailOpen
+  const selfBootstrap = useSelfBootstrap({
+    view,
+    routeKey: `${view}:${taskId ?? ""}:${workspace?.connectionId ?? ""}:${workspace?.workspaceId ?? ""}:${shareLanding ? "share" : ""}`,
+    projects,
+    dispatchEnabled,
+    externalModalOpen: shareLanding || creating !== null || shortcutsOpen,
+    onTaskCreated: () => setRevision((value) => value + 1),
+    onOpenTask: (id) => finishOpenTaskRef.current(id),
+  });
+  const needsTemplates = creating !== null || view === "settings" || view === "workspace" || selfBootstrap.open
+    || (view === "board" && Boolean(taskId)) || inboxWorkspace.inboxDetailOpen
     || (view === "overview" && (editingProject || projects.some((project) => project.defaultTemplateId)));
   const templateResource = useResource<WorkflowTemplateDto>("/api/templates", "templates", revision, onExpired, needsTemplates, false);
   const { data: templates } = templateResource;
@@ -446,6 +459,13 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
     onToggleShortcutsDialog: toggleShortcutsDialog,
     onFocusSearch: (selectAll) => search.openSearch(selectAll),
     onHandleSearchEscape: search.handleEscape,
+    onToggleSelfBootstrap: shareLanding ? undefined : selfBootstrap.toggleSlip,
+    onHandleSelfBootstrapEscape: (target) => {
+      if (!selfBootstrap.visible || selfBootstrap.picking) return false;
+      if (isEditableTarget(target) && !isInsideBootstrapSlip(target)) return false;
+      selfBootstrap.closeSlip();
+      return true;
+    },
     canCreateTask: projects.length > 0,
     onNewTask: () => { setCreateProjectId(""); setCreating("task"); },
     onGoOverview: () => go("overview"),
@@ -498,9 +518,24 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
       onExpired={onExpired}
       shortcutsOpen={shortcutsOpen}
       onOpenShortcuts={toggleShortcutsDialog}
+      onOpenSelfBootstrap={shareLanding ? undefined : selfBootstrap.openSlip}
+      bootstrapSlipOpen={selfBootstrap.visible && !selfBootstrap.picking}
       onOpenSearch={() => search.openSearch(false)}
       platform={shortcuts.platform}
-      search={<GlobalSearch search={search} platform={shortcuts.platform} singleKeyEnabled={shortcuts.singleKeyEnabled} onNavigate={(next) => go(next)} />}
+      search={
+        <GlobalSearch
+          search={search}
+          platform={shortcuts.platform}
+          singleKeyEnabled={shortcuts.singleKeyEnabled}
+          commands={shareLanding ? [] : ([{
+            id: "self-bootstrap:open",
+            label: t("bootstrapCommandLabel"),
+            shortcut: shortcuts.platform === "apple" ? "⌘." : "Ctrl .",
+            onRun: selfBootstrap.openSlip,
+          }] satisfies GlobalSearchCommand[])}
+          onNavigate={(next) => go(next)}
+        />
+      }
       contentRef={contentRef}
       extra={
         <>
@@ -542,6 +577,7 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
               return target;
             }}
           />
+          <SelfBootstrapSlip model={selfBootstrap} onOpenTask={board.openTask} />
         </>
       }
     >
@@ -700,12 +736,15 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           requestedAgentId={workspaceAgentFromSearch(locationSearch)}
           connections={connections}
           projects={projects}
+          templates={templates}
+          dispatchEnabled={dispatchEnabled}
           activeTasks={activeTasks}
           visible={visible}
           watchPins={watchPins}
           resolvedWatchPins={resolvedWatchPins}
           taskEventNotice={taskEventNotice}
           onSideChatOpenChange={setSideChatNeedsAgents}
+          onTaskChanged={() => setRevision((value) => value + 1)}
           onExpired={onExpired}
           onBackToDeck={() => go("overview")}
           onOpenWorkspace={navigateWorkspace}

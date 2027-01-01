@@ -7,7 +7,8 @@ import type { AdmissionEligibility } from "../resource-pools/admission.js";
 import type { WorkflowArchive } from "../workflow-archive.js";
 import type { WorkflowObservations } from "../workflow-observations.js";
 import type { AgentReuseHost } from "./agent-reuse.js";
-import type { ClosureHost } from "./closure.js";
+import { aliasEndpointsForAttach, attachAgentLockKey } from "../attach-session-workspace.js";
+import type { ClosureHost, ExternalSessionLabelClear } from "./closure.js";
 import type { CreationHost } from "./creation.js";
 import type { DeliveryCommitHost } from "./delivery-commit.js";
 import type { EngineCore, WorkflowFlows } from "./engine-core.js";
@@ -420,10 +421,39 @@ export function buildHosts(deps: HostDeps): Hosts {
 
     closure: {
       stamp: () => core.stamp(),
+      track: (work) => core.track(work),
       captureCachedUsage: (run) => flows().observationsCommit.captureCachedUsage(run),
       advanceTurnGeneration: (runId) => core.advanceTurnGeneration(runId),
       forgetRun: (runId) => core.forgetRun(runId),
       enqueueClose: (taskId) => archive.enqueueClose(taskId),
+      clearExternalSessionLabel: async ({ taskId, connectionId, agentId, endpointGeneration }: ExternalSessionLabelClear) => {
+        if (core.stopped() || !store.isOpen() || !bridge.isLive(connectionId)) return;
+        const lockKey = attachAgentLockKey(store, (id) => bridge.liveServerId(id), connectionId, agentId);
+        await core.exclusive(lockKey, async () => {
+          if (core.stopped() || !store.isOpen() || !bridge.isLive(connectionId)) return;
+          const connection = store.connections.getConnection(connectionId);
+          if (!connection || connection.endpoint_generation !== endpointGeneration) return;
+          const endpoints = aliasEndpointsForAttach(store, connection, null, (id) => bridge.liveServerId(id));
+          if (endpoints.some((ep) => store.runs.openStageBindings(ep.connectionId, ep.endpointGeneration).some((b) => b.agentId === agentId))) return;
+          if (store.runs.agentBoundToOtherTask({
+            taskId,
+            agentId,
+            endpoints: endpoints.map((ep) => ({ connectionId: ep.connectionId, endpointGeneration: ep.verifiedHost ? null : ep.endpointGeneration })),
+          })) return;
+          const answer = await observations.inspect(connectionId, agentId);
+          if (!answer.ok || !answer.value || answer.value.labels?.["folio.task_id"]?.trim() !== taskId) return;
+          if (core.stopped() || !store.isOpen() || !bridge.isLive(connectionId)) return;
+          if (store.connections.getConnection(connectionId)?.endpoint_generation !== endpointGeneration) return;
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const update = bridge.updateAgentLabels(connectionId, agentId, { "folio.task_id": "" }, endpointGeneration);
+          void update.catch(() => undefined);
+          const timeout = new Promise<never>((_r, reject) => { timer = setTimeout(() => reject(new Error("label_clear_timeout")), 5000); timer.unref?.(); });
+          try { await Promise.race([update, timeout]); } finally { if (timer) clearTimeout(timer); }
+          if (core.stopped() || !store.isOpen() || !bridge.isLive(connectionId)) return;
+          if (store.connections.getConnection(connectionId)?.endpoint_generation !== endpointGeneration) return;
+          bridge.acceptWorkflowObservation(connectionId, { ...answer.value, labels: { ...(answer.value.labels ?? {}), "folio.task_id": "" } });
+        });
+      },
       flushReadyWaits: (options) => core.flushReadyWaits(options),
       drainWaitingSlots: (projectId, options) => flows().scheduling.drainWaitingSlots(projectId, options),
     },
