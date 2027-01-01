@@ -310,3 +310,43 @@ it("updates explicit Automatic night at the local minute boundary and receives a
   });
   expect(document.documentElement.dataset.style).toBe("forest");
 });
+
+it("switches to Classic Indigo in both languages, persists across reload, and syncs theme-color", async () => {
+  ensureThemeColorMeta();
+  systemTheme(false);
+  localStorage.setItem("folio.interface-language", "en");
+  await mount(true);
+  expect(document.documentElement.dataset.style).toBe("atelier");
+
+  await selectAppearance("Appearance", "Light", "Done", "Classic Indigo");
+  expect(document.documentElement.dataset.style).toBe("classic");
+  expect(theme()).toBe("light");
+  expect(localStorage.getItem("folio.style")).toBe("classic");
+  expect(localStorage.getItem(key)).toBe("light");
+  expect(themeColor()).toBe(appearanceColor(appearancePalette, "classic", "light", "--canvas"));
+
+  await mount(true);
+  expect(document.documentElement.dataset.style).toBe("classic");
+  expect(theme()).toBe("light");
+  expect(themeColor()).toBe(appearanceColor(appearancePalette, "classic", "light", "--canvas"));
+
+  await act(async () => byName("Manage").click());
+  const language = document.querySelector<HTMLSelectElement>(".manage-utilities .language-select")!;
+  await act(async () => {
+    language.value = "zh-CN";
+    language.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await act(async () => language.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+
+  await selectAppearance("外观", "深色", "完成", "经典靛蓝");
+  expect(document.documentElement.dataset.style).toBe("classic");
+  expect(theme()).toBe("dark");
+  expect(localStorage.getItem("folio.style")).toBe("classic");
+  expect(localStorage.getItem(key)).toBe("dark");
+  expect(themeColor()).toBe(appearanceColor(appearancePalette, "classic", "dark", "--canvas"));
+
+  await mount(true);
+  expect(document.documentElement.dataset.style).toBe("classic");
+  expect(theme()).toBe("dark");
+  expect(themeColor()).toBe(appearanceColor(appearancePalette, "classic", "dark", "--canvas"));
+});

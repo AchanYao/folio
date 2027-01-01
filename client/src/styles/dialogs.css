@@ -43,6 +43,7 @@
   padding: 8px;
   background: hsl(var(--muted));
 }
+.appearance-styles .ui-button:last-child:nth-child(odd) { grid-column: 1 / -1; min-height: 52px; }
 .appearance-styles .ui-button[aria-pressed="true"] { border-color: hsl(var(--primary)); background: hsl(var(--accent)); }
 .appearance-styles small { grid-column: 1 / -1; color: hsl(var(--muted-foreground)); font-size: 12px; }
 .appearance-swatch { display: flex; gap: 2px; }

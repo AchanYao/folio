@@ -1,4 +1,4 @@
-export const APPEARANCE_STYLES = ["atelier", "instrument", "forest", "mono"] as const;
+export const APPEARANCE_STYLES = ["atelier", "instrument", "forest", "mono", "classic"] as const;
 export const APPEARANCE_MODES = ["light", "dark", "auto"] as const;
 export const APPEARANCE_KEYS = { style: "folio.style", mode: "folio.theme" } as const;
 export const SYSTEM_THEME_QUERY = "(prefers-color-scheme: dark)";

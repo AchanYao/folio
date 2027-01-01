@@ -8,6 +8,7 @@ import {
   applyStickyCtrl,
   splitInputIntoUtf8Chunks,
 } from "../client/src/features/workspace-tools/terminal/terminal-protocol.js";
+import { readAppearancePalette } from "../client/appearance-html.js";
 import { resolveTerminalTheme } from "../client/src/features/workspace-tools/terminal/terminal-theme.js";
 import { resetRememberedTerminalSelectionForTest } from "../client/src/features/workspace-tools/terminal/use-workspace-terminal.js";
 import type { WorkspaceTerminalItemDto } from "../shared/dto/workspace-terminals.js";
@@ -570,5 +571,37 @@ describe("workspace terminals UI (AC-1 ~ AC-6, v1.1 contract)", () => {
     const dark = resolveTerminalTheme(rootEl);
     expect(dark.background).toMatch(/^#[0-9a-f]{6}$/i);
     expect(dark.background).not.toBe(light.background);
+  });
+
+  it("derives distinct classic indigo xterm themes for light and dark tokens", () => {
+    const palette = readAppearancePalette();
+    expect(palette).toHaveProperty("classic");
+    const classicPalette = (palette as Record<string, Record<"light" | "dark", Record<string, string>>>).classic!;
+    const rootEl = document.documentElement;
+    const applyTokens = (polarity: "light" | "dark") => {
+      rootEl.setAttribute("data-style", "classic");
+      rootEl.setAttribute("data-theme", polarity);
+      for (const [token, value] of Object.entries(classicPalette[polarity])) {
+        rootEl.style.setProperty(token, value);
+      }
+    };
+    try {
+      applyTokens("light");
+      const light = resolveTerminalTheme(rootEl);
+      expect(light.background).toBe("#ffffff");
+      expect(light.foreground).toMatch(/^#[0-9a-f]{6}$/i);
+      expect(light.cursor).toMatch(/^#[0-9a-f]{6}$/i);
+
+      applyTokens("dark");
+      const dark = resolveTerminalTheme(rootEl);
+      expect(dark.background).toMatch(/^#[0-9a-f]{6}$/i);
+      expect(dark.background).not.toBe(light.background);
+      expect(dark.cursor).toMatch(/^#[0-9a-f]{6}$/i);
+      expect(dark.cursor).not.toBe(light.cursor);
+    } finally {
+      for (const token of Object.keys(classicPalette.light)) {
+        rootEl.style.removeProperty(token);
+      }
+    }
   });
 });

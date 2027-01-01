@@ -9,7 +9,7 @@ Before approving a visual change, inspect the rendered screen in these states:
 - Desktop: 1440×900; check layout at 1280×800 as well.
 - Tablet: 960×800; check layout at 768px as well.
 - Phone: 375×812.
-- For shell changes, cross the three primary viewports with all four styles in light and dark. Check Automatic night against the 23:00 and 07:00 local boundaries, and verify the selected style, the browser theme color, and the sandbox preview after reload.
+- For shell changes, cross the three primary viewports with all five styles in light and dark. Check Automatic night against the 23:00 and 07:00 local boundaries, and verify the selected style, the browser theme color, and the sandbox preview after reload.
 
 Capture evidence for the primary changed screen in each state; state the reason when a state cannot be captured.
 
@@ -34,7 +34,7 @@ Each item maps to one hard rule in `docs/DESIGN.md`; a failure blocks approval.
 
 1. **Space and control budget**: horizon is 32px (44px narrow), with no fixed rail and no repeated system controls. The Deck and task sheet each use one bottom composer. Each board card has ≤3 info layers and ≤2 status badges; each decision row is scannable.
 2. **Four status color groups**: in-progress uses `primary`, needs-human uses `warning`, failed/blocked/error uses `danger`, normal wait/finished uses `neutral` or `success`. No fifth status color; no warning color on failures.
-3. **Surfaces and borders**: ground, horizon, tray, paper and overlay use the corresponding shared tokens; borders are fine in all eight palettes; no hard-coded `#hex`, `rgb(`, or `rgba(` in view CSS.
+3. **Surfaces and borders**: ground, horizon, tray, paper and overlay use the corresponding shared tokens; borders are fine in all ten palettes; no hard-coded `#hex`, `rgb(`, or `rgba(` in view CSS.
 4. **Type scale**: 12px metadata, 13–14px body, 15–16px sections, 20–24px page titles; numeric values use tabular numerals; code and paths use `var(--mono)`.
 5. **Component whitelist**: no bare `<select>` outside `select.tsx`, no new bare `<details>` dashed frames, no scattered new `.chip` variants, no `outline` + underlined `quiet-action` mixed in one action row. `Select` / `Badge` / `Disclosure` keep focus-visible rings and 44px touch targets at ≤960px and coarse pointers.
 6. **Detail collaboration flow and scrolling**: one left-aligned activity and conversation timeline, no nested vertical scrollbars. Active stages show chat; completed stages fold to a single line and reopen; a callback stage shows events, files and a regular comment composer. Verify direct chat, a checked conclusion, and unconfirmed delivery separately; ordinary chat never writes a duplicate comment. Disclosure frames are 1px solid, not dashed.

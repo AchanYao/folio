@@ -206,6 +206,14 @@
     "自动夜间",
     "Automatic night"
   ],
+  "appearanceClassic": [
+    "经典靛蓝",
+    "Classic Indigo"
+  ],
+  "appearanceClassicHint": [
+    "纯白冷灰与旧版靛蓝",
+    "Crisp white, cool slate, classic indigo"
+  ],
   "appearanceDark": [
     "深色",
     "Dark"

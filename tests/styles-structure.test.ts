@@ -32,7 +32,7 @@ it("keeps design tokens in one file and imports style areas in source order", ()
   expect(tokens).toContain(':root[data-theme="dark"]');
   expect(tokens).not.toContain("docs/design-tokens.css");
   const palettes = Object.values(readAppearancePalette(tokens)).flatMap((modes) => Object.values(modes));
-  expect(new Set(palettes.map((palette) => palette["--canvas"])).size).toBe(8);
+  expect(new Set(palettes.map((palette) => palette["--canvas"])).size).toBe(10);
 
   const entry = readFileSync(path.join(root, "client/src/styles.css"), "utf8");
   const imports = [...entry.matchAll(/@import\s+"([^"]+)"\s*;/g)].map((match) => match[1]);

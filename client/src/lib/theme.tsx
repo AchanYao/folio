@@ -83,8 +83,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   </ThemeContext.Provider>;
 }
 
-const styleLabel = { atelier: "appearanceAtelier", instrument: "appearanceInstrument", forest: "appearanceForest", mono: "appearanceMono" } as const;
-const styleHint = { atelier: "appearanceAtelierHint", instrument: "appearanceInstrumentHint", forest: "appearanceForestHint", mono: "appearanceMonoHint" } as const;
+const styleLabel = { atelier: "appearanceAtelier", instrument: "appearanceInstrument", forest: "appearanceForest", mono: "appearanceMono", classic: "appearanceClassic" } as const;
+const styleHint = { atelier: "appearanceAtelierHint", instrument: "appearanceInstrumentHint", forest: "appearanceForestHint", mono: "appearanceMonoHint", classic: "appearanceClassicHint" } as const;
 const modeLabel = { light: "appearanceLight", dark: "appearanceDark", auto: "appearanceAuto" } as const;
 
 export function ThemeToggle() {

@@ -2,7 +2,7 @@
 
 ## Selected Style
 
-Style: `atelier` (Atelier Paper) by default; Instrument (`instrument`), Forest Ink (`forest`), and Monochrome (`mono`) are built-in alternatives.
+Style: `atelier` (Atelier Paper) by default; Instrument (`instrument`), Forest Ink (`forest`), Monochrome (`mono`), and Classic Indigo (`classic`) are built-in alternatives.
 
 Fit: SaaS apps, dashboards, admin tools, workflow products, CRM-like tools
 
@@ -51,7 +51,7 @@ Status meaning is carried by semantic tone, never by ad-hoc color classes. The f
 ### 3. Light / Dark Surfaces and Borders
 
 - `--canvas` backs the page, `--horizon` separates navigation, `--muted` recesses trays, and `--background` is the paper/card surface. Use `--accent` for quiet focus or interaction, and `--dialog-surface` for overlays. Do not create ad-hoc surface steps.
-- All four styles have independent light and dark palettes with the same semantic token roles. The user may lock either polarity or choose Automatic night (23:00–07:00 local time). With no valid stored mode, follow the system; do not persist that default. Apply the saved appearance before first paint and keep the browser theme color and HTML attachment preview aligned with the CSS palettes.
+- All five styles have independent light and dark palettes with the same semantic token roles. The user may lock either polarity or choose Automatic night (23:00–07:00 local time). With no valid stored mode, follow the system; do not persist that default. Apply the saved appearance before first paint and keep the browser theme color and HTML attachment preview aligned with the CSS palettes.
 - Borders use `1px solid hsl(var(--border))` and read as hairlines in all palettes. Use 4px/8px spacing for controls and 6px tray insets with concentric card radii. No heavy shadows for separation.
 - All colors, icons, and theme assets come from `client/src/styles/tokens.css`. Business CSS must not hard-code `#hex`, `rgb(`, or `rgba(` values.
 

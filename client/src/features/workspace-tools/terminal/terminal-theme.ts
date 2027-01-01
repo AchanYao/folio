@@ -72,7 +72,7 @@ function readToken(style: CSSStyleDeclaration, name: string, fallback: HslTriple
 
 /**
  * Derive xterm.js ITheme dynamically from `client/src/styles/tokens.css` CSS variables
- * across all four styles (`atelier`, `instrument`, `forest`, `mono`) in light and dark modes.
+ * across all five styles (`atelier`, `instrument`, `forest`, `mono`, `classic`) in light and dark modes.
  */
 export function resolveTerminalTheme(root: Element = document.documentElement): ITheme {
   const style = window.getComputedStyle(root);

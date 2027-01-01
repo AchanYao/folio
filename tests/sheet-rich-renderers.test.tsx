@@ -127,7 +127,7 @@ describe("KaTeX math parsing & safety (AC-2)", () => {
 });
 
 describe("Mermaid theme & SVG sanitization (AC-3)", () => {
-  it("builds distinct theme variables across all 4 styles and both polarities", () => {
+  it("builds distinct theme variables across all 5 styles and both polarities", () => {
     const seen = new Set<string>();
     for (const style of APPEARANCE_STYLES) {
       for (const theme of ["light", "dark"] as const) {
@@ -138,7 +138,7 @@ describe("Mermaid theme & SVG sanitization (AC-3)", () => {
         seen.add(`${vars.background}|${vars.primaryColor}`);
       }
     }
-    expect(seen.size).toBe(8);
+    expect(seen.size).toBe(10);
   });
 
   it("strips scripts, foreignObject, event handlers, and unsafe URLs from SVG", () => {

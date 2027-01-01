@@ -176,4 +176,5 @@ it("enforces narrow horizon compaction, in-flow 3-row paper layout, fold body st
   expect(coarseBlock).toContain("min-height: 44px");
   expect(dialogs).toMatch(/@media \(max-width: 960px\), \(any-pointer: coarse\)\s*\{\s*\.appearance-trigger\.ui-button\s*\{[^}]*min-height:\s*44px/);
   expect(dialogs).not.toMatch(/\(pointer:\s*coarse\)\s*\{\s*\.appearance-trigger/);
+  expect(dialogs).toMatch(/\.appearance-styles\s+\.ui-button:last-child:nth-child\(odd\)\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/);
 });

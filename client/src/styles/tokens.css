@@ -188,5 +188,45 @@
   --success-soft: 151.2 28.74% 17.06%;
 }
 
+:is(:root, .appearance-swatch)[data-style="classic"][data-theme="light"] {
+  --canvas: 220 20% 98%;
+  --horizon: 220 16% 94.5%;
+  --muted: 220 14% 96%;
+  --background: 0 0% 100%;
+  --primary: 238 73% 61%;
+  --primary-foreground: 0 0% 100%;
+  --foreground: 222 18% 11%;
+  --muted-foreground: 220 8% 43%;
+  --border: 220 13% 88%;
+  --accent: 235 50% 95%;
+  --warning: 32 70% 32%;
+  --warning-soft: 36 70% 94%;
+  --destructive: 0 72% 42%;
+  --destructive-foreground: var(--primary-foreground);
+  --destructive-soft: 0 70% 96%;
+  --success: 152 45% 28%;
+  --success-soft: 152 40% 94%;
+}
+
+:is(:root, .appearance-swatch)[data-style="classic"][data-theme="dark"] {
+  --canvas: 225 10% 10%;
+  --horizon: 225 12% 7%;
+  --muted: 225 10% 12%;
+  --background: 225 10% 14%;
+  --primary: 237 88% 79%;
+  --primary-foreground: 237 37% 15%;
+  --foreground: 220 16% 90%;
+  --muted-foreground: 220 11% 69%;
+  --border: 225 9% 21%;
+  --accent: 232 18% 21%;
+  --warning: 37 74% 69%;
+  --warning-soft: 36 28% 19%;
+  --destructive: 3 82% 73%;
+  --destructive-foreground: var(--primary-foreground);
+  --destructive-soft: 3 28% 20%;
+  --success: 152 40% 67%;
+  --success-soft: 152 23% 17%;
+}
+
 :root[data-style="instrument"] { --tray-radius: 10px; --card-radius: 4px; }
 :root[data-style="mono"] { --tray-radius: 12px; --card-radius: 6px; }
