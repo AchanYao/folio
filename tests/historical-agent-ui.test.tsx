@@ -7,6 +7,7 @@ import type { CurrentWorkspaceDto, HistoricalAgentDto } from "@shared/dto/connec
 import type { StageRunDto, TaskStageDto } from "@shared/dto/workflow.js";
 import { api } from "../client/src/lib/api.js";
 import { LANGUAGE_STORAGE_KEY, LanguageProvider } from "../client/src/lib/language.js";
+import { SHEET_LENS_STORAGE_KEY } from "../client/src/lib/sheet-lens.js";
 import { TaskDetail } from "../client/src/views/detail.js";
 import type { DetailPayload } from "../client/src/views/detail/types.js";
 import { loadClientStylesCss } from "./css-helpers.js";
@@ -113,6 +114,7 @@ describe("historical paseo agent links in task detail", () => {
       latestHistoricalAgent: makeHistoricalAgent({ stageName: "开发", url: DEV_URL }),
     });
     await render(payload, "zh-CN");
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-dossier-tab="props"]')?.click(); });
     expect(document.querySelector(".run-result .run-agent-link")).toBeNull();
     const devButton = [...document.querySelectorAll<HTMLButtonElement>(".console-index button")]
       .find((button) => button.querySelector("strong")?.textContent === "开发");
@@ -213,6 +215,7 @@ describe("historical paseo agent links in task detail", () => {
     });
     await render(payload, "zh-CN");
     expect(document.querySelector(".workspace-link")).toBeNull();
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-dossier-tab="props"]')?.click(); });
     const devButton = [...document.querySelectorAll<HTMLButtonElement>(".console-index button")]
       .find((button) => button.querySelector("strong")?.textContent === "开发");
     await act(async () => { devButton!.click(); });
@@ -228,10 +231,14 @@ async function render(payload: DetailPayload, language: "zh-CN" | "en", host?: H
 
 async function mountView(payload: DetailPayload, language: "zh-CN" | "en", host?: HTMLElement) {
   localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
+  localStorage.setItem(SHEET_LENS_STORAGE_KEY, "hybrid");
   const target = host ?? document.body.appendChild(document.createElement("div"));
   view = createRoot(target);
   await act(async () => {
     view?.render(createElement(LanguageProvider, null, createElement(TaskDetail, props(payload.task.id))));
+  });
+  await act(async () => {
+    target.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')?.click();
   });
 }
 

@@ -6,7 +6,8 @@
   .hz-brand { gap: 5px; min-width: 44px; justify-content: center; padding: 0 4px 0 2px; }
   .hz-btn { min-width: 44px; justify-content: center; }
   .hide-mob, .hide-tab { display: none !important; }
-  .hz-popover.manage-pop, .hz-popover.hosts-pop { left: 8px; right: 8px; width: auto; max-height: calc(100dvh - var(--nav-h) - 56px); }
+  .hz-popover.manage-pop, .hz-popover.hosts-pop, .hz-popover.lens-pop { left: 8px; right: 8px; width: auto; max-height: calc(100dvh - var(--nav-h) - 56px); }
+  .lens-pop-opt { min-height: 44px; }
   .manage-item { min-height: 44px; }
   .manage-utility-actions .ui-button { width: 44px; height: 44px; min-height: 44px; }
   .cmd-modal { top: calc(var(--nav-h) + 12px); width: calc(100vw - 16px); max-height: calc(100dvh - var(--nav-h) - 24px); }
@@ -272,16 +273,22 @@
   .sheet-mobile-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sheet-mobile-title-btn[data-expanded="true"] .sheet-mobile-title-text { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
   .sheet-mobile-top-actions { display: inline-flex; align-items: center; gap: 0; flex: 0 0 auto; }
-  .sheet-mobile-top-row .paper-sidechat-btn { width: 44px; min-width: 44px; height: 44px; min-height: 44px; padding: 0; border: 0; background: transparent; color: hsl(var(--muted-foreground)); box-shadow: none; }
-  .sheet-mobile-top-row .paper-sidechat-btn:hover { background: hsl(var(--muted)); color: hsl(var(--foreground)); }
-  .sheet-mobile-top-row .paper-sidechat-btn > span { display: none; }
-  .sheet-mobile-top-row .paper-sidechat-btn[aria-pressed="true"] { background: hsl(var(--accent)); color: hsl(var(--primary)); }
+  .sheet-mobile-top-row .paper-sidechat-btn,
+  .sheet-mobile-top-row .paper-dossier-btn { width: 44px; min-width: 44px; height: 44px; min-height: 44px; padding: 0; border: 0; background: transparent; color: hsl(var(--muted-foreground)); box-shadow: none; }
+  .sheet-mobile-top-row .paper-sidechat-btn:hover,
+  .sheet-mobile-top-row .paper-dossier-btn:hover { background: hsl(var(--muted)); color: hsl(var(--foreground)); }
+  .sheet-mobile-top-row .paper-sidechat-btn > span,
+  .sheet-mobile-top-row .paper-dossier-btn > span { display: none; }
+  .sheet-mobile-top-row .paper-sidechat-btn[aria-pressed="true"],
+  .sheet-mobile-top-row .paper-dossier-btn[aria-pressed="true"] { background: hsl(var(--accent)); color: hsl(var(--primary)); }
   .sheet-mobile-more-anchor { position: relative; flex: 0 0 auto; }
   .sheet-mobile-more-popover { position: absolute; top: calc(100% + 2px); right: 4px; z-index: 40; min-width: 196px; max-width: calc(100vw - 16px); padding: 6px; border: 1px solid hsl(var(--border)); border-radius: var(--tray-radius); background: hsl(var(--dialog-surface)); box-shadow: 0 12px 32px hsl(var(--dialog-shadow)); display: grid; gap: 2px; }
   .sheet-mobile-more-item { width: 100%; min-height: 44px; padding: 0 10px; border: 0; border-radius: var(--card-radius); background: transparent; color: hsl(var(--foreground)); display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; text-align: left; cursor: pointer; }
   .sheet-mobile-more-item:hover:not(:disabled) { background: hsl(var(--muted)); }
   .sheet-mobile-more-item:disabled { opacity: 0.5; cursor: not-allowed; }
-  .sheet-mobile-meta-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 44px; padding: 0 6px 0 12px; min-width: 0; max-width: 100%; overflow: hidden; }
+  .sheet-mobile-meta-row { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 44px; padding: 0 6px 0 12px; min-width: 0; max-width: 100%; overflow: visible; }
+  .sheet-mobile-meta-row .header-lens-anchor { position: static; }
+  .sheet-mobile-meta-row .header-lens-popover { left: 10px; right: 10px; width: auto; top: calc(100% + 4px); }
   .sheet-mobile-meta-left { display: flex; align-items: center; flex: 1 1 auto; gap: 5px; min-width: 0; font-size: 12px; font-variant-numeric: tabular-nums; color: hsl(var(--muted-foreground)); white-space: nowrap; overflow: hidden; }
   .sheet-mobile-meta-project { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .sheet-mobile-meta-sep { opacity: 0.45; flex: 0 0 auto; }
@@ -346,15 +353,15 @@
   .sheet-mobile-send-pill { transition: opacity var(--motion-feedback) var(--motion-ease); }
 }
 @media (max-width: 640px) {
-  .horizon { padding: 0 4px; gap: 2px; }
-  .hz-group { flex: 0 0 auto; gap: 2px; }
-  .hz-brand, .hz-btn { padding: 0 4px; }
+  .horizon { padding: 0 2px; gap: 1px; }
+  .hz-group { flex: 0 0 auto; gap: 1px; }
+  .hz-brand, .hz-btn { padding: 0 3px; }
   .hz-brand { padding: 0; }
   .hz-brand-text, .hz-pending-word { display: none; }
-  .triage-alert { padding: 0 6px; gap: 4px; }
-  .hz-manage { padding: 0 6px; }
+  .triage-alert { padding: 0 5px; gap: 4px; }
+  .hz-manage { padding: 0 4px; }
   .sheet-composer-footer { gap: 4px 6px; padding-top: 4px; }
-  .sheet-mobile-meta-row:has(.sheet-mobile-pill-btn + .sheet-mobile-pill-btn) :is(.sheet-mobile-meta-time, .sheet-mobile-meta-time-sep) { display: none; }
+  .sheet-mobile-meta-row:has(.sheet-mobile-pill-btn + .sheet-mobile-pill-btn, .header-lens-anchor) :is(.sheet-mobile-meta-time, .sheet-mobile-meta-time-sep) { display: none; }
   .sheet-mobile-stage-label { max-width: 68px; }
   .sheet-route-row { gap: 4px 6px; }
   .sheet-composer-footer-main { flex: 1 1 min-content; }
@@ -476,7 +483,14 @@
   .sc-entry-bring-row .ui-button,
   .sc-composer-actions .ui-button,
   .task-detail-paper-actions .ui-button,
+  .dossier-tabs button,
+  .dossier-close-btn,
+  .header-lens-trigger,
+  .sheet-gate-strip .ui-button,
+  .sheet-gate-expanded-bar .ui-button,
+  .sheet-stage-view-banner .ui-button,
   .ws-sheet-top-badges .ui-button { min-height: 44px; }
+  .dossier-close-btn { min-width: 44px; justify-content: center; }
   .fc-card-check { min-height: 44px; }
   .fc-card-check input[type="checkbox"] { width: 20px; height: 20px; }
 }
@@ -485,7 +499,8 @@
   .fc-lanes { grid-template-columns: minmax(0, 1fr); }
   .fc-compare-sub,
   .fc-compare-esc { display: none; }
-  .sc-pane {
+  .sc-pane,
+  .dossier-pane {
     inset: 0;
     width: 100vw;
     border-left: 0;

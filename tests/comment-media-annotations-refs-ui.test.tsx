@@ -11,6 +11,7 @@ import type {
 import type { StageRunDto, TaskStageDto } from "../shared/dto/workflow.js";
 import { api } from "../client/src/lib/api.js";
 import { LANGUAGE_STORAGE_KEY, LanguageProvider } from "../client/src/lib/language.js";
+import { SHEET_LENS_STORAGE_KEY } from "../client/src/lib/sheet-lens.js";
 import { TaskDetail, type InboxDetailBridge } from "../client/src/views/detail.js";
 import { ActivityPanel } from "../client/src/views/detail/activity.js";
 import { AttachmentLightbox, type LightboxOpenRequest } from "../client/src/views/detail/attachment-lightbox.js";
@@ -24,6 +25,7 @@ afterEach(async () => {
   root = undefined;
   document.body.replaceChildren();
   localStorage.removeItem(LANGUAGE_STORAGE_KEY);
+  localStorage.removeItem(SHEET_LENS_STORAGE_KEY);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -546,6 +548,7 @@ describe("cross-entity reference navigation in TaskDetail and Inbox embed", () =
   it("jumps and highlights criterion, active/archived stage_run, artifact, attachment, and degrades gracefully on deleted targets", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     localStorage.setItem(LANGUAGE_STORAGE_KEY, "zh-CN");
+    localStorage.setItem(SHEET_LENS_STORAGE_KEY, "hybrid");
     stubImageFetch();
     vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => undefined);
 
@@ -710,14 +713,12 @@ describe("cross-entity reference navigation in TaskDetail and Inbox embed", () =
     expect(archivedEl.open).toBe(true);
     expect(archivedEl.getAttribute("data-highlight")).toBe("true");
 
-    // 4. Artifact jump -> switches to files tab and highlights [data-artifact-id="art_live"]
+    // 4. Artifact jump -> opens dossier Files tab and highlights [data-artifact-id="art_live"]
     const artifactBtn = [...host.querySelectorAll("button.comment-ref-item")].find((btn) => btn.textContent?.includes("上线文档"))!;
     await click(artifactBtn);
     expect(host.querySelector('[data-artifact-id="art_live"]')?.getAttribute("data-highlight")).toBe("true");
 
-    // Switch back to activity tab, then click attachment ref -> switches to files tab and highlights [data-attachment-id="att_live"]
-    const activityTab = [...host.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent?.includes("时间轴"))!;
-    await click(activityTab);
+    // Click attachment ref directly (timeline stays mounted alongside dossier) -> highlights [data-attachment-id="att_live"]
     const attachmentBtn = [...host.querySelectorAll("button.comment-ref-item")].find((btn) => btn.textContent?.includes("final.png"))!;
     await click(attachmentBtn);
     expect(host.querySelector('[data-attachment-id="att_live"]')?.getAttribute("data-highlight")).toBe("true");

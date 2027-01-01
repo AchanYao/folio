@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, api } from "../client/src/lib/api.js";
 import { LANGUAGE_STORAGE_KEY, LanguageProvider, LanguageSelect } from "../client/src/lib/language.js";
+import { SHEET_LENS_STORAGE_KEY } from "../client/src/lib/sheet-lens.js";
 import { TaskDetail } from "../client/src/views/detail.js";
 import type { TaskDto } from "../shared/dto/task.js";
 import type { DetailPayload } from "../client/src/views/detail/types.js";
@@ -12,9 +13,14 @@ import type { StageRunDto, TaskStageDto } from "../shared/dto/workflow.js";
 let view: Root | null = null;
 const request = api.request.bind(api);
 
+beforeEach(() => {
+  localStorage.setItem(SHEET_LENS_STORAGE_KEY, "hybrid");
+});
+
 afterEach(() => {
   api.request = request;
   localStorage.removeItem(LANGUAGE_STORAGE_KEY);
+  localStorage.removeItem(SHEET_LENS_STORAGE_KEY);
   view?.unmount();
   view = null;
   document.body.replaceChildren();

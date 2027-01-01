@@ -312,6 +312,7 @@ it("clears handled in overview stay mode when the same task reenters with a new 
   expect(document.querySelector("#overview-inbox [data-task-id='a']")?.getAttribute("data-handled")).toBeNull();
   expect(document.querySelector(".inbox-context")?.textContent).not.toContain("已处理");
   expect(document.querySelector(".inbox-context")?.textContent).toContain("新一轮待验收");
+  await act(async () => { document.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')?.click(); });
   expect(document.querySelector(".inbox-embed")?.textContent).toContain("第2轮内容");
 
   // Switching to B and back must NOT drop the reentered A.

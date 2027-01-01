@@ -133,7 +133,72 @@
   gap: 8px;
 }
 .hz-popover.hosts-pop { left: 150px; width: min(380px, calc(100vw - 24px)); max-height: calc(100dvh - 52px); overflow-y: auto; }
+.hz-popover.lens-pop { right: 12px; width: min(296px, calc(100vw - 24px)); max-height: calc(100dvh - 52px); overflow-y: auto; }
 .hz-popover.manage-pop { right: 12px; width: min(360px, calc(100vw - 24px)); max-height: calc(100dvh - 52px); overflow-y: auto; }
+.lens-seg {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  height: 24px;
+  border-radius: max(6px, var(--card-radius));
+  background: hsl(var(--muted));
+  border: 1px solid hsl(var(--border));
+  gap: 2px;
+  flex-shrink: 0;
+}
+.lens-seg button {
+  border: 0;
+  background: transparent;
+  color: hsl(var(--muted-foreground));
+  height: 18px;
+  padding: 0 8px;
+  border-radius: max(4px, calc(var(--card-radius) - 2px));
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+}
+.lens-seg button:hover { color: hsl(var(--foreground)); }
+.lens-seg button[aria-pressed="true"] {
+  background: hsl(var(--background));
+  color: hsl(var(--foreground));
+  font-weight: 600;
+  box-shadow: 0 1px 2px hsl(var(--dialog-shadow));
+}
+.lens-pop-list { display: grid; gap: 4px; }
+.lens-pop-opt {
+  width: 100%;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: var(--card-radius);
+  padding: 8px 10px;
+  text-align: left;
+  display: grid;
+  gap: 2px;
+  cursor: pointer;
+  color: hsl(var(--foreground));
+}
+.lens-pop-opt:hover { background: hsl(var(--muted)); }
+.lens-pop-opt[aria-checked="true"] {
+  background: hsl(var(--accent));
+  border-color: hsl(var(--primary) / 0.45);
+}
+.lens-pop-opt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: hsl(var(--foreground));
+}
+.lens-pop-opt-desc {
+  font-size: 12px;
+  color: hsl(var(--muted-foreground));
+  line-height: 1.35;
+}
 .pop-section-label {
   font-size: 11.5px;
   font-weight: 600;

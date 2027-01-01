@@ -495,21 +495,24 @@ describe("site-wide shortcuts coordinator", () => {
   });
 
   it("guards switching from dirty Properties tab to Comments via R and focuses composer when clean", async () => {
+    window.innerWidth = 900;
     await mountApp({ path: "/tasks/t1", language: "zh-CN", detailStatus: "in_progress" });
-    await vi.waitFor(() => expect(document.querySelector(".task-detail-tabs")).not.toBeNull());
+    await vi.waitFor(() => expect(document.querySelector('[data-dossier-toggle="true"]')).not.toBeNull());
 
-    // Switch to Properties tab and enter edit mode
-    const propsTab = [...document.querySelectorAll<HTMLButtonElement>('.task-detail-tabs button[role="tab"]')].find((b) => b.textContent === "属性")!;
+    // Open Task Dossier -> Properties tab and enter edit mode
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')!.click());
+    const propsTab = document.querySelector<HTMLButtonElement>('[data-dossier-tab="props"]')!;
     await act(async () => propsTab.click());
     const editBtn = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "编辑属性")!;
     await act(async () => editBtn.click());
 
-    // Pressing R while editing Properties shows unified unsaved guard
+    // Pressing R while editing Properties in overlay dossier shows unified unsaved guard
     dispatchKey(document.body, "r");
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain("有尚未保存的内容");
     const confirmBtn = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent === "放弃并离开")!;
     await act(async () => confirmBtn.click());
     await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector(".comment-composer textarea")));
+    window.innerWidth = 1440;
   });
 
   it("ignores IME composing Enter and keyCode 229 in Events TokenList", async () => {
@@ -687,18 +690,24 @@ describe("site-wide shortcuts coordinator", () => {
 
   it("[B2] guards detail tab switches, child links, and overview jumps without mutating filters on cancel", async () => {
     const host = await mountApp({ path: "/tasks/t1", language: "zh-CN", detailStatus: "in_progress" });
-    await vi.waitFor(() => expect(document.querySelector(".task-detail-tabs")).not.toBeNull());
+    await vi.waitFor(() => expect(document.querySelector('[data-dossier-toggle="true"]')).not.toBeNull());
 
     const composer = document.querySelector<HTMLTextAreaElement>(".comment-composer textarea")!;
     setInputValue(composer, "未保存草稿");
 
-    // Clicking Properties tab must prompt unsaved dialog and keep draft on Stay
-    const propsTab = [...host.querySelectorAll<HTMLButtonElement>('.task-detail-tabs button[role="tab"]')].find((b) => b.textContent === "属性")!;
-    await act(async () => propsTab.click());
+    // Stratified dirty guard: opening Task Dossier does NOT lose or block on composer draft
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-dossier-tab="props"]')!.click());
+    expect(document.querySelector<HTMLTextAreaElement>(".comment-composer textarea")?.value).toBe("未保存草稿");
+    const editBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "编辑属性")!;
+    await act(async () => editBtn.click());
+    // Leaving dirty Properties tab in dossier DOES prompt unsaved dialog and keeps edit state on Stay
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-dossier-tab="overview"]')!.click());
     const dlg = document.querySelector('[role="dialog"]')!;
     expect(dlg.textContent).toContain("有尚未保存的内容");
     const stay = [...dlg.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "继续编辑")!;
     await act(async () => stay.click());
+    expect(host.querySelector('[data-dossier-tab="props"]')?.getAttribute("aria-selected")).toBe("true");
     expect(document.querySelector<HTMLTextAreaElement>(".comment-composer textarea")?.value).toBe("未保存草稿");
 
     // Overview inbox open + comment draft: clicking project button must guard and NOT jump
@@ -817,5 +826,44 @@ describe("site-wide shortcuts coordinator", () => {
     expect(cb.checked).toBe(false);
     getSpy.mockRestore();
     setSpy.mockRestore();
+  });
+
+  it("closes TaskDossierDrawer and SideChatPane on first Escape inside Inbox split without closing Inbox or triggering draft leave dialog", async () => {
+    await mountApp({ path: "/?inbox=t1", language: "zh-CN", detailStatus: "awaiting_review" });
+    await vi.waitFor(() => expect(document.querySelector(".inbox-detail [data-dossier-toggle='true']")).not.toBeNull());
+
+    const composer = document.querySelector<HTMLTextAreaElement>(".inbox-detail .comment-composer textarea")!;
+    setInputValue(composer, "收件箱未发送草稿");
+
+    // 1. Open TaskDossierDrawer inside Inbox -> first Escape closes ONLY dossier (no leave dialog, inbox stays open).
+    await act(async () => document.querySelector<HTMLButtonElement>(".inbox-detail [data-dossier-toggle='true']")!.click());
+    expect(document.querySelector(".dossier-pane")).not.toBeNull();
+    dispatchKey(document.body, "Escape");
+    expect(document.querySelector(".dossier-pane")).toBeNull();
+    expect(document.querySelector(".inbox-detail")).not.toBeNull();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.querySelector<HTMLTextAreaElement>(".inbox-detail .comment-composer textarea")?.value).toBe("收件箱未发送草稿");
+
+    // 2. Open SideChatPane inside Inbox -> first Escape closes ONLY side chat (no leave dialog, inbox stays open).
+    const sideChatBtn = [...document.querySelectorAll<HTMLButtonElement>(".inbox-detail .task-detail-paper-actions button")]
+      .find((b) => b.textContent?.includes("副聊"))!;
+    expect(sideChatBtn).toBeDefined();
+    await act(async () => sideChatBtn.click());
+    expect(document.querySelector(".sc-pane")).not.toBeNull();
+    dispatchKey(document.body, "Escape");
+    expect(document.querySelector(".sc-pane")).toBeNull();
+    expect(document.querySelector(".inbox-detail")).not.toBeNull();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.querySelector<HTMLTextAreaElement>(".inbox-detail .comment-composer textarea")?.value).toBe("收件箱未发送草稿");
+
+    // 3. With clean draft: open TaskDossierDrawer -> 1st Escape closes dossier, 2nd Escape closes Inbox split.
+    setInputValue(composer, "");
+    await act(async () => document.querySelector<HTMLButtonElement>(".inbox-detail [data-dossier-toggle='true']")!.click());
+    expect(document.querySelector(".dossier-pane")).not.toBeNull();
+    dispatchKey(document.body, "Escape");
+    expect(document.querySelector(".dossier-pane")).toBeNull();
+    expect(document.querySelector(".inbox-detail")).not.toBeNull();
+    dispatchKey(document.body, "Escape");
+    expect(document.querySelector(".inbox-detail")).toBeNull();
   });
 });

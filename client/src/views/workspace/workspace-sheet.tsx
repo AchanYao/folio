@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { ArrowLeft, ArrowUp, ChevronDown, MessageSquare, Plus, Sparkles, Square } from "lucide-react";
+import { ArrowUp, ChevronDown, Plus, Square } from "lucide-react";
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { ProjectDto, TaskDto } from "@shared/dto/task";
 import type { WorkflowTemplateDto } from "@shared/dto/workflow";
 import type { ChatEntry } from "@shared/dto/stage-chat";
 import type { RewindModeDto } from "@shared/dto/workspace-controls";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { notify } from "@/components/ui/feedback";
 import { ApiError, api } from "@/lib/api";
@@ -26,9 +25,11 @@ import { RewindDialog, supportedRewindModes } from "@/features/workspace-control
 import { SlashMentionPopover } from "@/features/workspace-controls/slash-mention-popover";
 import { useSlashMention } from "@/features/workspace-controls/use-slash-mention";
 import { SubagentsStrip } from "@/features/workspace-controls/subagents-strip";
-import { WorkspaceHeader } from "@/features/workspace-controls/workspace-header";
 import { createClientMessageId } from "@/views/detail/sheet/stage-chat-receipts";
-import { SheetChatEntryRow, SheetLocalRow, type SheetResolveRun } from "@/views/detail/sheet/sheet-chat-entry";
+import { SheetLocalRow, type SheetEntryActions, type SheetResolveRun } from "@/views/detail/sheet/sheet-chat-entry";
+import { groupChatBlocks } from "@/views/detail/sheet/sheet-feed";
+import { renderChatBlocks } from "@/views/detail/sheet/sheet-timeline";
+import type { SheetChatItem } from "@/views/detail/sheet/sheet-types";
 import { MOBILE_SHEET_MAX_WIDTH, useMobileSheetComposer } from "@/views/detail/sheet/mobile-composer-state";
 import { formatMarkdownQuote } from "@/views/detail/sheet/sheet-turn-actions";
 import { projectForDirectory } from "@/features/board/free-sessions";
@@ -36,7 +37,6 @@ import { appendQuoteDraft, SideChatPane } from "@/features/side-chat/side-chat-p
 import type { SideChatMainContext } from "@/features/side-chat/side-chat-targets";
 import type { TaskEventNotice } from "@/features/side-chat/use-side-chat-target";
 import type { ResolvedWatchPin, WatchPinsModel } from "@/features/side-chat/watch-pins-store";
-import { WatchPinsStrip } from "@/features/side-chat/watch-pins-strip";
 import { CrystallizePreviewBar } from "@/features/crystallize/crystallize-preview-bar";
 import { CrystallizeUndoBar } from "@/features/crystallize/crystallize-undo-bar";
 import { useCrystallize } from "@/features/crystallize/use-crystallize";
@@ -44,6 +44,7 @@ import { ThreadSlotContextProvider } from "@/features/plugins/slot-context";
 import { CommentSelectionBar } from "@/views/detail/comment-selection-bar";
 import { ArchivedAgentBanner, ArchivedReadOnlyFooter, ManagedReadOnlyFooter } from "./archived-agent-banner";
 import { useWorkspaceChat } from "./use-workspace-chat";
+import { WorkspaceSheetHeader } from "./workspace-sheet-header";
 
 export function WorkspaceSheetView({
   connectionId,
@@ -359,6 +360,36 @@ export function WorkspaceSheetView({
     onRefreshChat: chat.refresh,
     onTaskChanged,
   });
+  const wsChatBlocks = useMemo(() => {
+    const scope = agent?.id ?? "";
+    const items: SheetChatItem[] = chat.entries.map((entry) => ({
+      key: `${scope}:${entry.seq}`,
+      entry,
+      role: "active",
+      targetRunId: null,
+      windowRunId: null,
+      unprovenReason: null,
+    }));
+    return groupChatBlocks(items);
+  }, [agent?.id, chat.entries]);
+  const wsEntryActions: SheetEntryActions = {
+    readOnly: isReadOnly,
+    onQuote: (raw) => {
+      const q = formatMarkdownQuote(raw);
+      if (!q) return;
+      setDraft((prev) => (prev.trim() ? `${prev.replace(/\s+$/, "")}\n\n${q}\n` : `${q}\n`));
+      setComposerFocusTick((tick) => tick + 1);
+      textareaRef.current?.focus();
+    },
+    onSendToSideChat: handleSendToSideChat,
+    onFork: hostFeatures?.agentForkContext && !isRunning
+      ? (entry) => { if (entry.messageId) void handleFork(entry); }
+      : undefined,
+    onRewind: !isReadOnly && !isRunning && rewindModes.length > 0
+      ? (entry) => { if (entry.kind === "user" && entry.messageId) setRewindTarget(entry); }
+      : undefined,
+  };
+
   const wsSendDisabled = !agent || sending || unknownLocked || draft.trim().length === 0;
   const wsPlaceholder = mobileComposer.collapsed
     ? (isRunning ? t("sheetMobileChatRunningPlaceholder") : t("sheetMobileWorkspacePlaceholder"))
@@ -367,119 +398,24 @@ export function WorkspaceSheetView({
   return (
     <ThreadSlotContextProvider connectionId={connectionId} workspaceId={workspaceId} agentId={agent?.id ?? null}>
     <div className="sheet-shell ws-sheet-shell" data-sidechat-open={sideChatOpen ? "true" : undefined}>
-      <header className="sheet-fixed-head ws-sheet-head">
-        {isMobile ? (
-          <div className="ws-mobile-top-row">
-            <button
-              type="button"
-              className="sheet-mobile-icon-btn"
-              aria-label={t("wsBackToDeck")}
-              title={t("wsBackToDeck")}
-              onClick={onBackToDeck}
-            >
-              <ArrowLeft size={18} aria-hidden="true" />
-            </button>
-            <div className="ws-mobile-title-wrap">
-              <i className={`dot ${wsStatusDotTone}`} aria-hidden="true" />
-              <h1 className="ws-mobile-title">{displayTitle}</h1>
-              {managedOwner ? (
-                <Badge tone="primary">{t("workspaceBadgeManaged")}</Badge>
-              ) : chat.archived ? (
-                <Badge tone="warning">{t("workspaceStatusArchivedReadOnly")}</Badge>
-              ) : null}
-            </div>
-            {crystallize.canTrigger ? (
-              <button
-                type="button"
-                className="sheet-mobile-icon-btn crystallize-mobile-trigger"
-                aria-label={t(crystallize.open ? "crystallizeActionClose" : "crystallizeActionButton")}
-                title={t(crystallize.open ? "crystallizeActionClose" : "crystallizeActionButton")}
-                aria-pressed={crystallize.open}
-                onClick={crystallize.toggleOpen}
-              >
-                <Sparkles size={17} aria-hidden="true" />
-              </button>
-            ) : null}
-            <button
-              type="button"
-              className="sheet-mobile-icon-btn"
-              aria-label={t(sideChatOpen ? "sideChatToggleClose" : "sideChatToggleOpen")}
-              title={t(sideChatOpen ? "sideChatToggleClose" : "sideChatToggleOpen")}
-              aria-pressed={sideChatOpen}
-              onClick={() => setSideChatOpen((open) => !open)}
-            >
-              <MessageSquare size={17} aria-hidden="true" />
-            </button>
-          </div>
-        ) : (
-          <>
-            <div className="ws-sheet-topline">
-              <Button type="button" variant="ghost" size="sm" onClick={onBackToDeck}>
-                <ArrowLeft size={14} aria-hidden="true" />
-                <span>{t("wsBackToDeck")}</span>
-              </Button>
-              <div className="ws-sheet-top-badges">
-                {managedOwner ? (
-                  <Badge tone="primary">{t("workspaceBadgeManaged")}</Badge>
-                ) : chat.archived ? (
-                  <Badge tone="warning">{t("workspaceStatusArchivedReadOnly")}</Badge>
-                ) : isRunning ? (
-                  <Badge tone="primary">{t("workspaceStatusRunning")}</Badge>
-                ) : (
-                  <Badge tone="neutral">{t("workspaceBadgeFree")}</Badge>
-                )}
-                {crystallize.canTrigger ? (
-                  <Button type="button" size="sm" variant={crystallize.open ? "default" : "outline"} aria-pressed={crystallize.open} onClick={crystallize.toggleOpen}>
-                    <Sparkles size={13} aria-hidden="true" />
-                    <span>{t(crystallize.open ? "crystallizeActionClose" : "crystallizeActionButton")}</span>
-                  </Button>
-                ) : null}
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  aria-pressed={sideChatOpen}
-                  onClick={() => setSideChatOpen((open) => !open)}
-                >
-                  <MessageSquare size={13} aria-hidden="true" />
-                  <span>{t(sideChatOpen ? "sideChatToggleClose" : "sideChatToggleOpen")}</span>
-                </Button>
-              </div>
-            </div>
-            <div className="ws-sheet-title-row">
-              <h1 className="ws-sheet-title break">{displayTitle}</h1>
-              {ws?.workspaceDirectory || ws?.branch ? (
-                <span className="meta mono ws-sheet-path">
-                  {[ws.workspaceDirectory, ws.branch].filter(Boolean).join(" · ")}
-                </span>
-              ) : null}
-            </div>
-          </>
-        )}
-        {chat.detail && ws ? (
-          <WorkspaceHeader
-            mode="free"
-            connectionId={connectionId}
-            connectionName={chat.detail.connectionName}
-            workspace={ws}
-            agents={chat.detail.agents}
-            activeAgentId={agent?.id ?? null}
-            managedTaskOwner={chat.detail.managedTaskOwner}
-            hostFeatures={chat.detail.hostFeatures}
-            providers={catalog?.providers ?? []}
-            onSelectWorkspace={(cid, wid) => onOpenWorkspace(cid, wid, null, "push")}
-            onSelectAgent={(aid) => onOpenWorkspace(connectionId, workspaceId, aid, "push")}
-            onRefresh={chat.refresh}
-            onNewAgentCreated={(aid) => {
-              chat.refresh();
-              onOpenWorkspace(connectionId, workspaceId, aid, "push");
-            }}
-          />
-        ) : null}
-        {watchPins ? (
-          <WatchPinsStrip pins={resolvedWatchPins} onOpenTask={onOpenTask} onUnpin={watchPins.unpin} />
-        ) : null}
-      </header>
+      <WorkspaceSheetHeader
+        isMobile={isMobile}
+        connectionId={connectionId}
+        workspaceId={workspaceId}
+        displayTitle={displayTitle}
+        wsStatusDotTone={wsStatusDotTone}
+        isRunning={isRunning}
+        chat={chat}
+        catalog={catalog}
+        crystallize={crystallize}
+        sideChatOpen={sideChatOpen}
+        watchPins={watchPins}
+        resolvedWatchPins={resolvedWatchPins}
+        onToggleSideChat={() => setSideChatOpen((open) => !open)}
+        onBackToDeck={onBackToDeck}
+        onOpenWorkspace={onOpenWorkspace}
+        onOpenTask={onOpenTask}
+      />
 
       <div className="sheet-body ws-sheet-body">
         {chat.error ? <p className="note bad">{display(chat.error, language)}</p> : null}
@@ -520,38 +456,7 @@ export function WorkspaceSheetView({
           <p className="tiny">{t("noEntriesHereYet")}</p>
         ) : (
           <div className="activity ws-sheet-timeline" role="log" aria-live="polite">
-            {chat.entries.map((entry) => (
-              <SheetChatEntryRow
-                key={`${entry.seq}:${entry.kind}`}
-                item={{
-                  key: `${entry.seq}`,
-                  entry,
-                  role: "active",
-                  targetRunId: null,
-                  windowRunId: null,
-                  unprovenReason: null,
-                }}
-                resolveRun={resolveRun}
-                surface="workspace-sheet"
-                actions={{
-                  readOnly: isReadOnly,
-                  onQuote: (raw) => {
-                    const q = formatMarkdownQuote(raw);
-                    if (!q) return;
-                    setDraft((prev) => (prev.trim() ? `${prev.replace(/\s+$/, "")}\n\n${q}\n` : `${q}\n`));
-                    setComposerFocusTick((tick) => tick + 1);
-                    textareaRef.current?.focus();
-                  },
-                  onSendToSideChat: handleSendToSideChat,
-                  onFork: hostFeatures?.agentForkContext && entry.messageId && !isRunning
-                    ? () => void handleFork(entry)
-                    : undefined,
-                  onRewind: !isReadOnly && !isRunning && entry.kind === "user" && entry.messageId && rewindModes.length > 0
-                    ? () => setRewindTarget(entry)
-                    : undefined,
-                }}
-              />
-            ))}
+            {renderChatBlocks(wsChatBlocks, resolveRun, null, wsEntryActions, "workspace-sheet").nodes}
             {chat.visibleLocalItems.map((item) => (
               <SheetLocalRow
                 key={item.key}

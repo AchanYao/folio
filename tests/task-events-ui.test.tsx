@@ -1,13 +1,14 @@
 // @vitest-environment happy-dom
 import { act, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { InboxItemDto } from "@shared/dto/inbox";
 import type { ProjectDto } from "@shared/dto/task";
 import type { TaskStageDto } from "@shared/dto/workflow";
 import { api } from "../client/src/lib/api.js";
 import { LANGUAGE_STORAGE_KEY, LanguageProvider } from "../client/src/lib/language.js";
+import { SHEET_LENS_STORAGE_KEY } from "../client/src/lib/sheet-lens.js";
 import { Pipeline } from "../client/src/views/detail/pipeline.js";
 import { TaskDetail } from "../client/src/views/detail.js";
 import { Overview } from "../client/src/views/overview.js";
@@ -19,6 +20,10 @@ const opened: Array<Awaited<ReturnType<typeof boot>>> = [];
 let view: Root | null = null;
 const browserRequest = globalThis.Request;
 
+beforeEach(() => {
+  localStorage.setItem(SHEET_LENS_STORAGE_KEY, "hybrid");
+});
+
 afterEach(async () => {
   api.csrf = null;
   globalThis.Request = browserRequest;
@@ -26,6 +31,7 @@ afterEach(async () => {
   view = null;
   document.body.replaceChildren();
   localStorage.removeItem(LANGUAGE_STORAGE_KEY);
+  localStorage.removeItem(SHEET_LENS_STORAGE_KEY);
   while (opened.length) {
     const item = opened.pop();
     if (!item) break;

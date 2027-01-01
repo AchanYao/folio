@@ -48,7 +48,7 @@ function makeProcessBlock(items: SheetChatItem[]): SheetChatBlock {
   const first = items[0]!;
   return {
     kind: "processGroup",
-    key: `proc:${first.key}:${items.length}`,
+    key: `proc:${first.key}`,
     items,
     role: first.role,
     targetRunId: first.targetRunId,

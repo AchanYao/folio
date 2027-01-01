@@ -159,7 +159,7 @@ it("enforces narrow horizon compaction, in-flow 3-row paper layout, fold body st
   expect(detail).toMatch(/\.sheet-fold-body\s*\{[^}]*border-top:\s*1px solid hsl\(var\(--border\)\)/);
   expect(detail).not.toContain(".stage-fold-body");
 
-  expect(detail).toMatch(/@media \(max-width: 960px\), \(any-pointer: coarse\)\s*\{\s*\.sheet-stage-strip \.stage-pill,\s*\.sheet-workflow-jump\s*\{[^}]*min-height:\s*44px/);
+  expect(detail).toMatch(/@media \(max-width: 960px\), \(any-pointer: coarse\)\s*\{\s*\.sheet-stage-strip \.stage-pill\s*\{[^}]*min-height:\s*44px/);
   for (const selector of [
     ".stage-fold-btn",
     ".active-stage-banner .ui-button",

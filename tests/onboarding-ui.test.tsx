@@ -330,6 +330,7 @@ it.each([
   expect(desk.writes()).toEqual(start ? ["/api/tasks", "/api/tasks/tsk_new/start"] : ["/api/tasks"]);
   expect(desk.tasks[0]).toMatchObject({ templateId, workflowState: start ? "waiting_human" : "idle", ownerName: "Owner", reviewerName: "Owner" });
   expect(location.pathname).toBe("/tasks/tsk_new");
+  await act(async () => { document.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')?.click(); });
   expect(document.querySelector(".detail-page")?.textContent).toContain(criteria);
   expect(localStorage.getItem(storageKey)).toBeNull();
 });
@@ -538,6 +539,7 @@ it("submits advanced values after collapsing them again, and empty strings when 
   });
   expect(desk.taskBody()).not.toHaveProperty("ownerName");
   expect(desk.taskBody()).not.toHaveProperty("reviewerName");
+  await act(async () => { document.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')?.click(); });
   expect(document.querySelector(".detail-page")?.textContent).toContain("Stamp the second page");
   expect(document.querySelector(".detail-page")?.textContent).toContain("Both stamps are visible.");
 

@@ -11,6 +11,7 @@ import type { StageRunDto, TaskStageDto } from "../shared/dto/workflow.js";
 import { api } from "../client/src/lib/api.js";
 import { MAX_ATTACHMENT_BYTES } from "../client/src/lib/labels.js";
 import { LANGUAGE_STORAGE_KEY, LanguageProvider } from "../client/src/lib/language.js";
+import { SHEET_LENS_STORAGE_KEY } from "../client/src/lib/sheet-lens.js";
 import { TaskDetail, type InboxDetailBridge } from "../client/src/views/detail.js";
 import { ActivityPanel } from "../client/src/views/detail/activity.js";
 import { AttachmentLightbox } from "../client/src/views/detail/attachment-lightbox.js";
@@ -25,6 +26,7 @@ afterEach(async () => {
   root = undefined;
   document.body.replaceChildren();
   localStorage.removeItem(LANGUAGE_STORAGE_KEY);
+  localStorage.removeItem(SHEET_LENS_STORAGE_KEY);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -389,9 +391,10 @@ describe("AuthenticatedAttachmentThumb non-410 fallback and AttachmentLightbox r
 });
 
 describe("cross-tab ref navigation dirty guard", () => {
-  it("guards switching to Files tab when ActivityPanel has an unsaved comment draft", async () => {
+  it("preserves unsaved comment draft without blocking when opening Files dossier tab, and guards leaving dirty Properties tab", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     localStorage.setItem(LANGUAGE_STORAGE_KEY, "zh-CN");
+    localStorage.setItem(SHEET_LENS_STORAGE_KEY, "hybrid");
     vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:guard-ok");
     vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
     vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => undefined);
@@ -505,10 +508,19 @@ describe("cross-tab ref navigation dirty guard", () => {
       );
     });
 
-    // Type an unsaved comment draft, then click an artifact ref -> InboxLeaveDialog opens and blocks tab switch until confirmed.
+    // Stratified dirty guard (INV-DIRTY-SPLIT): composer stays mounted when opening Task Dossier, so clicking an artifact ref opens Files and preserves draft.
     const textarea = host.querySelector<HTMLTextAreaElement>("textarea")!;
     await setInputValue(textarea, "未发送的草稿");
     const artifactBtn = [...host.querySelectorAll("button.comment-ref-item")].find((btn) => btn.textContent?.includes("设计稿"))!;
+    await click(artifactBtn);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(host.querySelector('[data-artifact-id="art_edge_1"]')).not.toBeNull();
+    expect(host.querySelector<HTMLTextAreaElement>(".comment-composer textarea")?.value).toBe("未发送的草稿");
+
+    // Switching to Properties, starting edit, and clicking an artifact ref DOES prompt the leave guard before unmounting Properties.
+    await click(host.querySelector<HTMLButtonElement>('[data-dossier-tab="props"]'));
+    const editBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find((btn) => btn.textContent?.trim() === "编辑属性")!;
+    await click(editBtn);
     await click(artifactBtn);
     expect(document.querySelector('[role="dialog"]')).toBeTruthy();
     expect(host.querySelector('[data-artifact-id="art_edge_1"]')).toBeNull();

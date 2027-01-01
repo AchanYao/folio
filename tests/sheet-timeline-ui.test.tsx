@@ -495,7 +495,8 @@ describe("layer 2 sheet timeline UI", () => {
     ));
     await vi.waitFor(() => expect(container.querySelector(".comment-composer textarea")).not.toBeNull(), { timeout: 2000, interval: 10 });
     await vi.waitFor(() => expect(container.textContent ?? "").toContain("Live opening line"), { timeout: 2000, interval: 10 });
-    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("统一时间轴");
+    expect(container.querySelector(".detail.sheet-paper")?.getAttribute("data-sheet-lens")).toBe("chat");
+    expect(container.querySelector(".task-detail-tabs")).toBeNull();
     expect(container.querySelector('input[type="checkbox"]')).not.toBeNull();
     expect([...container.querySelectorAll("button")].find((node) => node.textContent?.trim() === "排队")).toBeTruthy();
     expect(container.querySelector('button[aria-label="停止运行"]')).not.toBeNull();

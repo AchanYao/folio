@@ -35,6 +35,7 @@ import { isSharePath, templatesTabFromSearch, workspaceAgentFromSearch, type Vie
 import { PromptTemplates } from "@/features/prompt-templates/prompt-templates";
 import { notifyStageTimeouts } from "@/lib/notifications";
 import { useFirstRunGuide } from "@/lib/onboarding";
+import { SheetLensProvider } from "@/lib/sheet-lens";
 import { ThemeProvider } from "@/lib/theme";
 import { useMinWidth } from "@/lib/use-min-width";
 import { useResource } from "@/lib/use-resource";
@@ -55,7 +56,7 @@ import { Templates } from "./views/templates";
 import { WorkspaceSheetView } from "./views/workspace/workspace-sheet";
 
 export function App() {
-  return <LanguageProvider><ThemeProvider><AppRoot /></ThemeProvider></LanguageProvider>;
+  return <LanguageProvider><ThemeProvider><SheetLensProvider><AppRoot /></SheetLensProvider></ThemeProvider></LanguageProvider>;
 }
 
 function AppRoot() {

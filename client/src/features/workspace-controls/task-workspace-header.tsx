@@ -27,7 +27,8 @@ export function TaskWorkspaceHeader({
     && activeRun.kind === "agent"
     && (activeRun.driverType ?? "paseo") === "paseo"
     && activeRun.connectionId
-    && activeRun.paseoWorkspaceId,
+    && activeRun.paseoWorkspaceId
+    && activeRun.paseoEndpointGeneration != null,
   );
   const connectionId = isPaseo ? activeRun!.connectionId! : null;
   const workspaceId = isPaseo ? activeRun!.paseoWorkspaceId! : null;
@@ -40,7 +41,9 @@ export function TaskWorkspaceHeader({
     }
     let cancelled = false;
     void fetchWorkspaceDetail(connectionId, workspaceId)
-      .then((res) => { if (!cancelled) setDetail(res); })
+      .then((res) => {
+        if (!cancelled) setDetail(res && res.workspace && Array.isArray(res.agents) ? res : null);
+      })
       .catch(() => { if (!cancelled) setDetail(null); });
     return () => { cancelled = true; };
   }, [connectionId, workspaceId, tick]);

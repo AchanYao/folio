@@ -254,8 +254,9 @@ it("does not show ReviewChrome on direct URL load or linked-task jump, and works
   expect(document.querySelector(".review-page .inbox-position")?.textContent).toBe("待验收 1 / 2");
 
   // Jump via linked task clears review queue.
-  const linksTab = [...document.querySelectorAll<HTMLButtonElement>("[role='tab']")].find((b) => b.textContent?.includes("关联"));
-  await act(async () => linksTab!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')!.click());
+  const linksTab = document.querySelector<HTMLButtonElement>('[data-dossier-tab="links"]')!;
+  await act(async () => linksTab.click());
   const linkBtn = [...document.querySelectorAll<HTMLButtonElement>(".links button, button.linkish")].find((b) => b.textContent?.includes("Review 2"));
   if (linkBtn) {
     await act(async () => linkBtn.click());

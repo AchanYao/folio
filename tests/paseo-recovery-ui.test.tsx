@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { api } from "../client/src/lib/api.js";
 import { LANGUAGE_STORAGE_KEY, LanguageProvider, LanguageSelect } from "../client/src/lib/language.js";
+import { SHEET_LENS_STORAGE_KEY } from "../client/src/lib/sheet-lens.js";
 import { PASEO_UNREACHABLE_BANNER } from "../client/src/lib/labels.js";
 import { TaskDetail } from "../client/src/views/detail.js";
 import { Overview } from "../client/src/views/overview.js";
@@ -15,10 +16,15 @@ import type { StageRunDto, TaskStageDto } from "../shared/dto/workflow.js";
 let view: Root | null = null;
 const request = api.request.bind(api);
 
+beforeEach(() => {
+  localStorage.setItem(SHEET_LENS_STORAGE_KEY, "hybrid");
+});
+
 afterEach(() => {
   api.request = request;
   api.language = "zh-CN";
   localStorage.removeItem(LANGUAGE_STORAGE_KEY);
+  localStorage.removeItem(SHEET_LENS_STORAGE_KEY);
   view?.unmount();
   view = null;
   document.body.replaceChildren();
@@ -179,7 +185,10 @@ describe("paseo recovery ui", () => {
     })); });
     const select = document.querySelector<HTMLSelectElement>(".language-select")!;
     await act(async () => {
-      document.querySelectorAll<HTMLButtonElement>(".task-detail-tabs [role='tab']")[3]?.click();
+      document.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')?.click();
+    });
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-dossier-tab="props"]')?.click();
     });
     await act(async () => {
       document.querySelector<HTMLElement>(".activity-log > summary")?.click();
@@ -383,7 +392,10 @@ describe("paseo recovery ui", () => {
     expect(panel.textContent).not.toContain("先在 Paseo 恢复");
     if (format === "legacy") {
       await act(async () => {
-        document.querySelectorAll<HTMLButtonElement>(".task-detail-tabs [role='tab']")[3]?.click();
+        document.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')?.click();
+      });
+      await act(async () => {
+        document.querySelector<HTMLButtonElement>('[data-dossier-tab="props"]')?.click();
       });
       await act(async () => {
         document.querySelector<HTMLElement>(".activity-log > summary")?.click();

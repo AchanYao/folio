@@ -8,6 +8,7 @@ import type { ProjectDto } from "@shared/dto/task";
 import { newId } from "../server/crypto.js";
 import { api } from "../client/src/lib/api";
 import { LanguageProvider } from "../client/src/lib/language";
+import { SHEET_LENS_STORAGE_KEY } from "../client/src/lib/sheet-lens.js";
 import { TaskDetail } from "../client/src/views/detail";
 import { Overview } from "../client/src/views/overview";
 import { authed, boot, cleanup, FakeSession } from "./helpers.js";
@@ -24,6 +25,7 @@ afterEach(async () => {
   }
   container?.remove();
   container = null;
+  window.localStorage.removeItem(SHEET_LENS_STORAGE_KEY);
   globalThis.Request = browserRequest;
   vi.unstubAllGlobals();
   while (opened.length) {
@@ -67,6 +69,7 @@ async function render(node: ReactElement, language: "zh-CN" | "en" = "zh-CN") {
     root = createRoot(container);
   }
   window.localStorage.setItem("folio.interface-language", language);
+  window.localStorage.setItem(SHEET_LENS_STORAGE_KEY, "hybrid");
   await act(async () => {
     root?.render(createElement(LanguageProvider, { key: language, children: node }));
   });

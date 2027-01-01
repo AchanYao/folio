@@ -14,4 +14,12 @@ export const appearanceMessages = {
   appearanceDark: ["深色", "Dark"],
   appearanceAuto: ["自动夜间", "Automatic night"],
   appearanceDone: ["完成", "Done"],
+  sheetLensLabel: ["视图模式", "View mode"],
+  sheetLensChat: ["仅对话", "Chat only"],
+  sheetLensHybrid: ["对话+流程", "Chat + Flow"],
+  sheetLensWorkflow: ["任务流程", "Workflow"],
+  sheetLensChatDesc: ["纯净 Paseo 对话流与连续工具折叠，隐藏流程噪点", "Clean Paseo chat stream with folded tool calls, hiding workflow noise"],
+  sheetLensHybridDesc: ["以对话为主流，穿插阶段分隔、审校卡与任务评论", "Chat-first timeline interleaved with stage folds, briefs, and task comments"],
+  sheetLensWorkflowDesc: ["聚焦阶段交付摘要、审校简报、验收清单与跨阶段评论", "Focus on stage deliveries, review briefs, acceptance checks, and comments"],
+  sheetLensTrigger: ["切换视图模式：{0}", "Switch view mode: {0}"],
 } as const;

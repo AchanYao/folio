@@ -1,8 +1,4 @@
 {
-  "aLinkOnlyIdentifiesA": [
-    "关联只记住任务和哪个 Paseo 会话有关。派发是另一步，默认不打断正在跑的回合。",
-    "A link only identifies a related Paseo session. Dispatch is separate and does not interrupt a running turn by default."
-  ],
   "aboutPaseoSdk": [
     "Paseo SDK",
     "Paseo SDK"
@@ -35,10 +31,6 @@
     "验收完成",
     "Accept"
   ],
-  "acceptTask": [
-    "验收通过",
-    "Accept"
-  ],
   "acceptanceChecklist": [
     "逐条验收核对清单",
     "Acceptance checklist"
@@ -60,17 +52,21 @@
     "{0} acceptance items remain unchecked.",
     "{0} acceptance item remains unchecked."
   ],
+  "acceptTask": [
+    "验收通过",
+    "Accept"
+  ],
   "actionFailed": [
     "操作失败",
     "Action failed"
   ],
-  "actionSubmitted": [
-    "操作已提交",
-    "Action submitted"
-  ],
   "actions": [
     "操作",
     "Actions"
+  ],
+  "actionSubmitted": [
+    "操作已提交",
+    "Action submitted"
   ],
   "actionsUnavailableWhileDisconnected": [
     "通信中断期间不可操作",
@@ -114,13 +110,13 @@
     "添加模型候选",
     "Add model candidate"
   ],
-  "advanceToNextStage": [
-    "进入下一阶段",
-    "Advance to next stage"
-  ],
   "advancedSettings": [
     "高级设置",
     "Advanced settings"
+  ],
+  "advanceToNextStage": [
+    "进入下一阶段",
+    "Advance to next stage"
   ],
   "agent": [
     "Agent",
@@ -146,29 +142,13 @@
     "状态未知",
     "Status unknown"
   ],
+  "aLinkOnlyIdentifiesA": [
+    "关联只记住任务和哪个 Paseo 会话有关。派发是另一步，默认不打断正在跑的回合。",
+    "A link only identifies a related Paseo session. Dispatch is separate and does not interrupt a running turn by default."
+  ],
   "all": [
     "全部",
     "All"
-  ],
-  "allPriorities": [
-    "全部优先级",
-    "All priorities"
-  ],
-  "allProjects": [
-    "全部项目",
-    "All projects"
-  ],
-  "allStatuses": [
-    "全部状态",
-    "All statuses"
-  ],
-  "allTaskTypes": [
-    "全部类型",
-    "All types"
-  ],
-  "allTasksBoard": [
-    "全部任务看板 →",
-    "All tasks →"
   ],
   "allowAgentEditing": [
     " 允许阶段 Agent 编辑任务需求正文（标题、说明、验收标准）",
@@ -189,6 +169,26 @@
   "allowed": [
     "允许",
     "Allowed"
+  ],
+  "allPriorities": [
+    "全部优先级",
+    "All priorities"
+  ],
+  "allProjects": [
+    "全部项目",
+    "All projects"
+  ],
+  "allStatuses": [
+    "全部状态",
+    "All statuses"
+  ],
+  "allTasksBoard": [
+    "全部任务看板 →",
+    "All tasks →"
+  ],
+  "allTaskTypes": [
+    "全部类型",
+    "All types"
   ],
   "appearance": [
     "外观",
@@ -258,10 +258,6 @@
     "归档",
     "Archive"
   ],
-  "archiveProject": [
-    "归档项目",
-    "Archive project"
-  ],
   "archivedBadge": [
     "已归档",
     "Archived"
@@ -278,11 +274,6 @@
     "（已归档）",
     " (archived)"
   ],
-  "archivedProjectTaskCount": [
-    "{0} 个任务",
-    "{0} tasks",
-    "{0} task"
-  ],
   "archivedProjectsDisclosure": [
     "已归档项目（{0}）",
     "Archived projects ({0})"
@@ -298,6 +289,11 @@
   "archivedProjectsSettingsMeta": [
     "默认折叠",
     "Collapsed by default"
+  ],
+  "archivedProjectTaskCount": [
+    "{0} 个任务",
+    "{0} tasks",
+    "{0} task"
   ],
   "archivedStageHistory": [
     "已归档阶段历史",
@@ -320,6 +316,10 @@
     "{0}（已归档）",
     "{0} (archived)"
   ],
+  "archiveProject": [
+    "归档项目",
+    "Archive project"
+  ],
   "archiving": [
     "归档中…",
     "Archiving…"
@@ -335,22 +335,6 @@
   "attachDone": [
     "已将游离会话关联到阶段",
     "Linked the unmanaged session to the stage"
-  ],
-  "attachNoEligibleSession": [
-    "没有可关联的在线游离会话。",
-    "No eligible online unmanaged session."
-  ],
-  "attachPickSession": [
-    "游离会话",
-    "Unmanaged session"
-  ],
-  "attachPickStage": [
-    "阶段",
-    "Stage"
-  ],
-  "attachSendPromptHint": [
-    "只绑定观察，不发消息",
-    "Only links and observes the session without sending a message"
   ],
   "attachmentDeleted": [
     "附件已删除",
@@ -380,6 +364,22 @@
     "已上传 {0} 个附件",
     "Uploaded {0} attachments",
     "Uploaded {0} attachment"
+  ],
+  "attachNoEligibleSession": [
+    "没有可关联的在线游离会话。",
+    "No eligible online unmanaged session."
+  ],
+  "attachPickSession": [
+    "游离会话",
+    "Unmanaged session"
+  ],
+  "attachPickStage": [
+    "阶段",
+    "Stage"
+  ],
+  "attachSendPromptHint": [
+    "只绑定观察，不发消息",
+    "Only links and observes the session without sending a message"
   ],
   "attemptAndTime": [
     "第 {0} 次尝试 · {1}",
@@ -434,10 +434,6 @@
     "待对账",
     "Awaiting verification"
   ],
-  "backToTasks": [
-    "返回任务",
-    "Back to tasks"
-  ],
   "backlog": [
     "待办",
     "Backlog"
@@ -458,6 +454,10 @@
   "backlogHint": [
     "尚未排入当前工作",
     "Not yet scheduled for current work"
+  ],
+  "backToTasks": [
+    "返回任务",
+    "Back to tasks"
   ],
   "blocked": [
     "受阻",
@@ -747,13 +747,13 @@
     "取消",
     "Cancel"
   ],
-  "cancelStageWait": [
-    "取消等待并继续当前阶段",
-    "Cancel the wait and continue this stage"
-  ],
   "canceled": [
     "已取消",
     "Canceled"
+  ],
+  "cancelStageWait": [
+    "取消等待并继续当前阶段",
+    "Cancel the wait and continue this stage"
   ],
   "changeProjectConfirmDescription": [
     "更换项目只调整所属项目与项目级资源归属，不会更换已有阶段与执行环境（流程阶段、宿主机、工作目录或 worktree 配置）。其他属性的修改照常保存。",
@@ -779,6 +779,10 @@
     "检查失败原因后打回重做",
     "Check why it failed before sending it back"
   ],
+  "checking": [
+    "正在核对…",
+    "Checking…"
+  ],
   "checkPermissionsOrTheTurn": [
     "在 Paseo 检查权限或回合",
     "Check permissions or the turn in Paseo"
@@ -786,10 +790,6 @@
   "checkTheCurrentTurnAnd": [
     "当前阶段受阻，需要人工确认 Paseo 权限或检查当前回合；自动化流程不会代批。",
     "This stage is blocked and needs human confirmation for a Paseo permission or turn check; automation will not approve on your behalf."
-  ],
-  "checking": [
-    "正在核对…",
-    "Checking…"
   ],
   "childTask": [
     "子任务",
@@ -831,9 +831,29 @@
     "关闭不会自动解锁以下任务。请人工调整依赖，或一并关闭这些任务。",
     "Closing will not unblock these tasks. Change their dependencies manually or close them too."
   ],
+  "closed": [
+    "已关闭",
+    "Closed"
+  ],
+  "closedHint": [
+    "决定不做，保留历史记录。",
+    "Closed without doing; history kept."
+  ],
   "closeDialog": [
     "关闭",
     "Close"
+  ],
+  "closedRemoteWarning": [
+    "Folio 已关闭任务并吊销阶段令牌。外部 Paseo Agent 未自动停止，如需停止请前往 Paseo 处理。",
+    "Folio closed the task and revoked its run tokens. The external Paseo Agent was not stopped automatically. To stop it, go to Paseo."
+  ],
+  "closedTaskLocked": [
+    "已关闭任务不能修改状态。",
+    "A closed task’s status cannot be changed."
+  ],
+  "closedWorkspaceNotice": [
+    "关闭已触发专属 Workspace 归档检查。归档可能一并收起其中的 Agent 与终端、移除受管 worktree。Folio 未单独停止 Agent。结果见「属性 → 活动记录」；若跳过、失败或未确认，请到 Paseo 核实。",
+    "Closing requested an archive check for task-owned Workspaces. Archiving may take their Agents and terminals offline and remove managed worktrees. Folio did not stop Agents separately. See Properties → Activity log for results. If archival was skipped, failed, or is unconfirmed, check Paseo."
   ],
   "closeReasonLength": [
     "请填写关闭原因（1–4000 字符）。",
@@ -878,26 +898,6 @@
   "closeWorkspaceWarning": [
     "已开启 Workspace 自动归档。关闭后，Folio 会在后台按完成时相同的归属与共享规则检查本任务新建的 Workspace。",
     "Workspace auto-archive is on. After closing, Folio checks Workspaces created for this task in the background, using the same ownership and sharing rules as completion."
-  ],
-  "closed": [
-    "已关闭",
-    "Closed"
-  ],
-  "closedHint": [
-    "决定不做，保留历史记录。",
-    "Closed without doing; history kept."
-  ],
-  "closedRemoteWarning": [
-    "Folio 已关闭任务并吊销阶段令牌。外部 Paseo Agent 未自动停止，如需停止请前往 Paseo 处理。",
-    "Folio closed the task and revoked its run tokens. The external Paseo Agent was not stopped automatically. To stop it, go to Paseo."
-  ],
-  "closedTaskLocked": [
-    "已关闭任务不能修改状态。",
-    "A closed task’s status cannot be changed."
-  ],
-  "closedWorkspaceNotice": [
-    "关闭已触发专属 Workspace 归档检查。归档可能一并收起其中的 Agent 与终端、移除受管 worktree。Folio 未单独停止 Agent。结果见「属性 → 活动记录」；若跳过、失败或未确认，请到 Paseo 核实。",
-    "Closing requested an archive check for task-owned Workspaces. Archiving may take their Agents and terminals offline and remove managed worktrees. Folio did not stop Agents separately. See Properties → Activity log for results. If archival was skipped, failed, or is unconfirmed, check Paseo."
   ],
   "collapseSidebar": [
     "收起侧栏",
@@ -1009,6 +1009,14 @@
     "跟进的原评论已删除",
     "The followed comment was deleted."
   ],
+  "commentFollowing": [
+    "正在跟进 {0}",
+    "Following {0}"
+  ],
+  "commentFollowingFlag": [
+    "· 跟进中",
+    "· Following"
+  ],
   "commentFollowJumpHint": [
     "· 点击回跳",
     "· Jump back"
@@ -1024,14 +1032,6 @@
   "commentFollowTarget": [
     "跟进 {0}",
     "Follow-up {0}"
-  ],
-  "commentFollowing": [
-    "正在跟进 {0}",
-    "Following {0}"
-  ],
-  "commentFollowingFlag": [
-    "· 跟进中",
-    "· Following"
   ],
   "commentIntent": [
     "评论类型",
@@ -1251,6 +1251,10 @@
     "评论已保存",
     "Comment saved"
   ],
+  "commentScopedActionTitle": [
+    "针对 {0}：{1}",
+    "{1} on {0}"
+  ],
   "commentScopeStage": [
     "阶段作用域",
     "Stage scope"
@@ -1258,10 +1262,6 @@
   "commentScopeStageNamed": [
     "阶段：{0}",
     "Stage: {0}"
-  ],
-  "commentScopedActionTitle": [
-    "针对 {0}：{1}",
-    "{1} on {0}"
   ],
   "commentSelectionActions": [
     "划词跟进",
@@ -1631,6 +1631,10 @@
     "已撤销结晶并解绑任务，原自由对话已完整保留",
     "Crystallization undone; task closed and free chat preserved"
   ],
+  "crystallizeUndoing": [
+    "正在撤销…",
+    "Undoing…"
+  ],
   "crystallizeUndoModeAdopt": [
     "原地绑定当前对话",
     "Adopted session"
@@ -1650,10 +1654,6 @@
   "crystallizeUndoTitle": [
     "已结晶为任务 · {0}（{1}）",
     "Crystallized into task · {0} ({1})"
-  ],
-  "crystallizeUndoing": [
-    "正在撤销…",
-    "Undoing…"
   ],
   "crystallizeViewTask": [
     "查看任务 →",
@@ -2015,6 +2015,10 @@
     "删除",
     "Delete"
   ],
+  "deletedTemplateOption": [
+    "原预选模板（已删除）",
+    "Previous template (deleted)"
+  ],
   "deleteProject": [
     "删除项目",
     "Delete project"
@@ -2024,10 +2028,6 @@
     "Delete “{0}” (ID: {1}) and its {2} tasks? Workflow templates and host connections will be kept.",
     "Delete “{0}” (ID: {1}) and its {2} task? Workflow templates and host connections will be kept.",
     2
-  ],
-  "deletedTemplateOption": [
-    "原预选模板（已删除）",
-    "Previous template (deleted)"
   ],
   "deleting": [
     "正在删除…",
@@ -2373,10 +2373,6 @@
     "显示名太长。",
     "Display name is too long."
   ],
-  "doNotLink": [
-    "不绑定",
-    "Do not link"
-  ],
   "done": [
     "已完成",
     "Done"
@@ -2384,6 +2380,46 @@
   "doneHint": [
     "已经完成",
     "Work is complete"
+  ],
+  "doNotLink": [
+    "不绑定",
+    "Do not link"
+  ],
+  "dossierClose": [
+    "关闭任务档案",
+    "Close task dossier"
+  ],
+  "dossierEmptyOverview": [
+    "暂无任务说明、验收清单或简报记录。",
+    "No description, acceptance criteria, or briefs yet."
+  ],
+  "dossierOpenOverview": [
+    "在任务档案查看详情",
+    "Open in task dossier"
+  ],
+  "dossierTabFiles": [
+    "文件",
+    "Files"
+  ],
+  "dossierTabLinks": [
+    "关联",
+    "Links"
+  ],
+  "dossierTabOverview": [
+    "概览",
+    "Overview"
+  ],
+  "dossierTabProps": [
+    "属性",
+    "Properties"
+  ],
+  "dossierTitle": [
+    "任务档案",
+    "Task dossier"
+  ],
+  "dossierToggle": [
+    "任务档案",
+    "Task dossier"
   ],
   "download": [
     "下载",
@@ -2986,6 +3022,10 @@
     "事件源",
     "Event source"
   ],
+  "eventSources": [
+    "事件源",
+    "Event sources"
+  ],
   "eventSourceSaved": [
     "事件源已保存",
     "Event source saved"
@@ -2993,10 +3033,6 @@
   "eventSourceType": [
     "来源类型",
     "Source type"
-  ],
-  "eventSources": [
-    "事件源",
-    "Event sources"
   ],
   "eventStarted": [
     "启动",
@@ -3244,6 +3280,18 @@
     "扩展信息",
     "Extensions"
   ],
+  "external": [
+    "外部",
+    "External"
+  ],
+  "externalEvents": [
+    "外部事件",
+    "External events"
+  ],
+  "externalSource": [
+    "外部来源",
+    "External source"
+  ],
   "extFaultCompactLabel": [
     "扩展异常",
     "Ext fault"
@@ -3313,18 +3361,6 @@
   "extSuppressUnsupportedKind": [
     "不受支持的旧客户端扩展声明类型，已忽略。",
     "Unsupported legacy client extension declaration kind; ignored."
-  ],
-  "external": [
-    "外部",
-    "External"
-  ],
-  "externalEvents": [
-    "外部事件",
-    "External events"
-  ],
-  "externalSource": [
-    "外部来源",
-    "External source"
   ],
   "factoryCardDecisionBrief": [
     "含待选方案",
@@ -3499,13 +3535,13 @@
     "正在排队等待资源池余量，够用后会自动启动当前阶段。",
     "Queued for resource pool capacity. This stage will start automatically once resources fit."
   ],
-  "finalAgentRunUnconfirmed": [
-    "尚未收到最新运行状态，正在等待状态同步。",
-    "Folio is waiting for the latest run status."
-  ],
   "finalAgentRunning": [
     "Agent 正在执行当前阶段，尚未交付。",
     "The Agent is working on this stage and has not delivered yet."
+  ],
+  "finalAgentRunUnconfirmed": [
+    "尚未收到最新运行状态，正在等待状态同步。",
+    "Folio is waiting for the latest run status."
   ],
   "finalAgentSendBackLimitReached": [
     "自动打回已达硬上限（{0}/{1}），需要人工介入。",
@@ -3728,6 +3764,14 @@
     "确认归档游离会话",
     "Archive this unmanaged session?"
   ],
+  "freeSessionArchived": [
+    "已在 Paseo 归档游离会话「{0}」，需要时可在 Paseo 恢复。",
+    "Archived unmanaged session \"{0}\" in Paseo. You can restore it in Paseo if needed."
+  ],
+  "freeSessionArchivedAlready": [
+    "游离会话「{0}」此前已在 Paseo 归档，已同步移除。",
+    "Unmanaged session \"{0}\" was already archived in Paseo and has been removed."
+  ],
   "freeSessionArchiveError": [
     "该会话处于出错状态，当前无法归档。",
     "This session is in an error state and can’t be archived."
@@ -3759,14 +3803,6 @@
   "freeSessionArchiveUnavailable": [
     "该会话当前状态不可归档。",
     "This session isn’t available to archive right now."
-  ],
-  "freeSessionArchived": [
-    "已在 Paseo 归档游离会话「{0}」，需要时可在 Paseo 恢复。",
-    "Archived unmanaged session \"{0}\" in Paseo. You can restore it in Paseo if needed."
-  ],
-  "freeSessionArchivedAlready": [
-    "游离会话「{0}」此前已在 Paseo 归档，已同步移除。",
-    "Unmanaged session \"{0}\" was already archived in Paseo and has been removed."
   ],
   "freeSessionArchiving": [
     "归档中…",
@@ -3884,10 +3920,6 @@
     "连接",
     "Connect"
   ],
-  "hostConnectRequested": [
-    "已提交连接请求",
-    "Connection requested"
-  ],
   "hostConnected": [
     "已连接",
     "Connected"
@@ -3904,6 +3936,10 @@
     "宿主机连接",
     "Host connections"
   ],
+  "hostConnectRequested": [
+    "已提交连接请求",
+    "Connection requested"
+  ],
   "hostCopyPairingLink": [
     "复制配对链接",
     "Copy pairing link"
@@ -3916,25 +3952,25 @@
     "删除宿主机",
     "Delete host"
   ],
-  "hostDeleteHint": [
-    "删除连接配置；已建立的任务不受影响。",
-    "Removes the connection settings. Existing tasks are kept."
-  ],
   "hostDeleted": [
     "宿主机已删除",
     "Host deleted"
+  ],
+  "hostDeleteHint": [
+    "删除连接配置；已建立的任务不受影响。",
+    "Removes the connection settings. Existing tasks are kept."
   ],
   "hostDisconnect": [
     "断开连接",
     "Disconnect"
   ],
-  "hostDisconnectRequested": [
-    "已提交断开连接请求",
-    "Disconnection requested"
-  ],
   "hostDisconnected": [
     "已断开",
     "Disconnected"
+  ],
+  "hostDisconnectRequested": [
+    "已提交断开连接请求",
+    "Disconnection requested"
   ],
   "hostDisposed": [
     "已关闭",
@@ -4124,6 +4160,22 @@
     "{0} 运行中",
     "{0} running"
   ],
+  "hosts": [
+    "宿主机",
+    "Hosts"
+  ],
+  "hostsAndTokens": [
+    "宿主机与令牌",
+    "Hosts and tokens"
+  ],
+  "hostsCapsule": [
+    "{0}/{1} 设备 · {2}",
+    "{0}/{1} hosts · {2}"
+  ],
+  "hostsCapsuleEmpty": [
+    "未配置设备",
+    "No hosts"
+  ],
   "hostSearchSessions": [
     "搜索会话",
     "Search sessions"
@@ -4160,6 +4212,10 @@
     "正在执行",
     "Running"
   ],
+  "hostSessions": [
+    "会话",
+    "Sessions"
+  ],
   "hostSessionScope": [
     "会话范围",
     "Session filter"
@@ -4184,9 +4240,25 @@
     "状态无法识别",
     "Unknown status"
   ],
-  "hostSessions": [
-    "会话",
-    "Sessions"
+  "hostsOnline": [
+    "在线宿主 / {0}",
+    "Hosts online / {0}"
+  ],
+  "hostsOnlineLabel": [
+    "在线宿主",
+    "Hosts online"
+  ],
+  "hostsPopover": [
+    "设备与驱动状态",
+    "Hosts and driver status"
+  ],
+  "hostsSections": [
+    "宿主机与令牌分区",
+    "Hosts and tokens sections"
+  ],
+  "hostsTab": [
+    "宿主机 ({0})",
+    "Hosts ({0})"
   ],
   "hostStale": [
     "离线快照",
@@ -4234,42 +4306,6 @@
     "测试成功，读到 {0} 个会话。",
     "Connection verified. Found {0} sessions.",
     "Connection verified. Found {0} session."
-  ],
-  "hosts": [
-    "宿主机",
-    "Hosts"
-  ],
-  "hostsAndTokens": [
-    "宿主机与令牌",
-    "Hosts and tokens"
-  ],
-  "hostsCapsule": [
-    "{0}/{1} 设备 · {2}",
-    "{0}/{1} hosts · {2}"
-  ],
-  "hostsCapsuleEmpty": [
-    "未配置设备",
-    "No hosts"
-  ],
-  "hostsOnline": [
-    "在线宿主 / {0}",
-    "Hosts online / {0}"
-  ],
-  "hostsOnlineLabel": [
-    "在线宿主",
-    "Hosts online"
-  ],
-  "hostsPopover": [
-    "设备与驱动状态",
-    "Hosts and driver status"
-  ],
-  "hostsSections": [
-    "宿主机与令牌分区",
-    "Hosts and tokens sections"
-  ],
-  "hostsTab": [
-    "宿主机 ({0})",
-    "Hosts ({0})"
   ],
   "htmlPreviewEmpty": [
     "该 HTML 文件内容为空，暂无可预览内容。",
@@ -4367,18 +4403,6 @@
     "根目录超过 2000 个字符，没有导入。请在下方手工填写目录后创建。",
     "The root directory is longer than 2000 characters, so nothing was imported. Enter a directory below and create the project by hand."
   ],
-  "inPlace": [
-    "原地",
-    "In place"
-  ],
-  "inProgress": [
-    "进行中",
-    "In progress"
-  ],
-  "inProgressHint": [
-    "正在做",
-    "Work is underway"
-  ],
   "inboxActionAccept": [
     "验收",
     "Accepted"
@@ -4427,13 +4451,13 @@
     "{0}：{1}",
     "{0}: {1}"
   ],
-  "inboxBlockSeparator": [
-    "、",
-    ", "
-  ],
   "inboxBlocks": [
     "阻塞 {0} 个下游",
     "Blocks {0} downstream"
+  ],
+  "inboxBlockSeparator": [
+    "、",
+    ", "
   ],
   "inboxBriefBottomLine": [
     "核心结论：{0}",
@@ -4584,6 +4608,18 @@
   "inboxWhyWaiting": [
     "为什么在等你",
     "Why this is waiting"
+  ],
+  "inPlace": [
+    "原地",
+    "In place"
+  ],
+  "inProgress": [
+    "进行中",
+    "In progress"
+  ],
+  "inProgressHint": [
+    "正在做",
+    "Work is underway"
   ],
   "insightsActiveFlowSub": [
     "活跃 {0} · {1}",
@@ -4917,14 +4953,14 @@
     "签发令牌",
     "Issue token"
   ],
-  "itResumesWhenASlot": [
-    "正在排队，资源够用后会自动开始，无需人工介入。",
-    "Queued and will start automatically once resources fit. No action is needed."
-  ],
   "items": [
     "{0} 项",
     "{0} items",
     "{0} item"
+  ],
+  "itResumesWhenASlot": [
+    "正在排队，资源够用后会自动开始，无需人工介入。",
+    "Queued and will start automatically once resources fit. No action is needed."
   ],
   "justNow": [
     "刚刚",
@@ -5092,6 +5128,22 @@
     "{0} links",
     "{0} link"
   ],
+  "linkedArtifactAdded": [
+    "外链产物已添加",
+    "Linked artifact added"
+  ],
+  "linkedArtifacts": [
+    "外链产物",
+    "Linked artifacts"
+  ],
+  "linkedSessions": [
+    "关联的会话",
+    "Linked sessions"
+  ],
+  "linkedStageChip": [
+    "已关联任务阶段",
+    "Linked to a stage"
+  ],
   "linkFreeSession": [
     "关联游离会话",
     "Link unmanaged session"
@@ -5112,30 +5164,6 @@
     "关联已删除",
     "Link removed"
   ],
-  "linkUnlockUpdated": [
-    "解锁条件已更新",
-    "Unlock condition updated"
-  ],
-  "linkWithoutSending": [
-    "只关联，不发送",
-    "Link without sending"
-  ],
-  "linkedArtifactAdded": [
-    "外链产物已添加",
-    "Linked artifact added"
-  ],
-  "linkedArtifacts": [
-    "外链产物",
-    "Linked artifacts"
-  ],
-  "linkedSessions": [
-    "关联的会话",
-    "Linked sessions"
-  ],
-  "linkedStageChip": [
-    "已关联任务阶段",
-    "Linked to a stage"
-  ],
   "links": [
     "关联",
     "Links"
@@ -5144,13 +5172,17 @@
     "关联 ({0})",
     "Links ({0})"
   ],
+  "linkUnlockUpdated": [
+    "解锁条件已更新",
+    "Unlock condition updated"
+  ],
+  "linkWithoutSending": [
+    "只关联，不发送",
+    "Link without sending"
+  ],
   "list": [
     "列表",
     "List"
-  ],
-  "loadMoreTasks": [
-    "加载更多（已显示 {0} / 共 {1} 条）",
-    "Load more ({0} of {1})"
   ],
   "loadingMoreTasks": [
     "加载中…",
@@ -5167,6 +5199,10 @@
   "loadingWorkflowTemplates": [
     "正在读取流程模板…",
     "Loading workflow templates…"
+  ],
+  "loadMoreTasks": [
+    "加载更多（已显示 {0} / 共 {1} 条）",
+    "Load more ({0} of {1})"
   ],
   "local": [
     "本机",
@@ -5200,10 +5236,6 @@
     "管理",
     "Manage"
   ],
-  "manageMenu": [
-    "管理页面与系统工具",
-    "Manage pages and system tools"
-  ],
   "managedByWorkflow": [
     "（由流程推进）",
     " (managed by workflow)"
@@ -5223,6 +5255,10 @@
   "managementPages": [
     "管理页面",
     "Management pages"
+  ],
+  "manageMenu": [
+    "管理页面与系统工具",
+    "Manage pages and system tools"
   ],
   "manualAdvanceHelp": [
     "人工通过当前阶段并推进到下一阶段。",
@@ -5341,10 +5377,6 @@
     "无可用对应阶段",
     "No matching stage"
   ],
-  "migrationNoUnlockLinks": [
-    "没有受影响的阻塞依赖。",
-    "No blocking dependencies are affected."
-  ],
   "migrationNotes": [
     "迁移提醒",
     "Migration notes"
@@ -5352,6 +5384,10 @@
   "migrationNotesHeading": [
     "提醒",
     "Notes"
+  ],
+  "migrationNoUnlockLinks": [
+    "没有受影响的阻塞依赖。",
+    "No blocking dependencies are affected."
   ],
   "migrationOff": [
     "否",
@@ -5501,10 +5537,6 @@
     "该模型无思考等级",
     "This model has no thinking levels"
   ],
-  "modelCandidateThinkingN": [
-    "模型候选 {0} 思考等级",
-    "Model candidate {0} thinking level"
-  ],
   "modelCandidates": [
     "模型候选池",
     "Model candidates"
@@ -5524,6 +5556,10 @@
   "modelCandidatesRefreshing": [
     "正在刷新目录…",
     "Refreshing catalog…"
+  ],
+  "modelCandidateThinkingN": [
+    "模型候选 {0} 思考等级",
+    "Model candidate {0} thinking level"
   ],
   "modelNotConfigured": [
     "未配置",
@@ -5609,13 +5645,13 @@
     "设为 0 时普通故障不冷却；账号禁用仍会自动对该渠道施加至少 30 分钟冷却，可在下方手动解除。",
     "0 disables cooldowns for ordinary faults. Account disabled still applies at least a 30-minute channel cooldown, which you can clear below."
   ],
-  "modelSwitchCooldownSeconds": [
-    "冷却秒数",
-    "Cooldown seconds"
-  ],
   "modelSwitchCooldowns": [
     "冷却",
     "Cooldowns"
+  ],
+  "modelSwitchCooldownSeconds": [
+    "冷却秒数",
+    "Cooldown seconds"
   ],
   "modelSwitchCurrentModel": [
     "当前模型",
@@ -5673,13 +5709,13 @@
     "关键词",
     "Keyword"
   ],
-  "modelSwitchLoadTemplate": [
-    "载入模板阶段",
-    "Load a template stage"
-  ],
   "modelSwitchLoading": [
     "正在读取自动切模型配置…",
     "Loading automatic model switching…"
+  ],
+  "modelSwitchLoadTemplate": [
+    "载入模板阶段",
+    "Load a template stage"
   ],
   "modelSwitchMappings": [
     "来源映射",
@@ -5701,13 +5737,13 @@
     "原地切换",
     "In place"
   ],
-  "modelSwitchModeRespawn": [
-    "重建代理",
-    "Respawn"
-  ],
   "modelSwitchModel": [
     "模型",
     "Model"
+  ],
+  "modelSwitchModeRespawn": [
+    "重建代理",
+    "Respawn"
   ],
   "modelSwitchMoveDown": [
     "下移",
@@ -6001,6 +6037,10 @@
     "没有匹配的任务",
     "No matching tasks"
   ],
+  "none": [
+    "不设",
+    "None"
+  ],
   "noProjectsYet": [
     "还没有项目",
     "No projects yet"
@@ -6012,6 +6052,10 @@
   "noSummary": [
     "没有简介",
     "No summary"
+  ],
+  "notAllowed": [
+    "不允许",
+    "Not allowed"
   ],
   "noTasks": [
     "没有任务",
@@ -6025,17 +6069,29 @@
     "暂不指定（启动时再选）",
     "No preference (choose on start)"
   ],
+  "nothingNeedsYourDecisionRight": [
+    "当前没有待处理事项",
+    "Nothing needs your attention right now"
+  ],
+  "notificationsBlocked": [
+    "浏览器通知已被拒绝",
+    "Browser notifications blocked"
+  ],
+  "notificationsEnable": [
+    "开启浏览器通知",
+    "Enable browser notifications"
+  ],
+  "notificationsEnabled": [
+    "浏览器通知已开启",
+    "Browser notifications on"
+  ],
+  "notificationsHelp": [
+    "仅在你开启后，对已打开页面中的超时提醒发送本机通知。",
+    "Only after you opt in, open pages send a local notification for timeout escalations."
+  ],
   "noTokens": [
     "还没有令牌。",
     "No tokens yet."
-  ],
-  "none": [
-    "不设",
-    "None"
-  ],
-  "notAllowed": [
-    "不允许",
-    "Not allowed"
   ],
   "notProvided": [
     "未填写",
@@ -6064,26 +6120,6 @@
   "notStarted": [
     "未启动",
     "Not started"
-  ],
-  "nothingNeedsYourDecisionRight": [
-    "当前没有待处理事项",
-    "Nothing needs your attention right now"
-  ],
-  "notificationsBlocked": [
-    "浏览器通知已被拒绝",
-    "Browser notifications blocked"
-  ],
-  "notificationsEnable": [
-    "开启浏览器通知",
-    "Enable browser notifications"
-  ],
-  "notificationsEnabled": [
-    "浏览器通知已开启",
-    "Browser notifications on"
-  ],
-  "notificationsHelp": [
-    "仅在你开启后，对已打开页面中的超时提醒发送本机通知。",
-    "Only after you opt in, open pages send a local notification for timeout escalations."
   ],
   "offlineSnapshot": [
     "离线快照",
@@ -6351,6 +6387,10 @@
     "阶段打回",
     "Stage sent back"
   ],
+  "outboundEventsHelper": [
+    "至少勾选 1 类事件；超时升级由 stage.timeout_escalated 单独承担，不会与 inbox.entered 重复触发。",
+    "Select at least 1 event. Timeout escalations are delivered solely via stage.timeout_escalated and never duplicate inbox.entered."
+  ],
   "outboundEventTimeoutDesc": [
     "运行阶段达超时阈值（独立推送，不与收件箱重复）",
     "Running stage hit timeout limit (standalone, does not duplicate inbox)"
@@ -6358,10 +6398,6 @@
   "outboundEventTimeoutTitle": [
     "阶段超时升级",
     "Stage timeout escalated"
-  ],
-  "outboundEventsHelper": [
-    "至少勾选 1 类事件；超时升级由 stage.timeout_escalated 单独承担，不会与 inbox.entered 重复触发。",
-    "Select at least 1 event. Timeout escalations are delivered solely via stage.timeout_escalated and never duplicate inbox.entered."
   ],
   "outboundHeaderDeliveryDesc": [
     "投递唯一 ID（重试不变，用于幂等去重）",
@@ -6588,6 +6624,10 @@
     "测试通知失败：{0}",
     "Test notification failed: {0}"
   ],
+  "outboundTesting": [
+    "发送中…",
+    "Sending…"
+  ],
   "outboundTestSend": [
     "测试发送",
     "Send test"
@@ -6595,10 +6635,6 @@
   "outboundTestSuccessToast": [
     "测试通知已送达（HTTP {0} · {1} ms）",
     "Test notification delivered (HTTP {0} · {1} ms)"
-  ],
-  "outboundTesting": [
-    "发送中…",
-    "Sending…"
   ],
   "outboundUrlCreateHint": [
     "完整地址（含路径与参数）保存在本地受限凭据中，保存后不再回显；默认仅允许公开 HTTPS。",
@@ -7054,6 +7090,10 @@
     "长按或按住 Space / Enter 0.5s 放行",
     "Hold pointer or Space / Enter 0.5s to allow"
   ],
+  "permissionBlocked": [
+    "权限阻塞",
+    "Permission blocked"
+  ],
   "permMetaDiffRedacted": [
     "+{0} −{1} · 已脱敏",
     "+{0} −{1} · Redacted"
@@ -7155,10 +7195,6 @@
   "permViewInPaseo": [
     "在 Paseo 查看",
     "View in Paseo"
-  ],
-  "permissionBlocked": [
-    "权限阻塞",
-    "Permission blocked"
   ],
   "postComment": [
     "发送评论",
@@ -7285,6 +7321,10 @@
     "父会话 ID",
     "Parent Agent ID"
   ],
+  "promoteDescription": [
+    "任务说明",
+    "Task description"
+  ],
   "promoteDescState": [
     "观测状态",
     "Observed state"
@@ -7304,10 +7344,6 @@
   "promoteDescWorkspace": [
     "工作区",
     "Workspace"
-  ],
-  "promoteDescription": [
-    "任务说明",
-    "Task description"
   ],
   "promoteDialogDescription": [
     "将此临时会话转为正式 Folio 任务，便于跟踪与验收。",
@@ -7473,6 +7509,10 @@
     "请先从以下流程模板阶段解绑，再删除「{0}」。",
     "Unbind “{0}” from these workflow stages before deleting it."
   ],
+  "promptTemplateDeleted": [
+    "提示词模板已删除",
+    "Prompt template deleted"
+  ],
   "promptTemplateDeleteFrozen": [
     "在途任务会继续使用冻结快照。",
     "Open tasks will continue to use their frozen snapshots."
@@ -7484,10 +7524,6 @@
   "promptTemplateDeleteRule": [
     "流程模板仍在引用时不能删除。任务的冻结快照不受影响。",
     "Workflow references block deletion. Frozen task snapshots are unaffected."
-  ],
-  "promptTemplateDeleted": [
-    "提示词模板已删除",
-    "Prompt template deleted"
   ],
   "promptTemplateDeliveryNote": [
     "绑定后，正文作为共享规程发送给代理。新任务使用最新版本；在途任务保留冻结快照。",
@@ -7555,6 +7591,18 @@
     "提示词模板已保存",
     "Prompt template saved"
   ],
+  "promptTemplatesLoading": [
+    "正在读取提示词模板…",
+    "Loading prompt templates…"
+  ],
+  "promptTemplatesSubtitle": [
+    "跨流程复用阶段标准规程。修改后自动作用于新任务。",
+    "Reuse stage procedures across workflows. Updates apply to new tasks."
+  ],
+  "promptTemplatesTab": [
+    "提示词模板",
+    "Prompt templates"
+  ],
   "promptTemplateTaskRefs": [
     "在途任务快照 · 不阻断删除",
     "Open task snapshots · do not block deletion"
@@ -7579,18 +7627,6 @@
   "promptTemplateWorkflowRefs": [
     "流程模板阶段 · 阻塞删除",
     "Workflow stages · block deletion"
-  ],
-  "promptTemplatesLoading": [
-    "正在读取提示词模板…",
-    "Loading prompt templates…"
-  ],
-  "promptTemplatesSubtitle": [
-    "跨流程复用阶段标准规程。修改后自动作用于新任务。",
-    "Reuse stage procedures across workflows. Updates apply to new tasks."
-  ],
-  "promptTemplatesTab": [
-    "提示词模板",
-    "Prompt templates"
   ],
   "properties": [
     "属性",
@@ -8272,10 +8308,6 @@
     "Pool “{0}” matches {1} open task. Deleting it removes this automatic limit for that task. Continue?",
     1
   ],
-  "resourcePoolDeleteTitle": [
-    "确认删除资源池",
-    "Confirm pool deletion"
-  ],
   "resourcePoolDeleted": [
     "资源池已删除",
     "Resource pool deleted"
@@ -8283,6 +8315,10 @@
   "resourcePoolDeletedElsewhere": [
     "该资源池已在别处被删除，当前修改无法保存。请关闭弹窗并查看最新列表，或另行新建资源池。",
     "This resource pool was deleted elsewhere and cannot be saved. Close this dialog to review the latest list, or add a new pool."
+  ],
+  "resourcePoolDeleteTitle": [
+    "确认删除资源池",
+    "Confirm pool deletion"
   ],
   "resourcePoolDialogAddTitle": [
     "添加资源池",
@@ -8393,9 +8429,42 @@
     "等人回复或补交时仍保留。交付、明确退出或主动挂起等事件时释放。",
     "Stays held while awaiting delivery or reply. Frees on delivery, exit, or explicit wait."
   ],
+  "resourcePoolsAdd": [
+    "添加资源池",
+    "Add resource pool"
+  ],
+  "resourcePoolsAliasMergedNotice": [
+    "检测到 {0} 组指向同一宿主机实例的连接已自动合并计点（按最严容量生效）。",
+    "{0} host alias groups pointing to the same daemon are merged under the strictest capacity.",
+    "{0} host alias group pointing to the same daemon is merged under the strictest capacity."
+  ],
   "resourcePoolSaved": [
     "资源池已保存",
     "Resource pool saved"
+  ],
+  "resourcePoolsColActions": [
+    "操作",
+    "Actions"
+  ],
+  "resourcePoolsColName": [
+    "资源池",
+    "Resource pool"
+  ],
+  "resourcePoolsColRelease": [
+    "释放时机",
+    "Release"
+  ],
+  "resourcePoolsColRemaining": [
+    "剩余",
+    "Left"
+  ],
+  "resourcePoolsColScope": [
+    "适用范围",
+    "Scope"
+  ],
+  "resourcePoolsColUsage": [
+    "已用 / 总量（点）",
+    "Used / Total (pts)"
   ],
   "resourcePoolScopeDescGlobal": [
     "全站所有项目共享一个配额池。仅显式声明此池的阶段占用。",
@@ -8449,55 +8518,6 @@
     "指定流程",
     "Workflow"
   ],
-  "resourcePoolValidationCapacity": [
-    "容量须为 {0} 到 {1} 的整数。",
-    "Capacity must be an integer from {0} to {1}."
-  ],
-  "resourcePoolValidationName": [
-    "池名称须为 1–80 字且不含控制字符。",
-    "Pool name must be 1–80 characters with no control characters."
-  ],
-  "resourcePoolValidationPartition": [
-    "分项目容量须为 1 到 100 的整数，或留空沿用默认。",
-    "Per-project capacity must be an integer from 1 to 100, or blank for default."
-  ],
-  "resourcePoolValidationTarget": [
-    "请选择适用目标。",
-    "Select a target."
-  ],
-  "resourcePoolsAdd": [
-    "添加资源池",
-    "Add resource pool"
-  ],
-  "resourcePoolsAliasMergedNotice": [
-    "检测到 {0} 组指向同一宿主机实例的连接已自动合并计点（按最严容量生效）。",
-    "{0} host alias groups pointing to the same daemon are merged under the strictest capacity.",
-    "{0} host alias group pointing to the same daemon is merged under the strictest capacity."
-  ],
-  "resourcePoolsColActions": [
-    "操作",
-    "Actions"
-  ],
-  "resourcePoolsColName": [
-    "资源池",
-    "Resource pool"
-  ],
-  "resourcePoolsColRelease": [
-    "释放时机",
-    "Release"
-  ],
-  "resourcePoolsColRemaining": [
-    "剩余",
-    "Left"
-  ],
-  "resourcePoolsColScope": [
-    "适用范围",
-    "Scope"
-  ],
-  "resourcePoolsColUsage": [
-    "已用 / 总量（点）",
-    "Used / Total (pts)"
-  ],
   "resourcePoolsEmpty": [
     "还没有配置资源池。添加资源池后，任务会在宿主机、项目、流程或共享配额满载时自动排队。",
     "No resource pools yet. Add a pool to queue work automatically when host, project, workflow, or shared quotas fill up."
@@ -8513,6 +8533,22 @@
   "resourcePoolsOverBudgetNotice": [
     "部分资源池当前已用超过容量上限。在途任务不会被中断，新的正占用申请会等待余量恢复后再准入。",
     "One or more pools are over capacity. Running work is not interrupted; new positive-cost admissions wait until capacity returns."
+  ],
+  "resourcePoolValidationCapacity": [
+    "容量须为 {0} 到 {1} 的整数。",
+    "Capacity must be an integer from {0} to {1}."
+  ],
+  "resourcePoolValidationName": [
+    "池名称须为 1–80 字且不含控制字符。",
+    "Pool name must be 1–80 characters with no control characters."
+  ],
+  "resourcePoolValidationPartition": [
+    "分项目容量须为 1 到 100 的整数，或留空沿用默认。",
+    "Per-project capacity must be an integer from 1 to 100, or blank for default."
+  ],
+  "resourcePoolValidationTarget": [
+    "请选择适用目标。",
+    "Select a target."
   ],
   "resourceResumeBlockedArchived": [
     "原会话已归档，请通过打回或其他流程干预处理。",
@@ -8586,6 +8622,10 @@
     "核查恢复指令",
     "Verify resume delivery"
   ],
+  "resourceResumeReconciled": [
+    "已记录恢复核查结论",
+    "Resume verification recorded"
+  ],
   "resourceResumeReconcileDesc": [
     "选择你在 Paseo 中核实到的真实结果。Folio 会再次核对远端实时状态；若会话仍在运行或证据冲突将拒绝写入。",
     "Choose what you verified in Paseo. Folio re-checks live host state and rejects conflicting or running sessions."
@@ -8593,10 +8633,6 @@
   "resourceResumeReconcileTitle": [
     "核查未确认的恢复指令",
     "Verify unconfirmed resume delivery"
-  ],
-  "resourceResumeReconciled": [
-    "已记录恢复核查结论",
-    "Resume verification recorded"
   ],
   "resourceResumeUnknownDetail": [
     "未确认恢复指令是否送达。保留当前占用，不会自动重发。",
@@ -8706,6 +8742,10 @@
     "{0} / {1}",
     "{0} / {1}"
   ],
+  "roleCreated": [
+    "角色已创建",
+    "Role created"
+  ],
   "roleCreateSubmit": [
     "创建角色",
     "Create role"
@@ -8713,10 +8753,6 @@
   "roleCreateTitle": [
     "新建角色",
     "New role"
-  ],
-  "roleCreated": [
-    "角色已创建",
-    "Role created"
   ],
   "roleDelete": [
     "删除",
@@ -8742,9 +8778,21 @@
     "确定要删除角色「{0}」（{1}）吗？",
     "Delete role “{0}” ({1})?"
   ],
+  "roleDeleted": [
+    "角色已删除",
+    "Role deleted"
+  ],
   "roleDeleteDescription": [
     "删除前会检查当前流程模板与未结任务引用；仍被活跃对象引用时禁止删除。",
     "Active workflow template and open task references are checked before deletion; deletion is blocked while referenced."
+  ],
+  "roleDeletedLabel": [
+    "已删除角色",
+    "Deleted role"
+  ],
+  "roleDeletedNamed": [
+    "{0}（已删除）",
+    "{0} (deleted)"
   ],
   "roleDeleteHistoryNote": [
     "删除后不可恢复；已完成或已关闭的历史任务仍会保留历史角色名称展示。",
@@ -8761,18 +8809,6 @@
   "roleDeleteTitle": [
     "删除角色",
     "Delete role"
-  ],
-  "roleDeleted": [
-    "角色已删除",
-    "Role deleted"
-  ],
-  "roleDeletedLabel": [
-    "已删除角色",
-    "Deleted role"
-  ],
-  "roleDeletedNamed": [
-    "{0}（已删除）",
-    "{0} (deleted)"
   ],
   "roleDescriptionLabel": [
     "简介",
@@ -8850,16 +8886,6 @@
     "{0} 个模板阶段 · {1} 个活跃任务",
     "{0} template stages · {1} active tasks"
   ],
-  "roleRefTasksOnly": [
-    "{0} 个活跃任务",
-    "{0} active tasks",
-    "{0} active task"
-  ],
-  "roleRefTemplatesOnly": [
-    "{0} 个模板阶段",
-    "{0} template stages",
-    "{0} template stage"
-  ],
   "roleReferencesEmpty": [
     "当前没有流程模板阶段或未结任务引用该角色。",
     "No workflow template stages or open tasks currently reference this role."
@@ -8888,6 +8914,20 @@
     "流程模板（{0}）",
     "Workflow templates ({0})"
   ],
+  "roleRefTasksOnly": [
+    "{0} 个活跃任务",
+    "{0} active tasks",
+    "{0} active task"
+  ],
+  "roleRefTemplatesOnly": [
+    "{0} 个模板阶段",
+    "{0} template stages",
+    "{0} template stage"
+  ],
+  "roles": [
+    "角色",
+    "Roles"
+  ],
   "roleSaveChanges": [
     "保存修改",
     "Save changes"
@@ -8899,6 +8939,10 @@
   "roleSaving": [
     "正在保存…",
     "Saving…"
+  ],
+  "rolesSubtitle": [
+    "维护跨项目复用的全局系统提示词，流程中的 Agent 阶段按需挂载。",
+    "Manage reusable global system prompts that Agent workflow stages can bind on demand."
   ],
   "roleSystemPromptChars": [
     "{0} / {1} 字符",
@@ -8920,14 +8964,6 @@
     "v{0} · 更新于 {1}",
     "v{0} · Updated {1}"
   ],
-  "roles": [
-    "角色",
-    "Roles"
-  ],
-  "rolesSubtitle": [
-    "维护跨项目复用的全局系统提示词，流程中的 Agent 阶段按需挂载。",
-    "Manage reusable global system prompts that Agent workflow stages can bind on demand."
-  ],
   "runElapsed": [
     "本次耗时：{0}",
     "This run: {0}"
@@ -8940,18 +8976,6 @@
     "运行信息",
     "Run information"
   ],
-  "runTimeoutCount": [
-    "超时升级 {0} 次",
-    "Timed out {0}×"
-  ],
-  "runTimeoutSnoozedUntil": [
-    "超时提醒延后至 {0}",
-    "Timeout reminder postponed until {0}"
-  ],
-  "runUsageLine": [
-    "Token：输入 {0} · 缓存 {1} · 输出 {2}",
-    "Tokens: in {0} · cached {1} · out {2}"
-  ],
   "running": [
     "运行中",
     "Running"
@@ -8963,6 +8987,18 @@
   "runtimeInterruptedNext": [
     "核查中断原因，在 Paseo 续跑或在任务中通过或打回",
     "Check why it stopped, then continue in Paseo or approve or send back in the task"
+  ],
+  "runTimeoutCount": [
+    "超时升级 {0} 次",
+    "Timed out {0}×"
+  ],
+  "runTimeoutSnoozedUntil": [
+    "超时提醒延后至 {0}",
+    "Timeout reminder postponed until {0}"
+  ],
+  "runUsageLine": [
+    "Token：输入 {0} · 缓存 {1} · 输出 {2}",
+    "Tokens: in {0} · cached {1} · out {2}"
   ],
   "safeBatchBadgeBlocked": [
     "不可批量",
@@ -9003,6 +9039,10 @@
   "safeBatchBlockBriefNotPending": [
     "简报当前不处于待审状态",
     "Brief is no longer pending review"
+  ],
+  "safeBatchBlockedHeading": [
+    "已硬拦截 / 跳过项 ({0})",
+    "Blocked / skipped items ({0})"
   ],
   "safeBatchBlockExecutionError": [
     "阶段执行异常，不可批量",
@@ -9071,10 +9111,6 @@
   "safeBatchBlockWorkflowFailed": [
     "流程执行失败，不可批量",
     "Workflow failed"
-  ],
-  "safeBatchBlockedHeading": [
-    "已硬拦截 / 跳过项 ({0})",
-    "Blocked / skipped items ({0})"
   ],
   "safeBatchConfirmRun": [
     "确认串行执行 ({0})",
@@ -9298,6 +9334,10 @@
     "默认隔离",
     "Default isolation"
   ],
+  "scheduleDeleted": [
+    "已删除。",
+    "Schedule deleted."
+  ],
   "scheduleDeleteDescription": [
     "将从所选 Paseo 宿主机删除该定时任务，删除后无法恢复。",
     "This deletes the schedule from the selected Paseo host. It cannot be restored."
@@ -9305,10 +9345,6 @@
   "scheduleDeleteTitle": [
     "删除定时任务",
     "Delete schedule"
-  ],
-  "scheduleDeleted": [
-    "已删除。",
-    "Schedule deleted."
   ],
   "scheduleDetailFailed": [
     "详情读取失败，当前仅显示列表摘要。",
@@ -9323,6 +9359,10 @@
     "{0} active schedules",
     "{0} active schedule",
     0
+  ],
+  "scheduledWakeTime": [
+    "预计唤醒 {0}（{1}）",
+    "Scheduled to resume {0} ({1})"
   ],
   "scheduleEditDescription": [
     "修改会直接写入所在 Paseo 宿主机，不会注入 Folio MCP。",
@@ -9400,6 +9440,10 @@
     "确认后只在所选项目创建一条未启动待办，不会自动开始，也不会改动定时任务。",
     "This creates one unstarted task in the selected project. It does not start the task or change the schedule."
   ],
+  "scheduleImportedTask": [
+    "已建待办 · {0} · {1}",
+    "Task created · {0} · {1}"
+  ],
   "scheduleImportExists": [
     "这条运行已经有待办「{0}」，在项目「{1}」，不会重复创建。",
     "This run already has task “{0}” in project “{1}”, so it will not be created again."
@@ -9427,10 +9471,6 @@
   "scheduleImportTruncated": [
     "输出已截断：原脱敏输出 {0} 个字符，保留 {1} 个字符。下方是将保存的全文。",
     "Output truncated: the redacted output was {0} characters and {1} were kept. The full text that will be saved is below."
-  ],
-  "scheduleImportedTask": [
-    "已建待办 · {0} · {1}",
-    "Task created · {0} · {1}"
   ],
   "scheduleIsolation": [
     "隔离方式",
@@ -9556,6 +9596,10 @@
     "暂无运行日志。",
     "No run log yet."
   ],
+  "scheduleNone": [
+    "无",
+    "None"
+  ],
   "scheduleNoProjects": [
     "还没有项目，无法创建待办。",
     "There are no projects, so a task cannot be created."
@@ -9563,10 +9607,6 @@
   "scheduleNoSelectableSessions": [
     "当前宿主机没有可选的已有会话。可以填写会话标识，保存时由服务端核验。",
     "This host has no existing sessions to choose. Enter a session ID, and the server will check it when you save."
-  ],
-  "scheduleNone": [
-    "无",
-    "None"
   ],
   "scheduleNotEnded": [
     "未结束",
@@ -9660,13 +9700,13 @@
     "已触发立即运行。",
     "Run triggered."
   ],
+  "schedules": [
+    "定时任务",
+    "Schedules"
+  ],
   "scheduleSaved": [
     "定时任务已保存",
     "Schedule saved"
-  ],
-  "scheduleSelectProject": [
-    "选择项目",
-    "Select a project"
   ],
   "scheduleSelectedAgent": [
     "已选会话：{0} · {1} · {2}",
@@ -9675,6 +9715,10 @@
   "scheduleSelectedAgentId": [
     "已选会话：{0}",
     "Selected session: {0}"
+  ],
+  "scheduleSelectProject": [
+    "选择项目",
+    "Select a project"
   ],
   "scheduleSessionHintLive": [
     "留空则使用上面选中的会话。填写后改用这个标识，并由服务端核验。",
@@ -9756,14 +9800,6 @@
     "工作目录",
     "Working directory"
   ],
-  "scheduledWakeTime": [
-    "预计唤醒 {0}（{1}）",
-    "Scheduled to resume {0} ({1})"
-  ],
-  "schedules": [
-    "定时任务",
-    "Schedules"
-  ],
   "schedulingContinueCurrent": [
     "当前任务优先续跑（默认）",
     "Continue current task (default)"
@@ -9824,6 +9860,14 @@
     "搜索目标任务",
     "Search for target task"
   ],
+  "searching": [
+    "正在搜索",
+    "Searching"
+  ],
+  "searchingStatus": [
+    "正在搜索…",
+    "Searching…"
+  ],
   "searchModal": [
     "全局检索",
     "Global search"
@@ -9843,14 +9887,6 @@
   "searchTasks": [
     "搜索任务、ID、说明、项目",
     "Search tasks, IDs, descriptions, or projects"
-  ],
-  "searching": [
-    "正在搜索",
-    "Searching"
-  ],
-  "searchingStatus": [
-    "正在搜索…",
-    "Searching…"
   ],
   "selectWorkflowTemplate": [
     "选择流程模板",
@@ -9904,6 +9940,10 @@
     "已提交打回",
     "Send-back submitted"
   ],
+  "sendBacksUsed": [
+    "打回次数：已用 {0} 次（提示阈值 {1} / 硬上限 {2}）",
+    "Send-backs used: {0} (guidance threshold {1} / hard limit {2})"
+  ],
   "sendBackThreshold": [
     "打回提示阈值",
     "Send-back guidance threshold"
@@ -9920,10 +9960,6 @@
     "打回到",
     "Send back to"
   ],
-  "sendBacksUsed": [
-    "打回次数：已用 {0} 次（提示阈值 {1} / 硬上限 {2}）",
-    "Send-backs used: {0} (guidance threshold {1} / hard limit {2})"
-  ],
   "sentBack": [
     "被打回",
     "Sent back"
@@ -9932,14 +9968,14 @@
     "会话已关联",
     "Session linked"
   ],
-  "sessionUnlinked": [
-    "已取消关联",
-    "Session unlinked"
-  ],
   "sessions": [
     "{0} 个会话",
     "{0} sessions",
     "{0} session"
+  ],
+  "sessionUnlinked": [
+    "已取消关联",
+    "Session unlinked"
   ],
   "settings": [
     "设置",
@@ -10273,6 +10309,10 @@
     "这条分享链接不可用。",
     "This share link is unavailable."
   ],
+  "sheetBackToCurrentStage": [
+    "回到当前阶段",
+    "Back to current stage"
+  ],
   "sheetChatAccepted": [
     "已受理入队（尚未进入对话）",
     "Accepted into queue (not yet in conversation)"
@@ -10421,6 +10461,34 @@
     "检测到流断档或序号缺口，正在追平…",
     "Stream break or sequence gap detected; catching up…"
   ],
+  "sheetGateAttention": [
+    "流程需要处理：{0}",
+    "Workflow needs attention: {0}"
+  ],
+  "sheetGateCollapse": [
+    "收起为轻条",
+    "Collapse"
+  ],
+  "sheetGateExpand": [
+    "展开处理",
+    "Expand"
+  ],
+  "sheetGatePendingBrief": [
+    "有待拍板审校简报（{0}）",
+    "Pending review brief ({0})"
+  ],
+  "sheetGateRevisionBrief": [
+    "审校简报待修订重提（{0}）",
+    "Review brief awaiting revision ({0})"
+  ],
+  "sheetGateSetupProposal": [
+    "有待确认的流程初始化提案",
+    "Pending workflow setup proposal"
+  ],
+  "sheetGateSwitchHybrid": [
+    "切到对话+流程",
+    "Switch to Chat + Flow"
+  ],
   "sheetHtmlExpandPreview": [
     "展开",
     "Expand"
@@ -10468,6 +10536,38 @@
   "sheetLateTarget": [
     "原目标：{0}",
     "Original target: {0}"
+  ],
+  "sheetLensChat": [
+    "仅对话",
+    "Chat only"
+  ],
+  "sheetLensChatDesc": [
+    "纯净 Paseo 对话流与连续工具折叠，隐藏流程噪点",
+    "Clean Paseo chat stream with folded tool calls, hiding workflow noise"
+  ],
+  "sheetLensHybrid": [
+    "对话+流程",
+    "Chat + Flow"
+  ],
+  "sheetLensHybridDesc": [
+    "以对话为主流，穿插阶段分隔、审校卡与任务评论",
+    "Chat-first timeline interleaved with stage folds, briefs, and task comments"
+  ],
+  "sheetLensLabel": [
+    "视图模式",
+    "View mode"
+  ],
+  "sheetLensTrigger": [
+    "切换视图模式：{0}",
+    "Switch view mode: {0}"
+  ],
+  "sheetLensWorkflow": [
+    "任务流程",
+    "Workflow"
+  ],
+  "sheetLensWorkflowDesc": [
+    "聚焦阶段交付摘要、审校简报、验收清单与跨阶段评论",
+    "Focus on stage deliveries, review briefs, acceptance checks, and comments"
   ],
   "sheetLoadEarlier": [
     "加载更早记录",
@@ -10687,6 +10787,10 @@
     "已交付",
     "Delivered"
   ],
+  "sheetStageNoChatYet": [
+    "该阶段暂无对话记录。",
+    "No conversation records for this stage yet."
+  ],
   "sheetStreamBindingPending": [
     "等待端点绑定，暂未启用实时对话",
     "Waiting for endpoint binding; live chat not enabled"
@@ -10778,6 +10882,14 @@
   "sheetUseComment": [
     "仅写入 Folio 评论",
     "Write only a Folio comment"
+  ],
+  "sheetViewingStage": [
+    "正在查看阶段 {0} · {1}",
+    "Viewing stage {0} · {1}"
+  ],
+  "sheetWorkflowNoDelivery": [
+    "暂无阶段交付摘要或跨阶段评论。",
+    "No stage deliveries or cross-stage comments yet."
   ],
   "shortcutsCloseLayer": [
     "逐层关闭浮层、搜索或收件箱面板",
@@ -10971,13 +11083,13 @@
     "发送至副聊",
     "Send"
   ],
-  "sideChatSendToSideChat": [
-    "发往副聊",
-    "Send to side chat"
-  ],
   "sideChatSending": [
     "发送中…",
     "Sending…"
+  ],
+  "sideChatSendToSideChat": [
+    "发往副聊",
+    "Send to side chat"
   ],
   "sideChatSubtitle": [
     "不污染主上下文",
@@ -11015,13 +11127,13 @@
     "退出",
     "Sign out"
   ],
-  "skipWaitAdvance": [
-    "跳过等待并推进",
-    "Skip wait & advance"
-  ],
   "skipped": [
     "已跳过",
     "Skipped"
+  ],
+  "skipWaitAdvance": [
+    "跳过等待并推进",
+    "Skip wait & advance"
   ],
   "slotWaitFooterResume": [
     "点数够用后自动恢复，不重复占用名额，无需再次批准。",
@@ -11611,6 +11723,10 @@
     " 创建后立即启动流程",
     " Start workflow after creating"
   ],
+  "starting": [
+    "启动中",
+    "Starting"
+  ],
   "startTheFirstStageWhen": [
     "流程不会自动开始。准备好后，点击「启动流程」进入第一阶段。",
     "The workflow won't start on its own. Choose Start workflow when you're ready to begin the first stage."
@@ -11619,17 +11735,13 @@
     "启动流程",
     "Start workflow"
   ],
-  "starting": [
-    "启动中",
-    "Starting"
+  "stateReloaded": [
+    "已重新读取当前状态。",
+    "The current state was reloaded."
   ],
   "stateReloadFailed": [
     "暂未能读取当前状态，请刷新后再操作。",
     "Could not reload the current state. Refresh before trying again."
-  ],
-  "stateReloaded": [
-    "已重新读取当前状态。",
-    "The current state was reloaded."
   ],
   "status": [
     "状态",
@@ -11832,6 +11944,14 @@
     "任务属性已保存",
     "Task properties saved"
   ],
+  "tasks": [
+    "任务",
+    "Tasks"
+  ],
+  "tasksBoard": [
+    "任务看板与列表",
+    "Task board and list"
+  ],
   "taskSections": [
     "任务分区",
     "Task sections"
@@ -11952,14 +12072,6 @@
   "taskView": [
     "任务视图",
     "Task view"
-  ],
-  "tasks": [
-    "任务",
-    "Tasks"
-  ],
-  "tasksBoard": [
-    "任务看板与列表",
-    "Task board and list"
   ],
   "template": [
     "模板",
@@ -12216,6 +12328,10 @@
     "将清空事件源「{0}」的默认模板。",
     "Clears the default template on event source “{0}”."
   ],
+  "templateDeleted": [
+    "模板已删除",
+    "Template deleted"
+  ],
   "templateDeleteDescription": [
     "删除后不能恢复。已绑定流程的任务继续按各自的阶段快照运行。",
     "This cannot be undone. Tasks already bound to a workflow keep running from their own stage snapshots."
@@ -12246,10 +12362,6 @@
   "templateDeleteUnreferenced": [
     "没有项目、事件源或任务引用此模板。",
     "No project, event source, or task references this template."
-  ],
-  "templateDeleted": [
-    "模板已删除",
-    "Template deleted"
   ],
   "templateDirectoryLength": [
     "自定义目录路径不能超过 2000 个字符。",
@@ -12343,13 +12455,13 @@
     "未确认模型支持 Fast。可保留已存设置或恢复默认。",
     "Fast support is unconfirmed. Keep the saved setting or inherit the default."
   ],
-  "templateFetchModels": [
-    "拉取可用模型",
-    "Fetch available models"
-  ],
   "templateFetchingModels": [
     "拉取中…",
     "Fetching…"
+  ],
+  "templateFetchModels": [
+    "拉取可用模型",
+    "Fetch available models"
   ],
   "templateFileReadFailed": [
     "无法读取文件，请确认是 UTF-8 编码的 JSON。",
@@ -12390,6 +12502,16 @@
   "templateImportDuplicateName": [
     "已有同名模板。保存会另建模板，不会覆盖现有模板。",
     "A template with this name already exists. Saving creates another template and does not replace the existing one."
+  ],
+  "templateImported": [
+    "已导入为新模板",
+    "Imported as a new template"
+  ],
+  "templateImportedWithWarnings": [
+    "已导入为新模板（含 {0} 条提示词检查提醒，未阻断保存）",
+    "Imported as a new template ({0} prompt check warnings; save was not blocked)",
+    "Imported as a new template ({0} prompt check warning; save was not blocked)",
+    0
   ],
   "templateImportEmptyPool": [
     "{0}：候选池为空，可手工添加模型。",
@@ -12515,16 +12637,6 @@
     "目标模板已被其他地方修改，过期差异已清空。请重新点击「核对模板」预览最新差异后再确认更新。",
     "The target template was changed elsewhere, so the outdated diff was cleared. Click Review template again to preview the latest diff before confirming."
   ],
-  "templateImported": [
-    "已导入为新模板",
-    "Imported as a new template"
-  ],
-  "templateImportedWithWarnings": [
-    "已导入为新模板（含 {0} 条提示词检查提醒，未阻断保存）",
-    "Imported as a new template ({0} prompt check warnings; save was not blocked)",
-    "Imported as a new template ({0} prompt check warning; save was not blocked)",
-    0
-  ],
   "templateInvalidLocalTime": [
     "无法解析本地时间。",
     "Invalid local time."
@@ -12615,10 +12727,6 @@
     "模式",
     "Mode"
   ],
-  "templateModeN": [
-    "模式 {0}",
-    "Mode {0}"
-  ],
   "templateModelColumn": [
     "模型",
     "Model"
@@ -12630,6 +12738,10 @@
   "templateModelsNotFetched": [
     "尚未拉取可用模型。",
     "Available models have not been fetched yet."
+  ],
+  "templateModeN": [
+    "模式 {0}",
+    "Mode {0}"
   ],
   "templateMoveDown": [
     "下移",
@@ -12703,13 +12815,13 @@
     "沿用项目默认目录",
     "Use the project default directory"
   ],
-  "templateProjectUnbound": [
-    "不绑定",
-    "Don't bind"
-  ],
   "templateProjectsNotInSnapshot": [
     "项目目录未随模型快照保存。拉取后才会列出，现在可手工填写目录。",
     "Project directories are not stored with the model snapshot. They appear after a fetch. You can enter a directory now."
+  ],
+  "templateProjectUnbound": [
+    "不绑定",
+    "Don't bind"
   ],
   "templateReadingFile": [
     "正在读取文件…",
@@ -12786,6 +12898,10 @@
   "templateSnapshotNote": [
     "（已保存的快照，不是当前在线状态）",
     " (saved snapshot, not the live catalog)"
+  ],
+  "templatesPageTitle": [
+    "模板",
+    "Templates"
   ],
   "templateStageAdvanced": [
     "高级设置",
@@ -12864,6 +12980,14 @@
     "沿用 worktree",
     "Reuse worktree"
   ],
+  "templateStagesHeading": [
+    "流程阶段 · {0}",
+    "Stages · {0}"
+  ],
+  "templateStagesLabel": [
+    "模板阶段",
+    "Template stages"
+  ],
   "templateStageUnnamed": [
     "未命名阶段",
     "Unnamed stage"
@@ -12878,13 +13002,9 @@
     "Host {0} pts",
     "Host {0} pt"
   ],
-  "templateStagesHeading": [
-    "流程阶段 · {0}",
-    "Stages · {0}"
-  ],
-  "templateStagesLabel": [
-    "模板阶段",
-    "Template stages"
+  "templatesWorkflowsTab": [
+    "流程模板",
+    "Workflows"
   ],
   "templateThinkingColumn": [
     "思考档位",
@@ -12985,14 +13105,6 @@
   "templateYamlOrJson": [
     "模板 YAML 或 JSON",
     "Template YAML or JSON"
-  ],
-  "templatesPageTitle": [
-    "模板",
-    "Templates"
-  ],
-  "templatesWorkflowsTab": [
-    "流程模板",
-    "Workflows"
   ],
   "theAgentHasNotStarted": [
     "正在为当前阶段启动 Agent，尚未开始执行，无需人工介入。",
@@ -13230,15 +13342,15 @@
     "任务与协作",
     "Tasks & collaboration"
   ],
-  "tokenModWorkflow": [
-    "流程执行与控制",
-    "Workflow execution"
-  ],
   "tokenModulesCovered": [
     "覆盖 {0} 个模块",
     "{0} modules",
     "{0} module",
     0
+  ],
+  "tokenModWorkflow": [
+    "流程执行与控制",
+    "Workflow execution"
   ],
   "tokenName": [
     "令牌名",
@@ -13452,6 +13564,10 @@
     "Effective scope: {0} standard permission; no human approval, final acceptance, permanent delete, or config write. Immutable after issue.",
     0
   ],
+  "tokens": [
+    "令牌",
+    "Tokens"
+  ],
   "tokenSaveHint": [
     "请现在复制并妥善保存。Folio 不会把它存入浏览器，关闭后无法再次查看明文。",
     "Copy and store it securely now. Folio will not save it in this browser, and you cannot view it again after closing."
@@ -13463,6 +13579,10 @@
   "tokenShownOnce": [
     "令牌只显示这一次",
     "This token is shown only once"
+  ],
+  "tokensTab": [
+    "令牌 ({0})",
+    "Tokens ({0})"
   ],
   "tokenStatusExpired": [
     "已过期",
@@ -13483,18 +13603,6 @@
   "tokenStatusNeverExpires": [
     "永不过期",
     "Never expires"
-  ],
-  "tokens": [
-    "令牌",
-    "Tokens"
-  ],
-  "tokensTab": [
-    "令牌 ({0})",
-    "Tokens ({0})"
-  ],
-  "uRLOrPath": [
-    "链接或路径",
-    "URL or path"
   ],
   "unavailableUnlockStage": [
     "当前阶段不可用",
@@ -13571,6 +13679,10 @@
   "upstreamStageWhoseDeliveryUnlocks": [
     "上游哪个阶段交付即解锁",
     "Upstream stage whose delivery unlocks the task"
+  ],
+  "uRLOrPath": [
+    "链接或路径",
+    "URL or path"
   ],
   "usageActiveRun": [
     "运行累计耗时",
@@ -13917,14 +14029,6 @@
     "工作",
     "Work"
   ],
-  "workOverview": [
-    "工作 / 总览",
-    "Work / Overview"
-  ],
-  "workSummary": [
-    "工作摘要",
-    "Work summary"
-  ],
   "workflow": [
     "流程",
     "Workflow"
@@ -13970,6 +14074,10 @@
     "流程模板",
     "Workflow templates"
   ],
+  "workOverview": [
+    "工作 / 总览",
+    "Work / Overview"
+  ],
   "workspaceAgentCount": [
     "{0} 个 Agent",
     "{0} Agents",
@@ -13994,6 +14102,10 @@
   "workspaceStatusRunning": [
     "运行中",
     "Running"
+  ],
+  "workSummary": [
+    "工作摘要",
+    "Work summary"
   ],
   "worktreeBaseBranch": [
     "worktree 基线分支",
@@ -14051,18 +14163,6 @@
     "确认归档工作区",
     "Archive workspace"
   ],
-  "wsArchiveManagedHint": [
-    "进行中的受管任务工作区不可直接归档，请走任务关闭或完成归档流程。",
-    "Workspaces owned by an active task cannot be archived directly. Close or complete the task instead."
-  ],
-  "wsArchiveSuccess": [
-    "工作区已归档",
-    "Workspace archived"
-  ],
-  "wsArchiveUnknown": [
-    "归档请求未确认，请刷新工作区状态核对。",
-    "Archive outcome is unconfirmed. Refresh workspace status to verify."
-  ],
   "wsArchivedBannerTitle": [
     "此 Agent 已归档，当前为只读模式",
     "This Agent is archived and currently read-only"
@@ -14074,6 +14174,18 @@
   "wsArchivedReadOnlyFooter": [
     "当前 Agent 为已归档只读状态，恢复后可继续输入与调整模型配置。",
     "This Agent is archived (read-only). Restore it to send messages or change model settings."
+  ],
+  "wsArchiveManagedHint": [
+    "进行中的受管任务工作区不可直接归档，请走任务关闭或完成归档流程。",
+    "Workspaces owned by an active task cannot be archived directly. Close or complete the task instead."
+  ],
+  "wsArchiveSuccess": [
+    "工作区已归档",
+    "Workspace archived"
+  ],
+  "wsArchiveUnknown": [
+    "归档请求未确认，请刷新工作区状态核对。",
+    "Archive outcome is unconfirmed. Refresh workspace status to verify."
   ],
   "wsBackToDeck": [
     "返回台面",

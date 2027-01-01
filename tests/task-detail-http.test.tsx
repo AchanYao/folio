@@ -7,6 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "../client/src/app.js";
 import { api } from "../client/src/lib/api.js";
+import { SHEET_LENS_STORAGE_KEY } from "../client/src/lib/sheet-lens.js";
 import type { AcceptanceAction, TaskDto } from "../shared/dto/task.js";
 import type { StageRunDto } from "../shared/dto/workflow.js";
 import { newId } from "../server/crypto.js";
@@ -88,6 +89,7 @@ async function openDeskPage<T = TaskDetailFixtures>(seed?: (desk: OpenedFolio, a
     if (method === "GET" && /^\/api\/tasks\/[^/]+$/.test(pathname) && status === 200) details.set(pathname, JSON.parse(data));
     return new Response(data, { status });
   });
+  localStorage.setItem(SHEET_LENS_STORAGE_KEY, "hybrid");
   await mount();
   return {
     store: opened.store, engine: opened.engine, tasks, requests, details,
@@ -425,7 +427,7 @@ it("creates an incoming link, loads only the selected upstream stages, and edits
   window.history.replaceState(null, "", "/tasks");
   const { store, tasks, requests } = await openDeskPage();
   await openBoardTask(tasks.idle);
-  await click(() => button("关联"));
+  await openDossierTab("links");
   await selectOption(".links-panel form select[name='relation']", "blocks_incoming");
   const target = ".links-panel form select[required]";
   // Hold the first real response until after the second upstream is selected.
@@ -453,7 +455,8 @@ it("creates an incoming link, loads only the selected upstream stages, and edits
   await selectOption(edit, "");
   await until(() => expect(document.querySelector(".links-panel article > .tiny")?.textContent).toBe("整单完成解锁"));
   await click(() => button(tasks.middle.title));
-  await click(() => button("关联 (1)"));
+  await openDossierTab("links");
+  await until(() => expect(button("关联 (1)")).toBeTruthy());
   await selectOption(edit, stageId);
   await until(() => expect(document.querySelector(".links-panel article > .tiny")?.textContent).toBe("交付「收尾」即解锁"));
   await selectOption(".links-panel article select:not([name='unlockStageId'])", "relates_to");
@@ -479,6 +482,7 @@ it("finds waiting tasks in both views and explains only unmet dependencies witho
   await until(() => expect(row()?.tagName).toBe("TR"));
   expect(row()?.textContent).toContain("等：中间人工阶段 · 人工验收");
   await click(() => row() as HTMLElement);
+  await openDossierTab("overview");
   await until(() => expect(button("关联 (3)")).toBeTruthy());
   const panel = document.querySelector(".decision-panel")!;
   expect(panel.textContent).toContain("交付「人工验收」即解锁");
@@ -576,6 +580,7 @@ it("closes a live task with an honest Paseo notice and retains its history on re
   expect(document.querySelector(".decision-panel")?.textContent).toContain("外部 Paseo Agent 未自动停止");
   expect(button("关闭任务")).toBeUndefined();
   expect(button("打回")).toBeUndefined();
+  await openDossierTab("props");
   expect(document.querySelector(".history-run")?.textContent).toContain("取消");
   await chooseLanguage("en", railFooter());
   expect(document.querySelector(".task-detail-heading [data-kind=closed]")?.textContent).toBe("Closed");
@@ -735,7 +740,7 @@ it("keeps old attachments visible and downloadable when a client tries to delete
   await click(() => button("确认关闭"));
   await until(() => expect(document.querySelector(".decision-panel")?.textContent).toContain("保留原始附件"));
   await mount();
-  await click(() => button("附件与产物"));
+  await openDossierTab("files");
   await until(() => expect(document.querySelector(".file-row")?.textContent).toContain(filename));
   const actions = [...document.querySelectorAll(".file-row button")].map((node) => node.textContent);
   expect(actions).toContain("下载");
@@ -809,13 +814,20 @@ const bodyDescription = "说明 Original brief\n\n  第二段 <plain text>\n" + 
 const bodyCriteria = "验收 Original criteria\n1. 第一项\n2. 第二项";
 const checklistText = ["1. 验收 Original criteria", "2. 第一项", "3. 第二项"];
 
+async function openDossierTab(tab: "overview" | "files" | "links" | "props") {
+  if (!document.querySelector(".dossier-pane")) {
+    await click(() => document.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]'));
+  }
+  await click(() => document.querySelector<HTMLButtonElement>(`[data-dossier-tab="${tab}"]`));
+}
+
 function detailBodySections(description: string, hasChecklist: boolean, lang: "zh-CN" | "en" = "zh-CN") {
-  const body = document.querySelector(".task-detail-body");
-  expect([...body?.querySelectorAll("h3") ?? []].map((heading) => heading.textContent)).toEqual([
+  const body = document.querySelector('[data-dossier-panel="overview"]');
+  expect([...body?.querySelectorAll(".dossier-block h3, .acceptance-checklist h3") ?? []].map((heading) => heading.textContent)).toEqual([
     ...(description ? [lang === "en" ? "Description" : "说明"] : []),
     ...(hasChecklist ? [lang === "en" ? "Acceptance checklist" : "逐条验收核对清单"] : []),
   ]);
-  expect(body?.querySelector("div > p")?.textContent ?? "").toBe(description);
+  expect(body?.querySelector(".dossier-block > p")?.textContent ?? "").toBe(description);
   expect([...body?.querySelectorAll(".acceptance-check-text") ?? []].map((line) => line.textContent)).toEqual(hasChecklist ? checklistText : []);
   expect(body?.querySelectorAll('input[type="checkbox"]').length ?? 0).toBe(hasChecklist ? checklistText.length : 0);
 }
@@ -831,7 +843,8 @@ it("shows the original task body by default and omits blank fields", async () =>
   for (const [task, description, acceptance_criteria, hasChecklist] of cases) {
     store.tasks.updateTask(task.id, { description, acceptance_criteria, updated_at: new Date().toISOString() });
     await openBoardTask(task);
-    expect(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("统一时间轴");
+    expect(document.querySelector(".detail.sheet-paper")?.getAttribute("data-sheet-lens")).toBe("hybrid");
+    await openDossierTab("overview");
     detailBodySections(description.trim() ? description : "", hasChecklist);
     expect(store.tasks.getTask(task.id)?.acceptance_criteria).toBe(acceptance_criteria);
     expect(document.querySelector(".detail form [name='description']")).toBeNull();
@@ -842,15 +855,17 @@ it("shows the original task body by default and omits blank fields", async () =>
 it("updates the visible task body as soon as the properties edit is saved", async () => {
   const { tasks: { mixed }, requests } = await openDeskPage();
   await openBoardTask(mixed);
-  await click(() => button("属性 · 关联"));
+  await openDossierTab("props");
   await click(() => button("编辑属性"));
   await act(async () => {
     setTextarea(document.querySelector<HTMLTextAreaElement>("textarea[name='description']")!, bodyDescription);
     setTextarea(document.querySelector<HTMLTextAreaElement>("textarea[name='acceptanceCriteria']")!, bodyCriteria);
   });
   await click(() => button("保存修改"));
+  await until(() => expect(document.querySelector(".detail form [name='description']")).toBeNull());
+  expect(document.querySelector('[data-dossier-tab="props"]')?.getAttribute("aria-selected")).toBe("true");
+  await openDossierTab("overview");
   await until(() => detailBodySections(bodyDescription, true));
-  expect(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("属性 · 关联");
   expect(requests.filter(({ method }) => method === "PATCH")).toEqual([
     expect.objectContaining({ pathname: `/api/tasks/${mixed.id}`, status: 200, body: expect.objectContaining({
       description: bodyDescription, acceptanceCriteria: bodyCriteria,
@@ -863,9 +878,11 @@ it("keeps send-back count on failure, then refreshes and records a successful re
   const path = `/api/tasks/${human.id}/reject-count/reset`;
   const reset = () => button("重置打回次数");
   await openBoardTask(human);
+  await openDossierTab("props");
   expect(reset()).toBeUndefined();
   store.tasks.updateTask(human.id, { auto_reject_count: 2, updated_at: new Date().toISOString() });
   await mount();
+  await openDossierTab("props");
   await until(() => expect(reset()?.parentElement?.textContent).toMatch(/打回次数：已用 2 次（提示阈值 \d+ \/ 硬上限 \d+）/));
 
   const forward = fetch;
@@ -957,7 +974,7 @@ it("accepts an unstaged task from the inbox and saves only its new title without
   expect(store.tasks.getTask(plain.id)?.status).toBe("done");
   await until(() => expect(document.querySelector(".detail [data-kind='done']")?.textContent).toBe("已完成"));
 
-  await click(() => button("属性"));
+  await openDossierTab("props");
   await click(() => button("编辑属性"));
   const state = () => document.querySelector<HTMLSelectElement>("select[name='status']")!;
   const statusBeforeSave = state().value;
@@ -973,7 +990,7 @@ it("accepts an unstaged task from the inbox and saves only its new title without
   await until(() => expect(document.querySelector(".detail h2")?.textContent).toBe(title));
   expect(`${window.location.pathname}${window.location.search}`).toBe(`/?inbox=${encodeURIComponent(plain.id)}`);
   expect(document.querySelector(".detail [data-kind='done']")?.textContent).toBe("已完成");
-  await click(() => button("属性"));
+  await openDossierTab("props");
   expect(document.querySelector(".read-values")?.textContent).toContain("状态已完成");
 
   await click(() => button("编辑属性"));
@@ -1004,7 +1021,7 @@ it("closes final human and delivered final agent stages from the inbox using the
     expect(details.get(path)?.acceptanceAction).toEqual({ kind, stageId: task.stageId, expectedRunId: task.runId });
     if (task === tasks.agent) {
       // A workflow-managed status must not be echoed into a title-only PATCH either.
-      await click(() => button("属性"));
+      await openDossierTab("props");
       await click(() => button("编辑属性"));
       const title = "末段代理待验收（已改标题）";
       document.querySelector<HTMLInputElement>("input[name='title']")!.value = title;
@@ -1031,7 +1048,7 @@ it("closes final human and delivered final agent stages from the inbox using the
     });
   }
   await openBoardTask(tasks.human);
-  await click(() => button("属性"));
+  await openDossierTab("props");
   await click(() => button("编辑属性"));
   expect(document.querySelector("select[name='status']")).toBeNull();
 });
@@ -1069,13 +1086,13 @@ it("switches the interface in place from the top bar without losing detail tabs 
   expect(document.querySelector(".detail h2")?.textContent).toBe(task.title);
   expect(document.body.textContent).toContain(comment);
   expect(document.querySelector(".decision-panel")?.textContent).toContain(runError);
+  await openDossierTab("overview");
   detailBodySections(description, true);
 
-  await click(() => button("属性 · 关联"));
-  await until(() => expect(button("属性 · 关联")?.getAttribute("aria-selected")).toBe("true"));
-  expect(document.body.textContent).toContain(description);
+  await openDossierTab("props");
+  await until(() => expect(document.querySelector('[data-dossier-tab="props"]')?.getAttribute("aria-selected")).toBe("true"));
   const chinese = detailChrome();
-  expect(chinese.tabs).toEqual(["统一时间轴", "附件与产物", "属性 · 关联"]);
+  expect(chinese.tabs).toEqual(["概览", "文件", "关联", "属性"]);
   expect(document.querySelector(".activity-log")).not.toBeNull();
   expect(document.querySelector<HTMLDetailsElement>(".activity-log")?.open).toBe(false);
   expect(document.body.textContent).not.toContain("流程任务由工作流引擎派发");
@@ -1083,27 +1100,29 @@ it("switches the interface in place from the top bar without losing detail tabs 
 
   await chooseLanguage("en", railFooter());
   await expectOnlyManagePicker("Language");
-  expect(button("Properties · Links")?.getAttribute("aria-selected")).toBe("true");
-  expectEnglishChrome(3);
-  expect(detailChrome().tabs).toEqual(["Unified timeline", "Attachments & artifacts", "Properties · Links"]);
+  expect(document.querySelector('[data-dossier-tab="props"]')?.getAttribute("aria-selected")).toBe("true");
+  expectEnglishChrome(4);
+  expect(detailChrome().tabs).toEqual(["Overview", "Files", "Links", "Properties"]);
   expect(document.querySelector(".activity-log .ui-disclosure-title")?.textContent).toBe("Activity log");
   await act(async () => { document.querySelector<HTMLElement>(".activity-log > summary")?.click(); });
   expect(document.querySelector<HTMLDetailsElement>(".activity-log")?.open).toBe(true);
   expect(document.body.textContent).not.toContain("Manual dispatch to old sessions is unavailable");
   expect(document.querySelector(".detail h2")?.textContent).toBe(task.title);
-  expect(document.body.textContent).toContain(description);
   expect(document.querySelector(".decision-panel")?.textContent).toContain(runError);
+  await openDossierTab("overview");
+  expect(document.body.textContent).toContain(description);
   detailBodySections(description, true, "en");
+  await openDossierTab("props");
 
   await chooseLanguage("zh-CN", railFooter());
   await expectOnlyManagePicker("界面语言");
   expect(detailChrome()).toEqual(chinese);
-  expect(button("属性 · 关联")?.getAttribute("aria-selected")).toBe("true");
+  expect(document.querySelector('[data-dossier-tab="props"]')?.getAttribute("aria-selected")).toBe("true");
   expect(document.querySelector(".detail h2")?.textContent).toBe(task.title);
+  await openDossierTab("overview");
   expect(document.body.textContent).toContain(description);
   detailBodySections(description, true);
 
-  await click(() => [...document.querySelectorAll<HTMLButtonElement>(".tabs button")][0]);
   expect(document.body.textContent).toContain(comment);
 
   expect(requests.slice(requestMark).filter((request) => request.method !== "GET")).toEqual([]);
@@ -1153,15 +1172,16 @@ it("renders every seeded workflow state in the selected language", async () => {
   ] as const;
   for (const [task, label] of states) {
     await openBoardTask(task);
+    await openDossierTab("props");
     await until(() => expect(document.querySelector(".console-index button[aria-current='step'] small")?.textContent).toContain(label));
     const chinese = detailChrome();
-    const compact = document.querySelector(".detail.sheet-paper") !== null;
-    expect(chinese.tabs).toEqual(compact ? ["统一时间轴", "附件与产物", "属性 · 关联"] : ["统一时间轴", "附件与产物", "关联", "属性"]);
+    expect(document.querySelector(".detail.sheet-paper")).not.toBeNull();
+    expect(chinese.tabs).toEqual(["概览", "文件", "关联", "属性"]);
     const requestMark = requests.length;
 
     await chooseLanguage("en", railFooter());
-    expectEnglishChrome(compact ? 3 : 4);
-    expect(detailChrome().tabs).toEqual(compact ? ["Unified timeline", "Attachments & artifacts", "Properties · Links"] : ["Unified timeline", "Attachments & artifacts", "Links", "Properties"]);
+    expectEnglishChrome(4);
+    expect(detailChrome().tabs).toEqual(["Overview", "Files", "Links", "Properties"]);
     expect(detailChrome().decisionLabel).not.toBe(chinese.decisionLabel);
     expect(document.querySelector(".detail h2")?.textContent).toBe(task.title);
 

@@ -454,7 +454,10 @@ it("renders English dual-path labels and history approval notes with Approval no
     );
   });
 
-  // Expand history disclosure -> filter="all" displays approval note with English mode & status labels
+  // Expand history disclosure in Task Dossier overview -> filter="all" displays approval note with English mode & status labels
+  await act(async () => {
+    document.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')?.click();
+  });
   const historyDetails = document.querySelector<HTMLDetailsElement>(".rb-history details.ui-disclosure")!;
   await act(async () => {
     historyDetails.querySelector<HTMLElement>(".ui-disclosure-summary")!.click();

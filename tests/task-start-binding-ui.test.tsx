@@ -210,6 +210,7 @@ describe("binding a workflow on start", () => {
     localStorage.setItem(LANGUAGE_STORAGE_KEY, "zh-CN");
     mountDetail(task({ templateId: "tpl_a" }), calls);
     await renderDetail();
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')?.click(); });
     await click(() => button("属性"));
     await click(() => button("编辑属性"));
     const select = () => document.querySelector<HTMLSelectElement>("form select[name='templateId']");
@@ -243,6 +244,7 @@ describe("binding a workflow on start", () => {
     localStorage.setItem(LANGUAGE_STORAGE_KEY, "zh-CN");
     mountDetail(task({ templateId: "tpl_a" }), calls);
     await renderDetail();
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')?.click(); });
     await click(() => button("属性"));
     expect(document.querySelector(".read-values")?.textContent).toContain("worktree");
     expect(document.querySelector(".read-values")?.textContent).toContain("worktree 基线分支");
@@ -929,6 +931,7 @@ describe("unbound awaiting_review task detail", () => {
     mountDetail(task({ status: "awaiting_review", workflowState: "idle", templateId: "tpl_a" }));
     await renderDetail();
     expect(document.querySelector(".start-workflow")).toBeNull();
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')?.click(); });
     await click(() => button("属性"));
     await click(() => button("编辑属性"));
     expect(document.querySelector<HTMLSelectElement>("form select[name='templateId']")?.value).toBe("tpl_a");

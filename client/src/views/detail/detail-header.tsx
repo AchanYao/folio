@@ -3,6 +3,7 @@ import { ArrowLeft, ChevronDown, MoreHorizontal, Share2, Terminal } from "lucide
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { TaskDto, TaskParentRefDto } from "@shared/dto/task";
 import type { StageRunDto, TaskStageDto } from "@shared/dto/workflow";
+import { HeaderLensControl } from "@/components/sheet-lens-control";
 import { PriorityMark } from "@/components/priority-mark";
 import { Button } from "@/components/ui/button";
 import { formatWhen } from "@/lib/format";
@@ -11,25 +12,29 @@ import { useLanguage, useTranslator } from "@/lib/language";
 import { useMinWidth } from "@/lib/use-min-width";
 import { TaskWorkspaceHeader } from "@/features/workspace-controls/task-workspace-header";
 import { MOBILE_SHEET_MAX_WIDTH } from "./sheet/mobile-composer-state";
+import { isStageSelectable } from "./sheet/sheet-lens-filter";
 import { ShareLinksTrigger } from "./share-links";
 
 export function DetailHeader({
   task,
   stages,
+  runs = [],
+  selectedStageId = null,
   activeRun,
   connections,
   parents,
   hasChildProgress,
   childSummaryText,
   hasChrome,
+  narrowInbox = false,
   authRequired,
   inlineShare,
   shareReady,
-  paper,
+  paper = true,
   backRef,
-  tabsNode,
   paperActions,
   watchPinsNode,
+  onSelectStage,
   onClose,
   onOpenShare,
   onOpenTask,
@@ -38,20 +43,23 @@ export function DetailHeader({
 }: {
   task: TaskDto;
   stages: TaskStageDto[];
+  runs?: StageRunDto[];
+  selectedStageId?: string | null;
   activeRun: StageRunDto | null;
   connections: ConnectionDto[];
   parents: TaskParentRefDto[];
   hasChildProgress: boolean;
   childSummaryText: string;
   hasChrome: boolean;
+  narrowInbox?: boolean;
   authRequired: boolean;
   inlineShare: boolean;
   shareReady: boolean;
-  paper: boolean;
+  paper?: boolean;
   backRef: RefObject<HTMLButtonElement | null>;
-  tabsNode: ReactNode;
   paperActions?: ReactNode;
   watchPinsNode?: ReactNode;
+  onSelectStage?: (stageId: string) => void;
   onClose: () => void;
   onOpenShare: () => void;
   onOpenTask: (id: string) => void;
@@ -62,12 +70,13 @@ export function DetailHeader({
   const t = useTranslator();
   const isDesktop = useMinWidth(MOBILE_SHEET_MAX_WIDTH + 1);
   const isMobilePaper = paper && !isDesktop;
+  const showHeaderLens = !isDesktop || narrowInbox;
   const [titleExpanded, setTitleExpanded] = useState(false);
   const [openDrawer, setOpenDrawer] = useState<"stages" | "workspace" | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement | null>(null);
   const moreMenuId = useId();
-  const showTopRow = !hasChrome || (authRequired && !inlineShare) || Boolean(paper && paperActions);
+  const showTopRow = !hasChrome || (authRequired && !inlineShare) || Boolean(paper && paperActions) || showHeaderLens;
 
   useEffect(() => {
     setTitleExpanded(false);
@@ -101,7 +110,10 @@ export function DetailHeader({
     && activeRun.connectionId
     && activeRun.paseoWorkspaceId,
   );
-  const currentStage = stages.find((stage) => stage.id === task.currentStageId) ?? stages[0] ?? null;
+  const displayStage = (selectedStageId ? stages.find((stage) => stage.id === selectedStageId) : null)
+    ?? stages.find((stage) => stage.id === task.currentStageId)
+    ?? stages[0]
+    ?? null;
   const hasOverflowItems = authRequired;
 
   const hierarchyNode = parents.length > 0 || hasChildProgress ? (
@@ -124,16 +136,35 @@ export function DetailHeader({
     </div>
   ) : null;
 
-  const stageStripNode = (
-    <div className="sheet-stage-strip" aria-label={t("workflowRun")}>
-      {stages.map((stage) => (
-        <span key={stage.id} className="stage-pill" aria-current={stage.id === task.currentStageId ? "step" : undefined}>
-          {stage.position + 1} · {stage.name}
-        </span>
-      ))}
-      <a className="linkish sheet-workflow-jump" href="#sheet-workflow">{t("workflowRun")}</a>
+  const stageStripNode = stages.length > 0 ? (
+    <div className="sheet-stage-strip" role="navigation" aria-label={t("workflowRun")}>
+      {stages.map((stage) => {
+        const selectable = isStageSelectable(stage, task.currentStageId, runs);
+        const isCurrent = stage.id === task.currentStageId;
+        const isSelected = selectedStageId ? stage.id === selectedStageId : isCurrent;
+        return (
+          <button
+            key={stage.id}
+            type="button"
+            className="stage-pill"
+            disabled={!selectable}
+            aria-current={isCurrent ? "step" : undefined}
+            aria-pressed={selectable ? isSelected : undefined}
+            data-stage-id={stage.id}
+            data-stage-status={stage.status}
+            data-stage-selected={isSelected ? "true" : undefined}
+            onClick={() => {
+              if (!selectable) return;
+              onSelectStage?.(stage.id);
+              setOpenDrawer(null);
+            }}
+          >
+            {stage.position + 1} · {stage.name}
+          </button>
+        );
+      })}
     </div>
-  );
+  ) : null;
 
   if (isMobilePaper) {
     return (
@@ -209,53 +240,51 @@ export function DetailHeader({
             <span className="sheet-mobile-meta-sep sheet-mobile-meta-time-sep" aria-hidden="true">·</span>
             <span className="sheet-mobile-meta-time">{formatWhen(task.updatedAt, language)}</span>
           </div>
-          {isPaseoRun || stages.length > 0 ? (
-            <div className="sheet-mobile-meta-triggers">
-              {isPaseoRun ? (
-                <button
-                  type="button"
-                  className="sheet-mobile-pill-btn"
-                  data-mobile-drawer="workspace"
-                  aria-expanded={openDrawer === "workspace"}
-                  aria-label={t("sheetMobileWorkspaceTrigger")}
-                  onClick={() => setOpenDrawer((cur) => (cur === "workspace" ? null : "workspace"))}
-                >
-                  <span className="sheet-mobile-pill-inner">
-                    <Terminal size={12} aria-hidden="true" />
-                    <span>{t("sheetMobileWorkspaceTrigger")}</span>
-                    <ChevronDown size={12} className="sheet-mobile-pill-chev" aria-hidden="true" />
+          <div className="sheet-mobile-meta-triggers">
+            {showHeaderLens ? <HeaderLensControl compact /> : null}
+            {isPaseoRun ? (
+              <button
+                type="button"
+                className="sheet-mobile-pill-btn"
+                data-mobile-drawer="workspace"
+                aria-expanded={openDrawer === "workspace"}
+                aria-label={t("sheetMobileWorkspaceTrigger")}
+                onClick={() => setOpenDrawer((cur) => (cur === "workspace" ? null : "workspace"))}
+              >
+                <span className="sheet-mobile-pill-inner">
+                  <Terminal size={12} aria-hidden="true" />
+                  <span>{t("sheetMobileWorkspaceTrigger")}</span>
+                  <ChevronDown size={12} className="sheet-mobile-pill-chev" aria-hidden="true" />
+                </span>
+              </button>
+            ) : null}
+            {stages.length > 0 ? (
+              <button
+                type="button"
+                className="sheet-mobile-pill-btn"
+                data-mobile-drawer="stages"
+                aria-expanded={openDrawer === "stages"}
+                aria-label={t("sheetMobileStagesTrigger")}
+                onClick={() => setOpenDrawer((cur) => (cur === "stages" ? null : "stages"))}
+              >
+                <span className="sheet-mobile-pill-inner">
+                  <span className="sheet-mobile-stage-label">
+                    {displayStage ? `${displayStage.position + 1}/${stages.length} ${displayStage.name}` : `${stages.length}`}
                   </span>
-                </button>
-              ) : null}
-              {stages.length > 0 ? (
-                <button
-                  type="button"
-                  className="sheet-mobile-pill-btn"
-                  data-mobile-drawer="stages"
-                  aria-expanded={openDrawer === "stages"}
-                  aria-label={t("sheetMobileStagesTrigger")}
-                  onClick={() => setOpenDrawer((cur) => (cur === "stages" ? null : "stages"))}
-                >
-                  <span className="sheet-mobile-pill-inner">
-                    <span className="sheet-mobile-stage-label">
-                      {currentStage ? `${currentStage.position + 1}/${stages.length} ${currentStage.name}` : `${stages.length}`}
-                    </span>
-                    <ChevronDown size={12} className="sheet-mobile-pill-chev" aria-hidden="true" />
-                  </span>
-                </button>
-              ) : null}
-            </div>
-          ) : null}
+                  <ChevronDown size={12} className="sheet-mobile-pill-chev" aria-hidden="true" />
+                </span>
+              </button>
+            ) : null}
+          </div>
         </div>
         {hierarchyNode}
-        {openDrawer === "stages" ? (
+        {openDrawer === "stages" && stageStripNode ? (
           <div className="sheet-mobile-drawer">{stageStripNode}</div>
         ) : openDrawer === "workspace" ? (
           <div className="sheet-mobile-drawer">
             <TaskWorkspaceHeader activeRun={activeRun} connections={connections} onOpenWorkspace={onOpenWorkspace} />
           </div>
         ) : null}
-        <div className="sheet-mobile-tabs-wrap">{tabsNode}</div>
         {watchPinsNode}
       </header>
     );
@@ -274,7 +303,12 @@ export function DetailHeader({
             )}
             {authRequired && !inlineShare ? <ShareLinksTrigger disabled={!shareReady} onOpen={onOpenShare} /> : null}
           </div>
-          {paper && paperActions ? <div className="chips task-detail-paper-actions">{paperActions}</div> : null}
+          {paperActions || showHeaderLens ? (
+            <div className="chips task-detail-paper-actions">
+              {showHeaderLens ? <HeaderLensControl /> : null}
+              {paperActions}
+            </div>
+          ) : null}
         </div>
       ) : null}
       <h2 className="break">{task.title}</h2>
@@ -292,7 +326,6 @@ export function DetailHeader({
       {paper ? (
         <>
           <TaskWorkspaceHeader activeRun={activeRun} connections={connections} onOpenWorkspace={onOpenWorkspace} />
-          {tabsNode}
           {stageStripNode}
           {watchPinsNode}
         </>

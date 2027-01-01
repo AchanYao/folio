@@ -521,6 +521,7 @@ describe("visit-scoped async detail isolation, operation locks, and ShareLinks i
     }));
 
     await vi.waitFor(() => expect(host.querySelector("[data-task-id='t_a'] h2")?.textContent).toBe("Task Alpha"));
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')!.click());
     const checklistBox = host.querySelector<HTMLInputElement>(".acceptance-check-row input[type='checkbox']")!;
     expect(checklistBox).not.toBeNull();
     await act(async () => { checklistBox.click(); });
@@ -552,7 +553,8 @@ describe("visit-scoped async detail isolation, operation locks, and ShareLinks i
     expect(host.querySelector("[data-task-id]")?.getAttribute("data-task-id")).toBe("t_b");
     expect(document.querySelector(".feedback")?.textContent).not.toContain("状态刷新失败");
 
-    const shareBtn = host.querySelector<HTMLButtonElement>(".task-detail-meta button")!;
+    await act(async () => host.querySelector<HTMLButtonElement>(".sheet-mobile-more-btn")!.click());
+    const shareBtn = host.querySelector<HTMLButtonElement>('.sheet-mobile-more-popover [role="menuitem"]')!;
     expect(shareBtn.disabled).toBe(false);
     await act(async () => shareBtn.click());
     await vi.waitFor(() => expect(requestedShares).toEqual(["/api/tasks/t_b/shares"]));
@@ -738,7 +740,8 @@ describe("visit-scoped async detail isolation, operation locks, and ShareLinks i
       reviewQueue,
     }));
     await vi.waitFor(() => expect(host.querySelector("[data-task-id='t_a']")).not.toBeNull());
-    await act(async () => host.querySelector<HTMLButtonElement>(".task-detail-meta button")!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>(".sheet-mobile-more-btn")!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('.sheet-mobile-more-popover [role="menuitem"]')!.click());
     await vi.waitFor(() => expect(document.querySelector(".share-form")).not.toBeNull());
 
     await rerender(createElement(TaskDetail, {
@@ -753,9 +756,11 @@ describe("visit-scoped async detail isolation, operation locks, and ShareLinks i
       reviewQueue: makeReviewQueue({ index: 2, title: "Task Beta", readCache: reviewQueue.readCache }),
     }));
     expect(document.querySelector(".share-form")).toBeNull();
-    const shareBtnWhilePending = host.querySelector<HTMLButtonElement>(".task-detail-meta button");
-    if (shareBtnWhilePending) {
-      expect(shareBtnWhilePending.disabled).toBe(true);
+    const moreBtnWhilePending = host.querySelector<HTMLButtonElement>(".sheet-mobile-more-btn");
+    if (moreBtnWhilePending) {
+      await act(async () => moreBtnWhilePending.click());
+      const shareItemWhilePending = host.querySelector<HTMLButtonElement>('.sheet-mobile-more-popover [role="menuitem"]');
+      if (shareItemWhilePending) expect(shareItemWhilePending.disabled).toBe(true);
     }
 
     await act(async () => {
@@ -1022,33 +1027,24 @@ describe("visit-scoped async detail isolation, operation locks, and ShareLinks i
         onOpenTask: vi.fn(),
       })));
     });
-    await vi.waitFor(() => expect(host.querySelector(".task-detail-tabs")).not.toBeNull());
-    const strip = host.querySelector<HTMLDivElement>(".task-detail-tabs")!;
-    const tabs = [...strip.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-    Object.defineProperty(strip, "clientWidth", { configurable: true, value: 296 });
-    Object.defineProperty(strip, "scrollWidth", { configurable: true, value: 420 });
-    strip.scrollLeft = 0;
-    strip.getBoundingClientRect = () => ({ left: 12, right: 308, top: 200, bottom: 244, width: 296, height: 44, x: 12, y: 200, toJSON: () => ({}) });
-    let rightEdge = 308;
-    tabs[3]!.getBoundingClientRect = () => ({ left: rightEdge - 80, right: rightEdge, top: 200, bottom: 244, width: 80, height: 44, x: rightEdge - 80, y: 200, toJSON: () => ({}) });
-
+    await vi.waitFor(() => expect(host.querySelector('[data-dossier-toggle="true"]')).not.toBeNull());
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')!.click());
+    const tabs = [...host.querySelectorAll<HTMLButtonElement>('.dossier-tabs [role="tab"]')];
+    expect(tabs).toHaveLength(4);
     await act(async () => tabs[3]!.click());
     expect(tabs[3]!.getAttribute("aria-selected")).toBe("true");
-    expect(strip.scrollLeft).toBe(0);
 
-    // Simulate switching language zh-CN -> en via real LanguageSelect, pushing Properties off right edge.
-    rightEdge = 395;
+    // Switching language zh-CN -> en updates dossier tab labels while keeping Properties selected.
     const langSelect = host.querySelector<HTMLSelectElement>("select.language-select")!;
     await act(async () => {
       langSelect.value = "en";
       langSelect.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    expect(strip.scrollLeft).toBe(87);
+    expect(host.querySelector<HTMLButtonElement>('[data-dossier-tab="props"]')?.textContent).toBe("Properties");
+    expect(host.querySelector<HTMLButtonElement>('[data-dossier-tab="props"]')?.getAttribute("aria-selected")).toBe("true");
 
-    // Simulate links count changing width (revision bump) pushing tab further right.
+    // Updating links count via revision bump updates Links tab count without losing Properties selection.
     payloadToReturn = detailLinks;
-    rightEdge = 420;
-    strip.scrollLeft = 0;
     await act(async () => {
       view?.render(createElement(LanguageProvider, null, createElement(Feedback), createElement(LanguageSelect), createElement(TaskDetail, {
         taskId: "t_lang_tab",
@@ -1060,7 +1056,8 @@ describe("visit-scoped async detail isolation, operation locks, and ShareLinks i
         onOpenTask: vi.fn(),
       })));
     });
-    await vi.waitFor(() => expect(strip.scrollLeft).toBe(112));
+    await vi.waitFor(() => expect(host.querySelector('[data-dossier-tab="links"]')?.textContent).toContain("(1)"));
+    expect(host.querySelector<HTMLButtonElement>('[data-dossier-tab="props"]')?.getAttribute("aria-selected")).toBe("true");
   });
 
   it("freezes release-time session and host names for touch confirm dialog even after mid-drag and post-open renames", async () => {

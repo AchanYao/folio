@@ -1,20 +1,26 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vitest";
 import type { AcceptanceAction, TaskDto } from "@shared/dto/task";
 import type { CurrentWorkspaceDto } from "@shared/dto/connection";
 import type { StageRunDto, TaskStageDto } from "@shared/dto/workflow";
 import { api } from "../client/src/lib/api.js";
+import { SHEET_LENS_STORAGE_KEY } from "../client/src/lib/sheet-lens.js";
 import { TaskDetail } from "../client/src/views/detail.js";
 
 let view: Root | null = null;
+
+beforeEach(() => {
+  localStorage.setItem(SHEET_LENS_STORAGE_KEY, "hybrid");
+});
 
 afterEach(async () => {
   await act(async () => view?.unmount());
   view = null;
   document.body.replaceChildren();
   api.csrf = null;
+  localStorage.removeItem(SHEET_LENS_STORAGE_KEY);
 });
 
 type Detail = {

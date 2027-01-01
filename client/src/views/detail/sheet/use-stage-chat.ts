@@ -671,6 +671,22 @@ export function useStageChat({
 
   const retry = useCallback(() => { retryRef.current?.(); }, []);
 
+  const ensureStageLoaded = useCallback((stageId: string, options?: { expand?: boolean }) => {
+    if (options?.expand) {
+      setExpandedFolds((cur) => (cur.has(stageId) ? cur : new Set(cur).add(stageId)));
+    }
+    const stageRuns = runs.filter((run) => run.taskStageId === stageId);
+    if (stageRuns.length === 0) return;
+    const primary = (stageId === currentStageId && activeRunId ? stageRuns.find((r) => r.id === activeRunId) : null)
+      ?? stageRuns.slice().sort((a, b) => (a.attempt ?? 0) - (b.attempt ?? 0) || a.startedAt.localeCompare(b.startedAt) || a.id.localeCompare(b.id)).at(-1)
+      ?? null;
+    const binding = primary ? runBinding(primary) : null;
+    if (!primary || !binding) return;
+    if (activeBinding && sessionKey(binding) === sessionKey(activeBinding) && canChat) return;
+    const existing = historyRef.current[sessionKey(binding)];
+    if (!existing || (!existing.loaded && !existing.loading)) void loadHistory(primary, binding, "tail");
+  }, [runs, currentStageId, activeRunId, activeBinding, canChat, loadHistory]);
+
   const controller = {
     interactive,
     chatRoute: Boolean(canSend && !fatal && (available === true || established)),
@@ -695,6 +711,7 @@ export function useStageChat({
     reconcile: (item: SheetLocalItem) => { void reconcile(item); },
     sendChat,
     retry,
+    ensureStageLoaded,
     folds,
   };
   return controller;

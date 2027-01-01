@@ -485,6 +485,9 @@ describe("dashboard resources", () => {
     expect(taskBody).not.toHaveProperty("ownerName");
     expect(taskBody).not.toHaveProperty("reviewerName");
     await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')?.click();
+    });
+    await act(async () => {
       [...document.querySelectorAll("button")].find((item) => item.textContent === "属性")?.click();
     });
     const properties = Object.fromEntries([...document.querySelectorAll(".detail-page .read-values dt")]
@@ -614,6 +617,9 @@ describe("board search and filters", () => {
     expect(result.textContent).toContain(currentTask.projectName);
     noNames(result);
     await act(async () => result.click());
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')?.click();
+    });
     await click(properties);
     noNames(document.querySelector(".detail-page .read-values"));
     await click(edit);

@@ -101,6 +101,7 @@ describe("task detail paseo workspace link", () => {
     await act(async () => {
       view?.render(createElement(TaskDetail, props("tsk_1", 0)));
     });
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')?.click(); });
     const link = document.querySelector("a");
     expect(link?.tagName).toBe("A");
     expect(link?.getAttribute("href")).toBe("https://app.paseo.sh/h/srv_test/workspace/ws_1");
@@ -150,10 +151,12 @@ describe("task detail paseo workspace link", () => {
     await act(async () => {
       view?.render(createElement(TaskDetail, props("tsk_a", 0)));
     });
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')?.click(); });
     expect(document.querySelector("a")).toBeNull();
     await act(async () => {
       view?.render(createElement(TaskDetail, props("tsk_b", 0)));
     });
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')?.click(); });
     expect(document.querySelector("a")?.getAttribute("href")).toBe("https://app.paseo.sh/h/srv_b/workspace/ws_b");
     expect(document.body.textContent).toContain("另一台");
   });
@@ -182,6 +185,7 @@ describe("task detail paseo workspace link", () => {
     await act(async () => {
       view?.render(createElement(TaskDetail, props("tsk_1", 0)));
     });
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')?.click(); });
     expect(document.querySelector("a")?.getAttribute("href")).toBe(failed.url);
     await submitReject();
     expect(postStarted).toBe(true);
@@ -233,6 +237,7 @@ describe("task detail paseo workspace link", () => {
     await act(async () => {
       view?.render(createElement(TaskDetail, props("tsk_1", 0)));
     });
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')?.click(); });
     expect(document.querySelector("a")?.getAttribute("href")).toBe(failed.url);
     await submitReject();
     expect(detailAfterPost).toBe(true);
@@ -272,6 +277,7 @@ describe("task detail paseo workspace link", () => {
     await act(async () => {
       view?.render(createElement(TaskDetail, props("tsk_1", 0)));
     });
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')?.click(); });
     await submitReject();
     expect(document.querySelector("a")?.getAttribute("href")).toBe(next.url);
     expect(document.querySelector("a")?.getAttribute("href")).not.toBe(failed.url);
@@ -293,6 +299,7 @@ describe("task detail paseo workspace link", () => {
     await act(async () => {
       view?.render(createElement(TaskDetail, props("tsk_1", 0)));
     });
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')?.click(); });
     await submitReject();
     expect(posted).toBe(true);
     expect(document.querySelector("a")?.getAttribute("href")).toBe(failed.url);
@@ -315,6 +322,7 @@ describe("task detail paseo workspace link", () => {
     await act(async () => {
       view?.render(createElement(TaskDetail, props("tsk_1", 0)));
     });
+    await act(async () => { frame.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')?.click(); });
     const hostName = [...frame.querySelectorAll(".tiny")].find((node) => node.textContent === name);
     expect(hostName).toBeTruthy();
     const computed = getComputedStyle(hostName as Element);

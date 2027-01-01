@@ -93,6 +93,7 @@ export function PropertiesPanel({
     try {
       await api.request(`/api/tasks/${task.id}`, { method: "PATCH", body: JSON.stringify(body) });
       notify(message("taskPropertiesSaved"));
+      onDirtyChange?.(false);
       setEditing(false);
       onChanged();
     } catch (err) {

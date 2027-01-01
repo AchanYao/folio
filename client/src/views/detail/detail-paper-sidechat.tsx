@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MessageSquare, Pin } from "lucide-react";
+import { MessageSquare, PanelRight, Pin } from "lucide-react";
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { TaskDto } from "@shared/dto/task";
 import { Button } from "@/components/ui/button";
@@ -14,14 +14,12 @@ import { WatchPinsStrip } from "@/features/side-chat/watch-pins-strip";
 export function useDetailPaperSideChat({
   taskId,
   paper,
-  tab,
-  setTab,
+  onOpenSideChat,
   onSideChatOpenChange,
 }: {
   taskId: string;
   paper: boolean;
-  tab: string;
-  setTab: (next: "activity" | "files" | "links" | "props") => void;
+  onOpenSideChat?: () => void;
   onSideChatOpenChange?: (open: boolean) => void;
 }) {
   const mainScopeKey = `task:${taskId}`;
@@ -45,15 +43,15 @@ export function useDetailPaperSideChat({
 
   const handleSendToSideChat = useCallback((rawText: string) => {
     const tick = ++insertTickRef.current;
+    onOpenSideChat?.();
     setSideChatOpen(true);
     setPendingSideInsert({ text: rawText, tick, scopeKey: mainScopeKey });
-  }, [mainScopeKey]);
+  }, [mainScopeKey, onOpenSideChat]);
 
   const handleBringFromSideChat = useCallback((quotedText: string) => {
     const tick = ++insertTickRef.current;
     setPendingMainInsert({ text: quotedText, tick, scopeKey: mainScopeKey });
-    if (tab !== "activity") setTab("activity");
-  }, [mainScopeKey, tab, setTab]);
+  }, [mainScopeKey]);
 
   const handleMainInsertConsumed = useCallback((tick: number) => {
     setPendingMainInsert((current) => (current && current.tick === tick ? null : current));
@@ -80,12 +78,16 @@ export function DetailPaperActions({
   task,
   closed,
   watchPins,
+  dossierOpen = false,
+  onToggleDossier,
   sideChatOpen,
   onToggleSideChat,
 }: {
   task: TaskDto;
   closed: boolean;
   watchPins: WatchPinsModel | null;
+  dossierOpen?: boolean;
+  onToggleDossier?: () => void;
   sideChatOpen: boolean;
   onToggleSideChat: () => void;
 }) {
@@ -105,6 +107,22 @@ export function DetailPaperActions({
         >
           <Pin size={13} aria-hidden="true" />
           <span>{t(pinnedNow ? "watchPinToggleUnpin" : "watchPinTogglePin")}</span>
+        </Button>
+      ) : null}
+      {onToggleDossier ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="paper-dossier-btn"
+          aria-label={t(dossierOpen ? "dossierClose" : "dossierToggle")}
+          title={t(dossierOpen ? "dossierClose" : "dossierToggle")}
+          aria-pressed={dossierOpen}
+          data-dossier-toggle="true"
+          onClick={onToggleDossier}
+        >
+          <PanelRight size={13} aria-hidden="true" />
+          <span>{t("dossierToggle")}</span>
         </Button>
       ) : null}
       <Button

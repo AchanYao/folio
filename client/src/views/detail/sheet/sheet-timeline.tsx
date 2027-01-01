@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { formatWhen } from "@/lib/format";
 import { useLanguage, useTranslator } from "@/lib/language";
 import type { MessageKey } from "@/lib/messages";
+import type { ExtensionSurface } from "@/features/plugins/types";
 import { SheetChatEntryRow, SheetProcessGroupRow, type SheetEntryActions, type SheetResolveRun } from "./sheet-chat-entry";
 import { chatScopeKey, groupChatBlocks, type SheetChatBlock } from "./sheet-feed";
 import type { SheetChatItem, SheetFoldEntry, SheetLocalItem, SheetStageFold, SheetTimelineController } from "./sheet-types";
@@ -55,7 +56,7 @@ function StreamDot({ status }: { status: ChatStreamStatus }) {
 
 type BannerRun = Pick<SheetRun, "id" | "kind" | "driverType" | "capabilities">;
 
-function ActiveStageBanner({
+export function ActiveStageBanner({
   controller,
   fold,
   activeRun,
@@ -126,6 +127,7 @@ export function renderChatBlocks(
   resolveRun: SheetResolveRun,
   initialAgentKey: string | null = null,
   actions?: SheetEntryActions,
+  surface: ExtensionSurface = "task-sheet",
 ): { nodes: ReactNode[]; lastAgentKey: string | null } {
   const nodes: ReactNode[] = [];
   let lastAgentKey = initialAgentKey;
@@ -150,17 +152,18 @@ export function renderChatBlocks(
       const scope = chatScopeKey(item);
       const hideHeader = lastAgentKey === scope;
       lastAgentKey = scope;
-      nodes.push(<SheetChatEntryRow key={block.key} item={item} resolveRun={resolveRun} hideHeader={hideHeader} actions={actions} surface="task-sheet" />);
+      nodes.push(<SheetChatEntryRow key={block.key} item={item} resolveRun={resolveRun} hideHeader={hideHeader} actions={actions} surface={surface} />);
     } else {
       lastAgentKey = null;
-      nodes.push(<SheetChatEntryRow key={block.key} item={item} resolveRun={resolveRun} actions={actions} surface="task-sheet" />);
+      nodes.push(<SheetChatEntryRow key={block.key} item={item} resolveRun={resolveRun} actions={actions} surface={surface} />);
     }
   }
   return { nodes, lastAgentKey };
 }
 
-function FoldBody({ fold, resolveRun, renderComment, entryActions }: { fold: SheetStageFold; resolveRun: SheetResolveRun; renderComment?: RenderFoldComment; entryActions?: SheetEntryActions }) {
+export function FoldBody({ fold, resolveRun, renderComment, entryActions, hideProcessChat = false }: { fold: SheetStageFold; resolveRun: SheetResolveRun; renderComment?: RenderFoldComment; entryActions?: SheetEntryActions; hideProcessChat?: boolean }) {
   const t = useTranslator();
+  const visibleEntries = hideProcessChat ? fold.entries.filter((entry) => Boolean(entry.commentId)) : fold.entries;
   return (
     <div className="sheet-fold-body">
       {fold.summary ? (
@@ -178,10 +181,10 @@ function FoldBody({ fold, resolveRun, renderComment, entryActions }: { fold: She
       {fold.unavailableReason ? (
         <p className="tiny sheet-chat-note">{t("sheetFoldUnavailable", fold.unavailableReason)}</p>
       ) : null}
-      {fold.loaded && !fold.unavailableReason && fold.entries.length === 0 && fold.unproven.length === 0 && fold.summary === "" ? (
+      {fold.loaded && !fold.unavailableReason && visibleEntries.length === 0 && (hideProcessChat || fold.unproven.length === 0) && fold.summary === "" ? (
         <p className="tiny">{t("sheetFoldEmpty")}</p>
       ) : null}
-      {fold.entries.length > 0 ? (
+      {visibleEntries.length > 0 ? (
         <div className="timeline-feed sheet-fold-feed">
           {(() => {
             const nodes: ReactNode[] = [];
@@ -194,7 +197,7 @@ function FoldBody({ fold, resolveRun, renderComment, entryActions }: { fold: She
               lastAgentKey = rendered.lastAgentKey;
               pending = [];
             };
-            for (const entry of fold.entries) {
+            for (const entry of visibleEntries) {
               const commentNode = entry.commentId
                 ? renderComment?.(entry.commentId, entry.proof.kind === "late-target" ? entry.proof.runId : null)
                 : null;
@@ -202,7 +205,7 @@ function FoldBody({ fold, resolveRun, renderComment, entryActions }: { fold: She
                 flushPending();
                 lastAgentKey = null;
                 nodes.push(commentNode);
-              } else {
+              } else if (!hideProcessChat) {
                 pending.push(toChatItem(fold, entry));
               }
             }
@@ -211,7 +214,7 @@ function FoldBody({ fold, resolveRun, renderComment, entryActions }: { fold: She
           })()}
         </div>
       ) : null}
-      {fold.unproven.length > 0 ? (
+      {!hideProcessChat && fold.unproven.length > 0 ? (
         <div className="sheet-unproven-block" data-unproven="fold">
           <p className="tiny sheet-unproven-title">{t("sheetUnprovenTitle")}</p>
           <div className="timeline-feed">
@@ -223,14 +226,14 @@ function FoldBody({ fold, resolveRun, renderComment, entryActions }: { fold: She
           </div>
         </div>
       ) : null}
-      {fold.needsEarlier ? (
+      {!hideProcessChat && fold.needsEarlier ? (
         <div className="sheet-fold-earlier">
           <p className="tiny sheet-chat-note">{t("sheetFoldNeedsEarlier")}</p>
           <Button type="button" size="sm" variant="outline" disabled={fold.loadingEarlier} onClick={fold.onLoadEarlier}>
             {fold.loadingEarlier ? t("sheetLoadingEarlier") : t("sheetLoadEarlier")}
           </Button>
         </div>
-      ) : fold.hasOlder && !fold.sameSession ? (
+      ) : !hideProcessChat && fold.hasOlder && !fold.sameSession ? (
         <div className="sheet-fold-earlier">
           <Button type="button" size="sm" variant="outline" disabled={fold.loadingEarlier} onClick={fold.onLoadEarlier}>
             {fold.loadingEarlier ? t("sheetLoadingEarlier") : t("sheetLoadEarlier")}
@@ -248,6 +251,8 @@ export function SheetStageFolds({
   activeRun,
   activeStageKind,
   entryActions,
+  hideProcessChat = false,
+  showActiveBanner = true,
 }: {
   controller: SheetTimelineController;
   resolveRun: SheetResolveRun;
@@ -255,6 +260,8 @@ export function SheetStageFolds({
   activeRun?: BannerRun | null;
   activeStageKind?: string | null;
   entryActions?: SheetEntryActions;
+  hideProcessChat?: boolean;
+  showActiveBanner?: boolean;
 }) {
   const t = useTranslator();
   const language = useLanguage();
@@ -276,11 +283,11 @@ export function SheetStageFolds({
               <span className="stage-fold-action">{fold.expanded ? t("sheetCollapseStage") : t("sheetExpandStage")}</span>
             </span>
           </button>
-          {fold.expanded ? <FoldBody fold={fold} resolveRun={resolveRun} renderComment={renderComment} entryActions={entryActions} /> : null}
+          {fold.expanded ? <FoldBody fold={fold} resolveRun={resolveRun} renderComment={renderComment} entryActions={entryActions} hideProcessChat={hideProcessChat} /> : null}
         </div>
       ))}
-      <ActiveStageBanner controller={controller} fold={active} activeRun={activeRun} activeStageKind={activeStageKind} />
-      {controller.hasOlder && active ? (
+      {showActiveBanner ? <ActiveStageBanner controller={controller} fold={active} activeRun={activeRun} activeStageKind={activeStageKind} /> : null}
+      {!hideProcessChat && controller.hasOlder && active ? (
         <div className="sheet-earlier-row">
           <Button type="button" size="sm" variant="ghost" disabled={controller.loadingEarlier} onClick={controller.loadEarlier}>
             {controller.loadingEarlier ? t("sheetLoadingEarlier") : t("sheetLoadEarlier")}

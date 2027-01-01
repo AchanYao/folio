@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import type { CommentEntityRefDto } from "@shared/dto/collaboration";
 import type { ConnectionDto } from "@shared/dto/connection";
@@ -7,74 +7,44 @@ import type { WorkflowTemplateDto } from "@shared/dto/workflow";
 import type { CommentEntityRefKind } from "@shared/vocab";
 import { Button } from "@/components/ui/button";
 import { ResourceError } from "@/components/ui/feedback";
-import { api } from "@/lib/api";
-import { useLanguage, useTranslator } from "@/lib/language";
-import { display, message, type DisplayText } from "@/lib/messages";
-import { useMinWidth } from "@/lib/use-min-width";
-import { AcceptanceChecklist, EvidencePack } from "./detail/acceptance";
-import { ActivityPanel } from "./detail/activity";
-import { DetailHeader } from "./detail/detail-header";
-import { DetailModals } from "./detail/detail-modals";
-import { ThreadSlotContextProvider } from "@/features/plugins/slot-context";
-import type { LightboxOpenRequest } from "./detail/attachment-lightbox";
-import { buildAnnotationStatsByAttachment } from "./detail/comment-attachments-view";
-import { CostCard } from "./detail/cost-card";
-import { DecisionPanel } from "./detail/decision-panel";
-import { buildDetailView } from "./detail/detail-view";
-import { FilesPanel } from "./detail/files";
 import { boardReviewRoundKey } from "@/features/board/review-queue";
 import type { BoardReviewBridge } from "@/features/board/use-board-review";
-import { inboxItemFingerprint } from "@/lib/inbox-session";
-import { InboxChrome, InboxContext, InboxLeaveDialog, ReviewChrome, ReviewContext } from "./detail/inbox-chrome";
-import { childProgressBreakdown, LinksPanel } from "./detail/links";
-import { TemplateMigration } from "./detail/migration";
-import { Pipeline } from "./detail/pipeline";
-import { PropertiesPanel } from "./detail/properties";
-import { ReviewBriefHistory } from "./detail/review-brief-history";
-import { ReviewBriefPanel, ReviewBriefReceiptBanner, type BriefReceiptBanner } from "./detail/review-brief-panel";
-import { SetupProposalPanel } from "./detail/setup-proposal";
-import { useShareLinks } from "./detail/share-links";
-import { DetailPaperActions, DetailPaperSideChat, DetailWatchPins, useDetailPaperSideChat } from "./detail/detail-paper-sidechat";
+import { ThreadSlotContextProvider } from "@/features/plugins/slot-context";
 import type { TaskEventNotice } from "@/features/side-chat/use-side-chat-target";
 import type { ResolvedWatchPin, WatchPinsModel } from "@/features/side-chat/watch-pins-store";
+import { useWorkspaceToolsController } from "@/features/workspace-tools/use-workspace-tools-controller";
+import { inboxItemFingerprint } from "@/lib/inbox-session";
+import { useLanguage, useTranslator } from "@/lib/language";
+import { display, type DisplayText } from "@/lib/messages";
+import { useSheetLens } from "@/lib/sheet-lens";
+import { useMinWidth } from "@/lib/use-min-width";
+import { ActivityPanel } from "./detail/activity";
+import type { LightboxOpenRequest } from "./detail/attachment-lightbox";
+import { buildAnnotationStatsByAttachment } from "./detail/comment-attachments-view";
+import { computeGateFlags, DetailActiveBriefHost, supportsTaskWorkspaceFiles, supportsTaskWorkspaceTerminal } from "./detail/detail-brief-section";
+import { DetailGateStrip, isGateActionable } from "./detail/detail-gate-strip";
+import { DetailHeader } from "./detail/detail-header";
+import { DetailModals } from "./detail/detail-modals";
+import { DetailPaperActions, DetailPaperSideChat, DetailWatchPins, useDetailPaperSideChat } from "./detail/detail-paper-sidechat";
+import { buildDetailView } from "./detail/detail-view";
+import { InboxChrome, InboxContext, InboxLeaveDialog, ReviewChrome, ReviewContext } from "./detail/inbox-chrome";
+import { childProgressBreakdown } from "./detail/links";
+import type { BriefReceiptBanner } from "./detail/review-brief-panel";
+import { useShareLinks } from "./detail/share-links";
+import { hasAgentChatHistory, resolveSelectedStageId } from "./detail/sheet/sheet-lens-filter";
+import { useStageChat } from "./detail/sheet/use-stage-chat";
+import { TaskDossierDrawer, type DossierTab } from "./detail/task-dossier-drawer";
 import type { InboxDetailBridge } from "./detail/types";
 import { useTaskDetail } from "./detail/use-task-detail";
-import { useStageChat } from "./detail/sheet/use-stage-chat";
-import { useWorkspaceToolsController } from "@/features/workspace-tools/use-workspace-tools-controller";
-import { WorkspaceUtilityBar } from "@/features/workspace-tools/workspace-tools-trigger";
 
 export type { InboxDetailBridge, TaskDetailSnapshot } from "./detail/types";
 
 export function TaskDetail({
-  taskId,
-  projects,
-  taskTypes = [],
-  connections,
-  templates = [],
-  templateResource,
-  revision,
-  onChanged,
-  onClose,
-  onOpenTask,
-  onOpenAgents,
-  onOpenWorkspace,
-  authRequired = false,
-  demo = false,
-  inbox = null,
-  reviewQueue = null,
-  dispatchEnabled = true,
-  visible = true,
-  sseLive = false,
-  refreshTick = 0,
-  onNeedFullConnections,
-  onBindLeaveGuard,
-  onBindFocusComment,
-  activeTasks = [],
-  watchPins = null,
-  resolvedWatchPins = [],
-  taskEventNotice = null,
-  onSideChatOpenChange,
-  onExpired,
+  taskId, projects, taskTypes = [], connections, templates = [], templateResource, revision,
+  onChanged, onClose, onOpenTask, onOpenAgents, onOpenWorkspace, authRequired = false, demo = false,
+  inbox = null, reviewQueue = null, dispatchEnabled = true, visible = true, sseLive = false, refreshTick = 0,
+  onNeedFullConnections, onBindLeaveGuard, onBindFocusComment,
+  activeTasks = [], watchPins = null, resolvedWatchPins = [], taskEventNotice = null, onSideChatOpenChange, onExpired,
 }: {
   taskId: string;
   projects: ProjectDto[];
@@ -108,6 +78,7 @@ export function TaskDetail({
 }) {
   const language = useLanguage();
   const t = useTranslator();
+  const { lens, setLens } = useSheetLens();
   const activeReview = inbox ? null : reviewQueue;
   const detail = useTaskDetail({ taskId, revision, inbox, reviewQueue: activeReview, onBindLeaveGuard, onChanged, visible, sseLive, refreshTick });
   const [composerHost, setComposerHost] = useState<HTMLDivElement | null>(null);
@@ -119,257 +90,230 @@ export function TaskDetail({
   const [jumpComment, setJumpComment] = useState<{ commentId: string; tick: number } | null>(null);
   const [briefReceipt, setBriefReceipt] = useState<BriefReceiptBanner | null>(null);
   const [briefConflict, setBriefConflict] = useState<{ taskId: string; text: DisplayText } | null>(null);
+  const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
+  const [gateOverride, setGateOverride] = useState<{ taskId: string; expanded: boolean } | null>(null);
+  const [dossierOpen, setDossierOpen] = useState(false);
+  const [dossierTab, setDossierTab] = useState<DossierTab>("overview");
+  const [panelBriefDirty, setPanelBriefDirty] = useState(false);
+  const [trackedLens, setTrackedLens] = useState(lens);
   const panelBriefDirtyRef = useRef(false);
-  const historyBriefDirtyRef = useRef(false);
+  const workflowHistoryBriefDirtyRef = useRef(false);
+  const dossierHistoryBriefDirtyRef = useRef(false);
+  const propertiesDirtyRef = useRef(false);
   const entityFocusTimer = useRef<number | null>(null);
   const entityFocusTickRef = useRef(0);
   const jumpCommentTickRef = useRef(0);
   const confirmedLeaveRef = useRef(false);
-  const tabsRef = useRef<HTMLDivElement>(null);
+  const sheetScrollRef = useRef<HTMLDivElement | null>(null);
   const wideChrome = useMinWidth(641);
+  const wideDock = useMinWidth(1180);
   const outageDescription = useId();
   const diagnosticLabel = useId();
   const {
-    data, error, visit, isCurrentVisit, tab, setTab, posting, summary, setSummary, handoffStageId, rejectDraft, setRejectDraft,
+    data, error, visit, isCurrentVisit, posting, summary, setSummary, handoffStageId, rejectDraft, setRejectDraft,
     targetStageId, setTargetStageId, idempotencyKey, embedRef, dockRef, pendingLeave, setPendingLeave,
-    leaveReturnFocusRef, guardAction, setActivityDirty, setPropertiesDirty, setBriefDirty,
-    workspaceHold, backRef, closeRef, closeDraft, setCloseDraft, attachTarget, setAttachTarget,
-    workflow, closeOperation, checkOperation, refreshDetail, checkItem, submitClose, resetRejectCount,
-    act, settleQueueAction,
+    leaveReturnFocusRef, setActivityDirty, setPropertiesDirty, setBriefDirty, workspaceHold, backRef, closeRef,
+    closeDraft, setCloseDraft, attachTarget, setAttachTarget, workflow, closeOperation, checkOperation,
+    refreshDetail, checkItem, submitClose, resetRejectCount, act, settleQueueAction,
   } = detail;
   const shareReady = Boolean(data && data.task.id === taskId);
   const share = useShareLinks(taskId, shareReady);
-  const sheetChat = useStageChat({
-    taskId,
-    runs: data?.runs ?? [],
-    stages: data?.stages ?? [],
-    comments: data?.comments ?? [],
-    currentRunId: data?.task.currentRunId ?? null,
-    currentStageId: data?.task.currentStageId ?? null,
-    closed: Boolean(data && (data.task.status === "closed" || data.task.workflowState === "closed")),
-    visible,
-  });
   const isClosed = Boolean(data && (data.task.status === "closed" || data.task.workflowState === "closed"));
-  const needsFullConnections = Boolean(attachTarget) || Boolean(data && tab === "props" && data.stages.length === 0);
+  const sheetChat = useStageChat({
+    taskId, runs: data?.runs ?? [], stages: data?.stages ?? [], comments: data?.comments ?? [],
+    currentRunId: data?.task.currentRunId ?? null, currentStageId: data?.task.currentStageId ?? null,
+    closed: isClosed, visible,
+  });
+  const needsFullConnections = Boolean(attachTarget) || Boolean(data && dossierOpen && dossierTab === "props" && data.stages.length === 0);
   useEffect(() => {
     if (!onNeedFullConnections) return;
     onNeedFullConnections(needsFullConnections);
     return () => onNeedFullConnections(false);
   }, [onNeedFullConnections, needsFullConnections]);
-  useEffect(() => () => {
-    if (entityFocusTimer.current !== null) window.clearTimeout(entityFocusTimer.current);
-  }, []);
+  useEffect(() => () => { if (entityFocusTimer.current !== null) window.clearTimeout(entityFocusTimer.current); }, []);
   useEffect(() => {
-    setEntityFocus(null);
-    setLightbox(null);
-    setHtmlPreviewId(null);
-    setGoneAttachmentIds(new Set());
-    setJumpComment(null);
-    setBriefReceipt(null);
-    setBriefConflict(null);
+    setEntityFocus(null); setLightbox(null); setHtmlPreviewId(null); setGoneAttachmentIds(new Set());
+    setJumpComment(null); setBriefReceipt(null); setBriefConflict(null); setSelectedStageId(null);
+    setGateOverride(null); setDossierOpen(false); setDossierTab("overview");
+    setPanelBriefDirty(false);
     panelBriefDirtyRef.current = false;
-    historyBriefDirtyRef.current = false;
-    if (entityFocusTimer.current !== null) {
-      window.clearTimeout(entityFocusTimer.current);
-      entityFocusTimer.current = null;
-    }
+    workflowHistoryBriefDirtyRef.current = false; dossierHistoryBriefDirtyRef.current = false; propertiesDirtyRef.current = false;
+    if (entityFocusTimer.current !== null) { window.clearTimeout(entityFocusTimer.current); entityFocusTimer.current = null; }
   }, [taskId]);
-  const handlePanelBriefDirty = useCallback((dirty: boolean) => {
-    panelBriefDirtyRef.current = dirty;
-    setBriefDirty(panelBriefDirtyRef.current || historyBriefDirtyRef.current);
+
+  const syncBriefDirty = useCallback(() => {
+    setBriefDirty(panelBriefDirtyRef.current || workflowHistoryBriefDirtyRef.current || dossierHistoryBriefDirtyRef.current);
   }, [setBriefDirty]);
-  const handleHistoryBriefDirty = useCallback((dirty: boolean) => {
-    historyBriefDirtyRef.current = dirty;
-    setBriefDirty(panelBriefDirtyRef.current || historyBriefDirtyRef.current);
-  }, [setBriefDirty]);
-  const handleBriefReceipt = useCallback((next: BriefReceiptBanner | null) => {
-    setBriefConflict(null);
-    setBriefReceipt(next);
-  }, []);
-  const paperPossible = !inbox && !activeReview && Boolean(data?.runs.some((run) => run.kind === "agent"
-    && (run.driverType === "webhook" || (run.paseoAgentId && run.paseoEndpointGeneration != null))));
-  const sideChat = useDetailPaperSideChat({
-    taskId,
-    paper: paperPossible,
-    tab,
-    setTab,
-    onSideChatOpenChange,
-  });
+  const handlePanelBriefDirty = useCallback((d: boolean) => { panelBriefDirtyRef.current = d; setPanelBriefDirty(d); syncBriefDirty(); }, [syncBriefDirty]);
+  const handleWorkflowHistoryBriefDirty = useCallback((d: boolean) => { workflowHistoryBriefDirtyRef.current = d; syncBriefDirty(); }, [syncBriefDirty]);
+  const handleDossierHistoryBriefDirty = useCallback((d: boolean) => { dossierHistoryBriefDirtyRef.current = d; syncBriefDirty(); }, [syncBriefDirty]);
+  const handlePropertiesDirty = useCallback((d: boolean) => { propertiesDirtyRef.current = d; setPropertiesDirty(d); }, [setPropertiesDirty]);
+  const handleBriefReceipt = useCallback((next: BriefReceiptBanner | null) => { setBriefConflict(null); setBriefReceipt(next); }, []);
+  const confirmDiscard = useCallback((action: () => void) => {
+    leaveReturnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setPendingLeave(() => action);
+  }, [leaveReturnFocusRef, setPendingLeave]);
+  const guardDossierUnmount = useCallback((nextTab: DossierTab | null, action: () => void) => {
+    const leavingProps = dossierOpen && dossierTab === "props" && nextTab !== "props" && propertiesDirtyRef.current;
+    const leavingOverview = dossierOpen && dossierTab === "overview" && nextTab !== "overview" && dossierHistoryBriefDirtyRef.current;
+    if (leavingProps || leavingOverview) confirmDiscard(action);
+    else action();
+  }, [dossierOpen, dossierTab, confirmDiscard]);
+
+  const closeDossierForSideChat = useCallback(() => { if (dossierOpen) setDossierOpen(false); }, [dossierOpen]);
+  const sideChat = useDetailPaperSideChat({ taskId, paper: true, onOpenSideChat: closeDossierForSideChat, onSideChatOpenChange });
+  const handleSendToSideChat = useCallback((rawText: string) => {
+    if (dossierOpen) guardDossierUnmount(null, () => { setDossierOpen(false); sideChat.handleSendToSideChat(rawText); });
+    else sideChat.handleSendToSideChat(rawText);
+  }, [dossierOpen, guardDossierUnmount, sideChat]);
+
+  const rejectDirty = Boolean(rejectDraft && rejectDraft !== "stale" && rejectDraft.reason.trim().length > 0);
+  const gateHasDirtyDraft = panelBriefDirty || rejectDirty || summary.trim().length > 0;
+  let activeGateOverride = gateOverride;
+  if (trackedLens !== lens) {
+    setTrackedLens(lens);
+    if (trackedLens === "chat" && selectedStageId !== null) setSelectedStageId(null);
+    if (trackedLens !== "chat" && lens === "chat" && gateHasDirtyDraft) {
+      activeGateOverride = { taskId, expanded: true };
+      setGateOverride(activeGateOverride);
+    }
+  }
+
   const activeRunForTools = data?.task.currentRunId ? data.runs.find((run) => run.id === data.task.currentRunId) ?? null : null;
-  const isWebhookRun = activeRunForTools?.driverType === "webhook";
-  const activeConnForTools = activeRunForTools?.connectionId ? connections.find((c) => c.id === activeRunForTools.connectionId) ?? null : null;
-  const supportsWorkspaceFiles = !isWebhookRun
-    && (activeRunForTools?.capabilities
-      ? activeRunForTools.capabilities.workspaceFiles === true
-      : activeConnForTools
-        ? activeConnForTools.driverType !== "webhook" && activeConnForTools.capabilities?.workspaceFiles !== false
-        : true);
-  const supportsTerminal = !isWebhookRun && (activeRunForTools?.capabilities ? activeRunForTools.capabilities.terminal === true : activeConnForTools ? activeConnForTools.driverType !== "webhook" && activeConnForTools.capabilities?.terminal !== false : true);
   const workspaceTools = useWorkspaceToolsController({
     taskId,
     workspace: data?.currentWorkspace ?? null,
-    canOpen: Boolean(data?.currentWorkspace && supportsWorkspaceFiles && !isClosed),
-    isWebhook: isWebhookRun,
-    supportsTerminal,
+    canOpen: Boolean(data?.currentWorkspace && supportsTaskWorkspaceFiles(data, connections) && !isClosed),
+    isWebhook: activeRunForTools?.driverType === "webhook",
+    supportsTerminal: supportsTaskWorkspaceTerminal(data, connections),
     demo,
   });
   const markAttachmentGone = useCallback((id: string) => {
-    setGoneAttachmentIds((current) => {
-      if (current.has(id)) return current;
-      const next = new Set(current);
-      next.add(id);
-      return next;
-    });
+    setGoneAttachmentIds((current) => (current.has(id) ? current : new Set(current).add(id)));
   }, []);
-  const annotationStatsByAttachment = useMemo(
-    () => buildAnnotationStatsByAttachment(data?.comments ?? []),
-    [data?.comments],
-  );
-  function triggerEntityFocus(kind: CommentEntityRefKind, id: string) {
+  const annotationStatsByAttachment = useMemo(() => buildAnnotationStatsByAttachment(data?.comments ?? []), [data?.comments]);
+  const triggerEntityFocus = useCallback((kind: CommentEntityRefKind, id: string) => {
     const tick = ++entityFocusTickRef.current;
     setEntityFocus({ kind, id, tick });
     if (entityFocusTimer.current !== null) window.clearTimeout(entityFocusTimer.current);
     entityFocusTimer.current = window.setTimeout(() => setEntityFocus(null), 2400);
-  }
-  function navigateEntity(ref: CommentEntityRefDto) {
-    if (ref.kind === "attachment" || ref.kind === "artifact") {
-      if (tab === "files") {
-        triggerEntityFocus(ref.kind, ref.id);
-      } else {
-        guardAction(() => {
-          setTab("files");
-          triggerEntityFocus(ref.kind, ref.id);
-        });
-      }
+  }, []);
+  const openDossierTo = useCallback((nextTab: DossierTab, after?: () => void) => {
+    sideChat.setSideChatOpen(false);
+    if (dossierOpen && dossierTab !== nextTab) {
+      guardDossierUnmount(nextTab, () => { setDossierTab(nextTab); after?.(); });
       return;
     }
-    triggerEntityFocus(ref.kind, ref.id);
-  }
-  function jumpToComment(commentId: string) {
-    const trigger = () => {
-      const tick = ++jumpCommentTickRef.current;
-      setJumpComment({ commentId, tick });
-    };
-    if (tab === "activity") {
-      trigger();
-    } else {
-      guardAction(() => {
-        setTab("activity");
-        trigger();
-      });
-    }
-  }
+    setDossierTab(nextTab); setDossierOpen(true); after?.();
+  }, [sideChat, dossierOpen, dossierTab, guardDossierUnmount]);
+  const toggleDossier = useCallback(() => {
+    if (dossierOpen) guardDossierUnmount(null, () => setDossierOpen(false));
+    else { sideChat.setSideChatOpen(false); setDossierOpen(true); }
+  }, [dossierOpen, guardDossierUnmount, sideChat]);
+  const toggleSideChat = useCallback(() => {
+    if (sideChat.sideChatOpen) { sideChat.setSideChatOpen(false); return; }
+    if (dossierOpen) guardDossierUnmount(null, () => { setDossierOpen(false); sideChat.setSideChatOpen(true); });
+    else sideChat.setSideChatOpen(true);
+  }, [sideChat, dossierOpen, guardDossierUnmount]);
+  const navigateEntity = useCallback((ref: CommentEntityRefDto) => {
+    const targetTab: DossierTab = ref.kind === "attachment" || ref.kind === "artifact" ? "files" : ref.kind === "stage_run" ? "props" : "overview";
+    openDossierTo(targetTab, () => triggerEntityFocus(ref.kind, ref.id));
+  }, [openDossierTo, triggerEntityFocus]);
+  const jumpToComment = useCallback((commentId: string) => {
+    const fire = () => { if (lens === "chat") setLens("hybrid"); setJumpComment({ commentId, tick: ++jumpCommentTickRef.current }); };
+    if (dossierOpen && (Boolean(inbox) || !wideDock)) guardDossierUnmount(null, () => { setDossierOpen(false); fire(); });
+    else fire();
+  }, [lens, setLens, dossierOpen, inbox, wideDock, guardDossierUnmount]);
+
   useEffect(() => {
     if (!onBindFocusComment) return;
-    if (!data || isClosed) {
-      onBindFocusComment(null);
-      return;
-    }
+    if (!data || isClosed) { onBindFocusComment(null); return; }
     onBindFocusComment(() => {
-      if (tab === "activity") {
-        setCommentFocusTick((value) => value + 1);
-      } else {
-        guardAction(() => {
-          setTab("activity");
-          setCommentFocusTick((value) => value + 1);
-        });
-      }
+      if (dossierOpen && (Boolean(inbox) || !wideDock)) {
+        guardDossierUnmount(null, () => { setDossierOpen(false); setCommentFocusTick((v) => v + 1); });
+      } else setCommentFocusTick((v) => v + 1);
     });
     return () => onBindFocusComment(null);
-  }, [onBindFocusComment, data, isClosed, tab, guardAction, setTab]);
+  }, [onBindFocusComment, data, isClosed, dossierOpen, inbox, wideDock, guardDossierUnmount]);
+
   const decisionsLocked = Boolean(inbox?.decisionsLocked || activeReview?.decisionsLocked);
   const narrowInbox = Boolean(inbox && !inbox.wide);
   const hasChrome = Boolean(inbox || activeReview);
   const inlineShare = hasChrome && !wideChrome;
-  const ensureSelectedTabVisible = useCallback(() => {
-    const strip = tabsRef.current;
-    if (!strip || strip.scrollWidth <= strip.clientWidth) return;
-    const selected = strip.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]');
-    if (!selected) return;
-    const stripRect = strip.getBoundingClientRect();
-    const tabRect = selected.getBoundingClientRect();
-    if (tabRect.left < stripRect.left) {
-      strip.scrollLeft -= stripRect.left - tabRect.left;
-    } else if (tabRect.right > stripRect.right) {
-      strip.scrollLeft += tabRect.right - stripRect.right;
-    }
-  }, []);
-  const linksCount = data?.links.length ?? 0;
-  useLayoutEffect(() => {
-    ensureSelectedTabVisible();
-  }, [tab, data?.task.id, language, linksCount, ensureSelectedTabVisible]);
-  useEffect(() => {
-    const strip = tabsRef.current;
-    if (!strip) return;
-    if (typeof ResizeObserver === "function") {
-      const observer = new ResizeObserver(ensureSelectedTabVisible);
-      observer.observe(strip);
-      for (const button of strip.querySelectorAll('[role="tab"]')) observer.observe(button);
-      return () => observer.disconnect();
-    }
-    window.addEventListener("resize", ensureSelectedTabVisible);
-    return () => window.removeEventListener("resize", ensureSelectedTabVisible);
-  }, [data?.task.id, ensureSelectedTabVisible]);
-  const detailClass = inbox ? "detail detail-page inbox-embed" : activeReview ? "detail detail-page review-page page-wrap" : "detail detail-page page-wrap";
+  const detailClass = inbox ? "detail detail-page inbox-embed sheet-paper" : activeReview ? "detail detail-page review-page page-wrap sheet-paper" : "detail detail-page page-wrap sheet-paper";
   const leaveDialog = (
     <InboxLeaveDialog
       pendingLeave={pendingLeave}
-      onDismiss={() => {
-        confirmedLeaveRef.current = false;
-        setPendingLeave(null);
-      }}
-      onConfirm={() => {
-        const action = pendingLeave;
-        confirmedLeaveRef.current = true;
-        leaveReturnFocusRef.current = null;
-        setPendingLeave(null);
-        action?.();
-      }}
+      onDismiss={() => { confirmedLeaveRef.current = false; setPendingLeave(null); }}
+      onConfirm={() => { const action = pendingLeave; confirmedLeaveRef.current = true; leaveReturnFocusRef.current = null; setPendingLeave(null); action?.(); }}
       onCloseAutoFocus={(event) => {
-        if (confirmedLeaveRef.current) {
-          confirmedLeaveRef.current = false;
-          leaveReturnFocusRef.current = null;
-          event.preventDefault();
-          return;
-        }
-        const target = leaveReturnFocusRef.current;
-        leaveReturnFocusRef.current = null;
-        if (target?.isConnected) {
-          event.preventDefault();
-          target.focus();
-        }
+        if (confirmedLeaveRef.current) { confirmedLeaveRef.current = false; leaveReturnFocusRef.current = null; event.preventDefault(); return; }
+        const target = leaveReturnFocusRef.current; leaveReturnFocusRef.current = null;
+        if (target?.isConnected) { event.preventDefault(); target.focus(); }
       }}
     />
   );
-  function switchTab(next: typeof tab) {
-    if (next === tab) return;
-    guardAction(() => setTab(next));
-  }
-  if (!data) return <div ref={embedRef} className={detailClass} data-inbox-narrow={narrowInbox ? "true" : undefined} data-task-id={taskId}>
-    {inbox ? <InboxChrome inbox={inbox} onClose={onClose} backRef={backRef} /> : activeReview ? <ReviewChrome review={activeReview} onClose={onClose} backRef={backRef} /> : (
-      <div className="chips">
-        <Button ref={backRef} type="button" variant="ghost" size="sm" onClick={onClose}><ArrowLeft size={14} aria-hidden="true" />{t("backToTasks")}</Button>
+
+  const view = data ? buildDetailView({ data, projects, connections, workspaceHold, language, t }) : null;
+  const gateFlags = data && view ? computeGateFlags(data, view) : null;
+  const scopedBriefReceipt = data && briefReceipt && briefReceipt.taskId === data.task.id ? briefReceipt : null;
+  const scopedBriefConflict = data && briefConflict && briefConflict.taskId === data.task.id ? briefConflict.text : null;
+  const hasActionableGate = Boolean(data && view && gateFlags && isGateActionable({
+    data, view, hasActiveBrief: Boolean(gateFlags.activeBrief), hasFault: gateFlags.hasFault,
+    hasBanner: Boolean(scopedBriefReceipt || scopedBriefConflict || error || workflow.pending),
+  }));
+
+  const inlineGateExpanded = activeGateOverride?.taskId === taskId
+    ? activeGateOverride.expanded
+    : Boolean(data && !hasAgentChatHistory(data.runs) && hasActionableGate);
+
+  if (!data || !view || !gateFlags) {
+    return (
+      <div ref={embedRef} className={detailClass} data-inbox-narrow={narrowInbox ? "true" : undefined} data-task-id={taskId} data-sheet-lens={lens}>
+        {inbox ? <InboxChrome inbox={inbox} onClose={onClose} backRef={backRef} /> : activeReview ? <ReviewChrome review={activeReview} onClose={onClose} backRef={backRef} /> : (
+          <div className="chips"><Button ref={backRef} type="button" variant="ghost" size="sm" onClick={onClose}><ArrowLeft size={14} aria-hidden="true" />{t("backToTasks")}</Button></div>
+        )}
+        {inbox ? <InboxContext inbox={inbox} /> : activeReview ? <ReviewContext review={activeReview} /> : null}
+        <p className="muted">{error ? display(error, language) : t("loadingTasks")}</p>
+        {leaveDialog}
       </div>
-    )}
-    {inbox ? <InboxContext inbox={inbox} /> : activeReview ? <ReviewContext review={activeReview} /> : null}
-    <p className="muted">{error ? display(error, language) : t("loadingTasks")}</p>
-    {leaveDialog}
-  </div>;
-  const view = buildDetailView({ data, projects, connections, workspaceHold, language, t });
-  const { task, closed, stages, items, checklistRevision, workspace, historicalAgent, timeoutActive, action, closedUpstreams, canAttach, attachStageId, projectDefaultTemplateId } = view;
-  const historicalCaption = historicalAgent ? [historicalAgent.stageName, historicalAgent.connectionName].filter(Boolean).join(" · ") : "";
+    );
+  }
+
+  const { task, closed, stages, items, canAttach, projectDefaultTemplateId } = view;
+  const { hasFault, agentActivelyRunning, replaceDecisionWithBrief } = gateFlags;
+  const effectiveSelectedStageId = lens === "chat" ? resolveSelectedStageId(selectedStageId, task.currentStageId, stages) : null;
+
   function openRejectDraft(preferCurrent: boolean) {
-    if (!view.current) return;
-    if (preferCurrent) setTargetStageId(view.current.id);
-    else if (rejectDraft === "stale") setTargetStageId(view.prior[0]?.id ?? "");
+    if (!view!.current) return;
+    if (preferCurrent) setTargetStageId(view!.current.id);
+    else if (rejectDraft === "stale") setTargetStageId(view!.prior[0]?.id ?? "");
     setRejectDraft({
-      taskId: task.id,
-      stageId: view.current.id,
-      expectedRunId: task.currentRunId,
-      expectedUnreconciled: Boolean(view.run?.unreconciled),
-      reason: "",
+      taskId: task.id, stageId: view!.current.id, expectedRunId: task.currentRunId,
+      expectedUnreconciled: Boolean(view!.run?.unreconciled), reason: "",
     });
   }
+  function handleSelectStage(stageId: string) {
+    if (stageId === task.currentStageId) { setSelectedStageId(null); return; }
+    if (lens === "chat") { setSelectedStageId(stageId); sheetChat.ensureStageLoaded?.(stageId); return; }
+    setSelectedStageId(null);
+    sheetChat.ensureStageLoaded?.(stageId, { expand: true });
+    window.requestAnimationFrame(() => {
+      sheetScrollRef.current?.querySelector<HTMLElement>(`.stage-fold[data-stage-id="${CSS.escape(stageId)}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
+  }
+  function handleCollapseGate() {
+    if (gateHasDirtyDraft) {
+      confirmDiscard(() => {
+        setRejectDraft(null);
+        setSummary("");
+        setGateOverride({ taskId, expanded: false });
+      });
+    } else {
+      setGateOverride({ taskId, expanded: false });
+    }
+  }
+
   const parents = data.parents ?? [];
   const childProgress = data.childProgress ?? null;
   const childSummaryText = childProgress
@@ -377,416 +321,140 @@ export function TaskDetail({
       ? t("subtaskCountDone", childProgress.done, childProgress.total)
       : [t("subtaskCountSummary", childProgress.done, childProgress.total), ...childProgressBreakdown(childProgress, t)].join(" · ")
     : "";
-  const activeBrief = !closed && data.activeBrief ? data.activeBrief : null;
-  const hasFaultNeedingDecisionPanel = view.paseoUnreachable
-    || view.permissionPending
-    || Boolean(data.permissionContext)
-    || timeoutActive
-    || Boolean(view.run?.unreconciled)
-    || Boolean(data.stageWait)
-    || Boolean(data.resourceResume)
-    || task.workflowState === "failed"
-    || task.workflowState === "waiting_dependencies"
-    || task.workflowState === "waiting_slot"
-    || task.status === "blocked"
-    || Boolean(view.stop && (view.stop.kind === "execution_error" || view.stop.kind === "runtime_interrupted" || view.stop.kind === "permission"));
-  const agentActivelyRunning = Boolean(
-    view.run
-    && view.run.status === "running"
-    && task.workflowState === "running"
-    && !hasFaultNeedingDecisionPanel
-    && !view.stop,
-  );
-  const revisionNeedsDecisionPanel = Boolean(
-    activeBrief?.status === "revision_requested"
-    && (!agentActivelyRunning || task.workflowState === "awaiting_delivery" || Boolean(view.stop)),
-  );
-  const replaceDecisionWithBrief = Boolean(
-    activeBrief
-    && (activeBrief.status === "pending_review" || activeBrief.status === "revision_requested")
-    && !hasFaultNeedingDecisionPanel
-    && !revisionNeedsDecisionPanel,
-  );
-  const scopedBriefReceipt = briefReceipt && briefReceipt.taskId === task.id ? briefReceipt : null;
-  const scopedBriefConflict = briefConflict && briefConflict.taskId === task.id ? briefConflict.text : null;
-  const briefPanelElement = activeBrief ? (
-    <ReviewBriefPanel
-      key={activeBrief.id}
-      task={task}
-      stages={stages}
-      brief={activeBrief}
+  const briefPanelElement = (
+    <DetailActiveBriefHost
+      data={data} view={view} visit={visit} inbox={inbox}
       disabled={decisionsLocked || workflow.pending || posting || closeOperation.pending}
       agentActivelyRunning={agentActivelyRunning}
-      onDirtyChange={handlePanelBriefDirty}
-      onReceipt={handleBriefReceipt}
-      onConflict={async (errDisplay) => {
-        const expectedTaskId = task.id;
-        const expectedVisit = visit;
-        if (!isCurrentVisit(expectedTaskId, expectedVisit)) return;
-        const prevStageId = task.currentStageId ?? null;
-        const captured = {
-          actedFingerprint: inbox?.item ? inboxItemFingerprint(inbox.item) : undefined,
-          actedRoundKey: boardReviewRoundKey(data),
-        };
-        const refreshed = await refreshDetail(false, { fromAction: true });
-        if (!isCurrentVisit(expectedTaskId, expectedVisit)) return;
-        const next = message(refreshed ? "stateReloaded" : "stateReloadFailed");
-        setBriefReceipt(null);
-        setBriefConflict({
-          taskId: expectedTaskId,
-          text: {
-            "zh-CN": `${display(errDisplay, "zh-CN")} ${next["zh-CN"]}`,
-            en: `${display(errDisplay, "en")} ${next.en}`,
-          },
-        });
-        await settleQueueAction("approve", false, true, expectedTaskId, task.title, prevStageId, refreshed, captured, expectedTaskId, expectedVisit);
-      }}
-      onRefresh={async () => (isCurrentVisit(task.id, visit) ? Boolean(await refreshDetail(false)) : false)}
-      annotationStatsByAttachment={annotationStatsByAttachment}
-      goneAttachmentIds={goneAttachmentIds}
-      onStorageSwitched={markAttachmentGone}
-      onOpenLightbox={setLightbox}
-      onOpenHtmlPreview={setHtmlPreviewId}
-      onLocateAttachment={(id) => navigateEntity({ kind: "attachment", id, label: id })}
-      onActionSettled={async (briefAction, completedStage) => {
-        const expectedTaskId = task.id;
-        const expectedVisit = visit;
-        if (!isCurrentVisit(expectedTaskId, expectedVisit)) return;
-        setBriefConflict(null);
-        const prevStageId = task.currentStageId ?? null;
-        const captured = {
-          actedFingerprint: inbox?.item ? inboxItemFingerprint(inbox.item) : undefined,
-          actedRoundKey: boardReviewRoundKey(data),
-        };
-        const shouldSettleQueue = briefAction === "reject" || (briefAction === "approve" && completedStage);
-        const refreshed = await refreshDetail(false, { fromAction: shouldSettleQueue });
-        if (!isCurrentVisit(expectedTaskId, expectedVisit)) return;
-        onChanged();
-        if (shouldSettleQueue) {
-          await settleQueueAction(briefAction, true, false, expectedTaskId, task.title, prevStageId, refreshed, captured, expectedTaskId, expectedVisit);
-        }
-      }}
-    />
-  ) : null;
-  const paper = !inbox && !activeReview && !replaceDecisionWithBrief && data.runs.some((run) => run.kind === "agent"
-    && (run.driverType === "webhook" || (run.paseoAgentId && run.paseoEndpointGeneration != null)));
-  const tabsNode = (
-      <div ref={tabsRef} className="tabs task-detail-tabs" role="tablist" aria-label={t("taskSections")}>
-        <button type="button" role="tab" aria-selected={tab === "activity"} onClick={() => switchTab("activity")}>{t("unifiedTimelineTab")}</button>
-        <button type="button" role="tab" aria-selected={tab === "files"} onClick={() => switchTab("files")}>{t("attachmentsArtifacts")}</button>
-        {!paper ? <button type="button" role="tab" aria-selected={tab === "links"} onClick={() => switchTab("links")}>{data.links.length ? t("linksWithCount", data.links.length) : t("links")}</button> : null}
-        <button type="button" role="tab" aria-selected={tab === "props" || (paper && tab === "links")} onClick={() => switchTab("props")}>{paper ? `${t("properties")} · ${t("links")}` : t("properties")}</button>
-      </div>
-  );
-  const tabPanel = (
-      <div key={tab} className={paper ? "sheet-paper-entry" : "view-entry"}>
-        {tab === "activity" ? (
-          <ActivityPanel
-            key={task.id}
-            taskId={task.id}
-            comments={data.comments}
-            stages={data.stages}
-            archivedStages={data.archivedStages}
-            runs={data.runs}
-            attachments={data.attachments}
-            artifacts={data.artifacts}
-            acceptanceItems={items}
-            currentStageId={task.currentStageId}
-            commentStageIds={data.commentStageIds}
-            readOnly={closed}
-            externalFocusTick={commentFocusTick}
-            externalJumpComment={jumpComment}
-            onOpenLightbox={setLightbox}
-            onOpenHtmlPreview={setHtmlPreviewId}
-            onNavigateEntity={navigateEntity}
-            onDirtyChange={setActivityDirty}
-            onChanged={onChanged}
-            connections={connections}
-            onOpenWorkspace={onOpenWorkspace}
-            unified={sheetChat}
-            composerPortal={paper}
-            composerContainer={paper ? composerHost : null}
-            onSendToSideChat={paper ? sideChat.handleSendToSideChat : undefined}
-            onOpenWorkspaceFile={workspaceTools.openFileLink}
-            externalInsertDraft={sideChat.activeMainInsert}
-            onExternalInsertConsumed={sideChat.handleMainInsertConsumed}
-          />
-        ) : null}
-        {tab === "files" ? (
-          <FilesPanel
-            taskId={task.id}
-            attachments={data.attachments}
-            artifacts={data.artifacts}
-            readOnly={closed}
-            focusedEntity={entityFocus && (entityFocus.kind === "attachment" || entityFocus.kind === "artifact")
-              ? { kind: entityFocus.kind, id: entityFocus.id, tick: entityFocus.tick }
-              : null}
-            annotationStatsByAttachment={annotationStatsByAttachment}
-            goneIds={goneAttachmentIds}
-            onOpenLightbox={(attachmentId, galleryAttachmentIds) => setLightbox({
-              attachmentId,
-              sourceCommentId: null,
-              galleryAttachmentIds,
-            })}
-            onOpenHtmlPreview={setHtmlPreviewId}
-            onChanged={onChanged}
-          />
-        ) : null}
-        {(tab === "links" || (paper && tab === "props")) ? <LinksPanel taskId={task.id} links={data.links} stages={stages} childProgress={childProgress} closedUpstreamIds={closedUpstreams.map(({ taskId: upstreamId }) => upstreamId)} onOpen={onOpenTask}
-          onChanged={async () => { await refreshDetail(false); onChanged(); }} /> : null}
-        {(tab === "props" || (paper && tab === "links")) ? (
-          <PropertiesPanel
-            key={task.id}
-            task={task}
-            stages={stages}
-            projects={projects}
-            taskTypes={taskTypes}
-            connections={connections}
-            templates={templates}
-            templatesReady={templateResource?.loaded ?? true}
-            associations={data.associations}
-            dispatches={data.dispatches}
-            activity={data.activity}
-            idempotencyKey={idempotencyKey}
-            onDirtyChange={setPropertiesDirty}
-            onChanged={onChanged}
-          />
-        ) : null}
-      </div>
-  );
-  const headerNodeEl = (
-    <DetailHeader
-      task={task}
-      stages={stages}
-      activeRun={view.run ?? null}
-      connections={connections}
-      parents={parents}
-      hasChildProgress={Boolean(childProgress)}
-      childSummaryText={childSummaryText}
-      hasChrome={hasChrome}
-      authRequired={authRequired}
-      inlineShare={inlineShare}
-      shareReady={shareReady}
-      paper={paper}
-      backRef={backRef}
-      tabsNode={tabsNode}
-      paperActions={paper ? <DetailPaperActions task={task} closed={closed} watchPins={watchPins} sideChatOpen={sideChat.sideChatOpen} onToggleSideChat={() => sideChat.setSideChatOpen((open) => !open)} /> : null}
-      watchPinsNode={paper ? <DetailWatchPins watchPins={watchPins} resolvedWatchPins={resolvedWatchPins} onOpenTask={onOpenTask} /> : null}
-      onClose={onClose}
-      onOpenShare={share.openDialog}
-      onOpenTask={onOpenTask}
-      onOpenLinks={() => switchTab("links")}
-      onOpenWorkspace={onOpenWorkspace}
+      annotationStatsByAttachment={annotationStatsByAttachment} goneAttachmentIds={goneAttachmentIds}
+      isCurrentVisit={isCurrentVisit} refreshDetail={refreshDetail} settleQueueAction={settleQueueAction}
+      onDirtyChange={handlePanelBriefDirty} onReceipt={handleBriefReceipt} onConflictBanner={setBriefConflict}
+      onStorageSwitched={markAttachmentGone} onOpenLightbox={setLightbox} onOpenHtmlPreview={setHtmlPreviewId}
+      onLocateAttachment={(id) => navigateEntity({ kind: "attachment", id, label: id })} onChanged={onChanged}
     />
   );
-  const bodyContent = (
-    <>
-      {paper ? tabPanel : null}
-      {templateResource ? <ResourceError label={t("workflowTemplates")} resource={templateResource} /> : null}
-      <div id={paper ? "sheet-workflow" : undefined} className="task-detail-overview" data-review-brief={replaceDecisionWithBrief ? "active" : undefined}>
-        <div className="task-detail-actions">
-          {scopedBriefReceipt ? <ReviewBriefReceiptBanner banner={scopedBriefReceipt} /> : null}
-          {scopedBriefConflict ? <div className="rb-error" role="alert">{display(scopedBriefConflict, language)}</div> : null}
-          {replaceDecisionWithBrief ? briefPanelElement : (
-            <>
-              <DecisionPanel
-                data={data}
-                view={view}
-                posting={posting}
-                workflowPending={workflow.pending}
-                closePending={closeOperation.pending}
-                decisionsLocked={decisionsLocked}
-                inboxDock={Boolean(inbox)}
-                dockRef={dockRef}
-                closeRef={closeRef}
-                outageDescription={outageDescription}
-                diagnosticLabel={diagnosticLabel}
-                summary={summary}
-                setSummary={setSummary}
-                rejectDraft={rejectDraft}
-                setRejectDraft={setRejectDraft}
-                targetStageId={targetStageId}
-                setTargetStageId={setTargetStageId}
-                handoffStageId={handoffStageId}
-                error={error}
-                templates={templates}
-                templateResource={templateResource}
-                dispatchEnabled={dispatchEnabled}
-                onAct={act}
-                openRejectDraft={openRejectDraft}
-                onOpenTask={onOpenTask}
-                onCloseDraft={() => setCloseDraft({ task, preview: data.closePreview })}
-                onIdleAttach={canAttach && view.unbound ? (templateId, worktree) => setAttachTarget({ templateId, ...worktree }) : undefined}
-                onOpenHosts={onOpenAgents}
-                onRefresh={async () => { const refreshed = await refreshDetail(false); if (refreshed) onChanged(); }}
-              />
-              {briefPanelElement}
-            </>
-          )}
-          <WorkspaceUtilityBar
-            workspace={workspace}
-            historicalAgent={historicalAgent}
-            historicalCaption={historicalCaption}
-            timeoutActive={timeoutActive}
-            canOpenWorkspaceTools={workspaceTools.canOpen}
-            showCloseButton={Boolean(replaceDecisionWithBrief && view.canClose)}
-            closeDisabled={decisionsLocked || workflow.pending || posting || closeOperation.pending}
-            closeRef={closeRef}
-            onOpenWorkspaceTools={() => workspaceTools.openOverlay("files")}
+  const rightPane = sideChat.sideChatOpen ? "sidechat" : dossierOpen ? "dossier" : undefined;
+
+  return (
+    <ThreadSlotContextProvider taskId={task.id} connectionId={view.run?.connectionId ?? view.workspace?.connectionId ?? null} workspaceId={view.run?.paseoWorkspaceId ?? view.workspace?.workspaceId ?? null} agentId={view.run?.paseoAgentId ?? null}>
+      <div
+        ref={embedRef} className={detailClass} data-inbox-narrow={narrowInbox ? "true" : undefined} data-task-id={task.id}
+        data-sheet-lens={lens} data-right-pane={rightPane}
+        data-sidechat-open={sideChat.sideChatOpen ? "true" : undefined} data-dossier-open={dossierOpen ? "true" : undefined}
+      >
+        {inbox ? <InboxChrome inbox={inbox} onClose={onClose} backRef={backRef} /> : activeReview ? <ReviewChrome review={activeReview} onClose={onClose} backRef={backRef} /> : null}
+        {inbox && (!replaceDecisionWithBrief || inbox.handled || inbox.departed) ? <InboxContext inbox={inbox} /> : activeReview ? <ReviewContext review={activeReview} /> : null}
+        <DetailHeader
+          task={task} stages={stages} runs={data.runs} selectedStageId={effectiveSelectedStageId}
+          activeRun={view.run ?? null} connections={connections} parents={parents}
+          hasChildProgress={Boolean(childProgress)} childSummaryText={childSummaryText}
+          hasChrome={hasChrome} narrowInbox={narrowInbox} authRequired={authRequired} inlineShare={inlineShare} shareReady={shareReady}
+          paper backRef={backRef}
+          paperActions={
+            <DetailPaperActions
+              task={task} closed={closed} watchPins={watchPins}
+              dossierOpen={dossierOpen} onToggleDossier={toggleDossier}
+              sideChatOpen={sideChat.sideChatOpen} onToggleSideChat={toggleSideChat}
+            />
+          }
+          watchPinsNode={<DetailWatchPins watchPins={watchPins} resolvedWatchPins={resolvedWatchPins} onOpenTask={onOpenTask} />}
+          onSelectStage={handleSelectStage} onClose={onClose} onOpenShare={share.openDialog}
+          onOpenTask={onOpenTask} onOpenLinks={() => openDossierTo("links")} onOpenWorkspace={onOpenWorkspace}
+        />
+        <div ref={sheetScrollRef} className="sheet-scroll">
+          {templateResource ? <ResourceError label={t("workflowTemplates")} resource={templateResource} /> : null}
+          <DetailGateStrip
+            lens={lens} data={data} view={view} expanded={inlineGateExpanded}
+            hasActionableGate={hasActionableGate} hasFault={hasFault} replaceDecisionWithBrief={replaceDecisionWithBrief}
+            briefPanelElement={briefPanelElement} scopedBriefReceipt={scopedBriefReceipt} scopedBriefConflict={scopedBriefConflict}
+            posting={posting} workflowPending={workflow.pending} closePending={closeOperation.pending} checkPending={checkOperation.pending}
+            decisionsLocked={decisionsLocked} inboxDock={Boolean(inbox)} dockRef={dockRef} closeRef={closeRef}
+            outageDescription={outageDescription} diagnosticLabel={diagnosticLabel}
+            summary={summary} setSummary={setSummary} rejectDraft={rejectDraft} setRejectDraft={setRejectDraft}
+            targetStageId={targetStageId} setTargetStageId={setTargetStageId} handoffStageId={handoffStageId}
+            error={error} templates={templates} templateResource={templateResource} dispatchEnabled={dispatchEnabled}
+            annotationStatsByAttachment={annotationStatsByAttachment} goneAttachmentIds={goneAttachmentIds} entityFocus={entityFocus}
+            onAct={act} openRejectDraft={openRejectDraft} onOpenTask={onOpenTask}
             onCloseDraft={() => setCloseDraft({ task, preview: data.closePreview })}
-          />
-          {data.setupProposal ? <SetupProposalPanel key={`${data.setupProposal.id}:${data.setupProposal.revision}`} taskId={task.id} expectedRunId={task.currentRunId} proposal={data.setupProposal}
-            disabled={decisionsLocked || workflow.pending || posting || closeOperation.pending}
-            onDone={async (advanced) => {
+            onIdleAttach={canAttach && view.unbound ? (templateId, worktree) => setAttachTarget({ templateId, ...worktree }) : undefined}
+            onOpenHosts={onOpenAgents}
+            onRefresh={async () => { const refreshed = await refreshDetail(false); if (refreshed) onChanged(); return Boolean(refreshed); }}
+            onSetupProposalDone={async (advanced) => {
               const prevStageId = task.currentStageId ?? null;
-              const captured = {
-                actedFingerprint: inbox?.item ? inboxItemFingerprint(inbox.item) : undefined,
-                actedRoundKey: boardReviewRoundKey(data),
-              };
+              const captured = { actedFingerprint: inbox?.item ? inboxItemFingerprint(inbox.item) : undefined, actedRoundKey: boardReviewRoundKey(data) };
               const refreshed = await refreshDetail(false, { fromAction: advanced });
               onChanged();
               if (advanced) await settleQueueAction("approve", true, false, task.id, task.title, prevStageId, refreshed, captured);
-            }} /> : null}
-        </div>
-        {(task.description.trim() || items.length > 0) && <div className="task-detail-body">
-          {task.description.trim() && <div><h3>{t("description")}</h3><p className="break">{task.description}</p></div>}
-          <AcceptanceChecklist items={items} readOnly={closed || checklistRevision === undefined}
-            showRecheck={!closed && task.status !== "done" && task.workflowState !== "completed"}
-            currentCycleSince={data.evidencePack?.currentCycleSince ?? null}
-            focusedItemKey={entityFocus?.kind === "criterion" ? entityFocus.id : null}
-            focusTick={entityFocus?.kind === "criterion" ? entityFocus.tick : 0}
-            pending={checkOperation.pending || workflow.pending || closeOperation.pending}
-            onCheck={(itemKey, checked) => { if (checklistRevision !== undefined) void checkItem(itemKey, checked, checklistRevision); }} />
-        </div>}
-      </div>
-      {task.externalRef || task.externalUrl ? (
-        <section className="panel flat">
-          <h3>{t("externalSource")}</h3>
-          <div className="chips">
-            {task.externalRef ? <span className="chip">{task.externalRef}</span> : null}
-            {task.externalUrl ? <a href={task.externalUrl} target="_blank" rel="noreferrer noopener">{t("openExternalLink")}</a> : null}
+            }}
+            onCheckItem={(itemKey, checked, rev) => { void checkItem(itemKey, checked, rev); }}
+            onExpand={() => setGateOverride({ taskId, expanded: true })} onCollapse={handleCollapseGate}
+            onSwitchHybrid={() => setLens("hybrid")} onOpenDossier={() => openDossierTo("overview")}
+            onBriefReceipt={handleBriefReceipt} onWorkflowHistoryBriefDirty={handleWorkflowHistoryBriefDirty}
+            onStorageSwitched={markAttachmentGone} onOpenLightbox={setLightbox} onOpenHtmlPreview={setHtmlPreviewId}
+            onLocateAttachment={(id) => navigateEntity({ kind: "attachment", id, label: id })}
+          />
+          <div className="sheet-paper-entry">
+            <ActivityPanel
+              key={task.id} taskId={task.id} lens={lens} selectedStageId={effectiveSelectedStageId}
+              onClearSelectedStage={() => setSelectedStageId(null)}
+              comments={data.comments} stages={data.stages} archivedStages={data.archivedStages} runs={data.runs}
+              attachments={data.attachments} artifacts={data.artifacts} acceptanceItems={items}
+              currentStageId={task.currentStageId} commentStageIds={data.commentStageIds} readOnly={closed}
+              externalFocusTick={commentFocusTick} externalJumpComment={jumpComment}
+              onOpenLightbox={setLightbox} onOpenHtmlPreview={setHtmlPreviewId} onNavigateEntity={navigateEntity}
+              onDirtyChange={setActivityDirty} onChanged={onChanged} connections={connections} onOpenWorkspace={onOpenWorkspace}
+              unified={sheetChat} composerPortal composerContainer={composerHost}
+              onSendToSideChat={handleSendToSideChat} onOpenWorkspaceFile={workspaceTools.openFileLink}
+              externalInsertDraft={sideChat.activeMainInsert} onExternalInsertConsumed={sideChat.handleMainInsertConsumed}
+            />
           </div>
-        </section>
-      ) : null}
-      {data.evidencePack && data.evidencePack.evidences.length > 0 && <EvidencePack pack={data.evidencePack} taskId={task.id} items={items}
-        runs={data.runs} stages={[...stages, ...data.archivedStages ?? []]} artifacts={data.artifacts} attachments={data.attachments} />}
-      <CostCard summary={data.costSummary} currentRunId={task.currentRunId} />
-      <ReviewBriefHistory
-        key={task.id}
-        task={task}
-        briefs={data.briefs ?? []}
-        excludeBriefId={activeBrief?.id ?? null}
-        readOnly={closed}
-        onChanged={async () => Boolean(await refreshDetail(false))}
-        onReceipt={handleBriefReceipt}
-        onDirtyChange={handleHistoryBriefDirty}
-        annotationStatsByAttachment={annotationStatsByAttachment}
-        goneAttachmentIds={goneAttachmentIds}
-        onStorageSwitched={markAttachmentGone}
-        onOpenLightbox={setLightbox}
-        onOpenHtmlPreview={setHtmlPreviewId}
-        onLocateAttachment={(id) => navigateEntity({ kind: "attachment", id, label: id })}
-      />
-      <Pipeline
-        stages={stages}
-        reuseStageAgent={task.reuseStageAgent}
-        readOnly={closed}
-        migrationAction={!closed && task.templateId && stages.length > 0 ? (
-          <TemplateMigration key={task.id} taskId={task.id} disabled={workflow.pending || posting}
-            onMigrated={async () => { await refreshDetail(false); onChanged(); }} />
-        ) : null}
-        customWorkflow={stages.length > 0 && task.templateId == null}
-        archivedStages={data.archivedStages}
-        runs={data.runs}
-        currentStageId={task.currentStageId}
-        currentRunId={task.currentRunId}
-        featuredErrorRunId={action.rawRunId}
-        autoRejectCount={task.autoRejectCount}
-        maxRejects={task.maxRejects}
-        onResetRejectCount={resetRejectCount}
-        resetPending={workflow.pending}
-        onSavePolicy={async (stageId, body) => {
-          await api.request(`/api/tasks/${task.id}/stages/${stageId}`, { method: "PATCH", body: JSON.stringify(body) });
-          onChanged();
-        }}
-        onAttachStage={canAttach ? setAttachTarget : undefined}
-        attachStageId={attachStageId}
-        focusedRunId={entityFocus?.kind === "stage_run" ? entityFocus.id : null}
-        focusTick={entityFocus?.kind === "stage_run" ? entityFocus.tick : 0}
-        stageResources={data.stageResources}
-        resourceWaitActive={Boolean(data.slotWait || data.resourceResume?.phase === "unknown")}
-        currentLabel={action.label}
-      />
-      {!paper ? <>{tabsNode}{tabPanel}</> : null}
-    </>
-  );
-  return (
-    <ThreadSlotContextProvider taskId={task.id} connectionId={view.run?.connectionId ?? view.workspace?.connectionId ?? null} workspaceId={view.run?.paseoWorkspaceId ?? view.workspace?.workspaceId ?? null} agentId={view.run?.paseoAgentId ?? null}>
-    <div
-      ref={embedRef}
-      className={paper ? `${detailClass} sheet-paper` : detailClass}
-      data-inbox-narrow={narrowInbox ? "true" : undefined}
-      data-task-id={task.id}
-      data-sidechat-open={paper && sideChat.sideChatOpen ? "true" : undefined}
-    >
-      {inbox ? <InboxChrome inbox={inbox} onClose={onClose} backRef={backRef} /> : activeReview ? <ReviewChrome review={activeReview} onClose={onClose} backRef={backRef} /> : null}
-      {inbox && (!replaceDecisionWithBrief || inbox.handled || inbox.departed) ? <InboxContext inbox={inbox} /> : activeReview ? <ReviewContext review={activeReview} /> : null}
-      {headerNodeEl}
-      {paper ? <><div className="sheet-scroll">{bodyContent}</div><div ref={setComposerHost} className="sheet-composer-dock" /></> : bodyContent}
-      {paper ? (
+        </div>
+        <div ref={setComposerHost} className="sheet-composer-dock" />
         <DetailPaperSideChat
-          open={sideChat.sideChatOpen}
-          mainScopeKey={sideChat.mainScopeKey}
+          open={sideChat.sideChatOpen} mainScopeKey={sideChat.mainScopeKey}
           mainContext={{
-            kind: "task",
-            taskId: task.id,
-            projectId: task.projectId,
+            kind: "task", taskId: task.id, projectId: task.projectId,
             connectionId: view.run?.connectionId ?? view.workspace?.connectionId ?? null,
             workspaceId: view.run?.paseoWorkspaceId ?? view.workspace?.workspaceId ?? null,
-            cwd: view.project?.defaultCwd ?? null,
-            agentId: view.run?.paseoAgentId ?? null,
+            cwd: view.project?.defaultCwd ?? null, agentId: view.run?.paseoAgentId ?? null,
           }}
-          mainReadOnly={closed}
-          connections={connections}
-          activeTasks={activeTasks}
-          visible={visible}
-          taskEventNotice={taskEventNotice}
-          pendingInsert={sideChat.pendingSideInsert}
+          mainReadOnly={closed} connections={connections} activeTasks={activeTasks} visible={visible}
+          taskEventNotice={taskEventNotice} pendingInsert={sideChat.pendingSideInsert}
           onPendingInsertConsumed={sideChat.handleSideInsertConsumed}
-          onClose={() => sideChat.setSideChatOpen(false)}
-          onBringToMain={sideChat.handleBringFromSideChat}
-          onOpenTask={onOpenTask}
-          onExpired={onExpired}
+          onClose={() => sideChat.setSideChatOpen(false)} onBringToMain={sideChat.handleBringFromSideChat}
+          onOpenTask={onOpenTask} onExpired={onExpired}
         />
-      ) : null}
-      <DetailModals
-        data={data}
-        closed={closed}
-        connections={connections}
-        templates={templates}
-        projectDefaultTemplateId={projectDefaultTemplateId}
-        closeDraft={closeDraft}
-        closePending={closeOperation.pending}
-        closeRef={closeRef}
-        backRef={backRef}
-        attachTarget={attachTarget}
-        lightbox={lightbox}
-        htmlPreviewId={htmlPreviewId}
-        authRequired={authRequired}
-        share={share}
-        workspaceTools={workspaceTools}
-        leaveDialog={leaveDialog}
-        onCloseCancel={() => setCloseDraft(null)}
-        onCloseConfirm={(reason) => void submitClose(reason)}
-        onAttachTargetChange={setAttachTarget}
-        onLightboxChange={setLightbox}
-        onHtmlPreviewClose={() => setHtmlPreviewId(null)}
-        onStorageSwitched={markAttachmentGone}
-        onJumpToComment={jumpToComment}
-        onRefresh={() => { void refreshDetail(false); }}
-        onChanged={onChanged}
-      />
-    </div>
+        <TaskDossierDrawer
+          open={dossierOpen} tab={dossierTab} data={data} view={view}
+          projects={projects} taskTypes={taskTypes} connections={connections} templates={templates}
+          templatesReady={templateResource?.loaded ?? true} idempotencyKey={idempotencyKey}
+          posting={posting} workflowPending={workflow.pending} closePending={closeOperation.pending} checkPending={checkOperation.pending}
+          decisionsLocked={decisionsLocked} replaceDecisionWithBrief={replaceDecisionWithBrief}
+          canOpenWorkspaceTools={workspaceTools.canOpen} closeRef={closeRef} entityFocus={entityFocus}
+          annotationStatsByAttachment={annotationStatsByAttachment} goneAttachmentIds={goneAttachmentIds}
+          onSelectTab={(nextTab) => { if (nextTab !== dossierTab) guardDossierUnmount(nextTab, () => setDossierTab(nextTab)); }}
+          onRequestClose={() => guardDossierUnmount(null, () => setDossierOpen(false))}
+          onOpenTask={onOpenTask} onCheckItem={(itemKey, checked, rev) => { void checkItem(itemKey, checked, rev); }}
+          onOpenWorkspaceTools={() => workspaceTools.openOverlay("files")}
+          onCloseDraft={() => setCloseDraft({ task, preview: data.closePreview })}
+          onPropertiesDirtyChange={handlePropertiesDirty} onDossierHistoryBriefDirtyChange={handleDossierHistoryBriefDirty}
+          onBriefReceipt={handleBriefReceipt} onStorageSwitched={markAttachmentGone}
+          onOpenLightbox={setLightbox} onOpenHtmlPreview={setHtmlPreviewId}
+          onLocateAttachment={(id) => navigateEntity({ kind: "attachment", id, label: id })}
+          onAttachStage={canAttach ? setAttachTarget : undefined} onResetRejectCount={resetRejectCount}
+          onRefresh={async () => Boolean(await refreshDetail(false))} onChanged={onChanged}
+        />
+        <DetailModals
+          data={data} closed={closed} connections={connections} templates={templates} projectDefaultTemplateId={projectDefaultTemplateId}
+          closeDraft={closeDraft} closePending={closeOperation.pending} closeRef={closeRef} backRef={backRef}
+          attachTarget={attachTarget} lightbox={lightbox} htmlPreviewId={htmlPreviewId} authRequired={authRequired}
+          share={share} workspaceTools={workspaceTools} leaveDialog={leaveDialog}
+          onCloseCancel={() => setCloseDraft(null)} onCloseConfirm={(reason) => void submitClose(reason)}
+          onAttachTargetChange={setAttachTarget} onLightboxChange={setLightbox} onHtmlPreviewClose={() => setHtmlPreviewId(null)}
+          onStorageSwitched={markAttachmentGone} onJumpToComment={jumpToComment}
+          onRefresh={() => { void refreshDetail(false); }} onChanged={onChanged}
+        />
+      </div>
     </ThreadSlotContextProvider>
   );
 }

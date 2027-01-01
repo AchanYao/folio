@@ -125,8 +125,8 @@ export function SideChatPane({
       event.stopPropagation();
       onClose();
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
   }, [open, onClose]);
 
   const targetChat = useSideChatTarget({

@@ -375,10 +375,10 @@ describe("TaskDetail ShareLinks placement", () => {
         resetScroll: vi.fn(),
       },
     }));
-    await vi.waitFor(() => expect(host.querySelector(".task-detail-meta")).not.toBeNull());
-    expect(host.querySelector(".task-detail-heading > .chips:first-child")).toBeNull();
-    expect(host.querySelector(".task-detail-meta .task-detail-meta-items")).not.toBeNull();
-    expect(host.querySelector(".task-detail-meta button")?.textContent).toContain("分享");
+    await vi.waitFor(() => expect(host.querySelector(".sheet-mobile-top-row")).not.toBeNull());
+    expect(host.querySelector(".sheet-mobile-more-btn")).not.toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>(".sheet-mobile-more-btn")!.click());
+    expect(host.querySelector('.sheet-mobile-more-popover [role="menuitem"]')?.textContent).toContain("分享");
   });
 
   it("keeps ShareLinks above the heading on desktop > 640px even when hasChrome && authRequired", async () => {
@@ -419,7 +419,7 @@ describe("TaskDetail ShareLinks placement", () => {
     expect(host.querySelector(".task-detail-meta button")).toBeNull();
   });
 
-  it("scrolls .task-detail-tabs horizontally when a tab is selected programmatically off-screen", async () => {
+  it("closes narrow overlay dossier when focusComment shortcut runs and keeps dossier tabs reachable", async () => {
     setViewportWidth(320);
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(makeDetail("t_tab_scroll"))));
     let focusCommentFn: (() => void) | null = null;
@@ -433,66 +433,35 @@ describe("TaskDetail ShareLinks placement", () => {
       onOpenTask: vi.fn(),
       onBindFocusComment: (fn) => { focusCommentFn = fn; },
     }), "en");
-    await vi.waitFor(() => expect(host.querySelector(".task-detail-tabs")).not.toBeNull());
-    const strip = host.querySelector<HTMLDivElement>(".task-detail-tabs")!;
-    const tabs = [...strip.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-    Object.defineProperty(strip, "clientWidth", { configurable: true, value: 296 });
-    Object.defineProperty(strip, "scrollWidth", { configurable: true, value: 420 });
-    strip.scrollLeft = 106;
-    strip.getBoundingClientRect = () => ({ left: 12, right: 308, top: 200, bottom: 244, width: 296, height: 44, x: 12, y: 200, toJSON: () => ({}) });
-    tabs[0]!.getBoundingClientRect = () => ({ left: -94, right: -10, top: 200, bottom: 244, width: 84, height: 44, x: -94, y: 200, toJSON: () => ({}) });
-    tabs[3]!.getBoundingClientRect = () => ({ left: 220, right: 308, top: 200, bottom: 244, width: 88, height: 44, x: 220, y: 200, toJSON: () => ({}) });
-
-    await act(async () => tabs[3]!.click());
-    expect(tabs[3]!.getAttribute("aria-selected")).toBe("true");
-    // Simulate shortcut R -> focusCommentFn switches tab back to Comments.
+    await vi.waitFor(() => expect(host.querySelector('[data-dossier-toggle="true"]')).not.toBeNull());
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')!.click());
+    const propsTab = host.querySelector<HTMLButtonElement>('[data-dossier-tab="props"]')!;
+    await act(async () => propsTab.click());
+    expect(propsTab.getAttribute("aria-selected")).toBe("true");
     expect(focusCommentFn).not.toBeNull();
     await act(async () => focusCommentFn!());
-    expect(tabs[0]!.getAttribute("aria-selected")).toBe("true");
-    expect(strip.scrollLeft).toBe(0);
+    expect(host.querySelector(".dossier-pane")).toBeNull();
   });
 
-  it("scrolls .task-detail-tabs horizontally when viewport narrows with Properties selected", async () => {
+  it("keeps dossier properties tab open across desktop-to-narrow viewport resize", async () => {
     setViewportWidth(1280);
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(makeDetail("t_tab_resize"))));
-    const resizeCallbacks: Array<() => void> = [];
-    const OriginalRO = globalThis.ResizeObserver;
-    vi.stubGlobal("ResizeObserver", class {
-      constructor(cb: () => void) { resizeCallbacks.push(cb); }
-      observe() {}
-      disconnect() {}
-      unobserve() {}
-    });
-    try {
-      const host = await mount(createElement(TaskDetail, {
-        taskId: "t_tab_resize",
-        projects,
-        connections: [],
-        revision: 0,
-        onChanged: vi.fn(),
-        onClose: vi.fn(),
-        onOpenTask: vi.fn(),
-      }), "en");
-      await vi.waitFor(() => expect(host.querySelector(".task-detail-tabs")).not.toBeNull());
-      const strip = host.querySelector<HTMLDivElement>(".task-detail-tabs")!;
-      const tabs = [...strip.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-      await act(async () => tabs[3]!.click());
-      expect(tabs[3]!.getAttribute("aria-selected")).toBe("true");
-
-      // Simulate shrinking from 1280 -> 320 where Properties is clipped past right edge.
-      Object.defineProperty(strip, "clientWidth", { configurable: true, value: 296 });
-      Object.defineProperty(strip, "scrollWidth", { configurable: true, value: 395 });
-      strip.scrollLeft = 0;
-      strip.getBoundingClientRect = () => ({ left: 12, right: 308, top: 200, bottom: 244, width: 296, height: 44, x: 12, y: 200, toJSON: () => ({}) });
-      tabs[3]!.getBoundingClientRect = () => ({ left: 315, right: 395, top: 200, bottom: 244, width: 80, height: 44, x: 315, y: 200, toJSON: () => ({}) });
-      await act(async () => {
-        setViewportWidth(320);
-        for (const cb of resizeCallbacks) cb();
-      });
-      expect(strip.scrollLeft).toBe(87);
-    } finally {
-      if (OriginalRO) vi.stubGlobal("ResizeObserver", OriginalRO);
-    }
+    const host = await mount(createElement(TaskDetail, {
+      taskId: "t_tab_resize",
+      projects,
+      connections: [],
+      revision: 0,
+      onChanged: vi.fn(),
+      onClose: vi.fn(),
+      onOpenTask: vi.fn(),
+    }), "en");
+    await vi.waitFor(() => expect(host.querySelector('[data-dossier-toggle="true"]')).not.toBeNull());
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')!.click());
+    const propsTab = host.querySelector<HTMLButtonElement>('[data-dossier-tab="props"]')!;
+    await act(async () => propsTab.click());
+    expect(propsTab.getAttribute("aria-selected")).toBe("true");
+    await act(async () => setViewportWidth(320));
+    expect(host.querySelector<HTMLButtonElement>('[data-dossier-tab="props"]')?.getAttribute("aria-selected")).toBe("true");
   });
 
   it("preserves open ShareLinks dialog and one-time URL across 640/641px rotation without leaking to another task", async () => {
@@ -541,25 +510,26 @@ describe("TaskDetail ShareLinks placement", () => {
       onOpenTask: vi.fn(),
       reviewQueue,
     }));
-    await vi.waitFor(() => expect(host.querySelector(".task-detail-meta")).not.toBeNull());
-    await act(async () => host.querySelector<HTMLButtonElement>(".task-detail-meta button")!.click());
+    await vi.waitFor(() => expect(host.querySelector(".sheet-mobile-more-btn")).not.toBeNull());
+    await act(async () => host.querySelector<HTMLButtonElement>(".sheet-mobile-more-btn")!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('.sheet-mobile-more-popover [role="menuitem"]')!.click());
     await vi.waitFor(() => expect(document.querySelector(".share-form")).not.toBeNull());
     await act(async () => {
       document.querySelector<HTMLFormElement>(".share-form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
     await vi.waitFor(() => expect(document.querySelector("[data-share-secret]")?.textContent).toContain(fakeShareToken));
 
-    // Rotate 375 -> 844 (crosses 640/641px): dialog + one-time URL must stay mounted.
-    await act(async () => setViewportWidth(844));
+    // Rotate 375 -> 1024 (mobile paper -> desktop paper): dialog + one-time URL must stay mounted.
+    await act(async () => setViewportWidth(1024));
     expect(document.querySelector("[data-share-secret]")?.textContent).toContain(fakeShareToken);
     expect(host.querySelector(".task-detail-heading > .chips:first-child button")?.textContent).toContain("分享");
     expect(host.querySelector(".task-detail-meta button")).toBeNull();
 
-    // Rotate back 844 -> 375: still preserved, trigger moves back inline.
+    // Rotate back 1024 -> 375: still preserved, trigger moves back into mobile overflow menu.
     await act(async () => setViewportWidth(375));
     expect(document.querySelector("[data-share-secret]")?.textContent).toContain(fakeShareToken);
     expect(host.querySelector(".task-detail-heading > .chips:first-child")).toBeNull();
-    expect(host.querySelector(".task-detail-meta button")?.textContent).toContain("分享");
+    expect(host.querySelector(".sheet-mobile-more-btn")).not.toBeNull();
 
     // Switching task must NOT leak previous task's one-time share URL.
     await act(async () => {

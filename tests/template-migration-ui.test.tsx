@@ -34,6 +34,11 @@ function mount() {
 
 async function render(root: Root, element: ReactElement) {
   await act(async () => { root.render(element); });
+  const toggle = document.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]');
+  if (toggle) {
+    await act(async () => { toggle.click(); });
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-dossier-tab="props"]')?.click(); });
+  }
 }
 
 function button(label: string): HTMLButtonElement {

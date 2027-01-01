@@ -2,7 +2,6 @@ import { display, message, wrapMessage, type DisplayText } from "@/lib/messages"
 import { useLanguage, useTranslator } from "@/lib/language";
 import { notify, usePending } from "@/components/ui/feedback";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import type { FormEvent } from "react";
 import type { ConnectionDto } from "@shared/dto/connection";
 import type {
@@ -15,22 +14,18 @@ import type {
 } from "@shared/dto/collaboration";
 import type { StageRunDto, TaskStageDto } from "@shared/dto/workflow";
 import type { CommentKind } from "@shared/vocab";
-import { AttachmentTray } from "@/features/workspace-controls/attachment-tray";
-import { DailyControlBar } from "@/features/workspace-controls/daily-control-bar";
 import { useComposerDictation } from "@/features/voice/use-voice-dictation";
-import { QueueTray } from "@/features/workspace-controls/queue-tray";
 import { RewindDialog } from "@/features/workspace-controls/rewind-dialog";
-import { SlashMentionPopover } from "@/features/workspace-controls/slash-mention-popover";
 import { SubagentsStrip } from "@/features/workspace-controls/subagents-strip";
 import { useSlashMention } from "@/features/workspace-controls/use-slash-mention";
 import { useTaskRunControls } from "@/features/workspace-controls/use-task-run-controls";
 import type { OpenFileLinkHandler } from "@/features/workspace-tools/use-workspace-tools-controller";
 import { api } from "@/lib/api";
 import { MAX_ATTACHMENT_BYTES, errorText } from "@/lib/labels";
+import type { SheetLens } from "@/lib/sheet-lens";
 import type { LightboxOpenRequest } from "./attachment-media";
 import { buildAnnotationStatsByAttachment } from "./comment-attachments-view";
-import { ActivityCommentRow, ActivityOpenQueue } from "./activity-comment-row";
-import { CommentComposer } from "./comment-composer";
+import { ActivityCommentRow } from "./activity-comment-row";
 import type { ComposerTray, PendingUploadDraft } from "./comment-composer-extras";
 import { findCommentScrollport, type Rect } from "./comment-dock-geometry";
 import { useCommentScrollDock, type AvoidedState, type RevealTarget } from "./use-comment-scroll-dock";
@@ -48,8 +43,9 @@ import { createCommentDraftHandlers } from "./comment-draft-handlers";
 import { submitCommentDraft } from "./comment-submit";
 import { buildSheetFeed } from "./sheet/sheet-feed";
 import { formatProviderModelLabel, formatSheetAgentTitle } from "./sheet/sheet-format";
-import { SheetLocalRow, type RunDisplay, type SheetResolveRun } from "./sheet/sheet-chat-entry";
-import { renderChatBlocks, SheetRoutingControls, SheetStageFolds, SheetUnknownNotice } from "./sheet/sheet-timeline";
+import { SheetActivityComposer } from "./sheet/sheet-activity-composer";
+import { SheetActivityFeed } from "./sheet/sheet-activity-feed";
+import type { RunDisplay, SheetResolveRun } from "./sheet/sheet-chat-entry";
 import { useSheetReading } from "./sheet/use-sheet-reading";
 import type { SheetTimelineController } from "./sheet/sheet-types";
 
@@ -60,6 +56,7 @@ type CommentRun = Pick<StageRunDto, "id" | "taskStageId"> & {
   connectionId?: string | null;
   paseoWorkspaceId?: string | null;
   paseoAgentId?: string | null;
+  paseoEndpointGeneration?: number | null;
   capabilities?: Pick<NonNullable<StageRunDto["capabilities"]>, "interactiveChat">;
   paseoAgentTitle?: string | null; provider?: string | null;
   usage?: StageRunDto["usage"];
@@ -67,6 +64,9 @@ type CommentRun = Pick<StageRunDto, "id" | "taskStageId"> & {
 
 export function ActivityPanel({
   taskId,
+  lens = "hybrid",
+  selectedStageId = null,
+  onClearSelectedStage,
   comments,
   stages = [],
   archivedStages = [],
@@ -95,6 +95,9 @@ export function ActivityPanel({
   onExternalInsertConsumed,
 }: {
   taskId: string;
+  lens?: SheetLens;
+  selectedStageId?: string | null;
+  onClearSelectedStage?: () => void;
   comments: CommentDto[];
   stages?: CommentStage[];
   archivedStages?: Pick<TaskStageDto, "id" | "name">[];
@@ -472,6 +475,7 @@ export function ActivityPanel({
         setMentions([]);
         runControls.clearAttachments();
         autoDraft.current = null;
+        if (selectedStageId) onClearSelectedStage?.();
         if (outcome.kind === "accepted") {
           notify(message("sheetChatAccepted"));
           runControls.refresh();
@@ -518,8 +522,12 @@ export function ActivityPanel({
         onClear: clearComposer,
         onReveal: revealResult,
         onError: setError,
-        onUnconfirmed: unified?.recordUnknownSubmission,
+        onUnconfirmed: (submission) => {
+          unified?.recordUnknownSubmission?.(submission);
+          if (selectedStageId && stageChat) onClearSelectedStage?.();
+        },
         onPosted: (comment) => {
+          if (selectedStageId && stageChat) onClearSelectedStage?.();
           const receipts = comment?.notifications ?? [];
           notify(receipts.length ? wrapMessage("commentPostedWithNotification", notificationSummary(receipts)) : message("commentPosted"));
           onChanged();
@@ -531,36 +539,14 @@ export function ActivityPanel({
   function renderCommentCard(row: (typeof rows)[number], firstInGroup: boolean, lateTarget?: string | null) {
     return (
       <ActivityCommentRow
-        key={row.rowKey}
-        row={row}
-        firstInGroup={firstInGroup}
-        lateTarget={lateTarget}
-        taskId={taskId}
-        readOnly={readOnly}
-        stages={stages}
-        commentById={commentById}
-        attachmentsById={attachmentsById}
-        artifactsById={artifactsById}
-        acceptanceKeySet={acceptanceKeySet}
-        runIdSet={runIdSet}
-        annotationStatsByAttachment={annotationStatsByAttachment}
-        expanded={expanded.has(row.comment.id)}
-        followTarget={followTarget}
-        highlight={highlight}
-        unified={unified}
-        resolveRun={resolveRun}
-        onToggleExpand={(commentId, open) => setExpanded((current) => {
-          const next = new Set(current);
-          if (open) next.add(commentId); else next.delete(commentId);
-          return next;
-        })}
-        onFollow={startFollow}
-        onPatch={(commentId, payload) => { void patchComment(commentId, payload); }}
-        onJump={(parentId, itemId) => locateTarget(parentId, itemId)}
-        onSectionJump={locateSection}
-        onOpenLightbox={onOpenLightbox}
-        onOpenHtmlPreview={onOpenHtmlPreview}
-        onNavigateEntity={onNavigateEntity}
+        key={row.rowKey} row={row} firstInGroup={firstInGroup} lateTarget={lateTarget} taskId={taskId} readOnly={readOnly}
+        stages={stages} commentById={commentById} attachmentsById={attachmentsById} artifactsById={artifactsById}
+        acceptanceKeySet={acceptanceKeySet} runIdSet={runIdSet} annotationStatsByAttachment={annotationStatsByAttachment}
+        expanded={expanded.has(row.comment.id)} followTarget={followTarget} highlight={highlight} unified={unified} resolveRun={resolveRun}
+        onToggleExpand={(commentId, open) => setExpanded((cur) => { const next = new Set(cur); if (open) next.add(commentId); else next.delete(commentId); return next; })}
+        onFollow={startFollow} onPatch={(commentId, payload) => { void patchComment(commentId, payload); }}
+        onJump={(parentId, itemId) => locateTarget(parentId, itemId)} onSectionJump={locateSection}
+        onOpenLightbox={onOpenLightbox} onOpenHtmlPreview={onOpenHtmlPreview} onNavigateEntity={onNavigateEntity}
       />
     );
   }
@@ -580,7 +566,7 @@ export function ActivityPanel({
       usage: activeRun.usage ?? null,
     } : null,
     connections,
-    enabled: Boolean(unified && composerPortal && !readOnly),
+    enabled: Boolean(unified && composerPortal && !readOnly && activeRun?.paseoEndpointGeneration != null),
     timelineVersion: unified ? `${unified.activeItems.length}:${unified.streamStatus}` : "",
     onOpenWorkspace,
     onChanged,
@@ -605,7 +591,7 @@ export function ActivityPanel({
     }, []),
   });
   const reading = useSheetReading({
-    enabled: Boolean(unified), readOnly, attachments, artifacts, contentVersion: unified ? `${unified.activeItems.length}:${unified.activeItems.at(-1)?.entry.text.length ?? 0}:${rows.length}:${unified.folds.filter((f) => f.expanded).length}` : rows.length,
+    enabled: Boolean(unified), readOnly, attachments, artifacts, contentVersion: unified ? `${lens}:${selectedStageId ?? ""}:${unified.activeItems.length}:${unified.activeItems.at(-1)?.entry.text.length ?? 0}:${rows.length}:${unified.folds.filter((f) => f.expanded).length}` : `${lens}:${rows.length}`,
     onOpenLightbox, onOpenHtmlPreview, onNavigateEntity,
     onAppendQuote: (quoted) => { setBody((prev) => (prev.trim() ? `${prev.replace(/\s+$/, "")}\n\n${quoted}\n` : `${quoted}\n`)); setFocusTick((n) => n + 1); },
     onSendToSideChat,
@@ -638,159 +624,43 @@ export function ActivityPanel({
     event.preventDefault();
     if (runControls.hostFeatures?.uploadedImageAttachments === true) void runControls.uploadFiles(files);
   };
-  const composerNode = !readOnly ? (
-        <CommentComposer
-          formRef={composerFormRef}
-          compact={composerPortal}
-          docked={docked}
-          dragging={composerDragging}
-          pending={op.pending}
-          body={body}
-          mentions={mentions}
-          intent={intent}
-          followTarget={followTarget}
-          followRefLabel={followRefLabel}
-          eligible={chatOnly || doubleWrite ? [] : eligible}
-          focusTick={focusTick}
-          placeholder={unified ? (chatOnly ? t("sheetChatPlaceholder") : t("sheetCommentPlaceholder")) : undefined}
-          submitLabel={unified && chatOnly ? t("sheetSendChat") : undefined}
-          submitDisabled={unknownLocked}
-          hideIntent={chatOnly}
-          hideTools={chatOnly}
-          routingSlot={unified ? (
-            <SheetRoutingControls
-              controller={unified}
-              recordCrossStage={recordCrossStage}
-              commentOnly={commentOnly}
-              followActive={followActive}
-              onRecordCrossStageChange={handleRecordCrossStageChange}
-              onCommentOnlyChange={setCommentOnly}
-            />
-          ) : undefined}
-          noticeSlot={unified ? <SheetUnknownNotice controller={unified} /> : undefined}
-          topSlot={chatOnly && runControls.active ? (
-            <>
-              <QueueTray
-                items={runControls.queueItems}
-                onPromote={(mid) => void runControls.promote(mid)}
-                onWithdraw={(mid) => void runControls.withdraw(mid)}
-              />
-              <AttachmentTray
-                items={runControls.attachments}
-                uploadingCount={runControls.uploadingCount}
-                onRemove={runControls.removeAttachment}
-              />
-              {slashMention.trigger ? (
-                <SlashMentionPopover
-                  trigger={slashMention.trigger}
-                  items={slashMention.items}
-                  selectedIndex={slashMention.selectedIndex}
-                  loading={slashMention.trigger.kind === "mention" && slashMention.mentionLoading}
-                  onSelect={slashMention.applyItem}
-                  onClose={slashMention.closeTrigger}
-                />
-              ) : null}
-            </>
-          ) : undefined}
-          textareaRef={taskTextareaRef}
-          onCaretChange={slashMention.onTextCaretChange}
-          onExtraKeyDown={slashMention.handleKeyDown}
-          mobileSheet={composerPortal ? { activeChat: Boolean(unified && chatOnly), running: Boolean(chatOnly && runControls.active && runControls.isRunning), stopping: runControls.stopping, onStop: chatOnly && runControls.active && runControls.isRunning ? () => void runControls.stop() : undefined, hasAttachments: Boolean(chatOnly && runControls.active && (runControls.attachments.length > 0 || runControls.uploadingCount > 0)), hasQueueItems: Boolean(chatOnly && runControls.active && runControls.queueItems.length > 0), hasUnknownItems: unknownLocked, hasError: Boolean(error), hasPopoverOpen: Boolean(chatOnly && runControls.active && (slashMention.trigger || dictation.isOverlayOpen)), onCollapseExtra: () => { slashMention.closeTrigger(); dictation.cancel(); } } : undefined}
-          controlBarSlot={chatOnly && runControls.active && composerPortal ? (
-            <DailyControlBar
-              connectionId={runControls.connectionId}
-              running={runControls.isRunning}
-              disabled={op.pending}
-              submitDisabled={unknownLocked}
-              readOnlyConfig
-              uploadSupported={runControls.hostFeatures?.uploadedImageAttachments === true}
-              attachmentCount={runControls.attachments.length}
-              onPickFiles={(files) => void runControls.uploadFiles(files)}
-              modelConfig={runControls.modelConfig}
-              usage={runControls.usage}
-              turnBehavior={runControls.turnBehavior}
-              onTurnBehaviorChange={runControls.setTurnBehavior}
-              onStop={() => void runControls.stop()}
-              stopping={runControls.stopping}
-              dictation={dictation}
-            />
-          ) : undefined}
-          pendingUploads={pendingUploads}
-          selectedAttachmentIds={selectedAttachmentIds}
-          selectedArtifactIds={selectedArtifactIds}
-          selectedRefs={selectedRefs}
-          tray={tray}
-          attachments={attachments}
-          artifacts={artifacts}
-          acceptanceItems={acceptanceItems}
-          stages={stages}
-          archivedStages={archivedStages}
-          runs={runs}
-          attachmentsById={attachmentsById}
-          artifactsById={artifactsById}
-          onSubmit={send}
-          onDragOver={handleDragOver}
-          onDragLeave={handleDragLeave}
-          onDrop={handleChatOrCommentDrop}
-          onPaste={handleChatOrCommentPaste}
-          onBodyChange={(nextBody, nextMentions) => { setBody(nextBody); setMentions(nextMentions); }}
-          onIntentChange={setIntent}
-          onJumpToFollow={() => {
-            if (!followTarget) return;
-            setTray(null);
-            locateTarget(followTarget.commentId, followTarget.itemId, true);
-          }}
-          onCancelFollow={cancelFollow}
-          onAddFiles={addPendingFiles}
-          onRemovePending={removePendingUpload}
-          onToggleAttachment={toggleExistingAttachment}
-          onToggleArtifact={toggleExistingArtifact}
-          onToggleRef={toggleEntityRef}
-          onSetTray={setTray}
-        />
-  ) : null;
   return (
     <fieldset ref={reading.rootRef} className="section activity-panel" disabled={op.pending} aria-busy={op.pending}
       data-read-only={readOnly ? "true" : undefined} data-docked={docked ? "true" : undefined}>
       {reading.findBar}
-      {runControls.active ? <SubagentsStrip subagents={runControls.subagents} onLoadTimeline={runControls.loadSubagentTimeline} /> : null}
-      {unified ? <SheetStageFolds controller={unified} resolveRun={resolveRun} activeRun={activeRun} activeStageKind={activeStageKind} entryActions={reading.entryActions} renderComment={(id, lateTarget) => {
-        const row = rows.find((entry) => entry.commentId === id);
-        return row ? renderCommentCard(row, true, lateTarget) : null;
-      }} /> : null}
-      <ActivityOpenQueue openEntries={openEntries} queueOpen={queueOpen} onOpenChange={setQueueOpen} onLocate={locateTarget} />
+      {runControls.active && lens !== "workflow" && !selectedStageId ? <SubagentsStrip subagents={runControls.subagents} onLoadTimeline={runControls.loadSubagentTimeline} /> : null}
       {error ? <p className="note bad">{display(error, language)}</p> : null}
-      <div ref={feed} className="activity" role="log" aria-live="polite" aria-relevant="additions">
-        {hiddenCount > 0 ? <button type="button" className="linkish inbox-earlier" onClick={loadEarlier}>{t("inboxLoadEarlier", hiddenCount)}</button> : null}
-        {unified && sheetBlocks ? (
-          sheetBlocks.length === 0 ? <p className="tiny">{t("noEntriesHereYet")}</p> : (() => {
-            let lastAgentKey: string | null = null;
-            return sheetBlocks.map((block) => {
-              if (block.kind === "processGroup" || block.kind === "chat") {
-                const rendered = renderChatBlocks([block], resolveRun, lastAgentKey, entryActions);
-                lastAgentKey = rendered.lastAgentKey;
-                return rendered.nodes[0];
-              }
-              lastAgentKey = null;
-              if (block.kind === "pairedComment") return renderCommentCard(block.row, true, block.item.role === "late" ? block.item.targetRunId : null);
-              if (block.kind === "local") return <SheetLocalRow key={block.key} item={block.item} reconciling={unified.reconciling} onReconcile={unified.reconcile} />;
-              return <section key={block.key} className="activity-group" data-actor-kind={block.actorType}>{block.rows.map((row, index) => renderCommentCard(row, index === 0))}</section>;
-            });
-          })()
-        ) : groups.length === 0 ? <p className="tiny">{t("noEntriesHereYet")}</p> : groups.map((group) => (
-          <section key={group.key} className="activity-group" data-actor-kind={group.actorType}>{group.rows.map((row, index) => renderCommentCard(row, index === 0))}</section>
-        ))}
-      </div>
-      {composerPortal ? (composerNode && composerContainer ? createPortal(<fieldset className="sheet-composer-fieldset" disabled={op.pending} aria-busy={op.pending}>{composerNode}</fieldset>, composerContainer) : null) : composerNode}
+      <SheetActivityFeed
+        lens={lens} selectedStageId={selectedStageId} stages={stages} unified={unified} sheetBlocks={sheetBlocks}
+        groups={groups} rows={rows} openEntries={openEntries} queueOpen={queueOpen} hiddenCount={hiddenCount}
+        activeRun={activeRun} activeStageKind={activeStageKind} entryActions={entryActions} readingEntryActions={reading.entryActions}
+        feedRef={feed} resolveRun={resolveRun} renderCommentCard={renderCommentCard} onOpenQueueChange={setQueueOpen}
+        onLocateTarget={locateTarget} onLoadEarlier={loadEarlier} onClearSelectedStage={onClearSelectedStage}
+      />
+      <SheetActivityComposer
+        readOnly={readOnly} composerPortal={composerPortal} composerContainer={composerContainer}
+        composerFormRef={composerFormRef} textareaRef={taskTextareaRef} docked={docked} dragging={composerDragging}
+        pending={op.pending} body={body} mentions={mentions} intent={intent} followTarget={followTarget}
+        followRefLabel={followRefLabel} eligible={eligible} focusTick={focusTick} unified={unified}
+        chatOnly={chatOnly} doubleWrite={doubleWrite} unknownLocked={unknownLocked}
+        recordCrossStage={recordCrossStage} commentOnly={commentOnly} followActive={followActive} error={error}
+        runControls={runControls} slashMention={slashMention} dictation={dictation} pendingUploads={pendingUploads}
+        selectedAttachmentIds={selectedAttachmentIds} selectedArtifactIds={selectedArtifactIds} selectedRefs={selectedRefs}
+        tray={tray} attachments={attachments} artifacts={artifacts} acceptanceItems={acceptanceItems}
+        stages={stages} archivedStages={archivedStages} runs={runs} attachmentsById={attachmentsById} artifactsById={artifactsById}
+        onRecordCrossStageChange={handleRecordCrossStageChange} onCommentOnlyChange={setCommentOnly} onSubmit={send}
+        onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleChatOrCommentDrop} onPaste={handleChatOrCommentPaste}
+        onBodyChange={(nextBody, nextMentions) => { setBody(nextBody); setMentions(nextMentions); }} onIntentChange={setIntent}
+        onJumpToFollow={() => { if (!followTarget) return; setTray(null); locateTarget(followTarget.commentId, followTarget.itemId, true); }}
+        onCancelFollow={cancelFollow} onAddFiles={addPendingFiles} onRemovePending={removePendingUpload}
+        onToggleAttachment={toggleExistingAttachment} onToggleArtifact={toggleExistingArtifact} onToggleRef={toggleEntityRef} onSetTray={setTray}
+      />
       <CommentSelectionBar enabled={!readOnly && !op.pending} resetKey={taskId}
         onFollow={(commentId, kind, quote, sourceRect) => startFollow(commentId, null, kind, quote, sourceRect)} />
       {reading.overlays}
       <RewindDialog
-        open={runControls.rewindTarget !== null}
-        modes={runControls.rewindModes}
-        busy={runControls.rewinding}
-        onOpenChange={(open) => { if (!open) runControls.setRewindTarget(null); }}
-        onConfirm={runControls.confirmRewind}
+        open={runControls.rewindTarget !== null} modes={runControls.rewindModes} busy={runControls.rewinding}
+        onOpenChange={(open) => { if (!open) runControls.setRewindTarget(null); }} onConfirm={runControls.confirmRewind}
       />
     </fieldset>
   );

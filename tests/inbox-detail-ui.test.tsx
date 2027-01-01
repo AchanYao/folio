@@ -204,12 +204,14 @@ it("opens the inbox detail beside the list and keeps one panel while switching",
   expect(document.querySelector(".inbox-context")?.textContent).toContain("等你验收");
   expect(document.querySelector(".inbox-context")?.textContent).toContain("为什么在等你");
   expect(document.querySelector(".inbox-context .inbox-next")?.textContent).toContain("下一步");
+  await act(async () => { document.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')?.click(); });
   expect(document.querySelector(".inbox-embed")?.textContent).toContain("甲的说明");
   expect(history.length).toBe(before + 1);
   expect(window.location.search).toBe("?inbox=a");
   await clickRow("b");
   expect(document.querySelector("[data-inbox-panel]")).toBe(panel);
   expect(document.querySelector(".inbox-embed")?.getAttribute("data-task-id")).toBe("b");
+  await act(async () => { document.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')?.click(); });
   expect(document.querySelector(".inbox-embed")?.textContent).toContain("乙的说明");
   expect(document.querySelector(".inbox-embed")?.textContent).not.toContain("甲的说明");
   expect(history.length).toBe(before + 1);
@@ -227,11 +229,13 @@ it("shows cached detail immediately and ignores a slower earlier response", asyn
   detailBodies.set("c", detailBody("c", "任务丙", "内容丙"));
   await mount();
   await clickRow("a");
+  await act(async () => { document.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')?.click(); });
   expect(document.querySelector(".inbox-embed")?.textContent).toContain("缓存甲");
   detailHolds.set("a", []);
   detailBodies.set("a", detailBody("a", "任务甲", "刷新甲"));
   await clickRow("b");
   await clickRow("a");
+  await act(async () => { document.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')?.click(); });
   expect(document.querySelector(".inbox-embed")?.textContent).toContain("缓存甲");
   detailHolds.set("slow-a", []);
   const calls = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.map((call) => String(call[0]));
@@ -252,6 +256,7 @@ it("shows cached detail immediately and ignores a slower earlier response", asyn
   expect(document.querySelector(".inbox-embed")?.textContent).not.toContain("过期甲");
   releaseDetail("c", detailBody("c", "任务丙", "内容丙"));
   await act(async () => { await Promise.resolve(); });
+  await act(async () => { document.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')?.click(); });
   expect(document.querySelector(".inbox-embed")?.textContent).toContain("内容丙");
 });
 
@@ -416,6 +421,7 @@ it("marks a stayed item handled until you leave, and opens the next item only af
   expect(document.querySelector(".feedback")?.textContent).toContain("任务乙");
   releaseDetail("c", detailBody("c", "任务丙", "丙的说明"));
   await act(async () => { await Promise.resolve(); });
+  await act(async () => { document.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')?.click(); });
   expect(document.querySelector(".inbox-embed")?.textContent).toContain("丙的说明");
   expect(document.querySelector(".inbox-decision-dock .workflow-controls")?.hasAttribute("disabled")).toBe(true);
   await act(async () => { await vi.advanceTimersByTimeAsync(AUTO_NEXT_ACTION_GUARD_MS); });

@@ -101,6 +101,7 @@ export function buildSideChatTargetGroups({
   const sameWorkspaceKeys = new Set<string>();
 
   for (const conn of connections) {
+    if (!Array.isArray(conn.agents)) continue;
     for (const agent of conn.agents) {
       if (!isEligibleFreeSideChatAgent(conn, agent, mainContext)) continue;
       const key = `free:${conn.id}:${agent.id}`;

@@ -610,7 +610,10 @@ it("renders active review brief in wide layout, validates missing decisions, sub
   expect(document.querySelector<HTMLSelectElement>(".rb-rev-select")?.value).toBe("1");
   expect(document.body.textContent).toContain("正在查看历史修订 v1");
 
-  // Historical / informational brief collapsed by default, lazy-loads detail when expanded
+  // Historical / informational brief collapsed by default in Task Dossier overview, lazy-loads detail when expanded
+  await act(async () => {
+    document.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')?.click();
+  });
   const historyDetails = document.querySelector<HTMLDetailsElement>(".rb-history details.ui-disclosure")!;
   const historySummary = historyDetails.querySelector<HTMLElement>(".ui-disclosure-summary")!;
   expect(historyDetails.open).toBe(false);
@@ -1221,7 +1224,10 @@ it("B2-r2: ReviewBriefHistory avoids in-flight/error GET storms, disables revisi
     );
   });
 
-  // 1. Expand history item -> exactly 1 GET
+  // 1. Expand history item in Task Dossier overview -> exactly 1 GET
+  await act(async () => {
+    document.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')?.click();
+  });
   const historyDetails = document.querySelector<HTMLDetailsElement>(".rb-history details.ui-disclosure")!;
   const historySummary = historyDetails.querySelector<HTMLElement>(".ui-disclosure-summary")!;
   await act(async () => {

@@ -6,6 +6,7 @@ import type { AttachmentDto, CommentDto } from "../shared/dto/collaboration.js";
 import type { StageRunDto, TaskStageDto } from "../shared/dto/workflow.js";
 import { api } from "../client/src/lib/api.js";
 import { LANGUAGE_STORAGE_KEY, LanguageProvider } from "../client/src/lib/language.js";
+import { SHEET_LENS_STORAGE_KEY } from "../client/src/lib/sheet-lens.js";
 import { TaskDetail } from "../client/src/views/detail.js";
 import { AttachmentLightbox, type LightboxOpenRequest } from "../client/src/views/detail/attachment-lightbox.js";
 import type { DetailPayload } from "../client/src/views/detail/types.js";
@@ -542,6 +543,7 @@ describe("AttachmentLightbox v2 browse-default, collapsible sidebar, gallery nav
   it("collects comment-scoped and files-scoped galleries in TaskDetail", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     localStorage.setItem(LANGUAGE_STORAGE_KEY, "zh-CN");
+    localStorage.setItem(SHEET_LENS_STORAGE_KEY, "hybrid");
     stubImageUrls();
     vi.stubGlobal("fetch", vi.fn<typeof globalThis.fetch>().mockImplementation(async () => (
       new Response(new Blob(["png"], { type: "image/png" }), { status: 200 })
@@ -648,9 +650,10 @@ describe("AttachmentLightbox v2 browse-default, collapsible sidebar, gallery nav
     expect(document.querySelector(".lightbox-nav-count")?.textContent).toBe("1 / 2");
     expect(document.querySelector(".lightbox-sidebar")).toBeNull();
 
-    // Close and switch to Files tab -> gallery contains all 3 images.
+    // Close and open Task Dossier Files tab -> gallery contains all 3 images.
     await click(document.querySelector<HTMLButtonElement>('button[aria-label="关闭"]'));
-    const filesTab = [...host.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent?.includes("附件与产物"))!;
+    await click(host.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]'));
+    const filesTab = host.querySelector<HTMLButtonElement>('[data-dossier-tab="files"]')!;
     await click(filesTab);
     await flush();
     const filePreviewBtn = [...host.querySelectorAll('[data-attachment-id="att_2"] button')].find((btn) => btn.textContent?.includes("预览"))!;
