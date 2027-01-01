@@ -11,10 +11,14 @@
   .manage-utility-actions .ui-button { width: 44px; height: 44px; min-height: 44px; }
   .cmd-modal { top: calc(var(--nav-h) + 12px); width: calc(100vw - 16px); max-height: calc(100dvh - var(--nav-h) - 24px); }
   .cmd-route { min-height: 44px; }
-  .cmd-head input.search { min-height: 44px; padding-right: 86px; }
-  .cmd-head .search-clear { right: 46px; width: 44px; height: 44px; }
-  .cmd-head .search-kbd { right: 50px; }
-  .cmd-close { right: 0; width: 44px; height: 44px; }
+  .cmd-head { padding: 4px 4px 4px 10px; }
+  .cmd-head .search-field { gap: 4px; }
+  .cmd-head .search-field input.search { min-height: 44px; padding: 0; }
+  .cmd-head-actions { gap: 2px; }
+  .cmd-head .search-clear { min-width: 44px; min-height: 44px; height: 44px; padding: 0 4px; }
+  .cmd-head .search-kbd,
+  .cmd-head .search-kbd + .cmd-head-sep { display: none; }
+  .cmd-close { min-width: 44px; min-height: 44px; height: 44px; padding: 0 4px; }
   .deck-root .seg button { min-height: 44px; }
   .anchor-chip { min-height: 44px; height: auto; padding: 0 10px; }
   .entry-row input { min-height: 44px; }

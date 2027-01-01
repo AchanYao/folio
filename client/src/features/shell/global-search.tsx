@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Dispatch, KeyboardEvent as ReactKeyboardEvent, RefObject, SetStateAction } from "react";
-import { Search, X } from "lucide-react";
+import { Search } from "lucide-react";
 import type { TaskDto, TaskListResponseDto } from "@shared/dto/task";
 import { ApiError, api } from "@/lib/api";
 import { errorText } from "@/lib/labels";
@@ -371,7 +371,7 @@ export function GlobalSearch({
 
   return (
     <div className="cmd-layer">
-      <div className="overlay-backdrop" onClick={search.closeSearch} />
+      <div className="overlay-backdrop" aria-hidden="true" onClick={search.closeSearch} />
       <div ref={modalRef} className="cmd-modal" role="dialog" aria-modal="true" aria-label={t("searchModal")}>
         <div className="cmd-head search-wrap">
           <div className="search-field">
@@ -394,14 +394,28 @@ export function GlobalSearch({
               onCompositionEnd={() => { requestAnimationFrame(() => { search.composing.current = false; }); }}
               onKeyDown={handleInputKeyDown}
             />
-            {search.query ? (
-              <button type="button" className="search-clear" aria-label={t("clearSearch")} onClick={() => { search.clearQuery(); search.searchRef.current?.focus(); }}>
-                <X size={14} aria-hidden="true" />
+            <div className="cmd-head-actions">
+              {search.query ? (
+                <button
+                  type="button"
+                  className="search-clear"
+                  aria-label={t("clearSearch")}
+                  onClick={() => { search.clearQuery(); search.searchRef.current?.focus(); }}
+                >
+                  <span className="search-clear-label">{t("clearSearchShort")}</span>
+                </button>
+              ) : singleKeyEnabled ? <kbd className="search-kbd" aria-hidden="true">/</kbd> : null}
+              {search.query || singleKeyEnabled ? <span className="cmd-head-sep" aria-hidden="true" /> : null}
+              <button
+                type="button"
+                className="cmd-close"
+                aria-label={t("closeSearch")}
+                title={t("closeSearch")}
+                onClick={search.closeSearch}
+              >
+                <kbd className="cmd-close-kbd" aria-hidden="true">Esc</kbd>
               </button>
-            ) : singleKeyEnabled ? <kbd className="search-kbd">/</kbd> : null}
-            <button type="button" className="cmd-close" aria-label={t("closeSearch")} onClick={search.closeSearch}>
-              <X size={14} aria-hidden="true" />
-            </button>
+            </div>
           </div>
         </div>
         {search.searchPanel ? (

@@ -823,6 +823,10 @@
     "清除搜索",
     "Clear search"
   ],
+  "clearSearchShort": [
+    "清空",
+    "Clear"
+  ],
   "closeBlockedDependents": [
     "关闭不会自动解锁以下任务。请人工调整依赖，或一并关闭这些任务。",
     "Closing will not unblock these tasks. Change their dependencies manually or close them too."

@@ -74,6 +74,7 @@ export const commonMessages = messageCatalog({
   searchTasks: ["搜索任务、ID、说明、项目", "Search tasks, IDs, descriptions, or projects"],
   searchPlaceholder: ["搜索任务、ID、项目", "Search tasks, ID, projects"],
   clearSearch: ["清除搜索", "Clear search"],
+  clearSearchShort: ["清空", "Clear"],
   matches: ["{0} 条匹配", "{0} matches", "{0} match"],
   searching: ["正在搜索", "Searching"],
   searchFailed: ["搜索失败", "Search failed"],
