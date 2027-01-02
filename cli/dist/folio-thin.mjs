@@ -325,6 +325,7 @@ var HELP$1 = `用法:
 
 说明:
   无守护进程的单次 HTTP MCP 调用入口，直连 POST <baseUrl>/api/agent/v1/mcp。
+  list 默认显示文字；--json 只输出 {"tools":[...]} JSON 对象，不含 RPC 外层。
   info 默认显示文字；--json 只输出所选工具的 JSON 对象，不含列表或 RPC 外层。
   call 省略 <jsonArgs> 时：非 TTY 从 stdin 读取 UTF-8 JSON 对象；TTY 默认 {}。
   call 每次现场读取 FOLIO_TASK_ID / FOLIO_STAGE_RUN_ID 并按非空值附带 x-folio-task-id / x-folio-stage-run-id 请求头；不会修改 args.taskId。
@@ -435,6 +436,9 @@ async function readCallArgs(inline, stdin) {
 	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("工具参数必须是 JSON 对象。");
 	return parsed;
 }
+function isValidListedTool(item) {
+	return Boolean(item) && typeof item === "object" && !Array.isArray(item) && typeof item.name === "string" && item.name.trim().length > 0;
+}
 async function listTools(deps, config, asJson) {
 	const response = await rpcPost(deps, config, {
 		jsonrpc: "2.0",
@@ -446,15 +450,14 @@ async function listTools(deps, config, asJson) {
 		deps.stderr.write(`${response.error}\n`);
 		return 1;
 	}
-	if (asJson) {
-		const out = response.raw.endsWith("\n") ? response.raw : `${response.raw}\n`;
-		await writeOut(deps.stdout, out);
-		return 0;
-	}
 	const tools = response.body.result?.tools;
-	if (!Array.isArray(tools)) {
+	if (response.body.result?.isError || !Array.isArray(tools) || !tools.every(isValidListedTool)) {
 		deps.stderr.write("工具列表响应格式不合法。\n");
 		return 1;
+	}
+	if (asJson) {
+		await writeOut(deps.stdout, `${JSON.stringify({ tools })}\n`);
+		return 0;
 	}
 	const lines = tools.map((tool) => {
 		const desc = typeof tool.description === "string" ? tool.description.split(/\r?\n/, 1)[0]?.trim() ?? "" : "";

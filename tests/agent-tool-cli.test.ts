@@ -74,7 +74,16 @@ describe("folio tool CLI", () => {
 
     const listJson = makeDeps({ env: { FOLIO_BASE_URL: "http://folio.test", FOLIO_TOKEN: token }, fetchImpl });
     expect(await runToolCli(["list", "--json"], listJson.deps)).toBe(0);
-    expect(JSON.parse(listJson.out())).toMatchObject({ result: { tools: [{ name: "add_comment" }] } });
+    const expectedTool = {
+      name: "add_comment",
+      description: "Append a comment.\nSecond line.",
+      inputSchema: { type: "object", properties: { body: { type: "string" } } },
+    };
+    const parsedListJson = JSON.parse(listJson.out()) as Record<string, unknown>;
+    expect(parsedListJson).toEqual({ tools: [expectedTool] });
+    expect(parsedListJson).not.toHaveProperty("jsonrpc");
+    expect(parsedListJson).not.toHaveProperty("result");
+    expect(listJson.out()).toBe(`${JSON.stringify({ tools: [expectedTool] })}\n`);
 
     const infoOk = makeDeps({ env: { FOLIO_BASE_URL: "http://folio.test", FOLIO_TOKEN: token }, fetchImpl });
     expect(await runToolCli(["info", "add_comment"], infoOk.deps)).toBe(0);
@@ -91,7 +100,18 @@ describe("folio tool CLI", () => {
       env: { DESK_URL: "http://folio.test/subpath/", DESK_TOKEN: legacyToken },
       fetchImpl: async (url, init) => {
         calls.push({ url, init });
-        return Response.json({ jsonrpc: "2.0", id: 1, result: { tools: [{ name: "echo", description: legacyToken }] } });
+        return Response.json({
+          jsonrpc: "2.0",
+          id: 1,
+          result: {
+            tools: [{
+              name: "echo",
+              description: legacyToken,
+              inputSchema: { type: "object", properties: {} },
+              _meta: { fixture: legacyToken },
+            }],
+          },
+        });
       },
     });
     expect(await runToolCli(["list", "--json"], legacyJson.deps)).toBe(0);
@@ -99,7 +119,68 @@ describe("folio tool CLI", () => {
     expect(legacyJson.err()).toContain("deprecated");
     expect(legacyJson.out()).not.toContain(legacyToken);
     expect(legacyJson.out()).toContain("***");
-    expect(JSON.parse(legacyJson.out())).toMatchObject({ result: { tools: [{ name: "echo" }] } });
+    const legacyParsed = JSON.parse(legacyJson.out()) as Record<string, unknown>;
+    expect(legacyParsed).toEqual({
+      tools: [{
+        name: "echo",
+        description: "***",
+        inputSchema: { type: "object", properties: {} },
+        _meta: { fixture: "***" },
+      }],
+    });
+    expect(legacyParsed).not.toHaveProperty("jsonrpc");
+    expect(legacyParsed).not.toHaveProperty("result");
+    expect(legacyJson.out()).toBe(`${JSON.stringify(legacyParsed)}\n`);
+  });
+
+  it("allows empty tool list JSON and fails closed with empty stdout on invalid list responses or errors", async () => {
+    const token = fakeSecret("desk_", "toolListFailureSecret");
+    const env = { FOLIO_BASE_URL: "http://folio.test", FOLIO_TOKEN: token };
+
+    const helpOut = makeDeps({ env, fetchImpl: async () => { throw new Error("Unexpected request"); } });
+    expect(await runToolCli(["--help"], helpOut.deps)).toBe(0);
+    expect(helpOut.out()).toContain('list 默认显示文字；--json 只输出 {"tools":[...]} JSON 对象，不含 RPC 外层。');
+
+    const emptyList = makeDeps({
+      env,
+      fetchImpl: async () => Response.json({ jsonrpc: "2.0", id: 1, result: { tools: [] } }),
+    });
+    expect(await runToolCli(["list", "--json"], emptyList.deps)).toBe(0);
+    expect(emptyList.out()).toBe('{"tools":[]}\n');
+
+    const badArg = makeDeps({ env, fetchImpl: async () => { throw new Error("Unexpected request"); } });
+    expect(await runToolCli(["list", "extra", "--json"], badArg.deps)).toBe(1);
+    expect(badArg.out()).toBe("");
+    expect(badArg.err()).toContain("list [--json]");
+
+    const cases = [
+      { response: () => Response.json({ result: { tools: {} } }), message: "工具列表响应格式不合法" },
+      { response: () => Response.json({ result: { isError: true, tools: [{ name: "add_comment" }] } }), message: "工具列表响应格式不合法" },
+      { response: () => Response.json({ result: { tools: [null] } }), message: "工具列表响应格式不合法" },
+      { response: () => Response.json({ result: { tools: [[]] } }), message: "工具列表响应格式不合法" },
+      { response: () => Response.json({ result: { tools: [{}] } }), message: "工具列表响应格式不合法" },
+      { response: () => Response.json({ result: { tools: [{ name: 123 }] } }), message: "工具列表响应格式不合法" },
+      { response: () => Response.json({ result: { tools: [{ name: "" }] } }), message: "工具列表响应格式不合法" },
+      { response: () => Response.json({ result: { tools: [{ name: "   " }] } }), message: "工具列表响应格式不合法" },
+      { response: () => new Response("not JSON"), message: "不是合法 JSON" },
+      { response: () => Response.json({ error: { code: -32603, message: `upstream ${token}` } }), message: "upstream ***" },
+      { response: () => new Response(`forbidden ${token}`, { status: 403 }), message: "403" },
+    ];
+    for (const { response, message } of cases) {
+      const actual = makeDeps({ env, fetchImpl: async () => response() });
+      expect(await runToolCli(["list", "--json"], actual.deps)).toBe(1);
+      expect(actual.out()).toBe("");
+      expect(actual.err()).toContain(message);
+      expect(actual.err()).not.toContain(token);
+    }
+
+    const textError = makeDeps({
+      env,
+      fetchImpl: async () => Response.json({ result: { isError: true, tools: [{ name: "add_comment" }] } }),
+    });
+    expect(await runToolCli(["list"], textError.deps)).toBe(1);
+    expect(textError.out()).toBe("");
+    expect(textError.err()).toContain("工具列表响应格式不合法");
   });
 
   it("prints only the selected complete tool with --json, preserving default text and redacting secrets", async () => {

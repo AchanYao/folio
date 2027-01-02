@@ -1096,13 +1096,17 @@ describe("Folio Skill contract", () => {
 
     const adminListCli = await runFolio(fixture, fixture.adminToken, ["tool", "list", "--json"]);
     expect(adminListCli.code, adminListCli.stderr).toBe(0);
-    const adminListBody = JSON.parse(adminListCli.stdout.toString("utf8")) as { result?: { tools?: Array<{ name?: string }> } };
-    const adminListNames = (adminListBody.result?.tools ?? []).flatMap((tool) => typeof tool.name === "string" ? [tool.name] : []);
+    const adminListBody = JSON.parse(adminListCli.stdout.toString("utf8")) as { tools?: Array<{ name?: string }> };
+    expect(adminListBody).not.toHaveProperty("jsonrpc");
+    expect(adminListBody).not.toHaveProperty("result");
+    const adminListNames = (adminListBody.tools ?? []).flatMap((tool) => typeof tool.name === "string" ? [tool.name] : []);
     expect(new Set(adminListNames)).toEqual(liveCatalogs.admin);
     const runListCli = await runFolio(fixture, fixture.runToken, ["tool", "list", "--json"]);
     expect(runListCli.code, runListCli.stderr).toBe(0);
-    const runListBody = JSON.parse(runListCli.stdout.toString("utf8")) as { result?: { tools?: Array<{ name?: string }> } };
-    const runListNames = (runListBody.result?.tools ?? []).flatMap((tool) => typeof tool.name === "string" ? [tool.name] : []);
+    const runListBody = JSON.parse(runListCli.stdout.toString("utf8")) as { tools?: Array<{ name?: string }> };
+    expect(runListBody).not.toHaveProperty("jsonrpc");
+    expect(runListBody).not.toHaveProperty("result");
+    const runListNames = (runListBody.tools ?? []).flatMap((tool) => typeof tool.name === "string" ? [tool.name] : []);
     expect(new Set(runListNames)).toEqual(liveCatalogs.runBase);
 
     const deliver = await runFolio(fixture, fixture.adminToken, ["tool", "call", "deliver_stage"], {

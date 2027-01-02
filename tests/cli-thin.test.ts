@@ -181,7 +181,12 @@ describe("thin CLI artifact and decoupling", () => {
     cpSync(thinBundlePath, installedEntry);
 
     const secret = runtimeSecret("desk_", "thinCliRedactionCheck");
-    const pingTool = { name: "ping", description: `Echo ${secret}`, inputSchema: { type: "object", properties: {} } };
+    const pingTool = {
+      name: "ping",
+      description: `Echo ${secret}`,
+      inputSchema: { type: "object", properties: {} },
+      _meta: { fixture: secret },
+    };
     let redirectTargetHit = 0;
 
     const redirectTarget = http.createServer((_req, res) => {
@@ -197,6 +202,18 @@ describe("thin CLI artifact and decoupling", () => {
       if (url.startsWith("/redirect/")) {
         res.writeHead(302, { Location: `http://127.0.0.1:${redirectPort}${url}` });
         res.end();
+        return;
+      }
+      if (url === "/bad-list/api/agent/v1/mcp" && req.method === "POST") {
+        req.resume();
+        req.on("end", () => {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            result: { isError: true, tools: [pingTool] },
+          }));
+        });
         return;
       }
       if (url === "/api/agent/v1/mcp" && req.method === "POST") {
@@ -276,14 +293,32 @@ describe("thin CLI artifact and decoupling", () => {
       expect(listRes.stdout).toContain("***");
 
       const full = ["--import", "tsx", path.join(root, "cli", "folio.ts")];
-      const [fullInfo, thinInfo, toolHelp] = await Promise.all([
+      const badListEnv = { ...baseEnv, FOLIO_BASE_URL: `http://127.0.0.1:${port}/bad-list` };
+      const [fullListJson, thinListJson, fullBadList, thinBadList, fullInfo, thinInfo, toolHelp] = await Promise.all([
+        runNode([...full, "tool", "list", "--json"], { env: baseEnv }),
+        runNode([installedEntry, "tool", "list", "--json"], { cwd: work, env: baseEnv }),
+        runNode([...full, "tool", "list", "--json"], { env: badListEnv }),
+        runNode([installedEntry, "tool", "list", "--json"], { cwd: work, env: badListEnv }),
         runNode([...full, "tool", "info", "ping", "--json"], { env: baseEnv }),
         runNode([installedEntry, "tool", "info", "ping", "--json"], { cwd: work, env: baseEnv }),
         runNode([installedEntry, "tool", "--help"], { cwd: work, env: baseEnv }),
       ]);
+      const redactedPing = { ...pingTool, description: "Echo ***", _meta: { fixture: "***" } };
+      expect(fullListJson.code, fullListJson.stderr).toBe(0);
+      expect(thinListJson).toEqual(fullListJson);
+      expect(thinListJson.stdout).not.toContain(secret);
+      expect(thinListJson.stdout).toBe(`${JSON.stringify({ tools: [redactedPing] })}\n`);
+      expect(JSON.parse(thinListJson.stdout)).not.toHaveProperty("jsonrpc");
+      expect(JSON.parse(thinListJson.stdout)).not.toHaveProperty("result");
+      expect(fullBadList.code).toBe(1);
+      expect(thinBadList).toEqual(fullBadList);
+      expect(thinBadList.stdout).toBe("");
+      expect(thinBadList.stderr).toContain("工具列表响应格式不合法");
+      expect(thinBadList.stderr).not.toContain(secret);
       expect(fullInfo.code, fullInfo.stderr).toBe(0);
       expect(thinInfo).toEqual(fullInfo);
-      expect(JSON.parse(thinInfo.stdout)).toEqual({ ...pingTool, description: "Echo ***" });
+      expect(JSON.parse(thinInfo.stdout)).toEqual(redactedPing);
+      expect(toolHelp.stdout).toContain('list 默认显示文字；--json 只输出 {"tools":[...]} JSON 对象，不含 RPC 外层。');
       expect(toolHelp.stdout).toContain("folio tool info <toolName> [--json]");
 
       const callRes = await runNode([installedEntry, "tool", "call", "ping", "{}"], {

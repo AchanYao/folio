@@ -112,7 +112,7 @@ folio tool call <toolName> [<jsonArgs>]
 printf '{"taskId":"tsk_...","body":"..."}' | folio tool call add_comment
 ```
 
-Run `folio tool info patch_task_workflow` for the live operation shapes and guards before constructing a workflow change. Without `--json`, `info` keeps the human-readable text. With `--json`, it returns one complete visible tool object (`name`, `description`, `inputSchema`, and any extra fields), without the RPC envelope returned by `list --json`. An unknown or unavailable tool or a failed request exits nonzero and reports the error on stderr with no result on stdout. The full and CLI-only installs use the same syntax and output.
+Run `folio tool info patch_task_workflow` for the live operation shapes and guards before constructing a workflow change. Without `--json`, `list` and `info` keep the human-readable text. With `--json`, `list` returns a compact `{"tools":[...]}` object (preserving each visible tool's complete fields) and `info` returns one complete visible tool object (`name`, `description`, `inputSchema`, and any extra fields); neither includes the JSON-RPC envelope. An unknown or unavailable tool, invalid response, invalid arguments, or failed request exits nonzero and reports a redacted error on stderr with no result on stdout. The full and CLI-only installs use the same syntax and output.
 
 In a POSIX shell, check the CLI exit status before passing the result to `jq`:
 
