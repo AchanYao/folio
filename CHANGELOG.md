@@ -1,5 +1,83 @@
 # Changelog
 
+## [0.1.2](https://github.com/AchanYao/folio/compare/v0.1.1...v0.1.2) (2027-01-02)
+
+
+### Features
+
+* add global default stage timeout fallback and auto timeout triage agent ([740394d](https://github.com/AchanYao/folio/commit/740394df1a6f101117d63261974b358d5135352e))
+* add pluggable Paseo and Webhook execution drivers ([745056a](https://github.com/AchanYao/folio/commit/745056a4c9d9d4dfcac9f66a4765808c4f9aa9c8))
+* **agent:** add unlink_tasks for single task links ([42b77f9](https://github.com/AchanYao/folio/commit/42b77f97e6531eb87c3fedd9f0f9ae8eca4d9f35))
+* **agent:** default stage taskId from paired context headers ([b4ceb6f](https://github.com/AchanYao/folio/commit/b4ceb6fab0c56d400df69f956dbc1185a9fc5108))
+* **appearance:** add Classic Indigo as 5th visual style ([c962b29](https://github.com/AchanYao/folio/commit/c962b29b8b1856cc4f78951f11970a35392897c7))
+* **appearance:** default to classic style and calibrate neutral charcoal dark tokens ([5b27718](https://github.com/AchanYao/folio/commit/5b27718bbe01a2197f9e3ac67e21337b49b93268))
+* **auth:** add fine-grained client token permissions and expiration ([e8a80b6](https://github.com/AchanYao/folio/commit/e8a80b66ec1b5054e3ec2fd1525b1192e7e16cdb))
+* build the Folio workbench and unify stage conversation with comments ([8b94dfe](https://github.com/AchanYao/folio/commit/8b94dfe23c56cb1b563c386802f07502b358b222))
+* **ci:** add public-repo hygiene guard and clean legacy test markers ([85de2a3](https://github.com/AchanYao/folio/commit/85de2a3f6b8c1e3d0215db072425246ed66ed671))
+* **cli:** add zero-dependency thin CLI bundle and FOLIO_CLI_ONLY=1 install mode ([941e508](https://github.com/AchanYao/folio/commit/941e508f842f49f942604e2602008c9a3fe62555))
+* **comments:** dock composer on follow-up and prevent quote overwrite or eviction ([ce1ae64](https://github.com/AchanYao/folio/commit/ce1ae642b3569509acb310e65b1ca84fccbdf265))
+* **dispatch:** machine-only deck chat, conversational systemPrompt injection, and atomic Stage 0 dispatch_from_session ([8c85467](https://github.com/AchanYao/folio/commit/8c85467fecae9001af5c775288ac4a8fb1ef169f))
+* **dispatch:** prefer triggering source host in auto-detect mode ([bd2533e](https://github.com/AchanYao/folio/commit/bd2533e6790b724c495242c322c8f62b57c68ebd))
+* **events:** upgrade GitHub webhook adapter, terminal identity release, and routing matchers ([15150cd](https://github.com/AchanYao/folio/commit/15150cdc5ff83028b43897456f46becb6d2a27be))
+* expose workflow patch shapes and JSON tool details ([c473dff](https://github.com/AchanYao/folio/commit/c473dffb1be893f7b7662058cc02f47003d4f0d0))
+* **factory-canvas:** add factory swimlanes, dual compare, safe batch, side chat, and watch pins ([1373532](https://github.com/AchanYao/folio/commit/1373532a11d8080a7eb7e7c8c45e88abc4732208))
+* **hosts:** persist host order and apply it to auto-detect dispatch ([43f551e](https://github.com/AchanYao/folio/commit/43f551e5f0e27412206c6e428ca43f7903d275b6))
+* **lightbox:** add gallery navigation, browse-default pan, zoom, and collapsible sidebar ([414e087](https://github.com/AchanYao/folio/commit/414e0878a6c43471564726f0fc967a7d2d6a41ee))
+* maintain the Folio operations skill ([6e64f64](https://github.com/AchanYao/folio/commit/6e64f647a1f2aabc67f90efdab1e6787999f56c6))
+* **mobile-sheet:** optimize narrow paper layout with single scroll and collapsible composer ([4c413d3](https://github.com/AchanYao/folio/commit/4c413d36f0b8cc95b11ccd78f29f83beae5e6a09))
+* **permissions:** add human-gated in-app Paseo tool permission proxy ([e34f6cb](https://github.com/AchanYao/folio/commit/e34f6cb482a5819bee267890801776e6b155162f))
+* **review-brief:** support approve with locatable annotations dual path ([c11872d](https://github.com/AchanYao/folio/commit/c11872d75e2be299729bd3369596b6cd50b3d4a3))
+* **review-brief:** support pinned attachments and inline sandboxed visual preview ([baf1478](https://github.com/AchanYao/folio/commit/baf1478811741f7c7b823ea80fca76821b710180))
+* **session-watches:** support verified session task subscriptions and queued event wakes ([18afa8c](https://github.com/AchanYao/folio/commit/18afa8c90fa85b9aaf24c86f54c9d3f03be7ef93))
+* **session-watches:** unify under api token permissions and handoff contract ([5a2a1ec](https://github.com/AchanYao/folio/commit/5a2a1ec57d97df30eedc5a8bb5e6a29011ac0a9b))
+* **sheet:** add rich renderers, sandboxed HTML frame, find bar, and turn actions ([2c715bb](https://github.com/AchanYao/folio/commit/2c715bb384f2ed1ae4e18d646c526a984efd5409))
+* support attaching existing Paseo sessions to target workflow stages ([6925c98](https://github.com/AchanYao/folio/commit/6925c98e111a77a788b28b871dca89086800a3a0))
+* **templates:** add reusable global prompt templates for agent stages ([9afb944](https://github.com/AchanYao/folio/commit/9afb944391dd7e3cbe467f990ab9d128558346c4))
+* **templates:** default reuseStageAgent to true for new workflow templates ([98a0cf9](https://github.com/AchanYao/folio/commit/98a0cf924ece493b76703dbf93eb4ec0879c46c4))
+* **ui:** add first-class free sessions deck band, quick-switch drawer, and dual-track Cmd+K search ([d8d24b5](https://github.com/AchanYao/folio/commit/d8d24b51d605e60378ec656873a9f513e54a4fc4))
+* **ui:** add site-wide 3-state sheet lens, unified paper shell, task dossier drawer, and Paseo tool folding ([df99b9d](https://github.com/AchanYao/folio/commit/df99b9d0b271c4372c13f94d83b3a094b7fbf304))
+* **ui:** converge mobile review chrome, board filters, and detail folds ([64af4ac](https://github.com/AchanYao/folio/commit/64af4ac378356f2cf73525cacf68495949561af7))
+* **ui:** move 3-state view lens switch from global horizon into task header ([bdcb106](https://github.com/AchanYao/folio/commit/bdcb106594ca5f04d05a3a8d4c6af169d730ee61))
+* **ui:** Paseo-first unified bottom composer with binary target capsule ([a17cfc4](https://github.com/AchanYao/folio/commit/a17cfc496d5f2cd0d17fd3dc1e9970cb75f74419))
+* unify shared resource pools and coarse host-weight admission ([41ef238](https://github.com/AchanYao/folio/commit/41ef2385f181bad05b073b2d0ff91a739f74901b))
+* **voice:** add click-to-dictate speech transcription and Paseo realtime voice link ([c8932a7](https://github.com/AchanYao/folio/commit/c8932a7e60fa05a7488a9f1ae0729c8eaf14e5c4))
+* **workbench:** add 5-slot frontend extensions, free-session crystallize, and self-bootstrap slip ([ca4e652](https://github.com/AchanYao/folio/commit/ca4e6526d0b62105e931cd7b0e8a05fcb0f4018a))
+* **workflow:** configure Fast for stage model candidates ([f5a054f](https://github.com/AchanYao/folio/commit/f5a054f78b1dc0196533ff6b95cc7142ef70e3a1))
+* **workflow:** preflight runtime environment across all pending agent stages ([2673df6](https://github.com/AchanYao/folio/commit/2673df64e982994cc83d1e3d45d60389f2b272bd))
+* **workflow:** preserve stage instructions across model switches ([08c8910](https://github.com/AchanYao/folio/commit/08c8910ea8e1fee8f77a20403f8a02a29f66833c))
+* **workspace-terminal:** add interactive multi-tab xterm.js terminal to workspace overlay ([6fea120](https://github.com/AchanYao/folio/commit/6fea120805f35884d5244ed47fcd194679da2dda))
+* **workspace-tools:** add on-demand full-width file tree, CodeMirror 6, and read-only git diff overlay ([8b8e57a](https://github.com/AchanYao/folio/commit/8b8e57ae9c72bbc7b7624eafd0507db74c5a7142))
+* **workspace:** multi-workspace/worktree controls & single-row daily control bar ([448015a](https://github.com/AchanYao/folio/commit/448015af3eace59905d309d7776b2b34c1f3dd71))
+
+
+### Bug Fixes
+
+* **agent:** read linked task comments on demand ([9b36a10](https://github.com/AchanYao/folio/commit/9b36a107ca106da8e4600cdb31b60b4e2c8edd48))
+* **archive:** allow settled same-host stage descendants during workspace archive ([74a7ddf](https://github.com/AchanYao/folio/commit/74a7ddf39d6681a4deff7919226a72bd38df9366))
+* bound workspace sync queries and maintain SQLite statistics ([ebf9ae3](https://github.com/AchanYao/folio/commit/ebf9ae3600b24fbabe2bd160cdccb3852a7106d5))
+* **ci:** pin LF line endings for thin CLI bundle on Windows ([a9a8283](https://github.com/AchanYao/folio/commit/a9a828380252e4ef9b295d4ae1ea2181e1d2201c))
+* **cli:** unwrap folio tool list --json output and validate responses ([6b8bd9a](https://github.com/AchanYao/folio/commit/6b8bd9a999a454f4abad65d41c77e14a7b97d05a))
+* **i18n:** close bilingual coverage gaps and expand static guards ([5269496](https://github.com/AchanYao/folio/commit/5269496a85f58069f1dee49d4a275a429b257262))
+* **inbox:** clear stale handled state when a task reenters on a new round ([2c28e62](https://github.com/AchanYao/folio/commit/2c28e625473f8674172e5af8eb7f961e988e734b))
+* report text lengths and document comment body limit ([7c5c5c3](https://github.com/AchanYao/folio/commit/7c5c5c3cfdfb4bc78d836da0ec83c3694790393e))
+* **search:** layer modal above backdrop and clarify clear/close controls ([ce3d656](https://github.com/AchanYao/folio/commit/ce3d656448a01dae0861ef9a5da954fbea2a685e))
+* **shell:** lock outer document scroll and dock entry bar in flex flow ([f9e89c7](https://github.com/AchanYao/folio/commit/f9e89c7cb9a9aeaa0b85d3f43a7c1363645a38d2))
+* **timeout:** retire auto triage, track active running clock, and add inline diagnostics ([dde3257](https://github.com/AchanYao/folio/commit/dde325738d4cdf2b9e6c644110d683479171d5e1))
+* **workflow:** enforce reject hard limit on regular admin send-backs ([69212f5](https://github.com/AchanYao/folio/commit/69212f5525077283cc1cda85a2bfb77fbeeda81d))
+* **workflow:** reconcile verified late stage usage ([63ffcc3](https://github.com/AchanYao/folio/commit/63ffcc3ade070606a88c8139a827967af25e4edb))
+* **workflow:** track Paseo waitingOn state and hold explicit concurrencyKey during awaiting_delivery ([397aa08](https://github.com/AchanYao/folio/commit/397aa08fea5d40f56ac3525ebb75164fde1588b1))
+
+
+### Performance Improvements
+
+* **store:** enforce WAL normal sync and diff-based stage_runs updates ([c22b6e9](https://github.com/AchanYao/folio/commit/c22b6e93b36a28e72575281ca30f1d9f41044672))
+* **store:** index external event startup lookups ([619397e](https://github.com/AchanYao/folio/commit/619397e690b8b449ccd96a815dc038ad69a3f01a))
+* **tasks,web:** add read indexes, slim list/connection payloads, and switch web to SSE tail refresh ([14ec309](https://github.com/AchanYao/folio/commit/14ec3091e772f3984fa8360198556366b11f55a6))
+* **webhooks,workspace:** add inbound phase metrics, defer zero-config env probes, and deblock workspace sync ([4e833b5](https://github.com/AchanYao/folio/commit/4e833b58e427b1f390f2319a286b80a97c562185))
+* **workflow:** accept child-task batches before remote startup ([7e4803d](https://github.com/AchanYao/folio/commit/7e4803d81684924b4e79e173e5cc5cab238b4168))
+* **workflow:** decouple dispatch_task remote launches and split starts to background ([9364aa0](https://github.com/AchanYao/folio/commit/9364aa0706aca4be7caff7c6513543cf122a74cf))
+* **workflow:** defer remote wakeups and split lightweight project catalog probe ([235d320](https://github.com/AchanYao/folio/commit/235d32041889783aa60a2fc4c3ce8ce4fef73dcf))
+
 ## [0.1.1](https://github.com/AchanYao/folio/compare/v0.1.0...v0.1.1) (2026-12-24)
 
 
