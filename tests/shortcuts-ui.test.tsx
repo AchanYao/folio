@@ -654,7 +654,7 @@ describe("site-wide shortcuts coordinator", () => {
     window.removeEventListener("keydown", bubbleSpy);
   });
 
-  it("[B1] closes open search dropdown on Esc before Layer 6/8 when focus is on .search-clear or .search-option", async () => {
+  it("closes open search dropdown on Esc before Layer 6/8 when focus is on .search-clear or .search-option", async () => {
     vi.useFakeTimers();
     const host = await mountApp({ path: "/?inbox=t1", language: "zh-CN", detailStatus: "awaiting_review" });
     await vi.waitFor(() => expect(document.querySelector(".inbox-detail .task-detail-heading")).not.toBeNull());
@@ -688,7 +688,7 @@ describe("site-wide shortcuts coordinator", () => {
     expect(document.querySelector(".inbox-detail")).not.toBeNull();
   });
 
-  it("[B2] guards detail tab switches, child links, and overview jumps without mutating filters on cancel", async () => {
+  it("guards detail tab switches, child links, and overview jumps without mutating filters on cancel", async () => {
     const host = await mountApp({ path: "/tasks/t1", language: "zh-CN", detailStatus: "in_progress" });
     await vi.waitFor(() => expect(document.querySelector('[data-dossier-toggle="true"]')).not.toBeNull());
 
@@ -733,7 +733,7 @@ describe("site-wide shortcuts coordinator", () => {
     }
   });
 
-  it("[B3] treats G -> ? as unmatched chord key, clears G on window blur/pointerdown, guards stacked modals and Dead keys", async () => {
+  it("treats G -> ? as unmatched chord key, clears G on window blur/pointerdown, guards stacked modals and Dead keys", async () => {
     await mountApp({ path: "/tasks" });
 
     // G -> ? must cancel G chord and NOT open ShortcutsDialog
@@ -779,7 +779,7 @@ describe("site-wide shortcuts coordinator", () => {
     extraModal.remove();
   });
 
-  it("[I4] keeps CommentSelectionBar dismissed when scrolling out and back, and beats search Esc", async () => {
+  it("keeps CommentSelectionBar dismissed when scrolling out and back, and beats search Esc", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const host = document.createElement("div");
     host.innerHTML = `<article class="activity-entry" data-comment-id="c1"><div class="activity-markdown">hello world</div></article><input class="search" />`;

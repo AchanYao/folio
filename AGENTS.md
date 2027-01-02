@@ -6,7 +6,7 @@ Repo constraints and pointers for **Folio（案牍）** (global rules: agent's g
 
 - **Node**: `24`, `>=22.14 <23` (`better-sqlite3` 13 needs Node-API 10), or `>=26`; not `23`/`25`.
 - **Imports**: `.js` extensions in `server/`, `shared/`, `cli/`, `tests/`; omit in `client/src/`.
-- **Checks**: `npx vitest run <file>`, `npm run check:arch`; finish non-trivial changes with `npm run check` (scripts in [package.json](package.json)).
+- **Checks**: `npx vitest run <file>`, `npm run check:hygiene`, `npm run check:arch`; finish non-trivial changes with `npm run check` (scripts in [package.json](package.json)). Optional local private rules live in ignored `.folio-hygiene.local.json`, `~/.folio/hygiene-private.json`, or `FOLIO_HYGIENE_LOCAL_RULES` (never commit private terms).
 
 ## Where to Edit
 

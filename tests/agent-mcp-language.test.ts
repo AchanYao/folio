@@ -321,7 +321,7 @@ describe("agent MCP English contract (§91)", () => {
     expect(unboundAgentPreview.blockingReasons[0]).not.toHaveProperty("messageByLanguage");
     expect(unboundAgentPreview.blockingReasons[0]?.message).not.toMatch(CJK);
 
-    // [B1] migrateTaskTemplate 409 errors return English on Agent REST & MCP (even with zh-CN header)
+    // migrateTaskTemplate 409 errors return English on Agent REST & MCP (even with zh-CN header)
     // and stay Chinese by default on the human endpoint.
     const humanMigrate409 = await human(desk, auth, "POST", `/api/tasks/${taskId}/template-migration`, { planToken: "wp1_dummy" });
     expect(humanMigrate409.status).toBe(409);

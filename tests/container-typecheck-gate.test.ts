@@ -130,8 +130,9 @@ describe("container typecheck gate", () => {
     expect(pkg.scripts["typecheck:build"]).toBe("tsc -p tsconfig.build.json --noEmit");
     expect(pkg.scripts.build).toBe("vite build");
     expect(pkg.scripts.typecheck).toBe("tsc --noEmit");
+    expect(pkg.scripts["check:hygiene"]).toBe("node scripts/check-hygiene.mjs");
     expect(pkg.scripts.check).toBe(
-      "npm run check:arch && npm run typecheck && npm run lint && npm run test && npm run build",
+      "npm run check:hygiene && npm run check:arch && npm run typecheck && npm run lint && npm run test && npm run build",
     );
   });
 

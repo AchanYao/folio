@@ -554,7 +554,7 @@ describe("WorkspaceSheetView unified Paseo tool folding", () => {
   });
 });
 
-describe("D-U1 site-wide lens, unified paper shell, D1=o1 gate strip, clickable rail, and D2=o1 dossier drawer", () => {
+describe("site-wide lens, unified paper shell, D1=o1 gate strip, clickable rail, and D2=o1 dossier drawer", () => {
   it("omits lens controls from horizon across views and renders one header lens switch per viewport (segmented on wide desktop/inbox, dropdown on narrow inbox/mobile)", async () => {
     const detail = makeDetail();
     vi.spyOn(api, "request").mockResolvedValue(detail as never);
@@ -826,7 +826,7 @@ describe("D-U1 site-wide lens, unified paper shell, D1=o1 gate strip, clickable 
     await act(async () => { setTextarea(rejectBox, "未提交的打回理由"); });
     await act(async () => { host.querySelector<HTMLButtonElement>('[data-gate-collapse="true"]')!.click(); });
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain("有尚未保存的内容");
-    // Cancel stays expanded with draft intact; confirming discard collapses AND clears reject draft ([I3]).
+    // Cancel stays expanded with draft intact; confirming discard collapses AND clears reject draft.
     const stayBtn = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent === "继续编辑")!;
     await act(async () => { stayBtn.click(); });
     expect(host.querySelector<HTMLTextAreaElement>(".reject-form textarea")?.value).toBe("未提交的打回理由");
@@ -848,7 +848,7 @@ describe("D-U1 site-wide lens, unified paper shell, D1=o1 gate strip, clickable 
     expect(host.querySelector(".decision-panel")).not.toBeNull();
     expect(host.querySelector<HTMLTextAreaElement>(".reject-form textarea")?.value).toBe("未提交的打回理由");
 
-    // Confirming discard on gate collapse clears rejectDraft truthfully ([I3]).
+    // Confirming discard on gate collapse clears rejectDraft truthfully.
     await act(async () => { host.querySelector<HTMLButtonElement>('[data-gate-collapse="true"]')!.click(); });
     const discardBtn = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent === "放弃并离开")!;
     await act(async () => { discardBtn.click(); });
@@ -927,7 +927,7 @@ describe("D-U1 site-wide lens, unified paper shell, D1=o1 gate strip, clickable 
     expect(host.querySelector(".dossier-pane")).toBeNull();
   });
 
-  it("[B1] preserves dirty ReviewBriefPanel draft/note across hybrid -> chat -> hybrid without unmounting, and [I3] clears reject draft on confirmed gate collapse", async () => {
+  it("preserves dirty ReviewBriefPanel draft/note across hybrid -> chat -> hybrid without unmounting, and clears reject draft on confirmed gate collapse", async () => {
     const activeBrief = {
       id: "rb_dirty",
       taskId: "tsk_lens",
@@ -1057,7 +1057,7 @@ describe("D-U1 site-wide lens, unified paper shell, D1=o1 gate strip, clickable 
     expect(host.querySelector<HTMLInputElement>(".rb-overall-note")?.value).toBe("未提交的简报意见");
   });
 
-  it("[B2] guards dirty Properties when clicking Send to Side Chat, and [I1] clears historical stage selection when leaving chat lens", async () => {
+  it("guards dirty Properties when clicking Send to Side Chat, and clears historical stage selection when leaving chat lens", async () => {
     const base = makeDetail();
     const detail = makeDetail({
       task: { ...base.task, status: "in_progress", workflowState: "running" },
@@ -1132,7 +1132,7 @@ describe("D-U1 site-wide lens, unified paper shell, D1=o1 gate strip, clickable 
     });
     await flush();
 
-    // [I1] Select historical stage stg_0 in chat lens -> switching to hybrid clears selectedStageId highlight!
+    // Select historical stage stg_0 in chat lens -> switching to hybrid clears selectedStageId highlight!
     const stage0Btn = host.querySelector<HTMLButtonElement>('.sheet-stage-strip .stage-pill[data-stage-id="stg_0"]')!;
     await act(async () => { stage0Btn.click(); });
     expect(stage0Btn.getAttribute("data-stage-selected")).toBe("true");
@@ -1141,7 +1141,7 @@ describe("D-U1 site-wide lens, unified paper shell, D1=o1 gate strip, clickable 
     expect(host.querySelector('.sheet-stage-strip .stage-pill[data-stage-id="stg_0"]')?.getAttribute("data-stage-selected")).toBeNull();
     expect(host.querySelector('.sheet-stage-strip .stage-pill[data-stage-id="stg_1"]')?.getAttribute("data-stage-selected")).toBe("true");
 
-    // [B2] Open docked Dossier -> Properties -> Edit, then click "发送到副聊" on assistant turn -> prompts unsaved dialog!
+    // Open docked Dossier -> Properties -> Edit, then click "发送到副聊" on assistant turn -> prompts unsaved dialog!
     await act(async () => { host.querySelector<HTMLButtonElement>('[data-dossier-toggle="true"]')!.click(); });
     await act(async () => { host.querySelector<HTMLButtonElement>('[data-dossier-tab="props"]')!.click(); });
     const editBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === "编辑属性")!;

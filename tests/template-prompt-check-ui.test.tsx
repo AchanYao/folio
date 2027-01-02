@@ -189,7 +189,7 @@ it("keeps clean templates quiet and supports live check, stage jump, hint, and n
     expect(afterSavePanel?.open).toBe(true);
     expect(afterSavePanel?.textContent).toContain("Ref Template");
 
-    // [I1] Switching to another template and back must reset autoOpen to collapsed.
+    // Switching to another template and back must reset autoOpen to collapsed.
     await act(async () => {
       rowButtons().find((btn) => btn.textContent?.includes("Clean Template"))?.click();
     });

@@ -274,7 +274,7 @@ describe("resolveComposerTarget pure state machine", () => {
   });
 });
 
-describe("D-U2 unified composer UI behavior", () => {
+describe("unified composer UI behavior", () => {
   it("renders target capsule without checkboxes, toggles agent/note preserving draft & Folio extras compat notice, and routes cleanly", async () => {
     const sendChat = vi.fn<SheetTimelineController["sendChat"]>(async () => ({ kind: "accepted" }));
     const fetchMock = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(JSON.stringify({

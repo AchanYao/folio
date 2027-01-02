@@ -7,7 +7,7 @@ Folio 以 [MIT](LICENSE) 许可发布，版权归 Folio contributors。
 - Node.js 请按 `package.json` 的 `engines.node`（`>=22.14.0 <23 || >=24.0.0 <25 || >=26.0.0`）安装：22 这条线最低 22.14（`better-sqlite3` 13 需要 Node-API 10，高于 eslint 10 的 22.13），另外接受 Node 24 和 26 及以上。vitest 5 不支持 23 和 25。仓库根目录 `.node-version` 固定推荐当前 Node 24 LTS。`@getpaseo/client@0.22.4` 使用全局 `WebSocket`。
 - 干净安装用 `npm ci`。不要用会改写 `package-lock.json` 版本或 `integrity` 的命令去升级依赖。
 - 锁文件里的 tarball 地址是 `https://registry.npmjs.org/...`。不要改成镜像站。
-- 提交前运行 `npm run check`（类型检查、lint、测试、前端构建）。CI 做同样的两步：`npm ci`，然后 `npm run check`。
+- 提交前运行 `npm run check`（仓库卫生检查、架构检查、类型检查、lint、测试、前端构建）。CI 做同样的两步：`npm ci`，然后 `npm run check`。如需在本机补充私有敏感词规则，可配置被忽略的 `.folio-hygiene.local.json`、`~/.folio/hygiene-private.json` 或环境变量 `FOLIO_HYGIENE_LOCAL_RULES`（如 `{ "version": 1, "rules": [{ "id": "private-host", "terms": ["ExampleHost"] }] }`，切勿提交真实词表）。
 
 ## 示例库和日常库
 

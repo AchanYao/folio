@@ -513,7 +513,7 @@ describe("Overview archive fold, dropdown filtering, and Insights UI", () => {
     expect(container.textContent).toContain("—");
   });
 
-  it("refreshes live ProjectDto version inside ProjectEditor after 409 conflict while preserving unsaved draft ([B1])", async () => {
+  it("refreshes live ProjectDto version inside ProjectEditor after 409 conflict while preserving unsaved draft", async () => {
     const initial = makeProject({ id: "prj_edit", name: "Folio", summary: "Old summary", version: 2 });
     const refreshed = { ...initial, version: 3 };
     const patchCalls: Array<Record<string, unknown>> = [];
@@ -592,7 +592,7 @@ describe("Overview archive fold, dropdown filtering, and Insights UI", () => {
     expect(document.querySelector("form.form-grid")).toBeNull();
   });
 
-  it("never mixes stale scope A metrics under a failed scope B switch, handles days=30/90 empty states, and formats English singular/plural ([B2][B3])", async () => {
+  it("never mixes stale scope A metrics under a failed scope B switch, handles days=30/90 empty states, and formats English singular/plural", async () => {
     const projA = makeProject({ id: "prj_a", name: "Alpha" });
     const projB = makeProject({ id: "prj_b", name: "Beta" });
 
@@ -713,7 +713,7 @@ describe("Overview archive fold, dropdown filtering, and Insights UI", () => {
     expect(container.querySelector(".insights-empty")?.textContent).toContain("Back to portfolio");
   });
 
-  it("enforces 44px coarse/narrow touch targets for Insights retry and empty-state buttons ([B4])", async () => {
+  it("enforces 44px coarse/narrow touch targets for Insights retry and empty-state buttons", async () => {
     const fs = await import("node:fs");
     const path = await import("node:path");
     const css = fs.readFileSync(path.resolve("client/src/styles/settings.css"), "utf8");
