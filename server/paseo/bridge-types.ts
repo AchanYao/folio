@@ -19,6 +19,7 @@ export type ConnectionRuntimeView = {
   watchEnabled: boolean;
   injectFolioMcp: boolean;
   systemPrompt: string;
+  defaultChatCwd: string;
   connection: ConnectionPhase;
   subscription: SubscriptionPhase;
   freshness: SnapshotFreshness;

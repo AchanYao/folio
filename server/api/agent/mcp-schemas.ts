@@ -7,6 +7,7 @@ import { PROMPT_TEMPLATE_TOOL_SCHEMAS } from "./mcp-prompt-template-schemas.js";
 import { CONFIRM_REMOVAL_IDS_FIELD, RESOURCE_POOL_LIST_FIELD, STAGE_RESOURCE_FIELDS } from "./mcp-resource-schemas.js";
 import { INFORMATIONAL_DELIVERY_BRIEF_SCHEMA, REVIEW_BRIEF_TOOL_SCHEMAS } from "./review-brief-schemas.js";
 import { ATTACH_SESSION_TOOL, CREATE_TASK_ATTACH_SESSION_FIELD } from "./mcp-attach-schema.js";
+import { DISPATCH_FROM_SESSION_SCHEMA } from "./mcp-session-dispatch-schema.js";
 import { WORKFLOW_PATCH_OPS_FIELD } from "./mcp-workflow-patch-schema.js";
 import { EXPECTED_RUN_ANCHORED_TOOLS, STAGE_CONTEXT_DEFAULT_TASK_ID_TOOLS } from "./stage-task-context.js";
 
@@ -578,9 +579,9 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
     cwd: field("string", "Working directory for the analysis stage (optional)"),
     modelCandidates: field("array", "Model candidates for the analysis stage (optional)", { items: field("object", "Candidate model") }),
   }),
-  get_dispatch_context: schema("Read sanitized project, host, workflow template, and global role summaries (without role system prompts) needed for task dispatch. Excludes passwords, tokens, keys, and connection URLs. Available only during dispatch stages or with an admin token.", {
-    taskId: field("string", "Task ID. Stage tokens may omit it; if provided, it must match their own task."),
-  }),
+  get_dispatch_context: schema("Read sanitized project, host, workflow template, and global role summaries (without role system prompts) needed for task dispatch. Excludes passwords, tokens, keys, and connection URLs. Client tokens with config:read may omit taskId for the global catalog; pass taskId (or paired stage headers) for task-scoped dispatch.", {
+    taskId: field("string", "Task ID (optional for client tokens with config:read; defaults from paired x-folio-task-id and x-folio-stage-run-id headers when present; stage tokens may omit it or match their own task)."),
+  }, undefined, { optionalTaskId: true }),
   dispatch_task: schema("Route and deliver the current task in one step during its dispatch stage: route_project_template assigns it to a project and template, run_direct attaches 1 to 5 lightweight stages without a template (agent stages may optionally bind a global roleId), complete answers immediately and finishes the task, and split creates 2 to 10 child tasks (custom agent stages may optionally bind roleId). All actions require action and reason. Do not call this tool when core information is missing.", {
     taskId: field("string", "Task ID. Stage tokens may omit it; if provided, it must match their own task."),
     expectedRunId: field(["string", "null"], "Current run ID. Required for admin tokens; optional for stage tokens."),
@@ -634,7 +635,9 @@ const TOOL_SCHEMAS: Record<string, { description: string; inputSchema: ToolSchem
       },
     }),
     promptTemplate: field("string", "Dispatch prompt template, 0 to 20000 characters; leave blank for the built-in English guidance"),
+    conversationalPromptTemplate: field("string", "Conversational dispatch system prompt injected for home-deck free chats, 0 to 20000 characters; leave blank for built-in guidance"),
   }, ["version"]),
+  dispatch_from_session: DISPATCH_FROM_SESSION_SCHEMA,
   ...ROLE_TOOL_SCHEMAS,
   ...PROMPT_TEMPLATE_TOOL_SCHEMAS,
 };

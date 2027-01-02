@@ -7,6 +7,7 @@ export type DispatchConfig = {
   cwd: string;
   modelCandidates: DispatchModelCandidate[];
   promptTemplate: string;
+  conversationalPromptTemplate?: string;
   version: number;
   updatedAt: string | null;
 };
@@ -32,6 +33,7 @@ export function isDispatchConfig(value: unknown): value is DispatchConfig {
     && Array.isArray(record.modelCandidates)
     && record.modelCandidates.every(isModelCandidate)
     && typeof record.promptTemplate === "string"
+    && (record.conversationalPromptTemplate === undefined || typeof record.conversationalPromptTemplate === "string")
     && typeof record.version === "number"
     && Number.isInteger(record.version)
     && record.version >= 0

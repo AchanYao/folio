@@ -126,6 +126,7 @@ export const AGENT_ROUTE_POLICIES: Readonly<Record<string, RoutePermissionPolicy
   // 2. Workflow Execution & Control
   "POST /api/agent/v1/tasks/:id/start": { client: all("workflow:write"), run: RUN_ADMIN_ONLY },
   "POST /api/agent/v1/tasks/:id/attach-session": { client: all("workflow:write"), run: RUN_ADMIN_REQUIRED },
+  "POST /api/agent/v1/tasks/dispatch-from-session": { client: all("tasks:write", "workflow:write"), run: RUN_ADMIN_REQUIRED },
   "POST /api/agent/v1/tasks/:id/deliver": { client: any("workflow:write", "workflow:approve_human"), run: RUN_ALLOW },
   "POST /api/agent/v1/tasks/:id/stages/:stageId/approve": { client: any("workflow:write", "workflow:approve_human"), run: RUN_ADMIN_REQUIRED },
   "POST /api/agent/v1/tasks/:id/stages/:stageId/reject": { client: all("workflow:write"), run: RUN_ADMIN_REQUIRED },
@@ -168,6 +169,7 @@ export const AGENT_ROUTE_POLICIES: Readonly<Record<string, RoutePermissionPolicy
   "GET /api/agent/v1/settings/scheduling": { client: all("config:read"), run: RUN_ADMIN_ONLY },
   "GET /api/agent/v1/settings/timeout": { client: all("config:read"), run: RUN_ADMIN_REQUIRED },
   "GET /api/agent/v1/settings/dispatch": { client: all("config:read"), run: RUN_ADMIN_REQUIRED },
+  "GET /api/agent/v1/dispatch/context": { client: all("config:read"), run: RUN_ADMIN_REQUIRED },
   "GET /api/agent/v1/model-switch/config": { client: all("config:read"), run: RUN_ADMIN_REQUIRED },
   "GET /api/agent/v1/model-switch/cooldowns": { client: all("config:read"), run: RUN_ADMIN_REQUIRED },
   "GET /api/agent/v1/model-switch/events": { client: all("config:read"), run: RUN_ADMIN_REQUIRED },
@@ -241,7 +243,7 @@ export const AGENT_MCP_TOOL_POLICIES: Readonly<Record<string, McpToolPermissionP
   submit_setup_proposal: all("workflow:write"),
 
   // DISPATCH_TOOLS (2)
-  get_dispatch_context: all("tasks:read", "config:read"),
+  get_dispatch_context: all("config:read"),
   dispatch_task: all("workflow:write"),
 
   // Session watch MCP tools (3, desk_ only, not exposed to folio_run_)
@@ -268,6 +270,7 @@ export const AGENT_MCP_TOOL_POLICIES: Readonly<Record<string, McpToolPermissionP
   close_task: all("workflow:write"),
   start_workflow: all("workflow:write"),
   attach_session: all("workflow:write"),
+  dispatch_from_session: all("tasks:write", "workflow:write"),
   patch_task_workflow: all("workflow:write"),
   approve_stage: any("workflow:write", "workflow:approve_human"),
   reject_stage: all("workflow:write"),

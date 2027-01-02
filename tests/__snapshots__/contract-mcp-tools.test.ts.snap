@@ -21,6 +21,7 @@ exports[`mcp tool contract > snapshots tool names for each real actor and condit
     "delete_role",
     "delete_template",
     "deliver_stage",
+    "dispatch_from_session",
     "dispatch_task",
     "get_dispatch_config",
     "get_dispatch_context",

@@ -1,6 +1,13 @@
 import type { Hono } from "hono";
-import type { ManagedTaskSummaryDto, WorkspaceAgentItemDto, WorkspaceDetailResponseDto } from "@shared/dto/workspace-controls.js";
-import { buildConnectionManagedIndex, canonicalDirKey, findManagedOwnerForAgent, findManagedOwnerForWorkspace } from "../../domain/workspace-guard.js";
+import { isDefaultChatCwdAlias } from "@shared/default-project.js";
+import type { ConversationalPromptOutcomeDto, ManagedTaskSummaryDto, WorkspaceAgentItemDto, WorkspaceDetailResponseDto } from "@shared/dto/workspace-controls.js";
+import {
+  assertNoClientSystemPrompt,
+  parseWorkspaceIntakeMode,
+  resolveConversationalDispatchPrompt,
+  resolveFallbackAgentProvider,
+} from "../../domain/conversational-dispatch.js";
+import { buildConnectionManagedIndex, canonicalDirKey, findBoundTaskForAgent, findManagedOwnerForAgent, findManagedOwnerForWorkspace } from "../../domain/workspace-guard.js";
 import { httpError } from "../../errors.js";
 import { optionalText, text } from "../../http/validate.js";
 import {
@@ -10,6 +17,7 @@ import {
   inspectHostWorkspaceRecovery,
   listHostWorkspaces,
   listRecentWorkspacesAcrossHosts,
+  parseProviderAndModel,
   presentWorkspaceEntry,
   queryHostDirectories,
   redactHostControlFeatures,
@@ -148,6 +156,7 @@ export function mountHumanWorkspacesApi(app: Hono<AppEnv>, opts: WorkspaceApiOpt
         ...agent,
         paseoUrl: buildPaseoAgentUrl({ webBaseUrl: opts.paseoWebBaseUrl, serverId, agentId: agent.id }),
         managedTask: findManagedOwnerForAgent(opts.store, conn.id, conn.endpoint_generation, agent.id, agent.labels),
+        boundTask: findBoundTaskForAgent(opts.store, conn.id, conn.endpoint_generation, agent.id),
       }));
 
     const rootPath = entry.workspaceDirectory ?? entry.projectRootPath ?? null;
@@ -187,6 +196,8 @@ export function mountHumanWorkspacesApi(app: Hono<AppEnv>, opts: WorkspaceApiOpt
     requireHuman(c, opts.store);
     const conn = requirePaseoConnection(opts.store, c.req.param("id"));
     const body = await readStrictBody(c);
+    assertNoClientSystemPrompt(body);
+    const intakeMode = parseWorkspaceIntakeMode(body.intakeMode);
     const clientRequestId = parseClientRequestId(body.clientRequestId);
     const rawMode = body.mode === undefined || body.mode === null || body.mode === "" ? "directory" : body.mode;
     if (rawMode !== "directory" && rawMode !== "worktree") {
@@ -194,7 +205,26 @@ export function mountHumanWorkspacesApi(app: Hono<AppEnv>, opts: WorkspaceApiOpt
     }
     const mode = rawMode;
     const title = optionalText(body.title, "工作区标题", 180);
-    const cwd = text(body.cwd, "工作区目录", 1, 1000);
+    const rawCwdInput = typeof body.cwd === "string" ? body.cwd.trim() : body.cwd;
+    let cwd = mode === "worktree"
+      ? text(body.cwd, "工作区目录", 1, 1000)
+      : (optionalText(rawCwdInput, "工作区目录", 1000) ?? "");
+    if (mode === "directory") {
+      const hostCustomCwd = conn.default_chat_cwd.trim();
+      if (!cwd && hostCustomCwd && !isDefaultChatCwdAlias(hostCustomCwd)) {
+        cwd = hostCustomCwd;
+      } else if (!cwd || isDefaultChatCwdAlias(cwd)) {
+        const live = captureDaemonControl(opts.bridge, conn.id, conn.endpoint_generation);
+        const ensured = await opts.bridge.ensureDefaultTaskDirectory(conn.id);
+        if (!live.isValid()) throw httpError(409, "not_live", "workspace.host_offline");
+        if (!ensured) {
+          throw httpError(409, "workspace_create_failed", "workspace.create_failed", undefined, {
+            details: { reason: "Failed to initialize default directory ~/.folio/tasks on host." },
+          });
+        }
+        cwd = ensured;
+      }
+    }
     const baseBranch = optionalText(body.baseBranch, "基础分支", 200);
     const branchName = optionalText(body.branchName, "分支名", 200);
     const projectId = optionalText(body.projectId, "项目 ID", 200);
@@ -207,21 +237,58 @@ export function mountHumanWorkspacesApi(app: Hono<AppEnv>, opts: WorkspaceApiOpt
           thinkingOptionId?: string | null;
           title?: string | null;
           initialPrompt?: string;
+          systemPrompt?: string;
           uploadIds?: string[];
         }
       | undefined;
+    let conversationalPrompt: ConversationalPromptOutcomeDto | undefined;
     if (body.agent !== undefined && body.agent !== null) {
       if (typeof body.agent !== "object" || Array.isArray(body.agent)) {
         throw httpError(400, "bad_field", "field.wrong_type", { label: "agent" });
       }
       const rawAgent = body.agent as Record<string, unknown>;
+      assertNoClientSystemPrompt(body, rawAgent);
+      let provider = optionalText(rawAgent.provider, "provider", 160);
+      let model = Object.hasOwn(rawAgent, "model")
+        ? (rawAgent.model === null ? null : optionalText(rawAgent.model, "model", 160) ?? null)
+        : undefined;
+      let modeId = Object.hasOwn(rawAgent, "modeId")
+        ? (rawAgent.modeId === null ? null : optionalText(rawAgent.modeId, "modeId", 120) ?? null)
+        : undefined;
+      let thinkingOptionId = Object.hasOwn(rawAgent, "thinkingOptionId")
+        ? (rawAgent.thinkingOptionId === null ? null : optionalText(rawAgent.thinkingOptionId, "thinkingOptionId", 120) ?? null)
+        : undefined;
+      const parsedInitial = parseProviderAndModel(provider, model);
+      if (!parsedInitial.provider) {
+        const fallback = resolveFallbackAgentProvider(
+          opts.store.connections.getModelCatalog(conn.id),
+          intakeMode === "conversational_dispatch",
+        );
+        if (!fallback) {
+          throw httpError(400, "bad_field", "field.required", { label: "provider" });
+        }
+        provider = fallback.provider;
+        if (model === undefined && fallback.model) model = fallback.model;
+        if (modeId === undefined && fallback.modeId) modeId = fallback.modeId;
+        if (thinkingOptionId === undefined && fallback.thinkingOptionId) thinkingOptionId = fallback.thinkingOptionId;
+      }
+      const effectiveProvider = parseProviderAndModel(provider, model).provider;
+      const resolvedPrompt = resolveConversationalDispatchPrompt({
+        store: opts.store,
+        connection: conn,
+        serverId: opts.bridge.liveServerId(conn.id)?.trim() || resolveServerId(conn) || null,
+        intakeMode,
+        effectiveProvider,
+      });
+      conversationalPrompt = resolvedPrompt.outcome;
       agentInput = {
-        provider: optionalText(rawAgent.provider, "provider", 160),
-        ...(Object.hasOwn(rawAgent, "model") ? { model: rawAgent.model === null ? null : optionalText(rawAgent.model, "model", 160) ?? null } : {}),
-        ...(Object.hasOwn(rawAgent, "modeId") ? { modeId: rawAgent.modeId === null ? null : optionalText(rawAgent.modeId, "modeId", 120) ?? null } : {}),
-        ...(Object.hasOwn(rawAgent, "thinkingOptionId") ? { thinkingOptionId: rawAgent.thinkingOptionId === null ? null : optionalText(rawAgent.thinkingOptionId, "thinkingOptionId", 120) ?? null } : {}),
+        provider,
+        ...(model !== undefined ? { model } : {}),
+        ...(modeId !== undefined ? { modeId } : {}),
+        ...(thinkingOptionId !== undefined ? { thinkingOptionId } : {}),
         ...(Object.hasOwn(rawAgent, "title") ? { title: rawAgent.title === null ? null : optionalText(rawAgent.title, "title", 180) ?? null } : {}),
         initialPrompt: optionalText(rawAgent.initialPrompt, "首条指令", 20_000),
+        ...(resolvedPrompt.systemPrompt ? { systemPrompt: resolvedPrompt.systemPrompt } : {}),
         uploadIds: parseUploadIds(rawAgent.uploadIds),
       };
     }
@@ -236,6 +303,7 @@ export function mountHumanWorkspacesApi(app: Hono<AppEnv>, opts: WorkspaceApiOpt
         : { kind: "directory", path: cwd, ...(projectId ? { projectId } : {}) },
       title,
       agent: agentInput,
+      conversationalPrompt,
     });
     return c.json(result.body, result.status);
   });

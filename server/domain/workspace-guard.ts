@@ -73,6 +73,20 @@ export function findManagedOwnerForAgent(
 }
 
 /**
+ * Read-only lookup for the latest non-canceled task bound to an agent, including
+ * `done` / `closed` tasks (e.g. a parent closed by `split`). Never used for write fences.
+ */
+export function findBoundTaskForAgent(
+  store: FolioStore,
+  connectionId: string,
+  endpointGeneration: number,
+  agentId: string,
+): ManagedTaskSummaryDto | null {
+  const latest = store.runs.findLatestTaskForAgent(connectionId, endpointGeneration, agentId);
+  return latest ? toSummary(latest) : null;
+}
+
+/**
  * A1.3 (INV-3): Determine whether a workspace is owned or reserved by an active/unfinished Folio task.
  * Checks:
  * 1. Open stage runs or unfinished task stage_runs referencing `workspaceId` on `(connectionId, endpointGeneration)`

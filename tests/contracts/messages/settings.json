@@ -35,6 +35,18 @@
     "查看内置分发提示词",
     "View built-in dispatch prompt"
   ],
+  "dispatchConversationalBuiltinPreview": [
+    "查看内置对话式分发提示词",
+    "View built-in conversational dispatch prompt"
+  ],
+  "dispatchConversationalPrompt": [
+    "对话式分发系统提示词",
+    "Conversational dispatch system prompt"
+  ],
+  "dispatchConversationalPromptHint": [
+    "从首页台面发起游离对话时由服务端静默注入（受上方「启用任务分发」开关控制），留空使用内置模板。",
+    "Silently injected server-side into home-deck free chats when task dispatch is enabled above. Leave empty to use the built-in template."
+  ],
   "dispatchCwd": [
     "默认工作目录",
     "Default working directory"

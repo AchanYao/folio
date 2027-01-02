@@ -219,6 +219,30 @@
     "复制配对链接",
     "Copy pairing link"
   ],
+  "hostDefaultChatCwd": [
+    "默认对话工作目录",
+    "Default chat directory"
+  ],
+  "hostDefaultChatCwdCleared": [
+    "默认对话目录已清空",
+    "Default chat directory cleared"
+  ],
+  "hostDefaultChatCwdHint": [
+    "可选自定义覆盖。从首页台面选择该宿主机发起游离对话时默认使用 ~/.folio/tasks（由服务端自动创建并跨平台解析）；填写此项可覆盖默认目录，仅修改此项不会重连或影响运行中会话。",
+    "Optional custom override. Free chats started on this host from the home Deck default to ~/.folio/tasks (created and resolved automatically across platforms); set a path here to override it without reconnecting or interrupting running sessions."
+  ],
+  "hostDefaultChatCwdPlaceholder": [
+    "留空默认 ~/.folio/tasks，例如 /Users/name/paseo-scratch 或 D:\\paseo-scratch",
+    "Leave empty for ~/.folio/tasks, e.g. /Users/name/paseo-scratch or D:\\paseo-scratch"
+  ],
+  "hostDefaultChatCwdSaved": [
+    "默认对话目录已保存",
+    "Default chat directory saved"
+  ],
+  "hostDefaultChatCwdUnset": [
+    "默认 ~/.folio/tasks",
+    "Default ~/.folio/tasks"
+  ],
   "hostDefaultName": [
     "Paseo 宿主机",
     "Paseo host"

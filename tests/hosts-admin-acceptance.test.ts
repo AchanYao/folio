@@ -117,7 +117,7 @@ describe("hosts account acceptance", () => {
       "get_scheduling_settings", "update_scheduling_settings",
       "get_timeout_settings", "update_timeout_settings",
       "delete_template",
-      "list_tasks", "create_task", "update_task", "close_task", "start_workflow", "attach_session", "approve_stage", "reject_stage", "reset_reject_count",
+      "list_tasks", "create_task", "update_task", "close_task", "start_workflow", "attach_session", "dispatch_from_session", "approve_stage", "reject_stage", "reset_reject_count",
       "patch_task_workflow",
       "link_tasks", "unlink_tasks", "list_connections", "ingest_external_event", "list_external_events", "list_schedules", "preview_task_template_migration", "migrate_task_template", "create_setup_task",
       "get_model_switch_config", "update_model_switch_config", "test_model_switch", "list_model_switch_events", "list_task_events", "cancel_stage_wait",

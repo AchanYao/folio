@@ -6,13 +6,16 @@ import { assertProjectActive } from "../default-project.js";
 import { HttpError, httpError } from "../errors.js";
 import { assertAttachSessionPermissions } from "../token-auth.js";
 import type { StartWorktree } from "../project-fields.js";
-import { redactSensitiveText } from "../redact.js";
 import type { FolioStore } from "../store/index.js";
 import type { StageRunRow } from "../store/stage-runs.js";
 import type { TaskRow } from "../store/tasks.js";
 import type { TaskStageRow } from "../store/workflow.js";
 import {
-  aliasEndpointsForAttach,
+  assertSessionUnbound,
+  syncAttachedSessionLabel,
+  type AttachLabelSyncResult,
+} from "./attach-session-label.js";
+import {
   assertAdoptConcurrencyCapacity,
   assertCanAttach,
   assertConnectionMatchesServerId,
@@ -41,13 +44,9 @@ import { insertPreparedTaskInTx, prepareTaskCreate, type PreparedTaskCreate } fr
 import type { DeliverySettlement } from "./workflow/delivery-commit.js";
 import { assertNoBlockingReviewBrief, type WorkflowActor } from "./workflow/rules.js";
 
-const LABEL_SYNC_TIMEOUT_MS = 5_000;
+export type { AttachLabelSyncResult };
 
 export type AttachMode = "adopt" | "deliver";
-
-export type AttachLabelSyncResult =
-  | { synced: true }
-  | { synced: false; error: string };
 
 export type AttachSessionInput = {
   connectionId?: string;
@@ -651,93 +650,6 @@ async function finalizeAttach(
   return { task, run, skippedStageIds: committed.skippedStageIds, labelSync };
 }
 
-async function syncAttachedSessionLabel(
-  ctx: AttachContext,
-  taskId: string,
-  connectionId: string,
-  endpointGeneration: number,
-  agentId: string,
-): Promise<AttachLabelSyncResult> {
-  if (!ctx.updateAgentLabels) return { synced: true };
-  const current = ctx.store.connections.getConnection(connectionId);
-  if (!current || current.endpoint_generation !== endpointGeneration) {
-    return recordLabelSyncFailure(ctx, taskId, "Host endpoint changed before session label sync.");
-  }
-  const timeoutMs = Math.max(10, ctx.labelSyncTimeoutMs ?? LABEL_SYNC_TIMEOUT_MS);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const work = ctx.updateAgentLabels(connectionId, agentId, { "folio.task_id": taskId }, endpointGeneration);
-  void work.catch(() => undefined);
-  const deadline = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => reject(new Error("Session label sync timed out.")), timeoutMs);
-    timer.unref?.();
-  });
-  try {
-    await Promise.race([work, deadline]);
-    return { synced: true };
-  } catch (error) {
-    const code = error && typeof error === "object" && "code" in error ? (error as { code?: unknown }).code : undefined;
-    const raw = code === "not_live"
-      ? "Paseo connection is not ready to update session labels."
-      : error instanceof Error ? error.message : "Session label sync failed.";
-    return recordLabelSyncFailure(ctx, taskId, raw);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-function recordLabelSyncFailure(ctx: AttachContext, taskId: string, rawError: string): AttachLabelSyncResult {
-  const safe = redactSensitiveText(rawError, ctx.knownSecrets?.() ?? [])
-    .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi, "[redacted-url]")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 240) || "Session label sync failed.";
-  try {
-    if (ctx.store.isOpen() && ctx.store.tasks.getTask(taskId)) {
-      ctx.store.collaboration.insertActivity({
-        id: newId("act"),
-        task_id: taskId,
-        actor_type: "system",
-        actor_name: "Folio",
-        kind: "session_label_sync_failed",
-        body: `未能为已关联会话补打 folio.task_id 标签（不影响核心关联）：${safe}`,
-        created_at: ctx.stamp(),
-      });
-    }
-  } catch {
-    // Label sync is strictly best-effort and must never fail the core attach.
-  }
-  return { synced: false, error: safe };
-}
-
-function assertSessionUnbound(
-  ctx: AttachContext,
-  taskId: string | null,
-  connectionId: string,
-  endpointGeneration: number,
-  serverId: string | null,
-  agentId: string,
-): void {
-  const connection = ctx.store.connections.getConnection(connectionId);
-  const endpoints = connection
-    ? aliasEndpointsForAttach(ctx.store, connection, serverId, ctx.liveServerId)
-    : [{ connectionId, endpointGeneration, verifiedHost: false }];
-  for (const endpoint of endpoints) {
-    if (ctx.store.runs.openStageBindings(endpoint.connectionId, endpoint.endpointGeneration).some((binding) => binding.agentId === agentId)) {
-      throw bound();
-    }
-  }
-  if (ctx.store.runs.agentBoundToOtherTask({
-    taskId,
-    agentId,
-    endpoints: endpoints.map((endpoint) => ({
-      connectionId: endpoint.connectionId,
-      endpointGeneration: endpoint.verifiedHost ? null : endpoint.endpointGeneration,
-    })),
-  })) {
-    throw bound();
-  }
-}
-
 function validateAttachInput(input: AttachSessionInput): AttachMode {
   if (input.sendPrompt) {
     throw httpError(400, "send_prompt_unsupported", "task.send_prompt_unsupported");
@@ -764,8 +676,4 @@ function runExclusive<T>(ctx: AttachContext, keys: readonly string[], fn: () => 
 
 function goneStage(): HttpError {
   return httpError(409, "workflow_busy", "session.stage_gone");
-}
-
-function bound(): HttpError {
-  return httpError(409, "session_already_bound", "session.already_bound");
 }

@@ -587,7 +587,11 @@ describe("MCP stage context default taskId and anti-cross-task boundaries", () =
     for (const name of [...READ_ONLY_ALLOWLIST, ...STRONG_ANCHOR_ALLOWLIST]) {
       const tool = tools.find((item) => item.name === name);
       expect(tool, name).toBeTruthy();
-      expect(tool?.inputSchema.required ?? [], name).toContain("taskId");
+      if (name === "get_dispatch_context") {
+        expect(tool?.inputSchema.required ?? [], name).not.toContain("taskId");
+      } else {
+        expect(tool?.inputSchema.required ?? [], name).toContain("taskId");
+      }
       expect(tool?.inputSchema.properties?.taskId?.description ?? "", name).toContain("x-folio-task-id");
     }
     for (const name of [...FORBIDDEN_ATTRIBUTION_TOOLS, ...FORBIDDEN_OTHER_TOOLS]) {

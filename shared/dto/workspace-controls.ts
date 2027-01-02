@@ -64,6 +64,7 @@ export type WorkspaceSummaryDto = {
 
 export type WorkspaceAgentItemDto = NormalizedAgent & {
   managedTask: ManagedTaskSummaryDto | null;
+  boundTask?: ManagedTaskSummaryDto | null;
   paseoUrl?: string | null;
 };
 
@@ -197,6 +198,8 @@ export type ProviderSwitchInputDto = {
   thinkingOptionId?: string | null;
 };
 
+export type ConversationalPromptOutcomeDto = "applied" | "unsupported_provider" | "disabled";
+
 export type CreateWorkspaceResultDto =
   | {
       status: "created";
@@ -204,6 +207,7 @@ export type CreateWorkspaceResultDto =
       agentId: string | null;
       cwd: string | null;
       title: string | null;
+      conversationalPrompt?: ConversationalPromptOutcomeDto;
     }
   | {
       status: "unknown";

@@ -1,18 +1,21 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, Folder, GitBranch } from "lucide-react";
-import type { ConnectionDto } from "@shared/dto/connection";
-import type { ProjectDto, TaskDto } from "@shared/dto/task";
+import type { ConnectionDto, ModelCatalogSnapshot } from "@shared/dto/connection";
+import type { ProjectDto } from "@shared/dto/task";
 import type { WorkflowTemplateDto } from "@shared/dto/workflow";
 import type { WorkspaceSummaryDto } from "@shared/dto/workspace-controls";
+import { isDefaultProfileName } from "@shared/conversational-dispatch-prompt";
+import { DEFAULT_CHAT_CWD_ALIAS } from "@shared/default-project";
+import { highestThinkingOptionId, preferredModeIdFromCatalog } from "@shared/model-thinking";
+import { supportsNativeSystemPrompt } from "@shared/system-prompt-support";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { notify } from "@/components/ui/feedback";
 import { Select } from "@/components/ui/select";
 import { ApiError, api } from "@/lib/api";
 import { useTranslator } from "@/lib/language";
-import { errorText } from "@/lib/labels";
-import { message, wrapMessage } from "@/lib/messages";
+import { message } from "@/lib/messages";
 import {
   createHostWorkspaceApi,
   fetchDirectorySuggestionsApi,
@@ -21,55 +24,122 @@ import {
 import { loadComposerPreference } from "@/features/workspace-controls/composer-prefs";
 import { useMainDockHost } from "@/features/shell/main-dock";
 import { createClientMessageId } from "@/views/detail/sheet/stage-chat-receipts";
-import { projectDriverState } from "./deck-capabilities";
 
-type EntryTarget =
-  | { kind: "project"; projectId: string }
-  | { kind: "host"; connectionId: string };
+export const DECK_SELECTED_HOST_STORAGE_KEY = "folio.deck.selectedHost.v1";
+
+function readStoredHostId(): string | null {
+  try {
+    const value = window.localStorage.getItem(DECK_SELECTED_HOST_STORAGE_KEY)?.trim();
+    return value || null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredHostId(hostId: string): void {
+  try {
+    window.localStorage.setItem(DECK_SELECTED_HOST_STORAGE_KEY, hostId);
+  } catch {
+    /* ignore storage quota or private-mode restrictions */
+  }
+}
+
+function isHostOnline(host: ConnectionDto | null | undefined): boolean {
+  return host?.connection === "connected";
+}
+
+function fallbackProviderFromCatalog(catalog: ModelCatalogSnapshot | null | undefined): {
+  provider: string;
+  model?: string;
+  modeId?: string;
+  thinkingOptionId?: string;
+} | null {
+  if (!catalog) return null;
+  const enabledProviders = (catalog.providers ?? []).filter((item) => item.enabled && item.models.length > 0);
+  const enabledById = new Map(enabledProviders.map((item) => [item.id.toLowerCase(), item]));
+  const pick = (nativeOnly: boolean) => {
+    const profiles = (catalog.profiles ?? []).filter((profile) => {
+      const id = profile.provider?.trim();
+      if (!id) return false;
+      if (nativeOnly && !supportsNativeSystemPrompt(id)) return false;
+      return enabledProviders.length === 0 || enabledById.has(id.toLowerCase());
+    });
+    if (profiles.length > 0) {
+      const chosen = profiles.find((p) => isDefaultProfileName(p.name)) ?? profiles[0]!;
+      const providerEntry = enabledById.get(chosen.provider.trim().toLowerCase());
+      const modelEntry = chosen.model
+        ? providerEntry?.models.find((m) => m.id === chosen.model)
+        : providerEntry?.models.find((m) => m.isDefault) ?? providerEntry?.models[0];
+      const model = chosen.model?.trim() || modelEntry?.id;
+      const modeId = chosen.modeId?.trim() || preferredModeIdFromCatalog(providerEntry) || undefined;
+      const thinkingOptionId = chosen.thinkingOptionId?.trim()
+        || highestThinkingOptionId(modelEntry?.thinkingOptions)
+        || undefined;
+      return {
+        provider: chosen.provider.trim(),
+        ...(model ? { model } : {}),
+        ...(modeId ? { modeId } : {}),
+        ...(thinkingOptionId ? { thinkingOptionId } : {}),
+      };
+    }
+    const candidates = nativeOnly
+      ? enabledProviders.filter((item) => supportsNativeSystemPrompt(item.id))
+      : enabledProviders;
+    const chosenProvider = candidates[0];
+    if (!chosenProvider) return null;
+    const chosenModel = chosenProvider.models.find((m) => m.isDefault) ?? chosenProvider.models[0];
+    const modeId = preferredModeIdFromCatalog(chosenProvider) || undefined;
+    const thinkingOptionId = highestThinkingOptionId(chosenModel?.thinkingOptions) || undefined;
+    return {
+      provider: chosenProvider.id,
+      ...(chosenModel?.id ? { model: chosenModel.id } : {}),
+      ...(modeId ? { modeId } : {}),
+      ...(thinkingOptionId ? { thinkingOptionId } : {}),
+    };
+  };
+  return pick(true) ?? pick(false);
+}
 
 export function DeckEntry({
-  projects,
   connections,
-  templates,
   onChanged,
-  onOpenTask,
   onOpenCreateTask,
   onOpenWorkspace,
 }: {
-  projects: ProjectDto[];
+  projects?: ProjectDto[];
   connections: ConnectionDto[];
-  templates: WorkflowTemplateDto[];
+  templates?: WorkflowTemplateDto[];
   onChanged: () => void;
-  onOpenTask: (id: string) => void;
+  onOpenTask?: (id: string) => void;
   onOpenCreateTask: (projectId?: string) => void;
   onOpenWorkspace?: (connectionId: string, workspaceId: string, agentId?: string | null) => void;
 }) {
   const t = useTranslator();
   const mainDockHost = useMainDockHost();
-  const activeProjects = useMemo(() => projects.filter((project) => !project.archivedAt), [projects]);
   const paseoHosts = useMemo(
     () => connections.filter((conn) => (conn.driverType ?? "paseo") === "paseo"),
     [connections],
   );
-  const [target, setTarget] = useState<EntryTarget | null>(null);
-  const defaultProject = activeProjects.find((p) => p.isDefault) ?? activeProjects[0] ?? null;
-  const resolvedTarget: EntryTarget | null = target
-    ? (target.kind === "project"
-        ? (activeProjects.some((p) => p.id === target.projectId) ? target : defaultProject ? { kind: "project", projectId: defaultProject.id } : null)
-        : (paseoHosts.some((h) => h.id === target.connectionId) ? target : defaultProject ? { kind: "project", projectId: defaultProject.id } : null))
-    : (defaultProject ? { kind: "project", projectId: defaultProject.id } : paseoHosts[0] ? { kind: "host", connectionId: paseoHosts[0].id } : null);
+  const [selectedHostChoice, setSelectedHostChoice] = useState<string | null>(() => readStoredHostId());
 
-  const selectedProject = resolvedTarget?.kind === "project"
-    ? activeProjects.find((p) => p.id === resolvedTarget.projectId) ?? null
-    : null;
-  const selectedHost = resolvedTarget?.kind === "host"
-    ? paseoHosts.find((h) => h.id === resolvedTarget.connectionId) ?? null
-    : null;
+  const selectedHost = useMemo<ConnectionDto | null>(() => {
+    if (paseoHosts.length === 0) return null;
+    if (selectedHostChoice) {
+      const remembered = paseoHosts.find((host) => host.id === selectedHostChoice);
+      if (remembered) return remembered;
+    }
+    return paseoHosts.find((host) => isHostOnline(host)) ?? paseoHosts[0] ?? null;
+  }, [paseoHosts, selectedHostChoice]);
 
-  const [worktreeChoice, setWorktreeChoice] = useState<boolean | null>(null);
-  const [hostDir, setHostDir] = useState("");
+  const selectedHostId = selectedHost?.id ?? null;
+  const selectedHostOnline = isHostOnline(selectedHost);
+  const selectedHostDefaultCwd = selectedHost ? (selectedHost.defaultChatCwd?.trim() || DEFAULT_CHAT_CWD_ALIAS) : "";
+  const hostSupportsWorktree = selectedHost?.capabilities?.worktree === true;
+
+  const [hostDir, setHostDir] = useState(selectedHostDefaultCwd);
+  const [dirTouched, setDirTouched] = useState(false);
   const [dirSuggestions, setDirSuggestions] = useState<string[]>([]);
-  const [hostWorktree, setHostWorktree] = useState(true);
+  const [hostWorktree, setHostWorktree] = useState(false);
   const [branches, setBranches] = useState<string[]>([]);
   const [baseBranch, setBaseBranch] = useState("");
   const [existingOpen, setExistingOpen] = useState(false);
@@ -86,40 +156,54 @@ export function DeckEntry({
   const listboxId = useId();
   const dirListId = useId();
 
-  const driverState = projectDriverState(selectedProject, connections, templates);
-  const effectiveWorktree = worktreeChoice ?? selectedProject?.worktreeEnabled !== false;
-  const hostSupportsWorktree = selectedHost?.capabilities?.worktree === true;
-
   useEffect(() => {
-    setWorktreeChoice(null);
-  }, [selectedProject?.id]);
-
-  const selectedHostId = selectedHost?.id ?? null;
-
-  useEffect(() => {
-    if (!selectedHostId) return;
+    if (!selectedHostId) {
+      setHostDir("");
+      setDirTouched(false);
+      setDirSuggestions([]);
+      setHostWorktree(false);
+      setBranches([]);
+      setBaseBranch("");
+      setExistingWorkspaces([]);
+      setExistingOpen(false);
+      setUnknownKey(null);
+      return;
+    }
     setUnknownKey(null);
-    setHostDir("");
+    setDirTouched(false);
     setDirSuggestions([]);
+    setHostWorktree(false);
     setBranches([]);
     setBaseBranch("");
     setExistingWorkspaces([]);
     setExistingOpen(false);
     setPendingRequestId(createClientMessageId());
+  }, [selectedHostId]);
+
+  useEffect(() => {
+    if (!dirTouched && selectedHostId) {
+      setHostDir(selectedHostDefaultCwd);
+    }
+  }, [selectedHostId, selectedHostDefaultCwd, dirTouched]);
+
+  useEffect(() => {
+    if (!selectedHostId || !selectedHostOnline) {
+      setDirSuggestions([]);
+      return;
+    }
     let cancelled = false;
     void fetchDirectorySuggestionsApi(selectedHostId, { query: "", includeDirectories: true, includeFiles: false, limit: 12 })
       .then((res) => {
         if (cancelled) return;
         const dirs = Array.isArray(res?.directories) ? res.directories : [];
         setDirSuggestions(dirs);
-        setHostDir((prev) => (prev ? prev : (dirs[0] ?? "")));
       })
       .catch(() => { if (!cancelled) setDirSuggestions([]); });
     return () => { cancelled = true; };
-  }, [selectedHostId]);
+  }, [selectedHostId, selectedHostOnline]);
 
   useEffect(() => {
-    if (!selectedHostId || !hostSupportsWorktree || !hostWorktree || !hostDir.trim()) {
+    if (!selectedHostId || !selectedHostOnline || !hostSupportsWorktree || !hostWorktree || !hostDir.trim()) {
       setBranches([]);
       return;
     }
@@ -137,16 +221,16 @@ export function DeckEntry({
         .catch(() => { if (!cancelled) setBranches([]); });
     }, 180);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [selectedHostId, hostSupportsWorktree, hostWorktree, hostDir]);
+  }, [selectedHostId, selectedHostOnline, hostSupportsWorktree, hostWorktree, hostDir]);
 
   useEffect(() => {
-    if (!existingOpen || !selectedHostId) return;
+    if (!existingOpen || !selectedHostId || !selectedHostOnline) return;
     let cancelled = false;
     void fetchHostWorkspaces(selectedHostId, undefined, 20)
       .then((res) => { if (!cancelled) setExistingWorkspaces(Array.isArray(res?.workspaces) ? res.workspaces : []); })
       .catch(() => { if (!cancelled) setExistingWorkspaces([]); });
     return () => { cancelled = true; };
-  }, [existingOpen, selectedHostId]);
+  }, [existingOpen, selectedHostId, selectedHostOnline]);
 
   useEffect(() => {
     if (!pickerOpen && !existingOpen) return;
@@ -176,94 +260,55 @@ export function DeckEntry({
     };
   }, [pickerOpen, existingOpen]);
 
-  function handleTextChange(value: string) {
-    setText(value);
-    const match = /^@([^\s]+)\s/.exec(value);
-    if (!match) return;
-    const needle = match[1]!.toLocaleLowerCase();
-    const picked = activeProjects.find((project) => {
-      const name = project.name.toLocaleLowerCase();
-      return project.id.toLocaleLowerCase() === needle || name === needle || name.replace(/\s+/g, "-") === needle;
-    });
-    if (picked) {
-      setTarget({ kind: "project", projectId: picked.id });
-      setText(value.slice(match[0].length));
-    }
-  }
+  const effectiveCwd = hostDir.trim() || (hostSupportsWorktree && hostWorktree ? "" : selectedHostDefaultCwd);
 
   async function submit() {
-    if (submitting || !resolvedTarget) return;
+    if (submitting || !selectedHost || !selectedHostOnline) return;
     const promptText = text.trim();
-    if (!promptText) return;
-
-    if (resolvedTarget.kind === "host" && selectedHost) {
-      if (!hostDir.trim() || unknownKey) return;
-      setSubmitting(true);
-      try {
-        const pref = loadComposerPreference(selectedHost.id);
-        const res = await createHostWorkspaceApi(selectedHost.id, {
-          clientRequestId: pendingRequestId,
-          mode: hostSupportsWorktree && hostWorktree ? "worktree" : "directory",
-          cwd: hostDir.trim(),
-          ...(hostSupportsWorktree && hostWorktree && baseBranch ? { baseBranch } : {}),
-          agent: {
-            ...(pref?.provider ? { provider: pref.provider } : {}),
-            ...(pref?.modelId ? { model: pref.modelId } : {}),
-            ...(pref?.modeId ? { modeId: pref.modeId } : {}),
-            ...(pref?.thinkingOptionId ? { thinkingOptionId: pref.thinkingOptionId } : {}),
-            initialPrompt: promptText,
-          },
-        });
-        if (res.status === "created") {
-          setText("");
-          setPendingRequestId(createClientMessageId());
-          onChanged();
-          onOpenWorkspace?.(selectedHost.id, res.workspaceId, res.agentId);
-        } else {
-          setUnknownKey(res.idempotencyKey);
-          notify(message("entryCreateUnknown"));
-        }
-      } catch (err) {
-        if (!(err instanceof ApiError) || err.status === 0 || err.status >= 500) {
-          setUnknownKey(`${selectedHost.id}:${pendingRequestId}`);
-          notify(message("entryCreateUnknown"));
-        } else {
-          notify(err.displayText);
-        }
-      } finally {
-        setSubmitting(false);
-      }
-      return;
-    }
-
-    if (!selectedProject) return;
+    if (!promptText || !effectiveCwd || unknownKey) return;
     setSubmitting(true);
     try {
-      const created = await api.request<{ task: TaskDto }>("/api/tasks", {
-        method: "POST",
-        body: JSON.stringify({
-          projectId: selectedProject.id,
-          title: promptText,
-          description: "",
-          acceptanceCriteria: "",
-          nextAction: "",
-          priority: "none",
-          taskTypeId: null,
-          worktreeEnabled: driverState.supportsWorktree ? effectiveWorktree : null,
-          worktreeBase: null,
-        }),
+      const pref = loadComposerPreference(selectedHost.id);
+      const fallback = pref?.provider ? null : fallbackProviderFromCatalog(selectedHost.modelCatalog);
+      const provider = pref?.provider || fallback?.provider;
+      const model = pref?.provider ? pref.modelId : fallback?.model;
+      const modeId = pref?.provider ? pref.modeId : fallback?.modeId;
+      const thinkingOptionId = pref?.provider ? pref.thinkingOptionId : fallback?.thinkingOptionId;
+      const res = await createHostWorkspaceApi(selectedHost.id, {
+        clientRequestId: pendingRequestId,
+        mode: hostSupportsWorktree && hostWorktree ? "worktree" : "directory",
+        cwd: effectiveCwd,
+        intakeMode: "conversational_dispatch",
+        ...(hostSupportsWorktree && hostWorktree && baseBranch ? { baseBranch } : {}),
+        agent: {
+          ...(provider ? { provider } : {}),
+          ...(model ? { model } : {}),
+          ...(modeId ? { modeId } : {}),
+          ...(thinkingOptionId ? { thinkingOptionId } : {}),
+          initialPrompt: promptText,
+        },
       });
-      const taskId = created.task.id;
-      setText("");
-      onChanged();
-      try {
-        await api.request(`/api/tasks/${taskId}/start`, { method: "POST", body: "{}" });
-      } catch (err) {
-        notify(wrapMessage("taskCreatedWithoutStarting", err instanceof ApiError ? err.displayText : errorText(err)));
+      if (res.status === "created") {
+        setText("");
+        setPendingRequestId(createClientMessageId());
+        if (res.conversationalPrompt === "unsupported_provider") {
+          notify(message("entryPromptUnsupportedProvider"));
+        } else if (res.conversationalPrompt === "disabled") {
+          notify(message("entryPromptDisabled"));
+        }
+        onChanged();
+        onOpenWorkspace?.(selectedHost.id, res.workspaceId, res.agentId);
+      } else {
+        setUnknownKey(res.idempotencyKey);
+        notify(message("entryCreateUnknown"));
       }
-      onOpenTask(taskId);
     } catch (err) {
-      notify(err instanceof ApiError ? err.displayText : errorText(err));
+      if (!(err instanceof ApiError) || err.status === 0 || err.status >= 500) {
+        setUnknownKey(`${selectedHost.id}:${pendingRequestId}`);
+        notify(message("entryCreateUnknown"));
+      } else {
+        notify(err.displayText);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -277,86 +322,55 @@ export function DeckEntry({
     }
   }
 
-  let hiddenHint: string | null = null;
-  if (selectedProject && !driverState.supportsWorktree) {
-    if (driverState.driver === "webhook") hiddenHint = t("entryWebhookHint");
-    else if (!driverState.connection) hiddenHint = t("entryNoDriverHint");
-    else if (selectedProject.worktreeEnabled === false) hiddenHint = t("entryNoWorktreeHint");
-    else if (!driverState.templateAllowsWorktree) hiddenHint = t("entryTemplateNoWorktreeHint");
-    else hiddenHint = t("entryDriverNoWorktreeHint");
-  }
-
+  const unavailableHint = !selectedHost
+    ? t("entryNoHostsHint")
+    : !selectedHostOnline
+      ? t("entryHostOfflineHint", selectedHost.name)
+      : null;
   const anchorLabel = selectedHost
-    ? `${selectedHost.name} · ${t("entryHostChipSuffix")}`
-    : selectedProject ? `@${selectedProject.name}` : t("driverUnknown");
-  const placeholder = selectedHost ? t("entryHostPlaceholder", selectedHost.name) : t("entryPlaceholder");
-  const canSubmit = resolvedTarget?.kind === "host"
-    ? Boolean(selectedHost && hostDir.trim() && text.trim() && !unknownKey && !submitting)
-    : Boolean(selectedProject && text.trim() && !submitting);
+    ? `${selectedHost.name} · ${t(selectedHostOnline ? "entryHostOnlineBadge" : "entryHostOfflineBadge")}`
+    : t("noHosts");
+  const placeholder = selectedHost
+    ? t("entryHostPlaceholder", selectedHost.name)
+    : t("entryNoHostsHint");
+  const canSubmit = Boolean(selectedHost && selectedHostOnline && effectiveCwd && text.trim() && !unknownKey && !submitting);
 
   const dock = (
     <div className="entry-dock">
       <div className="entry-box">
-        {pickerOpen ? (
-          <div ref={pickerRef} id={listboxId} className="entry-popover" role="listbox" aria-label={t("entryProjectPicker")}>
-            <div className="pop-section-label">{t("entryGroupProjects")}</div>
-            {activeProjects.map((project) => {
-              const state = projectDriverState(project, connections, templates);
-              const badge = state.driver === "webhook"
-                ? t("driverWebhook")
-                : state.supportsWorktree ? t("entryWorktreeReady") : t("entryAutoRouteBadge");
+        {pickerOpen && paseoHosts.length > 0 ? (
+          <div ref={pickerRef} id={listboxId} className="entry-popover" role="listbox" aria-label={t("entryHostPicker")}>
+            <div className="pop-section-label">{t("entryGroupHosts")}</div>
+            {paseoHosts.map((host) => {
+              const online = isHostOnline(host);
               return (
                 <button
-                  key={project.id}
+                  key={host.id}
                   type="button"
                   className="pop-row"
                   role="option"
-                  aria-selected={selectedProject?.id === project.id}
+                  aria-selected={selectedHost?.id === host.id}
                   onClick={() => {
-                    setTarget({ kind: "project", projectId: project.id });
+                    setSelectedHostChoice(host.id);
+                    writeStoredHostId(host.id);
                     setPickerOpen(false);
                     pickerButton.current?.focus();
                   }}
                 >
                   <span className="entry-project-copy">
-                    <strong>{project.name}</strong>
-                    <span className="meta">{project.summary || t("noSummary")}</span>
+                    <strong>{host.name}</strong>
+                    <span className="meta mono">{host.defaultChatCwd?.trim() || DEFAULT_CHAT_CWD_ALIAS}</span>
                   </span>
-                  <Badge tone={state.supportsWorktree ? "success" : "neutral"}>{badge}</Badge>
+                  <Badge tone={online ? "success" : "neutral"}>
+                    {online ? t("entryHostOnlineBadge") : t("entryHostOfflineBadge")}
+                  </Badge>
                 </button>
               );
             })}
-            {paseoHosts.length > 0 ? (
-              <>
-                <div className="pop-section-label entry-pop-divider">{t("entryGroupHosts")}</div>
-                {paseoHosts.map((host) => (
-                  <button
-                    key={host.id}
-                    type="button"
-                    className="pop-row"
-                    role="option"
-                    aria-selected={selectedHost?.id === host.id}
-                    onClick={() => {
-                      setTarget({ kind: "host", connectionId: host.id });
-                      setPickerOpen(false);
-                      pickerButton.current?.focus();
-                    }}
-                  >
-                    <span className="entry-project-copy">
-                      <strong>{host.name}</strong>
-                      <span className="meta mono">{host.place}</span>
-                    </span>
-                    <Badge tone={host.freshness === "live" ? "success" : "neutral"}>
-                      {host.freshness === "live" ? t("entryHostOnlineBadge") : t("entryHostOfflineBadge")}
-                    </Badge>
-                  </button>
-                ))}
-              </>
-            ) : null}
           </div>
         ) : null}
 
-        {existingOpen && selectedHost ? (
+        {existingOpen && selectedHost && selectedHostOnline ? (
           <div ref={existingRef} className="entry-popover entry-existing-pop" role="listbox" aria-label={t("entryExistingWorkspaces")}>
             <div className="pop-section-label">{t("entryExistingWorkspaces")} · {selectedHost.name}</div>
             {existingWorkspaces.length === 0 ? (
@@ -399,12 +413,12 @@ export function DeckEntry({
             placeholder={placeholder}
             autoComplete="off"
             value={text}
-            disabled={!resolvedTarget || submitting || Boolean(unknownKey)}
-            onChange={(event) => handleTextChange(event.target.value)}
+            disabled={!selectedHost || !selectedHostOnline || submitting || Boolean(unknownKey)}
+            onChange={(event) => setText(event.target.value)}
             onKeyDown={handleKeyDown}
           />
           <Button type="button" size="sm" disabled={!canSubmit} onClick={() => void submit()}>
-            {submitting ? t("entryCreating") : selectedHost ? t("entryCreateAndChat") : t("entrySend")}
+            {submitting ? t("entryCreating") : t("entryCreateAndChat")}
           </Button>
         </div>
 
@@ -413,18 +427,18 @@ export function DeckEntry({
             <button
               ref={pickerButton}
               type="button"
-              className={`anchor-chip ${selectedHost || (selectedProject && !selectedProject.isDefault) ? "bound" : ""}`}
+              className={`anchor-chip ${selectedHost && selectedHostOnline ? "bound" : ""}`}
               aria-haspopup="listbox"
               aria-expanded={pickerOpen}
               aria-controls={listboxId}
-              disabled={!resolvedTarget}
+              disabled={paseoHosts.length === 0}
               onClick={() => setPickerOpen((open) => !open)}
             >
               <span>{anchorLabel}</span>
               <ChevronDown size={11} aria-hidden="true" />
             </button>
 
-            {selectedHost ? (
+            {selectedHost && selectedHostOnline ? (
               <>
                 <span className="entry-dir-chip">
                   <Folder size={12} aria-hidden="true" />
@@ -435,7 +449,10 @@ export function DeckEntry({
                     aria-label={t("entryWorkspaceDirPlaceholder")}
                     placeholder={t("entryWorkspaceDirPlaceholder")}
                     value={hostDir}
-                    onChange={(e) => setHostDir(e.target.value)}
+                    onChange={(e) => {
+                      setDirTouched(true);
+                      setHostDir(e.target.value);
+                    }}
                   />
                   <datalist id={dirListId}>
                     {dirSuggestions.map((dir) => <option key={dir} value={dir} />)}
@@ -466,35 +483,28 @@ export function DeckEntry({
                   </>
                 ) : null}
               </>
-            ) : driverState.supportsWorktree ? (
-              <button
-                type="button"
-                className={`anchor-chip ${effectiveWorktree ? "wt-on" : ""}`}
-                aria-pressed={effectiveWorktree}
-                onClick={() => setWorktreeChoice(!effectiveWorktree)}
-              >
-                {effectiveWorktree ? t("entryWorktreeOn") : t("entryWorktreeOff")}
-              </button>
-            ) : hiddenHint ? (
-              <span className="meta entry-hint">{hiddenHint}</span>
+            ) : unavailableHint ? (
+              <span className="meta entry-hint" role="status">{unavailableHint}</span>
             ) : null}
           </div>
 
-          {selectedHost ? (
-            <Button
-              ref={existingBtn}
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={() => setExistingOpen((open) => !open)}
-            >
-              {t("entryExistingWorkspaces")}
-            </Button>
-          ) : (
-            <Button type="button" size="sm" variant="ghost" disabled={!selectedProject} onClick={() => onOpenCreateTask(selectedProject?.id)}>
+          <div className="entry-foot-actions">
+            {selectedHost ? (
+              <Button
+                ref={existingBtn}
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={!selectedHostOnline}
+                onClick={() => setExistingOpen((open) => !open)}
+              >
+                {t("entryExistingWorkspaces")}
+              </Button>
+            ) : null}
+            <Button type="button" size="sm" variant="ghost" onClick={() => onOpenCreateTask()}>
               {t("entryFullForm")}
             </Button>
-          )}
+          </div>
         </div>
       </div>
     </div>

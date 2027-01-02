@@ -147,6 +147,7 @@ export function presentAgentConnections(
       watchEnabled: connection.watchEnabled,
       injectFolioMcp: connection.injectFolioMcp,
       systemPromptLength: connection.systemPrompt.length,
+      defaultChatCwd: connection.defaultChatCwd,
       connection: connection.connection,
       subscription: connection.subscription,
       freshness: connection.freshness,

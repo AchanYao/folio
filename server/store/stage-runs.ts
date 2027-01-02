@@ -12,6 +12,7 @@ import { listStageRunListSummaries, type StageRunListSummary } from "./task-list
 import {
   findActiveTaskForAgentQuery,
   findActiveTaskForWorkspaceQuery,
+  findLatestTaskForAgentQuery,
   listActiveTasksForConnectionWorkspacesQuery,
   listOpenUnboundRunsWithCwdQuery,
   type ActiveTaskBindingRow,
@@ -756,6 +757,10 @@ export class StageRunsStore {
 
   findActiveTaskForAgent(connectionId: string, endpointGeneration: number, agentId: string): ActiveTaskBindingRow | null {
     return findActiveTaskForAgentQuery(this.db, connectionId, endpointGeneration, agentId);
+  }
+
+  findLatestTaskForAgent(connectionId: string, endpointGeneration: number, agentId: string): ActiveTaskBindingRow | null {
+    return findLatestTaskForAgentQuery(this.db, connectionId, endpointGeneration, agentId);
   }
 
   listActiveTasksForConnectionWorkspaces(connectionId: string, endpointGeneration: number): ActiveTaskBindingRow[] {

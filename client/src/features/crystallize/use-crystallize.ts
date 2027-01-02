@@ -173,11 +173,12 @@ export function useCrystallize({
   }, [undoActive]);
 
   const managedOwner = agent?.managedTask ?? null;
+  const convertedOwner = managedOwner ?? agent?.boundTask ?? null;
   const canTrigger = Boolean(
     agent
     && hostOnline
     && !archived
-    && managedOwner === null
+    && convertedOwner === null
     && !agent.labels?.["folio.task_id"]?.trim()
     && activeProjects.length > 0,
   );

@@ -20,6 +20,7 @@ import { ReviewBriefsStore } from "./review-briefs.js";
 import { PromptTemplatesStore } from "./prompt-templates.js";
 import { RolesStore } from "./roles.js";
 import { ScheduleImportsStore } from "./schedule-imports.js";
+import { SessionDispatchOpsStore } from "./session-dispatch-ops.js";
 import { SessionWatchesStore } from "./session-watches.js";
 import { SCHEDULING_SETTING_KEY, SettingsStore } from "./settings.js";
 import { SetupProposalsStore } from "./setup-proposals.js";
@@ -74,6 +75,7 @@ export class FolioStore {
   readonly shares: SharesStore;
   readonly setupProposals: SetupProposalsStore;
   readonly scheduleImports: ScheduleImportsStore;
+  readonly sessionDispatchOps: SessionDispatchOpsStore;
   readonly sessionWatches: SessionWatchesStore;
   readonly workspaceLabelState: WorkspaceLabelStateStore;
   readonly workspaceTitleState: WorkspaceTitleStateStore;
@@ -149,6 +151,7 @@ export class FolioStore {
     this.shares = new SharesStore(this.db);
     this.setupProposals = new SetupProposalsStore(this.db);
     this.scheduleImports = new ScheduleImportsStore(this.db);
+    this.sessionDispatchOps = new SessionDispatchOpsStore(this.db);
     this.sessionWatches = new SessionWatchesStore(this.db);
     this.workspaceLabelState = new WorkspaceLabelStateStore(this.db);
     this.workspaceTitleState = new WorkspaceTitleStateStore(this.db);

@@ -309,6 +309,7 @@ export type ConnectionDto = {
   injectFolioMcp: boolean;
   allowHumanPermissionProxy?: boolean;
   systemPrompt: string;
+  defaultChatCwd?: string;
   connection: "idle" | "connecting" | "connected" | "disconnected" | "disposed" | "error";
   subscription: "none" | "healthy" | "restoring" | "error";
   freshness: "none" | "live" | "stale";

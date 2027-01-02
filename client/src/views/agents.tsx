@@ -11,6 +11,7 @@ import { Disclosure } from "@/components/ui/disclosure";
 import { Field } from "@/components/ui/field";
 import { Select } from "@/components/ui/select";
 import { SessionFleetBoard } from "@/features/hosts/fleet-tree";
+import { HostDefaultChatCwdEditor } from "@/features/hosts/host-default-chat-cwd-editor";
 import { HostList } from "@/features/hosts/host-list";
 import { PermissionProxyToggle } from "@/features/hosts/permission-proxy-toggle";
 import { WebhookConnectionDetail, WebhookConnectionForm, WebhookTargetSecret, type WrittenTarget } from "@/features/hosts/webhook-connection";
@@ -493,6 +494,7 @@ function ConnectionDetail({
       {!inject && <p className="tiny" id={injectHintId}>{t("hostInjectHint")}</p>}
       {toggleError ? <p className="note bad" role="alert">{display(toggleError, language)}</p> : null}
       <PermissionProxyToggle connection={connection} authRequired={authRequired} demo={demo} busy={busy} onRefresh={onRefresh} />
+      <HostDefaultChatCwdEditor connection={connection} busy={busy} onRefresh={onRefresh} />
       <HostSystemPromptEditor connection={connection} busy={busy} onRefresh={onRefresh} />
       {pairingError ? <p className="note bad" role="alert">{display(pairingError, language)}</p> : null}
       {connection.lastError ? <p className="note bad">{display(connectionErrorText(connection.lastError), language)}</p> : null}

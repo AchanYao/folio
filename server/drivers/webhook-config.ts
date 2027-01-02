@@ -34,7 +34,7 @@ export function webhookSecretValues(snapshot: WebhookDriverSecret): string[] {
 export function webhookConnectionSummary(row: ConnectionRow) {
   const config = parseConfig(row);
   return { id: row.id, name: row.name, driverType: "webhook" as const, transport: "webhook" as const,
-    capabilities: capabilitiesForDriver("webhook"), place: `${row.url}${config?.hasUrlPathOrQuery ? "/••••" : ""}` };
+    capabilities: capabilitiesForDriver("webhook"), place: `${row.url}${config?.hasUrlPathOrQuery ? "/••••" : ""}`, defaultChatCwd: "" };
 }
 
 export class WebhookDriverConfigs {
@@ -66,7 +66,7 @@ export class WebhookDriverConfigs {
     const config = parseConfig(row);
     const hasSigningSecret = Boolean(config && this.secrets.getWebhookDriverGeneration(row.id, config.configGeneration));
     return { ...webhookConnectionSummary(row), url: row.url, hasPassword: false, hasRelayKey: false, watchEnabled: false,
-      injectFolioMcp: false, systemPrompt: "", connection: "idle", subscription: "none", freshness: "none", observedAt: null,
+      injectFolioMcp: false, systemPrompt: "", defaultChatCwd: "", connection: "idle", subscription: "none", freshness: "none", observedAt: null,
       retrying: false, nextRetryAt: null, retryAttempt: 0, lastError: null, compatWarning: null, agents: [], modelCatalog: null,
       ...(config ? { webhookConfig: { ...config, hasSigningSecret } } : {}) };
   }

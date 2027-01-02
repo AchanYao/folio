@@ -5,7 +5,6 @@ import type { ProjectDto, TaskDto } from "@shared/dto/task";
 import type { WorkflowTemplateDto } from "@shared/dto/workflow";
 import type { ChatEntry } from "@shared/dto/stage-chat";
 import type { RewindModeDto } from "@shared/dto/workspace-controls";
-import { Button } from "@/components/ui/button";
 import { notify } from "@/components/ui/feedback";
 import { ApiError, api } from "@/lib/api";
 import { errorText } from "@/lib/labels";
@@ -43,6 +42,7 @@ import { useCrystallize } from "@/features/crystallize/use-crystallize";
 import { ThreadSlotContextProvider } from "@/features/plugins/slot-context";
 import { CommentSelectionBar } from "@/views/detail/comment-selection-bar";
 import { ArchivedAgentBanner, ArchivedReadOnlyFooter, ManagedReadOnlyFooter } from "./archived-agent-banner";
+import { ConvertedTaskBanner } from "./converted-task-banner";
 import { useWorkspaceChat } from "./use-workspace-chat";
 import { WorkspaceSheetHeader } from "./workspace-sheet-header";
 
@@ -135,11 +135,29 @@ export function WorkspaceSheetView({
 
   const agent = chat.activeAgent;
   const managedOwner = agent?.managedTask ?? null;
+  const boundTask = agent?.boundTask ?? null;
+  const convertedTask = managedOwner ?? boundTask;
   const isReadOnly = chat.archived || managedOwner !== null;
   const isRunning = agent?.status === "running" || agent?.status === "initializing";
   const hostFeatures = chat.detail?.hostFeatures ?? conn?.hostFeatures ?? null;
   const rewindModes = useMemo(() => supportedRewindModes(agent?.capabilities), [agent?.capabilities]);
   const unknownLocked = chat.unknownItems.length > 0;
+
+  // Silently re-check workspace detail (without reconnecting SSE) when live SSE turns
+  // or task events arrive while no converted task banner is shown yet.
+  const activeAgentId = agent?.id ?? null;
+  const hasConvertedTask = convertedTask !== null;
+  const refreshDetailOnly = chat.refreshDetailOnly;
+  const liveTick = chat.liveTick;
+  const taskEventKey = taskEventNotice ? `${taskEventNotice.seq}:${taskEventNotice.wildcard ? "*" : taskEventNotice.taskIds.join(",")}` : "";
+  useEffect(() => {
+    if (!visible || !activeAgentId || hasConvertedTask) return;
+    if (liveTick === 0 && !taskEventKey) return;
+    const timer = window.setTimeout(() => {
+      refreshDetailOnly();
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [visible, activeAgentId, hasConvertedTask, liveTick, taskEventKey, refreshDetailOnly]);
 
   const dictation = useComposerDictation({
     enabled: !isReadOnly && Boolean(agent),
@@ -419,14 +437,7 @@ export function WorkspaceSheetView({
 
       <div className="sheet-body ws-sheet-body">
         {chat.error ? <p className="note bad">{display(chat.error, language)}</p> : null}
-        {managedOwner ? (
-          <div className="ws-managed-banner" role="status">
-            <span>{t("wsManagedAgentNotice", managedOwner.taskTitle)}</span>
-            <Button type="button" size="sm" variant="outline" onClick={() => onOpenTask(managedOwner.taskId)}>
-              {t("wsGoToTaskSheet")}
-            </Button>
-          </div>
-        ) : null}
+        <ConvertedTaskBanner managedOwner={managedOwner} boundTask={boundTask} onOpenTask={onOpenTask} />
         {chat.archived && !managedOwner ? (
           <ArchivedAgentBanner
             supportsNativeUnarchive={hostFeatures?.unarchiveAgent === true}

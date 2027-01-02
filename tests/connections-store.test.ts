@@ -45,6 +45,7 @@ function connection(id: string, createdAt: string, sortOrder = 0): ConnectionRow
     inject_folio_mcp: 1,
     allow_human_permission_proxy: 0,
     system_prompt: "",
+    default_chat_cwd: "",
     server_id: "srv_old",
     endpoint_generation: 0,
     sort_order: sortOrder,

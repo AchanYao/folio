@@ -231,23 +231,33 @@ export function mountAgentMcp<E extends { Variables: FolioVariables }>(
             : { args, defaultedStageRun: null };
           const effectiveArgs = resolved.args;
           if (actor.kind === "agent" && DISPATCH_SET[name]) {
+            const hasTaskId = effectiveArgs.taskId !== undefined;
             const taskId = typeof effectiveArgs.taskId === "string" ? effectiveArgs.taskId.trim() : "";
-            if (taskId && !adminDispatchAllowed(opts.store, taskId)) {
+            if ((name !== "get_dispatch_context" || hasTaskId) && taskId && !adminDispatchAllowed(opts.store, taskId)) {
               outcome = "denied";
               return c.json({ jsonrpc: "2.0", id, result: toolError(403, "dispatch_disabled", renderError("agent.dispatch_stage_disabled", "en")) });
             }
           }
           const dispatchSource = actor.kind === "agent" ? extractDispatchSourceHeaders((headerName) => c.req.header(headerName)) : undefined;
+          const rawAgentHeader = c.req.header("x-folio-source-agent-id");
+          const rawServerHeader = c.req.header("x-folio-source-server-id");
+          const sessionSourceHeaders = actor.kind === "agent" && name === "dispatch_from_session"
+            ? {
+                ...(rawAgentHeader !== undefined ? { agentId: rawAgentHeader } : {}),
+                ...(rawServerHeader !== undefined ? { serverId: rawServerHeader } : {}),
+              }
+            : undefined;
           try {
             const payload = await callTool(
               opts,
               actor,
               name,
               effectiveArgs,
-              name === "deliver_stage" || name === "dispatch_task" ? responseFinished(c.env) : undefined,
+              name === "deliver_stage" || name === "dispatch_task" || name === "dispatch_from_session" ? responseFinished(c.env) : undefined,
               contextHeaders,
               dispatchSource,
               resolved.defaultedStageRun,
+              sessionSourceHeaders,
             );
             outcome = "ok";
             return c.json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(payload) }] } });

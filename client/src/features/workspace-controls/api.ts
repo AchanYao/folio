@@ -48,6 +48,7 @@ export function createHostWorkspaceApi(
     title?: string;
     baseBranch?: string;
     branchName?: string;
+    intakeMode?: "plain" | "conversational_dispatch";
     agent?: {
       provider?: string;
       model?: string | null;

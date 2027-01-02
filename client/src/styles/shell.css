@@ -642,6 +642,7 @@
   flex-wrap: wrap;
 }
 .entry-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.entry-foot-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; flex-wrap: wrap; }
 .anchor-chip {
   border: 1px solid hsl(var(--border));
   background: hsl(var(--muted));
@@ -659,7 +660,7 @@
 .anchor-chip:hover { border-color: hsl(var(--primary) / 0.5); }
 .anchor-chip.bound { background: hsl(var(--primary) / 0.12); border-color: hsl(var(--primary)); color: hsl(var(--primary)); }
 .anchor-chip.wt-on { background: hsl(var(--success-soft)); border-color: transparent; color: hsl(var(--success)); }
-.entry-hint { min-width: 0; }
+.entry-hint { min-width: 0; overflow-wrap: anywhere; }
 .entry-popover {
   position: absolute;
   left: 0;

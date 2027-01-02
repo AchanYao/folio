@@ -287,9 +287,17 @@
     "离线",
     "Offline"
   ],
+  "entryHostOfflineHint": [
+    "宿主机「{0}」当前离线，无法发起游离对话；可切换在线机器或使用「完整表单」。",
+    "Host “{0}” is offline and cannot start a free chat. Switch to an online host or use Full form."
+  ],
   "entryHostOnlineBadge": [
     "在线",
     "Online"
+  ],
+  "entryHostPicker": [
+    "选择 Paseo 宿主机",
+    "Choose Paseo host"
   ],
   "entryHostPlaceholder": [
     "输入首条指令，在 {0} 创建工作区并开始对话...",
@@ -298,6 +306,18 @@
   "entryNoExistingWorkspaces": [
     "该主机暂无活跃工作区",
     "No active workspaces on this host"
+  ],
+  "entryNoHostsHint": [
+    "尚未配置 Paseo 宿主机，请先前往宿主机页添加，或使用右侧「完整表单」建单。",
+    "No Paseo hosts configured yet. Add one in Hosts, or use Full form to create a task."
+  ],
+  "entryPromptDisabled": [
+    "已创建对话；任务分发已关闭，未注入对话式分发指令。",
+    "Chat created; task dispatch is turned off, so conversational dispatch instructions were not injected."
+  ],
+  "entryPromptUnsupportedProvider": [
+    "已创建对话；当前所选模型不支持原生系统提示词，未注入对话式分发指令。",
+    "Chat created; the selected provider does not support native system prompts, so conversational dispatch instructions were not injected."
   ],
   "entryRefreshWorkspaces": [
     "刷新核对",
@@ -395,6 +415,10 @@
   "wsBackToDeck": [
     "返回台面",
     "Back to Deck"
+  ],
+  "wsConvertedTaskNotice": [
+    "此游离会话已转化为正式任务「{0}」。",
+    "This free session has been converted to task “{0}”."
   ],
   "wsEmptyAgents": [
     "该工作区暂无 Agent，点击右上角新开一个会话。",

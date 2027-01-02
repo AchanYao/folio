@@ -192,7 +192,7 @@ export class PaseoBridge implements PaseoPort {
       hasRelayKey: Boolean(this.secrets.getDaemonKey(connection.id)),
       watchEnabled: connection.watch_enabled === 1,
       injectFolioMcp: connection.inject_folio_mcp === 1,
-      systemPrompt: connection.system_prompt,
+      systemPrompt: connection.system_prompt, defaultChatCwd: connection.default_chat_cwd,
       connection: connectionPhase, subscription, freshness, observedAt,
       retrying: Boolean(runtime?.retryTimer || runtime?.nextRetryAt),
       nextRetryAt: runtime?.nextRetryAt ?? null, retryAttempt: runtime?.retryAttempt ?? 0,

@@ -108,3 +108,30 @@ export function listActiveTasksForConnectionWorkspacesQuery(
       )
     ORDER BY r.started_at DESC, r.rowid DESC`).all(connectionId, endpointGeneration) as ActiveTaskBindingRow[];
 }
+
+/**
+ * Read-only query returning the latest non-canceled task bound to an agent,
+ * including `done` and `closed` tasks (e.g. a parent closed by `split`).
+ * Used strictly for UI navigation banners (`boundTask`), never for write fences.
+ */
+export function findLatestTaskForAgentQuery(
+  db: Database.Database,
+  connectionId: string,
+  endpointGeneration: number,
+  agentId: string,
+): ActiveTaskBindingRow | null {
+  const row = db.prepare(`SELECT r.id AS runId, r.task_id AS taskId, t.title AS taskTitle, t.status AS taskStatus,
+      r.task_stage_id AS stageId, s.name AS stageName, r.paseo_workspace_id AS workspaceId,
+      r.paseo_agent_id AS agentId, r.cwd AS cwd
+    FROM stage_runs r
+    JOIN tasks t ON t.id = r.task_id
+    JOIN task_stages s ON s.id = r.task_stage_id
+    WHERE r.connection_id = ?
+      AND COALESCE(r.paseo_endpoint_generation, 0) = ?
+      AND r.paseo_agent_id = ?
+      AND r.status <> 'canceled'
+    ORDER BY CASE WHEN r.status IN ('starting', 'running', 'waiting_human', 'waiting_timer', 'awaiting_delivery') THEN 0 ELSE 1 END,
+      r.started_at DESC, r.rowid DESC
+    LIMIT 1`).get(connectionId, endpointGeneration, agentId) as ActiveTaskBindingRow | undefined;
+  return row ?? null;
+}

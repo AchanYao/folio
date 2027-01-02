@@ -37,6 +37,7 @@ export const ADMIN_TOOLS = [
   "close_task",
   "start_workflow",
   "attach_session",
+  "dispatch_from_session",
   "patch_task_workflow",
   "approve_stage",
   "reject_stage",

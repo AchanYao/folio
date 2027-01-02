@@ -34,7 +34,7 @@ type ListedTool = {
 
 const RUN_EDIT_KEYS = ["acceptanceCriteria", "description", "reason", "taskId", "title"];
 const RUN_REJECT_KEYS = ["nextAction", "reason", "targetStageId", "taskId"];
-const OPTIONAL_ADMIN_TASK_ID_TOOLS = new Set(["list_model_switch_events", "list_task_events"]);
+const OPTIONAL_ADMIN_TASK_ID_TOOLS = new Set(["get_dispatch_context", "list_model_switch_events", "list_task_events"]);
 const CONDITIONAL = [
   "reject_stage",
   "update_task",

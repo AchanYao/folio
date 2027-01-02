@@ -15,6 +15,7 @@ export type ConnectionRow = {
   inject_folio_mcp: number;
   allow_human_permission_proxy: number;
   system_prompt: string;
+  default_chat_cwd: string;
   server_id: string | null;
   endpoint_generation: number;
   sort_order: number;
@@ -54,16 +55,17 @@ export class ConnectionsStore {
     return (this.db.prepare("SELECT * FROM connections WHERE id = ?").get(id) as ConnectionRow | undefined) ?? null;
   }
 
-  insertConnection(row: Omit<ConnectionRow, "sort_order" | "driver_type" | "driver_config_json" | "allow_human_permission_proxy"> & Partial<Pick<ConnectionRow, "sort_order" | "driver_type" | "driver_config_json" | "allow_human_permission_proxy">>): void {
+  insertConnection(row: Omit<ConnectionRow, "sort_order" | "driver_type" | "driver_config_json" | "allow_human_permission_proxy" | "default_chat_cwd"> & Partial<Pick<ConnectionRow, "sort_order" | "driver_type" | "driver_config_json" | "allow_human_permission_proxy" | "default_chat_cwd">>): void {
     const driverType = row.driver_type ?? "paseo";
     if (!isExecutionDriverType(driverType)) throw new Error("Unknown execution driver");
     const allowHumanPermissionProxy = row.allow_human_permission_proxy ? 1 : 0;
+    const defaultChatCwd = row.default_chat_cwd ?? "";
     const insert = () => {
       const sortOrder = row.sort_order
         ?? (this.db.prepare("SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order FROM connections").get() as { next_order: number }).next_order;
       this.db
         .prepare(
-          "INSERT INTO connections(id, name, url, transport, relay_security, watch_enabled, inject_folio_mcp, allow_human_permission_proxy, system_prompt, server_id, endpoint_generation, sort_order, created_at, updated_at, driver_type, driver_config_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          "INSERT INTO connections(id, name, url, transport, relay_security, watch_enabled, inject_folio_mcp, allow_human_permission_proxy, system_prompt, default_chat_cwd, server_id, endpoint_generation, sort_order, created_at, updated_at, driver_type, driver_config_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .run(
           row.id,
@@ -75,6 +77,7 @@ export class ConnectionsStore {
           row.inject_folio_mcp,
           allowHumanPermissionProxy,
           row.system_prompt,
+          defaultChatCwd,
           row.server_id,
           row.endpoint_generation,
           sortOrder,
@@ -127,6 +130,7 @@ export class ConnectionsStore {
       allow_human_permission_proxy?: number;
       driver_config_json?: string;
       system_prompt?: string;
+      default_chat_cwd?: string;
       server_id?: string | null;
       endpoint_generation?: number;
       updated_at: string;
@@ -141,7 +145,7 @@ export class ConnectionsStore {
     const runUpdate = () => {
       this.db
         .prepare(
-          "UPDATE connections SET name = ?, url = ?, transport = ?, relay_security = ?, watch_enabled = ?, inject_folio_mcp = ?, allow_human_permission_proxy = ?, system_prompt = ?, server_id = ?, endpoint_generation = ?, updated_at = ?, driver_config_json = ? WHERE id = ?",
+          "UPDATE connections SET name = ?, url = ?, transport = ?, relay_security = ?, watch_enabled = ?, inject_folio_mcp = ?, allow_human_permission_proxy = ?, system_prompt = ?, default_chat_cwd = ?, server_id = ?, endpoint_generation = ?, updated_at = ?, driver_config_json = ? WHERE id = ?",
         )
         .run(
           patch.name ?? current.name,
@@ -152,6 +156,7 @@ export class ConnectionsStore {
           patch.inject_folio_mcp ?? current.inject_folio_mcp,
           nextAllowProxy,
           patch.system_prompt ?? current.system_prompt,
+          patch.default_chat_cwd ?? current.default_chat_cwd,
           patch.server_id === undefined ? current.server_id : patch.server_id,
           nextGeneration,
           patch.updated_at,

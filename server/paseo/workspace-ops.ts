@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { NormalizedAgent } from "@shared/dto/connection.js";
 import type {
+  ConversationalPromptOutcomeDto,
   CreateWorkspaceResultDto,
   DirectorySuggestionsResponseDto,
   HostControlFeaturesDto,
@@ -214,8 +215,10 @@ export async function createHostWorkspace(input: {
     thinkingOptionId?: string | null;
     title?: string | null;
     initialPrompt?: string;
+    systemPrompt?: string;
     uploadIds?: string[];
   };
+  conversationalPrompt?: ConversationalPromptOutcomeDto;
 }): Promise<{ status: 200 | 202; body: CreateWorkspaceResultDto }> {
   const session = captureDaemonControl(input.bridge, input.connectionId, input.endpointGeneration);
   const idempotencyKey = `folio-ws-create:${input.clientRequestId}`;
@@ -237,6 +240,7 @@ export async function createHostWorkspace(input: {
         path: input.source.path,
         ...(input.source.projectId ? { projectId: input.source.projectId } : {}),
       };
+  const agentCwd = input.source.kind === "worktree" ? input.source.cwd : input.source.path;
   if (!session.isValid()) throw httpError(409, "not_live", "workspace.host_offline");
   try {
     const result = await session.access.createWorkspace({
@@ -247,11 +251,13 @@ export async function createHostWorkspace(input: {
         ? {
             agent: {
               ...(parsedProvider.provider ? { provider: parsedProvider.provider as never } : {}),
+              cwd: agentCwd,
               ...(parsedProvider.model ? { model: parsedProvider.model } : {}),
               ...(input.agent.modeId ? { modeId: input.agent.modeId } : {}),
               ...(input.agent.thinkingOptionId ? { thinkingOptionId: input.agent.thinkingOptionId } : {}),
               ...(input.agent.title ? { title: input.agent.title } : {}),
               ...(input.agent.initialPrompt?.trim() ? { initialPrompt: session.redact(input.agent.initialPrompt.trim()) } : {}),
+              ...(input.agent.systemPrompt?.trim() ? { systemPrompt: input.agent.systemPrompt } : {}),
               ...(attachments?.length ? { attachments } : {}),
             },
           }
@@ -278,6 +284,7 @@ export async function createHostWorkspace(input: {
         title: result.workspace?.title
           ? session.redact(result.workspace.title)
           : result.workspace?.name ? session.redact(result.workspace.name) : null,
+        ...(input.conversationalPrompt ? { conversationalPrompt: input.conversationalPrompt } : {}),
       },
     };
   } catch (error) {

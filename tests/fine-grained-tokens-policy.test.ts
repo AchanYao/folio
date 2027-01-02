@@ -81,11 +81,11 @@ describe("fine-grained tokens: policy bijection, default-deny, and introspection
     expect(agentRoutes.filter((key) => key === authMiddleware)).toEqual([authMiddleware]);
     const mountedAgentRoutes = agentRoutes.filter((key) => key !== authMiddleware).sort();
     expect(Object.keys(AGENT_ROUTE_POLICIES).sort()).toEqual(mountedAgentRoutes);
-    expect(mountedAgentRoutes).toHaveLength(120);
+    expect(mountedAgentRoutes).toHaveLength(122);
 
     const mcpToolNames = [...STAGE_TOOLS, "spawn_child_tasks", ...SETUP_TOOLS, ...DISPATCH_TOOLS, ...SESSION_WATCH_TOOLS, ...ADMIN_TOOLS].sort();
     expect(Object.keys(AGENT_MCP_TOOL_POLICIES).sort()).toEqual(mcpToolNames);
-    expect(mcpToolNames).toHaveLength(75);
+    expect(mcpToolNames).toHaveLength(76);
 
     const fullActor = {
       kind: "agent" as const,

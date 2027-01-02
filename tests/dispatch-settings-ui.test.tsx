@@ -304,6 +304,7 @@ it("loads dispatch settings, previews the built-in prompt, saves custom config, 
       { provider: "omp/custom-model", modeId: "chat", thinkingOptionId: "medium" },
     ],
     promptTemplate: "自定义分发提示词",
+    conversationalPromptTemplate: "",
     version: 2,
   });
   await until(() => expect(document.querySelector(".feedback")?.textContent).toContain("任务分发设置已保存"));

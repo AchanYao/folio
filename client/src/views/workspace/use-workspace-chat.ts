@@ -73,6 +73,7 @@ export function useWorkspaceChat({
   const [restoring, setRestoring] = useState(false);
   const [restoreError, setRestoreError] = useState<DisplayText | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [liveTick, setLiveTick] = useState(0);
   const detailGenRef = useRef(0);
 
   const commitTimeline = useCallback((next: ChatTimelineState) => {
@@ -81,6 +82,19 @@ export function useWorkspaceChat({
   }, []);
 
   const refresh = useCallback(() => setRefreshTick((v) => v + 1), []);
+
+  const refreshDetailOnly = useCallback(() => {
+    if (!visible) return;
+    const gen = ++detailGenRef.current;
+    void fetchWorkspaceDetail(connectionId, workspaceId)
+      .then((res) => {
+        if (detailGenRef.current !== gen) return;
+        setDetail(res);
+      })
+      .catch(() => {
+        /* Silent detail refresh must not disrupt an active SSE timeline. */
+      });
+  }, [connectionId, workspaceId, visible]);
 
   useEffect(() => {
     if (!visible) return;
@@ -208,9 +222,11 @@ export function useWorkspaceChat({
               }
               if (frame.type === "snapshot") {
                 commitTimeline(applySnapshot(frame.page, null));
+                setLiveTick((v) => v + 1);
                 refreshAuxiliary();
               } else if (frame.type === "reset") {
                 commitTimeline(applySnapshot(frame.page, frame.reason));
+                setLiveTick((v) => v + 1);
                 refreshAuxiliary();
               } else if (frame.type === "page") {
                 commitTimeline(applyChatPage(timelineRef.current, frame.page, "append"));
@@ -226,6 +242,7 @@ export function useWorkspaceChat({
                 if (frame.entry.clientMessageId) {
                   setLocalItems((prev) => prev.filter((item) => item.messageId !== frame.entry.clientMessageId));
                 }
+                setLiveTick((v) => v + 1);
                 refreshAuxiliary();
               } else if (frame.type === "rewind") {
                 const applied = applyRewindFrame(timelineRef.current, frame.epoch, frame.retirement);
@@ -476,5 +493,7 @@ export function useWorkspaceChat({
     restoreError,
     restoreArchivedAgent,
     refresh,
+    refreshDetailOnly,
+    liveTick,
   };
 }

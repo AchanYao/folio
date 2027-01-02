@@ -100,11 +100,31 @@ function errorCode(error: unknown): string | undefined {
 }
 
 const MAX_SYSTEM_PROMPT_LENGTH = 20_000;
+const MAX_DEFAULT_CHAT_CWD_LENGTH = 2_000;
 
 function optionalSystemPrompt(value: unknown): string | undefined {
   if (value === undefined) return undefined;
   if (value === null) return "";
   return text(value, "系统提示词", 0, MAX_SYSTEM_PROMPT_LENGTH);
+}
+
+function optionalDefaultChatCwd(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return "";
+  if (typeof value !== "string") {
+    throw httpError(400, "bad_field", "field.must_be_text", { label: "defaultChatCwd" });
+  }
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      throw httpError(400, "bad_field", "field.wrong_type", { label: "defaultChatCwd" });
+    }
+  }
+  const trimmed = value.trim();
+  if (trimmed.length > MAX_DEFAULT_CHAT_CWD_LENGTH) {
+    throw httpError(400, "bad_field", "field.too_long", { label: "defaultChatCwd" });
+  }
+  return trimmed;
 }
 
 function optionalSecret(value: unknown): string | null {
@@ -218,7 +238,7 @@ export function mountHumanConnectionsApi(
       throw httpError(400, "bad_field", "connection.invalid_webhook_field", { field: "driverType" });
     }
     if (body.driverType === "webhook") {
-      if (body.allowHumanPermissionProxy !== undefined) {
+      if (body.allowHumanPermissionProxy !== undefined || body.defaultChatCwd !== undefined) {
         throw httpError(400, "unsupported_driver_capability", "connection.unsupported_driver_capability");
       }
       c.header("Cache-Control", "no-store");
@@ -230,6 +250,7 @@ export function mountHumanConnectionsApi(
     }
     const injectFolioMcp = booleanOrUndefined(body.injectFolioMcp, "injectFolioMcp");
     const systemPrompt = optionalSystemPrompt(body.systemPrompt);
+    const defaultChatCwd = optionalDefaultChatCwd(body.defaultChatCwd);
     const target = resolveConnectionTarget(text(body.url, "端点", 1, 8000));
     if (!target.ok) throw httpError(400, "bad_url", target.errorKey, target.errorParams);
     const now = new Date().toISOString();
@@ -242,6 +263,7 @@ export function mountHumanConnectionsApi(
       watch_enabled: 0,
       inject_folio_mcp: injectFolioMcp === false ? 0 : 1,
       system_prompt: systemPrompt ?? "",
+      default_chat_cwd: defaultChatCwd ?? "",
       server_id: target.transport === "relay" ? target.serverId : null,
       endpoint_generation: 0,
       created_at: now,
@@ -262,7 +284,7 @@ export function mountHumanConnectionsApi(
     if (body.driverType !== undefined && body.driverType !== stored.driver_type) {
       throw httpError(400, "bad_field", "connection.invalid_webhook_field", { field: "driverType" });
     }
-    if (body.allowHumanPermissionProxy !== undefined && stored.driver_type === "webhook") {
+    if ((body.allowHumanPermissionProxy !== undefined || body.defaultChatCwd !== undefined) && stored.driver_type === "webhook") {
       throw httpError(400, "unsupported_driver_capability", "connection.unsupported_driver_capability");
     }
     if (stored.driver_type === "webhook") {
@@ -280,6 +302,7 @@ export function mountHumanConnectionsApi(
     }
     const injectFolioMcp = booleanOrUndefined(body.injectFolioMcp, "injectFolioMcp");
     const systemPrompt = optionalSystemPrompt(body.systemPrompt);
+    const defaultChatCwd = optionalDefaultChatCwd(body.defaultChatCwd);
     const name = body.name === undefined ? undefined : text(body.name, "连接名", 1, 40);
     let target: Exclude<ResolvedConnection, { ok: false }> | null = null;
     if (body.url !== undefined) {
@@ -327,6 +350,7 @@ export function mountHumanConnectionsApi(
         inject_folio_mcp?: number;
         allow_human_permission_proxy?: number;
         system_prompt?: string;
+        default_chat_cwd?: string;
         server_id?: string | null;
         endpoint_generation?: number;
         updated_at: string;
@@ -347,6 +371,7 @@ export function mountHumanConnectionsApi(
       }
       if (injectFolioMcp !== undefined) patch.inject_folio_mcp = injectFolioMcp ? 1 : 0;
       if (systemPrompt !== undefined) patch.system_prompt = systemPrompt;
+      if (defaultChatCwd !== undefined) patch.default_chat_cwd = defaultChatCwd;
       if (!resetNow && allowHumanPermissionProxy !== undefined) {
         patch.allow_human_permission_proxy = allowHumanPermissionProxy ? 1 : 0;
       }

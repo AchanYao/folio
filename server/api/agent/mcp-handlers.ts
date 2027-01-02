@@ -30,6 +30,7 @@ import { requireTaskAccess } from "./task-access.js";
 import { addArtifactForActor } from "./artifact-writes.js";
 import { assertToolArgs } from "./mcp-schemas.js";
 import type { DispatchSourceHeaders } from "../../domain/dispatch-env.js";
+import type { TargetSourceHeaders } from "../../domain/session-watch-target.js";
 import type { StageContextHeaders } from "./stage-attribution.js";
 import { resolveDefaultedStageRunForWrite } from "./stage-task-context.js";
 import type { StageRunRow } from "../../store/stage-runs.js";
@@ -95,6 +96,7 @@ export async function callTool(
   contextHeaders?: StageContextHeaders,
   dispatchSource?: DispatchSourceHeaders,
   defaultedStageRun?: StageRunRow | null,
+  sessionSourceHeaders?: TargetSourceHeaders,
 ): Promise<unknown> {
   if (name === "reject_stage" && actor.kind === "run") {
     taskIdOf(actor, args);
@@ -216,11 +218,24 @@ export async function callTool(
     if (name === "list_setup_history") return listSetupHistory(opts.store, opts.bridge, taskId, secrets);
     return readSetupHistorySession(opts.store, opts.bridge, taskId, args, secrets);
   }
-  if (name === "get_dispatch_context" || name === "dispatch_task") {
+  if (name === "get_dispatch_context") {
+    if (actor.kind === "run") {
+      taskIdOf(actor, args);
+      assertDispatchRunActor(opts.store, actor);
+      return dispatchContext(opts.store, dispatchConnectionStatus(opts.bridge));
+    }
+    if (args.taskId === undefined) {
+      return dispatchContext(opts.store, dispatchConnectionStatus(opts.bridge));
+    }
+    const taskId = requiredText(args.taskId, "任务");
+    requireTokenPermissions(actor, "tasks:read", "config:read");
+    assertDispatchAdminActor(opts.store, taskId);
+    return dispatchContext(opts.store, dispatchConnectionStatus(opts.bridge));
+  }
+  if (name === "dispatch_task") {
     const taskId = taskIdOf(actor, args);
     if (actor.kind === "run") assertDispatchRunActor(opts.store, actor);
     else assertDispatchAdminActor(opts.store, taskId);
-    if (name === "get_dispatch_context") return dispatchContext(opts.store, dispatchConnectionStatus(opts.bridge));
     const result = await opts.engine.dispatchTask(taskId, workflowActor(actor), args, deliveryResponse);
     return { ...result, task: presentTask(result.task) };
   }
@@ -388,6 +403,18 @@ export async function callTool(
       input,
     );
     return presentAttachSession(result, readRedactor(opts.store));
+  }
+  if (name === "dispatch_from_session") {
+    const result = await opts.engine.dispatchFromSession(actor, workflowActorFromAgent(actor), args, {
+      sourceHeaders: sessionSourceHeaders,
+      responseFinished: deliveryResponse,
+    });
+    const redactor = readRedactor(opts.store);
+    return {
+      ...result,
+      task: presentTask(result.task),
+      labelSync: redactLabelSync(result.labelSync, redactor),
+    };
   }
   if (name === "patch_task_workflow") {
     const result = patchTaskForActor(opts.store, actor, taskIdOf(actor, args), args);

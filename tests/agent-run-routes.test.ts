@@ -137,6 +137,7 @@ const routes = [
   route("POST /tasks/:id/close", workflowWrite, adminForbidden, missing("task.not_found", { reason: "Probe" })),
   route("POST /tasks/:id/setup-proposal", workflowWrite, allow, taskMissing),
   route("POST /setup-task", all("tasks:write", "workflow:write"), admin, bad("agent.language_invalid", { language: "invalid" })),
+  route("POST /tasks/dispatch-from-session", all("tasks:write", "workflow:write"), admin, badField("field.wrong_type", "action")),
 
   route("POST /tasks/:id/briefs/:briefId/decide", briefsDecide, deny("forbidden", "review_brief.decide_forbidden"), bad("review_brief.bad_action")),
   route("PATCH /tasks/:id/briefs/:briefId/annotations/:annId", briefsDecide, deny("forbidden", "review_brief.annotation_update_forbidden"), bad("review_brief.bad_annotation_status")),
@@ -169,6 +170,7 @@ const routes = [
   route("GET /settings/scheduling", configRead, adminForbidden),
   route("GET /settings/timeout", configRead, admin),
   route("GET /settings/dispatch", configRead, admin),
+  route("GET /dispatch/context", configRead, admin),
   route("GET /model-switch/config", configRead, admin),
   route("GET /model-switch/cooldowns", configRead, admin),
   route("GET /model-switch/events", configRead, admin),
@@ -319,7 +321,7 @@ function revoke(desk: Desk, token: string) {
   desk.store.auth.revokeRunToken(row.id, new Date().toISOString());
 }
 
-describe("120 mounted Agent route contracts", () => {
+describe("122 mounted Agent route contracts", () => {
   let f: Fixture;
   let run: OpenRun;
   let dispatch: OpenRun;
@@ -342,13 +344,13 @@ describe("120 mounted Agent route contracts", () => {
     const actual = mounted.filter((entry) => !middleware.includes(entry)).map(({ method, path }) => `${method} ${path}`);
     expect(middleware.map(({ method, path }) => `${method} ${path}`)).toEqual([`ALL ${BASE}/*`]);
     expect(actual.sort()).toEqual(routes.map(({ key }) => key).sort());
-    expect(new Set(actual).size).toBe(120);
+    expect(new Set(actual).size).toBe(122);
     expect(routes.filter(({ run }) => run.kind === "allow")).toHaveLength(37);
     expect(routes.filter(({ run }) => run.kind === "handler")).toHaveLength(1);
-    expect(routes.filter(({ run }) => run === admin)).toHaveLength(42);
+    expect(routes.filter(({ run }) => run === admin)).toHaveLength(44);
     expect(routes.filter(({ run }) => run === adminForbidden)).toHaveLength(24);
-    expect(routes.filter(({ run }) => run.kind === "deny")).toHaveLength(82);
-    expect(routes.filter(({ client }) => client.kind === "all")).toHaveLength(113);
+    expect(routes.filter(({ run }) => run.kind === "deny")).toHaveLength(84);
+    expect(routes.filter(({ client }) => client.kind === "all")).toHaveLength(115);
     expect(routes.filter(({ client }) => client.kind === "any")).toHaveLength(2);
     expect(routes.filter(({ client }) => client.kind === "forbidden")).toHaveLength(3);
   });

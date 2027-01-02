@@ -10,6 +10,7 @@ export type DispatchConfig = {
   cwd: string;
   modelCandidates: DispatchModelCandidate[];
   promptTemplate: string;
+  conversationalPromptTemplate: string;
   version: number;
   updatedAt: string | null;
 };
@@ -23,7 +24,16 @@ type FullStore = ReadableSettings & {
 };
 
 export function defaultDispatchConfig(): DispatchConfig {
-  return { enabled: true, connectionId: null, cwd: "", modelCandidates: [], promptTemplate: "", version: 0, updatedAt: null };
+  return {
+    enabled: true,
+    connectionId: null,
+    cwd: "",
+    modelCandidates: [],
+    promptTemplate: "",
+    conversationalPromptTemplate: "",
+    version: 0,
+    updatedAt: null,
+  };
 }
 
 export function readDispatchConfig(store: ReadableSettings): DispatchConfig {
@@ -56,6 +66,9 @@ export function saveDispatchConfig(store: FullStore, body: Record<string, unknow
       cwd: body.cwd === undefined ? current.cwd : parseCwd(body.cwd),
       modelCandidates,
       promptTemplate: body.promptTemplate === undefined ? current.promptTemplate : parsePromptTemplate(body.promptTemplate),
+      conversationalPromptTemplate: body.conversationalPromptTemplate === undefined
+        ? current.conversationalPromptTemplate
+        : parsePromptTemplate(body.conversationalPromptTemplate),
       version: version + 1,
       updatedAt: now,
     };
@@ -182,6 +195,7 @@ function normalizeDispatchConfig(value: unknown): DispatchConfig {
         })
       : [],
     promptTemplate: typeof record.promptTemplate === "string" ? record.promptTemplate : "",
+    conversationalPromptTemplate: typeof record.conversationalPromptTemplate === "string" ? record.conversationalPromptTemplate : "",
     version: typeof version === "number" && Number.isInteger(version) && version >= 0 ? version : 0,
     updatedAt: typeof record.updatedAt === "string" ? record.updatedAt : null,
   };

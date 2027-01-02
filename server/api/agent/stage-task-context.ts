@@ -56,6 +56,11 @@ const GLOBAL_OPTIONAL_TASK_ID_TOOLS: ReadonlySet<string> = new Set([
   "list_model_switch_events",
 ]);
 
+/** Stage-defaultable tools that fall back to global read mode when both `taskId` and stage headers are omitted. */
+const GLOBAL_WHEN_NO_HEADERS_TOOLS: ReadonlySet<string> = new Set([
+  "get_dispatch_context",
+]);
+
 /** Tools that resolve an omitted `stageRunId` via reuse normalization when defaulted. */
 export const STAGE_CONTEXT_RUN_SCOPED_TOOLS: ReadonlySet<string> = new Set([
   "deliver_stage",
@@ -93,6 +98,9 @@ export function resolveAgentToolTaskId(
 
   const hasAnyHeader = headers?.taskId !== undefined || headers?.stageRunId !== undefined;
   if (!hasAnyHeader) {
+    if (GLOBAL_WHEN_NO_HEADERS_TOOLS.has(name)) {
+      return { args, defaultedStageRun: null };
+    }
     throw httpError(400, "bad_field", "field.required", { label: "taskId" });
   }
 

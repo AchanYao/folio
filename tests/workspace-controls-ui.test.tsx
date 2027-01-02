@@ -340,7 +340,7 @@ describe("workspace controls & daily control bar UI", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("detects / and @ triggers and lets DeckEntry switch between Folio project and Paseo host while hiding worktree on Webhook", () => {
+  it("detects / and @ triggers and lets DeckEntry select only Paseo hosts while hiding worktree on unsupported hosts", () => {
     expect(detectCompletionTrigger("/pl", 3)).toEqual({ kind: "slash", query: "pl", start: 0, end: 3 });
     expect(detectCompletionTrigger("check @src/ap", 13)).toEqual({ kind: "mention", query: "src/ap", start: 6, end: 13 });
     expect(detectCompletionTrigger("plain text", 10)).toBeNull();
@@ -354,12 +354,16 @@ describe("workspace controls & daily control bar UI", () => {
     }));
     expect(popHost.textContent).toContain("/plan");
 
-    // DeckEntry: dual groups, Webhook excluded from Paseo Hosts group
+    // DeckEntry: Paseo hosts only (projects removed, Webhook excluded), Worktree off by default
     const projects = [makeProject("prj_default", "默认项目"), makeProject("prj_app", "应用项目")];
     const connections = [
       makeConnection("con_paseo", "paseo", "Mac Studio"),
       makeConnection("con_hook", "webhook", "CI Hook"),
     ];
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ directories: [], entries: [], error: null }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    }));
     const deck = mount(createElement(DeckEntry, {
       projects,
       connections,
@@ -373,14 +377,11 @@ describe("workspace controls & daily control bar UI", () => {
     act(() => { anchor.click(); });
     expect(deck.textContent).toContain("Mac Studio");
     expect(deck.textContent).not.toContain("CI Hook");
+    expect(deck.textContent).not.toContain("应用项目");
 
     // S3: host with capabilities.worktree = false hides host worktree toggle
     const noWtConn = makeConnection("con_nowt", "paseo", "Plain Dir Host");
     noWtConn.capabilities = { ...capabilitiesForDriver("paseo"), worktree: false };
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ directories: [], entries: [], error: null }), {
-      status: 200,
-      headers: { "content-type": "application/json" },
-    }));
     const deckNoWt = mount(createElement(DeckEntry, {
       projects: [],
       connections: [noWtConn],

@@ -12,7 +12,10 @@ import type { TaskStageRow } from "../../store/workflow.js";
 import type { StartWorktree } from "../../project-fields.js";
 import { assertAgentApproveRunGate, assertAgentDeliverGate, assertPrivilegedStagesPermissions, assertWorkflowTopologyPermissions, requirePermissionSet, topologyAfterStage } from "../../token-auth.js";
 import { stageEnvError } from "../../stage-env.js";
+import type { DeskAgentActor } from "../../actors.js";
 import { performAttachExternalSession, performCreateAndAttachExternalSession, type AttachContext, type AttachSessionInput, type AttachSessionResult } from "../attach-session.js";
+import { performSessionDispatch, type SessionDispatchOutcome } from "../session-dispatch.js";
+import type { TargetSourceHeaders } from "../session-watch-target.js";
 import { attachAgentLockKey, freezeWorktree } from "../attach-session-workspace.js";
 import type { WorkflowPaseoPort } from "../ports/paseo.js";
 import type { ExecutionDriver } from "../ports/execution-driver.js";
@@ -667,6 +670,9 @@ export class WorkflowEngine {
 
   async dispatchTask(taskId: string, actor: WorkflowActor, body: Record<string, unknown>, responseFinished?: Promise<boolean>) {
     return this.flows.taskDispatch.run(taskId, actor, body, responseFinished);
+  }
+  async dispatchFromSession(actor: DeskAgentActor, dispatchActor: WorkflowActor, body: Record<string, unknown>, options?: { sourceHeaders?: TargetSourceHeaders; responseFinished?: Promise<boolean>; beforeCommitInTx?: () => void }): Promise<SessionDispatchOutcome> {
+    return performSessionDispatch({ ...this.attachContext(), bridge: this.bridge, taskDispatch: this.flows.taskDispatch, exclusive: (keys, fn) => this.exclusiveKeys(keys, fn), knownSecrets: () => this.bridge.knownSecrets() }, actor, dispatchActor, body, options);
   }
 
   async snoozeTimeout(taskId: string, stageId: string, actor: WorkflowActor, input: { expectedRunId: string; extendSeconds?: number }): Promise<void> {

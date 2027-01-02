@@ -99,11 +99,13 @@ export type DaemonControlAccess = {
     idempotencyKey?: string;
     agent?: {
       provider?: AgentProvider;
+      cwd?: string;
       model?: string;
       modeId?: string;
       thinkingOptionId?: string;
       title?: string;
       initialPrompt?: string;
+      systemPrompt?: string;
       attachments?: SendAgentMessageRequest["attachments"];
     };
   }): Promise<DaemonWorkspaceCreatePayload>;

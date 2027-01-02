@@ -100,7 +100,7 @@ export function resolveTargetSelector(
  */
 export async function verifyAndResolveLiveTarget(
   store: FolioStore,
-  bridge: SessionWatchPaseoPort,
+  bridge: Pick<SessionWatchPaseoPort, "isLive" | "liveServerId" | "inspectLive" | "cachedAgent">,
   selector: ResolvedTargetSelector,
   nowIso: string,
 ): Promise<VerifiedLiveTarget> {

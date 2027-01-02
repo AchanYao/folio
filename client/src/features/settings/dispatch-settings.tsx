@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { BUILTIN_DISPATCH_PROMPT } from "@shared/dispatch-prompt";
+import { BUILTIN_CONVERSATIONAL_DISPATCH_PROMPT } from "@shared/conversational-dispatch-prompt";
 import type { ConnectionDto, DispatchModelCandidate, ModelCatalogSnapshot } from "@shared/dto/connection";
 import type { ProjectDto } from "@shared/dto/task";
 import { Button } from "@/components/ui/button";
@@ -62,6 +63,8 @@ export function DispatchSettingsSection({
   const modelsHintId = useId();
   const promptId = useId();
   const promptHintId = useId();
+  const convPromptId = useId();
+  const convPromptHintId = useId();
   const errorId = useId();
   const [config, setConfig] = useState<DispatchConfig | null>(null);
   const [enabled, setEnabled] = useState(dispatchEnabled);
@@ -69,6 +72,7 @@ export function DispatchSettingsSection({
   const [cwd, setCwd] = useState("");
   const [modelCandidates, setModelCandidates] = useState<DispatchModelCandidate[]>([]);
   const [promptTemplate, setPromptTemplate] = useState("");
+  const [conversationalPromptTemplate, setConversationalPromptTemplate] = useState("");
   const [error, setError] = useState<DisplayText | null>(null);
   const [catalogs, setCatalogs] = useState<Record<string, CatalogEntry>>({});
   const [catalogAttempt, setCatalogAttempt] = useState(0);
@@ -84,6 +88,7 @@ export function DispatchSettingsSection({
     setCwd(next.cwd);
     setModelCandidates(next.modelCandidates);
     setPromptTemplate(next.promptTemplate);
+    setConversationalPromptTemplate(next.conversationalPromptTemplate ?? "");
   }
 
   useEffect(() => {
@@ -180,6 +185,7 @@ export function DispatchSettingsSection({
           cwd,
           modelCandidates: connectionId ? candidatesForHost(cleaned, connectionId) : cleaned,
           promptTemplate,
+          conversationalPromptTemplate,
           version: config.version,
         }),
       });
@@ -383,6 +389,29 @@ export function DispatchSettingsSection({
               />
               <Disclosure className="stage-advanced" summary={t("dispatchBuiltinPreview")}>
                 <pre className="dispatch-prompt-preview">{BUILTIN_DISPATCH_PROMPT}</pre>
+              </Disclosure>
+            </div>
+          </div>
+          <div className="settings-row settings-dispatch-row settings-dispatch-prompt-row">
+            <div className="settings-row-copy">
+              <label className="field-label" htmlFor={convPromptId}>{t("dispatchConversationalPrompt")}</label>
+              <span id={convPromptHintId} className="field-hint">{t("dispatchConversationalPromptHint")}</span>
+            </div>
+            <div className="settings-row-controls settings-dispatch-prompt">
+              <textarea
+                id={convPromptId}
+                name="dispatchConversationalPromptTemplate"
+                rows={4}
+                value={conversationalPromptTemplate}
+                disabled={!config || op.pending}
+                aria-describedby={convPromptHintId}
+                onChange={(event) => {
+                  setConversationalPromptTemplate(event.target.value);
+                  if (error) setError(null);
+                }}
+              />
+              <Disclosure className="stage-advanced" summary={t("dispatchConversationalBuiltinPreview")}>
+                <pre className="dispatch-prompt-preview">{BUILTIN_CONVERSATIONAL_DISPATCH_PROMPT}</pre>
               </Disclosure>
             </div>
           </div>

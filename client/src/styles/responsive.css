@@ -27,7 +27,7 @@
   .entry-row input { min-height: 44px; }
   .entry-row .ui-button { min-height: 44px; }
   .entry-dock { padding: 8px 10px max(10px, env(safe-area-inset-bottom)); }
-  .entry-hint { display: none; }
+  .entry-hint { flex: 1 1 100%; overflow-wrap: anywhere; }
   .deck-wrap { padding-bottom: 20px; gap: 22px; }
   .attention-chevron { display: none; }
   .stream-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
