@@ -3,7 +3,7 @@ import { ArrowLeft, ChevronDown, MoreHorizontal, Share2, Terminal } from "lucide
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { TaskDto, TaskParentRefDto } from "@shared/dto/task";
 import type { StageRunDto, TaskStageDto } from "@shared/dto/workflow";
-import { HeaderLensControl } from "@/components/sheet-lens-control";
+import { HeaderLensControl, SheetLensSegmented } from "@/components/sheet-lens-control";
 import { PriorityMark } from "@/components/priority-mark";
 import { Button } from "@/components/ui/button";
 import { formatWhen } from "@/lib/format";
@@ -70,13 +70,12 @@ export function DetailHeader({
   const t = useTranslator();
   const isDesktop = useMinWidth(MOBILE_SHEET_MAX_WIDTH + 1);
   const isMobilePaper = paper && !isDesktop;
-  const showHeaderLens = !isDesktop || narrowInbox;
+  const useCompactLensDropdown = !isDesktop || narrowInbox;
   const [titleExpanded, setTitleExpanded] = useState(false);
   const [openDrawer, setOpenDrawer] = useState<"stages" | "workspace" | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement | null>(null);
   const moreMenuId = useId();
-  const showTopRow = !hasChrome || (authRequired && !inlineShare) || Boolean(paper && paperActions) || showHeaderLens;
 
   useEffect(() => {
     setTitleExpanded(false);
@@ -241,7 +240,7 @@ export function DetailHeader({
             <span className="sheet-mobile-meta-time">{formatWhen(task.updatedAt, language)}</span>
           </div>
           <div className="sheet-mobile-meta-triggers">
-            {showHeaderLens ? <HeaderLensControl compact /> : null}
+            <HeaderLensControl compact />
             {isPaseoRun ? (
               <button
                 type="button"
@@ -292,25 +291,21 @@ export function DetailHeader({
 
   return (
     <header className="task-detail-heading">
-      {showTopRow ? (
-        <div className="chips task-detail-top-bar">
-          <div className="chips">
-            {hasChrome ? null : (
-              <Button ref={backRef} type="button" variant="ghost" size="sm" onClick={onClose}>
-                <ArrowLeft size={14} aria-hidden="true" />
-                {t("backToTasks")}
-              </Button>
-            )}
-            {authRequired && !inlineShare ? <ShareLinksTrigger disabled={!shareReady} onOpen={onOpenShare} /> : null}
-          </div>
-          {paperActions || showHeaderLens ? (
-            <div className="chips task-detail-paper-actions">
-              {showHeaderLens ? <HeaderLensControl /> : null}
-              {paperActions}
-            </div>
-          ) : null}
+      <div className="chips task-detail-top-bar">
+        <div className="chips">
+          {hasChrome ? null : (
+            <Button ref={backRef} type="button" variant="ghost" size="sm" onClick={onClose}>
+              <ArrowLeft size={14} aria-hidden="true" />
+              {t("backToTasks")}
+            </Button>
+          )}
+          {authRequired && !inlineShare ? <ShareLinksTrigger disabled={!shareReady} onOpen={onOpenShare} /> : null}
         </div>
-      ) : null}
+        <div className="chips task-detail-paper-actions">
+          {useCompactLensDropdown ? <HeaderLensControl /> : <SheetLensSegmented source="header" />}
+          {paperActions}
+        </div>
+      </div>
       <h2 className="break">{task.title}</h2>
       <div className="chips task-detail-meta">
         <div className="chips task-detail-meta-items">

@@ -8,7 +8,7 @@
   .hz-sessions-trigger { width: 44px; padding: 0; }
   .hz-sessions-trigger[data-has-attention="true"]::after { top: 11px; right: 10px; }
   .hide-mob, .hide-tab { display: none !important; }
-  .hz-popover.manage-pop, .hz-popover.hosts-pop, .hz-popover.lens-pop { left: 8px; right: 8px; width: auto; max-height: calc(100dvh - var(--nav-h) - 56px); }
+  .hz-popover.manage-pop, .hz-popover.hosts-pop { left: 8px; right: 8px; width: auto; max-height: calc(100dvh - var(--nav-h) - 56px); }
   .lens-pop-opt { min-height: 44px; }
   .manage-item { min-height: 44px; }
   .manage-utility-actions .ui-button { width: 44px; height: 44px; min-height: 44px; }
@@ -514,6 +514,8 @@
   .sheet-gate-expanded-bar .ui-button,
   .sheet-stage-view-banner .ui-button,
   .ws-sheet-top-badges .ui-button { min-height: 44px; }
+  .lens-seg { height: auto; }
+  .lens-seg button { height: auto; min-height: 44px; }
   .dossier-close-btn { min-width: 44px; justify-content: center; }
   .fc-card-check { min-height: 44px; }
   .fc-card-check input[type="checkbox"] { width: 20px; height: 20px; }

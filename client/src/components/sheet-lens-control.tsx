@@ -16,16 +16,12 @@ const LENS_DESC_KEY: Record<SheetLens, MessageKey> = {
   workflow: "sheetLensWorkflowDesc",
 };
 
-export function sheetLensLabelKey(lens: SheetLens): MessageKey {
-  return LENS_LABEL_KEY[lens];
-}
-
 export function SheetLensSegmented({
   className = "",
-  source = "horizon",
+  source = "header",
 }: {
   className?: string;
-  source?: "horizon" | "header";
+  source?: "header";
 }) {
   const t = useTranslator();
   const { lens, setLens } = useSheetLens();

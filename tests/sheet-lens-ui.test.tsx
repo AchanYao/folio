@@ -555,7 +555,7 @@ describe("WorkspaceSheetView unified Paseo tool folding", () => {
 });
 
 describe("D-U1 site-wide lens, unified paper shell, D1=o1 gate strip, clickable rail, and D2=o1 dossier drawer", () => {
-  it("deduplicates horizon vs DetailHeader lens triggers across desktop (>960px), narrow inbox, and mobile (<=960px)", async () => {
+  it("omits lens controls from horizon across views and renders one header lens switch per viewport (segmented on wide desktop/inbox, dropdown on narrow inbox/mobile)", async () => {
     const detail = makeDetail();
     vi.spyOn(api, "request").mockResolvedValue(detail as never);
     vi.stubGlobal("EventSource", undefined);
@@ -564,12 +564,26 @@ describe("D-U1 site-wide lens, unified paper shell, D1=o1 gate strip, clickable 
     document.body.append(host);
     root = createRoot(host);
 
-    const renderShell = (inboxBridge: InboxDetailBridge | null = null) => (
+    const assertNoHorizonLens = () => {
+      const horizon = host.querySelector(".horizon");
+      expect(horizon).not.toBeNull();
+      expect(horizon?.querySelector('[data-lens-group="horizon"]')).toBeNull();
+      expect(horizon?.querySelector('[data-sheet-lens-trigger="horizon"]')).toBeNull();
+      expect(horizon?.querySelector(".hz-lens-trigger")).toBeNull();
+      expect(horizon?.querySelector(".hz-popover.lens-pop")).toBeNull();
+      expect(horizon?.querySelector(".lens-seg")).toBeNull();
+    };
+
+    const renderShell = (
+      view: "overview" | "board" | "workspace" | "settings",
+      withTaskDetail: boolean,
+      inboxBridge: InboxDetailBridge | null = null,
+    ) => (
       <LanguageProvider>
         <SheetLensProvider>
           <AppShell
             demo={false}
-            view="board"
+            view={view}
             connections={[makeConnection()]}
             inboxCount={1}
             authRequired={false}
@@ -586,32 +600,27 @@ describe("D-U1 site-wide lens, unified paper shell, D1=o1 gate strip, clickable 
             onOpenShortcuts={() => undefined}
             onOpenSearch={() => undefined}
           >
-            <TaskDetail
-              taskId={detail.task.id}
-              projects={[makeProject()]}
-              connections={[makeConnection()]}
-              revision={1}
-              inbox={inboxBridge}
-              onChanged={() => undefined}
-              onClose={() => undefined}
-              onOpenTask={() => undefined}
-            />
+            {withTaskDetail ? (
+              <TaskDetail
+                taskId={detail.task.id}
+                projects={[makeProject()]}
+                connections={[makeConnection()]}
+                revision={1}
+                inbox={inboxBridge}
+                onChanged={() => undefined}
+                onClose={() => undefined}
+                onOpenTask={() => undefined}
+              />
+            ) : (
+              <div data-non-task-view={view} />
+            )}
           </AppShell>
         </SheetLensProvider>
       </LanguageProvider>
     );
 
-    // 1. Desktop 1280px: horizon segmented bar present, NO duplicate DetailHeader lens control.
-    setViewport(1280);
-    await act(async () => { root!.render(renderShell(null)); });
-    await flush();
-    expect(host.querySelector('[data-lens-group="horizon"]')).not.toBeNull();
-    expect(host.querySelector('[data-lens-group="header"]')).toBeNull();
-    expect(host.querySelector(".detail.sheet-paper")?.getAttribute("data-sheet-lens")).toBe("chat");
-
-    // 2. Narrow inbox overlay at 1080px (>960px but inbox.wide = false): DetailHeader lens control appears!
-    const narrowInboxBridge: InboxDetailBridge = {
-      wide: false,
+    const makeInboxBridge = (wide: boolean): InboxDetailBridge => ({
+      wide,
       item: null,
       handled: false,
       departed: false,
@@ -629,18 +638,119 @@ describe("D-U1 site-wide lens, unified paper shell, D1=o1 gate strip, clickable 
       onFresh: () => undefined,
       onBindLeaveGuard: () => undefined,
       resetScroll: () => undefined,
-    };
-    await act(async () => { setViewport(1080); root!.render(renderShell(narrowInboxBridge)); });
-    await flush();
-    expect(host.querySelector(".detail.sheet-paper")).not.toBeNull();
-    expect(host.querySelector('[data-lens-group="header"]')).not.toBeNull();
+    });
 
-    // 3. Mobile 375px: horizon uses single 44px popover trigger (no segmented bar), DetailHeader shows compact trigger.
-    await act(async () => { setViewport(375); root!.render(renderShell(null)); });
+    // 0. Non-task views (overview, board, workspace, settings) at 1440px and 375px: zero lens controls anywhere.
+    for (const width of [1440, 375]) {
+      setViewport(width);
+      for (const view of ["overview", "board", "workspace", "settings"] as const) {
+        await act(async () => { root!.render(renderShell(view, false)); });
+        await flush();
+        assertNoHorizonLens();
+        expect(host.querySelectorAll("[data-lens-group]")).toHaveLength(0);
+        expect(host.querySelectorAll("[data-sheet-lens-trigger]")).toHaveLength(0);
+      }
+    }
+
+    // 1. Standalone desktop (1440px & 1280px): horizon has NO lens, DetailHeader renders 1 segmented bar in .task-detail-paper-actions.
+    for (const width of [1440, 1280]) {
+      setViewport(width);
+      await act(async () => { root!.render(renderShell("board", true, null)); });
+      await flush();
+      assertNoHorizonLens();
+      expect(host.querySelectorAll("[data-lens-group]")).toHaveLength(1);
+      expect(host.querySelector('.task-detail-paper-actions .lens-seg[data-lens-group="header"]')).not.toBeNull();
+      expect(host.querySelectorAll('.task-detail-paper-actions [data-lens-group="header"] button')).toHaveLength(3);
+      expect(host.querySelector('[data-sheet-lens-trigger="header"]')).toBeNull();
+      expect(host.querySelector(".detail.sheet-paper")?.getAttribute("data-sheet-lens")).toBe("chat");
+    }
+
+    // 2. Wide split inbox (1440px, inbox.wide = true): DetailHeader renders segmented bar, no duplicates.
+    setViewport(1440);
+    await act(async () => { root!.render(renderShell("overview", true, makeInboxBridge(true))); });
     await flush();
-    expect(host.querySelector('[data-lens-group="horizon"]')).toBeNull();
-    expect(host.querySelector(".hz-lens-trigger")).not.toBeNull();
-    expect(host.querySelector('[data-lens-group="header"]')).not.toBeNull();
+    assertNoHorizonLens();
+    expect(host.querySelectorAll("[data-lens-group]")).toHaveLength(1);
+    expect(host.querySelector('.task-detail-paper-actions .lens-seg[data-lens-group="header"]')).not.toBeNull();
+    expect(host.querySelector('[data-sheet-lens-trigger="header"]')).toBeNull();
+
+    // 3. Narrow inbox overlay (1040px, inbox.wide = false): DetailHeader converges to dropdown capsule.
+    await act(async () => { setViewport(1040); root!.render(renderShell("overview", true, makeInboxBridge(false))); });
+    await flush();
+    assertNoHorizonLens();
+    expect(host.querySelector(".detail.sheet-paper")).not.toBeNull();
+    expect(host.querySelectorAll("[data-lens-group]")).toHaveLength(1);
+    expect(host.querySelector(".task-detail-paper-actions .lens-seg")).toBeNull();
+    const narrowTrigger = host.querySelector<HTMLButtonElement>('.task-detail-paper-actions [data-sheet-lens-trigger="header"]');
+    expect(narrowTrigger).not.toBeNull();
+    expect(narrowTrigger?.classList.contains("header-lens-trigger")).toBe(true);
+    await act(async () => { narrowTrigger!.click(); });
+    const workflowRadio = host.querySelector<HTMLButtonElement>('.header-lens-popover [data-sheet-lens="workflow"]');
+    expect(workflowRadio).not.toBeNull();
+    await act(async () => { workflowRadio!.click(); });
+    expect(host.querySelector(".detail.sheet-paper")?.getAttribute("data-sheet-lens")).toBe("workflow");
+    expect(localStorage.getItem(SHEET_LENS_STORAGE_KEY)).toBe("workflow");
+
+    // 4. Mobile (375px): horizon has NO lens trigger, DetailHeader renders compact dropdown capsule in .sheet-mobile-meta-triggers.
+    await act(async () => { setViewport(375); root!.render(renderShell("board", true, null)); });
+    await flush();
+    assertNoHorizonLens();
+    expect(host.querySelectorAll("[data-lens-group]")).toHaveLength(1);
+    expect(host.querySelector(".lens-seg")).toBeNull();
+    const mobileTrigger = host.querySelector<HTMLButtonElement>('.sheet-mobile-meta-triggers [data-sheet-lens-trigger="header"]');
+    expect(mobileTrigger).not.toBeNull();
+    expect(mobileTrigger?.classList.contains("header-lens-pill")).toBe(true);
+    expect(mobileTrigger?.getAttribute("data-sheet-lens-active")).toBe("workflow");
+  });
+
+  it("persists lens preference across tasks via top-level SheetLensProvider and localStorage", async () => {
+    const detailA = makeDetail();
+    const detailB = makeDetail({
+      task: { ...detailA.task, id: "tsk_lens_b", title: "跨任务记忆测试任务 B" },
+    });
+    vi.spyOn(api, "request").mockImplementation(async (path: string) => {
+      if (path.includes("tsk_lens_b")) return detailB as never;
+      return detailA as never;
+    });
+    vi.stubGlobal("EventSource", undefined);
+    setViewport(1440);
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+
+    const renderTask = (taskId: string) => (
+      <LanguageProvider>
+        <SheetLensProvider>
+          <TaskDetail
+            taskId={taskId}
+            projects={[makeProject()]}
+            connections={[makeConnection()]}
+            revision={1}
+            onChanged={() => undefined}
+            onClose={() => undefined}
+            onOpenTask={() => undefined}
+          />
+        </SheetLensProvider>
+      </LanguageProvider>
+    );
+
+    await act(async () => { root!.render(renderTask("tsk_lens")); });
+    await flush();
+    expect(host.querySelector(".detail.sheet-paper")?.getAttribute("data-sheet-lens")).toBe("chat");
+
+    const hybridBtn = host.querySelector<HTMLButtonElement>('[data-lens-group="header"] button[data-sheet-lens="hybrid"]');
+    expect(hybridBtn).not.toBeNull();
+    await act(async () => { hybridBtn!.click(); });
+    expect(host.querySelector(".detail.sheet-paper")?.getAttribute("data-sheet-lens")).toBe("hybrid");
+    expect(localStorage.getItem(SHEET_LENS_STORAGE_KEY)).toBe("hybrid");
+
+    // Open Task B under the same provider -> automatically inherits "hybrid".
+    await act(async () => { root!.render(renderTask("tsk_lens_b")); });
+    await flush();
+    expect(host.querySelector(".detail.sheet-paper")?.getAttribute("data-task-id")).toBe("tsk_lens_b");
+    expect(host.querySelector(".detail.sheet-paper")?.getAttribute("data-sheet-lens")).toBe("hybrid");
+    expect(host.querySelector('[data-lens-group="header"] button[data-sheet-lens="hybrid"]')?.getAttribute("aria-pressed")).toBe("true");
   });
 
   it("supports D1=o1 in-place gate expand/collapse without mutating global lens, auto-expands on zero-agent tasks, and preserves composer draft across hot lens switches", async () => {
@@ -722,18 +832,18 @@ describe("D-U1 site-wide lens, unified paper shell, D1=o1 gate strip, clickable 
     expect(host.querySelector<HTMLTextAreaElement>(".reject-form textarea")?.value).toBe("未提交的打回理由");
 
     // Hot-switch chat -> hybrid -> workflow -> chat preserves composer draft and keeps dirty reject gate expanded!
-    const horizonBtns = [...host.querySelectorAll<HTMLButtonElement>('[data-lens-group="horizon"] button')];
-    await act(async () => { horizonBtns[1]!.click(); }); // hybrid
+    const headerLensBtns = [...host.querySelectorAll<HTMLButtonElement>('[data-lens-group="header"] button')];
+    await act(async () => { headerLensBtns[1]!.click(); }); // hybrid
     expect(host.querySelector(".detail.sheet-paper")?.getAttribute("data-sheet-lens")).toBe("hybrid");
     expect(host.textContent).toContain("这是普通评论内容");
     expect(host.querySelector<HTMLTextAreaElement>(".comment-composer textarea")?.value).toBe("保留中的对话草稿");
 
-    await act(async () => { horizonBtns[2]!.click(); }); // workflow
+    await act(async () => { headerLensBtns[2]!.click(); }); // workflow
     expect(host.querySelector(".detail.sheet-paper")?.getAttribute("data-sheet-lens")).toBe("workflow");
     expect(host.querySelector(".acceptance-checklist")).not.toBeNull();
     expect(host.querySelector<HTMLTextAreaElement>(".comment-composer textarea")?.value).toBe("保留中的对话草稿");
 
-    await act(async () => { horizonBtns[0]!.click(); }); // back to chat with dirty reject draft
+    await act(async () => { headerLensBtns[0]!.click(); }); // back to chat with dirty reject draft
     expect(host.querySelector(".detail.sheet-paper")?.getAttribute("data-sheet-lens")).toBe("chat");
     expect(host.querySelector(".decision-panel")).not.toBeNull();
     expect(host.querySelector<HTMLTextAreaElement>(".reject-form textarea")?.value).toBe("未提交的打回理由");
@@ -932,17 +1042,17 @@ describe("D-U1 site-wide lens, unified paper shell, D1=o1 gate strip, clickable 
     expect(noteInput.value).toBe("未提交的简报意见");
 
     // Switch hybrid -> chat: gate auto-expands synchronously WITHOUT unmounting ReviewBriefPanel!
-    const horizonBtns = [...host.querySelectorAll<HTMLButtonElement>('[data-lens-group="horizon"] button')];
-    await act(async () => { horizonBtns[0]!.click(); });
+    const headerLensBtns = [...host.querySelectorAll<HTMLButtonElement>('[data-lens-group="header"] button')];
+    await act(async () => { headerLensBtns[0]!.click(); });
     expect(host.querySelector(".detail.sheet-paper")?.getAttribute("data-sheet-lens")).toBe("chat");
     expect(host.querySelector(".rb-panel")).toBe(briefPanel);
     expect(host.querySelector<HTMLInputElement>(".rb-overall-note")?.value).toBe("未提交的简报意见");
 
     // Switch chat (expanded) -> workflow -> hybrid: ReviewBriefPanel stays mounted with same DOM instance & value!
-    await act(async () => { horizonBtns[2]!.click(); });
+    await act(async () => { headerLensBtns[2]!.click(); });
     expect(host.querySelector(".rb-panel")).toBe(briefPanel);
     expect(host.querySelector<HTMLInputElement>(".rb-overall-note")?.value).toBe("未提交的简报意见");
-    await act(async () => { horizonBtns[1]!.click(); });
+    await act(async () => { headerLensBtns[1]!.click(); });
     expect(host.querySelector(".rb-panel")).toBe(briefPanel);
     expect(host.querySelector<HTMLInputElement>(".rb-overall-note")?.value).toBe("未提交的简报意见");
   });
@@ -1026,8 +1136,8 @@ describe("D-U1 site-wide lens, unified paper shell, D1=o1 gate strip, clickable 
     const stage0Btn = host.querySelector<HTMLButtonElement>('.sheet-stage-strip .stage-pill[data-stage-id="stg_0"]')!;
     await act(async () => { stage0Btn.click(); });
     expect(stage0Btn.getAttribute("data-stage-selected")).toBe("true");
-    const horizonBtns = [...host.querySelectorAll<HTMLButtonElement>('[data-lens-group="horizon"] button')];
-    await act(async () => { horizonBtns[1]!.click(); }); // hybrid
+    const headerLensBtns = [...host.querySelectorAll<HTMLButtonElement>('[data-lens-group="header"] button')];
+    await act(async () => { headerLensBtns[1]!.click(); }); // hybrid
     expect(host.querySelector('.sheet-stage-strip .stage-pill[data-stage-id="stg_0"]')?.getAttribute("data-stage-selected")).toBeNull();
     expect(host.querySelector('.sheet-stage-strip .stage-pill[data-stage-id="stg_1"]')?.getAttribute("data-stage-selected")).toBe("true");
 

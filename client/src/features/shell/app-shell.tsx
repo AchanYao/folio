@@ -1,9 +1,8 @@
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
-import { Keyboard, Layers, LogOut, PanelBottomOpen, PanelLeft, Search } from "lucide-react";
+import { Keyboard, LogOut, PanelBottomOpen, PanelLeft, Search } from "lucide-react";
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { ExecutionDriverType } from "@shared/dto/execution-driver";
 import { buildFleetForest, flattenFleetForest, isCriticalFleetAttention } from "@shared/fleet-tree";
-import { SheetLensPopoverMenu, SheetLensSegmented, sheetLensLabelKey } from "@/components/sheet-lens-control";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Feedback } from "@/components/ui/feedback";
@@ -11,10 +10,8 @@ import { api } from "@/lib/api";
 import { FOLIO_REPOSITORY_URL } from "@/lib/docs";
 import { LanguageSelect, useLanguage, useTranslator, type Translator } from "@/lib/language";
 import type { View } from "@/lib/page-route";
-import { useSheetLens } from "@/lib/sheet-lens";
 import { searchAriaKeyShortcuts, selfBootstrapAriaKeyShortcuts, sessionDrawerAriaKeyShortcuts, type ShortcutPlatform } from "@/lib/shortcuts";
 import { ThemeToggle } from "@/lib/theme";
-import { useMinWidth } from "@/lib/use-min-width";
 import { ManageExtensionsSection } from "@/features/plugins/manage-extensions-section";
 import { HorizonStatusSlot } from "@/features/plugins/slot-hosts";
 import { MainDockContext } from "./main-dock";
@@ -251,19 +248,14 @@ export function AppShell({
   extra: ReactNode;
 }) {
   const t = useTranslator();
-  const { lens } = useSheetLens();
-  const isDesktopHorizon = useMinWidth(961);
   const hostsId = useId();
   const manageId = useId();
-  const lensId = useId();
-  const [popover, setPopover] = useState<"hosts" | "manage" | "lens" | null>(null);
+  const [popover, setPopover] = useState<"hosts" | "manage" | null>(null);
   const [mainDockHost, setMainDockHost] = useState<HTMLDivElement | null>(null);
   const hostsRef = useRef<HTMLButtonElement | null>(null);
   const manageRef = useRef<HTMLButtonElement | null>(null);
-  const lensRef = useRef<HTMLButtonElement | null>(null);
   const hostsPopRef = useRef<HTMLDivElement | null>(null);
   const managePopRef = useRef<HTMLDivElement | null>(null);
-  const lensPopRef = useRef<HTMLDivElement | null>(null);
   const liveHosts = connections.filter((connection) => connection.freshness === "live").length;
   const drivers = [...new Set(connections.map((connection) => connection.driverType ?? "paseo"))].map((driver) => t(driver === "paseo" ? "driverPaseo" : "driverWebhook"));
   const hostsCapsule = connections.length === 0
@@ -284,8 +276,8 @@ export function AppShell({
 
   useEffect(() => {
     if (!popover) return;
-    const popRef = popover === "hosts" ? hostsPopRef.current : popover === "lens" ? lensPopRef.current : managePopRef.current;
-    const triggerRef = popover === "hosts" ? hostsRef.current : popover === "lens" ? lensRef.current : manageRef.current;
+    const popRef = popover === "hosts" ? hostsPopRef.current : managePopRef.current;
+    const triggerRef = popover === "hosts" ? hostsRef.current : manageRef.current;
     const onPointer = (event: PointerEvent) => {
       const target = event.target;
       if (!(target instanceof Node)) return;
@@ -306,7 +298,7 @@ export function AppShell({
     };
   }, [popover]);
 
-  const togglePopover = (target: "hosts" | "manage" | "lens") => {
+  const togglePopover = (target: "hosts" | "manage") => {
     const next = popover === target ? null : target;
     setPopover(next);
     if (next !== null) sessionDrawer?.onClose();
@@ -392,25 +384,6 @@ export function AppShell({
         </div>
         <div className="hz-group">
           <HorizonStatusSlot />
-          {isDesktopHorizon ? (
-            <SheetLensSegmented className="hz-lens-desktop" source="horizon" />
-          ) : (
-            <button
-              ref={lensRef}
-              type="button"
-              className="hz-btn hz-lens-trigger"
-              aria-label={t("sheetLensTrigger", t(sheetLensLabelKey(lens)))}
-              title={t("sheetLensTrigger", t(sheetLensLabelKey(lens)))}
-              aria-haspopup="dialog"
-              aria-expanded={popover === "lens"}
-              aria-controls={lensId}
-              data-sheet-lens-trigger="horizon"
-              data-sheet-lens-active={lens}
-              onClick={() => togglePopover("lens")}
-            >
-              <Layers size={14} aria-hidden="true" />
-            </button>
-          )}
           <button
             type="button"
             className="hz-btn hz-search"
@@ -437,11 +410,6 @@ export function AppShell({
             {t("manage")}
           </button>
         </div>
-      {popover === "lens" ? (
-        <div id={lensId} ref={lensPopRef} className="hz-popover lens-pop" role="dialog" aria-label={t("sheetLensLabel")}>
-          <SheetLensPopoverMenu onSelect={() => setPopover(null)} />
-        </div>
-      ) : null}
       {popover === "hosts" ? (
         <div id={hostsId} ref={hostsPopRef} className="hz-popover hosts-pop" role="dialog" aria-label={t("hostsPopover")}>
           <HostsPopover connections={connections} onManage={() => { setPopover(null); onGo("agents"); }} />

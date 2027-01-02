@@ -150,13 +150,12 @@
   gap: 8px;
 }
 .hz-popover.hosts-pop { left: 150px; width: min(380px, calc(100vw - 24px)); max-height: calc(100dvh - 52px); overflow-y: auto; }
-.hz-popover.lens-pop { right: 12px; width: min(296px, calc(100vw - 24px)); max-height: calc(100dvh - 52px); overflow-y: auto; }
 .hz-popover.manage-pop { right: 12px; width: min(360px, calc(100vw - 24px)); max-height: calc(100dvh - 52px); overflow-y: auto; }
 .lens-seg {
   display: inline-flex;
   align-items: center;
   padding: 2px;
-  height: 24px;
+  height: 28px;
   border-radius: max(6px, var(--card-radius));
   background: hsl(var(--muted));
   border: 1px solid hsl(var(--border));
@@ -167,7 +166,7 @@
   border: 0;
   background: transparent;
   color: hsl(var(--muted-foreground));
-  height: 18px;
+  height: 22px;
   padding: 0 8px;
   border-radius: max(4px, calc(var(--card-radius) - 2px));
   font-size: 12px;
