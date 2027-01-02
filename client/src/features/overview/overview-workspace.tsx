@@ -11,6 +11,7 @@ import type { DeckMode, FactoryGroupBy } from "@/features/factory-canvas/deck-mo
 import { DeckModeSwitch, FactoryCanvas } from "@/features/factory-canvas/factory-canvas";
 import type { TaskEventNotice } from "@/features/side-chat/use-side-chat-target";
 import type { WatchPinsModel } from "@/features/side-chat/watch-pins-store";
+import type { ProjectedFreeSession } from "@/lib/free-sessions";
 import type { InboxWorkspaceModel } from "./use-inbox-workspace";
 
 export function OverviewWorkspace({
@@ -35,6 +36,9 @@ export function OverviewWorkspace({
   onOpenTasks,
   onOpenCreateTask,
   onOpenWorkspace,
+  onOpenFreeSession,
+  includeResumableSessions = false,
+  onIncludeResumableSessionsChange,
   dispatchEnabled = true,
   onNewProject,
   onProjectDeleted,
@@ -77,6 +81,9 @@ export function OverviewWorkspace({
   onOpenTasks?: () => void;
   onOpenCreateTask?: (projectId?: string) => void;
   onOpenWorkspace?: (connectionId: string, workspaceId: string, agentId?: string | null) => void;
+  onOpenFreeSession?: (session: ProjectedFreeSession) => void;
+  includeResumableSessions?: boolean;
+  onIncludeResumableSessionsChange?: (next: boolean) => void;
   dispatchEnabled?: boolean;
   onNewProject: () => void;
   onProjectDeleted: (id: string) => void;
@@ -156,6 +163,9 @@ export function OverviewWorkspace({
           onOpenTasks={onOpenTasks}
           onOpenCreateTask={onOpenCreateTask}
           onOpenWorkspace={onOpenWorkspace}
+          onOpenFreeSession={onOpenFreeSession}
+          includeResumableSessions={includeResumableSessions}
+          onIncludeResumableSessionsChange={onIncludeResumableSessionsChange}
           onNewProject={onNewProject}
           onProjectDeleted={onProjectDeleted}
           onChanged={onChanged}

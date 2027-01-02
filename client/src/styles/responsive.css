@@ -5,6 +5,8 @@
   .hz-brand, .hz-btn { height: 44px; min-height: 44px; padding: 0 6px; }
   .hz-brand { gap: 5px; min-width: 44px; justify-content: center; padding: 0 4px 0 2px; }
   .hz-btn { min-width: 44px; justify-content: center; }
+  .hz-sessions-trigger { width: 44px; padding: 0; }
+  .hz-sessions-trigger[data-has-attention="true"]::after { top: 11px; right: 10px; }
   .hide-mob, .hide-tab { display: none !important; }
   .hz-popover.manage-pop, .hz-popover.hosts-pop, .hz-popover.lens-pop { left: 8px; right: 8px; width: auto; max-height: calc(100dvh - var(--nav-h) - 56px); }
   .lens-pop-opt { min-height: 44px; }
@@ -356,8 +358,19 @@
   .horizon { padding: 0 2px; gap: 1px; }
   .hz-group { flex: 0 0 auto; gap: 1px; }
   .hz-brand, .hz-btn { padding: 0 3px; }
-  .hz-brand { padding: 0; }
+  .hz-brand { padding: 0; display: none; }
   .hz-brand-text, .hz-pending-word { display: none; }
+  .hz-sessions-trigger { padding: 0; }
+  .session-drawer { width: 100vw; border-right: 0; box-shadow: none; }
+  .drawer-search-input { height: 38px; font-size: 14px; }
+  .session-stream-row, .ws-recent-row { grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 10px 8px; }
+  .session-stream-row .stream-title-row, .ws-recent-row .stream-title-row { align-items: flex-start; }
+  .session-stream-row .stream-title-row .dot, .ws-recent-row .stream-title-row .dot { margin-top: 7px; }
+  .session-stream-row .stream-right, .ws-recent-row .stream-right { display: none; }
+  .session-meta-line { justify-content: space-between; }
+  .session-meta-model, .session-meta-model-sep { display: none; }
+  .session-meta-mobile-time { display: inline; flex-shrink: 0; margin-left: auto; font-variant-numeric: tabular-nums; }
+  .session-stream-row .stream-title { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.38; }
   .triage-alert { padding: 0 5px; gap: 4px; }
   .hz-manage { padding: 0 4px; }
   .sheet-mobile-meta-row:has(.sheet-mobile-pill-btn + .sheet-mobile-pill-btn, .header-lens-anchor) :is(.sheet-mobile-meta-time, .sheet-mobile-meta-time-sep) { display: none; }
@@ -581,7 +594,15 @@
   .bootstrap-slip .ui-button,
   .bootstrap-slip .ui-select,
   .bootstrap-slip-close,
-  .bootstrap-start-check { min-height: 44px; }
+  .bootstrap-start-check,
+  .host-pill,
+  .quiet-toggle,
+  .session-expand-row,
+  .drawer-close,
+  .drawer-search-clear,
+  .drawer-cmd-link { min-height: 44px; }
+  .drawer-close,
+  .drawer-search-clear { min-width: 44px; }
   .crystallize-close,
   .bootstrap-slip-close { min-width: 44px; }
   .ext-horizon-pill { max-width: 112px; }

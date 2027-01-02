@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/button";
 import { notify, ResourceError } from "@/components/ui/feedback";
 import { AppShell } from "@/features/shell/app-shell";
 import { GlobalSearch, useGlobalSearch, type GlobalSearchCommand } from "@/features/shell/global-search";
+import { SessionDrawer, SESSION_DRAWER_ID } from "@/features/shell/session-drawer";
+import { useSessionDrawer } from "@/features/shell/use-session-drawer";
 import { isInsideBootstrapSlip, SelfBootstrapSlip } from "@/features/self-bootstrap/self-bootstrap-slip";
 import { useSelfBootstrap } from "@/features/self-bootstrap/use-self-bootstrap";
 import { isEditableTarget } from "@/lib/shortcuts";
@@ -27,6 +29,7 @@ import { useResolvedWatchPins, useWatchPins } from "@/features/side-chat/watch-p
 import { sortInbox } from "@/lib/inbox-session";
 import { ApiError, api } from "@/lib/api";
 import { isDispatchConfig } from "@/lib/dispatch-settings";
+import { hasAttentionFreeSession } from "@/lib/free-sessions";
 import { isFreeSessionSettings } from "@/lib/free-session-settings";
 import { errorText } from "@/lib/labels";
 import { message, type DisplayText } from "@/lib/messages";
@@ -105,6 +108,9 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
   const [editingProject, setEditingProject] = useState(false);
   const [detailNeedsFullConnections, setDetailNeedsFullConnections] = useState(false);
   const [sideChatNeedsAgents, setSideChatNeedsAgents] = useState(false);
+  const [sessionDrawerOpen, setSessionDrawerOpen] = useState(false);
+  const [includeResumableSessions, setIncludeResumableSessions] = useState(false);
+  const searchModalState = useState(false);
   const [projectsTick, setProjectsTick] = useState(0);
   const [taskTypesTick, setTaskTypesTick] = useState(0);
   const [inboxTick, setInboxTick] = useState(0);
@@ -189,24 +195,15 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
   const needsFullConnections = view === "agents" || view === "schedules" || detailNeedsFullConnections;
   const needsModelCatalog = creating !== null || (view === "overview" && editingProject)
     || view === "templates" || view === "modelSwitch" || view === "settings";
-  // A10: Priority order: needsFullConnections > {boardFree | factory | sideChat} > needsModelCatalog > default.
-  const connectionsNeedAgents = boardNeedsFreeSessions || factoryActive || (isLayer2Paper && sideChatNeedsAgents);
-  const connectionsPath = needsFullConnections
-    ? "/api/connections"
-    : connectionsNeedAgents
-      ? `/api/connections?includeClosedAgents=false${needsModelCatalog ? "" : "&includeModelCatalog=false"}`
-      : needsModelCatalog
-        ? "/api/connections?includeAgents=false"
-        : "/api/connections?includeAgents=false&includeModelCatalog=false";
-  // A10: Factory Canvas shares Overview 30s (NO 10s); Layer 2 Side Chat fetches once without periodic polling.
-  const connectionsPollMs: number | false = !visible
-    ? false
-    : (view === "agents" || boardNeedsFreeSessions)
-      ? 10_000
-      : view === "overview"
-        ? 30_000
-        : false;
-  const activeTasksEnabled = view === "overview" || (isLayer2Paper && sideChatNeedsAgents) || (isLayer2Desktop && watchPins.pins.length > 0);
+  // A10: Priority order: needsFullConnections > {overview | drawer | search | boardFree | factory | sideChat} > needsModelCatalog > default.
+  const connectionsNeedAgents = view === "overview" || boardNeedsFreeSessions || factoryActive || (isLayer2Paper && sideChatNeedsAgents) || sessionDrawerOpen || searchModalState[0];
+  const includeClosedAgents = includeResumableSessions && (view === "overview" || sessionDrawerOpen);
+  const connectionsPath = needsFullConnections ? "/api/connections" : connectionsNeedAgents
+    ? `/api/connections?includeClosedAgents=${includeClosedAgents ? "true" : "false"}${needsModelCatalog ? "" : "&includeModelCatalog=false"}`
+    : needsModelCatalog ? "/api/connections?includeAgents=false" : "/api/connections?includeAgents=false&includeModelCatalog=false";
+  // A10: Factory Canvas shares Overview 30s (NO 10s); Layer 2 Side Chat/Drawer/Search fetch once without periodic polling.
+  const connectionsPollMs: number | false = !visible ? false : (view === "agents" || boardNeedsFreeSessions) ? 10_000 : view === "overview" ? 30_000 : false;
+  const activeTasksEnabled = view === "overview" || sessionDrawerOpen || (isLayer2Paper && sideChatNeedsAgents) || (isLayer2Desktop && watchPins.pins.length > 0);
   const activeTasksLimit = (factoryActive || (isLayer2Paper && sideChatNeedsAgents) || (isLayer2Desktop && watchPins.pins.length > 0)) ? 100 : 20;
   const activeTasksPath = `/api/tasks?activeOnly=true&summary=true&limit=${activeTasksLimit}&sort=updated`;
   const activeTasksPollMs: number | false = view === "overview" ? sharedPollMs : false;
@@ -423,21 +420,20 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
     onExpired,
   });
   const search = useGlobalSearch({
-    signedIn,
-    onExpired,
-    view,
-    taskId,
-    query: board.query,
-    setQuery: board.setQuery,
-    debouncedQuery: board.debouncedQuery,
-    clearQuery: board.clearQuery,
-    searchRef,
-    openSearchHit: board.openSearchHit,
-    showOnBoard: board.showOnBoard,
-    showSearchOnBoard: board.showSearchOnBoard,
+    signedIn, onExpired, view, taskId, query: board.query, setQuery: board.setQuery,
+    debouncedQuery: board.debouncedQuery, clearQuery: board.clearQuery, searchRef,
+    openSearchHit: board.openSearchHit, showOnBoard: board.showOnBoard, showSearchOnBoard: board.showSearchOnBoard,
+    modalOpenState: searchModalState,
   });
   closeSearchRef.current = () => search.closeSearch();
   finishOpenTaskRef.current = board.finishOpenTask;
+  const sessionDrawer = useSessionDrawer({
+    open: sessionDrawerOpen, setOpen: setSessionDrawerOpen, includeResumable: includeResumableSessions,
+    setIncludeResumable: setIncludeResumableSessions, leaveGuard, navigateWorkspace,
+    clearInbox: inboxWorkspace.clearForTaskOpen, clearBoardReview: boardReview.clearForNavigation,
+    closeSearch: search.closeSearch, onExpired, onGoHosts: () => go("agents"),
+    routeKey: `${view}:${taskId ?? ""}:${workspace?.connectionId ?? ""}:${workspace?.workspaceId ?? ""}:${workspaceAgentFromSearch(locationSearch) ?? ""}`,
+  });
 
   const toggleShortcutsDialog = (trigger?: HTMLElement | null) => {
     setShortcutsOpen((open) => {
@@ -460,6 +456,8 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
     onToggleShortcutsDialog: toggleShortcutsDialog,
     onFocusSearch: (selectAll) => search.openSearch(selectAll),
     onHandleSearchEscape: search.handleEscape,
+    onToggleSessionDrawer: shareLanding ? undefined : sessionDrawer.toggleDrawer,
+    onHandleSessionDrawerEscape: sessionDrawer.handleEscape,
     onToggleSelfBootstrap: shareLanding ? undefined : selfBootstrap.toggleSlip,
     onHandleSelfBootstrapEscape: (target) => {
       if (!selfBootstrap.visible || selfBootstrap.picking) return false;
@@ -521,23 +519,28 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
       onOpenShortcuts={toggleShortcutsDialog}
       onOpenSelfBootstrap={shareLanding ? undefined : selfBootstrap.openSlip}
       bootstrapSlipOpen={selfBootstrap.visible && !selfBootstrap.picking}
+      sessionDrawer={shareLanding ? undefined : { open: sessionDrawer.open, controlsId: SESSION_DRAWER_ID, hasAttention: hasAttentionFreeSession(connections), triggerRef: sessionDrawer.triggerRef, onToggle: sessionDrawer.toggleDrawer, onClose: () => sessionDrawer.closeDrawer(false) }}
       onOpenSearch={() => search.openSearch(false)}
       platform={shortcuts.platform}
       search={
         <GlobalSearch
-          search={search}
-          platform={shortcuts.platform}
-          singleKeyEnabled={shortcuts.singleKeyEnabled}
-          commands={shareLanding ? [] : ([{
-            id: "self-bootstrap:open",
-            label: t("bootstrapCommandLabel"),
-            shortcut: shortcuts.platform === "apple" ? "⌘." : "Ctrl .",
-            onRun: selfBootstrap.openSlip,
-          }] satisfies GlobalSearchCommand[])}
-          onNavigate={(next) => go(next)}
+          search={search} connections={connections} platform={shortcuts.platform} singleKeyEnabled={shortcuts.singleKeyEnabled}
+          commands={shareLanding ? [] : ([
+            { id: "session-drawer:toggle", label: t("shortcutsToggleSessionDrawer"), shortcut: shortcuts.platform === "apple" ? "⌘B" : "Ctrl B", onRun: sessionDrawer.toggleDrawer },
+            { id: "self-bootstrap:open", label: t("bootstrapCommandLabel"), shortcut: shortcuts.platform === "apple" ? "⌘." : "Ctrl .", onRun: selfBootstrap.openSlip },
+          ] satisfies GlobalSearchCommand[])}
+          onOpenFreeSession={sessionDrawer.openFreeSession} onNavigate={(next) => go(next)}
         />
       }
       contentRef={contentRef}
+      drawer={
+        <SessionDrawer
+          open={sessionDrawer.open} connections={connections} activeTasks={activeTasks} platform={shortcuts.platform}
+          currentConnectionId={view === "workspace" ? workspace?.connectionId ?? null : null} currentAgentId={view === "workspace" ? workspaceAgentFromSearch(locationSearch) : null} currentTaskId={view === "board" ? taskId : null}
+          includeResumable={includeResumableSessions} onIncludeResumableChange={setIncludeResumableSessions}
+          onClose={sessionDrawer.closeDrawer} onOpenSession={sessionDrawer.openFreeSession} onOpenTask={board.openTask} onOpenSearch={() => search.openSearch(false)} onOpenAgents={() => go("agents")}
+        />
+      }
       extra={
         <>
           <CreateDialog
@@ -621,6 +624,9 @@ function Desk({ meta, authRequired, humanName, onHumanName, onExpired, onboardin
           onOpenTasks={board.showOnBoard}
           onOpenCreateTask={(projectId) => { setCreateProjectId(projectId ?? ""); setCreating("task"); }}
           onOpenWorkspace={(cid, wid, aid) => navigateWorkspace(cid, wid, aid ?? null, "push")}
+          onOpenFreeSession={sessionDrawer.openFreeSession}
+          includeResumableSessions={includeResumableSessions}
+          onIncludeResumableSessionsChange={setIncludeResumableSessions}
           onNewProject={() => setCreating("project")}
           onProjectDeleted={(id) => { if (board.projectId === id) board.setProjectId(""); }}
           onChanged={() => setRevision((value) => value + 1)}

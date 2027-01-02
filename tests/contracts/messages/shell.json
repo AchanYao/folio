@@ -67,6 +67,122 @@
     "视觉风格",
     "Visual style"
   ],
+  "cmdRecentSessionsTitle": [
+    "最近活跃对话",
+    "Recent active chats"
+  ],
+  "cmdTasksSectionTitle": [
+    "Folio 任务",
+    "Folio tasks"
+  ],
+  "freeSessionManageHosts": [
+    "管理宿主机",
+    "Manage hosts"
+  ],
+  "freeSessionStatusError": [
+    "出错",
+    "Error"
+  ],
+  "freeSessionStatusPermission": [
+    "待权限",
+    "Permission"
+  ],
+  "freeSessionStatusReplied": [
+    "刚回复",
+    "Replied"
+  ],
+  "freeSessionStatusResumable": [
+    "可恢复",
+    "Resumable"
+  ],
+  "freeSessionStatusRunning": [
+    "运行中",
+    "Running"
+  ],
+  "freeSessionWorkspaceMissing": [
+    "未能匹配「{0}」所属的工作区，请前往宿主机页面核对。",
+    "Could not match a workspace for “{0}”. Check the Hosts page."
+  ],
+  "freeSessionsEmptyDesc": [
+    "在线宿主机上的后台 Folio 任务已自动过滤，可在底部发起新的自由对话。",
+    "Folio stage sessions are filtered out automatically. Start a free chat from the bottom bar."
+  ],
+  "freeSessionsEmptyTitle": [
+    "当前没有活跃自由对话",
+    "No active free chats"
+  ],
+  "freeSessionsOfflineDesc": [
+    "连接恢复后将自动同步自由对话；离线快照不会伪造实时会话状态。",
+    "Free chats appear once a host reconnects; offline snapshots are never fabricated as live."
+  ],
+  "freeSessionsOfflineTitle": [
+    "暂无在线 Paseo 宿主机",
+    "No live Paseo hosts"
+  ],
+  "recentSessionsAllHosts": [
+    "全部",
+    "All"
+  ],
+  "recentSessionsCollapse": [
+    "收起至前 8 条",
+    "Show top 8"
+  ],
+  "recentSessionsExpandAll": [
+    "展开全部（其余 {0} 条）",
+    "Show all ({0} more)"
+  ],
+  "recentSessionsHostFilter": [
+    "按机器筛选",
+    "Filter by host"
+  ],
+  "recentSessionsIncludeResumable": [
+    "含可恢复已结束",
+    "Include resumable"
+  ],
+  "recentSessionsModeChats": [
+    "对话",
+    "Chats"
+  ],
+  "recentSessionsModeWorkspaces": [
+    "按工作区",
+    "Workspaces"
+  ],
+  "recentSessionsTitle": [
+    "最近对话",
+    "Recent chats"
+  ],
+  "recentSessionsViewSwitch": [
+    "视图切换",
+    "Switch view"
+  ],
+  "sessionDrawerClose": [
+    "关闭会话速切抽屉",
+    "Close quick switcher"
+  ],
+  "sessionDrawerEmptyFilter": [
+    "未找到匹配的自由对话或进行中任务",
+    "No matching chats or active tasks"
+  ],
+  "sessionDrawerFilterPlaceholder": [
+    "筛选标题、目录、分支或机器…",
+    "Filter title, directory, branch, or host…"
+  ],
+  "sessionDrawerFreeSection": [
+    "自由对话",
+    "Free chats"
+  ],
+  "sessionDrawerGlobalSearch": [
+    "全局检索",
+    "Global search"
+  ],
+  "sessionDrawerTasksSection": [
+    "进行中任务",
+    "Active tasks"
+  ],
+  "sessionDrawerTitle": [
+    "会话速切",
+    "Quick switcher"
+  ],
   "sheetLensChat": [
     "仅对话",
     "Chat only"
@@ -98,5 +214,9 @@
   "sheetLensWorkflowDesc": [
     "聚焦阶段交付摘要、审校简报、验收清单与跨阶段评论",
     "Focus on stage deliveries, review briefs, acceptance checks, and comments"
+  ],
+  "shortcutsToggleSessionDrawer": [
+    "打开 / 收起会话速切抽屉",
+    "Toggle session quick switcher"
   ]
 }

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
-import { Keyboard, Layers, LogOut, PanelBottomOpen, Search } from "lucide-react";
+import { Keyboard, Layers, LogOut, PanelBottomOpen, PanelLeft, Search } from "lucide-react";
 import type { ConnectionDto } from "@shared/dto/connection";
 import type { ExecutionDriverType } from "@shared/dto/execution-driver";
 import { buildFleetForest, flattenFleetForest, isCriticalFleetAttention } from "@shared/fleet-tree";
@@ -12,7 +12,7 @@ import { FOLIO_REPOSITORY_URL } from "@/lib/docs";
 import { LanguageSelect, useLanguage, useTranslator, type Translator } from "@/lib/language";
 import type { View } from "@/lib/page-route";
 import { useSheetLens } from "@/lib/sheet-lens";
-import { searchAriaKeyShortcuts, selfBootstrapAriaKeyShortcuts, type ShortcutPlatform } from "@/lib/shortcuts";
+import { searchAriaKeyShortcuts, selfBootstrapAriaKeyShortcuts, sessionDrawerAriaKeyShortcuts, type ShortcutPlatform } from "@/lib/shortcuts";
 import { ThemeToggle } from "@/lib/theme";
 import { useMinWidth } from "@/lib/use-min-width";
 import { ManageExtensionsSection } from "@/features/plugins/manage-extensions-section";
@@ -211,6 +211,8 @@ export function AppShell({
   onOpenShortcuts,
   onOpenSelfBootstrap,
   bootstrapSlipOpen = false,
+  sessionDrawer,
+  drawer,
   onOpenSearch,
   platform,
   search,
@@ -232,6 +234,15 @@ export function AppShell({
   onOpenShortcuts?: (trigger?: HTMLElement | null) => void;
   onOpenSelfBootstrap?: () => void;
   bootstrapSlipOpen?: boolean;
+  sessionDrawer?: {
+    open: boolean;
+    controlsId: string;
+    hasAttention: boolean;
+    triggerRef: RefObject<HTMLButtonElement | null>;
+    onToggle: () => void;
+    onClose: () => void;
+  };
+  drawer?: ReactNode;
   onOpenSearch: () => void;
   platform: ShortcutPlatform;
   search: ReactNode;
@@ -266,6 +277,11 @@ export function AppShell({
     setPopover(null);
   }, [view]);
 
+  const sessionDrawerOpen = sessionDrawer?.open ?? false;
+  useEffect(() => {
+    if (sessionDrawerOpen) setPopover(null);
+  }, [sessionDrawerOpen]);
+
   useEffect(() => {
     if (!popover) return;
     const popRef = popover === "hosts" ? hostsPopRef.current : popover === "lens" ? lensPopRef.current : managePopRef.current;
@@ -290,17 +306,43 @@ export function AppShell({
     };
   }, [popover]);
 
+  const togglePopover = (target: "hosts" | "manage" | "lens") => {
+    const next = popover === target ? null : target;
+    setPopover(next);
+    if (next !== null) sessionDrawer?.onClose();
+  };
+
   const signOut = () => {
     setPopover(null);
     void api.request("/api/auth/logout", { method: "POST" }).then(onExpired, onExpired);
   };
   const modSearch = platform === "apple" ? "⌘K" : "Ctrl K";
+  const modDrawer = platform === "apple" ? "⌘B" : "Ctrl+B";
 
   return (
     <div className="app-root" data-bootstrap-slip-open={bootstrapSlipOpen ? "true" : undefined}>
       {demo ? <div className="demo-banner">{t("demoBanner")}</div> : null}
       <header className="horizon" aria-label={t("globalHorizon")}>
         <div className="hz-group">
+          {sessionDrawer ? (
+            <button
+              ref={sessionDrawer.triggerRef}
+              type="button"
+              className="hz-btn hz-sessions-trigger"
+              aria-label={t("sessionDrawerTitle")}
+              title={`${t("sessionDrawerTitle")} (${modDrawer})`}
+              aria-keyshortcuts={sessionDrawerAriaKeyShortcuts(platform)}
+              aria-expanded={sessionDrawer.open}
+              aria-controls={sessionDrawer.controlsId}
+              data-has-attention={sessionDrawer.hasAttention ? "true" : undefined}
+              onClick={() => {
+                setPopover(null);
+                sessionDrawer.onToggle();
+              }}
+            >
+              <PanelLeft size={15} aria-hidden="true" />
+            </button>
+          ) : null}
           <button type="button" className="hz-brand" aria-label="Folio" onClick={() => onGo("overview")}>
             <span className="brand-mark" aria-hidden="true">
               <svg width="10" height="10" viewBox="0 0 12 12" fill="none">
@@ -324,7 +366,7 @@ export function AppShell({
             aria-haspopup="dialog"
             aria-expanded={popover === "hosts"}
             aria-controls={hostsId}
-            onClick={() => setPopover((current) => current === "hosts" ? null : "hosts")}
+            onClick={() => togglePopover("hosts")}
           >
             <i className={`dot ${connections.length > 0 && liveHosts === connections.length ? "success" : "neutral"}`} aria-hidden="true" />
             <span>{hostsCapsule}</span>
@@ -364,7 +406,7 @@ export function AppShell({
               aria-controls={lensId}
               data-sheet-lens-trigger="horizon"
               data-sheet-lens-active={lens}
-              onClick={() => setPopover((current) => current === "lens" ? null : "lens")}
+              onClick={() => togglePopover("lens")}
             >
               <Layers size={14} aria-hidden="true" />
             </button>
@@ -390,7 +432,7 @@ export function AppShell({
             aria-controls={manageId}
             aria-label={t("manage")}
             aria-current={managementView ? "page" : undefined}
-            onClick={() => setPopover((current) => current === "manage" ? null : "manage")}
+            onClick={() => togglePopover("manage")}
           >
             {t("manage")}
           </button>
@@ -430,6 +472,7 @@ export function AppShell({
           </div>
         </MainDockContext.Provider>
         <div className="main-dock" ref={setMainDockHost} />
+        {drawer}
       </div>
       <Feedback />
       {extra}

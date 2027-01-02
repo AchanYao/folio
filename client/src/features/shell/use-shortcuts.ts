@@ -10,6 +10,7 @@ import {
   isPlainModifierFree,
   isSearchModShortcut,
   isSelfBootstrapModShortcut,
+  isSessionDrawerModShortcut,
   isShortcutsDialogTopModal,
   readSingleKeyEnabled,
   writeSingleKeyEnabled,
@@ -22,6 +23,8 @@ export type ShortcutActions = {
   onToggleShortcutsDialog: () => void;
   onFocusSearch: (selectAll: boolean) => void;
   onHandleSearchEscape?: () => boolean;
+  onToggleSessionDrawer?: () => void;
+  onHandleSessionDrawerEscape?: (target: EventTarget | null) => boolean;
   onToggleSelfBootstrap?: () => void;
   onHandleSelfBootstrapEscape?: (target: EventTarget | null) => boolean;
   canCreateTask: boolean;
@@ -130,8 +133,23 @@ export function useShortcuts(actions: ShortcutActions): ShortcutsController {
         return;
       }
 
-      // Layer 5: Global search Escape MUST run before Layer 6 (`G` chord) and Layer 8 (inbox split panel).
+      // Layer 5: Global search Escape MUST run before Layer 5.5 (SessionDrawer), Layer 6 (`G` chord), and Layer 8 (inbox split panel).
       if (event.key === "Escape" && current.onHandleSearchEscape?.()) {
+        event.preventDefault();
+        return;
+      }
+
+      // Site-wide session drawer toggle (Cmd+B / Ctrl+B): always active outside modal dialogs, regardless of single-key toggle.
+      if (isSessionDrawerModShortcut(event, platform) && current.onToggleSessionDrawer) {
+        clearChord();
+        event.preventDefault();
+        current.onToggleSessionDrawer();
+        return;
+      }
+
+      // Layer 5.5: Session drawer Escape — after GlobalSearch/Horizon popovers, before SelfBootstrapSlip/G-chord/Inbox.
+      if (event.key === "Escape" && current.onHandleSessionDrawerEscape?.(event.target)) {
+        clearChord();
         event.preventDefault();
         return;
       }

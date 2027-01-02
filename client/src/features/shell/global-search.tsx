@@ -1,8 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Dispatch, KeyboardEvent as ReactKeyboardEvent, RefObject, SetStateAction } from "react";
 import { Search } from "lucide-react";
+import type { ConnectionDto } from "@shared/dto/connection";
 import type { TaskDto, TaskListResponseDto } from "@shared/dto/task";
+import { HighlightMatch } from "@/components/highlight-match";
+import { Badge } from "@/components/ui/badge";
 import { ApiError, api } from "@/lib/api";
+import { formatWhen } from "@/lib/format";
+import { freeSessionStatusLabelKey, projectLiveFreeSessions, type ProjectedFreeSession } from "@/lib/free-sessions";
 import { errorText } from "@/lib/labels";
 import { useLanguage, useTranslator } from "@/lib/language";
 import { display, type DisplayText } from "@/lib/messages";
@@ -10,6 +15,20 @@ import type { View } from "@/lib/page-route";
 import { detectPlatform, searchAriaKeyShortcuts, type ShortcutPlatform } from "@/lib/shortcuts";
 import { useExtensionCommands } from "@/features/plugins/slot-hosts";
 import { shellRoutes } from "./navigation";
+
+const EMPTY_CONNECTIONS: readonly ConnectionDto[] = [];
+const RECENT_SESSIONS_LIMIT = 5;
+const MATCHED_SESSIONS_LIMIT = 6;
+
+type SearchFlatEntry =
+  | { kind: "session"; domId: string; session: ProjectedFreeSession }
+  | { kind: "task"; domId: string; task: TaskDto }
+  | { kind: "command"; domId: string; command: GlobalSearchCommand };
+
+function formatSessionDirBranch(session: ProjectedFreeSession): string {
+  if (session.dirName && session.branch) return `${session.dirName} (${session.branch})`;
+  return session.dirName || session.branch || "";
+}
 
 export type GlobalSearchCommand = {
   id: string;
@@ -59,6 +78,7 @@ export function useGlobalSearch({
   searchRef,
   openSearchHit,
   showSearchOnBoard,
+  modalOpenState,
 }: {
   signedIn: boolean;
   onExpired: () => void;
@@ -72,6 +92,7 @@ export function useGlobalSearch({
   openSearchHit: (id: string, trigger?: HTMLElement | null) => void;
   showOnBoard: () => void;
   showSearchOnBoard: () => void;
+  modalOpenState?: [boolean, Dispatch<SetStateAction<boolean>>];
 }): GlobalSearchController {
   const [searchHits, setSearchHits] = useState<TaskDto[]>([]);
   const [searchTotal, setSearchTotal] = useState(0);
@@ -80,7 +101,8 @@ export function useGlobalSearch({
   const [searchFor, setSearchFor] = useState("");
   const [searchReload, setSearchReload] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [modalOpen, setModalOpen] = useState(false);
+  const fallbackModalState = useState(false);
+  const [modalOpen, setModalOpen] = modalOpenState ?? fallbackModalState;
   const [focusSeq, setFocusSeq] = useState(0);
   const [selectAllOnFocus, setSelectAllOnFocus] = useState(false);
   const [searchIndex, setSearchIndex] = useState(0);
@@ -152,12 +174,12 @@ export function useGlobalSearch({
     setSearchOpen(true);
     setSelectAllOnFocus(selectAll);
     setFocusSeq((value) => value + 1);
-  }, []);
+  }, [setModalOpen]);
 
   const closeSearch = useCallback(() => {
     setModalOpen(false);
     setSearchOpen(false);
-  }, []);
+  }, [setModalOpen]);
 
   const handleEscape = useCallback((): boolean => {
     if (!modalOpenRef.current || composing.current) return false;
@@ -251,23 +273,27 @@ export function useGlobalSearch({
 
 export function GlobalSearch({
   search,
+  connections = EMPTY_CONNECTIONS,
   platform,
   singleKeyEnabled = true,
   commands = [],
+  onOpenFreeSession,
   onNavigate,
 }: {
   search: GlobalSearchController;
+  connections?: readonly ConnectionDto[];
   platform?: ShortcutPlatform;
   singleKeyEnabled?: boolean;
   commands?: readonly GlobalSearchCommand[];
+  onOpenFreeSession?: (session: ProjectedFreeSession) => void;
   onNavigate: (view: View) => void;
 }) {
   const language = useLanguage();
   const t = useTranslator();
   const extCommands = useExtensionCommands();
-  const [commandIndex, setCommandIndex] = useState(0);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const pointerArmedRef = useRef(false);
   const { searchModalOpen, handleEscape } = search;
-  const active = search.searchShown[search.searchActive];
   const resolvedPlatform = platform ?? detectPlatform();
   const previousFocus = useRef<HTMLElement | null>(null);
   const opened = useRef(false);
@@ -279,6 +305,8 @@ export function GlobalSearch({
         opened.current = true;
         previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       }
+      pointerArmedRef.current = false;
+      setActiveIndex(0);
       const input = search.searchRef.current;
       input?.focus();
       if (search.selectAllOnFocus && input && input.value.length > 0) input.select();
@@ -326,8 +354,23 @@ export function GlobalSearch({
   }, [searchModalOpen, handleEscape]);
 
   useEffect(() => {
-    setCommandIndex(0);
-  }, [search.searchQuery]);
+    pointerArmedRef.current = false;
+    setActiveIndex(0);
+  }, [search.searchQuery, search.debouncedQuery]);
+
+  const recentSessions = useMemo(
+    () => (searchModalOpen && !search.searchQuery
+      ? projectLiveFreeSessions(connections).slice(0, RECENT_SESSIONS_LIMIT)
+      : []),
+    [searchModalOpen, search.searchQuery, connections],
+  );
+
+  const matchedSessions = useMemo(
+    () => (searchModalOpen && search.searchPanel
+      ? projectLiveFreeSessions(connections, { query: search.searchQuery }).slice(0, MATCHED_SESSIONS_LIMIT)
+      : []),
+    [searchModalOpen, search.searchPanel, search.searchQuery, connections],
+  );
 
   if (!search.searchModalOpen) return null;
   const needle = search.searchQuery.toLocaleLowerCase();
@@ -336,43 +379,159 @@ export function GlobalSearch({
     || cmd.label.toLocaleLowerCase().includes(needle)
     || (cmd.description?.toLocaleLowerCase().includes(needle) ?? false)
   ));
-  const activeCommandIndex = Math.min(commandIndex, Math.max(allCommands.length - 1, 0));
   const routes = shellRoutes
     .map((route) => ({ view: route.view, label: t(route.labelKey) }))
     .filter((route) => !needle || route.label.toLocaleLowerCase().includes(needle));
   const errorForQuery = search.searchPhase === "error" && search.searchQuery === search.debouncedQuery.trim();
-  const commandNavActive = allCommands.length > 0 && (!search.searchPanel || errorForQuery || (search.searchReady && search.searchShown.length === 0));
+  const shownSessions = search.searchPanel ? matchedSessions : (!search.searchQuery ? recentSessions : []);
+  const shownTasks = search.searchPanel ? search.searchShown : [];
+  const includeCommandsInFlat = !search.searchPanel || search.searchReady || errorForQuery || shownSessions.length > 0;
+
+  const flatEntries: SearchFlatEntry[] = [
+    ...shownSessions.map((session): SearchFlatEntry => ({
+      kind: "session",
+      domId: `search-session-opt-${session.id}`,
+      session,
+    })),
+    ...shownTasks.map((task): SearchFlatEntry => ({
+      kind: "task",
+      domId: `search-opt-${task.id}`,
+      task,
+    })),
+    ...(includeCommandsInFlat ? allCommands.map((command): SearchFlatEntry => ({
+      kind: "command",
+      domId: `search-cmd-opt-${command.id}`,
+      command,
+    })) : []),
+  ];
+
+  const clampedActiveIndex = flatEntries.length > 0 ? Math.max(0, Math.min(activeIndex, flatEntries.length - 1)) : -1;
+  const activeEntry = clampedActiveIndex >= 0 ? flatEntries[clampedActiveIndex] ?? null : null;
+  const sessionOffset = 0;
+  const taskOffset = shownSessions.length;
+  const commandOffset = shownSessions.length + shownTasks.length;
+
+  function executeEntry(entry: SearchFlatEntry, trigger?: HTMLElement | null) {
+    if (entry.kind === "session") {
+      search.closeSearch();
+      onOpenFreeSession?.(entry.session);
+      return;
+    }
+    if (entry.kind === "task") {
+      search.closeSearch();
+      search.openSearchHit(entry.task.id, trigger);
+      return;
+    }
+    search.closeSearch();
+    entry.command.onRun();
+  }
 
   function handleInputKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
-    if (commandNavActive && !event.nativeEvent.isComposing && !search.composing.current && event.keyCode !== 229) {
-      const maxIndex = Math.max(allCommands.length - 1, 0);
-      if (event.key === "ArrowDown") {
-        event.preventDefault();
-        setCommandIndex((idx) => Math.min(Math.min(idx, maxIndex) + 1, maxIndex));
+    if (event.nativeEvent.isComposing || search.composing.current || event.keyCode === 229) return;
+    if (event.key === "Escape") {
+      search.onSearchKey(event);
+      return;
+    }
+    if (event.key === "ArrowDown") {
+      if (flatEntries.length === 0) return;
+      event.preventDefault();
+      setActiveIndex((idx) => Math.min(Math.min(idx, flatEntries.length - 1) + 1, flatEntries.length - 1));
+      return;
+    }
+    if (event.key === "ArrowUp") {
+      if (flatEntries.length === 0) return;
+      event.preventDefault();
+      setActiveIndex((idx) => Math.max(Math.min(idx, flatEntries.length - 1) - 1, 0));
+      return;
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      if (activeEntry) {
+        executeEntry(activeEntry, event.currentTarget);
         return;
       }
-      if (event.key === "ArrowUp") {
-        event.preventDefault();
-        setCommandIndex((idx) => Math.max(Math.min(idx, maxIndex) - 1, 0));
-        return;
-      }
-      if (event.key === "Enter") {
-        const picked = allCommands[activeCommandIndex];
-        if (picked) {
-          event.preventDefault();
-          search.closeSearch();
-          picked.onRun();
-          return;
-        }
+      if (search.searchPanel && search.searchReady) {
+        search.closeSearch();
+        search.showSearchOnBoard();
       }
     }
-    search.onSearchKey(event);
   }
+
+  function renderSessionOption(session: ProjectedFreeSession, flatIdx: number) {
+    const isActive = flatIdx === clampedActiveIndex;
+    const statusKey = freeSessionStatusLabelKey(session.state);
+    const dirBranch = formatSessionDirBranch(session);
+    const modelLabel = session.model ?? session.provider;
+    return (
+      <button
+        key={`${session.connectionId}:${session.id}`}
+        id={`search-session-opt-${session.id}`}
+        type="button"
+        role="option"
+        aria-selected={isActive}
+        className="search-option cmd-session-option"
+        data-active={isActive}
+        data-session-id={session.id}
+        onMouseEnter={() => {
+          if (!pointerArmedRef.current) return;
+          setActiveIndex(flatIdx);
+        }}
+        onClick={() => executeEntry({ kind: "session", domId: `search-session-opt-${session.id}`, session }, search.searchRef.current)}
+      >
+        <span className="cmd-opt-main">
+          <span className="cmd-opt-head">
+            <i className={`dot ${session.dotTone}`} aria-hidden="true" />
+            <span className="row-title">
+              <HighlightMatch text={session.title} query={search.searchQuery} />
+            </span>
+            {session.badgeTone && statusKey ? (
+              <Badge tone={session.badgeTone}>{t(statusKey)}</Badge>
+            ) : null}
+          </span>
+          <span className="cmd-opt-meta indented">
+            <span className="session-meta-seg session-meta-fixed">
+              <HighlightMatch text={session.hostName} query={search.searchQuery} />
+            </span>
+            {dirBranch ? (
+              <>
+                <span className="session-meta-sep" aria-hidden="true">·</span>
+                <span className="session-meta-seg mono">
+                  <HighlightMatch text={dirBranch} query={search.searchQuery} />
+                </span>
+              </>
+            ) : null}
+            {modelLabel ? (
+              <>
+                <span className="session-meta-sep" aria-hidden="true">·</span>
+                <span className="session-meta-seg">
+                  <HighlightMatch text={modelLabel} query={search.searchQuery} />
+                </span>
+              </>
+            ) : null}
+          </span>
+        </span>
+        <span className="cmd-opt-right">
+          <span className="tabular-nums">{formatWhen(session.activityAt, language)}</span>
+          <span className="cmd-enter-cue" aria-hidden="true">↵</span>
+        </span>
+      </button>
+    );
+  }
+
+  const showRecentSessions = !search.searchQuery && recentSessions.length > 0;
+  const listboxControlsId = search.searchPanel ? "global-search-results" : "global-search-recent";
 
   return (
     <div className="cmd-layer">
       <div className="overlay-backdrop" aria-hidden="true" onClick={search.closeSearch} />
-      <div ref={modalRef} className="cmd-modal" role="dialog" aria-modal="true" aria-label={t("searchModal")}>
+      <div
+        ref={modalRef}
+        className="cmd-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("searchModal")}
+        onPointerMove={() => { pointerArmedRef.current = true; }}
+      >
         <div className="cmd-head search-wrap">
           <div className="search-field">
             <Search className="search-icon" size={14} aria-hidden="true" />
@@ -382,10 +541,10 @@ export function GlobalSearch({
               role="combobox"
               aria-label={t("searchTasks")}
               aria-keyshortcuts={searchAriaKeyShortcuts(resolvedPlatform)}
-              aria-expanded={search.searchPanel}
-              aria-controls="global-search-results"
+              aria-expanded={search.searchPanel || showRecentSessions}
+              aria-controls={listboxControlsId}
               aria-autocomplete="list"
-              aria-activedescendant={search.searchPanel && active ? `search-opt-${active.id}` : undefined}
+              aria-activedescendant={activeEntry && (search.searchPanel || showRecentSessions) && activeEntry.kind !== "command" ? activeEntry.domId : undefined}
               placeholder={t("searchPlaceholder")}
               autoComplete="off"
               value={search.query}
@@ -418,36 +577,80 @@ export function GlobalSearch({
             </div>
           </div>
         </div>
+        <div className="cmd-body">
+        {showRecentSessions ? (
+          <div
+            id="global-search-recent"
+            role="listbox"
+            aria-label={t("cmdRecentSessionsTitle")}
+            className="search-panel cmd-recent-panel"
+            onMouseDown={(event) => event.preventDefault()}
+          >
+            <div className="cmd-section-label">
+              <span>{t("cmdRecentSessionsTitle")}</span>
+              <span className="tabular-nums">{recentSessions.length}</span>
+            </div>
+            {recentSessions.map((session, index) => renderSessionOption(session, sessionOffset + index))}
+          </div>
+        ) : null}
         {search.searchPanel ? (
           <div id="global-search-results" role="listbox" aria-label={t("searchResults")} className="search-panel" onMouseDown={(event) => event.preventDefault()}>
-            <p className="visually-hidden" aria-live="polite">{search.searchReady ? t("matches", search.searchTotal) : t("searching")}</p>
-            {errorForQuery ? <p className="search-status">{search.searchError ? display(search.searchError, language) : t("searchFailed")} <button type="button" className="linkish" onClick={() => search.setSearchReload((value) => value + 1)}>{t("retry")}</button></p> : null}
-            {!search.searchReady && !errorForQuery ? <p className="search-status">{t("searchingStatus")}</p> : null}
-            {search.searchReady && search.searchHits.length === 0 ? (
-              <div className="search-status">
-                <p>{t("noMatchingTasks")}</p>
-                <button type="button" className="linkish" onClick={search.clearQuery}>{t("clearSearch")}</button>
+            <p className="visually-hidden" aria-live="polite">{search.searchReady ? t("matches", search.searchTotal + matchedSessions.length) : t("searching")}</p>
+            {matchedSessions.length > 0 ? (
+              <div className="cmd-results-group">
+                <div className="cmd-section-label">
+                  <span>{t("sessionDrawerFreeSection")}</span>
+                  <span className="tabular-nums">{matchedSessions.length}</span>
+                </div>
+                {matchedSessions.map((session, index) => renderSessionOption(session, sessionOffset + index))}
               </div>
             ) : null}
-            {search.searchShown.map((task, index) => (
-              <button
-                key={task.id}
-                id={`search-opt-${task.id}`}
-                type="button"
-                role="option"
-                aria-selected={index === search.searchActive}
-                className="search-option"
-                data-active={index === search.searchActive}
-                onMouseEnter={() => search.setSearchIndex(index)}
-                onClick={() => { search.closeSearch(); search.openSearchHit(task.id, search.searchRef.current); }}
-              >
-                <span className="row-title">{task.title}</span>
-                <span className="search-option-meta tiny">
-                  <span className="search-option-project">{task.projectName}</span>
-                  <span className="search-option-id mono">{task.id}</span>
-                </span>
-              </button>
-            ))}
+            <div className="cmd-results-group">
+              {matchedSessions.length > 0 ? (
+                <div className="cmd-section-label">
+                  <span>{t("cmdTasksSectionTitle")}</span>
+                  {search.searchReady ? <span className="tabular-nums">{search.searchTotal}</span> : null}
+                </div>
+              ) : null}
+              {errorForQuery ? <p className="search-status">{search.searchError ? display(search.searchError, language) : t("searchFailed")} <button type="button" className="linkish" onClick={() => search.setSearchReload((value) => value + 1)}>{t("retry")}</button></p> : null}
+              {!search.searchReady && !errorForQuery ? <p className="search-status">{t("searchingStatus")}</p> : null}
+              {search.searchReady && search.searchHits.length === 0 ? (
+                <div className="search-status">
+                  <p>{t("noMatchingTasks")}</p>
+                  <button type="button" className="linkish" onClick={search.clearQuery}>{t("clearSearch")}</button>
+                </div>
+              ) : null}
+              {search.searchShown.map((task, index) => {
+                const flatIdx = taskOffset + index;
+                const isActive = flatIdx === clampedActiveIndex;
+                return (
+                  <button
+                    key={task.id}
+                    id={`search-opt-${task.id}`}
+                    type="button"
+                    role="option"
+                    aria-selected={isActive}
+                    className="search-option"
+                    data-active={isActive}
+                    onMouseEnter={() => {
+                      if (!pointerArmedRef.current || flatIdx < 0) return;
+                      setActiveIndex(flatIdx);
+                    }}
+                    onClick={() => executeEntry({ kind: "task", domId: `search-opt-${task.id}`, task }, search.searchRef.current)}
+                  >
+                    <span className="row-title">
+                      <HighlightMatch text={task.title} query={search.searchQuery} />
+                    </span>
+                    <span className="search-option-meta tiny">
+                      <span className="search-option-project">{task.projectName}</span>
+                      <span className="search-option-id mono">
+                        <HighlightMatch text={task.id} query={search.searchQuery} />
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
             <button type="button" className="search-foot" onClick={() => { search.closeSearch(); search.showSearchOnBoard(); }}>{t("viewOnTaskBoard", search.searchReady ? t("boardSearchResultCount", search.searchTotal) : "")}</button>
           </div>
         ) : null}
@@ -455,19 +658,27 @@ export function GlobalSearch({
           <div className="cmd-commands">
             <div className="pop-section-label">{t("extCommandSectionLabel")}</div>
             <div className="cmd-command-list">
-              {allCommands.map((cmd, idx) => (
-                <button
-                  key={cmd.id}
-                  type="button"
-                  className="cmd-command-item"
-                  data-active={commandNavActive && idx === activeCommandIndex ? "true" : undefined}
-                  onMouseEnter={() => setCommandIndex(idx)}
-                  onClick={() => { search.closeSearch(); cmd.onRun(); }}
-                >
-                  <span className="truncate">{cmd.label}</span>
-                  {cmd.shortcut ? <kbd className="kbd">{cmd.shortcut}</kbd> : cmd.description ? <span className="tiny truncate">{cmd.description}</span> : null}
-                </button>
-              ))}
+              {allCommands.map((cmd, idx) => {
+                const flatIdx = includeCommandsInFlat ? commandOffset + idx : -1;
+                const isActive = flatIdx >= 0 && flatIdx === clampedActiveIndex;
+                return (
+                  <button
+                    key={cmd.id}
+                    id={`search-cmd-opt-${cmd.id}`}
+                    type="button"
+                    className="cmd-command-item"
+                    data-active={isActive ? "true" : undefined}
+                    onMouseEnter={() => {
+                      if (!pointerArmedRef.current || flatIdx < 0) return;
+                      setActiveIndex(flatIdx);
+                    }}
+                    onClick={() => executeEntry({ kind: "command", domId: `search-cmd-opt-${cmd.id}`, command: cmd }, search.searchRef.current)}
+                  >
+                    <span className="truncate">{cmd.label}</span>
+                    {cmd.shortcut ? <kbd className="kbd">{cmd.shortcut}</kbd> : cmd.description ? <span className="tiny truncate">{cmd.description}</span> : null}
+                  </button>
+                );
+              })}
             </div>
           </div>
         ) : null}
@@ -489,6 +700,7 @@ export function GlobalSearch({
             </div>
           </div>
         ) : null}
+        </div>
       </div>
     </div>
   );

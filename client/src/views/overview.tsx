@@ -22,11 +22,12 @@ import { enableNotifications, notificationPermission, notificationsEnabled, type
 import { sortInbox, type InboxSort } from "@/lib/inbox-session";
 import { ProjectEditor } from "@/features/overview/project-editor";
 import { DeckEntry } from "@/features/overview/deck-entry";
-import { RecentWorkspacesBand } from "@/features/overview/recent-workspaces-band";
+import { RecentSessionsBand } from "@/features/overview/recent-sessions-band";
 import { ScheduleDigest } from "@/features/overview/schedule-digest";
 import { DeckBandSlot } from "@/features/plugins/slot-hosts";
 import { projectDriverState } from "@/features/overview/deck-capabilities";
 import { PermissionRequestCard } from "@/features/permissions/permission-request-card";
+import type { ProjectedFreeSession } from "@/lib/free-sessions";
 
 const inboxSorts = { priority: "inboxPriority", waiting: "inboxLongestWait", impact: "inboxMostBlocked" } as const;
 type InboxListEntry = { item: InboxItemDto; handled: boolean; departed: boolean };
@@ -65,6 +66,9 @@ export function Overview({
   onOpenTasks,
   onOpenCreateTask,
   onOpenWorkspace,
+  onOpenFreeSession,
+  includeResumableSessions = false,
+  onIncludeResumableSessionsChange,
   onNewProject,
   onProjectDeleted,
   onChanged,
@@ -93,6 +97,9 @@ export function Overview({
   onOpenTasks?: () => void;
   onOpenCreateTask?: (projectId?: string) => void;
   onOpenWorkspace?: (connectionId: string, workspaceId: string, agentId?: string | null) => void;
+  onOpenFreeSession?: (session: ProjectedFreeSession) => void;
+  includeResumableSessions?: boolean;
+  onIncludeResumableSessionsChange?: (next: boolean) => void;
   onNewProject: () => void;
   onProjectDeleted?: (id: string) => void;
   onChanged: () => void;
@@ -293,11 +300,15 @@ export function Overview({
             </div>
           )}
         </section>
-        <RecentWorkspacesBand
+        <RecentSessionsBand
           connections={connections}
           revision={revision}
           visible={visible}
+          includeResumable={includeResumableSessions}
+          onIncludeResumableChange={onIncludeResumableSessionsChange}
+          onOpenFreeSession={onOpenFreeSession}
           onOpenWorkspace={onOpenWorkspace}
+          onOpenAgents={onOpenAgents}
         />
         <section className="band" aria-labelledby="band-active-h">
           <div className="band-head">

@@ -114,12 +114,12 @@ export function TaskDossierDrawer({
     ? [historicalAgent.stageName, historicalAgent.connectionName].filter(Boolean).join(" · ")
     : "";
 
-  // Close on Escape when open (never hijack Escape from modal dialogs).
+  // Close on Escape when open (never hijack Escape from modal dialogs, IME, or higher SessionDrawer).
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      if (document.querySelector('[role="dialog"], [aria-modal="true"]')) return;
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (document.querySelector('[role="dialog"], [aria-modal="true"], .session-drawer')) return;
       event.preventDefault();
       event.stopPropagation();
       onRequestClose();

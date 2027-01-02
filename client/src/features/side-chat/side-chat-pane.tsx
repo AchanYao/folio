@@ -115,12 +115,12 @@ export function SideChatPane({
     onPendingInsertConsumed?.(pendingInsert.tick);
   }, [open, pendingInsert, mainScopeKey, onPendingInsertConsumed]);
 
-  // Close on Escape when open (do not hijack Escape from open dialogs).
+  // Close on Escape when open (do not hijack Escape from open dialogs, IME, or higher SessionDrawer).
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      if (document.querySelector('[role="dialog"], [aria-modal="true"]')) return;
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (document.querySelector('[role="dialog"], [aria-modal="true"], .session-drawer')) return;
       event.preventDefault();
       event.stopPropagation();
       onClose();
